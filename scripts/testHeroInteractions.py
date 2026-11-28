@@ -609,12 +609,16 @@ def detail_content_handoff(page, fixtures, label, tier='standard', empty=False):
             fixtures.json(held, {'image': data})
         expect(route.locator('[data-image-detail-score-loading]')).to_have_count(0)
         if not empty:
-            expect(route.get_by_role('button', name='Fixture Artist 27', exact=True)).to_have_count(1)
+            expect(route.locator('[data-image-detail-tag-section="artists"]')).to_have_count(1)
         page.wait_for_function("""!document.getAnimations().some(a=>
           a.effect?.target?.closest('[data-image-hero-surface-id]') &&
           a.effect.getKeyframes().some(f=>f.height!==undefined))""")
         after = page.evaluate('window.__sampleDetail()')
         samples = page.evaluate('window.__recordDetail=false;window.__detailLayout')
+        if not empty:
+            expect(route.get_by_role('button', name='Fixture Artist 15', exact=True)).to_have_count(1)
+            expect(route.get_by_role('button', name='Fixture Artist 16', exact=True)).to_have_count(0)
+            expect(route.get_by_role('button', name='显示更多艺术家标签（剩余 12）', exact=True)).to_have_count(1)
         intermediate = [f['tags'] for f in samples if before['tags'] + 1 < f['tags'] < after['tags'] - 1]
         if empty:
             for title in optional:
@@ -1142,6 +1146,7 @@ def lightbox_depth(page, label):
                 const portal=document.querySelector('.pic-lightbox');
                 const bar=document.querySelector('[data-app-bar]');
                 window.__lightboxFrames.push({at:performance.now(), depth:shell.hasAttribute('data-lightbox-depth'),
+                  backdrop:document.body.hasAttribute('data-lightbox-backdrop'),
                   scale:shell.getBoundingClientRect().width/innerWidth,
                   barScale:bar.getBoundingClientRect().width/innerWidth,
                   radius:parseFloat(getComputedStyle(shell).borderTopLeftRadius),
@@ -1161,9 +1166,10 @@ def lightbox_depth(page, label):
             frames = page.evaluate('window.__lightboxFrames')
             (OUTPUT/(label+'-'+motion+'-'+image_tier+'-'+str(system_reduced)+'-frames.json')).write_text(json.dumps(frames),encoding='utf-8')
             pose = frames[-1]
+            assert pose['backdrop'] is True, pose
             assert abs(pose['scale']-(.92 if image_tier=='standard' else 1))<.001, pose
             assert abs(pose['barScale']-pose['scale'])<.001, pose
-            assert abs(pose['shellOpacity']-.8)<.001, pose
+            assert abs(pose['shellOpacity']-(.8 if image_tier=='standard' else 1))<.001, pose
             assert abs(pose['y'])<.5 and pose['opacity']==1, pose
             moving = [frame['y'] for frame in frames if frame['y'] is not None]
             if image_tier=='standard':
@@ -1178,8 +1184,10 @@ def lightbox_depth(page, label):
                 assert abs(pose['radius']-28)<.1, pose
             elif image_tier=='reduced':
                 assert max(moving)<=8.5, moving[:5]
+                assert all(abs(frame['shellOpacity']-1)<.001 for frame in frames), 'Reduced tier dimmed the shell'
             else:
                 assert max(abs(y) for y in moving)<.5, moving[:5]
+                assert all(abs(frame['shellOpacity']-1)<.001 for frame in frames), 'Off tier dimmed the shell'
             assert portal.evaluate('n=>n.contains(document.activeElement)'), 'Viewer lost focus'
             buttons = portal.locator('.yarl__button')
             backgrounds = buttons.evaluate_all('ns=>ns.map(n=>getComputedStyle(n).backgroundColor)')
@@ -1206,6 +1214,7 @@ def lightbox_depth(page, label):
             assert page.locator('[data-app-root]').evaluate('n=>+getComputedStyle(n).opacity')==1
             assert page.locator('[data-app-root]').evaluate("n=>parseFloat(getComputedStyle(n).borderTopLeftRadius)")==0
             assert not page.locator('[data-app-root][data-lightbox-depth]').count()
+            assert not page.locator('body[data-lightbox-backdrop]').count()
             assert not page.locator('[data-app-root]').evaluate('n=>n.inert')
             page.evaluate('window.__lightboxRecording=false')
             results.append({'motion':motion,'image':image_tier,'systemReduced':system_reduced})
@@ -1223,6 +1232,7 @@ def lightbox_depth(page, label):
             assert page.locator('[data-app-root]').evaluate("n=>getComputedStyle(n).transform")=='none'
             assert page.locator('[data-app-root]').evaluate('n=>+getComputedStyle(n).opacity')==1
             assert not page.locator('[data-app-root][data-lightbox-depth]').count()
+            assert not page.locator('body[data-lightbox-backdrop]').count()
         page.go_back()
         assert_clean(page)
         return {'tiers':results,'rapidCloses':3,'shellRestored':True}
