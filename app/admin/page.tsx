@@ -228,15 +228,15 @@ function AdminConsole({ token, role, viewerId }: { token: string; role: Role; vi
         </div>
         {/* The window a section switch slides past (`data-tab-window`): the panel's own region,
             not the scroller — sliding the scroller's width swept the panes across the rail and out
-            past the card. The sections' own sub-tabs slide past it too. On wide layouts the rail
-            is sticky inside its own `ScrollArea`, so `data-tab-window-sticky-rail` lets top-level
-            section switches restore each tab's own scroll offset (or open fresh sections at 0)
-            without disturbing the rail, while `FollowHeight track` (floored by the sibling rail's
-            `data-follow-height-floor`) smoothly follows genuine height changes without mid-card
-            clipping or single-frame bottom-edge snaps. */}
+            past the card. The sections' own sub-tabs slide past it too. `data-tab-window-smooth-top`
+            glides top-level section switches smoothly back to `scrollTop = 0` on both wide and
+            narrow layouts (never snapping the card/rail instantaneously or restoring stale scroll
+            offsets, while nested sub-tabs inside a pane keep their offset), and `FollowHeight track`
+            (floored by the sibling rail's `data-follow-height-floor` and the visible viewport reach)
+            smoothly follows height changes without mid-card clipping or end-of-run snaps. */}
         <div
           data-tab-window=""
-          data-tab-window-sticky-rail={wide ? '' : undefined}
+          data-tab-window-smooth-top=""
           className={`min-w-0 flex-1 p-4 sm:p-6 ${wide ? 'min-h-150' : 'min-h-96'}`}
         >
           <FollowHeight track>

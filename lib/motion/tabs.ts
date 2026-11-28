@@ -4,8 +4,15 @@ import { Component, type RefObject } from 'react';
 import { motionTier } from '@/lib/appearance';
 import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
 import { beginPageTransit } from '@/lib/pageTransit';
+import { scrollAppToTop } from '@/lib/scrollTo';
 import { tabIntent } from '@/lib/tabIntent';
-import { recallTabScroll, rememberTabScroll, tabMayRestore, tabPanelTop } from '@/lib/tabScroll';
+import {
+  recallTabScroll,
+  rememberTabScroll,
+  tabMayRestore,
+  tabPanelTop,
+  tabShouldSmoothScrollTop,
+} from '@/lib/tabScroll';
 import { columnWindow } from '@/lib/tabStrip';
 import { runWhenIdle } from '@/lib/utils';
 import { AXIS_GAP, playSharedAxis, supportsEdgeMask } from './sharedAxis';
@@ -296,6 +303,7 @@ function prepareTabRun(
    * along. There the offset is not touched at all (see `holdFloor`). The threshold is
    * the app bar's 64dp, the smallest chrome this design system treats as a region. */
   const mayRestore = scroller ? tabMayRestore(panel, scroller) : false;
+  const smoothTop = scroller ? tabShouldSmoothScrollTop(panel) : false;
   /* The window the strip slides past: the scroller — or, for panes that live in a bounded region
    * of the page (the admin console's panel, beside its rail inside one card), that region
    * (`data-tab-window`). Sliding a scroller's width there swept the outgoing pane across the rail
@@ -357,11 +365,28 @@ function prepareTabRun(
   if (view) {
     /* Half a window either side: a page scrolled during the run widens the clip a frame later. */
     const margin = Math.max(200, view.height / 2);
-    clip = {
-      leaving: paneClip(leaving, view.top, view.bottom, 0, margin),
-      entering: paneClip(entering, view.top, view.bottom, origin - next, margin),
-      offset: next,
-    };
+    if (smoothTop && origin > 0) {
+      /* Gliding smoothly from `origin` back to `0` moves both panes downward by `origin`, so
+         cover the union of `[origin, 0]` up front to avoid 1-frame clip lag as the page rises. */
+      const unionClip = (pane: HTMLElement): PaneClip | null => {
+        const atZero = paneClip(pane, view.top, view.bottom, origin, margin);
+        const atOrigin = paneClip(pane, view.top, view.bottom, 0, margin);
+        const top = atZero?.top ?? 0;
+        const bottom = atOrigin?.bottom ?? 0;
+        return top > 0 || bottom > 0 ? { top, bottom } : null;
+      };
+      clip = {
+        leaving: unionClip(leaving),
+        entering: unionClip(entering),
+        offset: origin,
+      };
+    } else {
+      clip = {
+        leaving: paneClip(leaving, view.top, view.bottom, 0, margin),
+        entering: paneClip(entering, view.top, view.bottom, origin - next, margin),
+        offset: next,
+      };
+    }
   }
   /* The lean is the panel's own statement (`TabPanes lean`), so the tap and the reactive path
      cannot disagree about it. */
@@ -405,7 +430,7 @@ function prepareTabRun(
      * difference between the tabs' remembered offsets — most of a screen — and would
      * paint over the footer without it. */
     panel.style.overflowY = '';
-    if (scroller) scroller.style.overflowAnchor = '';
+    if (scroller && offsetY !== 0) scroller.style.overflowAnchor = '';
     endTransit();
     panel.removeEventListener('pointerdown', onPress, true);
     panel.removeEventListener('pointerup', onLift, true);
@@ -433,6 +458,12 @@ function prepareTabRun(
       staying.removeAttribute('data-tab-pane-leaving');
       staying.setAttribute('data-tab-pane-entering', '');
     }
+    /* Pin any enclosing `FollowHeight track` synchronously as the leaving pane conceals, before a
+       later `requestAnimationFrame` callback (such as smooth scroll or scrollbar sync) can observe
+       a collapsed intermediate height prior to `ResizeObserver`. */
+    if (typeof CustomEvent === 'function') {
+      panel.dispatchEvent(new CustomEvent('picpony:tab-settle', { bubbles: true }));
+    }
     release();
     if (activeTabRun?.panel === panel) activeTabRun = null;
   };
@@ -441,11 +472,13 @@ function prepareTabRun(
    * *every* way of changing tab: sidebar links, the back button and the `/forum` redirect
    * arrive through the reactive path and never record the tab they are leaving. */
   const commit = () => {
-    rememberTabScroll(panel, from, origin);
+    if (!smoothTop) rememberTabScroll(panel, from, origin);
     if (scroller && offsetY !== 0) {
       // Scroll anchoring would "correct" a deliberate jump; same guard as runScroll.
       scroller.style.overflowAnchor = 'none';
       scroller.scrollTop = next;
+    } else if (smoothTop && scroller && scroller.scrollTop > 0) {
+      scrollAppToTop({ smooth: !instant });
     }
     lastTabTarget.set(panel, to);
   };

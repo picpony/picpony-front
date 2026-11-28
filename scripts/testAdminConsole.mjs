@@ -645,23 +645,28 @@ test('FollowHeight track never clips growing loading panes and holds primed pres
           return this._attrs.has('data-page-loading') ? [{ checkVisibility: () => true }] : [];
         return [];
       },
-      animate(keyframes) {
+      animate(keyframes, options) {
         let resolveFinish;
         const finished = new Promise((r) => {
           resolveFinish = r;
         });
         const anim = {
           keyframes,
+          options,
           cancelled: false,
+          inlineHeightAtCancel: null,
           cancel() {
             this.cancelled = true;
+            this.inlineHeightAtCancel = this._node.style.height;
             resolveFinish();
           },
           finish() {
             resolveFinish();
           },
           finished,
+          _node: null,
         };
+        anim._node = this;
         animations.push(anim);
         return anim;
       },
@@ -792,7 +797,8 @@ test('FollowHeight track never clips growing loading panes and holds primed pres
   await Promise.resolve();
 
   /* 5. Sibling sticky rail floor (`data-follow-height-floor`) prevents mid-card slicing between
-     tabs shorter than the rail, and starts taller growths from the rail's actual bottom edge. */
+     tabs shorter than the rail, `fill: 'both'` prevents end-of-run snap-back, and growing past
+     the viewport bottom lifts the starting height to at least the visible viewport reach. */
   const railFloor = { getBoundingClientRect: () => ({ height: 860 }) };
   const rowParent = {
     _minHeight: 600,
@@ -808,7 +814,7 @@ test('FollowHeight track never clips growing loading panes and holds primed pres
     get scrollHeight() {
       return outerRail.offsetHeight + 160;
     },
-    getBoundingClientRect: () => ({ top: 64, bottom: 964 }),
+    getBoundingClientRect: () => ({ top: 64, bottom: 924 }),
   };
   const fhRail = new FollowHeight({ track: true, children: null });
   const outerRail = makeNode(400, {}, { parentElement: rowParent, scroller });
@@ -816,21 +822,63 @@ test('FollowHeight track never clips growing loading panes and holds primed pres
   fhRail.setNode(outerRail);
   fhRail.setInner(innerRail);
   fhRail.componentDidMount();
+  const railResizeCb = resizeCallbacks.at(-1);
   const resizeRail = (h) => {
     innerRail._height = h;
     outerRail._height = h;
-    resizeCallbacks.at(-1)([{ borderBoxSize: [{ blockSize: h }], contentRect: { height: h } }]);
+    railResizeCb([{ borderBoxSize: [{ blockSize: h }], contentRect: { height: h } }]);
   };
   const beforeRail = animations.length;
   /* Two tabs both under the 812px rail content floor (860 - 48): zero animation, zero clipping. */
   resizeRail(750);
   assert.equal(animations.length, beforeRail, 'tabs within the sticky rail floor never clip or animate');
-  /* Growing past the rail floor animates from 812px (true card bottom), never 552px. */
+  /* Growing past the rail floor animates from 812px (true card bottom), never 552px, with fill: both. */
   resizeRail(1300);
   assert.equal(animations.length, beforeRail + 1);
   assert.deepEqual(plain(animations.at(-1).keyframes), [{ height: '812px' }, { height: '1300px' }]);
+  assert.equal(animations.at(-1).options.fill, 'both', 'WAAPI height animation fills both ways to prevent snap-back');
   animations.at(-1).finish();
   await Promise.resolve();
+  assert.equal(animations.at(-1).cancelled, true, 'completed fill is cancelled after clearing inline height');
+  assert.equal(animations.at(-1).inlineHeightAtCancel, '', 'inline height clears before WAAPI fill cancels');
+
+  /* Growing past the viewport bottom under a short rail (e.g. narrow screen or 2-tab editor rail)
+     starts from the visible viewport reach so arriving content is never clipped mid-screen. */
+  const narrowParent = { _minHeight: 384, _pad: 32 };
+  const narrowScroller = {
+    scrollTop: 0,
+    clientHeight: 740,
+    get scrollHeight() {
+      return outerNarrow.offsetHeight + 200;
+    },
+    getBoundingClientRect: () => ({ top: 104, bottom: 844 }),
+  };
+  const fhNarrow = new FollowHeight({ track: true, children: null });
+  const outerNarrow = makeNode(360, {}, { parentElement: narrowParent, scroller: narrowScroller, top: 205 });
+  const innerNarrow = makeNode(360, {}, { parentElement: narrowParent, scroller: narrowScroller, top: 205 });
+  fhNarrow.setNode(outerNarrow);
+  fhNarrow.setInner(innerNarrow);
+  fhNarrow.componentDidMount();
+  const narrowResizeCb = resizeCallbacks.at(-1);
+  const resizeNarrow = (h) => {
+    innerNarrow._height = h;
+    outerNarrow._height = h;
+    narrowResizeCb([{ borderBoxSize: [{ blockSize: h }], contentRect: { height: h } }]);
+  };
+  const beforeNarrow = animations.length;
+  /* Short-to-short fitting inside the 639px viewport reach (844 - 205) animates smoothly from 360. */
+  resizeNarrow(500);
+  assert.equal(animations.length, beforeNarrow + 1);
+  assert.deepEqual(plain(animations.at(-1).keyframes), [{ height: '360px' }, { height: '500px' }]);
+  animations.at(-1).finish();
+  await Promise.resolve();
+  /* Growing past the viewport reach lifts the start to 639px so no visible portion is clipped. */
+  resizeNarrow(2000);
+  assert.equal(animations.length, beforeNarrow + 2);
+  assert.deepEqual(plain(animations.at(-1).keyframes), [{ height: '639px' }, { height: '2000px' }]);
+  animations.at(-1).finish();
+  await Promise.resolve();
+
   /* Returning to a primed tall tab with restored scrollTop=500 releases synchronously via
      `picpony:tab-play` without clamping below the restored viewport reach. */
   resizeRail(400);
@@ -844,7 +892,23 @@ test('FollowHeight track never clips growing loading panes and holds primed pres
   innerRail.dispatchEvent({ type: 'picpony:tab-play', detail: { scrollTop: 500 } });
   assert.equal(animations.length, beforePlay + 1, 'picpony:tab-play releases primed hold synchronously');
   const playStart = parseFloat(animations.at(-1).keyframes[0].height);
-  assert.ok(playStart >= 1350, `restored scroll floor (${playStart}px) keeps scrollTop=500 reachable`);
+  assert.equal(playStart, 1288, `restored scroll floor (${playStart}px) keeps scrollTop=500 reachable`);
+  animations.at(-1).finish();
+  await Promise.resolve();
+
+  /* `picpony:tab-settle` pins and animates synchronously before ResizeObserver fires, and the
+     following duplicate ResizeObserver notification does not restart the running animation. */
+  innerRail.removeAttribute('data-tab-pane-leaving');
+  innerRail._height = 400;
+  outerRail._height = 400;
+  const beforeSettle = animations.length;
+  innerRail.dispatchEvent({ type: 'picpony:tab-settle' });
+  assert.equal(animations.length, beforeSettle + 1, 'picpony:tab-settle starts shrink synchronously');
+  assert.equal(outerRail.style.height, '1500px', 'outer height is pinned synchronously before rAF');
+  resizeRail(400);
+  assert.equal(animations.length, beforeSettle + 1, 'duplicate ResizeObserver echo does not restart shrink');
+  animations.at(-1).finish();
+  await Promise.resolve();
 });
 
 test('admin registry loads panels lazily without Suspense throttling and recovers on chunk failure', async () => {
@@ -946,7 +1010,7 @@ test('admin registry loads panels lazily without Suspense throttling and recover
   assert.equal(ready.type, Loaded);
 });
 
-test('admin console wraps TabPanes in FollowHeight floored by the sticky rail and restores scroll for top-level panels', () => {
+test('admin console wraps TabPanes in FollowHeight floored by the sticky rail and smoothly glides top-level switches to top', () => {
   const adminPage = readFileSync(path.join(root, 'app/admin/page.tsx'), 'utf8');
   assert.match(adminPage, /<FollowHeight track>/, 'admin TabPanes uses FollowHeight track to avoid height snaps');
   assert.match(
@@ -954,28 +1018,51 @@ test('admin console wraps TabPanes in FollowHeight floored by the sticky rail an
     /data-follow-height-floor=""/,
     'wide sticky rail declares data-follow-height-floor so FollowHeight never slices at min-h-150',
   );
-  assert.match(adminPage, /data-tab-window-sticky-rail=\{wide \? '' : undefined\}/);
+  assert.match(adminPage, /data-tab-window-smooth-top=""/);
+  assert.doesNotMatch(adminPage, /data-tab-window-sticky-rail/);
 
   const tabScroll = {};
   const scrollSource = ts.transpileModule(readFileSync(path.join(root, 'lib/tabScroll.ts'), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
+  let fakeScroller = {
+    scrollTop: 320,
+    scrollHeight: 2000,
+    clientHeight: 800,
+    getBoundingClientRect: () => ({ top: 0 }),
+  };
   vm.runInNewContext(scrollSource, {
     exports: tabScroll,
-    require: () => ({ getAppScroller: () => null }),
+    require: () => ({ getAppScroller: () => fakeScroller }),
   });
 
-  const scroller = { scrollTop: 400, getBoundingClientRect: () => ({ top: 0 }) };
-  const makePanel = ({ stickyRail, top }) => ({
+  const makePanel = ({ smoothTop, nested = false, top = 48 }) => ({
     closest: (selector) =>
       selector === '[data-tab-window]'
-        ? { hasAttribute: (attr) => stickyRail && attr === 'data-tab-window-sticky-rail' }
+        ? { hasAttribute: (attr) => smoothTop && attr === 'data-tab-window-smooth-top' }
         : null,
+    parentElement: {
+      closest: (selector) => (selector === '[data-tab-panel]' && nested ? {} : null),
+    },
     nextElementSibling: null,
-    getBoundingClientRect: () => ({ top: top - scroller.scrollTop }),
+    getBoundingClientRect: () => ({ top: top - fakeScroller.scrollTop }),
   });
 
-  assert.equal(tabScroll.tabMayRestore(makePanel({ stickyRail: true, top: 48 }), scroller), true);
-  assert.equal(tabScroll.tabMayRestore(makePanel({ stickyRail: true, top: 140 }), scroller), false);
-  assert.equal(tabScroll.tabMayRestore(makePanel({ stickyRail: false, top: 48 }), scroller), false);
+  /* Bounded admin windows never snap-restore per-tab offsets. */
+  assert.equal(tabScroll.tabMayRestore(makePanel({ smoothTop: true, top: 48 }), fakeScroller), false);
+  assert.equal(tabScroll.tabMayRestore(makePanel({ smoothTop: false, top: 48 }), fakeScroller), false);
+
+  /* Top-level admin switches glide smoothly to 0 on both wide (top=48) and narrow (top=97) layouts;
+     nested sub-tabs inside a pane keep the reader's scroll offset untouched. */
+  assert.equal(tabScroll.tabShouldSmoothScrollTop(makePanel({ smoothTop: true, top: 48 })), true);
+  assert.equal(tabScroll.tabShouldSmoothScrollTop(makePanel({ smoothTop: true, top: 120 })), true);
+  assert.equal(tabScroll.tabShouldSmoothScrollTop(makePanel({ smoothTop: true, nested: true, top: 180 })), false);
+  assert.equal(tabScroll.tabShouldSmoothScrollTop(makePanel({ smoothTop: false, top: 48 })), false);
+
+  /* Pre-engine fallback still returns top-level admin switches to 0 and leaves nested sub-tabs still. */
+  fakeScroller.scrollTop = 320;
+  tabScroll.applyInstantTabScroll(makePanel({ smoothTop: true, nested: true }), 'shop-purchases');
+  assert.equal(fakeScroller.scrollTop, 320);
+  tabScroll.applyInstantTabScroll(makePanel({ smoothTop: true }), 'welcome');
+  assert.equal(fakeScroller.scrollTop, 0);
 });

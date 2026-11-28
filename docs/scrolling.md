@@ -64,6 +64,7 @@ A cold load must not hide already painted SSR cards when the motion engine arriv
 Tab memory is keyed by pathname, tab-group position and tab name. Traversal retains it, a push clears that pathname, and a session change clears all tab offsets.
 
 - Move the scroller only when the panel is effectively the page.
+- Bounded `[data-tab-window-smooth-top]` consoles such as `/admin` do not snap or restore per-tab offsets; top-level section switches glide smoothly to `0` through `scrollAppToTop` (instant under the off tier and `applyInstantTabScroll`), while nested sub-tabs inside a pane keep the current offset.
 - If shared chrome above the panel exceeds `TAB_SHARED_CHROME_PX` (64 dp), keep the offset except for the settled-height clamp.
 - A panel-page tab with no remembered offset uses zero; it must not inherit the previous tab's bottom.
 - Record the outgoing offset before React commits, including reactive switches reached through navigation.

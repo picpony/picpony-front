@@ -138,6 +138,12 @@ function parentFloorHeight(node: HTMLElement): number {
   return Math.max(0, floor - pad);
 }
 
+function parentPaddingBottom(node: HTMLElement): number {
+  const parent = node.parentElement;
+  if (!parent || typeof getComputedStyle !== 'function') return 0;
+  return parseFloat(getComputedStyle(parent).paddingBottom) || 0;
+}
+
 /**
  * When a growing transition happens while the page scroller is scrolled down (for example returning
  * to a previously scrolled tall tab), never pin the box shorter than what the active scroll offset
@@ -154,10 +160,27 @@ function requiredScrollFloor(node: HTMLElement, targetScrollTop?: number): numbe
   const nodeRect = node.getBoundingClientRect();
   /* `nodeRect.top` reflects `scroller.scrollTop`; adjust if a primed switch is about to scroll to `scrollTop`. */
   const shift = scrollTop - scroller.scrollTop;
-  const visibleReach = Math.ceil(scrollerRect.bottom - (nodeRect.top - shift));
+  const visibleReach = Math.ceil(scrollerRect.bottom - (nodeRect.top - shift) - parentPaddingBottom(node));
   const outside = scroller.scrollHeight - node.offsetHeight;
   const scrollNeed = Math.ceil(scrollTop + scroller.clientHeight - outside);
   return Math.max(0, visibleReach, scrollNeed);
+}
+
+/**
+ * When a tracked box grows past the bottom of the app viewport (such as entering a tall admin tab
+ * on a narrow screen or under a short rail), start the animation at least at the visible viewport
+ * reach so arriving content is never clipped mid-card and expanded downward from the middle.
+ * Short-to-short transitions whose destination fits inside the viewport keep animating from `start`.
+ */
+function visibleGrowthFloor(node: HTMLElement, end: number): number {
+  if (typeof node.closest !== 'function') return 0;
+  const scroller = node.closest<HTMLElement>('.app-scroller');
+  if (!scroller) return 0;
+  const visibleReach = Math.max(
+    0,
+    Math.ceil(scroller.getBoundingClientRect().bottom - node.getBoundingClientRect().top),
+  );
+  return end > visibleReach + 0.5 ? visibleReach : 0;
 }
 
 export default class FollowHeight extends Component<FollowHeightProps> {
@@ -166,6 +189,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     this.node = node;
   };
   private run: Animation | null = null;
+  private targetEnd: number | null = null;
   private inner: HTMLDivElement | null = null;
   private readonly setInner = (node: HTMLDivElement | null) => {
     this.inner = node;
@@ -181,6 +205,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
   private holdFrame = 0;
   private mutations: MutationObserver | null = null;
   private stopTabPlay: (() => void) | null = null;
+  private stopTabSettle: (() => void) | null = null;
 
   componentDidMount() {
     if (this.props.track) this.observe();
@@ -200,6 +225,53 @@ export default class FollowHeight extends Component<FollowHeightProps> {
   }
 
   /**
+   * Synchronize the outer box to `to` (the inner box's current natural height). Called both by
+   * `ResizeObserver` and synchronously on `picpony:tab-settle` so the box is pinned before any
+   * `requestAnimationFrame` callback (such as a smooth scroll or scrollbar sync) sees a collapsed
+   * intermediate height when a leaving pane is concealed.
+   */
+  private syncHeight(node: HTMLDivElement, inner: HTMLDivElement, to: number) {
+    if (motionTier('list') === 'off' || hasOwnedLayoutMotion(inner)) {
+      this.settled = to;
+      this.endHold();
+      return this.stop();
+    }
+    if (this.holding) {
+      if (this.shouldReleaseHold(inner, to)) this.release();
+      return;
+    }
+    const floor = parentFloorHeight(node);
+    const end = Math.max(to, floor);
+    /* A synchronous `picpony:tab-settle` starts the shrink before `ResizeObserver` fires for the
+       same frame; skip the observer's duplicate notification so the running spring is not reset. */
+    if (
+      this.run &&
+      this.settled !== null &&
+      Math.abs(to - this.settled) < 0.5 &&
+      this.targetEnd !== null &&
+      Math.abs(end - this.targetEnd) < 0.5
+    ) {
+      return;
+    }
+    const from = this.run ? node.getBoundingClientRect().height : this.settled;
+    this.settled = to;
+    if (from === null) return this.stop();
+    let start = Math.max(from, floor);
+    if (end > start) {
+      start = Math.min(end, Math.max(start, requiredScrollFloor(node), visibleGrowthFloor(node, end)));
+    }
+    if (Math.abs(end - start) < 0.5) return this.stop();
+    if (hasPrimedTab(inner) || (unsettled(inner) && end <= start)) {
+      return this.hold(node, inner, start);
+    }
+    this.stop();
+    /* Pinned inline as well as animated: the observer's own re-layout then lays the page out at
+       the old height in this frame, whatever the engine does with an animation created this late. */
+    node.style.height = `${start}px`;
+    this.animate(node, start, end);
+  }
+
+  /**
    * `track`: the content box is observed and the outer box follows it. At rest the outer box is
    * `auto`, so by the time the observer is told the layout already holds the new height; the run
    * starts from the height that was on screen (the running one, mid-run), before that frame paints.
@@ -208,38 +280,21 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     const inner = this.inner;
     if (!inner || typeof ResizeObserver === 'undefined') return;
     this.settled = inner.getBoundingClientRect().height;
+    if (typeof inner.addEventListener === 'function') {
+      const onTabSettle = () => {
+        const node = this.node;
+        if (!node || !this.inner) return;
+        this.syncHeight(node, this.inner, this.inner.getBoundingClientRect().height);
+      };
+      inner.addEventListener('picpony:tab-settle', onTabSettle);
+      this.stopTabSettle = () => inner.removeEventListener('picpony:tab-settle', onTabSettle);
+    }
     const observer = new ResizeObserver((entries) => {
       const entry = entries[entries.length - 1];
       const node = this.node;
       if (!entry || !node) return;
       const to = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
-      if (motionTier('list') === 'off' || hasOwnedLayoutMotion(inner)) {
-        this.settled = to;
-        this.endHold();
-        return this.stop();
-      }
-      if (this.holding) {
-        if (this.shouldReleaseHold(inner, to)) this.release();
-        return;
-      }
-      const from = this.run ? node.getBoundingClientRect().height : this.settled;
-      this.settled = to;
-      if (from === null) return this.stop();
-      const floor = parentFloorHeight(node);
-      const end = Math.max(to, floor);
-      let start = Math.max(from, floor);
-      if (end > start) {
-        start = Math.min(end, Math.max(start, requiredScrollFloor(node)));
-      }
-      if (Math.abs(end - start) < 0.5) return this.stop();
-      if (hasPrimedTab(inner) || (unsettled(inner) && end <= start)) {
-        return this.hold(node, inner, start);
-      }
-      this.stop();
-      /* Pinned inline as well as animated: the observer's own re-layout then lays the page out at
-         the old height in this frame, whatever the engine does with an animation created this late. */
-      node.style.height = `${start}px`;
-      this.animate(node, start, end);
+      this.syncHeight(node, inner, to);
     });
     observer.observe(inner);
     this.observer = observer;
@@ -317,7 +372,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     const end = Math.max(to, floor);
     let from = held;
     if (end > from) {
-      from = Math.min(end, Math.max(from, requiredScrollFloor(node, targetScrollTop)));
+      from = Math.min(end, Math.max(from, requiredScrollFloor(node, targetScrollTop), visibleGrowthFloor(node, end)));
     }
     if (Math.abs(end - from) < 0.5) {
       node.style.clipPath = '';
@@ -363,24 +418,32 @@ export default class FollowHeight extends Component<FollowHeightProps> {
   private animate(node: HTMLDivElement, from: number, to: number) {
     node.setAttribute('data-layout-owned', '');
     node.style.clipPath = 'inset(-100vmax -100vmax 0 -100vmax)';
-    const run = node.animate(
-      [{ height: `${from}px` }, { height: `${to}px` }],
-      springTiming(this.props.spring ?? 'layout', 'list'),
-    );
+    /* `fill: 'both'` holds `to` past animation completion until `release()` clears the inline
+       `height: ${from}px` pin and cancels the animation in the same microtask — preventing a
+       single-frame snap back to `from` at the end of every tracked shrink or growth. */
+    const run = node.animate([{ height: `${from}px` }, { height: `${to}px` }], {
+      ...springTiming(this.props.spring ?? 'layout', 'list'),
+      fill: 'both',
+    });
     const release = () => {
       if (this.run !== run) return;
       this.run = null;
+      this.targetEnd = null;
       node.removeAttribute('data-layout-owned');
       node.style.clipPath = '';
       if (this.props.track) node.style.height = '';
+      run.cancel();
     };
     run.finished.then(release, release);
     this.run = run;
+    this.targetEnd = to;
   }
 
   componentWillUnmount() {
     this.observer?.disconnect();
     this.observer = null;
+    this.stopTabSettle?.();
+    this.stopTabSettle = null;
     this.endHold();
     this.stop();
   }
@@ -388,6 +451,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
   private stop() {
     const run = this.run;
     this.run = null;
+    this.targetEnd = null;
     run?.cancel();
     if (this.node) {
       this.node.removeAttribute('data-layout-owned');

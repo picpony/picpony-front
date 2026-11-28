@@ -86,24 +86,38 @@ export function tabPanelTop(panel: HTMLElement, scroller: HTMLElement) {
 }
 
 /**
- * Whether a switch on this panel may move the page to the arriving tab's own offset: only when the
- * panel *is* the page — no more than an app bar of shared chrome above it — and it is neither in a
- * bounded region (`data-tab-window`, unless that region's rail is sticky via
- * `data-tab-window-sticky-rail`, where switching top-level sections leaves the rail anchored) nor
- * paired with shared controls below it (`data-tab-follower`). Nested sub-tabs inside a sticky-rail
- * window still sit below their section header (`tabPanelTop > TAB_SHARED_CHROME_PX`) and therefore
- * keep the scroller still.
+ * Whether a switch on this panel may jump the page to the arriving tab's remembered offset: only
+ * when the panel *is* the page — no more than an app bar of shared chrome above it — and it is
+ * neither in a bounded region (`data-tab-window`) nor paired with shared controls below it
+ * (`data-tab-follower`). Bounded consoles such as `/admin` use `tabShouldSmoothScrollTop` instead
+ * so switching sections never snaps the card or rail in one frame.
  */
 export function tabMayRestore(panel: HTMLElement, scroller: HTMLElement) {
-  const bounded = panel.closest<HTMLElement>('[data-tab-window]');
-  if (bounded && !bounded.hasAttribute?.('data-tab-window-sticky-rail')) return false;
+  if (panel.closest('[data-tab-window]')) return false;
   if (panel.nextElementSibling?.hasAttribute('data-tab-follower')) return false;
   return tabPanelTop(panel, scroller) <= TAB_SHARED_CHROME_PX;
+}
+
+/**
+ * Whether a switch on this panel should glide the page scroller smoothly back to `0` instead of
+ * snapping synchronously or leaving a shorter arriving section scrolled above the viewport:
+ * top-level panels inside a `[data-tab-window-smooth-top]` region (the admin console on both wide
+ * and narrow layouts). Nested sub-tab panels sit inside an ancestor `[data-tab-panel]` and keep
+ * the reader's current offset untouched.
+ */
+export function tabShouldSmoothScrollTop(panel: HTMLElement): boolean {
+  const bounded = panel.closest<HTMLElement>('[data-tab-window]');
+  if (!bounded || !bounded.hasAttribute?.('data-tab-window-smooth-top')) return false;
+  return !panel.parentElement?.closest?.('[data-tab-panel]');
 }
 
 export function applyInstantTabScroll(panel: HTMLElement, to: string) {
   const scroller = getAppScroller();
   if (!scroller) return;
+  if (tabShouldSmoothScrollTop(panel)) {
+    if (scroller.scrollTop > 0) scroller.scrollTop = 0;
+    return;
+  }
   if (!tabMayRestore(panel, scroller)) return;
   /* `?? 0`, matching the animated switch's fallback (`runTabTransition`, lib/motion.ts): on a
      panel that is the page, a tab with no
