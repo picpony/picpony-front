@@ -34,6 +34,7 @@ import {
   MdRefresh,
   MdSearch,
   MdSend,
+  MdStop,
   MdTaskAlt,
   MdVerifiedUser,
 } from 'react-icons/md';
@@ -722,13 +723,14 @@ function Conversation({
 
   const messages = history ? state.messages : state.messages.slice(-RECENT_MESSAGE_COUNT);
   const hiddenCount = history ? 0 : Math.max(0, state.messages.length - messages.length);
-  const canAttachImages = state.available && !state.loading && !state.busy && !state.pending;
+  const canStop = Boolean(state.task && !state.task.pending_id && !state.pending);
+  const canAttachImages = state.available && !state.loading && !state.busy && !state.pending && !canStop;
   const attachmentSlotsUsed = state.attachments.length + compressingCount;
   const canSend =
     state.available &&
     !state.loading &&
     !state.busy &&
-    !state.task?.pending_id &&
+    !state.task &&
     quota.data?.user_enabled !== false &&
     (state.pending !== null || quota.data?.remaining !== 0);
   const hasDraftContent = Boolean(
@@ -1464,14 +1466,18 @@ function Conversation({
                   onPointerDown={(event) => event.preventDefault()}
                   disabled={state.busy || Boolean(state.pending)}
                   aria-label={`移除图片 ${idx + 1}`}
+                  data-ripple="inner"
                   className={cn(
                     'touch-target absolute -top-2 -right-2 z-10 inline-flex size-6 items-center justify-center rounded-full',
                     'bg-inverse-surface text-inverse-on-surface shadow-e1 forced-boundary',
-                    'cursor-pointer select-none touch-manipulation transition-transform spring-fast-spatial active:scale-90',
+                    'select-none touch-manipulation transition-transform spring-fast-spatial',
                     'focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
-                    (state.busy || Boolean(state.pending)) && 'cursor-not-allowed disabled-content',
+                    state.busy || Boolean(state.pending)
+                      ? 'cursor-not-allowed disabled-content'
+                      : 'state-layer cursor-pointer active:scale-90 no-motion:active:scale-100',
                   )}
                 >
+                  <span data-ripple-host="" aria-hidden="true" />
                   <MdClose size={ICON.dense} aria-hidden="true" />
                 </button>
               </div>
@@ -1577,19 +1583,39 @@ function Conversation({
             onKeyDown={handleComposerKeyDown}
             onPaste={handleComposerPaste}
           />
-          <IconButton
-            type="submit"
-            variant="filled"
-            size="md"
-            shape="square"
-            className="touch-size rounded-r-lg rounded-l-xs"
-            /* Pressing it must not take focus from the field — that closes a phone's keyboard. */
-            onPointerDown={(event) => event.preventDefault()}
-            loading={submittingPending}
-            disabled={!submittingPending && !canSubmit}
-            aria-label={state.pending ? '重试发送' : '发送'}
-            icon={state.pending ? <MdRefresh /> : <MdSend />}
-          />
+          {canStop ? (
+            <IconButton
+              key="stop"
+              type="button"
+              variant="filled"
+              size="md"
+              shape="square"
+              className="touch-size rounded-r-lg rounded-l-xs"
+              /* Pressing it must not take focus from the field — that closes a phone's keyboard. */
+              onPointerDown={(event) => event.preventDefault()}
+              loading={state.cancelling}
+              disabled={state.cancelling}
+              onClick={() => void session.cancel()}
+              aria-label="停止生成"
+              tooltip="停止生成"
+              icon={<MdStop />}
+            />
+          ) : (
+            <IconButton
+              key="send"
+              type="submit"
+              variant="filled"
+              size="md"
+              shape="square"
+              className="touch-size rounded-r-lg rounded-l-xs"
+              /* Pressing it must not take focus from the field — that closes a phone's keyboard. */
+              onPointerDown={(event) => event.preventDefault()}
+              loading={submittingPending}
+              disabled={!submittingPending && !canSubmit}
+              aria-label={state.pending ? '重试发送' : '发送'}
+              icon={state.pending ? <MdRefresh /> : <MdSend />}
+            />
+          )}
         </form>
 
         {showFooterHint && (

@@ -257,6 +257,26 @@ export async function assistantChat(
   return { task_id: taskId };
 }
 
+/**
+ * `POST /me/assistant/tasks/cancellation {task_id}` — cancels a queued, running, or parked turn.
+ * Releases the quota hold at zero cost, scrubs any active turn images, and closes the live stream.
+ */
+export async function cancelAssistantTask(
+  token: string,
+  taskId: string,
+): Promise<{ status: string; quota?: AssistantQuota }> {
+  const data = await call<{ success: boolean; status?: string; quota?: QuotaWire }>(
+    'POST',
+    '/me/assistant/tasks/cancellation',
+    token,
+    { json: { task_id: taskId } },
+  ).catch(refusal);
+  return {
+    status: typeof data.status === 'string' ? data.status : 'cancelled',
+    ...(data.quota ? { quota: parseQuota(data.quota) } : {}),
+  };
+}
+
 /** Validate one `data:` frame. An unknown type is ignored so the browser can outlive the server. */
 export function parseStreamEvent(raw: unknown): AssistantStreamEvent | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;

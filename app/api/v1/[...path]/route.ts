@@ -66,9 +66,9 @@ const BODY_STALLED = 'request body stalled';
  * `BODY_IDLE_MS`) and carry the client's declared `Content-Length` upstream instead.
  */
 const BUFFERED_BODY_MAX = 1024 * 1024;
-/** Assistant multimodal chat carries up to 4 compressed base64 images (~1.2–2.8 MiB JSON);
+/** Assistant multimodal chat carries up to 4 compressed base64 images (backend limit 6 MiB);
  *  buffer it whole with an explicit Content-Length so WAFs never block it as chunked JSON. */
-const ASSISTANT_CHAT_BODY_MAX = 4 * 1024 * 1024;
+const ASSISTANT_CHAT_BODY_MAX = 6 * 1024 * 1024;
 const BODY_TOO_LARGE = 'request body too large';
 
 /** Admin writes that change what the public site status (`get_site_status`) answers. */

@@ -395,6 +395,8 @@ test("interact_page reads its control from the claim's request ({control: the mo
     },
     setTimeout,
     clearTimeout,
+    requestAnimationFrame: (fn) => setTimeout(fn, 0),
+    cancelAnimationFrame: (id) => clearTimeout(id),
   };
   globalThis.document ??= {
     cookie: '',
@@ -674,7 +676,7 @@ test('parseState preserves multimodal image metadata including image-only user m
   assert.equal('images' in state.messages[1], false);
 });
 
-test('proxy route buffers multimodal /me/assistant/chat payloads up to 4 MiB whole without chunking', async () => {
+test('proxy route buffers multimodal /me/assistant/chat payloads up to 6 MiB whole without chunking', async () => {
   const { readFileSync } = await import('node:fs');
   const path = await import('node:path');
   const vm = await import('node:vm');
@@ -727,7 +729,7 @@ test('proxy route buffers multimodal /me/assistant/chat payloads up to 4 MiB who
     },
   });
 
-  const payload = JSON.stringify({ message: '看图', images: [{ data: 'A'.repeat(2 * 1024 * 1024) }] });
+  const payload = JSON.stringify({ message: '看图', images: [{ data: 'A'.repeat(5 * 1024 * 1024) }] });
   const payloadBytes = Buffer.byteLength(payload, 'utf8');
   const req = new Request('https://app.invalid/api/v1/me/assistant/chat', {
     method: 'POST',
@@ -741,7 +743,156 @@ test('proxy route buffers multimodal /me/assistant/chat payloads up to 4 MiB who
   assert.equal(
     Object.prototype.toString.call(captured.body),
     '[object ArrayBuffer]',
-    '2 MiB multimodal assistant payload goes upstream buffered with Content-Length',
+    '5 MiB multimodal assistant payload goes upstream buffered with Content-Length (<= 6 MiB cap)',
   );
   assert.equal(captured.body.byteLength, payloadBytes);
+});
+
+test('session.cancel() stops a streaming turn via /me/assistant/tasks/cancellation without an error banner', async () => {
+  const values = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => values.get(k) ?? null,
+    setItem: (k, v) => values.set(k, String(v)),
+    removeItem: (k) => values.delete(k),
+  };
+  globalThis.window = {
+    location: { pathname: '/policy', search: '' },
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {
+      return true;
+    },
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame: (fn) => setTimeout(fn, 0),
+    cancelAnimationFrame: (id) => clearTimeout(id),
+  };
+  globalThis.document = {
+    cookie: '',
+    hidden: false,
+    title: 'PicPony',
+    visibilityState: 'visible',
+    addEventListener() {},
+    removeEventListener() {},
+    querySelectorAll: () => [],
+  };
+
+  const { writeUserInfo } = await import('../lib/hooks.ts');
+  const { createAssistantSession } = await import('../lib/assistant/session.ts');
+  writeUserInfo({ token: 'tok-cancel', csrfToken: 'csrf-cancel' });
+
+  const taskId = T(77);
+  const quotaPayload = {
+    enabled: true,
+    user_enabled: true,
+    revision: 2,
+    config_revision: 1,
+    daily_points: 10,
+    points_per_coin: 5,
+    daily_remaining: 10,
+    purchased_remaining: 5,
+    remaining: 15,
+    reserved: 0,
+    coins: 20,
+  };
+
+  let cancelled = false;
+  let cancelBody = null;
+  let streamAborted = false;
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const path = new URL(url, 'http://localhost').pathname;
+    if (path === '/api/v1/me/assistant/runtime') {
+      return Response.json({ model_configured: true, quota: quotaPayload });
+    }
+    if (path === '/api/v1/me/assistant/quota') {
+      return Response.json(quotaPayload);
+    }
+    if (path === '/api/v1/me/assistant/state') {
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      if (body.task_id) {
+        return Response.json({
+          task: {
+            id: body.task_id,
+            status: cancelled ? 'cancelled' : 'running',
+            result: { reply: '', thinking: '', ok: false },
+            client_calls: [],
+          },
+        });
+      }
+      return Response.json({ messages: [], tasks: [], client_calls: [] });
+    }
+    if (path === '/api/v1/me/assistant/chat') {
+      return Response.json({ success: true, task_id: taskId });
+    }
+    if (path === `/api/v1/me/assistant/tasks/${taskId}/events`) {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('data: {"type":"delta","text":"正在生成内容"}\n\n'));
+          init.signal?.addEventListener(
+            'abort',
+            () => {
+              streamAborted = true;
+              try {
+                controller.close();
+              } catch {}
+            },
+            { once: true },
+          );
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    }
+    if (path === '/api/v1/me/assistant/tasks/cancellation') {
+      cancelBody = JSON.parse(String(init.body));
+      cancelled = true;
+      return Response.json({
+        success: true,
+        status: 'cancelled',
+        message: '已取消这次操作',
+        quota: quotaPayload,
+      });
+    }
+    throw new Error(`Unexpected fetch in cancel test: ${path}`);
+  };
+
+  try {
+    const session = createAssistantSession('tok-cancel', '99', {
+      active: () => true,
+      navigate: async () => {},
+    });
+    session.setActive(true);
+    await session.restore();
+    session.setDraft('帮我写一段很长的回复');
+    const sendPromise = session.send();
+
+    for (let i = 0; i < 40; i += 1) {
+      if (session.getSnapshot().task?.id === taskId && session.getSnapshot().streamingActive) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.equal(session.getSnapshot().task?.id, taskId, 'active task is visible before cancel');
+    assert.equal(session.getSnapshot().busy, true, 'session is busy while follow() runs');
+
+    await session.cancel();
+    await sendPromise;
+
+    const final = session.getSnapshot();
+    assert.deepEqual(cancelBody, { task_id: taskId }, 'posts exact { task_id } to /tasks/cancellation');
+    assert.equal(streamAborted, true, 'aborts live SSE stream immediately');
+    assert.equal(final.task, null);
+    assert.equal(final.busy, false);
+    assert.equal(final.cancelling, false);
+    assert.equal(final.live.length, 0);
+    assert.equal(final.error, '', 'user-initiated stop does not trigger an ErrorRetry banner');
+    assert.equal(final.status, '已停止生成');
+    session.dispose();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

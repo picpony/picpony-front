@@ -4,6 +4,7 @@ import {
   AssistantRefusal,
   assertAssistantAccount,
   assistantChat,
+  cancelAssistantTask,
   clearAssistantHistory,
   decideAssistantAction,
   deleteAssistantMessage,
@@ -64,6 +65,8 @@ export interface AssistantSnapshot {
   available: boolean;
   loading: boolean;
   busy: boolean;
+  /** True while a user-initiated stop/cancel request for the active turn is in flight. */
+  cancelling: boolean;
   /** True while an SSE connection is actively tailing a running turn (including after page reload). */
   streamingActive: boolean;
   messages: AssistantMessage[];
@@ -92,6 +95,7 @@ const INITIAL: AssistantSnapshot = {
   available: false,
   loading: false,
   busy: false,
+  cancelling: false,
   streamingActive: false,
   messages: [],
   draft: '',
@@ -160,6 +164,9 @@ export function createAssistantSession(
   let approvals: TaskApproval[] = [];
   /** Issued client calls this document has already taken up (the runner dedupes in-flight ones too). */
   const handled = new Set<string>();
+  /** Task ids the visitor explicitly stopped via `cancel()` so settlement shows a calm notice instead of an error. */
+  const cancelledTasks = new Set<string>();
+  let cancelInFlight = false;
   /** In-memory compressed images held for an in-flight / unconfirmed `pending` send (never written to localStorage). */
   let pendingAttachmentItems: CompressedAssistantImage[] = [];
   /** Object URLs created for this session's attachments/messages, revoked cleanly on removal/clear/dispose. */
@@ -394,6 +401,7 @@ export function createAssistantSession(
 
   function settleTurn(turn: AssistantTaskPoll) {
     flushPendingDeltas();
+    const userStopped = turn.status === 'cancelled' && cancelledTasks.has(turn.id);
     const finished = turn.status === 'done';
     const text = finished ? usableReply(turn.reply) : '';
     const liveThinking = snapshot.live
@@ -405,18 +413,21 @@ export function createAssistantSession(
     if (text || tools.length) add('assistant', text, '', tools, thinking || undefined);
     publish({
       task: null,
+      cancelling: false,
       streaming: '',
       streamingActive: false,
       tools: [],
       live: [],
-      status: '',
+      status: userStopped ? '已停止生成' : '',
       /* A turn that ends without readable words is a failure, not an empty bubble. A failed
-         or cancelled turn names its state; a "done" turn with nothing usable says so. */
-      error: finished
-        ? text || tools.length
-          ? ''
-          : '彩彩 AI 未返回有效回复，请重新发送'
-        : (ENDED[turn.status] ?? '彩彩 AI 未能完成此次请求，请稍后再试'),
+         or cancelled turn names its state unless the visitor explicitly stopped it. */
+      error: userStopped
+        ? ''
+        : finished
+          ? text || tools.length
+            ? ''
+            : '彩彩 AI 未返回有效回复，请重新发送'
+          : (ENDED[turn.status] ?? '彩彩 AI 未能完成此次请求，请稍后再试'),
     });
     stopStream();
   }
@@ -561,8 +572,10 @@ export function createAssistantSession(
     let nextReconnectAt = 0;
     for (;;) {
       assertCurrent();
+      if (cancelledTasks.has(taskId) && snapshot.task?.id !== taskId) return;
       const turn = await pollAssistantTask(token, taskId, controller.signal);
       assertCurrent();
+      if (cancelledTasks.has(taskId) && snapshot.task?.id !== taskId) return;
       if (turn.status === 'waiting_confirmation') {
         stopStream();
         await showPending(taskId);
@@ -951,6 +964,58 @@ export function createAssistantSession(
         });
         await follow(turn.task_id);
       });
+    },
+    /**
+     * Stop the currently running/queued turn (`POST /me/assistant/tasks/cancellation`).
+     * Runs outside `run()` because `send()` holds `snapshot.busy = true` while `follow()` is active.
+     */
+    async cancel() {
+      const task = snapshot.task;
+      if (disposed || cancelInFlight || !task || task.pending_id) return;
+      const taskId = task.id;
+      cancelInFlight = true;
+      cancelledTasks.add(taskId);
+      publish({ cancelling: true, error: '' });
+      try {
+        assertCurrent();
+        const result = await cancelAssistantTask(token, taskId);
+        assertCurrent();
+        if (result.quota) assistantQuota.write({ token }, result.quota);
+        else assistantQuota.expire({ token });
+        if (result.status === 'cancelled') {
+          stopStream();
+          publish({
+            task: null,
+            cancelling: false,
+            streaming: '',
+            streamingActive: false,
+            tools: [],
+            live: [],
+            status: '已停止生成',
+            error: '',
+          });
+          wakePoll();
+        } else {
+          /* The turn already completed right before cancel landed; let poll/settle deliver it cleanly. */
+          cancelledTasks.delete(taskId);
+          publish({ cancelling: false });
+          wakePoll();
+          if (!snapshot.busy && snapshot.task?.id === taskId) void settleRestoredTurn(taskId);
+        }
+      } catch (error) {
+        cancelledTasks.delete(taskId);
+        if (!disposed && !isAborted(error)) {
+          try {
+            assertCurrent();
+            publish({ cancelling: false, error: apiErrorMessage(error) });
+          } catch {
+            /* Another account owns the screen now. */
+          }
+        }
+      } finally {
+        cancelInFlight = false;
+        if (!disposed && snapshot.cancelling) publish({ cancelling: false });
+      }
     },
     decide(decision: 'confirm' | 'reject') {
       const task = snapshot.task;
