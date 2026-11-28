@@ -4,8 +4,17 @@ import { requireTypeStripping } from './tsResolve.mjs';
 requireTypeStripping('testAssistantRecovery');
 const { createActionRunner, UncertainAction } = await import('../lib/assistant/runner.ts');
 const { createReceiptJournal, parseExchange, parsePendingChat } = await import('../lib/assistant/journal.ts');
-const { assistantHref, actionIsWrite, actionLabel, requireIds, validateSiteSpec } =
-  await import('../lib/assistant/actions.ts');
+const {
+  READ_ENDPOINTS,
+  WRITE_ENDPOINTS,
+  assistantHref,
+  actionIsWrite,
+  actionLabel,
+  actionSupported,
+  requireIds,
+  toolLabel,
+  validateSiteSpec,
+} = await import('../lib/assistant/actions.ts');
 const { receiptData } = await import('../lib/assistant/protocol.ts');
 const { approvalFor, approvedAction, parseApprovals, taskRejected } = await import('../lib/assistant/approval.ts');
 /** Task ids are the backend's turn UUIDs. */
@@ -21,7 +30,7 @@ function storageFixture() {
 }
 const action = () => ({
   name: 'call_site_api',
-  arguments: { endpoint: 'claim_task', parameters: { task_type: 'login' } },
+  arguments: { endpoint: 'create_fave_folder', parameters: { name: '精选壁纸' } },
   call_id: 'call-1',
   risk: 'read',
   approval_granted: false,
@@ -40,7 +49,7 @@ function fixture() {
       counts.claim++;
       return {
         success: true,
-        request: { endpoint: 'claim_task', method: 'POST', body: { task_type: 'login' } },
+        request: { endpoint: 'create_fave_folder', method: 'POST', body: { name: '精选壁纸' } },
       };
     },
     save: async (receipt) => {
@@ -49,7 +58,7 @@ function fixture() {
     },
     dispatch: async () => {
       counts.dispatch++;
-      return { ok: true, summary: '已领取', data: { coins: 1 } };
+      return { ok: true, summary: '已创建收藏夹', data: { folder: { id: 9, name: '精选壁纸' } } };
     },
     journal,
     failure: (error) => error.message,
@@ -110,7 +119,7 @@ test('account switch while a claim is pending prevents dispatch; account journal
   const f = fixture();
   f.deps.claim = async () => {
     f.switchAccount();
-    return { success: true, request: { endpoint: 'claim_task', method: 'POST' } };
+    return { success: true, request: { endpoint: 'create_fave_folder', method: 'POST', body: { name: '精选壁纸' } } };
   };
   await assert.rejects(f.runner.run(action(), T(10), true), /账号已切换/);
   assert.equal(f.counts.dispatch, 0);
@@ -152,11 +161,21 @@ test('unsupported endpoints and manual credentials are rejected before dispatch'
   assert.equal(f.counts.dispatch, 0);
   assert.throws(() =>
     validateSiteSpec(action(), {
-      endpoint: 'claim_task',
+      endpoint: 'create_fave_folder',
       method: 'POST',
       body: { token: 'not-current' },
     }),
   );
+  const blockedClaimTask = {
+    ...action(),
+    arguments: { endpoint: 'claim_task', parameters: { task_type: 'login' } },
+  };
+  assert.equal(actionSupported(blockedClaimTask), false, 'claim_task is blocked in call_site_api');
+  f.deps.claim = async () => ({
+    success: true,
+    request: { endpoint: 'claim_task', method: 'POST', body: { task_type: 'login' } },
+  });
+  assert.equal((await f.runner.run(blockedClaimTask, T(12), true)).error, 'unsupported_action');
 });
 test('an explicit refusal produces a failed receipt, without an uncertain/repeated mutation', async () => {
   const f = fixture();
@@ -227,7 +246,7 @@ test('human approval survives an interrupted confirmation but binds exact argume
   assert.equal(
     approvedAction(approvals, T(17), {
       ...original,
-      arguments: { endpoint: 'claim_task', parameters: { task_type: 'other' } },
+      arguments: { endpoint: 'create_fave_folder', parameters: { name: '其他收藏夹' } },
     }),
     false,
   );
@@ -746,6 +765,25 @@ test('proxy route buffers multimodal /me/assistant/chat payloads up to 6 MiB who
     '5 MiB multimodal assistant payload goes upstream buffered with Content-Length (<= 6 MiB cap)',
   );
   assert.equal(captured.body.byteLength, payloadBytes);
+
+  captured = undefined;
+  const nativeReq = new Request(`https://app.invalid/api/v1/me/assistant/conversations/${T(1)}/turns`, {
+    method: 'POST',
+    body: payload,
+    headers: { 'content-type': 'application/json', 'content-length': String(payloadBytes) },
+  });
+  Object.defineProperty(nativeReq, 'nextUrl', {
+    value: new URL(`https://app.invalid/api/v1/me/assistant/conversations/${T(1)}/turns`),
+  });
+  const nativeResponse = await exports.POST(nativeReq, {
+    params: Promise.resolve({ path: ['me', 'assistant', 'conversations', T(1), 'turns'] }),
+  });
+  assert.equal(nativeResponse.status, 200);
+  assert.equal(
+    Object.prototype.toString.call(captured.body),
+    '[object ArrayBuffer]',
+    'native /conversations/{id}/turns also buffers up to 6 MiB whole',
+  );
 });
 
 test('session.cancel() stops a streaming turn via /me/assistant/tasks/cancellation without an error banner', async () => {
@@ -890,6 +928,581 @@ test('session.cancel() stops a streaming turn via /me/assistant/tasks/cancellati
     assert.equal(final.cancelling, false);
     assert.equal(final.live.length, 0);
     assert.equal(final.error, '', 'user-initiated stop does not trigger an ErrorRetry banner');
+    assert.equal(final.status, '已停止生成');
+    session.dispose();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('all 9 backend tools, 8 reward tasks, and 22 call_site_api endpoints have clean Chinese labels with zero snake_case leaks', async () => {
+  assert.equal(READ_ENDPOINTS.size, 12);
+  assert.equal(WRITE_ENDPOINTS.size, 10);
+  const backendTools = [
+    'account_summary',
+    'my_collections',
+    'assistant_quota_status',
+    'my_task_status',
+    'claim_task_reward',
+    'get_site_api_catalog',
+    'call_site_api',
+    'get_page_controls',
+    'interact_page',
+  ];
+  for (const name of backendTools) {
+    const label = toolLabel(name, {});
+    assert.ok(label.length > 0 && !/[a-z]_[a-z]/.test(label), `toolLabel(${name}) must be Chinese: ${label}`);
+  }
+  const tasks = [
+    'login',
+    'fav',
+    'share',
+    'comment',
+    'weekly_upload',
+    'novice_bind_api',
+    'novice_verify_api',
+    'novice_set_bg',
+  ];
+  for (const task of tasks) {
+    const tLabel = toolLabel('claim_task_reward', { task });
+    const aLabel = actionLabel({
+      name: 'claim_task_reward',
+      arguments: { task },
+      call_id: 'c',
+      risk: 'write_confirm',
+      approval_granted: false,
+    });
+    assert.ok(!tLabel.includes(task), `toolLabel must not leak ${task}: ${tLabel}`);
+    assert.ok(!aLabel.includes(task), `actionLabel must not leak ${task}: ${aLabel}`);
+    assert.ok(aLabel.startsWith('领取任务奖励（'), aLabel);
+  }
+  for (const ep of [...READ_ENDPOINTS, ...WRITE_ENDPOINTS]) {
+    const label = toolLabel('call_site_api', { endpoint: ep });
+    assert.ok(label.startsWith('执行操作 · ') && !/[a-z]_[a-z]/.test(label), `endpoint ${ep} label: ${label}`);
+  }
+  assert.equal(
+    toolLabel('call_site_api', { endpoint: 'tasks_shop/get_shop_items' }),
+    '执行操作 · 查询商店商品',
+    'namespaced domain/endpoint normalizes cleanly',
+  );
+  assert.equal(toolLabel('get_site_api_catalog', { domain: 'tasks_shop' }), '查询可用功能 · 任务与商店');
+  assert.equal(
+    actionLabel({
+      name: 'interact_page',
+      arguments: { control_id: 'nav.subscriptions', action: 'click' },
+      call_id: 'c',
+      risk: 'read',
+      approval_granted: false,
+    }),
+    '前往「标签订阅」页面',
+  );
+  assert.equal(
+    actionIsWrite({
+      name: 'interact_page',
+      arguments: { control_id: 'nav.subscriptions', action: 'fill', value: 'x' },
+      call_id: 'c',
+      risk: 'read',
+      approval_granted: false,
+    }),
+    true,
+    'non-click or non-empty value on nav.* is treated as a write and unsupported',
+  );
+  assert.equal(
+    actionSupported({
+      name: 'interact_page',
+      arguments: { control_id: 'nav.subscriptions', action: 'click', value: 'x' },
+      call_id: 'c',
+      risk: 'read',
+      approval_granted: false,
+    }),
+    false,
+  );
+  assert.equal(
+    actionLabel({
+      name: 'call_site_api',
+      arguments: { endpoint: 'set_image_fave_folders', parameters: { image_id: 42, folder_ids: [] } },
+      call_id: 'c',
+      risk: 'write_confirm',
+      approval_granted: false,
+    }),
+    '取消收藏图片 42',
+  );
+  assert.equal(
+    actionLabel({
+      name: 'call_site_api',
+      arguments: { endpoint: 'save_my_ponies', parameters: { ponies: [] } },
+      call_id: 'c',
+      risk: 'write_confirm',
+      approval_granted: false,
+    }),
+    '清空桌面小马',
+  );
+  assert.equal(
+    actionLabel(
+      {
+        name: 'call_site_api',
+        arguments: { endpoint: 'toggle_fave', parameters: { image_id: 7, folder_id: 12 } },
+        call_id: 'c',
+        risk: 'write_confirm',
+        approval_granted: false,
+      },
+      (id) => (id === 12 ? '壁纸' : undefined),
+    ),
+    '收藏图片 7 至 「壁纸」（12）',
+  );
+
+  // Verify all 12 READ_ENDPOINTS map to real `/api/v1` endpoints in readAssistantSiteInfo.
+  const { writeUserInfo } = await import('../lib/hooks.ts');
+  const { readAssistantSiteInfo } = await import('../lib/api/assistant.ts');
+  writeUserInfo({ token: 'tok-reads', csrfToken: 'c' });
+  const requested = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = typeof input === 'string' ? input : input.url;
+    requested.push(new URL(url, 'http://localhost').pathname);
+    return Response.json({ ok: true });
+  };
+  try {
+    for (const ep of READ_ENDPOINTS) {
+      await readAssistantSiteInfo('tok-reads', ep, ep === 'get_faves' ? { folder_id: 5 } : {});
+    }
+    assert.equal(requested.length, 12);
+    assert.ok(requested.includes('/api/v1/ponies'));
+    assert.ok(requested.includes('/api/v1/shop/items'));
+    assert.ok(requested.includes('/api/v1/me/badges'));
+    assert.ok(requested.includes('/api/v1/me/unread-counts'));
+    assert.ok(requested.includes('/api/v1/announcements/latest'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('assistantPageContext stays under backend 1536-byte cap even on extreme search URLs and hides privacy paths', async () => {
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    location: {
+      pathname: '/search',
+      search: `?q=${encodeURIComponent('紫悦 高清 壁纸 '.repeat(120))}&sort=score&dir=desc`,
+    },
+  };
+  try {
+    const { assistantPageContext } = await import('../lib/assistant/siteActions.ts');
+    const ctx = assistantPageContext(`p_${T(1)}`);
+    const bytes = Buffer.byteLength(JSON.stringify(ctx), 'utf8');
+    assert.ok(bytes <= 1400, `page_context must stay <= 1400 UTF-8 bytes, got ${bytes}`);
+
+    globalThis.window.location = { pathname: '/favorites/privacy/123', search: '' };
+    const priv = assistantPageContext(`p_${T(2)}`);
+    assert.equal(priv.path, '/favorites', 'privacy space path is never exposed');
+  } finally {
+    globalThis.window = prevWindow;
+  }
+});
+
+test('PendingChat preserves imageCount across reload and runner marks cached claims acknowledged for pruning', async () => {
+  const parsed = parsePendingChat(JSON.stringify({ requestId: 'req-1', message: '看图', imageCount: 2 }));
+  assert.deepEqual(parsed, { requestId: 'req-1', message: '看图', imageCount: 2 });
+  assert.deepEqual(parsePendingChat(JSON.stringify({ requestId: 'req-2', message: '纯文本', imageCount: 99 })), {
+    requestId: 'req-2',
+    message: '纯文本',
+  });
+
+  const f = fixture();
+  for (let i = 1; i <= 150; i += 1) {
+    const taskId = T(i);
+    const callId = `cached-${i}`;
+    f.deps.claim = async () => ({
+      success: true,
+      cached: true,
+      result: { ok: true, summary: 'ok', data: { task_id: taskId, call_id: callId, data: {} } },
+    });
+    const res = await f.runner.run({ ...action(), call_id: callId }, taskId, true);
+    assert.equal(res.ok, true);
+  }
+  assert.equal(f.journal.get(T(150), 'cached-150')?.acknowledged, true);
+  assert.equal(f.journal.get(T(1), 'cached-1'), undefined, 'acknowledged cached receipts prune cleanly past 128');
+});
+
+test('session handles confirmed interact_page, confirmed server write, transient attachment send, and cancel-during-action cleanly', async () => {
+  const values = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => values.get(k) ?? null,
+    setItem: (k, v) => values.set(k, String(v)),
+    removeItem: (k) => values.delete(k),
+  };
+  globalThis.window = {
+    location: { pathname: '/', search: '' },
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {
+      return true;
+    },
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame: (fn) => setTimeout(fn, 0),
+    cancelAnimationFrame: (id) => clearTimeout(id),
+  };
+  globalThis.document = {
+    cookie: '',
+    hidden: false,
+    title: 'PicPony',
+    visibilityState: 'visible',
+    addEventListener() {},
+    removeEventListener() {},
+    querySelectorAll: () => [],
+  };
+
+  const { writeUserInfo } = await import('../lib/hooks.ts');
+  const { createAssistantSession } = await import('../lib/assistant/session.ts');
+  const { cancelAssistantTask } = await import('../lib/api/assistant.ts');
+  writeUserInfo({ token: 'tok-flow', csrfToken: 'csrf-flow' });
+
+  const quotaPayload = {
+    enabled: true,
+    user_enabled: true,
+    revision: 1,
+    config_revision: 1,
+    daily_points: 10,
+    points_per_coin: 5,
+    daily_remaining: 10,
+    purchased_remaining: 0,
+    remaining: 10,
+    reserved: 0,
+    coins: 20,
+  };
+
+  // 1. cancelAssistantTask rejects when backend returns { success: false }.
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ success: false, message: '当前状态不可取消' });
+  try {
+    await assert.rejects(cancelAssistantTask('tok-flow', T(99)), /当前状态不可取消/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 2. Confirmed interact_page dispatches with name='interact_page' (not 'call_site_api') and navigates.
+  const taskId = T(201);
+  const pendingId = T(202);
+  const callId = T(203);
+  const navigated = [];
+  let savedReceipt = null;
+  let capturedPageInstance = '';
+  let statePoll = 0;
+
+  globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const path = new URL(url, 'http://localhost').pathname;
+    if (path === '/api/v1/me/assistant/runtime') return Response.json({ model_configured: true, quota: quotaPayload });
+    if (path === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
+    if (path === '/api/v1/me/assistant/permissions') return Response.json({ mode: 'default', revision: 1 });
+    if (path === '/api/v1/me/assistant/chat') {
+      const body = JSON.parse(String(init.body));
+      capturedPageInstance = body.page_context.page_instance;
+      return Response.json({ success: true, task_id: taskId });
+    }
+    if (path === `/api/v1/me/assistant/tasks/${taskId}/events`) {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"type":"paused"}\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (path === '/api/v1/me/assistant/state') {
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      if (!body.task_id) return Response.json({ messages: [], tasks: [], client_calls: [] });
+      statePoll += 1;
+      if (statePoll === 1) {
+        return Response.json({
+          task: {
+            id: taskId,
+            status: 'waiting_confirmation',
+            result: { reply: '', thinking: '', ok: false },
+            client_calls: [],
+          },
+        });
+      }
+      return Response.json({
+        task: {
+          id: taskId,
+          status: 'done',
+          result: { reply: '已为你打开任务页', thinking: '', ok: true },
+          client_calls: [],
+        },
+      });
+    }
+    if (path === '/api/v1/me/assistant/run-task') {
+      return Response.json({
+        status: 'waiting_confirmation',
+        pending_confirmation: {
+          id: pendingId,
+          operation: 'interact_page',
+          arguments: { control_id: 'nav.tasks', action: 'click', page_instance: capturedPageInstance },
+          expires_at: '2099-01-01T00:00:00Z',
+        },
+      });
+    }
+    if (path === `/api/v1/me/assistant/action-requests/${pendingId}/confirmations`) {
+      return Response.json({
+        success: true,
+        status: 'running',
+        dispatched: true,
+        call_id: callId,
+        request: { control: { control_id: 'nav.tasks', action: 'click', page_instance: capturedPageInstance } },
+      });
+    }
+    if (path === '/api/v1/me/assistant/api-claims') {
+      return Response.json({
+        success: true,
+        request: { control: { control_id: 'nav.tasks', action: 'click', page_instance: capturedPageInstance } },
+      });
+    }
+    if (path === '/api/v1/me/assistant/receipts') {
+      savedReceipt = JSON.parse(String(init.body)).result;
+      return Response.json({ success: true, result: savedReceipt });
+    }
+    throw new Error(`Unexpected fetch in interact_page test: ${path}`);
+  };
+
+  try {
+    const session = createAssistantSession('tok-flow', '201', {
+      active: () => true,
+      navigate: async (href) => {
+        navigated.push(href);
+      },
+    });
+    session.setActive(true);
+    await session.restore();
+    session.setDraft('带我去任务页');
+    await session.send();
+    assert.equal(session.getSnapshot().task?.pending_id, pendingId);
+
+    await session.decide('confirm');
+    assert.deepEqual(navigated, ['/tasks'], 'confirmed interact_page executes navigation');
+    assert.equal(savedReceipt?.name, 'interact_page');
+    assert.equal(savedReceipt?.ok, true);
+    assert.equal(session.getSnapshot().error, '');
+    assert.equal(session.getSnapshot().messages.at(-1)?.content, '已为你打开任务页');
+    session.dispose();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 3. Confirmed server write (claim_task_reward) with empty reply settles cleanly without bogus error.
+  const taskId2 = T(301);
+  const pendingId2 = T(302);
+  let rewardPolls = 0;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const path = new URL(url, 'http://localhost').pathname;
+    if (path === '/api/v1/me/assistant/runtime') return Response.json({ model_configured: true, quota: quotaPayload });
+    if (path === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
+    if (path === '/api/v1/me/assistant/state') {
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      if (!body.task_id) {
+        return Response.json({
+          messages: [],
+          tasks: [{ id: taskId2, status: 'waiting_confirmation' }],
+          client_calls: [],
+        });
+      }
+      rewardPolls += 1;
+      return Response.json({
+        task: { id: taskId2, status: 'done', result: { reply: '', thinking: '', ok: true }, client_calls: [] },
+      });
+    }
+    if (path === '/api/v1/me/assistant/run-task') {
+      return Response.json({
+        status: 'waiting_confirmation',
+        pending_confirmation: {
+          id: pendingId2,
+          operation: 'claim_task_reward',
+          arguments: { task: 'weekly_upload' },
+          expires_at: '2099-01-01T00:00:00Z',
+        },
+      });
+    }
+    if (path === `/api/v1/me/assistant/action-requests/${pendingId2}/confirmations`) {
+      return Response.json({ success: true, status: 'completed', results: [{ ok: true }] });
+    }
+    if (path === `/api/v1/me/assistant/tasks/${taskId2}/events`) {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"type":"done","reply":"","thinking":""}\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+    throw new Error(`Unexpected fetch in claim_task_reward test: ${path}`);
+  };
+
+  try {
+    const session = createAssistantSession('tok-flow', '301', {
+      active: () => true,
+      navigate: async () => {},
+    });
+    session.setActive(true);
+    await session.restore();
+    await session.resume();
+    assert.equal(session.getSnapshot().task?.pending_id, pendingId2);
+    await session.decide('confirm');
+    assert.equal(rewardPolls, 1);
+    assert.equal(session.getSnapshot().error, '', 'confirmed server write does not show empty-reply error');
+    assert.equal(session.getSnapshot().status, '已完成 领取任务奖励（每周上传）');
+    session.dispose();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 4. send() clears composer attachments immediately (no duplicate thumbnail), and reload with imageCount blocks retry.
+  const fakeAttachment = {
+    id: 'att-1',
+    payload: { mime_type: 'image/webp', data: 'UklGRg==', width: 64, height: 64 },
+    previewUrl: 'blob:test-preview-1',
+    bytes: 4,
+    name: 'pony.webp',
+  };
+  let seenAttachmentsDuringSend = null;
+  globalThis.fetch = async (input) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const path = new URL(url, 'http://localhost').pathname;
+    if (path === '/api/v1/me/assistant/runtime') return Response.json({ model_configured: true, quota: quotaPayload });
+    if (path === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
+    if (path === '/api/v1/me/assistant/state') return Response.json({ messages: [], tasks: [], client_calls: [] });
+    if (path === '/api/v1/me/assistant/chat') {
+      throw new TypeError('network down');
+    }
+    throw new Error(`Unexpected fetch in attachment test: ${path}`);
+  };
+
+  try {
+    const session = createAssistantSession('tok-flow', '401', {
+      active: () => true,
+      navigate: async () => {},
+    });
+    session.setActive(true);
+    await session.restore();
+    session.addAttachments([fakeAttachment]);
+    session.setDraft('看看这张图');
+    const unsub = session.subscribe(() => {
+      if (session.getSnapshot().pending && seenAttachmentsDuringSend === null) {
+        seenAttachmentsDuringSend = session.getSnapshot().attachments.length;
+      }
+    });
+    await session.send();
+    unsub();
+    assert.equal(seenAttachmentsDuringSend, 0, 'composer attachments clear immediately while pending bubble renders');
+    assert.equal(session.getSnapshot().attachments.length, 0, 'attachments stay cleared after transient network error');
+    assert.equal(session.getSnapshot().pending?.imageCount, 1);
+    session.dispose();
+
+    // Simulate reload: fresh session sees persisted pending.imageCount=1 but no in-memory image bytes.
+    const reloaded = createAssistantSession('tok-flow', '401', {
+      active: () => true,
+      navigate: async () => {},
+    });
+    reloaded.setActive(true);
+    await reloaded.restore();
+    assert.equal(reloaded.getSnapshot().pending?.imageCount, 1);
+    await reloaded.send();
+    assert.match(reloaded.getSnapshot().error, /图片附件已失效/, 'reloaded multimodal pending blocks text-only resend');
+    reloaded.discardPending();
+    assert.equal(reloaded.getSnapshot().pending, null);
+    assert.equal(reloaded.getSnapshot().draft, '看看这张图');
+    reloaded.dispose();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 5. cancel() during runActions() does not reconnect SSE or show an error banner on 409 TURN_NOT_RUNNING.
+  const taskId5 = T(501);
+  const callId5 = T(502);
+  let releaseClaim;
+  const claimStarted = new Promise((resolve) => {
+    releaseClaim = resolve;
+  });
+  let finishClaim;
+  const claimGate = new Promise((resolve) => {
+    finishClaim = resolve;
+  });
+  let sseOpens = 0;
+
+  globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const path = new URL(url, 'http://localhost').pathname;
+    if (path === '/api/v1/me/assistant/runtime') return Response.json({ model_configured: true, quota: quotaPayload });
+    if (path === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
+    if (path === '/api/v1/me/assistant/chat') return Response.json({ success: true, task_id: taskId5 });
+    if (path === `/api/v1/me/assistant/tasks/${taskId5}/events`) {
+      sseOpens += 1;
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"type":"paused"}\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (path === '/api/v1/me/assistant/state') {
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      if (!body.task_id) return Response.json({ messages: [], tasks: [], client_calls: [] });
+      return Response.json({
+        task: {
+          id: taskId5,
+          status: 'running',
+          result: { reply: '', thinking: '', ok: false },
+          client_calls: [
+            {
+              id: callId5,
+              task_id: taskId5,
+              operation: 'get_page_controls',
+              arguments: {},
+              request: { observe: true },
+              risk: 'read',
+              created_at: '2026-11-29T00:00:00Z',
+            },
+          ],
+        },
+      });
+    }
+    if (path === '/api/v1/me/assistant/api-claims') {
+      releaseClaim();
+      await claimGate;
+      return Response.json({ success: true, request: { observe: true } });
+    }
+    if (path === '/api/v1/me/assistant/receipts') {
+      return Response.json(
+        { error: { code: 'TURN_NOT_RUNNING', message: '该对话轮次已结束或已取消，不再接收回执' } },
+        { status: 409 },
+      );
+    }
+    if (path === '/api/v1/me/assistant/tasks/cancellation') {
+      return Response.json({ success: true, status: 'cancelled', quota: quotaPayload });
+    }
+    throw new Error(`Unexpected fetch in cancel-during-action test: ${path}`);
+  };
+
+  try {
+    const session = createAssistantSession('tok-flow', '501', {
+      active: () => true,
+      navigate: async () => {},
+    });
+    session.setActive(true);
+    await session.restore();
+    session.setDraft('查看控件');
+    const sendPromise = session.send();
+    await claimStarted;
+    const opensBeforeCancel = sseOpens;
+    const cancelPromise = session.cancel();
+    finishClaim();
+    await Promise.all([cancelPromise, sendPromise]);
+    const final = session.getSnapshot();
+    assert.equal(sseOpens, opensBeforeCancel, 'cancel during runActions must not reopen SSE');
+    assert.equal(final.streamingActive, false);
+    assert.equal(final.task, null);
+    assert.equal(final.error, '', '409 TURN_NOT_RUNNING after user cancel does not show an error banner');
     assert.equal(final.status, '已停止生成');
     session.dispose();
   } finally {

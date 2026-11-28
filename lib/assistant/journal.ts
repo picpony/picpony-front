@@ -1,4 +1,4 @@
-import { MAX_MESSAGE, obj, positiveId, str, type AssistantReceipt } from './protocol';
+import { MAX_CHAT_IMAGES, MAX_MESSAGE, obj, positiveId, str, type AssistantReceipt } from './protocol';
 import { LS_KEYS } from '@/lib/constants';
 import { randomId } from '@/lib/utils';
 
@@ -10,6 +10,8 @@ export interface JournalStorage {
 export interface PendingChat {
   requestId: string;
   message: string;
+  /** Lightweight count of attached images when this pending send had multimodal inputs (bytes stay in memory). */
+  imageCount?: number;
 }
 /** An exchange in flight: the revisions it was sent against travel with the request id, since a
  *  replay must repeat the same body to be recognised (`assistant_quota::exchange`). */
@@ -78,9 +80,16 @@ export function parseExchange(text: string | null): PendingExchange | null {
 export function parsePendingChat(text: string | null): PendingChat | null {
   try {
     const value = obj(JSON.parse(text || 'null'));
-    return typeof value.message === 'string' && value.message.length <= MAX_MESSAGE && str(value.requestId, 100)
-      ? { message: value.message, requestId: str(value.requestId, 100) }
-      : null;
+    if (typeof value.message !== 'string' || value.message.length > MAX_MESSAGE || !str(value.requestId, 100)) {
+      return null;
+    }
+    const rawCount = positiveId(value.imageCount);
+    const imageCount = rawCount >= 1 && rawCount <= MAX_CHAT_IMAGES ? rawCount : undefined;
+    return {
+      message: value.message,
+      requestId: str(value.requestId, 100),
+      ...(imageCount ? { imageCount } : {}),
+    };
   } catch {
     return null;
   }

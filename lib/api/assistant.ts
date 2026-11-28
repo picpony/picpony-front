@@ -265,12 +265,15 @@ export async function cancelAssistantTask(
   token: string,
   taskId: string,
 ): Promise<{ status: string; quota?: AssistantQuota }> {
-  const data = await call<{ success: boolean; status?: string; quota?: QuotaWire }>(
+  const data = await call<{ success?: boolean; status?: string; message?: string; quota?: QuotaWire }>(
     'POST',
     '/me/assistant/tasks/cancellation',
     token,
     { json: { task_id: taskId } },
   ).catch(refusal);
+  if (data.success === false) {
+    throw new AssistantRefusal(str(data.message, 300) || '未能取消当前操作');
+  }
   return {
     status: typeof data.status === 'string' ? data.status : 'cancelled',
     ...(data.quota ? { quota: parseQuota(data.quota) } : {}),
@@ -472,18 +475,28 @@ export async function clearAssistantHistory(token: string) {
 }
 
 /**
- * The read-only catalogue endpoints the client executes for `call_site_api` (`READ_ENDPOINTS`,
- * mirroring `mode:"read"` rows of the backend's frozen catalogue), each mapped to its `/api/v1`
- * resource. Only the catalogue's whitelisted query parameters arrive here.
+ * The 12 read-only catalogue endpoints the client executes for `call_site_api` (`READ_ENDPOINTS`,
+ * mirroring the backend's `assistant_site_api` allowlist), each mapped 1:1 to its `/api/v1`
+ * resource with bounded page sizes so receipts always fit under `receiptData`'s 12 KB cap.
  */
 const SITE_READS: Record<string, (token: string, query: Record<string, number>) => Promise<unknown>> = {
   get_faves: (token, query) =>
     call('GET', '/me/favorites', token, {
-      query: query.folder_id ? { folder_id: query.folder_id } : {},
+      cache: 'no-store',
+      query: { per_page: 30, ...(query.folder_id ? { folder_id: query.folder_id } : {}) },
     }),
-  get_recent_contacts: (token) => call('GET', '/me/contacts', token),
-  get_tag_subscriptions: (token) => call('GET', '/me/tag-subscriptions', token),
-  get_my_ponies: (token) => call('GET', '/me/ponies', token),
+  get_recent_contacts: (token) => call('GET', '/me/contacts', token, { cache: 'no-store', query: { limit: 20 } }),
+  get_tag_subscriptions: (token) => call('GET', '/me/tag-subscriptions', token, { cache: 'no-store' }),
+  get_my_ponies: (token) => call('GET', '/me/ponies', token, { cache: 'no-store' }),
+  get_available_ponies: (token) => call('GET', '/ponies', token, { cache: 'no-store' }),
+  get_shop_items: (token) => call('GET', '/shop/items', token, { cache: 'no-store', query: { limit: 20 } }),
+  get_coin_transactions: (token) =>
+    call('GET', '/me/coins/transactions', token, { cache: 'no-store', query: { limit: 20 } }),
+  get_my_badges: (token) => call('GET', '/me/badges', token, { cache: 'no-store' }),
+  get_unread_counts: (token) => call('GET', '/me/unread-counts', token, { cache: 'no-store' }),
+  get_announcement: (token) => call('GET', '/announcements/latest', token, { cache: 'no-store' }),
+  get_tag_groups: (token) => call('GET', '/me/tag-groups', token, { cache: 'no-store' }),
+  get_block_groups: (token) => call('GET', '/me/block-groups', token, { cache: 'no-store' }),
 };
 /** Named read-only capability; neither a URL nor an arbitrary model endpoint can enter. */
 export async function readAssistantSiteInfo(

@@ -78,15 +78,27 @@
   padding: 0.75rem 1rem;
 }
 
-/* Inline streaming caret appended directly to the trailing paragraph, heading, or list item
-   of the active Markdown block so tokens never leave an orphan cursor on a blank line below. */
+/* Inline streaming caret appended directly to the trailing paragraph, heading, list item,
+   blockquote, or code block of the active Markdown block so tokens never leave an orphan cursor. */
 .streamingActive {
   --stream-caret-animation: stream-caret-pulse 1s ease-in-out infinite;
   --stream-caret-opacity: 0.9;
 }
 
 .streamingActive > :last-child :global(.rich-text-content) > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
-.streamingActive > :last-child :global(.rich-text-content) > :is(ul, ol):last-child > li:last-child::after {
+.streamingActive
+  > :last-child
+  :global(.rich-text-content)
+  > :is(ul, ol):last-child
+  > li:last-child:not(:has(> p))::after,
+.streamingActive
+  > :last-child
+  :global(.rich-text-content)
+  > :is(ul, ol):last-child
+  > li:last-child
+  > p:last-child::after,
+.streamingActive > :last-child :global(.rich-text-content) > blockquote:last-child > p:last-child::after,
+.streamingActive > :last-child :global(.rich-text-content) > pre:last-child > code::after {
   content: '';
   display: inline-block;
   width: 0.25rem;

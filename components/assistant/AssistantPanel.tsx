@@ -14,6 +14,7 @@ import {
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import {
+  MdAccountCircle,
   MdAdd,
   MdAddPhotoAlternate,
   MdArrowDownward,
@@ -32,7 +33,6 @@ import {
   MdImage,
   MdOutlineSettings,
   MdRefresh,
-  MdSearch,
   MdSend,
   MdStop,
   MdTaskAlt,
@@ -101,13 +101,6 @@ const RECENT_MESSAGE_COUNT = 6;
 
 const STARTER_PROMPTS = [
   {
-    id: 'wallpaper',
-    label: '找紫悦高清壁纸',
-    hint: '按高分与分辨率筛选精选小马壁纸',
-    prompt: '帮我找一些紫悦的高清壁纸图片',
-    icon: 'search',
-  },
-  {
     id: 'tasks',
     label: '查看今日任务与金币',
     hint: '汇总未领取奖励与当前金币余额',
@@ -122,6 +115,13 @@ const STARTER_PROMPTS = [
     icon: 'favorites',
   },
   {
+    id: 'account',
+    label: '查询账号与额度',
+    hint: '查看当前等级经验与彩彩 AI 剩余额度',
+    prompt: '帮我查一下我的账号等级和彩彩 AI 剩余额度',
+    icon: 'account',
+  },
+  {
     id: 'subscriptions',
     label: '打开标签订阅页',
     hint: '直达站内页面查看关注标签更新',
@@ -134,12 +134,12 @@ type StarterIcon = (typeof STARTER_PROMPTS)[number]['icon'];
 
 function starterIcon(kind: StarterIcon, size: number = ICON.control) {
   switch (kind) {
-    case 'search':
-      return <MdSearch size={size} />;
     case 'task':
       return <MdTaskAlt size={size} />;
     case 'favorites':
       return <MdFavoriteBorder size={size} />;
+    case 'account':
+      return <MdAccountCircle size={size} />;
     case 'explore':
       return <MdExplore size={size} />;
   }
@@ -242,10 +242,19 @@ function AssistantEyebrow() {
 }
 
 /** A tool call inside the live reply or settled turn, styled as a calm M3 tonal status pill. */
-function LiveToolRow({ tool, running = false }: { tool: AssistantLiveTool; running?: boolean }) {
+function LiveToolRow({
+  tool,
+  running = false,
+  pending = false,
+}: {
+  tool: AssistantLiveTool;
+  running?: boolean;
+  pending?: boolean;
+}) {
   const isError = tool.ok === false;
   const isSuccess = tool.ok === true;
   const isRunning = running && tool.ok === undefined;
+  const isWaiting = !isRunning && pending && tool.ok === undefined;
   const label = toolLabel(tool.name, tool.arguments);
 
   return (
@@ -254,7 +263,7 @@ function LiveToolRow({ tool, running = false }: { tool: AssistantLiveTool; runni
         'inline-flex min-h-8 max-w-full items-center gap-2 rounded-full px-3 py-1 text-label-m forced-boundary',
         isError
           ? 'bg-error-container text-on-error-container'
-          : isRunning
+          : isRunning || isWaiting
             ? 'bg-surface-container-high text-on-surface'
             : 'bg-surface-container text-on-surface-variant',
       )}
@@ -270,6 +279,7 @@ function LiveToolRow({ tool, running = false }: { tool: AssistantLiveTool; runni
       )}
       <span className="min-w-0 truncate">{label}</span>
       {isRunning && <span className="shrink-0 text-label-s text-on-surface-variant">执行中…</span>}
+      {isWaiting && <span className="shrink-0 text-label-s text-on-surface-variant">待确认</span>}
       {isError && <span className="shrink-0 text-label-s">失败</span>}
     </div>
   );
@@ -724,8 +734,9 @@ function Conversation({
   const messages = history ? state.messages : state.messages.slice(-RECENT_MESSAGE_COUNT);
   const hiddenCount = history ? 0 : Math.max(0, state.messages.length - messages.length);
   const canStop = Boolean(state.task && !state.task.pending_id && !state.pending);
-  const canAttachImages = state.available && !state.loading && !state.busy && !state.pending && !canStop;
+  const canAttachImages = state.available && !state.loading && !state.busy && !state.pending && !state.task;
   const attachmentSlotsUsed = state.attachments.length + compressingCount;
+  const pendingLostImages = Boolean(state.pending?.imageCount && state.pendingImages.length === 0);
   const canSend =
     state.available &&
     !state.loading &&
@@ -736,7 +747,7 @@ function Conversation({
   const hasDraftContent = Boolean(
     text.trim() || (state.pending ? state.pendingImages.length > 0 : state.attachments.length > 0),
   );
-  const canSubmit = canSend && hasDraftContent && compressingCount === 0;
+  const canSubmit = canSend && hasDraftContent && !pendingLostImages && compressingCount === 0;
 
   async function addImageFiles(files: File[]) {
     if (!files.length || !canAttachImages || !current()) return;
@@ -905,7 +916,7 @@ function Conversation({
       </div>
       <h3 className="mt-3.5 text-title-l text-on-surface">你好，我是彩彩 AI</h3>
       <p className="mt-1.5 text-center text-body-m text-on-surface-variant text-balance">
-        帮你搜小马图、查任务金币，或直达站内页面
+        帮你查任务金币、整理收藏夹，或直达站内页面
       </p>
       <div className="mt-6 w-full">
         <p className="mb-2 px-1 text-label-s text-on-surface-variant">试试这样问我</p>
@@ -1218,6 +1229,21 @@ function Conversation({
                     ) : (
                       <MessageImageGrid images={state.pendingImages} insideBubble={false} onPreview={openLightbox} />
                     )
+                  ) : state.pending.imageCount ? (
+                    state.pending.message.trim() ? (
+                      <div className="flex flex-col gap-2">
+                        <span className="inline-flex max-w-full items-center gap-1.5 rounded-sm bg-surface-container-low px-2.5 py-1 text-label-m text-on-surface-variant tabular-nums forced-boundary">
+                          <MdImage size={ICON.dense} aria-hidden="true" className="shrink-0" />
+                          <span className="truncate">已附带 {state.pending.imageCount} 张图片</span>
+                        </span>
+                        <span>{state.pending.message}</span>
+                      </div>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 text-label-m tabular-nums">
+                        <MdImage size={ICON.dense} aria-hidden="true" className="shrink-0" />
+                        <span>已附带 {state.pending.imageCount} 张图片</span>
+                      </span>
+                    )
                   ) : state.pending.message.trim() ? (
                     state.pending.message
                   ) : (
@@ -1229,7 +1255,11 @@ function Conversation({
                 </ChatBubble>
                 {!state.busy && (
                   <div className="ml-auto flex max-w-full flex-col items-end gap-2 rounded-md bg-warning-container p-3 text-on-warning-container forced-boundary">
-                    <p className="text-end text-body-s">此条消息的执行状态尚未确认，草稿已保留</p>
+                    <p className="text-end text-body-s">
+                      {pendingLostImages
+                        ? '刷新页面后原图片附件已无法重发，请先核对记录，或保留草稿后重新添加图片'
+                        : '此条消息的执行状态尚未确认，草稿已保留'}
+                    </p>
                     <div className="flex flex-wrap justify-end gap-1.5">
                       <Button variant="on-container" size="xs" onClick={() => void session.restore()}>
                         核对记录
@@ -1286,7 +1316,11 @@ function Conversation({
                     }
                     return (
                       <div key={`tool-${block.tool.id}`} className="flex">
-                        <LiveToolRow tool={block.tool} running={isStreamingTurn} />
+                        <LiveToolRow
+                          tool={block.tool}
+                          running={isStreamingTurn}
+                          pending={Boolean(state.task?.pending_id)}
+                        />
                       </div>
                     );
                   })
@@ -1303,7 +1337,11 @@ function Conversation({
                   <MdVerifiedUser size={ICON.control} aria-hidden="true" className="mt-0.5 shrink-0 text-primary-ink" />
                   <div className="min-w-0 flex-1">
                     <p className="text-title-s text-on-surface">确认执行操作</p>
-                    <p className="mt-0.5 text-body-s text-on-surface-variant">以下站内操作需要你确认后才会继续</p>
+                    <p className="mt-0.5 text-body-s text-on-surface-variant">
+                      {state.task.actions.some((action) => !actionSupported(action))
+                        ? '以下操作暂不支持自动执行，请取消后前往对应页面手动完成'
+                        : '以下站内操作需要你确认后才会继续'}
+                    </p>
                   </div>
                 </div>
                 <ul className="mt-3 list-disc space-y-1.5 rounded-sm bg-surface-container-low py-2.5 pr-3 pl-7 text-body-m text-on-surface forced-boundary">
@@ -1469,12 +1507,12 @@ function Conversation({
                   data-ripple="inner"
                   className={cn(
                     'touch-target absolute -top-2 -right-2 z-10 inline-flex size-6 items-center justify-center rounded-full',
-                    'bg-inverse-surface text-inverse-on-surface shadow-e1 forced-boundary',
-                    'select-none touch-manipulation transition-transform spring-fast-spatial',
+                    'bg-inverse-surface text-inverse-on-surface forced-boundary',
+                    'select-none touch-manipulation transition-[background-color,color] spring-fast-effects',
                     'focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
                     state.busy || Boolean(state.pending)
                       ? 'cursor-not-allowed disabled-content'
-                      : 'state-layer cursor-pointer active:scale-90 no-motion:active:scale-100',
+                      : 'state-layer cursor-pointer',
                   )}
                 >
                   <span data-ripple-host="" aria-hidden="true" />
@@ -1569,7 +1607,7 @@ function Conversation({
                 : quotaExhausted
                   ? '额度已用完，请先兑换…'
                   : desktop
-                    ? '输入搜图需求、指令，或粘贴图片…'
+                    ? '输入问题、站内指令，或粘贴图片…'
                     : '输入消息或添加图片…'
             }
             maxLength={MAX_MESSAGE}

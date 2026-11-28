@@ -1,18 +1,28 @@
 import { obj, positiveId, str, type AssistantAction, type JsonObject } from './protocol';
 
 /**
- * The catalogue endpoints this client can execute for `call_site_api`. The backend's frozen
- * catalogue (`contracts/routes.json`, served by `pg::assistant_site_api`) decides what a model may
- * request: only `mode:"read"` rows are dispatched without confirmation, `mode:"write_confirm"` rows
- * only after the user confirms (or under a current full grant). These are the subsets of those two
- * modes with a reviewed client adapter (`siteActions.ts`); any other catalogue endpoint gets an
- * honest `unsupported_action` receipt. `assistant_account_info`, `get_fave_folders` and `get_tasks`
- * are `specialized` there (the server answers them with its own `account_summary`,
- * `my_collections` and `my_task_status` tools) and `get_private_messages` is not catalogued.
+ * The catalogue endpoints this client can execute for `call_site_api`, in 1:1 parity with the
+ * backend's `pg::assistant_site_api` executable allowlist: `mode:"read"` rows are dispatched
+ * without confirmation, `mode:"write_confirm"` rows only after user confirmation (or under a
+ * current full grant). Any other endpoint receives an honest `unsupported_action` receipt.
+ * `account_summary`, `my_collections`, `assistant_quota_status`, `my_task_status` and
+ * `claim_task_reward` are server-owned specialized tools.
  */
-export const READ_ENDPOINTS = new Set(['get_faves', 'get_recent_contacts', 'get_tag_subscriptions', 'get_my_ponies']);
+export const READ_ENDPOINTS = new Set([
+  'get_faves',
+  'get_recent_contacts',
+  'get_tag_subscriptions',
+  'get_my_ponies',
+  'get_available_ponies',
+  'get_shop_items',
+  'get_coin_transactions',
+  'get_my_badges',
+  'get_unread_counts',
+  'get_announcement',
+  'get_tag_groups',
+  'get_block_groups',
+]);
 export const WRITE_ENDPOINTS = new Set([
-  'claim_task',
   'send_message',
   'create_fave_folder',
   'delete_fave_folders',
@@ -91,20 +101,50 @@ const PAGE_ACTIONS = [
 ];
 /** Writes the server itself executes once the user confirms (`assistant_actions::decide_pending`). */
 const SERVER_WRITES = ['claim_task_reward'];
+function isSupportedNavClick(args: JsonObject): boolean {
+  const hasValue = typeof args.value === 'string' && args.value.length > 0;
+  return controlHref(args.control_id) !== null && args.action === 'click' && !hasValue;
+}
+/** Strip an optional audited `domain/` prefix if a model namespaced `call_site_api.endpoint`. */
+export function normalizeSiteEndpoint(value: unknown): string {
+  const raw = str(value, 120).trim();
+  const slash = raw.indexOf('/');
+  if (slash > 0 && raw.indexOf('/', slash + 1) === -1) {
+    const domain = raw.slice(0, slash);
+    const name = raw.slice(slash + 1);
+    if (Object.hasOwn(CATALOG_DOMAIN_LABELS, domain) && /^[a-z0-9_]{1,80}$/.test(name)) {
+      return name;
+    }
+  }
+  return raw.slice(0, 80);
+}
 export function actionIsWrite(action: AssistantAction): boolean {
-  if (action.name === 'call_site_api') return !READ_ENDPOINTS.has(str(action.arguments.endpoint, 80));
-  if (action.name === 'interact_page') return controlHref(action.arguments.control_id) === null;
+  if (action.name === 'call_site_api') return !READ_ENDPOINTS.has(normalizeSiteEndpoint(action.arguments.endpoint));
+  if (action.name === 'interact_page') return !isSupportedNavClick(action.arguments);
   return !PAGE_ACTIONS.includes(action.name);
 }
 export function actionSupported(action: AssistantAction): boolean {
-  if (action.name === 'call_site_api')
-    return (
-      READ_ENDPOINTS.has(str(action.arguments.endpoint, 80)) || WRITE_ENDPOINTS.has(str(action.arguments.endpoint, 80))
-    );
-  if (action.name === 'interact_page')
-    return controlHref(action.arguments.control_id) !== null && action.arguments.action === 'click';
+  if (action.name === 'call_site_api') {
+    const endpoint = normalizeSiteEndpoint(action.arguments.endpoint);
+    return READ_ENDPOINTS.has(endpoint) || WRITE_ENDPOINTS.has(endpoint);
+  }
+  if (action.name === 'interact_page') return isSupportedNavClick(action.arguments);
   if (SERVER_WRITES.includes(action.name)) return true;
   return !actionIsWrite(action);
+}
+/** Human-readable Chinese names for every backend `claim_task_reward` enum value. */
+const TASK_LABELS: Record<string, string> = {
+  login: '每日签到',
+  fav: '每日收藏',
+  share: '每日分享',
+  comment: '每日评论',
+  weekly_upload: '每周上传',
+  novice_bind_api: '绑定 API Key',
+  novice_verify_api: '核验 API Key',
+  novice_set_bg: '设置主页横幅',
+};
+function taskLabel(value: unknown): string {
+  return TASK_LABELS[str(value, 40)] ?? '';
 }
 /**
  * What the confirmation card says an action does. `folderName` (review P5-O2) turns a folder id
@@ -117,35 +157,47 @@ export function actionLabel(action: AssistantAction, folderName?: (id: number) =
   const args = action.arguments;
   const params = obj(args.parameters);
   if (action.name === 'call_site_api') {
+    const endpoint = normalizeSiteEndpoint(args.endpoint);
+    const ponyList = Array.isArray(params.ponies)
+      ? params.ponies
+          .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          .join('、')
+          .slice(0, 500)
+      : '';
+    const targetFolder = positiveId(params.folder_id);
+    const emptyFolderIds = Array.isArray(params.folder_ids) && params.folder_ids.length === 0;
     const labels: Record<string, string> = {
-      claim_task: `领取任务奖励（${str(params.task_type, 40) === 'login' ? '每日签到' : str(params.task_type, 40)}）`,
       send_message: `向用户 ${positiveId(params.receiver_id)} 发送私信：${str(params.content, 4000)}`,
       create_fave_folder: `创建收藏夹「${str(params.name, 80)}」`,
       delete_fave_folders: `删除收藏夹及其中记录：${folders(params.folder_ids)}`,
       merge_fave_folders: `将收藏夹 ${folders(params.source_folder_ids)} 合并至 ${folder(params.target_folder_id)}`,
-      set_image_fave_folders: `调整图片 ${positiveId(params.image_id)} 的收藏夹：${folders(params.folder_ids)}`,
-      toggle_fave: `收藏图片 ${positiveId(params.image_id)}`,
+      set_image_fave_folders: emptyFolderIds
+        ? `取消收藏图片 ${positiveId(params.image_id)}`
+        : `调整图片 ${positiveId(params.image_id)} 的收藏夹：${folders(params.folder_ids)}`,
+      toggle_fave: targetFolder
+        ? `收藏图片 ${positiveId(params.image_id)} 至 ${folder(targetFolder)}`
+        : `收藏图片 ${positiveId(params.image_id)}`,
       batch_transfer_faves: `${params.mode === 'move' ? '移动' : '复制'}图片 ${idsLabel(params.image_ids)} 至收藏夹 ${folders(params.target_folder_ids)}`,
       add_tag_subscription: `订阅标签「${str(params.tag_name, 120)}」`,
       remove_tag_subscription: `取消订阅标签「${str(params.tag_name, 120)}」`,
-      save_my_ponies: `保存桌面小马：${
-        Array.isArray(params.ponies)
-          ? params.ponies
-              .filter((v) => typeof v === 'string')
-              .join('、')
-              .slice(0, 500)
-          : ''
-      }`,
+      save_my_ponies: ponyList ? `保存桌面小马：${ponyList}` : '清空桌面小马',
     };
     return (
-      labels[str(args.endpoint, 80)] ||
-      (READ_ENDPOINTS.has(str(args.endpoint, 80)) ? '读取站内信息' : '此操作需要在对应页面手动完成')
+      labels[endpoint] ||
+      (READ_ENDPOINTS.has(endpoint)
+        ? (SITE_ENDPOINT_LABELS[endpoint] ?? '读取站内信息')
+        : '此操作需要在对应页面手动完成')
     );
   }
-  if (action.name === 'interact_page')
-    return PAGE_CONTROLS.find((c) => c.id === args.control_id)?.label ?? '此控件需要手动操作';
-  if (action.name === 'claim_task_reward')
-    return `领取任务奖励（${str(args.task, 40) === 'login' ? '每日签到' : str(args.task, 40)}）`;
+  if (action.name === 'interact_page') {
+    if (!isSupportedNavClick(args)) return '此控件需要手动操作';
+    const label = PAGE_CONTROLS.find((c) => c.id === args.control_id)?.label;
+    return label ? `前往「${label}」页面` : '此控件需要手动操作';
+  }
+  if (action.name === 'claim_task_reward') {
+    const task = taskLabel(args.task);
+    return task ? `领取任务奖励（${task}）` : '领取任务奖励';
+  }
   const labels: Record<string, string> = {
     search_images: '查找图片',
     set_search_filters: '调整搜索条件',
@@ -172,17 +224,35 @@ const TOOL_LABELS: Record<string, string> = {
   get_page_controls: '查看页面控件',
   interact_page: '操作页面控件',
 };
+const CATALOG_DOMAIN_LABELS: Record<string, string> = {
+  account: '账号与设置',
+  messages: '消息与公告',
+  forum: '论坛与评论',
+  dictionary: '词库与标签',
+  favorites: '收藏夹',
+  tasks_shop: '任务与商店',
+  mascot: '吉祥物与小马',
+  relay: '站点与中转',
+  metrics: '站点统计',
+};
 const SITE_ENDPOINT_LABELS: Record<string, string> = {
-  get_faves: '读取收藏夹',
+  get_faves: '读取收藏图片',
   get_recent_contacts: '读取联系人',
   get_tag_subscriptions: '读取标签订阅',
   get_my_ponies: '读取桌面小马',
-  claim_task: '领取任务奖励',
+  get_available_ponies: '查询可选小马',
+  get_shop_items: '查询商店商品',
+  get_coin_transactions: '查询金币明细',
+  get_my_badges: '查询我的徽章',
+  get_unread_counts: '查询未读消息',
+  get_announcement: '读取最新公告',
+  get_tag_groups: '读取标签组',
+  get_block_groups: '读取屏蔽组',
   send_message: '发送私信',
   create_fave_folder: '新建收藏夹',
   delete_fave_folders: '删除收藏夹',
   merge_fave_folders: '合并收藏夹',
-  set_image_fave_folders: '调整收藏夹',
+  set_image_fave_folders: '调整图片收藏夹',
   toggle_fave: '收藏图片',
   batch_transfer_faves: '批量整理收藏',
   add_tag_subscription: '订阅标签',
@@ -190,13 +260,23 @@ const SITE_ENDPOINT_LABELS: Record<string, string> = {
   save_my_ponies: '保存桌面小马',
 };
 export function toolLabel(name: string, args: JsonObject): string {
+  if (name === 'claim_task_reward') {
+    const task = taskLabel(args.task);
+    return task ? `${TOOL_LABELS[name]} · ${task}` : TOOL_LABELS[name];
+  }
+  if (name === 'get_site_api_catalog') {
+    const domain = CATALOG_DOMAIN_LABELS[str(args.domain, 40)];
+    return domain ? `${TOOL_LABELS[name]} · ${domain}` : TOOL_LABELS[name];
+  }
   if (name === 'call_site_api') {
-    const label = SITE_ENDPOINT_LABELS[str(args.endpoint, 80)];
+    const label = SITE_ENDPOINT_LABELS[normalizeSiteEndpoint(args.endpoint)];
     return label ? `执行操作 · ${label}` : TOOL_LABELS[name];
   }
   if (name === 'interact_page') {
     const control = PAGE_CONTROLS.find((item) => item.id === args.control_id)?.label;
-    return control ? `操作页面 · ${control}` : TOOL_LABELS[name];
+    if (control)
+      return args.action === 'click' || args.action === undefined ? `前往页面 · ${control}` : `操作页面 · ${control}`;
+    return TOOL_LABELS[name];
   }
   return TOOL_LABELS[name] ?? '执行操作';
 }
@@ -237,7 +317,7 @@ export function validateSiteSpec(
   const endpoint = str(request.endpoint, 80);
   const method = request.method;
   if (
-    endpoint !== action.arguments.endpoint ||
+    endpoint !== normalizeSiteEndpoint(action.arguments.endpoint) ||
     (method !== 'GET' && method !== 'POST') ||
     (method === 'GET' && !READ_ENDPOINTS.has(endpoint)) ||
     (method === 'POST' && !WRITE_ENDPOINTS.has(endpoint))
@@ -249,7 +329,6 @@ export function validateSiteSpec(
     throw new Error('操作包含受限信息，未执行');
   const reviewed = obj(action.arguments.parameters);
   const targets: Record<string, string[]> = {
-    claim_task: ['task_type'],
     send_message: ['receiver_id', 'content'],
     create_fave_folder: ['name'],
     delete_fave_folders: ['folder_ids'],

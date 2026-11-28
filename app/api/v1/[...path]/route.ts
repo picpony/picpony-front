@@ -69,6 +69,7 @@ const BUFFERED_BODY_MAX = 1024 * 1024;
 /** Assistant multimodal chat carries up to 4 compressed base64 images (backend limit 6 MiB);
  *  buffer it whole with an explicit Content-Length so WAFs never block it as chunked JSON. */
 const ASSISTANT_CHAT_BODY_MAX = 6 * 1024 * 1024;
+const ASSISTANT_CHAT_PATH = /^\/me\/assistant\/(?:chat|conversations\/[^/]+\/turns)$/;
 const BODY_TOO_LARGE = 'request body too large';
 
 /** Admin writes that change what the public site status (`get_site_status`) answers. */
@@ -323,7 +324,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   let buffered: ArrayBuffer | null = null;
   /** A probed body too large to hold: its start plus the rest, streamed on (chunked, unavoidably). */
   let overflowBody: ReadableStream<Uint8Array> | null = null;
-  const bufferMax = suffix === '/me/assistant/chat' ? ASSISTANT_CHAT_BODY_MAX : BUFFERED_BODY_MAX;
+  const bufferMax = ASSISTANT_CHAT_PATH.test(suffix) ? ASSISTANT_CHAT_BODY_MAX : BUFFERED_BODY_MAX;
   const mode = hasBody ? bodyMode(request, bufferMax) : 'stream';
   if (hasBody && mode !== 'stream') {
     try {

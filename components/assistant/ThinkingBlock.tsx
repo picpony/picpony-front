@@ -50,13 +50,18 @@ export default function ThinkingBlock({ text, isActive = false, paused = false, 
     }
     if (startedAtRef.current === null) startedAtRef.current = Date.now();
     if (paused) return;
+    let cancelled = false;
     const sync = () => {
-      if (startedAtRef.current === null) return;
+      if (cancelled || startedAtRef.current === null) return;
       const seconds = Math.floor((Date.now() - startedAtRef.current) / 1000);
       setElapsedSeconds(seconds);
     };
+    queueMicrotask(sync);
     const timer = window.setInterval(sync, 1000);
-    return () => window.clearInterval(timer);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [isActive, paused]);
 
   useLayoutEffect(() => {

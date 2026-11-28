@@ -59,7 +59,7 @@ export function createActionRunner(deps: ActionDependencies) {
     const claimed = CLIENT_CALLS.includes(action.name);
     const previous = deps.journal.get(taskId, action.call_id);
     if (previous?.state === 'receipt' && previous.receipt) {
-      if (claimed) await save(previous.receipt);
+      if (claimed && !previous.acknowledged) await save(previous.receipt);
       return previous.receipt;
     }
     const write = actionIsWrite(action);
@@ -91,6 +91,7 @@ export function createActionRunner(deps: ActionDependencies) {
           ...(typeof sent.error === 'string' ? { error: str(sent.error, 100) } : {}),
         });
         deps.journal.save(result);
+        deps.journal.acknowledge(taskId, action.call_id);
         return result;
       }
       /* Review P5-F6: a recorded start is uncertainty only for a write. A read left `started` (the
@@ -126,6 +127,7 @@ export function createActionRunner(deps: ActionDependencies) {
     }
     deps.journal.save(result);
     if (claimed) await save(result);
+    else deps.journal.acknowledge(taskId, action.call_id);
     return result;
   }
   async function save(value: AssistantReceipt) {

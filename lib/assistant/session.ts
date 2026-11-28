@@ -167,6 +167,8 @@ export function createAssistantSession(
   /** Task ids the visitor explicitly stopped via `cancel()` so settlement shows a calm notice instead of an error. */
   const cancelledTasks = new Set<string>();
   let cancelInFlight = false;
+  let followAbort: AbortController | null = null;
+  let activeRunTaskId = '';
   /** In-memory compressed images held for an in-flight / unconfirmed `pending` send (never written to localStorage). */
   let pendingAttachmentItems: CompressedAssistantImage[] = [];
   /** Object URLs created for this session's attachments/messages, revoked cleanly on removal/clear/dispose. */
@@ -402,6 +404,7 @@ export function createAssistantSession(
   function settleTurn(turn: AssistantTaskPoll) {
     flushPendingDeltas();
     const userStopped = turn.status === 'cancelled' && cancelledTasks.has(turn.id);
+    cancelledTasks.delete(turn.id);
     const finished = turn.status === 'done';
     const text = finished ? usableReply(turn.reply) : '';
     const liveThinking = snapshot.live
@@ -410,6 +413,7 @@ export function createAssistantSession(
       .trim();
     const thinking = finished ? turn.thinking.trim() || liveThinking : '';
     const tools = snapshot.live.flatMap((block) => (block.type === 'tool' ? [block.tool] : []));
+    const completedReceipt = [...snapshot.receipts].reverse().find((r) => r.task_id === turn.id && r.ok);
     if (text || tools.length) add('assistant', text, '', tools, thinking || undefined);
     publish({
       task: null,
@@ -418,13 +422,17 @@ export function createAssistantSession(
       streamingActive: false,
       tools: [],
       live: [],
-      status: userStopped ? '已停止生成' : '',
+      status: userStopped
+        ? '已停止生成'
+        : finished && !text && !tools.length && completedReceipt
+          ? completedReceipt.summary
+          : '',
       /* A turn that ends without readable words is a failure, not an empty bubble. A failed
          or cancelled turn names its state unless the visitor explicitly stopped it. */
       error: userStopped
         ? ''
         : finished
-          ? text || tools.length
+          ? text || tools.length || completedReceipt
             ? ''
             : '彩彩 AI 未返回有效回复，请重新发送'
           : (ENDED[turn.status] ?? '彩彩 AI 未能完成此次请求，请稍后再试'),
@@ -510,10 +518,12 @@ export function createAssistantSession(
           }
           const nextLive = end === snapshot.live.length ? snapshot.live : snapshot.live.slice(0, end);
           const keptTools = nextLive.flatMap((block) => (block.type === 'tool' ? [block.tool] : []));
+          const hasVisibleText = nextLive.some((block) => block.type === 'text' && block.text.length > 0);
           publish({
             streaming: '',
             tools: keptTools,
             live: nextLive,
+            ...(!hasVisibleText && snapshot.status === REPLYING_STATUS ? { status: THINKING_STATUS } : {}),
           });
         } else if (event.type === 'done') {
           /* Surface non-streamed fallback reply/thinking immediately before `follow` settles. */
@@ -566,84 +576,98 @@ export function createAssistantSession(
 
   /** Poll one turn until it ends, parks on a confirmation, or outlives the backend's budget. */
   async function follow(taskId: string) {
-    startStream(taskId, { preserveIfOpen: true });
-    const started = Date.now();
-    let streamReconnects = 0;
-    let nextReconnectAt = 0;
-    for (;;) {
-      assertCurrent();
-      if (cancelledTasks.has(taskId) && snapshot.task?.id !== taskId) return;
-      const turn = await pollAssistantTask(token, taskId, controller.signal);
-      assertCurrent();
-      if (cancelledTasks.has(taskId) && snapshot.task?.id !== taskId) return;
-      if (turn.status === 'waiting_confirmation') {
-        stopStream();
-        await showPending(taskId);
+    followAbort?.abort();
+    const turnAbort = new AbortController();
+    const onSessionAbort = () => turnAbort.abort();
+    if (controller.signal.aborted) turnAbort.abort();
+    else controller.signal.addEventListener('abort', onSessionAbort, { once: true });
+    followAbort = turnAbort;
+    activeRunTaskId = taskId;
+    try {
+      startStream(taskId, { preserveIfOpen: true });
+      const started = Date.now();
+      let streamReconnects = 0;
+      let nextReconnectAt = 0;
+      for (;;) {
+        assertCurrent();
+        if (turnAbort.signal.aborted || (cancelledTasks.has(taskId) && snapshot.task?.id !== taskId)) return;
+        const turn = await pollAssistantTask(token, taskId, turnAbort.signal);
+        assertCurrent();
+        if (turnAbort.signal.aborted || (cancelledTasks.has(taskId) && snapshot.task?.id !== taskId)) return;
+        if (turn.status === 'waiting_confirmation') {
+          stopStream();
+          await showPending(taskId, turnAbort.signal);
+          return;
+        }
+        /* Calls the server issued to this page while the turn runs (page observations, clicks, reads
+           and confirmed / fully granted writes). Each is executed once: the runner claims it (a call
+           already answered comes back `cached`) and its receipt resumes the model. */
+        const calls = turn.client_calls.filter((call) => call.task_id === taskId && !handled.has(call.id));
+        if (calls.length) {
+          publish({ task: following(taskId, turn.status), status: '彩彩 AI 正在操作页面…' });
+          calls.forEach((call) => handled.add(call.id));
+          /* A paused or failed run releases its calls for 核对任务; the runner's journal still keeps a
+             write that may have reached the backend from being sent twice. */
+          const release = () => calls.forEach((call) => handled.delete(call.id));
+          const ran = await runActions(taskId, calls.map(clientCallAction)).catch((error: unknown) => {
+            release();
+            throw error;
+          });
+          if (!ran) {
+            release();
+            return;
+          }
+          if (turnAbort.signal.aborted || cancelledTasks.has(taskId)) return;
+          /* The final receipt reopened the turn on the backend: reconnect SSE immediately so the
+             resumed model generation streams live instead of waiting for the final poll. */
+          streamReconnects = 0;
+          nextReconnectAt = 0;
+          startStream(taskId);
+          await sleepPoll(POLL_MS, turnAbort.signal);
+          continue;
+        }
+        if (ACTIVE_STATES.includes(turn.status)) {
+          if (Date.now() - started > POLL_LIMIT_MS) {
+            stopStream();
+            publish({
+              task: following(taskId, turn.status),
+              status: '彩彩 AI 仍在处理，可稍后核对任务',
+            });
+            return;
+          }
+          /* Reconnect SSE with bounded backoff if a proxy idle timeout or transient network drop
+             closed the stream while the turn is still running on the server. */
+          if (
+            turn.status !== 'waiting_confirmation' &&
+            !live &&
+            streamReconnects < MAX_STREAM_RECONNECTS &&
+            Date.now() >= nextReconnectAt
+          ) {
+            streamReconnects += 1;
+            nextReconnectAt = Date.now() + Math.min(4000, 500 * 2 ** (streamReconnects - 1));
+            startStream(taskId);
+          }
+          const hasVisibleText = snapshot.live.some((block) => block.type === 'text' && block.text.length > 0);
+          const nextStatus = hasVisibleText ? REPLYING_STATUS : THINKING_STATUS;
+          if (snapshot.task?.id !== taskId || snapshot.task?.status !== turn.status || snapshot.status !== nextStatus) {
+            publish({ task: following(taskId, turn.status), status: nextStatus });
+          }
+          await sleepPoll(POLL_MS, turnAbort.signal);
+          continue;
+        }
+        settleTurn(turn);
         return;
       }
-      /* Calls the server issued to this page while the turn runs (page observations, clicks, reads
-         and confirmed / fully granted writes). Each is executed once: the runner claims it (a call
-         already answered comes back `cached`) and its receipt resumes the model. */
-      const calls = turn.client_calls.filter((call) => call.task_id === taskId && !handled.has(call.id));
-      if (calls.length) {
-        publish({ task: following(taskId, turn.status), status: '彩彩 AI 正在操作页面…' });
-        calls.forEach((call) => handled.add(call.id));
-        /* A paused or failed run releases its calls for 核对任务; the runner's journal still keeps a
-           write that may have reached the backend from being sent twice. */
-        const release = () => calls.forEach((call) => handled.delete(call.id));
-        const ran = await runActions(taskId, calls.map(clientCallAction)).catch((error: unknown) => {
-          release();
-          throw error;
-        });
-        if (!ran) {
-          release();
-          return;
-        }
-        /* The final receipt reopened the turn on the backend: reconnect SSE immediately so the
-           resumed model generation streams live instead of waiting for the final poll. */
-        streamReconnects = 0;
-        nextReconnectAt = 0;
-        startStream(taskId);
-        await sleepPoll(POLL_MS, controller.signal);
-        continue;
-      }
-      if (ACTIVE_STATES.includes(turn.status)) {
-        if (Date.now() - started > POLL_LIMIT_MS) {
-          stopStream();
-          publish({
-            task: following(taskId, turn.status),
-            status: '彩彩 AI 仍在处理，可稍后核对任务',
-          });
-          return;
-        }
-        /* Reconnect SSE with bounded backoff if a proxy idle timeout or transient network drop
-           closed the stream while the turn is still running on the server. */
-        if (
-          turn.status !== 'waiting_confirmation' &&
-          !live &&
-          streamReconnects < MAX_STREAM_RECONNECTS &&
-          Date.now() >= nextReconnectAt
-        ) {
-          streamReconnects += 1;
-          nextReconnectAt = Date.now() + Math.min(4000, 500 * 2 ** (streamReconnects - 1));
-          startStream(taskId);
-        }
-        const hasVisibleText = snapshot.live.some((block) => block.type === 'text' && block.text.length > 0);
-        const nextStatus = hasVisibleText ? REPLYING_STATUS : THINKING_STATUS;
-        if (snapshot.task?.id !== taskId || snapshot.task?.status !== turn.status || snapshot.status !== nextStatus) {
-          publish({ task: following(taskId, turn.status), status: nextStatus });
-        }
-        await sleepPoll(POLL_MS, controller.signal);
-        continue;
-      }
-      settleTurn(turn);
-      return;
+    } finally {
+      controller.signal.removeEventListener('abort', onSessionAbort);
+      if (followAbort === turnAbort) followAbort = null;
     }
   }
   /** The server's pending action for a turn that waits on the user, as a card to decide. */
-  async function showPending(taskId: string) {
-    const { status, pending } = await getAssistantPending(token, taskId, controller.signal);
+  async function showPending(taskId: string, signal: AbortSignal = controller.signal) {
+    const { status, pending } = await getAssistantPending(token, taskId, signal);
     assertCurrent();
+    if (signal.aborted || cancelledTasks.has(taskId)) return;
     if (!pending) {
       publish({
         task: ACTIVE_STATES.includes(status) ? following(taskId, status) : null,
@@ -670,13 +694,14 @@ export function createAssistantSession(
   async function runActions(taskId: string, actions: AssistantAction[]) {
     for (const action of actions) {
       assertCurrent();
+      if (cancelledTasks.has(taskId)) return false;
       if (!isActive()) {
         publish({ status: '任务已暂停，返回后可核对结果' });
         return false;
       }
       const result = await runner.run(action, taskId, action.approval_granted);
-      journal.save(result);
       publish({ receipts: [...snapshot.receipts, result].slice(-24) });
+      if (cancelledTasks.has(taskId)) return false;
       if (result.defer_navigation) {
         // The same explicitly requested task can continue on its own destination after the
         // modal's history layer closes. A user closing chat before navigation still pauses it.
@@ -694,6 +719,7 @@ export function createAssistantSession(
    * `{success:false, code, message}`; a rejection is `{status:'cancelled'}`.
    */
   async function applyDecision(taskId: string, action: AssistantAction, result: JsonObject) {
+    activeRunTaskId = taskId;
     if (result.success === false) {
       publish({ task: null, status: str(result.message, 300) || '操作未执行' });
       return;
@@ -707,32 +733,52 @@ export function createAssistantSession(
     if (dispatched) {
       const callId = uuid(dispatched.call_id);
       if (!callId) throw new Error('服务器未返回确认凭证，未执行');
+      publish({ task: following(taskId, 'running'), status: '彩彩 AI 正在执行操作…' });
       handled.add(callId);
+      const release = () => handled.delete(callId);
       const ran = await runActions(taskId, [
         {
-          name: 'call_site_api',
+          name: action.name,
           arguments: action.arguments,
           call_id: callId,
           risk: 'write_confirm',
           approval_granted: true,
         },
-      ]);
-      if (ran) await follow(taskId);
+      ]).catch((error: unknown) => {
+        release();
+        throw error;
+      });
+      if (!ran) {
+        release();
+        return;
+      }
+      if (cancelledTasks.has(taskId)) return;
+      await follow(taskId);
       return;
     }
     if (result.status === 'completed') {
+      const ok = first.ok === true;
+      const summary = ok ? `已完成 ${actionLabel(action)}` : str(first.message, 300) || `未完成 ${actionLabel(action)}`;
       const receipt: AssistantReceipt = {
         task_id: taskId,
         call_id: action.call_id,
         name: action.name,
         action: action.name,
-        ok: first.ok === true,
-        summary: `已完成 ${actionLabel(action)}`,
+        ok,
+        summary,
         data: {},
       };
       journal.save(receipt);
       journal.acknowledge(taskId, action.call_id);
-      publish({ receipts: [...snapshot.receipts, receipt].slice(-24) });
+      publish({
+        receipts: [...snapshot.receipts, receipt].slice(-24),
+        live: snapshot.live.map((block) =>
+          block.type === 'tool' && block.tool.name === action.name
+            ? { type: 'tool' as const, tool: { ...block.tool, ok } }
+            : block,
+        ),
+        tools: snapshot.tools.map((tool) => (tool.name === action.name ? { ...tool, ok } : tool)),
+      });
       taskResource.expire({ token });
       coinTransactions.expire();
       sessionUser.expire({ token });
@@ -762,12 +808,14 @@ export function createAssistantSession(
   }
   async function run(operation: () => Promise<void>) {
     if (snapshot.busy || disposed) return;
+    activeRunTaskId = '';
     try {
       assertCurrent();
       publish({ busy: true, error: '' });
       await operation();
     } catch (error) {
-      if (!disposed && !isAborted(error)) {
+      const cancelledCurrent = activeRunTaskId !== '' && cancelledTasks.has(activeRunTaskId);
+      if (!disposed && !isAborted(error) && !cancelledCurrent) {
         try {
           assertCurrent();
           publish({ error: apiErrorMessage(error), status: '' });
@@ -776,6 +824,8 @@ export function createAssistantSession(
         }
       }
     } finally {
+      if (activeRunTaskId) cancelledTasks.delete(activeRunTaskId);
+      activeRunTaskId = '';
       continuingNavigation = false;
       if (!disposed) publish({ busy: false });
       if (!disposed) {
@@ -831,6 +881,7 @@ export function createAssistantSession(
           const activeTask = state.tasks.find((task) => ACTIVE_STATES.includes(task.status));
           const stillReferenced = new Set<string>();
           for (const item of snapshot.attachments) stillReferenced.add(item.previewUrl);
+          for (const item of pendingAttachmentItems) stillReferenced.add(item.previewUrl);
           for (const image of snapshot.pendingImages) {
             if (image.previewUrl) stillReferenced.add(image.previewUrl);
           }
@@ -903,17 +954,25 @@ export function createAssistantSession(
     send() {
       return run(async () => {
         if (!snapshot.available || !key || !isActive()) return;
+        if (snapshot.pending?.imageCount && !pendingAttachmentItems.length) {
+          throw new Error('刷新页面后原图片附件已失效，请核对记录或保留草稿后重新添加图片');
+        }
         const message = snapshot.pending?.message ?? snapshot.draft.trim();
         const outgoingAttachments = snapshot.pending ? pendingAttachmentItems : snapshot.attachments;
         if (!message && !outgoingAttachments.length) return;
         const outgoingPayloads = outgoingAttachments.map((item) => item.payload);
         if (outgoingPayloads.length) validateChatImages(outgoingPayloads);
-        const pending = snapshot.pending ?? { requestId: newRequestId(), message };
+        const pending: PendingChat = snapshot.pending ?? {
+          requestId: newRequestId(),
+          message,
+          ...(outgoingPayloads.length ? { imageCount: outgoingPayloads.length } : {}),
+        };
         pendingAttachmentItems = outgoingAttachments;
         // The id must survive before a request can be sent; a blocked store stops here.
-        // Only text + requestId are stored in localStorage — base64 image payloads stay in memory.
+        // Only text + requestId + imageCount are stored in localStorage — base64 image payloads stay in memory.
         writeJournalText(accountId, 'pending-chat', JSON.stringify(pending));
         publish({
+          attachments: [],
           pending,
           pendingImages: toMessageImages(outgoingAttachments),
           status: THINKING_STATUS,
@@ -983,6 +1042,7 @@ export function createAssistantSession(
         if (result.quota) assistantQuota.write({ token }, result.quota);
         else assistantQuota.expire({ token });
         if (result.status === 'cancelled') {
+          followAbort?.abort();
           stopStream();
           publish({
             task: null,
@@ -995,6 +1055,7 @@ export function createAssistantSession(
             error: '',
           });
           wakePoll();
+          if (!snapshot.busy) cancelledTasks.delete(taskId);
         } else {
           /* The turn already completed right before cancel landed; let poll/settle deliver it cleanly. */
           cancelledTasks.delete(taskId);
@@ -1100,10 +1161,12 @@ export function createAssistantSession(
     discardPending() {
       try {
         assertCurrent();
+        const savedDraft = snapshot.draft || snapshot.pending?.message || '';
         writeJournalText(accountId, 'pending-chat', null);
         const restored = pendingAttachmentItems.length ? pendingAttachmentItems : snapshot.attachments;
         pendingAttachmentItems = [];
         publish({
+          draft: savedDraft,
           pending: null,
           pendingImages: [],
           attachments: restored,
@@ -1122,6 +1185,10 @@ export function createAssistantSession(
     dispose() {
       disposed = true;
       clearPendingDeltas();
+      followAbort?.abort();
+      followAbort = null;
+      activeRunTaskId = '';
+      cancelledTasks.clear();
       wakePoll();
       live?.abort();
       live = null;

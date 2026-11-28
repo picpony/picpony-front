@@ -8,19 +8,11 @@ import {
   setImageFolders,
   transferPictures,
 } from '@/lib/favoritesActions';
-import { getTasks, claimTask } from '@/lib/api/tasks';
 import { sendMessage } from '@/lib/api/messages';
 import { addTagSubscription, lookupDerpiTag, removeTagSubscription } from '@/lib/api/tagSubscriptions';
 import { getAvailablePonies, saveMyPonies, ponyNames } from '@/lib/api/desktopPonies';
 import { myPonies } from '@/lib/desktopPonies/queries';
-import {
-  tasks,
-  coinTransactions,
-  recentContacts,
-  conversationPage,
-  sessionUser,
-  tagSubscriptions,
-} from '@/lib/resources';
+import { recentContacts, conversationPage, tagSubscriptions } from '@/lib/resources';
 import { SYNCED_SETTINGS } from '@/lib/settingsSync';
 import { getBrowsingSettings } from '@/lib/api/client';
 import { assertAssistantAccount, readAssistantSiteInfo, resolveAssistantSearch } from '@/lib/api/assistant';
@@ -74,19 +66,6 @@ async function writeSite(token: string, endpoint: string, values: JsonObject): P
   assertAssistantAccount(token);
   const stillCurrent = () => assertAssistantAccount(token);
   switch (endpoint) {
-    case 'claim_task': {
-      const taskType = requireText(values.task_type, 60);
-      const before = await getTasks(token);
-      stillCurrent();
-      if (taskType === 'login' && before.progress.daily?.login.claimed)
-        return done('今日签到奖励已领取，未重复领取', { already_claimed: true });
-      const result = await claimTask(token, taskType);
-      stillCurrent();
-      tasks.expire({ token });
-      coinTransactions.expire();
-      sessionUser.expire({ token });
-      return done('已领取任务奖励', result);
-    }
     case 'send_message': {
       const receiver = requireId(values.receiver_id);
       await sendMessage(token, receiver, requireText(values.content));
@@ -202,14 +181,20 @@ async function writeSite(token: string, endpoint: string, values: JsonObject): P
   }
 }
 
+/** Stay comfortably under the backend's 1536-byte `page_context` serialization ceiling. */
+const MAX_PAGE_CONTEXT_BYTES = 1400;
+const utf8ByteLength = (value: string): number => new TextEncoder().encode(value).byteLength;
+
 export function assistantPageContext(pageInstance: string): JsonObject {
   const location = window.location;
   const current = readSearchLocation(new URLSearchParams(location.search));
-  const imageId = /^\/pic\/(\d+)/.exec(location.pathname)?.[1];
-  const folderId = /^\/favorites\/folder\/(\d+)/.exec(location.pathname)?.[1];
-  return {
-    page_instance: pageInstance,
-    path: location.pathname.startsWith('/favorites/privacy') ? '/favorites' : location.pathname,
+  const rawPath = location.pathname.startsWith('/favorites/privacy') ? '/favorites' : location.pathname;
+  const imageId = /^\/pic\/(\d+)/.exec(rawPath)?.[1];
+  const folderId = /^\/favorites\/folder\/(\d+)/.exec(rawPath)?.[1];
+  const rawQuery = current.query || '*';
+  const build = (path: string, query: string, includeControls: boolean): JsonObject => ({
+    page_instance: pageInstance.slice(0, 128),
+    path,
     hash: '',
     title: 'PicPony',
     selected_image_id: positiveId(imageId) || null,
@@ -218,12 +203,27 @@ export function assistantPageContext(pageInstance: string): JsonObject {
       folder_id: positiveId(folderId) || null,
     },
     current_search: {
-      query: current.query || '*',
+      query,
       sort: current.sort ?? 'created_at',
       direction: current.direction,
     },
-    controls: PAGE_CONTROLS,
-  };
+    ...(includeControls ? { controls: PAGE_CONTROLS } : {}),
+  });
+
+  const safePath = rawPath.slice(0, 160);
+  const candidates: JsonObject[] = [
+    build(safePath, rawQuery.slice(0, 120), true),
+    build(safePath, rawQuery.slice(0, 40), true),
+    build(safePath, '*', true),
+    build(rawPath.slice(0, 64), '*', true),
+    build(rawPath.slice(0, 64), '*', false),
+  ];
+  for (const candidate of candidates) {
+    if (utf8ByteLength(JSON.stringify(candidate)) <= MAX_PAGE_CONTEXT_BYTES) {
+      return candidate;
+    }
+  }
+  return build('/', '*', false);
 }
 
 export async function dispatchAssistantAction(
@@ -252,18 +252,23 @@ export async function dispatchAssistantAction(
     /* `client_dispatch` issues `interact_page` with `request:{control: <the model's arguments>}`. */
     const control = obj(obj(claim.request).control);
     const href = controlHref(control.control_id);
-    if (
-      control.page_instance !== pageInstance ||
-      control.control_id !== args.control_id ||
-      control.action !== 'click' ||
-      !href
-    )
+    const hasValue = typeof control.value === 'string' && control.value.length > 0;
+    if (control.control_id !== args.control_id || control.action !== 'click' || hasValue || !href) {
       return {
         ok: false,
-        summary: '该控件已失效或需要手动操作，未执行',
+        summary: '该控件暂不支持自动操作，请引导用户前往对应页面手动完成',
         error: 'manual_control',
         data: {},
       };
+    }
+    if (control.page_instance !== pageInstance) {
+      return {
+        ok: false,
+        summary: '页面实例标识已变化，请先调用 get_page_controls 获取最新 page_instance 后重试',
+        error: 'manual_control',
+        data: { reason: 'stale_page_instance', current_page_instance: pageInstance },
+      };
+    }
     return navigate(href);
   }
   if (action.name === 'get_capabilities')
