@@ -1,4 +1,5 @@
 .conversation {
+  position: relative;
   display: flex;
   min-height: 0;
   flex-direction: column;
@@ -46,23 +47,56 @@
   min-height: 0;
 }
 
-@media (forced-colors: active) {
-  .composerFocused {
-    outline: 2px solid Highlight;
-    outline-offset: 2px;
-  }
+/* Editorial proportions for Markdown replies inside the narrow side panel / sheet column,
+   strictly derived from the 15 M3 type roles so LLM headings never tower over the panel header. */
+.assistantProse :global(.rich-text-content) h1 {
+  font-size: var(--text-title-l);
+  line-height: var(--text-title-l--line-height);
+  letter-spacing: var(--text-title-l--letter-spacing);
 }
 
-/* Subtle pulsing bar at the foot of an actively streaming Markdown block so visitors can tell
-   tokens are still arriving even between brief pauses in generation. */
-.streamCaret {
+.assistantProse :global(.rich-text-content) h2 {
+  font-size: var(--text-title-m);
+  line-height: var(--text-title-m--line-height);
+  letter-spacing: var(--text-title-m--letter-spacing);
+}
+
+.assistantProse :global(.rich-text-content) h3 {
+  font-size: var(--text-title-s);
+  line-height: var(--text-title-s--line-height);
+  letter-spacing: var(--text-title-s--letter-spacing);
+}
+
+.assistantProse :global(.rich-text-content) :is(h4, h5, h6) {
+  font-size: var(--text-label-l);
+  line-height: var(--text-label-l--line-height);
+  letter-spacing: var(--text-label-l--letter-spacing);
+}
+
+.assistantProse :global(.rich-text-content) pre {
+  border-radius: var(--radius-md);
+  padding: 0.75rem 1rem;
+}
+
+/* Inline streaming caret appended directly to the trailing paragraph, heading, or list item
+   of the active Markdown block so tokens never leave an orphan cursor on a blank line below. */
+.streamingActive {
+  --stream-caret-animation: stream-caret-pulse 1s ease-in-out infinite;
+  --stream-caret-opacity: 0.9;
+}
+
+.streamingActive > :last-child :global(.rich-text-content) > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+.streamingActive > :last-child :global(.rich-text-content) > :is(ul, ol):last-child > li:last-child::after {
+  content: '';
   display: inline-block;
-  width: 0.375rem;
+  width: 0.25rem;
   height: 1em;
+  margin-inline-start: 0.25rem;
   vertical-align: -0.15em;
   border-radius: 9999px;
-  background-color: var(--md-sys-color-primary);
-  animation: stream-caret-pulse 1s ease-in-out infinite;
+  background-color: var(--md-sys-color-primary-ink);
+  opacity: var(--stream-caret-opacity);
+  animation: var(--stream-caret-animation);
 }
 
 @keyframes stream-caret-pulse {
@@ -71,18 +105,16 @@
     opacity: 0.9;
   }
   50% {
-    opacity: 0.25;
+    opacity: 0.2;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .streamCaret {
-    animation: none;
-    opacity: 0.7;
-  }
-}
-
-:global([data-motion='off']) .streamCaret {
-  animation: none;
-  opacity: 0.7;
+/* Follow PicPony's attribute-backed motion tiers (docs/motion-system.md#tiers-speed-and-categories)
+   so in-app motion settings always take precedence over raw OS media queries. */
+:global(html[data-motion='reduced']) .streamingActive,
+:global(html[data-motion='off']) .streamingActive,
+:global(html[data-motion='custom'][data-motion-feedback='reduced']) .streamingActive,
+:global(html[data-motion='custom'][data-motion-feedback='off']) .streamingActive {
+  --stream-caret-animation: none;
+  --stream-caret-opacity: 0.7;
 }

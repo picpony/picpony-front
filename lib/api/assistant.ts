@@ -10,6 +10,7 @@ import {
   str,
   uuid,
   type AssistantClientCall,
+  type AssistantImageInput,
   type AssistantPending,
   type AssistantQuota,
   type AssistantReceipt,
@@ -230,14 +231,22 @@ export async function exchangeAssistantQuota(
 
 /**
  * `POST /me/assistant/chat` — queues one turn. `request_id` must be a UUID and stays the same on a
- * retry (the backend's quota hold is idempotent on it). `message` is at most 2000 characters.
+ * retry (the backend's quota hold is idempotent on it). `message` is at most 2000 characters and
+ * may be empty when `images` is non-empty (up to 4 compressed images).
  */
 export async function assistantChat(
   token: string,
-  body: { message: string; request_id: string; session_key: string; page_context: JsonObject },
+  body: {
+    message: string;
+    images?: AssistantImageInput[];
+    request_id: string;
+    session_key: string;
+    page_context: JsonObject;
+  },
 ): Promise<{ task_id: string }> {
+  const payload = body.images?.length ? body : { ...body, images: undefined };
   const data = await call<{ success: boolean; task_id?: string; error?: string }>('POST', '/me/assistant/chat', token, {
-    json: body,
+    json: payload,
   }).catch(refusal);
   if (data.success === false)
     throw new AssistantRefusal(

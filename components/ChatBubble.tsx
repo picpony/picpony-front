@@ -82,6 +82,12 @@ export interface ChatBubbleProps {
    * Defaults to `true` so a bubble rendered on its own is a bubble, not a fragment.
    */
   endOfRun?: boolean;
+  /**
+   * Optional secondary control rendered immediately beside the bubble box (to the left of
+   * own bubbles, to the right of incoming ones) so hover/touch actions stay anchored to the
+   * bubble edge without disturbing `@container/bubble` width sizing or run spacing.
+   */
+  aside?: ReactNode;
   className?: string;
 }
 
@@ -95,10 +101,19 @@ export default function ChatBubble({
   status,
   startOfRun = true,
   endOfRun = true,
+  aside,
   className = '',
 }: ChatBubbleProps) {
   return (
-    <div className={cn('@container/bubble flex', own ? 'justify-end' : 'justify-start', className)}>
+    <div
+      className={cn(
+        '@container/bubble flex',
+        aside && 'items-center gap-1',
+        own ? 'justify-end' : 'justify-start',
+        className,
+      )}
+    >
+      {aside && own && <div className="shrink-0">{aside}</div>}
       <div
         className={cn(
           'flex min-w-0 flex-col',
@@ -160,6 +175,7 @@ export default function ChatBubble({
           </span>
         )}
       </div>
+      {aside && !own && <div className="shrink-0">{aside}</div>}
     </div>
   );
 }

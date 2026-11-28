@@ -1,21 +1,36 @@
 'use client';
 
-import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+} from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import {
+  MdAdd,
+  MdAddPhotoAlternate,
   MdArrowDownward,
   MdAutoAwesome,
   MdBuild,
   MdCheck,
   MdCheckCircleOutline,
+  MdChevronRight,
   MdClose,
   MdContentCopy,
-  MdCurrencyExchange,
   MdDeleteOutline,
   MdErrorOutline,
   MdExplore,
   MdFavoriteBorder,
   MdHistory,
+  MdImage,
+  MdOutlineSettings,
   MdRefresh,
   MdSearch,
   MdSend,
@@ -28,9 +43,11 @@ import ScrollArea from '@/components/ScrollArea';
 import Button from '@/components/Button';
 import IconButton from '@/components/IconButton';
 import Card from '@/components/Card';
-import Chip from '@/components/Chip';
+import Collapse from '@/components/Collapse';
 import ChatBubble from '@/components/ChatBubble';
+import { Textarea } from '@/components/Input';
 import MarkdownRenderer, { warmMarkdownDocument } from '@/components/MarkdownRenderer';
+import type { PicLightboxSlide } from '@/components/PicLightbox';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import LoadingIndicator, { PageLoadingIndicator } from '@/components/LoadingIndicator';
@@ -42,16 +59,27 @@ import { useSession, useMediaQuery, readToken, updateUserInfo } from '@/lib/hook
 import { MEDIA } from '@/lib/constants';
 import { formatExactCount } from '@/lib/format';
 import { motionTier } from '@/lib/appearance';
-import { useOverlayScrollbar } from '@/lib/overlayScrollbar';
 import { createAssistantSession, REPLYING_STATUS, THINKING_STATUS } from '@/lib/assistant/session';
 import { formatAssistantMarkdown, splitStreamingMarkdown } from '@/lib/assistant/format';
+import {
+  compressAssistantImage,
+  MAX_TOTAL_CHAT_IMAGE_BYTES,
+  resolveInputImageMime,
+} from '@/lib/assistant/imageCompress';
 import { actionLabel, actionSupported, toolLabel } from '@/lib/assistant/actions';
 import { assistantQuota } from '@/lib/assistant/queries';
 import { useJournalText } from '@/lib/assistant/useJournal';
 import { newRequestId, parseExchange, writeJournalText } from '@/lib/assistant/journal';
 import { AssistantRefusal, exchangeAssistantQuota } from '@/lib/api/assistant';
+import { apiErrorMessage } from '@/lib/api/errors';
 import { coinTransactions, faveFolders, tasks } from '@/lib/resources';
-import { MAX_MESSAGE, type AssistantLiveTool, type AssistantQuota } from '@/lib/assistant/protocol';
+import {
+  MAX_CHAT_IMAGES,
+  MAX_MESSAGE,
+  type AssistantLiveTool,
+  type AssistantMessageImage,
+  type AssistantQuota,
+} from '@/lib/assistant/protocol';
 import { ICON } from '@/lib/icons';
 import { useResource, SKIP } from '@/lib/resource';
 import { settle } from '@/lib/settle';
@@ -60,29 +88,42 @@ import QuotaExchangeDialog from './QuotaExchangeDialog';
 import ThinkingBlock from './ThinkingBlock';
 import styles from './AssistantPanel.module.css';
 
-/** Five `body-l` lines plus vertical inset before the composer switches to scrolling. */
-const MAX_COMPOSER_HEIGHT = 144;
+const PicLightbox = dynamic(() => import('@/components/PicLightbox'), { ssr: false });
+
+/** Matches `/messages` (`ChatComposer`): 48dp single line growing up to 160px before scrolling. */
+const MIN_COMPOSER_HEIGHT = 48;
+const MAX_COMPOSER_HEIGHT = 160;
 /** Show the character counter once a draft approaches the backend's 2000-char cap. */
 const COUNTER_THRESHOLD = Math.floor(MAX_MESSAGE * 0.75);
+/** Number of recent messages shown before expanding full history. */
+const RECENT_MESSAGE_COUNT = 6;
 
 const STARTER_PROMPTS = [
   {
+    id: 'wallpaper',
     label: '找紫悦高清壁纸',
+    hint: '按高分与分辨率筛选精选小马壁纸',
     prompt: '帮我找一些紫悦的高清壁纸图片',
     icon: 'search',
   },
   {
+    id: 'tasks',
     label: '查看今日任务与金币',
+    hint: '汇总未领取奖励与当前金币余额',
     prompt: '看看我今天的任务进度和金币余额',
     icon: 'task',
   },
   {
+    id: 'favorites',
     label: '查看我的收藏夹',
+    hint: '列出收藏夹分类与图片数量',
     prompt: '帮我查看我的收藏夹里有哪些分类',
     icon: 'favorites',
   },
   {
+    id: 'subscriptions',
     label: '打开标签订阅页',
+    hint: '直达站内页面查看关注标签更新',
     prompt: '带我去标签订阅页面看看',
     icon: 'explore',
   },
@@ -90,16 +131,16 @@ const STARTER_PROMPTS = [
 
 type StarterIcon = (typeof STARTER_PROMPTS)[number]['icon'];
 
-function starterIcon(kind: StarterIcon) {
+function starterIcon(kind: StarterIcon, size: number = ICON.control) {
   switch (kind) {
     case 'search':
-      return <MdSearch />;
+      return <MdSearch size={size} />;
     case 'task':
-      return <MdTaskAlt />;
+      return <MdTaskAlt size={size} />;
     case 'favorites':
-      return <MdFavoriteBorder />;
+      return <MdFavoriteBorder size={size} />;
     case 'explore':
-      return <MdExplore />;
+      return <MdExplore size={size} />;
   }
 }
 
@@ -117,17 +158,26 @@ function StreamingMarkdown({ content, active }: { content: string; active: boole
   const formatted = formatAssistantMarkdown(content, active);
   const { settled, active: tail } = splitStreamingMarkdown(formatted);
   return (
-    <div className="max-w-full min-w-0 space-y-2 text-body-m wrap-anywhere">
+    <div
+      className={cn(
+        styles.assistantProse,
+        active && tail && styles.streamingActive,
+        'max-w-full min-w-0 space-y-2 text-body-m wrap-anywhere',
+      )}
+    >
       {settled.map((block, idx) => (
         <MemoizedMarkdownBlock key={idx} content={block} />
       ))}
-      {tail ? <MarkdownRenderer content={tail} /> : null}
-      {active && <span className={styles.streamCaret} aria-hidden="true" />}
+      {tail ? (
+        <div>
+          <MarkdownRenderer content={tail} />
+        </div>
+      ) : null}
     </div>
   );
 }
 
-/** Compact interactive quota summary pill in the top bar. */
+/** Compact interactive quota summary pill in the top bar; clicking opens the exchange dialog. */
 function QuotaPill({
   quota,
   pendingExchange,
@@ -140,7 +190,11 @@ function QuotaPill({
   onOpen: () => void;
 }) {
   const empty = quota.remaining === 0;
-  const label = pendingExchange ? '待核对兑换' : empty ? '额度已用完' : `剩余 ${formatExactCount(quota.remaining)} 点`;
+  const label = pendingExchange
+    ? '待核对兑换'
+    : empty
+      ? '额度已用完 · 兑换'
+      : `剩余 ${formatExactCount(quota.remaining)} 点`;
   const hint = pendingExchange
     ? '上次兑换结果尚未确认，点击核对'
     : `剩余 ${formatExactCount(quota.remaining)} 点，点击兑换彩彩额度`;
@@ -186,7 +240,7 @@ function AssistantEyebrow() {
   );
 }
 
-/** A tool call inside the live reply or settled turn, with crisp M3 running/success/error states. */
+/** A tool call inside the live reply or settled turn, styled as a calm M3 tonal status pill. */
 function LiveToolRow({ tool, running = false }: { tool: AssistantLiveTool; running?: boolean }) {
   const isError = tool.ok === false;
   const isSuccess = tool.ok === true;
@@ -196,10 +250,12 @@ function LiveToolRow({ tool, running = false }: { tool: AssistantLiveTool; runni
   return (
     <div
       className={cn(
-        'inline-flex min-h-8 max-w-full items-center gap-2 rounded-sm border px-2.5 py-1 text-label-m forced-boundary',
+        'inline-flex min-h-8 max-w-full items-center gap-2 rounded-full px-3 py-1 text-label-m forced-boundary',
         isError
-          ? 'border-transparent bg-error-container text-on-error-container'
-          : 'border-outline-variant bg-surface-container text-on-surface-variant',
+          ? 'bg-error-container text-on-error-container'
+          : isRunning
+            ? 'bg-surface-container-high text-on-surface'
+            : 'bg-surface-container text-on-surface-variant',
       )}
     >
       {isRunning ? (
@@ -211,10 +267,127 @@ function LiveToolRow({ tool, running = false }: { tool: AssistantLiveTool; runni
       ) : (
         <MdBuild size={ICON.dense} aria-hidden="true" className="shrink-0 text-on-surface-variant" />
       )}
-      <span className={cn('min-w-0 truncate', isRunning && 'text-on-surface')}>{label}</span>
+      <span className="min-w-0 truncate">{label}</span>
       {isRunning && <span className="shrink-0 text-label-s text-on-surface-variant">执行中…</span>}
       {isError && <span className="shrink-0 text-label-s">失败</span>}
     </div>
+  );
+}
+
+/** Extract image files from a clipboard or drag payload, falling back to file extensions. */
+function extractTransferImages(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const fromItems: File[] = [];
+  for (const item of Array.from(data.items ?? [])) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      const file = item.getAsFile();
+      if (file) fromItems.push(file);
+    }
+  }
+  if (fromItems.length) return fromItems;
+  return Array.from(data.files ?? []).filter((file) => resolveInputImageMime(file.type, file.name) !== null);
+}
+
+function dataTransferHasFiles(data: DataTransfer | null): boolean {
+  return Boolean(data && Array.from(data.types ?? []).includes('Files'));
+}
+
+function hasPreviewImages(images?: readonly AssistantMessageImage[]): boolean {
+  return Boolean(images?.some((image) => Boolean(image.previewUrl)));
+}
+
+/** Renders attached images inside a user turn: live preview thumbnails or reloaded history metadata. */
+function MessageImageGrid({
+  images,
+  insideBubble,
+  onPreview,
+}: {
+  images: readonly AssistantMessageImage[];
+  insideBubble: boolean;
+  onPreview: (slides: PicLightboxSlide[], index: number) => void;
+}) {
+  const liveImages = images.filter((image): image is AssistantMessageImage & { previewUrl: string } =>
+    Boolean(image.previewUrl),
+  );
+  if (liveImages.length > 0) {
+    const slides: PicLightboxSlide[] = liveImages.map((image, idx) => ({
+      src: image.previewUrl,
+      alt: `已发送的图片 ${idx + 1}`,
+      ...(image.width ? { width: image.width } : {}),
+      ...(image.height ? { height: image.height } : {}),
+    }));
+    if (liveImages.length === 1) {
+      const single = liveImages[0];
+      return (
+        <button
+          type="button"
+          onClick={() => onPreview(slides, 0)}
+          aria-label="查看大图"
+          data-ripple="inner"
+          className={cn(
+            'state-layer block max-w-52 overflow-hidden bg-surface-container-highest forced-boundary',
+            insideBubble ? 'rounded-sm' : 'rounded-lg',
+            'cursor-pointer select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
+          )}
+        >
+          <span data-ripple-host="" aria-hidden="true" />
+          {/* eslint-disable-next-line @next/next/no-img-element -- local ephemeral blob: preview URL */}
+          <img
+            src={single.previewUrl}
+            alt="已发送的图片 1"
+            width={single.width}
+            height={single.height}
+            className="block max-h-52 w-auto max-w-full object-cover"
+          />
+        </button>
+      );
+    }
+    return (
+      <div className="grid w-56 max-w-full grid-cols-2 gap-1.5">
+        {liveImages.map((image, idx) => (
+          <button
+            key={`${image.previewUrl}-${idx}`}
+            type="button"
+            onClick={() => onPreview(slides, idx)}
+            aria-label={`查看第 ${idx + 1} 张图片`}
+            data-ripple="inner"
+            className={cn(
+              'state-layer aspect-square overflow-hidden bg-surface-container-highest forced-boundary',
+              insideBubble ? 'rounded-sm' : 'rounded-md',
+              'cursor-pointer select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
+            )}
+          >
+            <span data-ripple-host="" aria-hidden="true" />
+            {/* eslint-disable-next-line @next/next/no-img-element -- local ephemeral blob: preview URL */}
+            <img
+              src={image.previewUrl}
+              alt={`已发送的图片 ${idx + 1}`}
+              width={image.width}
+              height={image.height}
+              className="size-full object-cover"
+            />
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  const single = images.length === 1 ? images[0] : null;
+  const summary =
+    single && single.width && single.height
+      ? `已附带 1 张图片 · ${single.width}×${single.height}`
+      : `已附带 ${images.length} 张图片`;
+
+  return (
+    <span
+      className={cn(
+        'inline-flex max-w-full items-center gap-1.5 text-label-m tabular-nums',
+        insideBubble && 'rounded-sm bg-surface-container-low px-2.5 py-1 text-on-surface-variant forced-boundary',
+      )}
+    >
+      <MdImage size={ICON.dense} aria-hidden="true" className="shrink-0" />
+      <span className="truncate">{summary}</span>
+    </span>
   );
 }
 
@@ -317,9 +490,13 @@ function Conversation({
   const quota = useResource(assistantQuota, state.available ? { token } : SKIP);
   const pendingExchange = parseExchange(useJournalText(accountId, 'exchange'));
   const desktop = useMediaQuery(MEDIA.sm, true);
+  const finePointer = useMediaQuery(MEDIA.pointerFine);
   const [history, setHistory] = useState(false);
-  const [composerFocused, setComposerFocused] = useState(false);
+  const [headerDivided, setHeaderDivided] = useState(false);
   const [showScrollDown, setShowScrollDown] = useState(false);
+  const [compressingCount, setCompressingCount] = useState(0);
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const [lightbox, setLightbox] = useState<{ slides: PicLightboxSlide[]; index: number } | null>(null);
   const [exchangeOpen, setExchangeOpen] = useState(false);
   const [exchangeCoinsInput, setExchangeCoinsInput] = useState('1');
   const [exchangeBusy, setExchangeBusy] = useState(false);
@@ -328,7 +505,9 @@ function Conversation({
   const { confirm, confirmDialog } = useConfirm();
   const log = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const composerScrollHost = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const dragDepthRef = useRef(0);
+  const activeCompressingRef = useRef(0);
   const focusPending = useRef(false);
   const interacted = useRef(false);
   const nearEnd = useRef(true);
@@ -338,17 +517,25 @@ function Conversation({
 
   const text = state.pending?.message ?? state.draft;
 
-  useOverlayScrollbar(composer, composerScrollHost, {
-    axis: 'y',
-    observeInput: true,
-    refreshKey: text,
-  });
-
   const close = () => {
+    dragDepthRef.current = 0;
+    setDraggingFiles(false);
+    setLightbox(null);
     setShowScrollDown(false);
+    setHeaderDivided(false);
     session.setActive(false);
     onClose();
   };
+
+  function openLightbox(slides: PicLightboxSlide[], index: number) {
+    if (!slides.length) return;
+    setLightbox({ slides, index });
+  }
+
+  function openAssistantSettings() {
+    close();
+    router.push('/settings?tab=account', { scroll: false });
+  }
 
   useEffect(() => {
     session.setActive(isOpen);
@@ -363,12 +550,22 @@ function Conversation({
     if (isOpen) void warmMarkdownDocument();
   }, [session, isOpen]);
 
+  /* Auto-focus the composer on open only on desktop with a fine pointer so mobile sheets never
+     spring the software keyboard uninvited (matches `/messages` `ChatComposer`). */
   useEffect(() => {
-    if (isOpen && state.available && !state.loading && focusPending.current && !interacted.current) {
+    if (
+      isOpen &&
+      desktop &&
+      finePointer &&
+      state.available &&
+      !state.loading &&
+      focusPending.current &&
+      !interacted.current
+    ) {
       focusPending.current = false;
       composer.current?.focus({ preventScroll: true });
     }
-  }, [isOpen, state.available, state.loading]);
+  }, [isOpen, desktop, finePointer, state.available, state.loading]);
 
   useEffect(() => {
     attached.current = true;
@@ -385,14 +582,18 @@ function Conversation({
   }, [isOpen, quota.data, onClose]);
 
   useLayoutEffect(() => {
-    if (!nearEnd.current || !log.current) return;
     const node = log.current;
-    programmaticScroll.current = true;
-    node.scrollTop = node.scrollHeight;
-    lastScrollTop.current = node.scrollTop;
-    queueMicrotask(() => {
-      programmaticScroll.current = false;
-    });
+    if (!node) return;
+    if (nearEnd.current) {
+      programmaticScroll.current = true;
+      node.scrollTop = node.scrollHeight;
+      lastScrollTop.current = node.scrollTop;
+      queueMicrotask(() => {
+        programmaticScroll.current = false;
+      });
+    }
+    const nextDivided = node.scrollTop > 2;
+    queueMicrotask(() => setHeaderDivided(nextDivided));
   }, [
     isOpen,
     state.messages,
@@ -406,11 +607,17 @@ function Conversation({
     history,
   ]);
 
+  /* Fallback auto-grow for engines without CSS `field-sizing: content` (Chrome 109, Safari 16.4, Firefox). */
   useLayoutEffect(() => {
     const node = composer.current;
     if (!node) return;
+    if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content')) {
+      return;
+    }
     node.style.height = 'auto';
-    node.style.height = `${Math.min(node.scrollHeight, MAX_COMPOSER_HEIGHT)}px`;
+    if (node.scrollHeight > 0) {
+      node.style.height = `${Math.max(MIN_COMPOSER_HEIGHT, Math.min(node.scrollHeight, MAX_COMPOSER_HEIGHT))}px`;
+    }
   }, [text, isOpen]);
 
   useEffect(() => {
@@ -506,12 +713,17 @@ function Conversation({
       })) &&
       current()
     ) {
+      setHistory(false);
+      setHeaderDivided(false);
+      setShowScrollDown(false);
       void session.clear();
     }
   }
 
-  const messages = history ? state.messages : state.messages.slice(-6);
+  const messages = history ? state.messages : state.messages.slice(-RECENT_MESSAGE_COUNT);
   const hiddenCount = history ? 0 : Math.max(0, state.messages.length - messages.length);
+  const canAttachImages = state.available && !state.loading && !state.busy && !state.pending;
+  const attachmentSlotsUsed = state.attachments.length + compressingCount;
   const canSend =
     state.available &&
     !state.loading &&
@@ -519,17 +731,124 @@ function Conversation({
     !state.task?.pending_id &&
     quota.data?.user_enabled !== false &&
     (state.pending !== null || quota.data?.remaining !== 0);
+  const hasDraftContent = Boolean(
+    text.trim() || (state.pending ? state.pendingImages.length > 0 : state.attachments.length > 0),
+  );
+  const canSubmit = canSend && hasDraftContent && compressingCount === 0;
+
+  async function addImageFiles(files: File[]) {
+    if (!files.length || !canAttachImages || !current()) return;
+    const snap = session.getSnapshot();
+    const remaining = Math.max(0, MAX_CHAT_IMAGES - snap.attachments.length - activeCompressingRef.current);
+    if (remaining === 0) {
+      showToast(`单次最多添加 ${MAX_CHAT_IMAGES} 张图片`, 'info');
+      return;
+    }
+    const batch = files.slice(0, remaining);
+    if (files.length > remaining) {
+      showToast(`单次最多添加 ${MAX_CHAT_IMAGES} 张图片`, 'info');
+    }
+
+    activeCompressingRef.current += batch.length;
+    setCompressingCount(activeCompressingRef.current);
+
+    let firstError = '';
+    for (const file of batch) {
+      const outcome = await settle(compressAssistantImage(file));
+      activeCompressingRef.current = Math.max(0, activeCompressingRef.current - 1);
+      if (attached.current) setCompressingCount(activeCompressingRef.current);
+
+      if (!outcome.ok) {
+        if (!firstError) firstError = apiErrorMessage(outcome.error, '图片处理失败，请重试');
+        continue;
+      }
+      const compressed = outcome.value;
+      if (!current() || !attached.current) {
+        URL.revokeObjectURL(compressed.previewUrl);
+        continue;
+      }
+      const existingBytes = session.getSnapshot().attachments.reduce((sum, item) => sum + item.bytes, 0);
+      if (existingBytes + compressed.bytes > MAX_TOTAL_CHAT_IMAGE_BYTES) {
+        URL.revokeObjectURL(compressed.previewUrl);
+        if (!firstError) firstError = '所选图片总大小超出限制，请减少数量或更换图片';
+        continue;
+      }
+      session.addAttachments([compressed]);
+    }
+    if (firstError && current() && attached.current) {
+      showToast(firstError, 'error');
+    }
+  }
 
   function handleStarterPrompt(prompt: string) {
     if (!state.available || state.busy || state.pending || !current()) return;
     session.setDraft(prompt);
-    if (canSend) {
+    if (canSend && compressingCount === 0) {
       nearEnd.current = true;
       setShowScrollDown(false);
       void session.send();
     } else {
-      composer.current?.focus({ preventScroll: true });
+      requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }));
     }
+  }
+
+  function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    /* Never intercept IME candidate confirmation, and consume Escape during composition so
+       dismissing the candidate bar never closes the enclosing SidePanel or Sheet. */
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+    const mod = event.ctrlKey || event.metaKey;
+    if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      if (canSubmit) event.currentTarget.form?.requestSubmit();
+      return;
+    }
+    if (event.key === 'Enter' && mod && !event.altKey) {
+      event.preventDefault();
+      if (canSubmit) event.currentTarget.form?.requestSubmit();
+    }
+  }
+
+  function handleComposerPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const images = extractTransferImages(event.clipboardData);
+    if (!images.length) return;
+    const hasPlainText = Boolean(event.clipboardData.getData('text/plain'));
+    if (!hasPlainText) event.preventDefault();
+    if (canAttachImages) void addImageFiles(images);
+  }
+
+  function handleDragEnter(event: DragEvent<HTMLDivElement>) {
+    if (!canAttachImages || !dataTransferHasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDraggingFiles(true);
+  }
+
+  function handleDragOver(event: DragEvent<HTMLDivElement>) {
+    if (!canAttachImages || !dataTransferHasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLDivElement>) {
+    if (!dataTransferHasFiles(event.dataTransfer)) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDraggingFiles(false);
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    if (!dataTransferHasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDraggingFiles(false);
+    if (!canAttachImages) return;
+    const dropped = Array.from(event.dataTransfer.files ?? []);
+    if (dropped.length) void addImageFiles(dropped);
   }
 
   function scrollToBottom() {
@@ -557,6 +876,9 @@ function Conversation({
   );
   const isWelcome = !isThreadLoading && state.available && !messages.length && !hasTrailing;
   const isUnavailable = !isThreadLoading && state.ready && !state.available;
+  const showHistoryToggle = state.available && (state.messages.length > RECENT_MESSAGE_COUNT || history);
+  const showClearAction = state.available && state.messages.length > 0;
+  const isStreamingTurn = state.busy || state.streamingActive;
 
   const thread = isThreadLoading ? (
     <PageLoadingIndicator size="inline" indicatorSize="md" paused={!isOpen} delay={120} label="正在加载对话…" />
@@ -565,31 +887,60 @@ function Conversation({
       title={state.status || '彩彩 AI 暂不可用'}
       description="可在设置的账户页签中查看开关与额度"
       size="inline"
+      action={
+        <Button variant="tonal" onClick={openAssistantSettings}>
+          前往设置
+        </Button>
+      }
     />
   ) : isWelcome ? (
-    <div className="flex flex-col items-center px-2 py-6 text-center">
+    <div className="mx-auto flex w-full max-w-sm flex-col items-center px-1 py-4">
       <div
         aria-hidden="true"
-        className="inline-flex size-12 items-center justify-center rounded-full bg-primary-container text-on-primary-container forced-boundary"
+        className="inline-flex size-14 items-center justify-center rounded-lg bg-primary-container text-on-primary-container forced-boundary"
       >
         <MdAutoAwesome size={ICON.standard} />
       </div>
-      <p className="mt-3 text-title-m text-on-surface">你好，我是彩彩 AI</p>
-      <p className="mt-1 max-w-xs text-body-s text-on-surface-variant">
-        可以帮你搜索小马图片、查看任务与金币，或直接打开站内页面
+      <h3 className="mt-3.5 text-title-l text-on-surface">你好，我是彩彩 AI</h3>
+      <p className="mt-1.5 text-center text-body-m text-on-surface-variant text-balance">
+        帮你搜小马图、查任务金币，或直达站内页面
       </p>
-      <div className="mt-5 flex flex-wrap justify-center gap-2" role="group" aria-label="快捷提问">
-        {STARTER_PROMPTS.map((item) => (
-          <Chip
-            key={item.label}
-            variant="assist"
-            icon={starterIcon(item.icon)}
-            disabled={state.busy || !state.available}
-            onClick={() => handleStarterPrompt(item.prompt)}
-          >
-            {item.label}
-          </Chip>
-        ))}
+      <div className="mt-6 w-full">
+        <p className="mb-2 px-1 text-label-s text-on-surface-variant">试试这样问我</p>
+        <div className="flex flex-col" role="group" aria-label="快捷提问">
+          {STARTER_PROMPTS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              disabled={state.busy || !state.available}
+              onClick={() => handleStarterPrompt(item.prompt)}
+              data-ripple="inner"
+              className={cn(
+                'm3-row group/prompt flex w-full items-center gap-3 bg-surface-container px-3.5 py-3 text-left',
+                'select-none touch-manipulation transition-[background-color,color] spring-fast-effects',
+                'focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
+                state.busy || !state.available ? 'cursor-not-allowed disabled-content' : 'state-layer cursor-pointer',
+              )}
+            >
+              <span data-ripple-host="" aria-hidden="true" />
+              <span
+                aria-hidden="true"
+                className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-container-highest text-primary-ink"
+              >
+                {starterIcon(item.icon, ICON.control)}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-label-l text-on-surface">{item.label}</span>
+                <span className="block truncate text-body-s text-on-surface-variant">{item.hint}</span>
+              </span>
+              <MdChevronRight
+                size={ICON.control}
+                aria-hidden="true"
+                className="shrink-0 text-on-surface-variant transition-transform spring-fast-spatial group-hover/prompt:translate-x-0.5 no-motion:group-hover/prompt:translate-x-0"
+              />
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   ) : !messages.length ? null : (
@@ -632,17 +983,39 @@ function Conversation({
           ) : null;
 
           if (own) {
+            const images = message.images;
+            const hasText = Boolean(formatted.trim());
+            const imageOnlyPreview = Boolean(images?.length && !hasText && hasPreviewImages(images));
             return (
               <li
                 key={message.id || `user-${hiddenCount + index}`}
-                className={cn(
-                  'group flex items-center justify-end gap-1.5',
-                  index > 0 && (startOfRun ? 'mt-5' : 'mt-0.5'),
-                )}
+                className={cn('group', index > 0 && (startOfRun ? 'mt-5' : 'mt-0.5'))}
               >
-                {deleteAction && <span className="hover-reveal shrink-0">{deleteAction}</span>}
-                <ChatBubble own startOfRun={startOfRun} endOfRun={endOfRun} className="min-w-0 flex-1">
-                  {formatted}
+                <ChatBubble
+                  own
+                  attachment={imageOnlyPreview}
+                  startOfRun={startOfRun}
+                  endOfRun={endOfRun}
+                  aside={
+                    deleteAction && (
+                      <span className="hover-reveal inline-flex transition-opacity spring-fast-effects">
+                        {deleteAction}
+                      </span>
+                    )
+                  }
+                >
+                  {images?.length ? (
+                    hasText ? (
+                      <div className="flex flex-col gap-2">
+                        <MessageImageGrid images={images} insideBubble onPreview={openLightbox} />
+                        <span>{formatted}</span>
+                      </div>
+                    ) : (
+                      <MessageImageGrid images={images} insideBubble={false} onPreview={openLightbox} />
+                    )
+                  ) : (
+                    formatted
+                  )}
                 </ChatBubble>
               </li>
             );
@@ -655,7 +1028,7 @@ function Conversation({
             >
               {startOfRun && <AssistantEyebrow />}
               <ChatBubble own={false} plain rich startOfRun={startOfRun} endOfRun={endOfRun}>
-                <div className="flex w-full min-w-0 flex-col gap-2">
+                <div className="flex w-full min-w-0 flex-col gap-2.5">
                   {message.thinking && <ThinkingBlock text={message.thinking} paused={!isOpen} />}
                   {message.tools?.length ? (
                     <div className="flex flex-wrap gap-1.5">
@@ -664,11 +1037,15 @@ function Conversation({
                       ))}
                     </div>
                   ) : null}
-                  {formatted ? <MarkdownRenderer content={formatted} /> : null}
+                  {formatted ? (
+                    <div className={styles.assistantProse}>
+                      <MarkdownRenderer content={formatted} />
+                    </div>
+                  ) : null}
                 </div>
               </ChatBubble>
               {(formatted || deleteAction) && (
-                <div className="hover-reveal mt-1 flex items-center gap-0.5">
+                <div className="hover-reveal mt-1 flex items-center gap-0.5 transition-opacity spring-fast-effects">
                   {formatted && <CopyReplyButton text={formatted} />}
                   {deleteAction}
                 </div>
@@ -682,11 +1059,26 @@ function Conversation({
 
   const showCounter = text.length >= COUNTER_THRESHOLD;
   const quotaExhausted = !state.status && quota.data?.remaining === 0;
+  const isLiveStatus = state.status === THINKING_STATUS || state.status === REPLYING_STATUS;
+  const hasStatusStrip = Boolean(state.status || quotaExhausted);
+  const hasAttachmentStrip = state.attachments.length > 0 || compressingCount > 0;
+  const submittingPending = state.busy && Boolean(state.pending);
+  const showFooterHint = (desktop && state.available) || showCounter;
+  const attachmentSlides: PicLightboxSlide[] = state.attachments.map((item) => ({
+    src: item.previewUrl,
+    alt: item.name,
+    width: item.payload.width,
+    height: item.payload.height,
+  }));
 
   const content = (
     <div
       className={styles.conversation}
       data-assistant-conversation=""
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
       onPointerDownCapture={() => {
         interacted.current = true;
       }}
@@ -694,13 +1086,27 @@ function Conversation({
         if (event.key === 'Tab') interacted.current = true;
       }}
     >
-      {/* Top bar: assistant identity + clickable quota summary pill + unobtrusive icon actions. */}
+      {draggingFiles && canAttachImages && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-primary-ink bg-primary-container p-6 text-center text-on-primary-container shadow-e2 forced-boundary"
+        >
+          <span className="inline-flex size-12 items-center justify-center rounded-full bg-surface-container-low text-primary-ink">
+            <MdAddPhotoAlternate size={ICON.standard} />
+          </span>
+          <p className="text-title-s">松开即可添加图片</p>
+          <p className="text-body-s">最多 {MAX_CHAT_IMAGES} 张，支持 JPG、PNG、WebP、GIF，自动压缩</p>
+        </div>
+      )}
+      {/* Top bar: calm identity + clickable quota pill + standard 40dp icon actions with scroll divider. */}
       <header
+        data-divided={headerDivided ? '' : undefined}
         className={cn(
-          'flex shrink-0 items-center justify-between gap-2 border-b border-outline-variant',
+          'relative flex shrink-0 items-center justify-between gap-2',
+          'after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:transition-[background-color] after:spring-fast-effects data-divided:after:bg-outline-variant',
           desktop
-            ? 'pl-5 pr-[max(1rem,env(safe-area-inset-right))] pt-[max(0.75rem,env(safe-area-inset-top))] pb-3'
-            : 'px-4 pt-0 pb-3',
+            ? 'pl-5 pr-[max(0.75rem,env(safe-area-inset-right))] pt-[max(0.75rem,env(safe-area-inset-top))] pb-3'
+            : 'pl-4 pr-2 pt-0 pb-2.5',
         )}
       >
         <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -724,10 +1130,10 @@ function Conversation({
             ) : null}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {state.available && state.messages.length > 0 && (
+        <div className="flex shrink-0 items-center gap-0.5">
+          {showHistoryToggle && (
             <IconButton
-              size="sm"
+              size="md"
               toggle
               selected={history}
               aria-label="全部聊天记录"
@@ -736,26 +1142,23 @@ function Conversation({
               onClick={() => setHistory((value) => !value)}
             />
           )}
-          {quota.data && (
+          {showClearAction && (
             <IconButton
-              size="sm"
-              aria-label={pendingExchange ? '核对兑换结果' : '兑换彩彩额度'}
-              disabled={exchangeBusy}
-              icon={<MdCurrencyExchange />}
-              onClick={openExchange}
-            />
-          )}
-          {state.available && (
-            <IconButton
-              size="sm"
+              size="md"
               variant="danger-quiet"
               aria-label="清空聊天记录"
-              disabled={state.busy || !state.messages.length}
+              disabled={state.busy}
               icon={<MdDeleteOutline />}
               onClick={() => void handleClearHistory()}
             />
           )}
-          <IconButton size="sm" dismiss aria-label="关闭" icon={<MdClose />} onClick={close} />
+          <IconButton
+            size="md"
+            aria-label="彩彩 AI 设置"
+            icon={<MdOutlineSettings />}
+            onClick={openAssistantSettings}
+          />
+          <IconButton size="md" dismiss aria-label="关闭" icon={<MdClose />} onClick={close} />
         </div>
       </header>
 
@@ -767,8 +1170,11 @@ function Conversation({
           viewportRef={log}
           viewportClassName={cn(styles.messages, 'popover-scrollbar', desktop ? 'px-5 py-4' : 'px-4 py-3')}
           viewportProps={{
+            role: 'log',
+            'aria-label': '彩彩 AI 对话记录',
             onScroll: (event) => {
               const node = event.currentTarget;
+              setHeaderDivided(node.scrollTop > 2);
               if (programmaticScroll.current) {
                 lastScrollTop.current = node.scrollTop;
                 return;
@@ -793,7 +1199,32 @@ function Conversation({
                 unconfirmed outcome adds a calm tinted recovery card underneath it. */}
             {state.pending && (
               <div className="flex flex-col gap-2">
-                <ChatBubble own>{state.pending.message}</ChatBubble>
+                <ChatBubble
+                  own
+                  attachment={
+                    Boolean(state.pendingImages.length) &&
+                    !state.pending.message.trim() &&
+                    hasPreviewImages(state.pendingImages)
+                  }
+                >
+                  {state.pendingImages.length > 0 ? (
+                    state.pending.message.trim() ? (
+                      <div className="flex flex-col gap-2">
+                        <MessageImageGrid images={state.pendingImages} insideBubble onPreview={openLightbox} />
+                        <span>{state.pending.message}</span>
+                      </div>
+                    ) : (
+                      <MessageImageGrid images={state.pendingImages} insideBubble={false} onPreview={openLightbox} />
+                    )
+                  ) : state.pending.message.trim() ? (
+                    state.pending.message
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-label-m">
+                      <MdImage size={ICON.dense} aria-hidden="true" className="shrink-0" />
+                      <span>已附带图片</span>
+                    </span>
+                  )}
+                </ChatBubble>
                 {!state.busy && (
                   <div className="ml-auto flex max-w-full flex-col items-end gap-2 rounded-md bg-warning-container p-3 text-on-warning-container forced-boundary">
                     <p className="text-end text-body-s">此条消息的执行状态尚未确认，草稿已保留</p>
@@ -827,11 +1258,10 @@ function Conversation({
             {/* Live streaming turn in server emission order: thinking, text and tool blocks
                 interleaved seamlessly until replaced by the persisted message. */}
             {(state.live.length > 0 || state.streaming) && (
-              <div role="group" aria-label="彩彩 AI 正在回复" className="flex flex-col gap-2">
+              <div role="group" aria-label="彩彩 AI 正在回复" className="flex flex-col gap-2.5">
                 <AssistantEyebrow />
                 {state.live.length > 0 ? (
                   state.live.map((block, index) => {
-                    const isStreamingTurn = state.busy || state.streamingActive;
                     const isTail = index === state.live.length - 1;
                     if (block.type === 'thinking') {
                       return (
@@ -859,7 +1289,7 @@ function Conversation({
                     );
                   })
                 ) : (
-                  <StreamingMarkdown content={state.streaming} active={state.busy || state.streamingActive} />
+                  <StreamingMarkdown content={state.streaming} active={isStreamingTurn} />
                 )}
               </div>
             )}
@@ -900,7 +1330,7 @@ function Conversation({
             {/* Completed client-action receipts for the current session. */}
             {state.receipts.length > 0 && (
               <ul
-                className="flex flex-col gap-1.5 rounded-md border border-outline-variant bg-surface-container px-3 py-2.5 text-body-s text-on-surface-variant forced-boundary"
+                className="flex flex-col gap-1.5 rounded-md bg-surface-container px-3.5 py-2.5 text-body-s text-on-surface-variant forced-boundary"
                 aria-label="操作结果"
               >
                 {state.receipts.slice(-8).map((receipt, index) => (
@@ -932,7 +1362,7 @@ function Conversation({
 
             {/* Inline error banner. */}
             {state.error && (
-              <div className="rounded-md border border-outline-variant bg-surface-container px-3 py-2 forced-boundary">
+              <div className="rounded-md bg-surface-container px-3.5 py-2.5 forced-boundary">
                 <ErrorRetry
                   size="inline"
                   title="彩彩 AI 操作未完成"
@@ -944,136 +1374,243 @@ function Conversation({
           </div>
         </ScrollArea>
 
-        {/* Floating return-to-bottom button when the visitor scrolls up into history. */}
+        {/* Centered floating return-to-bottom pill matching `/messages/Thread.tsx`, clear of bubbles. */}
         <div
           className={cn(
-            'pointer-events-none absolute right-4 bottom-3 z-10 transition-opacity spring-fast-effects',
-            showScrollDown ? 'opacity-100' : 'opacity-0',
+            'pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center transition-[opacity,translate] spring-fast-effects',
+            showScrollDown ? 'translate-y-0 opacity-100' : 'translate-y-1 opacity-0 no-motion:translate-y-0',
           )}
           inert={!showScrollDown}
           aria-hidden={!showScrollDown}
         >
-          <IconButton
-            size="sm"
+          <Button
             variant="tonal"
-            tooltip={showScrollDown ? undefined : false}
-            className={cn('shadow-e1', showScrollDown ? 'pointer-events-auto' : 'pointer-events-none')}
-            aria-label="回到底部"
+            size="xs"
             icon={<MdArrowDownward />}
             onClick={scrollToBottom}
-          />
+            className={cn('shadow-e2', showScrollDown ? 'pointer-events-auto' : 'pointer-events-none')}
+          >
+            {isStreamingTurn ? '查看最新回复' : '回到底部'}
+          </Button>
         </div>
       </div>
 
-      {/* Composer dock: fixed-height status strip + rounded M3 tonal input surface. */}
+      {/* Composer dock modeled after `/messages` (`Conversation.tsx` + `ChatComposer.tsx`):
+          collapsible image thumbnail strip, 48dp segmented row with tonal image picker, filled
+          `.m3-field` multiline box, and 48dp filled send action. Status strip collapses when idle. */}
       <div
         data-no-sheet-drag=""
-        className={cn('shrink-0 border-t border-outline-variant', desktop ? 'px-5 pt-2.5 pb-1' : 'px-4 pt-2 pb-1')}
+        className={cn('shrink-0 border-t border-outline-variant', desktop ? 'px-4 pt-3 pb-0' : 'px-3 pt-2.5 pb-0')}
       >
-        <div className="mb-2 flex min-h-5 items-center justify-between gap-2">
-          <div role="status" aria-live="polite" className="flex min-w-0 flex-1 items-center gap-1.5">
-            {state.status === THINKING_STATUS || state.status === REPLYING_STATUS ? (
-              <>
+        {/* Persistent polite live region for assistive technology even while the visual banner collapses. */}
+        <span className="sr-only" role="status" aria-live="polite">
+          {state.status || (quotaExhausted ? '当前额度已用完' : '')}
+        </span>
+
+        <Collapse open={hasStatusStrip}>
+          <div className="pb-2">
+            {isLiveStatus ? (
+              <div className="flex items-center gap-2 rounded-sm bg-surface-container px-3 py-1.5 forced-boundary">
                 <LoadingIndicator
                   size="xs"
                   variant="default"
                   tone="primary"
                   decorative
                   paused={!isOpen}
-                  className="size-4"
+                  className="size-4.5"
                 />
-                <span className="truncate text-body-s text-shimmer">{state.status}</span>
-              </>
-            ) : state.status ? (
-              <span className="truncate text-body-s text-on-surface-variant">{state.status}</span>
+                <span className="min-w-0 flex-1 truncate text-body-s text-shimmer">{state.status}</span>
+              </div>
             ) : quotaExhausted ? (
-              <>
-                <span className="truncate text-body-s text-warning">当前额度已用完</span>
-                <button
-                  type="button"
+              <div className="flex items-center justify-between gap-2 rounded-sm bg-warning-container px-3 py-1.5 text-on-warning-container forced-boundary">
+                <span className="min-w-0 truncate text-body-s">当前额度已用完</span>
+                <Button
+                  variant="on-container"
+                  size="xs"
                   disabled={exchangeBusy}
                   onClick={openExchange}
-                  className="prose-link shrink-0 cursor-pointer rounded-xs text-label-m focus-visible:outline-hidden focus-visible:ring-2 focus-ring disabled:cursor-not-allowed disabled:disabled-content"
+                  className="shrink-0"
                 >
                   兑换额度
-                </button>
-              </>
+                </Button>
+              </div>
+            ) : state.status ? (
+              <p className="truncate px-1 text-body-s text-on-surface-variant">{state.status}</p>
             ) : null}
           </div>
-          {showCounter && (
-            <span
-              className={cn(
-                'shrink-0 text-label-s tabular-nums',
-                text.length >= MAX_MESSAGE ? 'text-error' : 'text-on-surface-variant',
-              )}
-            >
-              {text.length} / {MAX_MESSAGE}
+        </Collapse>
+
+        <Collapse open={hasAttachmentStrip}>
+          <div className="flex flex-wrap items-center gap-2 pt-2 pr-2 pb-2.5" aria-label="已添加的图片">
+            {state.attachments.map((item, idx) => (
+              <div key={item.id} className="relative size-14 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openLightbox(attachmentSlides, idx)}
+                  aria-label={`预览图片 ${idx + 1}：${item.name}`}
+                  data-ripple="inner"
+                  className={cn(
+                    'state-layer block size-14 overflow-hidden rounded-sm bg-surface-container-highest forced-boundary',
+                    'cursor-pointer select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
+                  )}
+                >
+                  <span data-ripple-host="" aria-hidden="true" />
+                  {/* eslint-disable-next-line @next/next/no-img-element -- local ephemeral blob: preview URL */}
+                  <img src={item.previewUrl} alt={item.name} className="size-full object-cover" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => session.removeAttachment(item.id)}
+                  onPointerDown={(event) => event.preventDefault()}
+                  disabled={state.busy || Boolean(state.pending)}
+                  aria-label={`移除图片 ${idx + 1}`}
+                  className={cn(
+                    'touch-target absolute -top-2 -right-2 z-10 inline-flex size-6 items-center justify-center rounded-full',
+                    'bg-inverse-surface text-inverse-on-surface shadow-e1 forced-boundary',
+                    'cursor-pointer select-none touch-manipulation transition-transform spring-fast-spatial active:scale-90',
+                    'focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
+                    (state.busy || Boolean(state.pending)) && 'cursor-not-allowed disabled-content',
+                  )}
+                >
+                  <MdClose size={ICON.dense} aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+            {Array.from({ length: compressingCount }).map((_, idx) => (
+              <div
+                key={`compressing-${idx}`}
+                className="inline-flex size-14 shrink-0 items-center justify-center rounded-sm bg-surface-container-highest forced-boundary"
+              >
+                <Spinner size="sm" tone="primary" label="正在压缩图片" />
+              </div>
+            ))}
+            {canAttachImages && attachmentSlotsUsed < MAX_CHAT_IMAGES && (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                onPointerDown={(event) => event.preventDefault()}
+                aria-label="继续添加图片"
+                data-ripple="inner"
+                className={cn(
+                  'state-layer inline-flex size-14 shrink-0 items-center justify-center rounded-sm',
+                  'border border-dashed border-outline-variant bg-surface-container text-on-surface-variant',
+                  'cursor-pointer select-none touch-manipulation transition-[background-color,color] spring-fast-effects',
+                  'focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
+                )}
+              >
+                <span data-ripple-host="" aria-hidden="true" />
+                <MdAdd size={ICON.control} aria-hidden="true" />
+              </button>
+            )}
+            <span className="ml-auto self-end text-label-s tabular-nums text-on-surface-variant">
+              {compressingCount > 0 ? '正在压缩…' : `${state.attachments.length} / ${MAX_CHAT_IMAGES}`}
             </span>
-          )}
-        </div>
+          </div>
+        </Collapse>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          multiple
+          tabIndex={-1}
+          aria-hidden="true"
+          className="sr-only"
+          onChange={(event) => {
+            const selected = Array.from(event.target.files ?? []);
+            event.target.value = '';
+            if (selected.length) void addImageFiles(selected);
+          }}
+        />
 
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (canSend && current()) {
+            if (canSubmit && current()) {
               nearEnd.current = true;
               setShowScrollDown(false);
               void session.send();
             }
           }}
-          className={cn(
-            'flex shrink-0 items-end gap-2 rounded-2xl border bg-surface-container-high p-2 pl-4 [--touch-floor:48px]',
-            'transition-[border-color,box-shadow] spring-fast-effects forced-boundary',
-            composerFocused
-              ? cn('border-transparent ring-2 focus-ring', styles.composerFocused)
-              : 'border-outline-variant',
-            !state.available && 'disabled-content',
-          )}
+          className="flex shrink-0 items-end gap-2 [--touch-floor:48px]"
         >
-          <div ref={composerScrollHost} className="os-slot min-w-0 flex-1">
-            <textarea
-              ref={composer}
-              rows={1}
-              data-os-axis="y"
-              aria-label="输入消息"
-              placeholder={state.available ? '输入搜图需求或站内操作指令…' : '彩彩 AI 暂不可用'}
-              maxLength={MAX_MESSAGE}
-              value={text}
-              disabled={!state.available}
-              readOnly={state.busy || Boolean(state.pending)}
-              data-autofocus=""
-              onFocus={() => setComposerFocused(true)}
-              onBlur={() => setComposerFocused(false)}
-              onChange={(event) => session.setDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (
-                  event.key === 'Enter' &&
-                  !event.shiftKey &&
-                  !event.nativeEvent.isComposing &&
-                  event.keyCode !== 229 &&
-                  canSend &&
-                  text.trim()
-                ) {
-                  event.preventDefault();
-                  event.currentTarget.form?.requestSubmit();
-                }
-              }}
-              className="popover-scrollbar block max-h-36 w-full resize-none overflow-y-auto bg-transparent py-1.5 text-body-l text-on-surface placeholder:text-on-surface-variant focus-visible:outline-hidden disabled:cursor-not-allowed"
-            />
-          </div>
+          <IconButton
+            onClick={() => fileInputRef.current?.click()}
+            /* Keep focus on the field on pointer tap so mobile keyboards do not flicker. */
+            onPointerDown={(event) => event.preventDefault()}
+            aria-label={attachmentSlotsUsed >= MAX_CHAT_IMAGES ? `已达到最多 ${MAX_CHAT_IMAGES} 张图片` : '添加图片'}
+            tooltip={
+              attachmentSlotsUsed >= MAX_CHAT_IMAGES
+                ? `单次最多添加 ${MAX_CHAT_IMAGES} 张图片`
+                : '添加图片（支持粘贴或拖入）'
+            }
+            size="md"
+            shape="square"
+            variant="tonal"
+            disabled={!canAttachImages || attachmentSlotsUsed >= MAX_CHAT_IMAGES}
+            className="touch-size rounded-l-lg rounded-r-xs"
+            icon={<MdAddPhotoAlternate />}
+          />
+          <Textarea
+            ref={composer}
+            size="sm"
+            rows={1}
+            enterKeyHint="send"
+            aria-label="输入消息"
+            placeholder={
+              !state.available
+                ? '彩彩 AI 暂不可用'
+                : quotaExhausted
+                  ? '额度已用完，请先兑换…'
+                  : desktop
+                    ? '输入搜图需求、指令，或粘贴图片…'
+                    : '输入消息或添加图片…'
+            }
+            maxLength={MAX_MESSAGE}
+            value={text}
+            disabled={!state.available}
+            readOnly={state.busy || Boolean(state.pending)}
+            data-autofocus={desktop && finePointer ? '' : undefined}
+            fieldClassName="min-w-0 flex-1"
+            className="min-h-12 max-h-40 resize-none overflow-y-auto wrap-anywhere [field-sizing:content]"
+            onChange={(event) => session.setDraft(event.target.value)}
+            onKeyDown={handleComposerKeyDown}
+            onPaste={handleComposerPaste}
+          />
           <IconButton
             type="submit"
             variant="filled"
             size="md"
-            shape="round"
+            shape="square"
+            className="touch-size rounded-r-lg rounded-l-xs"
             /* Pressing it must not take focus from the field — that closes a phone's keyboard. */
             onPointerDown={(event) => event.preventDefault()}
-            /* No loading spinner here: while 彩彩 is busy `canSend` is false, so disabled ink reports it cleanly. */
-            disabled={!canSend || !text.trim()}
+            loading={submittingPending}
+            disabled={!submittingPending && !canSubmit}
             aria-label={state.pending ? '重试发送' : '发送'}
             icon={state.pending ? <MdRefresh /> : <MdSend />}
           />
         </form>
+
+        {showFooterHint && (
+          <div className="mt-1.5 flex items-center justify-between gap-2 px-1 text-label-s text-on-surface-variant">
+            {desktop && state.available ? (
+              <span className="truncate">Enter 发送，Shift+Enter 换行 · 支持粘贴图片</span>
+            ) : (
+              <span />
+            )}
+            {showCounter && (
+              <span
+                className={cn(
+                  'shrink-0 tabular-nums',
+                  text.length >= MAX_MESSAGE ? 'text-error' : 'text-on-surface-variant',
+                )}
+              >
+                {text.length} / {MAX_MESSAGE}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1103,6 +1640,7 @@ function Conversation({
           {content}
         </Sheet>
       )}
+      {lightbox && <PicLightbox open close={() => setLightbox(null)} slides={lightbox.slides} index={lightbox.index} />}
       {quota.data && (
         <QuotaExchangeDialog
           isOpen={exchangeOpen}

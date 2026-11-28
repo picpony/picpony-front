@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  AssistantRefusal,
   assertAssistantAccount,
   assistantChat,
   clearAssistantHistory,
@@ -33,6 +34,7 @@ import {
 } from './journal';
 import {
   ACTIVE_STATES,
+  MAX_CHAT_IMAGES,
   MAX_HISTORY,
   MAX_MESSAGE,
   clientCallAction,
@@ -43,11 +45,13 @@ import {
   type AssistantAction,
   type AssistantLiveTool,
   type AssistantMessage,
+  type AssistantMessageImage,
   type AssistantReceipt,
   type AssistantTask,
   type AssistantTaskPoll,
   type JsonObject,
 } from './protocol';
+import { validateChatImages, type CompressedAssistantImage } from './imageCompress';
 
 /** One piece of the live reply, in the order the turn produced it. */
 export type AssistantLiveBlock =
@@ -64,7 +68,11 @@ export interface AssistantSnapshot {
   streamingActive: boolean;
   messages: AssistantMessage[];
   draft: string;
+  /** In-memory compressed images queued in the composer (never persisted to localStorage). */
+  attachments: CompressedAssistantImage[];
   pending: PendingChat | null;
+  /** In-memory image previews belonging to an in-flight / unconfirmed `pending` send. */
+  pendingImages: AssistantMessageImage[];
   task: AssistantTask | null;
   receipts: AssistantReceipt[];
   error: string;
@@ -87,7 +95,9 @@ const INITIAL: AssistantSnapshot = {
   streamingActive: false,
   messages: [],
   draft: '',
+  attachments: [],
   pending: null,
+  pendingImages: [],
   task: null,
   receipts: [],
   error: '',
@@ -150,6 +160,29 @@ export function createAssistantSession(
   let approvals: TaskApproval[] = [];
   /** Issued client calls this document has already taken up (the runner dedupes in-flight ones too). */
   const handled = new Set<string>();
+  /** In-memory compressed images held for an in-flight / unconfirmed `pending` send (never written to localStorage). */
+  let pendingAttachmentItems: CompressedAssistantImage[] = [];
+  /** Object URLs created for this session's attachments/messages, revoked cleanly on removal/clear/dispose. */
+  const ownedPreviewUrls = new Set<string>();
+  const trackUrl = (url?: string) => {
+    if (url && url.startsWith('blob:')) ownedPreviewUrls.add(url);
+  };
+  const revokeUrl = (url?: string) => {
+    if (!url || !ownedPreviewUrls.has(url)) return;
+    ownedPreviewUrls.delete(url);
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+  };
+  const revokeAllUrls = () => {
+    for (const url of [...ownedPreviewUrls]) revokeUrl(url);
+  };
+  const toMessageImages = (items: readonly CompressedAssistantImage[]): AssistantMessageImage[] =>
+    items.map((item) => ({
+      mime_type: item.payload.mime_type,
+      width: item.payload.width,
+      height: item.payload.height,
+      previewUrl: item.previewUrl,
+      bytes: item.bytes,
+    }));
   /** The live reply stream for the turn being followed; the poll below remains authoritative. */
   let live: AbortController | null = null;
   let liveTaskId = '';
@@ -217,12 +250,26 @@ export function createAssistantSession(
     id = '',
     tools?: AssistantLiveTool[],
     thinking?: string,
+    images?: AssistantMessageImage[],
   ) => {
-    if ((!content && !tools?.length) || (id && snapshot.messages.some((message) => message.id === id))) return;
+    if (
+      (!content && !tools?.length && !images?.length) ||
+      (id && snapshot.messages.some((message) => message.id === id))
+    )
+      return;
     const message: AssistantMessage = { role, content, id };
     if (thinking?.trim()) message.thinking = thinking.trim();
     if (tools?.length) message.tools = tools;
-    publish({ messages: [...snapshot.messages, message].slice(-MAX_HISTORY) });
+    if (images?.length) message.images = images;
+    const nextMessages = [...snapshot.messages, message];
+    if (nextMessages.length > MAX_HISTORY) {
+      for (const evicted of nextMessages.slice(0, nextMessages.length - MAX_HISTORY)) {
+        if (evicted.images) {
+          for (const image of evicted.images) revokeUrl(image.previewUrl);
+        }
+      }
+    }
+    publish({ messages: nextMessages.slice(-MAX_HISTORY) });
   };
   const runner = createActionRunner({
     assertCurrent,
@@ -769,6 +816,18 @@ export function createAssistantSession(
           assertCurrent();
           /* Active tasks come newest first. */
           const activeTask = state.tasks.find((task) => ACTIVE_STATES.includes(task.status));
+          const stillReferenced = new Set<string>();
+          for (const item of snapshot.attachments) stillReferenced.add(item.previewUrl);
+          for (const image of snapshot.pendingImages) {
+            if (image.previewUrl) stillReferenced.add(image.previewUrl);
+          }
+          for (const old of snapshot.messages) {
+            if (old.images) {
+              for (const image of old.images) {
+                if (image.previewUrl && !stillReferenced.has(image.previewUrl)) revokeUrl(image.previewUrl);
+              }
+            }
+          }
           publish({
             ready: true,
             available: true,
@@ -798,28 +857,93 @@ export function createAssistantSession(
         publish({ error: '草稿未能保存，请勿在发送前关闭页面' });
       }
     },
+    addAttachments(items: CompressedAssistantImage[]) {
+      if (!items.length) return;
+      if (disposed || snapshot.pending || snapshot.busy) {
+        for (const item of items) {
+          if (item.previewUrl.startsWith('blob:') && typeof URL !== 'undefined') URL.revokeObjectURL(item.previewUrl);
+        }
+        return;
+      }
+      const room = Math.max(0, MAX_CHAT_IMAGES - snapshot.attachments.length);
+      const accepted = items.slice(0, room);
+      const dropped = items.slice(room);
+      for (const item of dropped) {
+        if (item.previewUrl.startsWith('blob:') && typeof URL !== 'undefined') URL.revokeObjectURL(item.previewUrl);
+      }
+      if (!accepted.length) return;
+      for (const item of accepted) trackUrl(item.previewUrl);
+      publish({ attachments: [...snapshot.attachments, ...accepted] });
+    },
+    removeAttachment(id: string) {
+      if (snapshot.pending || snapshot.busy) return;
+      const target = snapshot.attachments.find((item) => item.id === id);
+      if (!target) return;
+      revokeUrl(target.previewUrl);
+      publish({ attachments: snapshot.attachments.filter((item) => item.id !== id) });
+    },
+    clearAttachments() {
+      if (snapshot.pending || snapshot.busy || !snapshot.attachments.length) return;
+      for (const item of snapshot.attachments) revokeUrl(item.previewUrl);
+      publish({ attachments: [] });
+    },
     send() {
       return run(async () => {
         if (!snapshot.available || !key || !isActive()) return;
         const message = snapshot.pending?.message ?? snapshot.draft.trim();
-        if (!message) return;
+        const outgoingAttachments = snapshot.pending ? pendingAttachmentItems : snapshot.attachments;
+        if (!message && !outgoingAttachments.length) return;
+        const outgoingPayloads = outgoingAttachments.map((item) => item.payload);
+        if (outgoingPayloads.length) validateChatImages(outgoingPayloads);
         const pending = snapshot.pending ?? { requestId: newRequestId(), message };
+        pendingAttachmentItems = outgoingAttachments;
         // The id must survive before a request can be sent; a blocked store stops here.
+        // Only text + requestId are stored in localStorage — base64 image payloads stay in memory.
         writeJournalText(accountId, 'pending-chat', JSON.stringify(pending));
-        publish({ pending, status: THINKING_STATUS });
-        const turn = await assistantChat(token, {
-          message,
-          request_id: pending.requestId,
-          session_key: key,
-          page_context: assistantPageContext(pageInstance),
+        publish({
+          pending,
+          pendingImages: toMessageImages(outgoingAttachments),
+          status: THINKING_STATUS,
         });
+        let turn: { task_id: string };
+        try {
+          turn = await assistantChat(token, {
+            message,
+            ...(outgoingPayloads.length ? { images: outgoingPayloads } : {}),
+            request_id: pending.requestId,
+            session_key: key,
+            page_context: assistantPageContext(pageInstance),
+          });
+        } catch (error) {
+          if (error instanceof AssistantRefusal) {
+            assertCurrent();
+            const restoredAttachments = pendingAttachmentItems.length ? pendingAttachmentItems : snapshot.attachments;
+            pendingAttachmentItems = [];
+            try {
+              writeJournalText(accountId, 'pending-chat', null);
+            } catch {
+              /* Local storage refusal should not obscure the backend's definitive refusal message. */
+            }
+            publish({
+              pending: null,
+              pendingImages: [],
+              attachments: restoredAttachments,
+              draft: snapshot.draft || pending.message,
+            });
+          }
+          throw error;
+        }
         assertCurrent();
-        add('user', message);
+        const sentImages = outgoingAttachments.length ? toMessageImages(outgoingAttachments) : undefined;
+        add('user', message, '', undefined, undefined, sentImages);
         writeJournalText(accountId, 'pending-chat', null);
         writeJournalText(accountId, 'draft', null);
+        pendingAttachmentItems = [];
         publish({
           draft: '',
+          attachments: [],
           pending: null,
+          pendingImages: [],
           task: following(turn.task_id, 'queued'),
           streaming: '',
           tools: [],
@@ -877,6 +1001,10 @@ export function createAssistantSession(
       return run(async () => {
         await deleteAssistantMessage(token, id);
         assertCurrent();
+        const removed = snapshot.messages.find((m) => m.id === id);
+        if (removed?.images) {
+          for (const image of removed.images) revokeUrl(image.previewUrl);
+        }
         publish({ messages: snapshot.messages.filter((m) => m.id !== id), status: '已删除消息' });
       });
     },
@@ -886,11 +1014,15 @@ export function createAssistantSession(
         assertCurrent();
         writeJournalText(accountId, 'pending-chat', null);
         stopStream();
+        pendingAttachmentItems = [];
+        revokeAllUrls();
         publish({
           messages: [],
+          attachments: [],
           receipts: [],
           task: null,
           pending: null,
+          pendingImages: [],
           status: '已清空聊天记录',
           tools: [],
           live: [],
@@ -904,8 +1036,12 @@ export function createAssistantSession(
       try {
         assertCurrent();
         writeJournalText(accountId, 'pending-chat', null);
+        const restored = pendingAttachmentItems.length ? pendingAttachmentItems : snapshot.attachments;
+        pendingAttachmentItems = [];
         publish({
           pending: null,
+          pendingImages: [],
+          attachments: restored,
           error: '',
           status: '已保留草稿，可修改后发送；此前提交的请求仍以站内记录为准',
         });
@@ -925,6 +1061,8 @@ export function createAssistantSession(
       live?.abort();
       live = null;
       liveTaskId = '';
+      pendingAttachmentItems = [];
+      revokeAllUrls();
       controller.abort();
       listeners.clear();
     },

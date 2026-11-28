@@ -66,6 +66,9 @@ const BODY_STALLED = 'request body stalled';
  * `BODY_IDLE_MS`) and carry the client's declared `Content-Length` upstream instead.
  */
 const BUFFERED_BODY_MAX = 1024 * 1024;
+/** Assistant multimodal chat carries up to 4 compressed base64 images (~1.2–2.8 MiB JSON);
+ *  buffer it whole with an explicit Content-Length so WAFs never block it as chunked JSON. */
+const ASSISTANT_CHAT_BODY_MAX = 4 * 1024 * 1024;
 const BODY_TOO_LARGE = 'request body too large';
 
 /** Admin writes that change what the public site status (`get_site_status`) answers. */
@@ -171,12 +174,12 @@ function pacedBody(body: ReadableStream<Uint8Array>, controller: AbortController
  * - `stream`: multipart, a declared length over the cap (streamed with that length), or an
  *   undeclared body of any other type.
  */
-function bodyMode(request: NextRequest): 'buffer' | 'probe' | 'stream' {
+function bodyMode(request: NextRequest, maxBytes: number): 'buffer' | 'probe' | 'stream' {
   const type = request.headers.get('content-type')?.toLowerCase() ?? '';
   const declared = request.headers.get('content-length');
   if (type.startsWith('multipart/')) return 'stream';
   if (declared !== null && /^\d+$/.test(declared)) {
-    return Number(declared) <= BUFFERED_BODY_MAX ? 'buffer' : 'stream';
+    return Number(declared) <= maxBytes ? 'buffer' : 'stream';
   }
   /* Undeclared: probe the API's own small bodies only. Anything else (a raw upload) keeps
      streaming under the pace rule, as before. */
@@ -188,10 +191,14 @@ type ProbedBody = { kind: 'whole'; body: ArrayBuffer } | { kind: 'overflow'; bod
 
 /**
  * Reads a small body whole, under the same pace rule as `pacedBody`: no chunk for `BODY_IDLE_MS`
- * aborts with `BODY_STALLED`. Past `BUFFERED_BODY_MAX` it throws `BODY_TOO_LARGE`.
+ * aborts with `BODY_STALLED`. Past `maxBytes` it throws `BODY_TOO_LARGE`.
  */
-async function readBounded(body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<ArrayBuffer> {
-  const read = await readUpTo(body, signal, false);
+async function readBounded(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  maxBytes: number,
+): Promise<ArrayBuffer> {
+  const read = await readUpTo(body, signal, false, maxBytes);
   if (read.kind !== 'whole') throw new DOMException(BODY_TOO_LARGE, 'QuotaExceededError');
   return read.body;
 }
@@ -200,7 +207,12 @@ async function readBounded(body: ReadableStream<Uint8Array>, signal: AbortSignal
  * `readBounded`, except that with `overflow` a body past the cap is not an error: the chunks read
  * so far and the rest of the stream are handed back as one stream, to be forwarded as is.
  */
-async function readUpTo(body: ReadableStream<Uint8Array>, signal: AbortSignal, overflow: boolean): Promise<ProbedBody> {
+async function readUpTo(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  overflow: boolean,
+  maxBytes: number,
+): Promise<ProbedBody> {
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -216,7 +228,7 @@ async function readUpTo(body: ReadableStream<Uint8Array>, signal: AbortSignal, o
       if (done) break;
       total += value.byteLength;
       chunks.push(value);
-      if (total > BUFFERED_BODY_MAX) {
+      if (total > maxBytes) {
         if (!overflow) throw new DOMException(BODY_TOO_LARGE, 'QuotaExceededError');
         signal.removeEventListener('abort', onAbort);
         clearTimeout(timer);
@@ -307,17 +319,18 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   }
 
   /* A small body is read whole so it goes upstream with a Content-Length, never chunked
-     (see `BUFFERED_BODY_MAX`). */
+     (see `BUFFERED_BODY_MAX` / `ASSISTANT_CHAT_BODY_MAX`). */
   let buffered: ArrayBuffer | null = null;
   /** A probed body too large to hold: its start plus the rest, streamed on (chunked, unavoidably). */
   let overflowBody: ReadableStream<Uint8Array> | null = null;
-  const mode = hasBody ? bodyMode(request) : 'stream';
+  const bufferMax = suffix === '/me/assistant/chat' ? ASSISTANT_CHAT_BODY_MAX : BUFFERED_BODY_MAX;
+  const mode = hasBody ? bodyMode(request, bufferMax) : 'stream';
   if (hasBody && mode !== 'stream') {
     try {
       if (mode === 'buffer') {
-        buffered = await readBounded(request.body!, request.signal);
+        buffered = await readBounded(request.body!, request.signal, bufferMax);
       } else {
-        const probed = await readUpTo(request.body!, request.signal, true);
+        const probed = await readUpTo(request.body!, request.signal, true, bufferMax);
         if (probed.kind === 'whole') buffered = probed.body;
         else overflowBody = probed.body;
       }

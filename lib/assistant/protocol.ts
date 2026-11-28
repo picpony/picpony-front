@@ -1,5 +1,24 @@
 export type JsonObject = Record<string, unknown>;
 export type PermissionMode = 'default' | 'full';
+export type AssistantImageMime = 'image/jpeg' | 'image/png' | 'image/webp';
+/** One compressed image attached to `POST /me/assistant/chat`. */
+export interface AssistantImageInput {
+  mime_type: AssistantImageMime;
+  /** Pure base64 without any `data:<mime>;base64,` prefix. */
+  data: string;
+  width: number;
+  height: number;
+}
+/** An image attachment rendered on a conversation message (in-memory preview or history metadata). */
+export interface AssistantMessageImage {
+  mime_type?: AssistantImageMime;
+  width?: number;
+  height?: number;
+  /** Ephemeral preview URL for the current browser session (never persisted to localStorage). */
+  previewUrl?: string;
+  /** Optional compressed byte size. */
+  bytes?: number;
+}
 export interface AssistantQuota {
   enabled: boolean;
   user_enabled: boolean;
@@ -48,6 +67,8 @@ export interface AssistantMessage {
   thinking?: string;
   /** Tool calls this page saw for the reply; the persisted history does not carry them. */
   tools?: AssistantLiveTool[];
+  /** Attached images (live session previews or lightweight metadata returned by `state`). */
+  images?: AssistantMessageImage[];
 }
 /** `assistant_pending_actions` as `run-task` returns it: one write waiting for the user's decision. */
 export interface AssistantPending {
@@ -118,6 +139,10 @@ export interface AssistantState {
 
 /** The legacy chat bridge's limit (`assistant_legacy::chat`). */
 export const MAX_MESSAGE = 2000;
+export const MAX_CHAT_IMAGES = 4;
+/** Hard raw decoded ceiling per client-compressed image (comfortably under backend's 1 MiB cap). */
+export const MAX_CHAT_IMAGE_BYTES = 512 * 1024;
+export const ALLOWED_CHAT_IMAGE_MIMES: readonly AssistantImageMime[] = ['image/jpeg', 'image/png', 'image/webp'];
 export const MAX_REPLY = 131_072;
 export const MAX_THINKING = 131_072;
 export const MAX_HISTORY = 40;
@@ -166,15 +191,45 @@ export function clientCallAction(call: AssistantClientCall): AssistantAction {
   };
 }
 
-/** `state {}`: `{messages:[{id,role,content,thinking,created_at}], tasks:[{id,status}], client_calls}` — ordered by the backend. */
+function parseMessageImages(raw: unknown): AssistantMessageImage[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: AssistantMessageImage[] = [];
+  for (const item of raw.slice(0, MAX_CHAT_IMAGES)) {
+    const rec = obj(item);
+    const mime =
+      typeof rec.mime_type === 'string' && (ALLOWED_CHAT_IMAGE_MIMES as readonly string[]).includes(rec.mime_type)
+        ? (rec.mime_type as AssistantImageMime)
+        : undefined;
+    const width = positiveId(rec.width) || undefined;
+    const height = positiveId(rec.height) || undefined;
+    if (mime || (width && height)) {
+      out.push({
+        ...(mime ? { mime_type: mime } : {}),
+        ...(width ? { width } : {}),
+        ...(height ? { height } : {}),
+      });
+    }
+  }
+  return out.length ? out : undefined;
+}
+
+/** `state {}`: `{messages:[{id,role,content,thinking,images,created_at}], tasks:[{id,status}], client_calls}` — ordered by the backend. */
 export function parseState(raw: JsonObject): AssistantState {
-  const messages = (raw.messages as { id: string; role: string; content: string; thinking?: unknown }[])
+  const messages = (
+    raw.messages as { id: string; role: string; content: string; thinking?: unknown; images?: unknown }[]
+  )
     .slice(-MAX_HISTORY)
     .flatMap((m) => {
       if (m.role !== 'user' && m.role !== 'assistant') return [];
       const thinking = typeof m.thinking === 'string' && m.thinking.trim() ? m.thinking.slice(0, MAX_THINKING) : '';
-      const entry: AssistantMessage = { id: m.id, role: m.role, content: m.content };
+      const images = parseMessageImages(m.images);
+      const entry: AssistantMessage = {
+        id: m.id,
+        role: m.role,
+        content: typeof m.content === 'string' ? m.content : '',
+      };
       if (thinking) entry.thinking = thinking;
+      if (images) entry.images = images;
       return [entry];
     });
   const tasks = (raw.tasks as { id: string; status: string }[]).map((t) => ({

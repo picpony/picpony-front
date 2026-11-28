@@ -484,3 +484,264 @@ test('usableReply accepts emoji replies while still rejecting stray punctuation'
   assert.equal(usableReply('...'), '');
   assert.equal(usableReply('—'), '');
 });
+
+test('ChatBubble preserves default /messages DOM when aside is omitted and anchors aside beside own bubbles', async () => {
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const ts = (await import('typescript')).default;
+  const source = ts.transpileModule(readFileSync(new URL('../components/ChatBubble.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
+  }).outputText;
+  const jsx = (type, props) => ({ type, props });
+  const exports = {};
+  vm.runInNewContext(
+    source,
+    {
+      exports,
+      require(name) {
+        if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
+        if (name === '@/lib/utils') return { cn: (...parts) => parts.filter(Boolean).join(' ') };
+        throw new Error(`Unexpected ChatBubble dependency: ${name}`);
+      },
+    },
+    { filename: 'components/ChatBubble.tsx' },
+  );
+  const ChatBubble = exports.default;
+
+  const plainMessage = ChatBubble({ own: true, children: '你好' });
+  const plainChildren = Array.isArray(plainMessage.props.children)
+    ? plainMessage.props.children.filter(Boolean)
+    : [plainMessage.props.children].filter(Boolean);
+  assert.equal(plainChildren.length, 1, 'omitting aside keeps the single-column /messages DOM unchanged');
+  assert.equal(plainMessage.props.className.includes('gap-1'), false);
+
+  const marker = { type: 'button', props: { 'aria-label': '删除' } };
+  const ownWithAside = ChatBubble({ own: true, children: '你好', aside: marker });
+  const ownChildren = ownWithAside.props.children.filter(Boolean);
+  assert.equal(ownChildren.length, 2);
+  assert.equal(ownChildren[0].props.children, marker, 'own bubble places aside immediately to its left');
+
+  const incomingWithAside = ChatBubble({ own: false, children: '回复', aside: marker });
+  const incomingChildren = incomingWithAside.props.children.filter(Boolean);
+  assert.equal(incomingChildren.length, 2);
+  assert.equal(incomingChildren[1].props.children, marker, 'incoming bubble places aside immediately to its right');
+});
+
+test('assistant image compression helpers validate MIME, scaling, base64 sizing and wire limits', async () => {
+  const {
+    bytesToBase64,
+    compressWithEncoder,
+    computeScaledDimensions,
+    estimateBase64Bytes,
+    MAX_TOTAL_CHAT_IMAGE_BYTES,
+    resolveInputImageMime,
+    stripDataUrlPrefix,
+    TARGET_IMAGE_BYTES,
+    TINY_PNG_BYTES,
+    validateChatImages,
+  } = await import('../lib/assistant/imageCompress.ts');
+
+  assert.equal(resolveInputImageMime('image/jpeg'), 'image/jpeg');
+  assert.equal(resolveInputImageMime('image/jpg'), 'image/jpeg');
+  assert.equal(resolveInputImageMime('', 'pony.WEBP'), 'image/webp');
+  assert.equal(resolveInputImageMime('', 'anim.gif'), 'image/gif');
+  assert.equal(resolveInputImageMime('image/svg+xml', 'x.svg'), null);
+  assert.equal(resolveInputImageMime('application/pdf', 'doc.pdf'), null);
+
+  assert.deepEqual(computeScaledDimensions(800, 600, 1280), { width: 800, height: 600 }, 'never upscales');
+  assert.deepEqual(computeScaledDimensions(2560, 1440, 1280), { width: 1280, height: 720 });
+  assert.deepEqual(computeScaledDimensions(1000, 2000, 1280), { width: 640, height: 1280 });
+
+  const sample = new Uint8Array([0, 1, 2, 253, 254, 255, 42]);
+  const b64 = bytesToBase64(sample);
+  assert.equal(estimateBase64Bytes(b64), sample.byteLength);
+  assert.deepEqual(stripDataUrlPrefix(`data:image/webp;base64,${b64}`), { mimeType: 'image/webp', base64: b64 });
+  assert.equal(stripDataUrlPrefix(b64), null);
+
+  const validImg = { mime_type: 'image/webp', data: b64, width: 640, height: 480 };
+  validateChatImages([validImg, validImg, validImg, validImg]);
+  assert.throws(() => validateChatImages([validImg, validImg, validImg, validImg, validImg]), /最多发送 4 张/);
+  assert.throws(() => validateChatImages([{ ...validImg, mime_type: 'image/gif' }]), /仅支持/);
+  assert.throws(() => validateChatImages([{ ...validImg, data: `data:image/webp;base64,${b64}` }]), /编码格式/);
+  assert.throws(() => validateChatImages([{ ...validImg, width: 0 }]), /尺寸无效/);
+  const big520k = bytesToBase64(new Uint8Array(520 * 1024));
+  assert.throws(() => validateChatImages([{ ...validImg, data: big520k }]), /超过限制/);
+  const chunk512k = bytesToBase64(new Uint8Array(512 * 1024));
+  validateChatImages([
+    { ...validImg, data: chunk512k },
+    { ...validImg, data: chunk512k },
+    { ...validImg, data: chunk512k },
+    { ...validImg, data: chunk512k },
+  ]);
+  assert.equal(4 * 512 * 1024, MAX_TOTAL_CHAT_IMAGE_BYTES);
+
+  // 1. Tiny PNG stays lossless PNG without invoking lossy WebP.
+  const pngCalls = [];
+  const tinyPng = await compressWithEncoder({
+    sourceWidth: 640,
+    sourceHeight: 480,
+    sourceMime: 'image/png',
+    sourceBytes: TINY_PNG_BYTES - 1024,
+    encode: async (w, h, mime, q) => {
+      pngCalls.push([w, h, mime, q]);
+      return { mimeType: 'image/png', bytes: 80 * 1024 };
+    },
+  });
+  assert.equal(tinyPng.mimeType, 'image/png');
+  assert.deepEqual(pngCalls, [[640, 480, 'image/png', undefined]]);
+
+  // 2. WebP encoder unavailable (returns image/png) falls back automatically to JPEG & steps quality.
+  const fallbackCalls = [];
+  const fallback = await compressWithEncoder({
+    sourceWidth: 2400,
+    sourceHeight: 1600,
+    sourceMime: 'image/jpeg',
+    sourceBytes: 3 * 1024 * 1024,
+    encode: async (w, h, mime, q) => {
+      fallbackCalls.push([w, h, mime, q]);
+      if (mime === 'image/webp') return { mimeType: 'image/png', bytes: 900 * 1024 };
+      return { mimeType: 'image/jpeg', bytes: q && q <= 0.72 ? TARGET_IMAGE_BYTES - 10_000 : 320 * 1024 };
+    },
+  });
+  assert.equal(fallback.mimeType, 'image/jpeg');
+  assert.equal(fallback.width, 1280);
+  assert.equal(fallback.height, 853);
+  assert.deepEqual(fallbackCalls, [
+    [1280, 853, 'image/webp', 0.82],
+    [1280, 853, 'image/jpeg', 0.82],
+    [1280, 853, 'image/jpeg', 0.72],
+  ]);
+
+  // 3. Steps edge down from 1280 -> 960 -> 768 when needed to reach target size.
+  const shrunk = await compressWithEncoder({
+    sourceWidth: 3000,
+    sourceHeight: 2000,
+    sourceMime: 'image/png',
+    sourceBytes: 5 * 1024 * 1024,
+    encode: async (w, _h, mime, q) => ({
+      mimeType: mime,
+      bytes: w <= 960 && q === 0.5 ? TARGET_IMAGE_BYTES - 1 : 400 * 1024,
+    }),
+  });
+  assert.equal(shrunk.mimeType, 'image/webp');
+  assert.equal(shrunk.width, 960);
+
+  // 4. Rejects cleanly when even the smallest candidate exceeds 512 KiB.
+  await assert.rejects(
+    compressWithEncoder({
+      sourceWidth: 2000,
+      sourceHeight: 2000,
+      sourceMime: 'image/jpeg',
+      sourceBytes: 6 * 1024 * 1024,
+      encode: async (_w, _h, mime) => ({ mimeType: mime, bytes: 600 * 1024 }),
+    }),
+    /超过限制/,
+  );
+});
+
+test('parseState preserves multimodal image metadata including image-only user messages', () => {
+  const state = parseState({
+    messages: [
+      {
+        id: 'm-img-1',
+        role: 'user',
+        content: '',
+        images: [
+          { mime_type: 'image/webp', width: 1280, height: 720 },
+          { mime_type: 'image/jpeg', width: 800, height: 600 },
+          { mime_type: 'image/gif', width: 0, height: 0 },
+        ],
+      },
+      {
+        id: 'm-img-2',
+        role: 'assistant',
+        content: '这是紫悦的同人插画！',
+      },
+    ],
+    tasks: [],
+    client_calls: [],
+  });
+  assert.equal(state.messages.length, 2);
+  assert.equal(state.messages[0].content, '');
+  assert.deepEqual(state.messages[0].images, [
+    { mime_type: 'image/webp', width: 1280, height: 720 },
+    { mime_type: 'image/jpeg', width: 800, height: 600 },
+  ]);
+  assert.equal('images' in state.messages[1], false);
+});
+
+test('proxy route buffers multimodal /me/assistant/chat payloads up to 4 MiB whole without chunking', async () => {
+  const { readFileSync } = await import('node:fs');
+  const path = await import('node:path');
+  const vm = await import('node:vm');
+  const ts = (await import('typescript')).default;
+  const root = path.resolve(import.meta.dirname, '..');
+
+  const proxyHeadersSource = ts.transpileModule(readFileSync(path.join(root, 'lib/proxyHeaders.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const proxyHeaders = {};
+  vm.runInNewContext(proxyHeadersSource, { exports: proxyHeaders, Headers, Set });
+
+  let captured;
+  const routeSource = ts.transpileModule(readFileSync(path.join(root, 'app/api/v1/[...path]/route.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const exports = {};
+  vm.runInNewContext(routeSource, {
+    exports,
+    require: (name) =>
+      ({
+        'next/cache': { revalidateTag: () => {} },
+        '@/lib/blockFilters.server': {
+          BLOCK_FILTERS_CACHE_TAG: 'a',
+          PUBLIC_BLACKLIST_CACHE_TAG: 'b',
+          clearBlockFiltersMemo: () => {},
+          clearPublicBlacklistMemo: () => {},
+        },
+        '@/lib/constants': { COOKIE_KEYS: {}, SITE_STATUS_CACHE_TAG: 'c' },
+        '@/lib/upstream.server': { upstreamOrigin: () => 'https://picpony.top' },
+        '@/lib/proxyHeaders': proxyHeaders,
+      })[name],
+    process: { env: {} },
+    Response,
+    Headers,
+    URL,
+    AbortController,
+    DOMException,
+    TransformStream,
+    ReadableStream,
+    AbortSignal: {
+      any: (signals) => AbortSignal.any(signals),
+      timeout: () => new AbortController().signal,
+    },
+    setTimeout,
+    clearTimeout,
+    fetch: async (_url, init) => {
+      captured = init;
+      return Response.json({ success: true, task_id: T(42) });
+    },
+  });
+
+  const payload = JSON.stringify({ message: '看图', images: [{ data: 'A'.repeat(2 * 1024 * 1024) }] });
+  const payloadBytes = Buffer.byteLength(payload, 'utf8');
+  const req = new Request('https://app.invalid/api/v1/me/assistant/chat', {
+    method: 'POST',
+    body: payload,
+    headers: { 'content-type': 'application/json', 'content-length': String(payloadBytes) },
+  });
+  Object.defineProperty(req, 'nextUrl', { value: new URL('https://app.invalid/api/v1/me/assistant/chat') });
+
+  const response = await exports.POST(req, { params: Promise.resolve({ path: ['me', 'assistant', 'chat'] }) });
+  assert.equal(response.status, 200);
+  assert.equal(
+    Object.prototype.toString.call(captured.body),
+    '[object ArrayBuffer]',
+    '2 MiB multimodal assistant payload goes upstream buffered with Content-Length',
+  );
+  assert.equal(captured.body.byteLength, payloadBytes);
+});
