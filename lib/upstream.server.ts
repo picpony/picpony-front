@@ -3,10 +3,8 @@
  * (review P1-F7 / P2-F7).
  *
  * `PICPONY_UPSTREAM_ORIGIN` points a deployment (staging, the browser suites' fixture server) at
- * another backend. It used to be read in ten places, each with its own `|| …` default, and three
- * of them (share.php's create, the admin import proxy, the `/search-api` rewrite) once skipped it
- * and reached production from a fixture — with an administrator's Bearer token. One function, so
- * a new reader cannot forget the override or invent a different default.
+ * another backend. One function, so every server reader and proxy shares the same override and
+ * default (`DEFAULT_UPSTREAM_ORIGIN`).
  *
  * **A malformed value fails loudly** instead of falling back to production: a typo in a staging
  * deployment would otherwise send that deployment's sessions to the live backend without a

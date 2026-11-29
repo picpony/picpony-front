@@ -18,7 +18,6 @@ FAV_USER = {
     'token': 'favorites-regression',
     'csrfToken': 'favorites-csrf',
     'role': 'user',
-    'api_key': '',
 }
 
 
@@ -120,7 +119,17 @@ class FavoritesFixtures:
                 for image_id in self.favorites
             ]
             start = (page_num - 1) * per_page
-            self._json(route, {'items': items[start:start + per_page], 'total': len(items)})
+            page_items = items[start:start + per_page]
+            self._json(
+                route,
+                {
+                    'image_ids': [item['image_id'] for item in page_items],
+                    'items': page_items,
+                    'total': len(items),
+                    'page': page_num,
+                    'per_page': per_page,
+                },
+            )
             return
 
         toggle = picpony and re.fullmatch(r'/me/favorites/(\d+)', picpony)

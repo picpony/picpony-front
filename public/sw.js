@@ -25,15 +25,12 @@
  *   flash `COOKIE_KEYS` exists to prevent. Because the document always comes from the network it
  *   always names the current build's chunk URLs, which is also what makes the update story below
  *   work.
- * - **`/api/v1`.** The Rust backend's proxy (`app/api/v1/[...path]/route.ts`): every answer is an
- *   account's data, and the login answer carries the `auth_bind` session cookie the handler
- *   rewrites so it survives plain HTTP. A cached body plus a cached `Set-Cookie` on a shared
- *   device hands one user's session to the next.
- * - **`/relay`.** Its protocol, host, port, credentials and path checks enforce the boundary
- *   in docs/request-lines.md#relay-and-response-boundaries. A cache would serve a previously
- *   validated response for a URL the current policy may no longer allow, and it echoes the
- *   upstream `content-type`, so caching it stores third-party bytes under this origin.
- * - **`/search-api/*` and RSC payloads.** Both are data.
+ * - **`/api/*`.** All internal BFF handlers live under `/api/`: `/api/v1/*` proxies account data
+ *   and rewrites the `auth_bind` session cookie (a cached body or `Set-Cookie` on a shared device
+ *   hands one user's session to the next); `/api/relay` enforces URL validation boundaries and
+ *   echoes third-party bytes; `/api/upload/submit` and `/api/search/*` are dynamic API hops.
+ * - **`/s/*` and RSC payloads.** Short-link redirects (`/s/<id>`) and RSC payloads are dynamic
+ *   handler / data responses that must go straight to the network.
  * - **The three image proxy hosts** (`derpicdn.net`, `wsrv.nl`, `147052.xyz`). Cross-origin, and
  *   the `<img>` tags carry no `crossorigin`, so the responses are **opaque** — a 500 is
  *   indistinguishable from a 200 (docs/request-lines.md#failure-and-recovery).
@@ -151,6 +148,13 @@ self.addEventListener('fetch', (event) => {
      branch — `RSC` is the header Next sets on those requests. */
   if (request.headers.get('RSC')) return;
 
+  /* Lower-cased, because Next's route matching is case-insensitive by default
+     (`caseSensitiveRoutes` is false) while `startsWith` is not — so `/API/V1/me`, `/API/RELAY`,
+     and `/S/<id>` still reach the handlers and must bypass the worker completely (including direct
+     navigations to `/s/<id>` short-link redirects or `/api/...` downloads). */
+  const path = url.pathname.toLowerCase();
+  if (path === '/api' || path.startsWith('/api/') || path === '/s' || path.startsWith('/s/')) return;
+
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request).catch(() =>
@@ -162,16 +166,6 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
-
-  /* Lower-cased, because Next's route matching is case-insensitive by default
-     (`caseSensitiveRoutes` is false) while `startsWith` is not - so `/API/V1/me` reaches the
-     backend proxy and `/RELAY?url=` reaches the relay while missing both guards.
-     Nothing downstream caches today, so this is a guard against the next branch someone adds
-     rather than a live hole, and these two lines are the ones documented as the security
-     boundary of those endpoints. */
-  const path = url.pathname.toLowerCase();
-  if (path === '/api/v1' || path.startsWith('/api/v1/') || path === '/relay') return;
-  if (path.startsWith('/search-api/')) return;
 
   if (path.startsWith('/_next/static/')) {
     /* Cache-first with a network fallback. The fallback covers a chunk this generation's cache has

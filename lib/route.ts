@@ -528,7 +528,7 @@ export function buildApiLineUrl(url: string, line: ApiLine): string {
       if (carriesApiKey(derpiUrl)) return buildApiLineUrl(derpiUrl, 'picpony_api');
       return PROXY_API_BASE + encodeURIComponent(derpiUrl);
     case 'picpony_api': {
-      /* Our own path, not `cdn.picpony.top` — `app/relay/route.ts` explains why the browser
+      /* Our own path, not `cdn.picpony.top` — `app/api/relay/route.ts` explains why the browser
          cannot reach the relay directly. `xp_user` is the relay's per-user accounting,
          absent for a signed-out visitor. */
       let out = `${PICPONY_RELAY_PATH}?url=${encodeURIComponent(derpiUrl)}`;

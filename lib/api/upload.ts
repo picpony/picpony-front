@@ -3,7 +3,7 @@ import { ApiError, FAILURE_MESSAGES, statusMessage, toApiError } from './errors'
 import { API_V1, apiErrorBody, apiRequest } from './http';
 
 /**
- * 发布图片 — a picture goes to Derpibooru in two steps, the original front end's contract:
+ * 发布图片 — a picture goes to Derpibooru in two steps:
  *
  * 1. **Staging** (`POST /api/v1/me/uploads/works`): the file goes to PicPony, which answers with
  *    an absolute `url` carrying a 24-hour capability for Derpibooru to fetch it by. PicPony is
@@ -11,14 +11,14 @@ import { API_V1, apiErrorBody, apiRequest } from './http';
  *    shown.
  * 2. **Submission**: Derpibooru's API takes a picture *by URL* — `POST /api/v1/json/images?key=`
  *    with JSON `{image: {tag_input, source_url, description}, url}`, and nothing else; it has no
- *    multipart form (derpibooru.org/pages/api). The request goes through the relay, as the
- *    original did, by way of this app's own `/upload/submit` (the relay answers only PicPony's
- *    own origin, so the browser cannot reach it from here — see `app/upload/submit/route.ts`).
+ *    multipart form (derpibooru.org/pages/api). The request goes through the relay via this app's
+ *    own `/api/upload/submit` (the relay answers only PicPony's own origin, so the browser cannot
+ *    reach it directly — see `app/api/upload/submit/route.ts`).
  *
  * Both are writes and neither is ever retried by this module.
  */
 
-/** What the form takes: the original front end's list, and Derpibooru's own. */
+/** What the form takes, matching Derpibooru's accepted media types. */
 export const UPLOAD_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/webm', 'video/mp4'] as const;
 export const UPLOAD_ACCEPT = UPLOAD_TYPES.join(',');
 export const UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
@@ -32,11 +32,11 @@ export const RATING_TAGS = [
 ] as const;
 export type RatingTag = (typeof RATING_TAGS)[number]['tag'];
 
-/** The original page's floor: 「标签中必须并正确包含至少3个标签」, the rating counted. */
+/** Minimum tag count required on upload (including the rating tag). */
 export const MIN_UPLOAD_TAGS = 3;
 
 /** This app's hop to the relay. */
-export const UPLOAD_SUBMIT_PATH = '/upload/submit';
+export const UPLOAD_SUBMIT_PATH = '/api/upload/submit';
 
 // ---------------------------------------------------------------------------
 // A multipart write with upload progress
@@ -279,8 +279,8 @@ export function uploadErrorsOf(body: unknown): Partial<Record<UploadField, strin
 }
 
 function hopMessage(body: unknown): string | undefined {
-  const message = body && typeof body === 'object' ? (body as { message?: unknown }).message : undefined;
-  return typeof message === 'string' && message.trim() ? message.trim() : undefined;
+  const { message } = apiErrorBody(body);
+  return message?.trim() || undefined;
 }
 
 /**
@@ -344,7 +344,7 @@ export async function submitDerpiImage(input: DerpiUploadInput, signal?: AbortSi
   return {
     kind: 'rejected',
     fields: {},
-    /* `/upload/submit`'s own refusal: `{message}` (it is this app's route, not PicPony's). */
+    /* `/api/upload/submit`'s own refusal: `{ error: { code, message } }`. */
     message: hopMessage(body) ?? statusMessage(response.status),
   };
 }

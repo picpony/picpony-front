@@ -12,15 +12,15 @@ Non-GET requests return without `respondWith`, leaving writes to the browser's n
 | --- | --- |
 | Documents and navigations | Network only; on failure serve `/offline.html` |
 | `/_next/static/*` | Cache first, with network fallback |
-| `/_next/image*` | Stale-while-revalidate, LRU 120, unversioned cache |
-| `/api/v1`, `/relay`, `/search-api/*`, RSC payloads | Do not intercept |
+| `/_next/image` | Cache first, FIFO 500, unversioned cache (no background revalidation) |
+| `/api/*`, `/s/*`, RSC payloads | Do not intercept (bypassed ahead of navigation handling) |
 | `derpicdn.net`, `wsrv.nl`, `147052.xyz` | Do not intercept |
 
 The exclusions preserve request identity:
 
 - Documents contain the current feed seed, request-line policy and appearance cookies.
-- API responses belong to accounts and may carry session cookies.
-- Relay responses depend on the current URL validation policy.
+- `/api/*` covers all same-origin BFF handlers: `/api/v1/*` carries account data and `auth_bind` session cookies, while `/api/relay`, `/api/upload/submit` and `/api/search/*` are dynamic API hops.
+- `/s/*` serves dynamic short-link redirects and must bypass navigation caching.
 - Cross-origin image responses are opaque. Caching them could retain a failed line and bypass the image loader's recovery.
 
 ## Updates and registration

@@ -25,11 +25,11 @@ interface BBCodeRendererProps {
 const RICH_IMAGE_SIZES = '(max-width: 960px) 100vw, 900px';
 
 /**
- * A picture through the optimizer when the optimizer may fetch it — PicPony's own uploads and a
- * Derpibooru image path with no query (`next.config.ts` `remotePatterns`, which is the security
- * of the optimizer and must not be widened for this) — so a 2527px upload is not what a 789px
- * column downloads. A GIF keeps its own URL: the optimizer passes animations through unresized.
- * Anything else is its own URL. In development the optimizer is off and this is the same URL.
+ * A picture through the optimizer when the optimizer may fetch it — a Derpibooru image path with
+ * no query (`next.config.ts` `remotePatterns`, which is the security of the optimizer and must
+ * not be widened for this) — so a 2527px upload is not what a 789px column downloads. A GIF keeps
+ * its own URL: the optimizer passes animations through unresized. Anything else is its own URL.
+ * In development the optimizer is off and this is the same URL.
  */
 function richImage(src: string): RichImageAttributes {
   let url: URL;
@@ -38,9 +38,8 @@ function richImage(src: string): RichImageAttributes {
   } catch {
     return { src };
   }
-  const own = url.hostname === 'picpony.top';
   const derpi = url.hostname === 'derpicdn.net' && url.pathname.startsWith('/img/') && !url.search;
-  if (url.protocol !== 'https:' || !(own || derpi) || /\.gif$/i.test(url.pathname)) return { src };
+  if (url.protocol !== 'https:' || !derpi || /\.gif$/i.test(url.pathname)) return { src };
   const { props } = getImageProps({
     src,
     alt: '',

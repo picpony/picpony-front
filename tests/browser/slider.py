@@ -212,7 +212,7 @@ def main():
                     settle(slider)
 
                 pending = []
-                page.route('**/search-api/api/reverse-search', lambda route: pending.append(route))
+                page.route('**/api/search/api/reverse-search', lambda route: pending.append(route))
                 page.get_by_role('textbox', name='或粘贴图片链接').fill('https://example.test/pony.png')
                 page.get_by_role('button', name='开始搜索', exact=True).click()
                 expect(slider).to_be_disabled()

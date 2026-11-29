@@ -4,10 +4,8 @@ import { randomId } from '@/lib/utils';
 
 /**
  * 等级与任务 and the coin ledger (金币明细), over the Rust backend: `GET /me/tasks`,
- * `POST /me/tasks/{task}/claims`, `GET /me/coins/transactions` (src/pg/tasks.rs).
- *
- * The weekly upload count is the server's own (`verified_uploads`): there is no "record an
- * upload" call any more — a client-reported count was a way to farm the task.
+ * `POST /me/tasks/{task}/claims`, `POST /me/weekly-upload-reports`, `GET /me/coins/transactions`
+ * (`src/pg/tasks.rs`).
  */
 
 /** One task's state, as the document reports it. */

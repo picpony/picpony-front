@@ -61,7 +61,7 @@ export const dictionaryPage = defineResource<DictionaryArgs, DictionaryPage>({
       signal,
     );
     return {
-      tags: data.tags as GlossaryTag[],
+      tags: data.tags,
       /* `total_matches` is the backend's count of the filtered list (`null` only when it did not
          count it); the page's own rows are then all that is known. */
       total: data.total_matches ?? data.tags.length,
@@ -77,7 +77,7 @@ export const duplicateTags = defineResource<string, GlossaryTag[]>({
   maxEntries: 2,
   fetch: async (token, signal) => {
     signedIn(token);
-    return (await getDictionaryDuplicates(token, signal)).tags as GlossaryTag[];
+    return (await getDictionaryDuplicates(token, signal)).tags;
   },
 });
 
@@ -90,7 +90,7 @@ export const tagHistory = defineResource<{ token: string; tagId: number }, TagHi
   maxEntries: 6,
   fetch: async ({ token, tagId }, signal) => {
     signedIn(token);
-    return (await getDictionaryTagHistory(token, tagId, signal)).history;
+    return getDictionaryTagHistory(token, tagId, signal);
   },
 });
 

@@ -12,7 +12,7 @@ const { values } = env;
 
 const { opOf, rustError, rustResponse } = await import('../../scripts/lib/rustRoutes.mjs');
 let sent = [];
-/* Answers by operation id (the old action name) — `rustRoutes.mjs` maps each Rust route to it. */
+/* Answers by canonical Rust route (`METHOD /path`) from `rustRoutes.mjs`. */
 let answer = () => null;
 const defaultFetch = async (url, init = {}) => {
   const target = new URL(url, 'https://fixture.invalid');
@@ -115,8 +115,8 @@ test('the folder index reads every page and keeps each picture once, with its me
       new URL(x.url, 'https://fixture.invalid').searchParams.get('per_page'),
     ]),
     [
-      ['get_faves', '2', '100'],
-      ['get_faves', '2', '100'],
+      ['GET /me/favorites', '2', '100'],
+      ['GET /me/favorites', '2', '100'],
     ],
   );
 });
@@ -128,11 +128,11 @@ test('a refused read is an error, never an empty list', async () => {
 });
 test('folder mutations speak the Rust routes; favouriting is idempotent and replayable', async () => {
   answer = (a) =>
-    a === 'toggle_fave'
+    a === 'PUT /me/favorites/:id'
       ? { image_id: 7, folder_ids: [2], favorited: true }
-      : a === 'set_image_fave_folders'
+      : a === 'PUT /me/favorites/:id/folders'
         ? { image_id: 7, folder_ids: [], favorited: false }
-        : a === 'merge_fave_folders'
+        : a === 'POST /me/favorite-folder-merges'
           ? { target_folder_id: 3 }
           : null;
   await api.setFaved(token, 7, true, { folderId: 2 });
@@ -191,38 +191,38 @@ test('both transfers expose per-folder partial failures', async () => {
   assert.deepEqual(sent[1].body, { image_ids: [7, 8], target_folder_ids: [3], mode: 'move' });
 });
 test('privacy writes use account verification before reset; failures stop the reset', async () => {
-  answer = (a) => (a === 'verify_password' ? { verified: true } : null);
+  answer = (a) => (a === 'POST /me/password-verification' ? { verified: true } : null);
   await privacy.resetPrivacy(token, 'account-password');
   assert.deepEqual(
     sent.map((x) => [x.action, x.body]),
     [
-      ['verify_password', { password: 'account-password' }],
-      ['reset_privacy_space', { password: 'account-password' }],
+      ['POST /me/password-verification', { password: 'account-password' }],
+      ['POST /me/privacy-space/reset', { password: 'account-password' }],
     ],
   );
   /* The session check a 401 sets off (`GET /me`) answers that the session is fine. */
   sent = [];
   answer = (a) =>
-    a === 'get_user'
+    a === 'GET /me'
       ? { user: { id: 1, username: 'test' } }
       : rustError(401, 'PASSWORD_MISMATCH', '密码错误，或密码已发生变化');
   await assert.rejects(privacy.resetPrivacy(token, 'wrong'));
   await tick();
   assert.deepEqual(
-    sent.map((x) => x.action).filter((a) => a !== 'get_user'),
-    ['verify_password'],
+    sent.map((x) => x.action).filter((a) => a !== 'GET /me'),
+    ['POST /me/password-verification'],
   );
 });
 test('privacy password and presence bodies match the contract', async () => {
   answer = (a) =>
     [
-      'set_privacy_password',
-      'verify_privacy_password',
-      'change_privacy_password',
-      'set_privacy_faves_presence',
+      'POST /me/privacy-space/password',
+      'POST /me/privacy-space/unlock',
+      'PUT /me/privacy-space/password',
+      'PUT /me/privacy-space/presence',
     ].includes(a)
       ? space()
-      : a === 'add_privacy_fave'
+      : a === 'PUT /me/privacy-space/favorites/:id'
         ? { image_id: 7, added: true, revision: 0 }
         : null;
   await api.setPrivacyPassword(token, 'abc123');
@@ -235,13 +235,13 @@ test('privacy password and presence bodies match the contract', async () => {
   assert.deepEqual(
     sent.map((x) => x.action),
     [
-      'set_privacy_password',
-      'verify_privacy_password',
-      'change_privacy_password',
-      'add_privacy_fave',
-      'remove_privacy_fave',
-      'set_privacy_faves_presence',
-      'lock_privacy_space',
+      'POST /me/privacy-space/password',
+      'POST /me/privacy-space/unlock',
+      'PUT /me/privacy-space/password',
+      'PUT /me/privacy-space/favorites/:id',
+      'DELETE /me/privacy-space/favorites/:id',
+      'PUT /me/privacy-space/presence',
+      'DELETE /me/privacy-space/unlock',
     ],
   );
   assert.deepEqual(sent[2].body, { old_password: 'abc123', new_password: 'xyz456' });
@@ -283,16 +283,13 @@ test('C11 reports rating/hidden-tag exclusions separately from missing and black
   assert.equal(result.filtered, 2);
   assert.equal(result.missing, 2);
 });
-test('legacy favourites links preserve username, folder and page; defaults and auto privacy follow contracts', () => {
-  assert.equal(
-    model.legacyFavoritesHref('#mode=shared_faves&user=A%20B&folder=3&page=2'),
-    '/favorites/shared/A%20B/3?page=2',
-  );
-  assert.equal(model.sharedFolderHref(12, 3), '/favorites/shared/~12/3');
-  assert.equal(model.sharedFolderHref('12', 3), '/favorites/shared/12/3');
-  assert.deepEqual(model.faveOwnerOf('~12'), { ownerId: 12 });
-  assert.deepEqual(model.faveOwnerOf('12'), { username: '12' });
-  assert.equal(model.legacyFavoritesHref('#shared_privacy:2:name'), '/favorites/privacy/2');
+test('shared favourites links use numeric ownerId; defaults and auto privacy follow contracts', () => {
+  assert.equal(model.sharedFolderHref(12, 3), '/favorites/shared/12/3');
+  assert.equal(model.parseOwnerId('12'), 12);
+  assert.equal(model.parseOwnerId('~12'), null);
+  assert.equal(model.parseOwnerId('0'), null);
+  assert.equal(model.parseOwnerId('alice'), null);
+  assert.equal(model.sharedPrivacyHref(2), '/favorites/privacy/2');
   const folders = [
     { id: 1, name: '主收藏夹', isMain: true },
     { id: 2, name: '作品', isMain: false },
@@ -342,9 +339,9 @@ test('import skips known ids, sends batches in order, and honours cancellation b
   let progress = 0;
   const controller = new AbortController();
   answer = (a, b) =>
-    a === 'get_faves'
+    a === 'GET /me/favorites'
       ? favesPage([[1, [1]]])
-      : a === 'batch_add_faves'
+      : a === 'POST /me/favorite-imports'
         ? {
             folder_id: 2,
             requested_count: b.image_ids.length,
@@ -363,7 +360,7 @@ test('import skips known ids, sends batches in order, and honours cancellation b
   assert.deepEqual(result.skipped, [1]);
   assert.equal(result.imported.length, actions.IMPORT_BATCH);
   assert.equal(progress, 1);
-  const writes = sent.filter((x) => x.action === 'batch_add_faves');
+  const writes = sent.filter((x) => x.action === 'POST /me/favorite-imports');
   assert.equal(writes.length, 1);
   assert.deepEqual(writes[0].body, {
     image_ids: wanted.slice(1, 1 + actions.IMPORT_BATCH),
@@ -373,11 +370,11 @@ test('import skips known ids, sends batches in order, and honours cancellation b
 test('privacy list is cleared on lock, a late list answer cannot reopen it, and leave stops presence', async () => {
   let release;
   answer = (a) =>
-    a === 'check_has_privacy_password'
+    a === 'GET /me/privacy-space'
       ? space()
-      : a === 'get_privacy_faves'
+      : a === 'GET /me/privacy-space/favorites'
         ? new Promise((r) => (release = r))
-        : a === 'set_privacy_faves_presence'
+        : a === 'PUT /me/privacy-space/presence'
           ? space()
           : null;
   const leave = privacy.enterPrivacyScreen(token);
@@ -390,18 +387,18 @@ test('privacy list is cleared on lock, a late list answer cannot reopen it, and 
   assert.equal(privacy.privacySnapshot().status, 'locked');
   leave();
   answer = (a) =>
-    a === 'check_has_privacy_password'
+    a === 'GET /me/privacy-space'
       ? space()
-      : a === 'get_privacy_faves'
+      : a === 'GET /me/privacy-space/favorites'
         ? privacyPage([picture(9)])
-        : a === 'set_privacy_faves_presence'
+        : a === 'PUT /me/privacy-space/presence'
           ? space()
           : null;
   const leave2 = privacy.enterPrivacyScreen(token);
   await privacy.checkPrivacy(token);
   leave2();
   await tick();
-  assert.ok(sent.some((x) => x.action === 'set_privacy_faves_presence' && x.body.active === false));
+  assert.ok(sent.some((x) => x.action === 'PUT /me/privacy-space/presence' && x.body.active === false));
   assert.equal(privacy.privacySnapshot().beating, false);
 });
 test('classic and ZIP64 archives verify cleanly; CRC and UTF-8 names survive', async () => {
@@ -432,11 +429,11 @@ test('archive names are safe, case-insensitively unique and never traversal entr
 test('unlock expiry clears the list and an expired background deadline cannot be revived', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
   answer = (a) =>
-    a === 'check_has_privacy_password'
+    a === 'GET /me/privacy-space'
       ? space()
-      : a === 'get_privacy_faves'
+      : a === 'GET /me/privacy-space/favorites'
         ? privacyPage([picture(7)])
-        : a === 'set_privacy_faves_presence'
+        : a === 'PUT /me/privacy-space/presence'
           ? space()
           : null;
   const leave = privacy.enterPrivacyScreen(token);
@@ -470,14 +467,14 @@ test('a mutation corrects every loaded folder and refuses a stale-session undo',
     Date.now(),
   );
   answer = (a) =>
-    a === 'set_image_fave_folders'
+    a === 'PUT /me/favorites/:id/folders'
       ? { image_id: 7, folder_ids: [2], favorited: true }
-      : a === 'get_faves'
+      : a === 'GET /me/favorites'
         ? favesPage([
             [7, [2]],
             [8, [1]],
           ])
-        : a === 'get_fave_folders'
+        : a === 'GET /me/favorite-folders'
           ? { folders: [], privacy_space: { ...space(), visible: false, image_count: null } }
           : null;
   await actions.setImageFolders(token, 7, [2]);
@@ -491,7 +488,7 @@ test('a mutation corrects every loaded folder and refuses a stale-session undo',
 });
 test("the account's folder list names each folder's cover (latest_image_id), null for an empty one", async () => {
   answer = (a) =>
-    a === 'get_fave_folders'
+    a === 'GET /me/favorite-folders'
       ? {
           folders: [
             {

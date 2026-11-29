@@ -268,6 +268,13 @@ export function createReactHarness({ extraDependencies = {} } = {}) {
     memo: (fn) => fn,
     createContext: (defaultValue) => ({ _defaultValue: defaultValue, Provider: 'ContextProvider' }),
     useContext: (ctx) => ctx?._defaultValue,
+    use: (usable) => {
+      if (usable && typeof usable === 'object') {
+        if ('_defaultValue' in usable) return usable._defaultValue;
+        if ('status' in usable && usable.status === 'fulfilled') return usable.value;
+      }
+      return usable;
+    },
     Fragment: 'Fragment',
   };
   react.useLayoutEffect = react.useEffect;

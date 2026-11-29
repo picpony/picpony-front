@@ -7,14 +7,13 @@
  * shape: a stored setting that may say "follow the system", a resolved value on `<html>` as an
  * attribute or a class, a cookie so the server puts it there before first paint, and a
  * subscription so the app bar glyph and /settings dropdowns cannot disagree. Three stay on the
- * device — the scheme, the motion tier and the speed describe the device, not the person (the
- * original front end never synced `darkMode`). The palette follows the account, as the original
- * front end's `theme` did, and 配色方案 and the custom palette's 副色相 travel with it — they are
- * part of what "my theme" means: `lib/settingsSync.ts` notices a new stored choice through this
- * module's subscription and writes it, and on sign-in commits the account's through
+ * device — the scheme, the motion tier and the speed describe the device, not the person. The
+ * palette follows the account (`theme`), and 配色方案 and the custom palette's 副色相 travel with
+ * it — they are part of what "my theme" means: `lib/settingsSync.ts` notices a new stored choice
+ * through this module's subscription and writes it, and on sign-in commits the account's through
  * `commitPalette` / `commitCustomPalette` / `commitPaletteHues` — this module stays the only
- * writer of the keys. 入场动画 follows the account too, as the original front end's
- * `introAnimationEnabled` (its registry entry, in `lib/mascot/settings.ts`, commits through
+ * writer of the keys. 入场动画 follows the account too (`introAnimationEnabled` /
+ * `introAnimationBlocking`, registered in `lib/mascot/settings.ts`, committing through
  * `commitEntranceMode`).
  * **Read the root, not the store:** `motionTier()`, `currentPalette()`, `entranceMotion()`
  * and `entranceMode()` read the `<html>` attribute, not localStorage — that is what the CSS is

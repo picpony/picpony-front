@@ -55,7 +55,7 @@ export default function BlockGroupsPage() {
   const groups = read.data;
   const count = groups?.length ?? 0;
   const full = count >= MAX_BLOCK_GROUPS;
-  const apiKey = typeof user?.api_key === 'string' && user.api_key ? user.api_key : null;
+  const apiKey = typeof user?.derpiApiKey === 'string' && user.derpiApiKey ? user.derpiApiKey : null;
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft] = useState<BlockGroupDraft>(() => draftOf(null));

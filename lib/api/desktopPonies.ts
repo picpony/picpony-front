@@ -49,8 +49,7 @@ export async function saveMyPonies(token: string, ponies: string[]): Promise<voi
 /**
  * `POST /ponies/configs {names}` — `{configs:[{name,path,ini,baseurl}]}`; unknown or disabled
  * names are skipped by the backend. `baseurl` is the backend's own asset path
- * (`/api/v1/ponies/assets/{path}/`): the runtime loads the artwork from it, so it is held to that
- * same-origin path (through this app's `/api/v1` proxy) or an https address on picpony.top.
+ * (`/api/v1/ponies/assets/{path}/`), served same-origin through this app's `/api/v1` proxy.
  */
 export async function getPonyConfigs(names: string[], signal?: AbortSignal): Promise<PonyConfig[]> {
   const wanted = ponyNames(names);
@@ -62,14 +61,7 @@ export async function getPonyConfigs(names: string[], signal?: AbortSignal): Pro
   });
   return data.configs.flatMap((row) => {
     const baseurl = mascotAsset(row.baseurl);
-    if (
-      !baseurl ||
-      !(
-        baseurl.startsWith('/api/v1/ponies/assets/') ||
-        (!baseurl.startsWith('/') && new URL(baseurl).hostname === 'picpony.top')
-      )
-    )
-      return [];
+    if (!baseurl || !baseurl.startsWith('/api/v1/ponies/assets/')) return [];
     return [{ name: row.name, ini: row.ini, baseurl: baseurl.endsWith('/') ? baseurl : baseurl + '/' }];
   });
 }

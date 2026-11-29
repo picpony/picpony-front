@@ -13,7 +13,7 @@ const env = installBrowserEnv({
 
 const upload = await import('@/lib/api/upload.ts');
 const limits = await import('@/lib/uploadLimits.ts');
-const { POST } = await import('@/app/upload/submit/route.ts');
+const { POST } = await import('@/app/api/upload/submit/route.ts');
 
 beforeEach(() => {
   env.reset();
@@ -122,7 +122,7 @@ test('switching the draft owner cancels staging and cannot submit the old accoun
   f.account('account-b');
   f.draft('b.png');
   assert.equal(f.stages[0].signal.aborted, true);
-  f.stages[0].resolve('https://picpony.top/uploads/a.png');
+  f.stages[0].resolve(`https://api.picpony.top/api/v1/media/${'a'.repeat(64)}?cap=${'b'.repeat(64)}`);
   await pending;
   assert.equal(f.submissions.length, 0);
   assert.equal(f.read().draft.file.name, 'b.png');
@@ -132,7 +132,7 @@ test('a late submission result leaves the new owner draft and cancellation handl
   const f = storeFixture();
   f.draft('a.png');
   const a = f.start();
-  f.stages[0].resolve('https://picpony.top/uploads/a.png');
+  f.stages[0].resolve(`https://api.picpony.top/api/v1/media/${'a'.repeat(64)}?cap=${'b'.repeat(64)}`);
   await flush();
   f.account('account-b');
   f.draft('b.png');
@@ -153,7 +153,7 @@ test('re-entry sends one upload; a field refusal reuses staging; only confirmed 
   const first = f.start();
   await f.start();
   assert.equal(f.stages.length, 1);
-  f.stages[0].resolve('https://picpony.top/uploads/a.png');
+  f.stages[0].resolve(`https://api.picpony.top/api/v1/media/${'a'.repeat(64)}?cap=${'b'.repeat(64)}`);
   await flush();
   f.submissions[0].resolve({ kind: 'rejected', fields: { tags: 'fix tags' }, message: 'fix tags' });
   await first;
@@ -175,7 +175,7 @@ test('a duplicate after a lost answer stays unconfirmed, retains the draft and n
   const detach = f.store.attachUploadScreen();
   f.draft();
   const first = f.start();
-  f.stages[0].resolve('https://picpony.top/uploads/a.png');
+  f.stages[0].resolve(`https://api.picpony.top/api/v1/media/${'a'.repeat(64)}?cap=${'b'.repeat(64)}`);
   await flush();
   f.submissions[0].resolve({ kind: 'unconfirmed', message: 'unknown' });
   await first;
@@ -210,7 +210,7 @@ test('a draft arms the unload guard only on its screen; an upload in flight arms
   assert.ok(f.read().draft.file);
   const pending = f.start();
   assert.equal(f.guards.has('beforeunload'), true, 'an upload in flight, with no screen open');
-  f.stages[0].resolve('https://picpony.top/uploads/a.png');
+  f.stages[0].resolve(`https://api.picpony.top/api/v1/media/${'a'.repeat(64)}?cap=${'b'.repeat(64)}`);
   await flush();
   f.submissions[0].resolve({ kind: 'uploaded', imageId: 21 });
   await pending;
@@ -283,10 +283,11 @@ test('staging sends one multipart file with Bearer and preserves cancellation an
 test('submission distinguishes refused, lost and confirmed answers without automatic retries', async () => {
   const input = {
     apiKey: 'fixtureKey123',
-    url: 'https://picpony.top/uploads/fixture.png',
+    url: `https://api.picpony.top/api/v1/media/${'a'.repeat(64)}?cap=${'b'.repeat(64)}`,
     tagInput: 'safe, pony, cute',
   };
   let calls = 0;
+  const urls = [];
   for (const [status, body, kind] of [
     [200, { success: true }, 'unconfirmed'],
     [502, {}, 'unconfirmed'],
@@ -295,13 +296,15 @@ test('submission distinguishes refused, lost and confirmed answers without autom
     [422, { errors: { tag_input: ['must contain a rating'] } }, 'rejected'],
     [201, { image: { id: 32 } }, 'uploaded'],
   ]) {
-    env.setFetch(async () => {
+    env.setFetch(async (url) => {
       calls++;
+      urls.push(String(url));
       return Response.json(body, { status });
     });
     assert.equal((await upload.submitDerpiImage(input)).kind, kind);
   }
   assert.equal(calls, 6);
+  assert.ok(urls.every((url) => url === '/api/upload/submit'));
   env.setFetch(async () => {
     calls++;
     throw new TypeError('offline');
@@ -312,12 +315,12 @@ test('submission distinguishes refused, lost and confirmed answers without autom
 
 const validBody = {
   key: 'fixtureKey123',
-  url: 'https://picpony.top/uploads/fixture.png',
+  url: `https://api.picpony.top/api/v1/media/${'a'.repeat(64)}?cap=${'b'.repeat(64)}`,
   tag_input: 'safe, pony, cute',
 };
 const submit = (body) =>
   POST(
-    new Request('https://app.invalid/upload/submit', {
+    new Request('https://app.invalid/api/upload/submit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -369,7 +372,7 @@ test('P4-F2: the description is measured in UTF-8 bytes, on the form and on the 
   /* One the form refuses, the hop refuses too — as an invalid description, never as 请求过大. */
   const refused = await submit({ ...validBody, description: '马'.repeat(20_000) });
   assert.equal(refused.status, 400);
-  assert.equal((await refused.json()).message, '作品描述无效');
+  assert.equal((await refused.json()).error.message, '作品描述无效');
   assert.equal(forwarded.length, 1);
 });
 
@@ -391,7 +394,7 @@ test('P4-F2: the form and the hop agree on a source address and on the tag list'
   assert.match(page, /uploadDescriptionProblem\(draft\.description\)/);
   assert.match(page, /UPLOAD_MAX_TAG_INPUT/);
   assert.doesNotMatch(page, /Array\.from\(draft\.description\)\.length/, 'no character count left');
-  const route = readRepoFile('app/upload/submit/route.ts');
+  const route = readRepoFile('app/api/upload/submit/route.ts');
   assert.match(route, /const webUrl = uploadSourceUrl;/);
   assert.match(route, /UPLOAD_MAX_DESCRIPTION_BYTES/);
 });

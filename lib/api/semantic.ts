@@ -371,7 +371,7 @@ export async function lookupTag(tag: string, signal?: AbortSignal): Promise<TagS
 // ---------------------------------------------------------------------------
 
 /** The image-search service's by-link twin of `SEARCH_IMAGE_API` (the upload). */
-const SEARCH_IMAGE_BY_URL_API = '/search-api/api/reverse-search';
+const SEARCH_IMAGE_BY_URL_API = '/api/search/api/reverse-search';
 
 export interface ImageSearchAnswer {
   images: PonyImage[];
@@ -381,7 +381,7 @@ export interface ImageSearchAnswer {
 }
 
 /**
- * `POST /search-api/api/reverse-search {targetImageUrl, distance}` — the original front end's
+ * `POST /api/search/api/reverse-search {targetImageUrl, distance}` — the original front end's
  * second 以图搜图 mode: the service fetches the picture from its link. This is the separate
  * image-search service, not the PicPony backend: it answers `{images, total}` or a
  * `searchQuery`, and `{error}` (sometimes with `success: false`) when it fails.

@@ -20,28 +20,12 @@
  *
  * ## Time zone
  *
- * **PicPony's backend writes Beijing wall-clock time with no offset** (`"2026-09-25 12:39:37"`
- * read at 13:43 CST, 05:43 UTC — as UTC it would be in the future). Parsing that as device-local
- * time showed every visitor outside UTC+8 a shifted clock, and a UTC-5 device saw everybody
- * 「在线」 for thirteen hours. So `parseBackendTime` reads an offset-less string as `+08:00`,
- * and every shape *formats* in `Asia/Shanghai` too: the server that renders a profile header
- * and the browser that hydrates it then produce the same characters whatever their own zones
- * are. Derpibooru's timestamps carry `Z` and are converted, so both sources share one clock.
- *
- * **Three columns are the exception, and are read as UTC** (`parseBackendUtcTime`): written by the
- * database's own clock rather than by PHP's, by every sign, and the original front end — which ran
- * against this backend in production — reads exactly these three as UTC and no other stamp:
- *
- *   浏览历史 `view_time` / `last_view_time`  `new Date(view_time + " UTC")`
- *       (the original front end's live `main` bundle, as served by picpony.top on 2026-10-02)
- *   词库编辑历史 `created_at`                  `formatHistoryTime` appends `Z` (picpony.top/ciku.html)
- *   维护密码 `updated_at`                      `new Date(updatedAt + 'Z')`, shown in Asia/Shanghai
- *       (the original admin console's live page, as served on 2026-10-03)
- *
- * No row of any of the three could be checked live: each needs a real staff or user session
- * (`get_dictionary_tag_history` answers 403 to anything else). They were read three different
- * ways, each appending its own `Z`; now there is one parser for them, beside the one for everything
- * else, and both readings are pinned by `tests/unit/adminConsole.test.mjs`.
+ * The Rust backend serialises `TIMESTAMPTZ` columns as RFC3339 with explicit `Z` (and date-only
+ * fields like `created_on` as `YYYY-MM-DD`), while one admin relay history field writes offset-less
+ * Beijing wall-clock time (`%Y-%m-%d %H:%M:%S`). So `parseBackendTime` reads a `Z` or explicit
+ * offset as written, and treats an offset-less date or timestamp as `+08:00`. Every shape *formats*
+ * in `Asia/Shanghai` so server and browser produce the same characters regardless of local zone.
+ * Derpibooru's timestamps carry `Z` and are converted onto the same clock.
  *
  * Relative times depend on "now", so text rendered on the server must not contain one — pass
  * `useNow()`'s value (`lib/hooks.ts`), which is `null` until after hydration.
@@ -107,15 +91,6 @@ type DateInput = string | number | Date | null | undefined;
  */
 export function parseBackendTime(value: DateInput): Date | null {
   return parseIn(value, BACKEND_UTC_OFFSET);
-}
-
-/**
- * `parseBackendTime` for the three columns the backend writes in UTC (the module docstring names
- * them, with the evidence): an offset-less string is UTC, `Z` or an offset is taken as written.
- * Everything else about the reading is the same parser's.
- */
-export function parseBackendUtcTime(value: DateInput): Date | null {
-  return parseIn(value, 'Z');
 }
 
 /** The shared parse, with the zone an offset-less string is read in. */

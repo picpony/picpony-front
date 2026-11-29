@@ -103,9 +103,9 @@ import { holdFooterWhileLoading } from '@/lib/pageLoadingHold';
 import { ensureHomeBackStack, homeTabOf, setHomeTabSwitcher, writeHomeTab, type HomeTab } from '@/lib/homeTabs';
 import {
   clearUserInfo,
+  mergeSessionUser,
   readToken,
   readUserInfo,
-  resolveDerpiCredentials,
   updateUserInfo,
   useMediaQuery,
   useSession,
@@ -194,7 +194,7 @@ interface UserInfo {
   role: string;
   token: string;
   level?: number;
-  derpi_username?: string;
+  upstream_identity?: { id: number; name: string } | null;
 }
 
 const COOKIE_MAX_AGE = 365 * 24 * 60 * 60;
@@ -853,7 +853,7 @@ export default function AppLayout({
         setSessionEpoch((epoch) => epoch + 1);
       }
       previous = next;
-      mirrorDerpiApiKey(current?.api_key);
+      mirrorDerpiApiKey(current?.derpiApiKey);
     };
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || event.key === LS_KEYS.userInfo) changed();
@@ -889,9 +889,9 @@ export default function AppLayout({
   const forumUnread = token ? (unread.data?.forum ?? 0) : 0;
 
   /* Fold the server's answer back into storage. Separate from the read because it is a
-     *write*: the merge keeps the four fields the server does not return (token + three
-     Derpibooru identifiers) and hands the rest over. Guarded on the serialised result so
-     a cache hit does not set an identical object and re-render the whole shell. */
+     *write*: `mergeSessionUser` keeps the three client-held fields the server does not return
+     (`token`, `csrfToken`, `derpiApiKey`) and hands the rest over. Guarded on the serialised
+     result so a cache hit does not set an identical object and re-render the whole shell. */
   useEffect(() => {
     const result = session.data;
     if (!result) return;
@@ -905,23 +905,8 @@ export default function AppLayout({
       clearUserInfo(stored.token);
       return;
     }
-    /* `unreadable` = a 200 with an empty body (dropped PHP session, proxy hiccup);
-       the stored user is left exactly as it is. */
-    if (result.kind !== 'ok') return;
 
-    /* The four fields the server does not return, kept from storage. */
-    const merged = {
-      ...stored,
-      ...result.user,
-      token: stored.token,
-      /* One rule for every merge of a Derpibooru binding (review P2-F9's follow-up): absent or
-         null keeps what is stored, only an explicit empty string clears it. */
-      ...resolveDerpiCredentials(
-        result.user as unknown as Record<string, unknown>,
-        stored as unknown as Record<string, unknown>,
-      ),
-    };
-    updateUserInfo(stored.token, merged);
+    updateUserInfo(stored.token, mergeSessionUser(stored, result.user));
   }, [session.data, token]);
 
   const userInfo = storedSession;
@@ -1322,12 +1307,12 @@ export default function AppLayout({
                         <Badge tone="primary" size="sm">
                           Lv.{userInfo.level ?? '?'}
                         </Badge>
-                        {userInfo.derpi_username && (
+                        {userInfo.upstream_identity?.name && (
                           <span
                             className="text-label-s text-success min-w-0 flex-1 truncate"
-                            title={userInfo.derpi_username}
+                            title={userInfo.upstream_identity.name}
                           >
-                            ✓ {userInfo.derpi_username}
+                            ✓ {userInfo.upstream_identity.name}
                           </span>
                         )}
                       </div>

@@ -2,9 +2,9 @@
  * Visitor and share tracking, with no browser and no live service: who is counted and when
  * (`lib/visitor.ts` — production only, never automated or headless, never signed in, never twice
  * in a minute, never while hidden or in flight), what a count says (the pathname alone, a private
- * segment replaced by its route's name), the anonymous id, and the request (`track_visitor` in
- * `lib/api/tracking.ts`) — its body, its headers, and that it cannot throw into its caller; and
- * that `track_share` is gone.
+ * segment replaced by its route's name), the anonymous id, and the request (`trackVisitor` /
+ * `POST /site-visits` in `lib/api/tracking.ts`) — its body, its headers, and that it cannot throw
+ * into its caller; and that `track_share` is gone.
  */
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
@@ -16,7 +16,7 @@ requireTypeStripping('tracking.test');
 const env = installBrowserEnv();
 
 const visitor = await import('@/lib/visitor.ts');
-const { trackVisitor, VISITOR_TRACKING_AVAILABLE } = await import('@/lib/api/tracking.ts');
+const { trackVisitor } = await import('@/lib/api/tracking.ts');
 const share = await import('@/lib/api/share.ts');
 
 let calls;
@@ -24,7 +24,7 @@ let respond;
 beforeEach(() => {
   env.reset();
   calls = [];
-  respond = () => Response.json({ success: true });
+  respond = () => new Response(null, { status: 204 });
   env.setFetch(async (url, init = {}) => {
     calls.push({ url: new URL(String(url), 'https://app.invalid'), init });
     return respond();
@@ -111,14 +111,42 @@ test('a segment that is somebody’s words or a share’s identity becomes its r
   assert.equal(visitor.visitorPath('/subscriptions/oc%3Anyx'), '/subscriptions/[tag]');
   assert.equal(visitor.visitorPath('/subscriptions/rainbow%20dash/'), '/subscriptions/[tag]');
   assert.equal(visitor.visitorPath('/subscriptions'), '/subscriptions', 'the list itself is a route');
-  assert.equal(visitor.visitorPath('/favorites/shared/alice/12'), '/favorites/shared/[username]/[folderId]');
+  assert.equal(visitor.visitorPath('/favorites/folder/123'), '/favorites/folder/[id]');
+  assert.equal(visitor.visitorPath('/favorites/folder/123/'), '/favorites/folder/[id]');
+  assert.equal(visitor.visitorPath('/favorites/shared/7/12'), '/favorites/shared/[ownerId]/[folderId]');
   assert.equal(visitor.visitorPath('/favorites/privacy/7'), '/favorites/privacy/[ownerId]');
   assert.equal(visitor.visitorPath('/user/1'), '/user/1', 'a public profile id is not private');
 });
 
-test('a path is capped at the original’s 255 characters and the backend’s 512 bytes, never inside a character', () => {
-  const ascii = `/forum/${'a'.repeat(400)}`;
-  assert.equal(visitor.visitorPath(ascii).length, 255);
+test('isTrackablePath skips internal /perf and /admin routes without minting an id', async () => {
+  for (const ignored of [
+    '/perf',
+    '/perf/',
+    '/perf/run',
+    '/PERF',
+    '/admin',
+    '/admin/',
+    '/admin/users',
+    '/ADMIN/panel',
+    '/perf?run=1',
+    '/admin#tab',
+  ]) {
+    assert.equal(visitor.isTrackablePath(ignored), false, ignored);
+  }
+  for (const kept of ['/', '/search', '/pic/1', '/favorites/folder/123', '/performance', '/administrator']) {
+    assert.equal(visitor.isTrackablePath(kept), true, kept);
+  }
+  for (const current of ['/perf', '/admin/users']) {
+    const { state, tracker } = harness({ pathname: () => current });
+    assert.equal(await tracker.visit(), false, `${current} is never counted`);
+    assert.equal(state.sent.length, 0);
+    assert.equal(state.stores, 0, 'no visitor id is minted on internal routes');
+  }
+});
+
+test('a path is capped at the backend’s 512 bytes, never inside a character', () => {
+  const ascii = `/forum/${'a'.repeat(600)}`;
+  assert.equal(visitor.visitorPath(ascii).length, 512);
   const long = `/forum/${'帖'.repeat(400)}`;
   const capped = visitor.visitorPath(long);
   assert.ok(new TextEncoder().encode(capped).length <= 512, 'site::visit_path counts bytes');
@@ -225,8 +253,7 @@ test('the interval is the original’s ten minutes', () => {
 
 // --- the requests -----------------------------------------------------------------------------
 
-test('track_visitor: POST /api/v1/site-visits {visitor_id, path}, no token, kept alive', async () => {
-  assert.equal(VISITOR_TRACKING_AVAILABLE, true);
+test('trackVisitor: POST /api/v1/site-visits {visitor_id, path}, no token, kept alive', async () => {
   respond = () => new Response(null, { status: 204 });
   await trackVisitor('vabc-12345678-12345678', '/search');
   assert.equal(calls.length, 1);
@@ -243,7 +270,7 @@ test('track_visitor: POST /api/v1/site-visits {visitor_id, path}, no token, kept
   assert.equal(headers.get('X-CSRF-Token'), null, 'the route takes no session');
 });
 
-test('track_visitor never rejects — a dead line, a 500 and a refusal all resolve', async () => {
+test('trackVisitor never rejects — a dead line, a 500 and a refusal all resolve', async () => {
   env.setFetch(async () => {
     throw new TypeError('Failed to fetch');
   });
@@ -270,7 +297,7 @@ test('track_share is gone: the share module exports no counter; a share is one l
     { token: 'tok' },
   );
   assert.equal(link.short, true);
-  assert.match(link.url, /\/share\.php\?id=TrackingShareId000000001$/);
+  assert.match(link.url, /\/s\/TrackingShareId000000001$/);
   assert.deepEqual(
     sent.map((r) => `${r.method} ${r.url}`),
     ['POST /api/v1/share-links'],

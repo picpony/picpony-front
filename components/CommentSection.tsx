@@ -53,7 +53,7 @@ interface CommentSectionProps {
   instantScrollTarget?: boolean;
 }
 
-const STAFF_ROLES = new Set(['admin', 'super_admin', 'superadmin']);
+const STAFF_ROLES = new Set(['admin', 'super_admin']);
 
 /** A PicPony author's level, as the profile computes it. */
 const levelOf = (experience: number) => Math.floor(Math.max(0, experience) / 100) + 1;

@@ -22,7 +22,7 @@ export function mergeMessages(previous: readonly Message[], incoming: readonly M
   let changed = false;
   for (const message of incoming) {
     const known = byId.get(message.id);
-    if (!known || known.is_read !== message.is_read || known.content !== message.content) {
+    if (!known || known.read_at !== message.read_at || known.content !== message.content) {
       byId.set(message.id, message);
       changed = true;
     }
@@ -47,10 +47,10 @@ export function receiptPlacement(
   for (const message of messages) {
     if (!isOwn(message)) continue;
     newest = message;
-    if (message.is_read) newestRead = message;
+    if (message.read_at !== null) newestRead = message;
   }
   if (!newest) return { readId: null, deliveredId: null };
-  if (newest.is_read) return { readId: newest.id, deliveredId: null };
+  if (newest.read_at !== null) return { readId: newest.id, deliveredId: null };
   return { readId: newestRead?.id ?? null, deliveredId: newest.id };
 }
 
@@ -154,7 +154,7 @@ export function landingTab(tab: MessagesTab, signedIn: boolean): MessagesTab {
 /** What a signed-out link asked for that only an account can show. */
 export interface PersonalRequest {
   tab: 'interaction' | 'chat';
-  /** The person a `?to=` / `?user=` link named, whose conversation opens with 私信. */
+  /** The person a `?to=` link named, whose conversation opens with 私信. */
   user: number | null;
 }
 

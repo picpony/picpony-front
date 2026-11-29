@@ -93,6 +93,20 @@ node server.js
 
 当前为单进程模型。多副本部署前须接入共享缓存和限流，见[部署约束](docs/architecture-guide.md#deployment)。
 
+### 正式上线与切流待办
+
+部署新版 `picpony-front` 到测试环境后：
+
+1. 移除临时覆盖 `/robots.txt` 的 Nginx 配置（`robots.conf`），改由内置 [app/robots.ts](app/robots.ts) 提供规则（已包含 `/_next/image` 及内部路径限制）。
+2. 确认流量完全切换至 `/api/*` 后，收紧对应 WAF 路径放行规则，移除旧路径兼容别名（`/relay`、`/upload/submit`、`/search-api/*`）。
+3. 明确以图搜图（`/api/search/*` 转发至后端 `/search-api/*`）方案：若继续提供服务，在后端入口补齐上游代理；若已下线，则移除前端入口。
+
+正式站从旧版 PHP 切流至 Next.js 前及切流时：
+
+1. 将测试环境的 Nginx 代理模板（upstream keepalive、WebSocket/SSE 无缓冲、图片优化缓存与 `/sw.js` 禁缓存规则）迁移至生产站点，下线旧版 PHP 及遗留站点配置；切流前确认 `/nfc/` 与 `/.well-known/assetlinks.json` 是否仍需保留。
+2. 将测试环境的按站点 WAF 路由放行与频率限制策略同步至生产站点；旧版 PHP 彻底下线后，清理全局 WAF 白名单中的历史遗留项。
+3. 复核中继域名的 Nginx 代理与 WAF 配置（放行合法 `/relay` 请求、检查 TLS 与长连接配置），并清理不再使用的历史 WAF 站点项。
+
 ## 文档
 
 [文档索引](docs/README.md) · [全局约束](AGENTS.md) · [文档写作规范](docs/writing-guide.md)

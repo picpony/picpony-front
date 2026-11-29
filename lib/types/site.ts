@@ -33,10 +33,10 @@ export interface WebsiteRoutingPolicy {
  * record (from `GET /api/v1/routing-policy`, `routePolicyFromWire`) and the patch the admin
  * console's route save publishes (the `global_*` keys `PUT /admin/api-route-policy` and
  * `/admin/image-route-policy` answer, applied by `applySavedRoutePolicy`).
- * Not a wire format: the PHP status document it was named after is gone, and its other facts are
- * separate resources now — maintenance (`MaintenanceStatus`), semantic search
- * (`GET /semantic-searches/settings`, `lib/semanticConfig.ts`) and translation
- * (`GET /translations/settings`, `lib/api/translate.ts`).
+ * Not a wire format: its fields are merged from `GET /api/v1/routing-policy` and admin route
+ * saves; maintenance (`MaintenanceStatus`), semantic search (`GET /semantic-searches/settings`,
+ * `lib/semanticConfig.ts`) and translation (`GET /translations/settings`, `lib/api/translate.ts`)
+ * are separate resources.
  */
 export interface SiteStatusResponse {
   /** `auto` | `direct` | `api_accel` | `picpony_api` | `third_party` */

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import vm from 'node:vm';
-import { blockFiltersEnvelope, publicBlacklistPage } from '../../scripts/lib/fixtures.mjs';
+import { blockFiltersFixture, publicBlacklistPage } from '../../scripts/lib/fixtures.mjs';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { deferred, flush, installBrowserEnv, readRepoFile, tick } from '../helpers/env.mjs';
 import { installNextStubs } from '../helpers/nextStubs.mjs';
@@ -26,9 +26,18 @@ const catalogue = await import('@/lib/resources.ts');
 const { defineResource, clearAllResources, expireAllResources } = await import('@/lib/resource.ts');
 const { COOKIE_KEYS, LS_KEYS, IMAGE_WORKER_BASE } = await import('@/lib/constants.ts');
 const { ApiError } = await import('@/lib/api/errors.ts');
-const relay = await import('@/app/relay/route.ts');
+const relay = await import('@/app/api/relay/route.ts');
+const shareRoute = await import('@/app/s/[id]/route.ts');
 const v1 = await import('@/app/api/v1/[...path]/route.ts');
-const { POST: uploadSubmitPost } = await import('@/app/upload/submit/route.ts');
+const { POST: uploadSubmitPost } = await import('@/app/api/upload/submit/route.ts');
+const searchRoute = await import('@/app/api/search/[...path]/route.ts');
+const { default: robots } = await import('@/app/robots.ts');
+const nextConfig = loadTsModule('next.config.ts', {
+  jsx: false,
+  globals: { __dirname: '.', process: { env: {} } },
+}).default;
+const routeResponse = await import('@/lib/routeResponse.server.ts');
+const { SANDBOX_CSP, SANDBOX_HEADERS } = routeResponse;
 const { readApi } = await import('@/lib/api/http.ts');
 const { createServerMemo } = await import('@/lib/serverMemo.ts');
 const { upstreamOrigin, parseUpstreamOrigin, DEFAULT_UPSTREAM_ORIGIN } = await import('@/lib/upstream.server.ts');
@@ -257,8 +266,7 @@ test('user ids, featured keys and explicit search sorts cannot append URL parame
   });
   assert.equal(urls.at(-1).searchParams.get('sf'), 'created_at');
   assert.equal(urls.at(-1).searchParams.getAll('q').length, 1);
-  /* `hotness` was never a Philomena field; a legacy value falls back rather than reaching the
-     URL, and the legacy `relevance` means `_score`. */
+  /* Unknown sort fields fall back to `created_at`; `_score` applies to ranked queries. */
   await client.fetchDerpiImages('https://derpibooru.org/api/v1/json', {
     query: 'pony',
     sortField: 'hotness',
@@ -267,6 +275,11 @@ test('user ids, featured keys and explicit search sorts cannot append URL parame
   await client.fetchDerpiImages('https://derpibooru.org/api/v1/json', {
     query: 'pony OR zebra',
     sortField: 'relevance',
+  });
+  assert.equal(urls.at(-1).searchParams.get('sf'), 'created_at');
+  await client.fetchDerpiImages('https://derpibooru.org/api/v1/json', {
+    query: 'pony OR zebra',
+    sortField: '_score',
   });
   assert.equal(urls.at(-1).searchParams.get('sf'), '_score');
   await client.fetchDerpiImages('https://derpibooru.org/api/v1/json', {
@@ -380,7 +393,7 @@ test('Derpi upload requests retain their filter snapshot while the shared route 
   env.setFetch((url) => {
     const target = new URL(String(url), 'https://app.invalid');
     if (target.pathname === '/api/v1/routing-policy') return policyResponse.promise;
-    if (target.pathname === '/api/v1/filters/block-tags') return Promise.resolve(json(blockFiltersEnvelope()));
+    if (target.pathname === '/api/v1/filters/block-tags') return Promise.resolve(json(blockFiltersFixture()));
     if (target.pathname === '/api/v1/image-blocklist')
       return Promise.resolve(json({ revision: 1, blocks: [], has_more: false }));
     assert.ok(target.pathname.endsWith('/search/images'));
@@ -460,7 +473,16 @@ test('every catalogue read forwards its AbortSignal through its real API adapter
   for (const [resource, args] of cases) {
     /* The uploads grid reads the profile first; in the app that is the header's (seeded) read. */
     if (resource === catalogue.userUploads) {
-      catalogue.userProfile.seed({ id: '1' }, { id: 1, username: 'pony', derpi_user_id: 7, settings: {} }, Date.now());
+      catalogue.userProfile.seed(
+        { id: '1' },
+        {
+          id: 1,
+          username: 'pony',
+          upstream_identity: { id: 7, name: 'pony' },
+          visibility: { showUploads: true, showFaves: true, showPosts: true, showComments: true },
+        },
+        Date.now(),
+      );
     }
     let signal;
     env.setFetch(async (_, init) => {
@@ -580,12 +602,15 @@ test('relay rejects off-namespace targets and executable upstream documents', as
     'https://derpibooru.org:444/api/',
     'https://derpibooru.org/',
   ]) {
-    const response = await relay.GET(request(`https://app.invalid/relay?url=${encodeURIComponent(target)}`));
+    const response = await relay.GET(request(`https://app.invalid/api/relay?url=${encodeURIComponent(target)}`));
     assert.equal(response.status, 400, target);
+    for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+      assert.equal(response.headers.get(key), value, `relay 400 ${key}`);
+    }
   }
   assert.equal(calls, 0);
   const response = await relay.GET(
-    request('https://app.invalid/relay?url=https%3A%2F%2Fderpibooru.org%2Fapi%2Fv1%2Fjson%2Fimages'),
+    request('https://app.invalid/api/relay?url=https%3A%2F%2Fderpibooru.org%2Fapi%2Fv1%2Fjson%2Fimages'),
   );
   assert.equal(response.status, 502);
   assert.match(response.headers.get('content-type'), /application\/json/);
@@ -601,7 +626,7 @@ test('relay passes an upstream client error through as its status, never its bod
   ]) {
     env.setFetch(async () => new Response(body, { status, headers: { 'Content-Type': type } }));
     const response = await relay.GET(
-      request('https://app.invalid/relay?url=https%3A%2F%2Fderpibooru.org%2Fapi%2Fv1%2Fjson%2Fimages%2F1'),
+      request('https://app.invalid/api/relay?url=https%3A%2F%2Fderpibooru.org%2Fapi%2Fv1%2Fjson%2Fimages%2F1'),
     );
     assert.equal(response.status, status, `${status} ${type}`);
     assert.match(response.headers.get('content-type'), /application\/json/);
@@ -613,7 +638,7 @@ test('relay passes an upstream client error through as its status, never its bod
     async () => new Response('<html>down</html>', { status: 503, headers: { 'Content-Type': 'text/html' } }),
   );
   const response = await relay.GET(
-    request('https://app.invalid/relay?url=https%3A%2F%2Fderpibooru.org%2Fapi%2Fv1%2Fjson%2Fimages'),
+    request('https://app.invalid/api/relay?url=https%3A%2F%2Fderpibooru.org%2Fapi%2Fv1%2Fjson%2Fimages'),
   );
   assert.equal(response.status, 502);
 });
@@ -638,7 +663,7 @@ test('relay strips session/framing headers, prohibits caches and follows request
   });
   const controller = new AbortController();
   const response = await relay.GET(
-    request('https://app.invalid/relay?url=https%3A%2F%2Fderpibooru.org%2Fapi%2Fv1%2Fjson%2Fimages', {
+    request('https://app.invalid/api/relay?url=https%3A%2F%2Fderpibooru.org%2Fapi%2Fv1%2Fjson%2Fimages', {
       signal: controller.signal,
       headers: { Accept: 'text/html' },
     }),
@@ -647,11 +672,72 @@ test('relay strips session/framing headers, prohibits caches and follows request
   for (const header of ['set-cookie', 'content-encoding', 'cdn-cache-control', 'x-private-hop']) {
     assert.equal(response.headers.has(header), false, header);
   }
-  assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
-  assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
-  assert.match(response.headers.get('Content-Security-Policy'), /sandbox/);
+  for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+    assert.equal(response.headers.get(key), value, `relay 200 ${key}`);
+  }
   controller.abort();
   assert.equal(init.signal.aborted, true);
+});
+
+test('relay handles 204/205/HEAD null-body responses and /api/v1 handles 204/205/304 without throwing', async () => {
+  for (const [label, status, method] of [
+    ['relay 204', 204, 'GET'],
+    ['relay 205', 205, 'GET'],
+    ['relay HEAD 200', 200, 'HEAD'],
+  ]) {
+    let cancelled = false;
+    const fakeBody = new ReadableStream({
+      start() {},
+      cancel() {
+        cancelled = true;
+      },
+    });
+    env.setFetch(async () => ({
+      status,
+      statusText: '',
+      headers: new Headers({ server: 'upstream-nginx' }),
+      body: fakeBody,
+    }));
+    const handler = method === 'HEAD' ? relay.HEAD : relay.GET;
+    const response = await handler(
+      request('https://app.invalid/api/relay?url=https%3A%2F%2Fderpibooru.org%2Fapi%2Fv1%2Fjson%2Fimages', {
+        method,
+        headers: { 'x-real-ip': `198.51.100.${status - 190}` },
+      }),
+    );
+    assert.equal(response.status, status, label);
+    assert.equal(response.body, null, `${label} returns a null body`);
+    assert.equal(response.headers.has('server'), false, label);
+    for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+      assert.equal(response.headers.get(key), value, `${label} ${key}`);
+    }
+    await flush();
+    assert.equal(cancelled, true, `${label} cancels unused upstream body`);
+  }
+
+  for (const status of [204, 205, 304]) {
+    let cancelled = false;
+    const fakeBody = new ReadableStream({
+      start() {},
+      cancel() {
+        cancelled = true;
+      },
+    });
+    env.setFetch(async () => ({
+      status,
+      statusText: '',
+      headers: new Headers({ server: 'upstream-rust' }),
+      body: fakeBody,
+    }));
+    const response = await v1.GET(request('https://app.invalid/api/v1/me'), context(['me']));
+    assert.equal(response.status, status, `/api/v1 ${status}`);
+    assert.equal(response.body, null, `/api/v1 ${status} returns a null body`);
+    for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+      assert.equal(response.headers.get(key), value, `/api/v1 ${status} ${key}`);
+    }
+    await flush();
+    assert.equal(cancelled, true, `/api/v1 ${status} cancels unused upstream body`);
+  }
 });
 
 test('the /api/v1 proxy streams request bodies, keeps the session cookie over HTTP and rejects path escapes', async () => {
@@ -841,7 +927,7 @@ test('home SSR seeds bypass stale persistent responses while retaining bounded r
   let pending = deferred();
   env.setFetch(async (url, init) => {
     const parsed = new URL(String(url));
-    if (parsed.pathname === '/api/v1/filters/block-tags') return json(blockFiltersEnvelope());
+    if (parsed.pathname === '/api/v1/filters/block-tags') return json(blockFiltersFixture());
     if (parsed.pathname === '/api/v1/image-blocklist') return json(publicBlacklistPage([]));
     reads.push({ parsed, init });
     // Next's stale-while-revalidate path returns an old payload immediately.
@@ -977,7 +1063,7 @@ test('a cancelled caller stops waiting for the shared policy without cancelling 
     fetches += 1;
     if (String(url).includes('/image-blocklist')) return Promise.resolve(json(publicBlacklistPage([])));
     return String(url).includes('/filters/block-tags')
-      ? Promise.resolve(json(blockFiltersEnvelope()))
+      ? Promise.resolve(json(blockFiltersFixture()))
       : incoming.promise;
   });
   const policy = route.refreshRoutePolicy();
@@ -988,12 +1074,22 @@ test('a cancelled caller stops waiting for the shared policy without cancelling 
   controller.abort();
   await assert.rejects(read, { name: 'AbortError' });
   assert.equal(fetches, 3, 'only the shared policy, public-filter and public-blacklist requests were sent');
-  incoming.resolve(json({ success: true, global_api_route_policy: 'direct', global_image_route_policy: 'direct' }));
+  incoming.resolve(
+    json({
+      policy: {
+        api_policy: 'direct',
+        media_policy: 'direct',
+        third_party_url: null,
+        third_party_pass_api_key: false,
+      },
+      revision: 1,
+    }),
+  );
   await policy;
 });
 
 test('public block definitions read the backend’s five groups and affect every enabled filter', () => {
-  const fixture = blockFiltersEnvelope();
+  const fixture = blockFiltersFixture();
   const flat = blockFilters.parseBlockFilters(fixture);
   assert.deepEqual(flat, blockFilters.DEFAULT_BLOCK_FILTERS);
   assert.deepEqual(
@@ -1058,7 +1154,7 @@ test('SSR waits for public rules before querying pictures and produces the same 
   clearBlockFiltersMemo();
   clearPublicBlacklistMemo();
   const rules = deferred();
-  const fixture = blockFiltersEnvelope();
+  const fixture = blockFiltersFixture();
   fixture.tags.push({ id: 999, filter: 'safe', tag: 'freshly blocked' });
   fixture.filters.safe.push('freshly blocked');
   let ruleCalls = 0;
@@ -1098,7 +1194,7 @@ test('failed public rules preserve the known safe fallback and a failed maintena
   env.setFetch(async () => new Response('<html>offline</html>', { status: 503 }));
   assert.equal(await readBlockFilters(), blockFilters.DEFAULT_BLOCK_FILTERS);
   /* The browser's read of the same definitions. */
-  const { filters } = blockFiltersEnvelope();
+  const { filters } = blockFiltersFixture();
   filters.safe.push('still loaded');
   env.setFetch(async (url) =>
     String(url).includes('/filters/block-tags')
@@ -1138,6 +1234,7 @@ test('only accepted block-tag mutations expire both Next tags and the process me
     '@/lib/constants': { COOKIE_KEYS, SITE_STATUS_CACHE_TAG: 'site-status' },
     '@/lib/upstream.server': { upstreamOrigin: () => 'https://picpony.top' },
     '@/lib/proxyHeaders': await import('@/lib/proxyHeaders.ts'),
+    '@/lib/routeResponse.server': routeResponse,
   };
   const exports = loadTsModule('app/api/v1/[...path]/route.ts', {
     jsx: false,
@@ -1200,13 +1297,13 @@ test('the /api/v1 proxy forwards only the cookies the backend reads', async () =
 test('clearing server filters during an in-flight read cannot restore the old rule generation', async () => {
   clearBlockFiltersMemo();
   const old = deferred();
-  const fresh = blockFiltersEnvelope();
+  const fresh = blockFiltersFixture();
   fresh.filters.safe.push('after write');
   let calls = 0;
   env.setFetch(async () => (++calls === 1 ? old.promise : json(fresh)));
   const pending = readBlockFilters();
   clearBlockFiltersMemo();
-  old.resolve(json(blockFiltersEnvelope()));
+  old.resolve(json(blockFiltersFixture()));
   assert.ok((await pending).safe.includes('after write'));
   assert.equal(calls, 2);
 });
@@ -1472,19 +1569,20 @@ test('P2-F7: one parser for the upstream origin, failing loudly on a malformed o
   }
   /* No reader keeps a private copy of the override, or of its default. */
   const readers = [
-    /* `app/share.php/route.ts` redirects a short link to the backend's preview page on its origin. */
+    /* `app/s/[id]/route.ts` redirects a short link to the backend's preview page on its origin. */
     'app/api/v1/[...path]/route.ts',
-    'app/share.php/route.ts',
-    'app/mascot-shape/route.ts',
+    'app/api/search/[...path]/route.ts',
+    'app/s/[id]/route.ts',
     'app/search/semantic.server.ts',
     'lib/blockFilters.server.ts',
+    'lib/bootstrap.server.ts',
     'lib/detail.server.ts',
     'lib/forum.server.ts',
     'lib/maintenance.server.ts',
     'lib/profile.server.ts',
     'lib/route.server.ts',
+    'lib/stats.server.ts',
     'lib/team.server.ts',
-    'next.config.ts',
   ];
   for (const file of readers) {
     const source = readRepoFile(file);
@@ -1493,7 +1591,7 @@ test('P2-F7: one parser for the upstream origin, failing loudly on a malformed o
   }
 });
 
-test('P1-F11: a limiter per client address, with a Retry-After', () => {
+test('P1-F11: a limiter per client address (last validated XFF hop) with Retry-After and SANDBOX_HEADERS', () => {
   let now = 1_000;
   const take = createRateLimiter({ limit: 3, windowMs: 10_000 }, () => now);
   assert.deepEqual([take('a'), take('a'), take('a')], [0, 0, 0]);
@@ -1504,14 +1602,23 @@ test('P1-F11: a limiter per client address, with a Retry-After', () => {
   now += 500;
   assert.equal(take('a'), 0, 'a new window');
   assert.equal(clientAddress(new Headers({ 'x-real-ip': '203.0.113.9', 'x-forwarded-for': '1.1.1.1' })), '203.0.113.9');
-  assert.equal(clientAddress(new Headers({ 'x-forwarded-for': '198.51.100.7, 10.0.0.1' })), '198.51.100.7');
+  /* Last validated hop wins so a client-spoofed leftmost X-Forwarded-For cannot mint fresh rate-limit buckets. */
+  assert.equal(clientAddress(new Headers({ 'x-forwarded-for': '198.51.100.7, 10.0.0.1' })), '10.0.0.1');
+  assert.equal(clientAddress(new Headers({ 'x-forwarded-for': 'spoofed, 198.51.100.7, not-an-ip' })), '198.51.100.7');
+  assert.equal(
+    clientAddress(new Headers({ 'x-real-ip': 'invalid', 'x-forwarded-for': '2001:db8::1, 203.0.113.42' })),
+    '203.0.113.42',
+  );
   assert.equal(clientAddress(new Headers()), 'local');
   const answer = rateLimited(7);
   assert.equal(answer.status, 429);
   assert.equal(answer.headers.get('retry-after'), '7');
+  for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+    assert.equal(answer.headers.get(key), value, `rateLimited 429 ${key}`);
+  }
 });
 
-test('P1-F11: /relay and /upload/submit answer 429 past their ceiling, before any upstream call', async () => {
+test('P1-F11: /api/relay and /api/upload/submit answer 429 with SANDBOX_HEADERS past their ceiling, before any upstream call', async () => {
   let upstreamCalls = 0;
   env.setFetch(async () => {
     upstreamCalls += 1;
@@ -1519,27 +1626,35 @@ test('P1-F11: /relay and /upload/submit answer 429 past their ceiling, before an
   });
   const relayCall = () => {
     const url =
-      'https://app.invalid/relay?url=' + encodeURIComponent('https://derpibooru.org/api/v1/json/search/images?q=safe');
+      'https://app.invalid/api/relay?url=' +
+      encodeURIComponent('https://derpibooru.org/api/v1/json/search/images?q=safe');
     return relay.GET(request(url, { headers: { 'x-real-ip': '192.0.2.50' } }));
   };
   for (let i = 0; i < 600; i += 1) assert.equal((await relayCall()).status, 200);
   const limited = await relayCall();
   assert.equal(limited.status, 429);
   assert.equal(upstreamCalls, 600);
+  for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+    assert.equal(limited.headers.get(key), value, `/api/relay 429 ${key}`);
+  }
 
   const submitCall = () =>
     uploadSubmitPost(
-      new Request('https://app.invalid/upload/submit', {
+      new Request('https://app.invalid/api/upload/submit', {
         method: 'POST',
         headers: { 'x-real-ip': '192.0.2.51', 'content-type': 'text/plain' },
         body: 'x',
       }),
     );
   for (let i = 0; i < 30; i += 1) assert.equal((await submitCall()).status, 415);
-  assert.equal((await submitCall()).status, 429);
+  const limitedSubmit = await submitCall();
+  assert.equal(limitedSubmit.status, 429);
+  for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+    assert.equal(limitedSubmit.headers.get(key), value, `/api/upload/submit 429 ${key}`);
+  }
 });
 
-test('P1-F12: the three hops share one set of header rules', () => {
+test('P1-F12: all four proxy hops share one set of header rules', () => {
   const upstream = new Headers({
     connection: 'x-secret, keep-alive',
     'x-secret': '1',
@@ -1551,9 +1666,366 @@ test('P1-F12: the three hops share one set of header rules', () => {
   });
   const out = forwardableResponseHeaders(upstream, new Set(['vary']));
   assert.deepEqual([...out.keys()], ['content-type']);
-  for (const file of ['app/api/v1/[...path]/route.ts', 'app/relay/route.ts', 'app/upload/submit/route.ts']) {
+  for (const file of [
+    'app/api/v1/[...path]/route.ts',
+    'app/api/relay/route.ts',
+    'app/api/upload/submit/route.ts',
+    'app/api/search/[...path]/route.ts',
+  ]) {
     const text = readRepoFile(file);
     assert.match(text, /forwardableResponseHeaders/, file);
     assert.doesNotMatch(text, /const SKIP_RESPONSE_HEADERS/, file);
+  }
+});
+
+test('short links at /s/[id] redirect valid GET/HEAD requests with full SANDBOX_HEADERS and reject invalid ids or POST', async () => {
+  const shareCtx = (id) => ({ params: Promise.resolve({ id }) });
+  assert.equal(shareRoute.dynamic, 'force-dynamic');
+
+  for (const id of ['AbCdEfGhIjKlMnOpQrStUvWx', 'a'.repeat(16), 'A_b-1234'.repeat(8)]) {
+    const expectedLocation = new URL(`/api/v1/share-links/${encodeURIComponent(id)}/page`, upstreamOrigin()).href;
+    for (const [method, handler] of [
+      ['GET', shareRoute.GET],
+      ['HEAD', shareRoute.HEAD],
+    ]) {
+      const res = await handler(request(`https://app.invalid/s/${id}`, { method }), shareCtx(id));
+      assert.equal(res.status, 302, `${method} ${id}`);
+      assert.equal(res.headers.get('location'), expectedLocation, `${method} ${id}`);
+      for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+        assert.equal(res.headers.get(key), value, `${method} ${id} ${key}`);
+      }
+      assert.equal(await res.text(), '', `${method} ${id} has no body`);
+    }
+  }
+
+  for (const bad of [
+    '',
+    'short',
+    'a'.repeat(15),
+    'a'.repeat(65),
+    'AbCdEfGhIjKlMnOp!',
+    '../etc/passwd0000',
+    'a/b/c/d/e/f/g/h/i',
+  ]) {
+    for (const [method, handler] of [
+      ['GET', shareRoute.GET],
+      ['HEAD', shareRoute.HEAD],
+    ]) {
+      const res = await handler(request(`https://app.invalid/s/${encodeURIComponent(bad)}`, { method }), shareCtx(bad));
+      assert.equal(res.status, 404, `${method} ${JSON.stringify(bad)}`);
+      assert.equal(res.headers.get('location'), null, `${method} ${JSON.stringify(bad)}`);
+      for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+        assert.equal(res.headers.get(key), value, `${method} ${JSON.stringify(bad)} ${key}`);
+      }
+      assert.deepEqual(await res.json(), { error: { code: 'SHARE_LINK_NOT_FOUND', message: '分享链接无效' } });
+    }
+  }
+
+  const validId = 'AbCdEfGhIjKlMnOpQrStUvWx';
+  const postRes = await shareRoute.POST(
+    request(`https://app.invalid/s/${validId}`, { method: 'POST' }),
+    shareCtx(validId),
+  );
+  assert.equal(postRes.status, 404);
+  assert.equal(postRes.headers.get('location'), null);
+  for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+    assert.equal(postRes.headers.get(key), value, `POST /s/[id] ${key}`);
+  }
+  assert.deepEqual(await postRes.json(), { error: { code: 'SHARE_LINK_NOT_FOUND', message: '分享链接无效' } });
+});
+
+test('/api/search/* allowlists only upload-search and reverse-search, strips credentials and response banners, buffers JSON and rate-limits', async () => {
+  assert.equal(searchRoute.dynamic, 'force-dynamic');
+  let upstreamCalls = 0;
+  const observed = [];
+  env.setFetch(async (url, init) => {
+    upstreamCalls += 1;
+    observed.push({ url: String(url), init });
+    return json(
+      { images: [{ id: 1 }], total: 1 },
+      {
+        headers: {
+          Server: 'openresty',
+          'X-Powered-By': 'Express',
+          'Set-Cookie': 'sid=bad',
+          'Access-Control-Allow-Origin': '*',
+          Vary: 'Origin',
+        },
+      },
+    );
+  });
+
+  /* Anything outside the two exact POST endpoints answers 404 before rate limiting or upstream calls. */
+  for (const disallowed of [
+    [],
+    ['api'],
+    ['api', 'other'],
+    ['api', 'upload-search', 'extra'],
+    ['admin', 'status'],
+    ['..', 'v1', 'me'],
+  ]) {
+    const res = await searchRoute.POST(
+      request(`https://app.invalid/api/search/${disallowed.join('/')}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-real-ip': '192.0.2.60' },
+        body: '{}',
+      }),
+      context(disallowed),
+    );
+    assert.equal(res.status, 404, disallowed.join('/'));
+    assert.equal((await res.json()).error.code, 'NOT_FOUND');
+    for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+      assert.equal(res.headers.get(key), value, `search 404 ${key}`);
+    }
+  }
+  assert.equal(upstreamCalls, 0);
+
+  /* Reverse-search: buffers JSON as ArrayBuffer, strips Cookie/Authorization/X-CSRF-Token, strips upstream banners/Set-Cookie. */
+  const payload = JSON.stringify({ targetImageUrl: 'https://derpicdn.net/img/1/small.png', distance: 10 });
+  const reverseRes = await searchRoute.POST(
+    request('https://app.invalid/api/search/api/reverse-search', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: 'auth_bind=secret',
+        authorization: 'Bearer secret-token',
+        'x-csrf-token': 'csrf-secret',
+        'x-real-ip': '192.0.2.61',
+      },
+      body: payload,
+    }),
+    context(['api', 'reverse-search']),
+  );
+  assert.equal(reverseRes.status, 200);
+  assert.equal(observed[0].url, `${upstreamOrigin()}/search-api/api/reverse-search`);
+  assert.equal(Object.prototype.toString.call(observed[0].init.body), '[object ArrayBuffer]');
+  assert.equal(new TextDecoder().decode(observed[0].init.body), payload);
+  for (const forbidden of ['cookie', 'authorization', 'x-csrf-token']) {
+    assert.equal(observed[0].init.headers.has(forbidden), false, `request stripped ${forbidden}`);
+  }
+  assert.equal(observed[0].init.headers.get('x-real-ip'), '192.0.2.61');
+  for (const stripped of ['server', 'x-powered-by', 'set-cookie', 'access-control-allow-origin', 'vary']) {
+    assert.equal(reverseRes.headers.has(stripped), false, `response stripped ${stripped}`);
+  }
+  for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+    assert.equal(reverseRes.headers.get(key), value, `reverse-search 200 ${key}`);
+  }
+
+  /* Upload-search: accepts multipart/form-data, strips request credentials, rejects wrong media type (415) and oversize (413). */
+  const wrongType = await searchRoute.POST(
+    request('https://app.invalid/api/search/api/upload-search', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '192.0.2.62' },
+      body: '{}',
+    }),
+    context(['api', 'upload-search']),
+  );
+  assert.equal(wrongType.status, 415);
+  for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+    assert.equal(wrongType.headers.get(key), value, `upload-search 415 ${key}`);
+  }
+
+  const tooLarge = await searchRoute.POST(
+    request('https://app.invalid/api/search/api/reverse-search', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'content-length': String(64 * 1024 + 1),
+        'x-real-ip': '192.0.2.62',
+      },
+      body: '{}',
+    }),
+    context(['api', 'reverse-search']),
+  );
+  assert.equal(tooLarge.status, 413);
+  assert.equal((await tooLarge.json()).error.code, 'BODY_TOO_LARGE');
+
+  const formBody = '--b\r\nContent-Disposition: form-data; name="image"; filename="a.png"\r\n\r\nPNG\r\n--b--\r\n';
+  const uploadRes = await searchRoute.POST(
+    request('https://app.invalid/api/search/api/upload-search', {
+      method: 'POST',
+      headers: {
+        'content-type': 'multipart/form-data; boundary=b',
+        'content-length': String(formBody.length),
+        cookie: 'auth_bind=secret',
+        authorization: 'Bearer secret',
+        'x-csrf-token': 'secret',
+        'x-real-ip': '192.0.2.62',
+      },
+      body: formBody,
+    }),
+    context(['api', 'upload-search']),
+  );
+  assert.equal(uploadRes.status, 200);
+  const uploadCall = observed.at(-1);
+  assert.equal(uploadCall.url, `${upstreamOrigin()}/search-api/api/upload-search`);
+  assert.equal(uploadCall.init.headers.get('content-length'), String(formBody.length));
+  for (const forbidden of ['cookie', 'authorization', 'x-csrf-token']) {
+    assert.equal(uploadCall.init.headers.has(forbidden), false, `upload-search stripped ${forbidden}`);
+  }
+
+  /* Upstream redirect and non-JSON responses are turned into safe sandboxed JSON errors. */
+  env.setFetch(async () => new Response(null, { status: 302, headers: { Location: 'https://evil.invalid' } }));
+  const redirRes = await searchRoute.POST(
+    request('https://app.invalid/api/search/api/reverse-search', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '192.0.2.63' },
+      body: payload,
+    }),
+    context(['api', 'reverse-search']),
+  );
+  assert.equal(redirRes.status, 502);
+  assert.equal((await redirRes.json()).error.code, 'SEARCH_REDIRECT');
+  for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+    assert.equal(redirRes.headers.get(key), value, `search redirect 502 ${key}`);
+  }
+
+  env.setFetch(async () => new Response('<html>err</html>', { status: 200, headers: { 'content-type': 'text/html' } }));
+  const htmlRes = await searchRoute.POST(
+    request('https://app.invalid/api/search/api/reverse-search', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '192.0.2.63' },
+      body: payload,
+    }),
+    context(['api', 'reverse-search']),
+  );
+  assert.equal(htmlRes.status, 502);
+  assert.equal((await htmlRes.json()).error.code, 'INVALID_UPSTREAM_RESPONSE');
+
+  /* Rate limit: 60 req/60s per client address -> 61st answers 429 before any upstream call. */
+  let rateCalls = 0;
+  env.setFetch(async () => {
+    rateCalls += 1;
+    return json({ images: [], total: 0 });
+  });
+  const hit = () =>
+    searchRoute.POST(
+      request('https://app.invalid/api/search/api/reverse-search', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-real-ip': '192.0.2.64' },
+        body: payload,
+      }),
+      context(['api', 'reverse-search']),
+    );
+  for (let i = 0; i < 60; i += 1) assert.equal((await hit()).status, 200);
+  const limited = await hit();
+  assert.equal(limited.status, 429);
+  assert.equal(rateCalls, 60);
+  for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+    assert.equal(limited.headers.get(key), value, `/api/search 429 ${key}`);
+  }
+});
+
+test('all five route handlers emit full SANDBOX_HEADERS (nosniff, SANDBOX_CSP, X-Robots-Tag, private no-store)', async () => {
+  env.setFetch(async () => json({ ok: true }));
+  const v1Ok = await v1.GET(request('https://app.invalid/api/v1/me'), context(['me']));
+  const v1Bad = await v1.GET(request('https://app.invalid/api/v1/bad'), context(['..']));
+  const relayOk = await relay.GET(
+    request('https://app.invalid/api/relay?url=https%3A%2F%2Fderpibooru.org%2Fapi%2Fv1%2Fjson%2Fimages', {
+      headers: { 'x-real-ip': '192.0.2.70' },
+    }),
+  );
+  const uploadBad = await uploadSubmitPost(
+    new Request('https://app.invalid/api/upload/submit', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '192.0.2.71' },
+      body: '{}',
+    }),
+  );
+  const searchOk = await searchRoute.POST(
+    request('https://app.invalid/api/search/api/reverse-search', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '192.0.2.72' },
+      body: JSON.stringify({ targetImageUrl: 'https://derpicdn.net/img/1/small.png', distance: 10 }),
+    }),
+    context(['api', 'reverse-search']),
+  );
+  const shareOk = await shareRoute.GET(request('https://app.invalid/s/AbCdEfGhIjKlMnOpQrStUvWx'), {
+    params: Promise.resolve({ id: 'AbCdEfGhIjKlMnOpQrStUvWx' }),
+  });
+  const limited = rateLimited(10);
+
+  for (const [label, res] of [
+    ['/api/v1 200', v1Ok],
+    ['/api/v1 400', v1Bad],
+    ['/api/relay 200', relayOk],
+    ['/api/upload/submit 400', uploadBad],
+    ['/api/search 200', searchOk],
+    ['/s/[id] 302', shareOk],
+    ['rateLimited 429', limited],
+  ]) {
+    assert.equal(res.headers.get('cache-control'), 'private, no-store', `${label} Cache-Control`);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff', `${label} X-Content-Type-Options`);
+    assert.equal(res.headers.get('content-security-policy'), SANDBOX_CSP, `${label} Content-Security-Policy`);
+    assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow', `${label} X-Robots-Tag`);
+  }
+});
+
+test('next.config.ts hardens /_next/image and removes the raw /search-api rewrite; robots.ts blocks internal surfaces', () => {
+  const images = structuredClone(nextConfig.images);
+  assert.deepEqual(images.localPatterns, [{ pathname: '/api/v1/media/**', search: '' }]);
+  assert.equal(images.maximumRedirects, 0);
+  assert.equal(images.maximumResponseBody, 15_000_000);
+  assert.deepEqual(images.deviceSizes, [640, 750, 828, 1080, 1200, 1920]);
+  assert.ok(images.deviceSizes.every((size) => size <= 1920));
+  assert.equal(nextConfig.rewrites, undefined, 'no raw /search-api rewrite remains');
+
+  const robotRules = robots();
+  assert.equal(robotRules.rules.userAgent, '*');
+  assert.equal(robotRules.rules.allow, '/');
+  assert.deepEqual(robotRules.rules.disallow, [
+    '/_next/image',
+    '/api/',
+    '/s/',
+    '/admin',
+    '/perf',
+    '/settings',
+    '/messages',
+    '/claim-badge',
+    '/favorites/privacy/',
+  ]);
+});
+
+test('service worker bypasses /api/* and /s/* completely, including navigations and mixed case', () => {
+  const handlers = new Map();
+  vm.runInNewContext(readRepoFile('public/sw.js'), {
+    URL,
+    Response,
+    self: {
+      location: new URL('https://app.invalid/sw.js?v=test'),
+      addEventListener: (name, handler) => handlers.set(name, handler),
+    },
+    caches: {
+      match: async () => undefined,
+      open: async () => ({ match: async () => undefined, put: async () => {}, keys: async () => [] }),
+    },
+    fetch: async () => new Response('ok'),
+  });
+  const onFetch = handlers.get('fetch');
+  for (const path of [
+    '/api',
+    '/api/v1/me',
+    '/API/V1/me',
+    '/api/relay?url=x',
+    '/api/upload/submit',
+    '/api/search/api/upload-search',
+    '/s',
+    '/s/AbCdEfGhIjKlMnOpQrStUvWx',
+    '/S/AbCdEfGhIjKlMnOpQrStUvWx',
+  ]) {
+    let intercepted = false;
+    onFetch({
+      request: {
+        method: 'GET',
+        mode: 'navigate',
+        url: `https://app.invalid${path}`,
+        headers: new Headers(),
+      },
+      respondWith: () => {
+        intercepted = true;
+      },
+      waitUntil: () => {},
+    });
+    assert.equal(intercepted, false, `SW must bypass ${path}`);
   }
 });

@@ -50,18 +50,10 @@ export function optionalCount(value: unknown): number | null {
   return value == null ? null : count(value);
 }
 /**
- * A PHP timestamp, returned in milliseconds — the unit `lib/format.ts` prints.
- *
- * **The unit is read from the magnitude**, because this backend sends both: `admin_get_relay_stats`
- * answers `last_seen` in milliseconds (both original consoles read it as one —
- * `coord/admin-live-20261003.html:2287` `new Date(Number(s.last_seen))` and `:3855`), while the
- * sibling lock row's `dev_mode_lock_until` is seconds. 1e11 separates them with no ambiguity worth
- * worrying about: 1e11 seconds is the year 5138 and 1e11 milliseconds is 1973, so a value at or
- * above it can only be milliseconds and anything below it can only be seconds. Reading everything
- * as seconds printed 最后请求 as the year 57726 (NEW-1); as milliseconds it printed 1970 (G2-005).
- *
- * A string is passed through as itself (the backend sometimes formats a stamp server-side), and
- * anything unreadable is `null` rather than a thrown error that would fail the page it labels.
+ * A numeric epoch timestamp (passed through from the relay stats service by `src/pg/metrics.rs`),
+ * normalised to milliseconds — the unit `lib/format.ts` prints. Values at or above `1e11` are
+ * milliseconds; smaller values are seconds. Strings pass through unchanged, and anything
+ * unreadable is `null`.
  */
 export const EPOCH_MILLISECONDS_FROM = 1e11;
 export function epochStamp(value: unknown): number | string | null {

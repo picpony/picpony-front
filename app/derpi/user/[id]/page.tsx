@@ -375,7 +375,7 @@ function DerpiUserContent({
                   onRetry={isRetryable(uploadsRead.error) ? uploadsRead.refresh : undefined}
                 />
               ) : (
-                <ImageGridSkeleton count={PER_PAGE} />
+                <ImageGridSkeleton />
               )
             ) : uploadsRead.data.images.length === 0 && !uploadsRead.isPrevious ? (
               uploadsPage > 1 ? (

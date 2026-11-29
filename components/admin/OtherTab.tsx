@@ -36,7 +36,7 @@ const statsQuery = defineAdminQuery<SiteStats>('site-stats', (_token, signal) =>
 
 /** The longest notice the maintenance screen shows; the server cuts anything past it. */
 const MESSAGE_MAX = 500;
-/* By character, as `mb_strlen` counts (review P6-O11; the same rule as the profile bio, P5-O8). */
+/* By Unicode scalar value (matching Rust `str::chars().count()`, same as the profile bio). */
 const messageLength = (text: string) => Array.from(text).length;
 
 /**

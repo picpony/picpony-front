@@ -15,9 +15,9 @@ import { opOf } from './rustRoutes.mjs';
 
 const ORIGIN = 'https://derpicdn.net/img/2024/1/1';
 
-/** Public `get_block_tags` (`GET /api/v1/filters/block-tags`) wire shape: flat rows plus grouped rows.
+/** Public `GET /api/v1/filters/block-tags` wire shape: flat rows plus grouped rows.
  * Keep this fixture independent of the implementation so reading `tags` as a dictionary fails. */
-export function blockFiltersEnvelope() {
+export function blockFiltersFixture() {
   const rules = {
     safe: [
       'explicit',
@@ -176,7 +176,7 @@ const me = () => ({
 });
 
 /**
- * A public profile (`GET /users/{id}`, `WireProfile`) with a bound Derpibooru account: a
+ * A public profile (`GET /users/{id}`, `ProfileUser`) with a bound Derpibooru account: a
  * profile's uploads tab is that account's Derpibooru uploads (`userUploads` in lib/resources.ts).
  * PicPony has no uploads resource.
  */
@@ -191,7 +191,7 @@ const profile = (id) => ({
   race: '',
   experience: 1350,
   level: 14,
-  created_on: STAMP,
+  created_on: '2024-01-01',
   last_online: STAMP,
   ip_location: '',
   visibility: { showUploads: true, showFaves: true, showPosts: true, showComments: true },
@@ -222,17 +222,17 @@ const task = (name, period, progress, required, coins) => ({
 });
 
 /**
- * Operation id (`scripts/lib/rustRoutes.mjs`, the old action names) → the Rust backend's 200 body,
- * as each adapter in `lib/api/` reads it: a bare DTO, no `success`. An operation with no fixture
- * answers 404 `{"error":{"code":"NO_FIXTURE"}}` — the transport's typed failure — so a new
- * screen's request is still visible in the ledger.
+ * Canonical Rust route (`scripts/lib/rustRoutes.mjs`) → 200 JSON body as each adapter in
+ * `lib/api/` reads it: a bare DTO, no `success`. An operation with no fixture answers 404
+ * `{"error":{"code":"NO_FIXTURE"}}` — the transport's typed failure — so a new screen's request
+ * is still visible in the ledger.
  */
 const PICPONY = {
-  get_block_tags: blockFiltersEnvelope,
+  'GET /filters/block-tags': blockFiltersFixture,
   /* The live shape; empty, so no journey's feed query changes. */
-  get_public_blacklist: () => publicBlacklistPage([]),
+  'GET /image-blocklist': () => publicBlacklistPage([]),
   /* `auto` on both axes — what an administrator who has pinned nothing leaves. */
-  get_website_routing_policy: () => ({
+  'GET /routing-policy': () => ({
     policy: {
       api_policy: 'auto',
       media_policy: 'auto',
@@ -241,8 +241,8 @@ const PICPONY = {
     },
     revision: 1,
   }),
-  get_public_maintenance_status: () => ({ maintenance_mode: false, maintenance_message: '' }),
-  get_site_bootstrap: () => ({
+  'GET /maintenance-status': () => ({ maintenance_mode: false, maintenance_message: '' }),
+  'GET /bootstrap': () => ({
     routing_policy: {
       policy: {
         api_policy: 'auto',
@@ -253,12 +253,12 @@ const PICPONY = {
       revision: 1,
     },
     maintenance: { maintenance_mode: false, maintenance_message: '' },
-    block_tags: blockFiltersEnvelope(),
+    block_tags: blockFiltersFixture(),
     image_blocklist: publicBlacklistPage([]),
   }),
-  get_maintenance_status: () => ({ maintenance_mode: false, maintenance_message: '' }),
-  get_translation_settings: () => ({ translate_enabled: true }),
-  get_semantic_search_settings: () => ({
+  'GET /me/maintenance-status': () => ({ maintenance_mode: false, maintenance_message: '' }),
+  'GET /translations/settings': () => ({ translate_enabled: true }),
+  'GET /semantic-searches/settings': () => ({
     semantic_search_enabled: false,
     semantic_search_mode: 'off',
     semantic_cloud_enabled: false,
@@ -267,14 +267,14 @@ const PICPONY = {
     semantic_cloud_timeout_ms: 8000,
     semantic_search_estimate_ms: null,
   }),
-  get_tag_translations: () => ({ translations: {}, categories: {} }),
+  'POST /dictionary/translations': () => ({ translations: {}, categories: {} }),
   /* No announcement, so the modal stays shut and does not add a paint to every journey. */
-  get_announcement: () => ({ announcement: null }),
-  get_announcement_history: () => ({ announcements: [], next_cursor: null }),
+  'GET /announcements/latest': () => ({ announcement: null }),
+  'GET /announcements': () => ({ announcements: [], next_cursor: null }),
   /* The empty /search screen's own first read, and what a `<Link>` to it warms (`prefetchRoute`).
      With no fixture here the warm failed, and a failure is not a cached answer — the screen read
      again and the step cost two requests, which the ledger read as speculation adding one. */
-  get_quick_tags: () => ({
+  'GET /dictionary/quick-tags': () => ({
     tags: {
       rating: [
         { en: 'safe', cn: '安全', category: 'rating' },
@@ -296,36 +296,39 @@ const PICPONY = {
   }),
   /* The shared journeys have no decorative companion or selected pony. Successful empty
      reads keep a disabled feature cached; the dedicated runtime probes exercise real media. */
-  get_mascots_list: () => ({ enabled: false, revision: 1, tips: [], mascots: [] }),
-  get_available_ponies: () => ({ enabled: true, ponies: [] }),
-  get_my_ponies: () => ({ ponies: [] }),
-  get_pony_configs: () => ({ configs: [] }),
-  assistant_config: () => ({ model_configured: true, quota: assistantQuota() }),
-  assistant_quota: () => assistantQuota(),
-  assistant_permission: () => ({ mode: 'default', revision: 1 }),
-  get_user: () => ({ user: me() }),
+  'GET /mascots': () => ({ enabled: false, revision: 1, tips: [], mascots: [] }),
+  'GET /ponies': () => ({ enabled: true, ponies: [] }),
+  'GET /me/ponies': () => ({ ponies: [] }),
+  'POST /ponies/configs': () => ({ configs: [] }),
+  'GET /me/assistant/runtime': () => ({ model_configured: true, quota: assistantQuota() }),
+  'GET /me/assistant/quota': () => assistantQuota(),
+  'GET /me/assistant/permissions': () => ({ mode: 'default', revision: 1 }),
+  'GET /me': () => ({ user: me() }),
   /* The session's badge read (`GET /me/badges`), beside `GET /me` on every signed-in document. */
-  get_my_badges: () => ({ badges: [], equipped: [] }),
-  get_user_profile: (url) => ({ user: profile(lastId(url)) }),
-  get_unread_counts: () => ({ messages: 0, notifications: 0, interactions: 0, forum: 0 }),
+  'GET /me/badges': () => ({ badges: [], equipped: [] }),
+  'GET /users/:id': (url) => ({ user: profile(lastId(url)) }),
+  'GET /me/unread-counts': () => ({ messages: 0, notifications: 0, interactions: 0, forum: 0 }),
   /* PicPony's own comment counts for one grid page (decision 15) — a read that travels as a POST,
      its ids in the body, which the stub does not read. No picture has on-site comments, the live
      answer for most. Without it the read failed, and a failed read is not kept, so every grid
      remount re-asked: the ledger charged a Back with a request the app does not make. */
-  get_batch_comment_counts: () => ({ counts: {} }),
-  get_forum_posts: () => ({
+  'POST /images/comment-counts': () => ({ counts: {} }),
+  'GET /forum/posts': () => ({
     posts: Array.from({ length: 15 }, (_, i) => forumPost(i + 1)),
     total: 60,
     page: 1,
     total_pages: 4,
   }),
-  get_forum_post_detail: (url) => ({ post: forumPost(lastId(url)) }),
-  get_forum_post_comments: () => ({ comments: [], total: 0, total_pages: 1 }),
-  get_shared_faves: () => ({
+  'GET /forum/posts/:id': (url) => ({ post: forumPost(lastId(url)) }),
+  'GET /forum/posts/:id/comments': () => ({ comments: [], total: 0, total_pages: 1 }),
+  'GET /users/:id/favorites': (url) => ({
+    owner_id: Number(url.pathname.split('/').filter(Boolean).at(-2)) || 1,
     image_ids: Array.from({ length: 30 }, (_, i) => 2000 + i),
     total: 30,
+    page: 1,
+    limit: 30,
   }),
-  get_user_posts: () => ({
+  'GET /users/:id/posts': () => ({
     posts: Array.from({ length: 12 }, (_, i) => ({
       id: 100 + i,
       title: `帖子 ${100 + i}`,
@@ -336,7 +339,7 @@ const PICPONY = {
     })),
     total_pages: 2,
   }),
-  get_user_comments: () => ({
+  'GET /users/:id/comments': () => ({
     comments: Array.from({ length: 12 }, (_, i) => ({
       id: i + 1,
       target_id: 1000 + i,
@@ -348,7 +351,7 @@ const PICPONY = {
   }),
   /* Two real rows rather than an empty list: the roster is server-rendered, and an empty fixture
      would make the one journey that proves it indistinguishable from a broken one. */
-  get_team_members: () => ({
+  'GET /team-members': () => ({
     revision: 1,
     members: [
       {
@@ -376,15 +379,21 @@ const PICPONY = {
     ],
     total_pages: 1,
   }),
-  get_faves: () => ({
-    items: Array.from({ length: 30 }, (_, i) => ({
+  'GET /me/favorites': () => {
+    const items = Array.from({ length: 30 }, (_, i) => ({
       image_id: 2000 + i,
       created_at: STAMP,
       folder_ids: [1],
-    })),
-    total: 30,
-  }),
-  get_fave_folders: () => ({
+    }));
+    return {
+      image_ids: items.map((item) => item.image_id),
+      items,
+      total: 30,
+      page: 1,
+      per_page: 30,
+    };
+  },
+  'GET /me/favorite-folders': () => ({
     folders: [folder(1, '主收藏夹', true, 30, 2029), folder(2, '收藏夹', false, 8, 2014)],
     privacy_space: {
       owner_id: 1,
@@ -397,8 +406,8 @@ const PICPONY = {
       image_count: null,
     },
   }),
-  get_profile_fave_folders: () => ({ folders: [folder(1, '主收藏夹', true, 30, 2029)] }),
-  get_browsing_history: () => ({
+  'GET /users/:id/favorite-folders': () => ({ folders: [folder(1, '主收藏夹', true, 30, 2029)] }),
+  'GET /me/browsing-history': () => ({
     revision: 1,
     entries: Array.from({ length: 12 }, (_, i) => ({
       image_id: 4000 + i,
@@ -409,7 +418,7 @@ const PICPONY = {
     })),
     total_pages: 3,
   }),
-  get_tasks: () => ({
+  'GET /me/tasks': () => ({
     coins: 100,
     experience: 1350,
     level: 14,
@@ -424,10 +433,10 @@ const PICPONY = {
       task('weekly_upload', 'weekly', 2, 5, 30),
     ],
   }),
-  get_block_groups: () => ({ groups: [] }),
-  get_tag_groups: () => ({ groups: [] }),
-  get_tag_subscriptions: () => ({ subscriptions: [] }),
-  get_shop_items: () => ({
+  'GET /me/block-groups': () => ({ groups: [] }),
+  'GET /me/tag-groups': () => ({ groups: [] }),
+  'GET /me/tag-subscriptions': () => ({ subscriptions: [] }),
+  'GET /shop/items': () => ({
     items: [
       {
         id: 4,
@@ -443,7 +452,7 @@ const PICPONY = {
     ],
     next_cursor: null,
   }),
-  get_coin_transactions: () => ({
+  'GET /me/coins/transactions': () => ({
     transactions: [
       {
         id: 1,
@@ -457,14 +466,15 @@ const PICPONY = {
     ],
     next_cursor: null,
   }),
-  get_recent_contacts: () => ({ contacts: [], next_cursor: null }),
-  get_notifications: () => ({ notifications: [], next_cursor: null }),
-  get_dictionary: () => ({
+  'GET /me/contacts': () => ({ contacts: [], next_cursor: null }),
+  'GET /notifications': () => ({ notifications: [], next_cursor: null }),
+  'GET /dictionary/tags': () => ({
     tags: [],
     total_matches: 0,
     stats: { total: 0, translated: 0, leaderboard: [] },
+    dictionary_revision: 1,
   }),
-  get_comments: () => ({ comments: [], total: 0, total_pages: 1 }),
+  'GET /images/:id/comments': () => ({ comments: [], total: 0, total_pages: 1 }),
 };
 
 function assistantQuota() {
@@ -483,7 +493,7 @@ function assistantQuota() {
   };
 }
 
-/** Derpibooru path → envelope. Matched on the path with the `/api/v1/json` prefix removed. */
+/** Derpibooru path → response body. Matched on the path with the `/api/v1/json` prefix removed. */
 const DERPI = [
   /* Seeded on the page number, so page 2's ids differ from page 1's — otherwise every page is
      byte-identical and a probe cannot tell a cache hit from a re-fetch. */
@@ -514,7 +524,7 @@ export const PIXEL_PNG_BASE64 =
 /**
  * The inner URL of a line wrapper, or the URL itself. The accel worker and the relay both carry
  * their target in `?url=`, so dispatching on the outer URL would answer every Derpibooru read
- * with one envelope — and unwrapping keeps the fixtures independent of the chosen line.
+ * with one response — and unwrapping keeps the fixtures independent of the chosen line.
  */
 export function unwrapLine(url) {
   const inner = url.searchParams.get('url');
@@ -532,6 +542,11 @@ export function unwrapLine(url) {
  */
 export function isPicponyApi(url) {
   return /^\/api\/v1(\/|$)/.test(url.pathname) && !/^\/api\/v1\/json(\/|$)/.test(url.pathname);
+}
+
+/** Canonical Rust backend binary media endpoints served under `/api/v1/`. */
+export function isPicponyMedia(url) {
+  return /^\/api\/v1\/(media|mascots\/images|ponies\/assets|translation\/files)(\/|$)/.test(url.pathname);
 }
 
 /**
@@ -561,9 +576,13 @@ export function stubFor(rawUrl, method) {
     return { body: JSON.stringify({ images: [], total: 0 }), contentType: 'application/json' };
   }
 
+  if (isPicponyMedia(url)) {
+    return { body: PIXEL_PNG_BASE64, contentType: 'image/png', binary: true };
+  }
+
   if (isPicponyApi(url)) {
     /* Without a method (a caller that only has the URL), a read is assumed; the two reads that
-       travel as a POST (`get_batch_comment_counts`, `get_pony_configs`) are found either way. */
+       travel as a POST (`POST /images/comment-counts`, `POST /ponies/configs`) are found either way. */
     const op = method ? opOf(method, url.href) : (opOf('GET', url.href) ?? opOf('POST', url.href));
     const build = op ? PICPONY[op] : undefined;
     if (!build) {
@@ -582,14 +601,16 @@ export function stubFor(rawUrl, method) {
     /(^|\.)derpicdn\.net$/.test(target.hostname) ||
     target.hostname === 'wsrv.nl' ||
     target.hostname === '147052.xyz' ||
-    url.pathname === '/_next/image' ||
-    (/(^|\.)picpony\.top$/.test(url.hostname) && !isPicponyApi(url))
+    url.pathname === '/_next/image'
   ) {
     return { body: PIXEL_PNG_BASE64, contentType: 'image/png', binary: true };
   }
 
-  if (url.pathname === '/search-api/api/upload-search') {
+  if (url.pathname === '/api/search/api/upload-search' || url.pathname === '/search-api/api/upload-search') {
     return { body: JSON.stringify({ results: [] }), contentType: 'application/json' };
+  }
+  if (url.pathname === '/api/search/api/reverse-search' || url.pathname === '/search-api/api/reverse-search') {
+    return { body: JSON.stringify({ images: [], total: 0 }), contentType: 'application/json' };
   }
 
   return null;

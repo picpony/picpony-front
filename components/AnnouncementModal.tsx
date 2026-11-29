@@ -47,10 +47,10 @@ export default function AnnouncementModal() {
             /* Storage can be disabled. */
           }
           const data = await getAnnouncement(controller?.signal, { skipVersion: savedVersion });
-          if (!data.success || !data.announcement) return;
-          if (savedVersion === data.announcement.version || cancelled) return;
+          if (!data) return;
+          if (savedVersion === data.version || cancelled) return;
           // Already sanitised by the adapter (`lib/api/picpony.ts`), once for every consumer.
-          setAnnouncement(data.announcement);
+          setAnnouncement(data);
         } catch {
           /* An announcement is optional: a failed read shows nothing and asks again next visit. */
         }

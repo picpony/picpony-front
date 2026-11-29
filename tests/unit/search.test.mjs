@@ -19,6 +19,7 @@ const query = await import('@/lib/searchQuery.ts');
 const state = await import('@/lib/searchState.ts');
 const { semanticConfigFrom } = await import('@/app/search/semantic.server.ts');
 const semantic = await import('@/lib/api/semantic.ts');
+const { SEARCH_IMAGE_API } = await import('@/lib/constants.ts');
 const share = await import('@/lib/api/share.ts');
 const { ApiError } = await import('@/lib/api/errors.ts');
 
@@ -169,7 +170,7 @@ test('the URL is the whole state: every search reproduces from it, junk falls ba
   );
 });
 
-test('a shared search names its sharer, and the original front end’s links still arrive', () => {
+test('a shared search names its sharer and bounds untrusted input', () => {
   const shared = state.searchHref('小蝶', 'score', 'desc', 1, {
     tags: ['fluttershy'],
     sharedBy: '  Review Admin ',
@@ -182,17 +183,6 @@ test('a shared search names its sharer, and the original front end’s links sti
   );
   assert.equal(hostile.sharedBy, `ab${'x'.repeat(30)}`, 'control characters dropped, length bounded');
   assert.equal(state.readSearchLocation(new URLSearchParams('q=pony&from=%20%20')).sharedBy, null);
-
-  const legacy = state.legacySharedSearchHref(
-    `#mode=shared_search&user=${encodeURIComponent('小明')}&q=${encodeURIComponent('fluttershy, safe')}`,
-  );
-  const arrived = state.readSearchLocation(new URL(legacy, 'https://e.test').searchParams);
-  assert.equal(new URL(legacy, 'https://e.test').pathname, '/search');
-  assert.equal(arrived.query, 'fluttershy, safe');
-  assert.equal(arrived.sharedBy, '小明');
-  assert.equal(state.legacySharedSearchHref('#mode=shared_search&user=x&q=*'), '/search', 'the old “everything” query');
-  assert.equal(state.legacySharedSearchHref('#mode=shared_faves&user=x'), null, 'other fragments are not this one’s');
-  assert.equal(state.legacySharedSearchHref(''), null);
 });
 
 test('a share link is the backend’s short link, made once, and the long one on any refusal', async () => {
@@ -216,7 +206,7 @@ test('a share link is the backend’s short link, made once, and the long one on
     desc: 'R 向您分享了ta的搜索结果，快来看看吧~',
   };
   assert.deepEqual(await share.createShareLink(input), {
-    url: 'https://picpony.test/share.php?id=AbCdEfGhIjKlMnOpQrStUvWx',
+    url: 'https://picpony.test/s/AbCdEfGhIjKlMnOpQrStUvWx',
     short: true,
   });
   assert.equal(calls.length, 1);
@@ -549,4 +539,18 @@ test('P3-O3: blacklisted ids beyond the query are filtered from the results', ()
 test('P4-O9: image search results refilter dynamically and partition by session token', () => {
   assert.doesNotMatch(readRepoFile('app/search/SearchScreen.tsx'), /images: outcome\.images\.filter/);
   assert.match(readRepoFile('app/search/imageSearchStore.ts'), /entry\.token !== readToken\(\)/);
+});
+
+test('image search transports target the unified /api/search/* BFF routes', async () => {
+  assert.equal(SEARCH_IMAGE_API, '/api/search/api/upload-search');
+  const calls = stubFetch(() => [200, { images: [{ id: 7, representations: {}, view_url: '' }], total: 1 }]);
+  const result = await semantic.searchImageByUrl('https://derpicdn.net/img/1/small.png', 10);
+  assert.equal(calls[0].url, '/api/search/api/reverse-search');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    targetImageUrl: 'https://derpicdn.net/img/1/small.png',
+    distance: 10,
+  });
+  assert.equal(result.total, 1);
+  assert.equal(result.images[0].id, 7);
 });

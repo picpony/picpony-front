@@ -46,7 +46,7 @@ const sub = (id, tag, image_count, unread_count = 0) => ({
 });
 
 let calls;
-/** PicPony operations (by their old action names) → answer; Derpibooru reads go to `derpi`. */
+/** Canonical Rust routes (`METHOD /path`) → answer; Derpibooru reads go to `derpi`. */
 let picpony;
 let derpi;
 beforeEach(() => {
@@ -70,7 +70,7 @@ beforeEach(() => {
   };
   env.setFetch(async (input, init = {}) => {
     const url = new URL(String(input), 'https://app.invalid');
-    const action = url.pathname.startsWith('/api/v1/') ? opOf(init.method, url.href) : url.searchParams.get('action');
+    const action = url.pathname.startsWith('/api/v1/') ? opOf(init.method, url.href) : null;
     calls.push({ url, init, action, body: init.body ? JSON.parse(init.body) : undefined });
     if (url.hostname === 'trixiebooru.org') return derpi(url);
     if (!(action in picpony)) throw new Error(`unexpected request: ${init.method ?? 'GET'} ${url}`);
@@ -101,7 +101,7 @@ const signIn = (token) => env.values.set('user_info', JSON.stringify({ id: 1, us
 // --- the wire ---------------------------------------------------------------------------------
 
 test('the list is read with the token, in the backend’s order, each row with its id', async () => {
-  picpony.get_tag_subscriptions = {
+  picpony['GET /me/tag-subscriptions'] = {
     subscriptions: [sub(4, 'Fluttershy', 290000, 3), sub(9, 'oc:nyx', 3015)],
   };
   const list = await api.getTagSubscriptions('tok');
@@ -112,7 +112,7 @@ test('the list is read with the token, in the backend’s order, each row with i
   const [{ url, init }] = calls;
   assert.equal(url.pathname, '/api/v1/me/tag-subscriptions');
   assert.equal(new Headers(init.headers).get('authorization'), 'Bearer tok');
-  picpony.get_tag_subscriptions = rustError(503, 'DATABASE_UNAVAILABLE', '数据库暂时不可用');
+  picpony['GET /me/tag-subscriptions'] = rustError(503, 'DATABASE_UNAVAILABLE', '数据库暂时不可用');
   await assert.rejects(
     api.getTagSubscriptions('tok'),
     (error) => error instanceof ApiError && error.status === 503,
@@ -121,12 +121,12 @@ test('the list is read with the token, in the backend’s order, each row with i
 });
 
 test('add, remove and seen speak the Rust routes, by subscription id; a duplicate is recognised', async () => {
-  picpony.add_tag_subscription = { id: 12 };
-  picpony.get_tag_subscriptions = {
+  picpony['POST /me/tag-subscriptions'] = { id: 12 };
+  picpony['GET /me/tag-subscriptions'] = {
     subscriptions: [sub(9, 'oc:nyx', 3015), sub(4, 'Fluttershy', 290000), sub(12, 'rainbow dash', 315460)],
   };
-  picpony.remove_tag_subscription = null;
-  picpony.mark_tag_subscription_seen = null;
+  picpony['DELETE /me/tag-subscriptions/:id'] = null;
+  picpony['POST /me/tag-subscriptions/:id/read-receipts'] = null;
   assert.deepEqual(await api.addTagSubscription('tok-ids', 'rainbow dash', 315460), { id: 12 });
   await api.removeTagSubscription('tok-ids', 'oc:nyx');
   await api.markTagSubscriptionSeen('tok-ids', 'fluttershy');
@@ -134,24 +134,39 @@ test('add, remove and seen speak the Rust routes, by subscription id; a duplicat
   assert.deepEqual(
     calls.map((call) => [call.action, call.init.method, call.url.pathname, call.body]),
     [
-      ['add_tag_subscription', 'POST', '/api/v1/me/tag-subscriptions', { tag: 'rainbow dash', image_count: 315460 }],
-      ['get_tag_subscriptions', 'GET', '/api/v1/me/tag-subscriptions', undefined],
-      ['remove_tag_subscription', 'DELETE', '/api/v1/me/tag-subscriptions/9', undefined],
-      ['mark_tag_subscription_seen', 'POST', '/api/v1/me/tag-subscriptions/4/read-receipts', undefined],
-      ['mark_tag_subscription_seen', 'POST', '/api/v1/me/tag-subscriptions/12/read-receipts', undefined],
+      [
+        'POST /me/tag-subscriptions',
+        'POST',
+        '/api/v1/me/tag-subscriptions',
+        { tag: 'rainbow dash', image_count: 315460 },
+      ],
+      ['GET /me/tag-subscriptions', 'GET', '/api/v1/me/tag-subscriptions', undefined],
+      ['DELETE /me/tag-subscriptions/:id', 'DELETE', '/api/v1/me/tag-subscriptions/9', undefined],
+      [
+        'POST /me/tag-subscriptions/:id/read-receipts',
+        'POST',
+        '/api/v1/me/tag-subscriptions/4/read-receipts',
+        undefined,
+      ],
+      [
+        'POST /me/tag-subscriptions/:id/read-receipts',
+        'POST',
+        '/api/v1/me/tag-subscriptions/12/read-receipts',
+        undefined,
+      ],
     ],
     'an id the list or the subscribe gave is remembered; an unknown tag is looked up once',
   );
   assert.ok(calls.every((call) => new Headers(call.init.headers).get('authorization') === 'Bearer tok-ids'));
-  picpony.add_tag_subscription = rustError(409, 'ALREADY_EXISTS', '内容已存在或已被其他请求更新');
+  picpony['POST /me/tag-subscriptions'] = rustError(409, 'ALREADY_EXISTS', '内容已存在或已被其他请求更新');
   const error = await api.addTagSubscription('tok-ids', 'x', 1).catch((caught) => caught);
   assert.equal(api.isAlreadySubscribed(error), true);
   assert.equal(api.isAlreadySubscribed(new ApiError('network')), false);
 });
 
 test('sync and finalise carry one sync_id, a version-4 UUID', async () => {
-  picpony.sync_tag_subscriptions = { updated_tags: 1 };
-  picpony.finalize_tag_subscription_sync = { updated_tags: 2 };
+  picpony['POST /me/tag-subscription-syncs'] = { updated_tags: 1 };
+  picpony['POST /me/tag-subscription-syncs/:id/completion'] = { updated_tags: 2 };
   const token = api.newSyncToken();
   assert.match(token, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.notEqual(api.newSyncToken(), token);
@@ -241,16 +256,16 @@ test('subscribing to a tag whose count is unreadable sends no add_tag_subscripti
   t.after(() => TAGS.delete('odd count'));
   signIn('g3-015');
   TAGS.set('odd count', { slug: 'odd+count', images: null });
-  picpony.add_tag_subscription = { id: 77 };
+  picpony['POST /me/tag-subscriptions'] = { id: 77 };
   const outcome = await actions.subscribeToTag('g3-015', 'odd count');
   assert.deepEqual(outcome, { kind: 'failed', message: api.TAG_COUNT_UNREADABLE_MESSAGE });
   assert.equal(actions.subscribeMessage(outcome)[0], `订阅失败：${api.TAG_COUNT_UNREADABLE_MESSAGE}`);
-  assert.equal(picponyCalls('add_tag_subscription').length, 0);
+  assert.equal(picponyCalls('POST /me/tag-subscriptions').length, 0);
 });
 
 test('a sign-out during the lookup stops the subscribe before it writes, and says so without 订阅失败', async () => {
   signIn('lookup-leave');
-  picpony.add_tag_subscription = { id: 77 };
+  picpony['POST /me/tag-subscriptions'] = { id: 77 };
   const inner = derpi;
   derpi = (url) => {
     env.values.delete('user_info');
@@ -259,7 +274,7 @@ test('a sign-out during the lookup stops the subscribe before it writes, and say
   const outcome = await actions.subscribeToTag('lookup-leave', 'fluttershy');
   assert.deepEqual(outcome, { kind: 'stale-session' });
   assert.deepEqual(actions.subscribeMessage(outcome), [actions.SESSION_CHANGED_MESSAGE, 'warning']);
-  assert.equal(picponyCalls('add_tag_subscription').length, 0);
+  assert.equal(picponyCalls('POST /me/tag-subscriptions').length, 0);
 });
 
 test('a subscribe that shows its row waits briefly for the tag’s name, and asks for none with names off (M1-017)', async (t) => {
@@ -269,13 +284,13 @@ test('a subscribe that shows its row waits briefly for the tag’s name, and ask
   });
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   signIn('named');
-  picpony.get_tag_subscriptions = { subscriptions: [] };
+  picpony['GET /me/tag-subscriptions'] = { subscriptions: [] };
   await catalogue.tagSubscriptions.read({ token: 'named' });
-  picpony.add_tag_subscription = { id: 77 };
+  picpony['POST /me/tag-subscriptions'] = { id: 77 };
   let answerName;
-  picpony.get_tag_translations = () =>
+  picpony['POST /dictionary/translations'] = () =>
     new Promise((resolve) => {
-      answerName = () => resolve(Response.json({ success: true, translations: { fluttershy: '小蝶' } }));
+      answerName = () => resolve(Response.json({ translations: { fluttershy: '小蝶' }, categories: {} }));
     });
   let settled = false;
   const pending = actions.subscribeToTag('named', 'fluttershy', { awaitName: true }).then((outcome) => {
@@ -286,15 +301,15 @@ test('a subscribe that shows its row waits briefly for the tag’s name, and ask
   t.mock.timers.tick(60);
   await flush();
   assert.equal(settled, false, 'the write is done, the name is still on its way');
-  assert.equal(picponyCalls('add_tag_subscription').length, 1);
-  assert.equal(picponyCalls('get_tag_translations').length, 1, 'asked beside the write, not after it');
+  assert.equal(picponyCalls('POST /me/tag-subscriptions').length, 1);
+  assert.equal(picponyCalls('POST /dictionary/translations').length, 1, 'asked beside the write, not after it');
   answerName();
   assert.equal((await pending).kind, 'done');
   assert.deepEqual(peekTagTranslations(['fluttershy']), { fluttershy: '小蝶' }, 'the row’s first render can name it');
 
   /* A dictionary that does not answer costs the button its grace period, no more. */
   signIn('slow-name');
-  picpony.get_tag_translations = () => new Promise(() => {});
+  picpony['POST /dictionary/translations'] = () => new Promise(() => {});
   TAGS.set('slowly named', { slug: 'slowly+named', images: 3 });
   const started = Date.now();
   let slowOutcome;
@@ -315,28 +330,28 @@ test('a subscribe that shows its row waits briefly for the tag’s name, and ask
   env.values.set('picpony_show_chinese_tags', 'false');
   TAGS.set('unnamed tag', { slug: 'unnamed+tag', images: 1 });
   assert.equal((await actions.subscribeToTag('names-off', 'unnamed tag', { awaitName: true })).kind, 'done');
-  assert.equal(picponyCalls('get_tag_translations').length, 0);
+  assert.equal(picponyCalls('POST /dictionary/translations').length, 0);
 });
 
 test('取消订阅 after its confirmation reads the session again: a changed account sends nothing (G3-018)', async () => {
-  picpony.remove_tag_subscription = null;
+  picpony['DELETE /me/tag-subscriptions/:id'] = null;
   signIn('someone-else');
   assert.deepEqual(await actions.unsubscribeConfirmed('confirmed-under', 'fluttershy'), {
     kind: 'stale-session',
   });
-  assert.equal(picponyCalls('remove_tag_subscription').length, 0);
+  assert.equal(picponyCalls('DELETE /me/tag-subscriptions/:id').length, 0);
 
   signIn('confirmed-under');
-  picpony.get_tag_subscriptions = { subscriptions: [sub(5, 'fluttershy', 1), sub(6, 'oc:nyx', 1)] };
+  picpony['GET /me/tag-subscriptions'] = { subscriptions: [sub(5, 'fluttershy', 1), sub(6, 'oc:nyx', 1)] };
   await catalogue.tagSubscriptions.read({ token: 'confirmed-under' });
   assert.deepEqual(await actions.unsubscribeConfirmed('confirmed-under', 'Fluttershy'), {
     kind: 'done',
   });
   assert.deepEqual(
-    picponyCalls('remove_tag_subscription').map((call) => call.url.pathname),
+    picponyCalls('DELETE /me/tag-subscriptions/:id').map((call) => call.url.pathname),
     ['/api/v1/me/tag-subscriptions/5'],
   );
-  picpony.remove_tag_subscription = rustError(503, 'DATABASE_UNAVAILABLE', '服务暂不可用');
+  picpony['DELETE /me/tag-subscriptions/:id'] = rustError(503, 'DATABASE_UNAVAILABLE', '服务暂不可用');
   assert.deepEqual(await actions.unsubscribeConfirmed('confirmed-under', 'oc:nyx'), {
     kind: 'failed',
     message: '取消订阅失败：服务暂时不可用，请稍后再试',
@@ -391,29 +406,38 @@ test('a run: the list, its live counts fifty at a time, each batch reported unde
   });
   signIn('sync-a');
   for (let index = 0; index < 55; index += 1) TAGS.set(`tag ${index}`, { slug: `tag+${index}`, images: 10 + index });
-  picpony.get_tag_subscriptions = { subscriptions: subscriptions(55) };
-  picpony.sync_tag_subscriptions = { updated_tags: 0 };
-  picpony.finalize_tag_subscription_sync = { updated_tags: 3 };
+  picpony['GET /me/tag-subscriptions'] = { subscriptions: subscriptions(55) };
+  picpony['POST /me/tag-subscription-syncs'] = { updated_tags: 0 };
+  picpony['POST /me/tag-subscription-syncs/:id/completion'] = { updated_tags: 3 };
   const result = await sync.syncTagSubscriptionsNow('sync-a', () => 5_000_000);
   assert.deepEqual(result, { ok: true, updatedTags: 3 });
 
   const batches = derpiCalls().map((call) => call.url.searchParams.get('q').split(' OR ').length);
   assert.deepEqual(batches, [50, 5]);
-  const posts = picponyCalls('sync_tag_subscriptions');
+  const posts = picponyCalls('POST /me/tag-subscription-syncs');
   assert.equal(posts.length, 2);
   assert.equal(posts[0].body.updates.length, 50);
   assert.deepEqual(posts[1].body.updates.at(-1), { subscription_id: 55, image_count: 64 });
-  const [finalise] = picponyCalls('finalize_tag_subscription_sync');
+  const [finalise] = picponyCalls('POST /me/tag-subscription-syncs/:id/completion');
   assert.ok(
     posts.every(
       (post) => finalise.url.pathname === `/api/v1/me/tag-subscription-syncs/${post.body.sync_id}/completion`,
     ),
     'one sync id for the run',
   );
-  assert.equal(env.sessionValues.get('tag_subscription_sync_v2_sync-a'), '5000000', 'stamped under the original’s key');
+  assert.equal(
+    env.sessionValues.get(sync.syncStampKey('sync-a')),
+    '5000000',
+    'stamped under a non-reversible fingerprint key',
+  );
+  assert.equal(
+    [...env.sessionValues.keys()].some((key) => key.includes('sync-a')),
+    false,
+    'raw bearer tokens never appear in sessionStorage keys',
+  );
   await flush();
   await flush();
-  assert.equal(picponyCalls('get_tag_subscriptions').length, 2, 'the list re-read for its new counts');
+  assert.equal(picponyCalls('GET /me/tag-subscriptions').length, 2, 'the list re-read for its new counts');
 });
 
 test('a run that moved nothing does not read the list again; one that moved a count does', async (t) => {
@@ -422,16 +446,20 @@ test('a run that moved nothing does not read the list again; one that moved a co
   });
   signIn('still');
   for (let index = 0; index < 3; index += 1) TAGS.set(`tag ${index}`, { slug: `tag+${index}`, images: 10 });
-  picpony.get_tag_subscriptions = { subscriptions: subscriptions(3) };
-  picpony.sync_tag_subscriptions = { updated_tags: 0 };
-  picpony.finalize_tag_subscription_sync = { updated_tags: 0 };
+  picpony['GET /me/tag-subscriptions'] = { subscriptions: subscriptions(3) };
+  picpony['POST /me/tag-subscription-syncs'] = { updated_tags: 0 };
+  picpony['POST /me/tag-subscription-syncs/:id/completion'] = { updated_tags: 0 };
   assert.deepEqual(await sync.syncTagSubscriptionsNow('still', () => 5_100_000), {
     ok: true,
     updatedTags: 0,
   });
   await flush();
   await flush();
-  assert.equal(picponyCalls('get_tag_subscriptions').length, 1, 'every count where the list had it: no second read');
+  assert.equal(
+    picponyCalls('GET /me/tag-subscriptions').length,
+    1,
+    'every count where the list had it: no second read',
+  );
 
   signIn('shrunk');
   TAGS.set('tag 1', { slug: 'tag+1', images: 7 });
@@ -441,20 +469,18 @@ test('a run that moved nothing does not read the list again; one that moved a co
   });
   await flush();
   await flush();
-  assert.equal(picponyCalls('get_tag_subscriptions').length, 3, 'a count that fell is a change the list shows');
+  assert.equal(picponyCalls('GET /me/tag-subscriptions').length, 3, 'a count that fell is a change the list shows');
 });
 
 test('the schedule: once per tab session at load, then ten minutes on, never within a minute of a try', async () => {
   assert.equal(sync.loadSyncDue('sched'), true, 'nothing ran in this tab session');
-  env.sessionValues.set('tag_subscription_sync_v2_sched', '1');
-  assert.equal(sync.loadSyncDue('sched'), false, 'the original’s own stamp counts');
-  assert.equal(sync.periodicSyncDue('sched', Date.now()), true, 'its time unknown: as old as it gets');
-  env.sessionValues.set('tag_subscription_sync_v2_sched', '1000000');
+  env.sessionValues.set(sync.syncStampKey('sched'), '1000000');
+  assert.equal(sync.loadSyncDue('sched'), false, 'a stamped tab session skips the load run');
   assert.equal(sync.periodicSyncDue('sched', 1_000_000 + sync.SYNC_PERIOD_MS - 1), false);
   assert.equal(sync.periodicSyncDue('sched', 1_000_000 + sync.SYNC_PERIOD_MS), true);
 
   signIn('sched-fail');
-  picpony.get_tag_subscriptions = rustError(503, 'DATABASE_UNAVAILABLE', '服务暂不可用');
+  picpony['GET /me/tag-subscriptions'] = rustError(503, 'DATABASE_UNAVAILABLE', '服务暂不可用');
   const failed = await sync.syncTagSubscriptionsNow('sched-fail', () => 2_000_000);
   assert.deepEqual(failed, { ok: false, updatedTags: 0 });
   assert.equal(sync.periodicSyncDue('sched-fail', 2_000_000 + 1000), false, 'a failed try waits a minute');
@@ -464,13 +490,13 @@ test('the schedule: once per tab session at load, then ten minutes on, never wit
 
 test('an empty list is a finished run with nothing sent', async () => {
   signIn('empty');
-  picpony.get_tag_subscriptions = { subscriptions: [] };
+  picpony['GET /me/tag-subscriptions'] = { subscriptions: [] };
   assert.deepEqual(await sync.syncTagSubscriptionsNow('empty', () => 3_000_000), {
     ok: true,
     updatedTags: 0,
   });
   assert.equal(calls.length, 1);
-  assert.equal(env.sessionValues.get('tag_subscription_sync_v2_empty'), '3000000');
+  assert.equal(env.sessionValues.get(sync.syncStampKey('empty')), '3000000');
 });
 
 test('a rate limit ends the run’s reads; the batches already read still count', async (t) => {
@@ -479,9 +505,9 @@ test('a rate limit ends the run’s reads; the batches already read still count'
   });
   signIn('limited');
   for (let index = 0; index < 60; index += 1) TAGS.set(`tag ${index}`, { slug: `tag+${index}`, images: 1 });
-  picpony.get_tag_subscriptions = { subscriptions: subscriptions(120) };
-  picpony.sync_tag_subscriptions = { updated_tags: 0 };
-  picpony.finalize_tag_subscription_sync = { updated_tags: 0 };
+  picpony['GET /me/tag-subscriptions'] = { subscriptions: subscriptions(120) };
+  picpony['POST /me/tag-subscription-syncs'] = { updated_tags: 0 };
+  picpony['POST /me/tag-subscription-syncs/:id/completion'] = { updated_tags: 0 };
   let reads = 0;
   derpi = (url) => {
     reads += 1;
@@ -497,17 +523,17 @@ test('a rate limit ends the run’s reads; the batches already read still count'
   const result = await sync.syncTagSubscriptionsNow('limited', () => 4_000_000);
   assert.equal(result.ok, true);
   assert.equal(reads, 2, 'the third fifty was never asked for');
-  assert.equal(picponyCalls('sync_tag_subscriptions').length, 1, 'the first batch was reported');
-  assert.equal(picponyCalls('finalize_tag_subscription_sync').length, 1);
+  assert.equal(picponyCalls('POST /me/tag-subscription-syncs').length, 1, 'the first batch was reported');
+  assert.equal(picponyCalls('POST /me/tag-subscription-syncs/:id/completion').length, 1);
 });
 
 test('a sign-out midway stops the run before it writes again', async (t) => {
   t.after(() => TAGS.delete('tag 0'));
   signIn('leaving');
   TAGS.set('tag 0', { slug: 'tag+0', images: 5 });
-  picpony.get_tag_subscriptions = { subscriptions: subscriptions(1) };
-  picpony.sync_tag_subscriptions = { updated_tags: 0 };
-  picpony.finalize_tag_subscription_sync = { updated_tags: 1 };
+  picpony['GET /me/tag-subscriptions'] = { subscriptions: subscriptions(1) };
+  picpony['POST /me/tag-subscription-syncs'] = { updated_tags: 0 };
+  picpony['POST /me/tag-subscription-syncs/:id/completion'] = { updated_tags: 1 };
   const inner = derpi;
   derpi = (url) => {
     env.values.delete('user_info');
@@ -517,35 +543,35 @@ test('a sign-out midway stops the run before it writes again', async (t) => {
     ok: false,
     updatedTags: 0,
   });
-  assert.equal(picponyCalls('sync_tag_subscriptions').length, 0);
-  assert.equal(picponyCalls('finalize_tag_subscription_sync').length, 0);
-  assert.equal(env.sessionValues.get('tag_subscription_sync_v2_leaving'), undefined, 'not stamped');
+  assert.equal(picponyCalls('POST /me/tag-subscription-syncs').length, 0);
+  assert.equal(picponyCalls('POST /me/tag-subscription-syncs/:id/completion').length, 0);
+  assert.equal(env.sessionValues.get(sync.syncStampKey('leaving')), undefined, 'not stamped');
 });
 
 test('a list that failed once does not block the next run (G3-017)', async () => {
   signIn('once-failed');
-  picpony.get_tag_subscriptions = rustError(503, 'DATABASE_UNAVAILABLE', '服务暂不可用');
+  picpony['GET /me/tag-subscriptions'] = rustError(503, 'DATABASE_UNAVAILABLE', '服务暂不可用');
   assert.deepEqual(await sync.syncTagSubscriptionsNow('once-failed', () => 7_000_000), {
     ok: false,
     updatedTags: 0,
   });
-  picpony.get_tag_subscriptions = { subscriptions: [] };
+  picpony['GET /me/tag-subscriptions'] = { subscriptions: [] };
   assert.deepEqual(
     await sync.syncTagSubscriptionsNow('once-failed', () => 7_100_000),
     { ok: true, updatedTags: 0 },
     'the failed read is retried, not taken for the answer',
   );
-  assert.equal(picponyCalls('get_tag_subscriptions').length, 2);
-  assert.equal(env.sessionValues.get('tag_subscription_sync_v2_once-failed'), '7100000');
+  assert.equal(picponyCalls('GET /me/tag-subscriptions').length, 2);
+  assert.equal(env.sessionValues.get(sync.syncStampKey('once-failed')), '7100000');
 });
 
 test('a sign-out during finalize writes nothing more for that account (G3-023)', async (t) => {
   t.after(() => TAGS.delete('tag 0'));
   signIn('finalize-leave');
   TAGS.set('tag 0', { slug: 'tag+0', images: 6 });
-  picpony.get_tag_subscriptions = { subscriptions: subscriptions(1) };
-  picpony.sync_tag_subscriptions = { updated_tags: 0 };
-  picpony.finalize_tag_subscription_sync = () => {
+  picpony['GET /me/tag-subscriptions'] = { subscriptions: subscriptions(1) };
+  picpony['POST /me/tag-subscription-syncs'] = { updated_tags: 0 };
+  picpony['POST /me/tag-subscription-syncs/:id/completion'] = () => {
     env.values.delete('user_info');
     return Response.json({ updated_tags: 1 });
   };
@@ -555,13 +581,13 @@ test('a sign-out during finalize writes nothing more for that account (G3-023)',
   });
   await flush();
   await flush();
-  assert.equal(env.sessionValues.get('tag_subscription_sync_v2_finalize-leave'), undefined, 'not stamped');
-  assert.equal(picponyCalls('get_tag_subscriptions').length, 1, 'no forced re-read for a signed-out account');
+  assert.equal(env.sessionValues.get(sync.syncStampKey('finalize-leave')), undefined, 'not stamped');
+  assert.equal(picponyCalls('GET /me/tag-subscriptions').length, 1, 'no forced re-read for a signed-out account');
 });
 
 test('a scheduled attempt never rejects, whatever its handler does (G3-016)', async () => {
   signIn('attempt');
-  picpony.get_tag_subscriptions = { subscriptions: [] };
+  picpony['GET /me/tag-subscriptions'] = { subscriptions: [] };
   const unhandled = [];
   const onUnhandled = (reason) => unhandled.push(reason);
   process.on('unhandledRejection', onUnhandled);
@@ -582,12 +608,12 @@ test('a scheduled attempt never rejects, whatever its handler does (G3-016)', as
 
 test('two calls for one account share a run', async () => {
   signIn('shared');
-  picpony.get_tag_subscriptions = { subscriptions: [] };
+  picpony['GET /me/tag-subscriptions'] = { subscriptions: [] };
   const first = sync.syncTagSubscriptionsNow('shared');
   const second = sync.syncTagSubscriptionsNow('shared');
   assert.equal(first, second);
   await first;
-  assert.equal(picponyCalls('get_tag_subscriptions').length, 1);
+  assert.equal(picponyCalls('GET /me/tag-subscriptions').length, 1);
 });
 
 test('the gallery reads one literal term, newest first, inside the device’s exclusions', async () => {
@@ -690,9 +716,9 @@ test('a name slot is asked for, then named or the tag itself — and an answer o
 test('review P4-F5: a run that could read no counts at all is a failed run — not finalised, not stamped', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   signIn('unread');
-  picpony.get_tag_subscriptions = { subscriptions: subscriptions(2) };
-  picpony.sync_tag_subscriptions = { updated_tags: 0 };
-  picpony.finalize_tag_subscription_sync = { updated_tags: 0 };
+  picpony['GET /me/tag-subscriptions'] = { subscriptions: subscriptions(2) };
+  picpony['POST /me/tag-subscription-syncs'] = { updated_tags: 0 };
+  picpony['POST /me/tag-subscription-syncs/:id/completion'] = { updated_tags: 0 };
   derpi = () => new Response('busy', { status: 503 });
   let outcome;
   const pending = sync
@@ -706,8 +732,12 @@ test('review P4-F5: a run that could read no counts at all is a failed run — n
   }
   await pending;
   assert.deepEqual(outcome, { ok: false, updatedTags: 0 });
-  assert.equal(picponyCalls('finalize_tag_subscription_sync').length, 0, 'nothing reported, nothing to finalise');
-  assert.equal(env.sessionValues.get('tag_subscription_sync_v2_unread'), undefined, 'not stamped as a finished run');
+  assert.equal(
+    picponyCalls('POST /me/tag-subscription-syncs/:id/completion').length,
+    0,
+    'nothing reported, nothing to finalise',
+  );
+  assert.equal(env.sessionValues.get(sync.syncStampKey('unread')), undefined, 'not stamped as a finished run');
   assert.equal(
     sync.periodicSyncDue('unread', 7_000_000 + sync.SYNC_MIN_GAP_MS),
     true,

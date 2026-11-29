@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
-import { blockFiltersEnvelope, publicBlacklistPage } from '../../scripts/lib/fixtures.mjs';
+import { blockFiltersFixture, publicBlacklistPage } from '../../scripts/lib/fixtures.mjs';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { installBrowserEnv } from '../helpers/env.mjs';
 
@@ -331,7 +331,7 @@ test('the featured seed is anonymous, keyed like the resource, and carries the d
   const reads = [];
   env.setFetch(async (url, init) => {
     const target = new URL(String(url));
-    if (target.pathname === '/api/v1/filters/block-tags') return json(blockFiltersEnvelope());
+    if (target.pathname === '/api/v1/filters/block-tags') return json(blockFiltersFixture());
     reads.push(target);
     assert.equal(target.searchParams.get('key'), null, 'no user key reaches a shared server read');
     assert.ok(init?.signal, 'bounded by the document’s wait');
@@ -361,7 +361,7 @@ test('the feed seed reads the page in the address, and only a bounded range of t
   const pages = [];
   env.setFetch(async (url) => {
     const target = new URL(String(url));
-    if (String(url).includes('/api/v1/filters/block-tags')) return json(blockFiltersEnvelope());
+    if (String(url).includes('/api/v1/filters/block-tags')) return json(blockFiltersFixture());
     if (String(url).includes('/api/v1/image-blocklist')) return json(publicBlacklistPage([]));
     pages.push(target.searchParams.get('page'));
     return json({ total: 500, images: [{ id: 1, representations: {}, view_url: '' }] });

@@ -40,21 +40,15 @@ function shopEditorId(itemId: number) {
 
 /**
  * The item's picture at 56dp, requested at 56 (R9-023: it was asked for at 40 and drawn at 56).
- * A PicPony upload goes through the optimizer; another host is shown as it is, since
- * `images.remotePatterns` names picpony.top alone.
+ * Item pictures come from `/api/v1/media/...` or explicit external URLs (neither is in
+ * `images.remotePatterns`), so they render unoptimized directly.
  */
 function ItemThumb({ url }: { url?: string | null }) {
   const src = url ? getAssetUrl(url) : '';
-  let unoptimized = true;
-  try {
-    unoptimized = new URL(src).hostname !== 'picpony.top';
-  } catch {
-    /* Not a URL at all: the glyph below. */
-  }
   return (
     <span className="relative grid size-14 shrink-0 place-items-center overflow-hidden rounded-sm bg-surface-container-highest text-on-surface-variant">
       {src ? (
-        <FadeInImage src={src} unoptimized={unoptimized} alt="" fill sizes="56px" className="object-cover" />
+        <FadeInImage src={src} unoptimized alt="" fill sizes="56px" className="object-cover" />
       ) : (
         <MdCardGiftcard size={ICON.standard} aria-hidden="true" />
       )}
@@ -82,7 +76,6 @@ export default function ShopTab({ token }: AdminPanelProps) {
   const { confirm, confirmThen, confirmDialog } = useConfirm();
   const [editing, setEditing] = useState<{ id: number; closing: boolean } | null>(null);
   const [addSession, setAddSession] = useState(0);
-  const [uploading, setUploading] = useState<number | null>(null);
   const dirtyRef = useRef(false);
   const setDirty = useCallback((dirty: boolean) => {
     dirtyRef.current = dirty;
@@ -138,7 +131,6 @@ export default function ShopTab({ token }: AdminPanelProps) {
     );
 
   const openEditor = async (item: ShopItemRow, trigger: HTMLElement) => {
-    if (uploading !== null) return;
     if (editing && saveMutation.isPending(editing.id)) return;
     if (editing && editing.id !== item.id && !editing.closing && dirtyRef.current) {
       const current = items.find((row) => row.id === editing.id);
@@ -155,7 +147,6 @@ export default function ShopTab({ token }: AdminPanelProps) {
   };
 
   const closeEditor = () => {
-    if (uploading !== null) return;
     if (!editing || saveMutation.isPending(editing.id)) return;
     setEditing({ ...editing, closing: true });
   };
@@ -261,7 +252,6 @@ export default function ShopTab({ token }: AdminPanelProps) {
       >
         <ShopItemForm
           token={token}
-          onUploadBusy={(busy) => setUploading(busy ? current.id : null)}
           item={current}
           submitLabel="保存修改"
           busy={saveMutation.pendingKeys.has(item.id)}
@@ -316,7 +306,6 @@ export default function ShopTab({ token }: AdminPanelProps) {
                   rowKey={(item) => item.id}
                   expandedRow={renderEditor}
                   loading={read.loading}
-                  skeletonRows={5}
                   {...tableError('商品加载失败', read.error)}
                   onRetry={read.retryable ? read.refresh : undefined}
                   empty="暂无商品"
@@ -348,7 +337,6 @@ export default function ShopTab({ token }: AdminPanelProps) {
 
 /** One item's fields: the add form above the list and the editor under a row are this one form. */
 function ShopItemForm({
-  onUploadBusy,
   item,
   heading,
   submitLabel,
@@ -358,7 +346,6 @@ function ShopItemForm({
   onDirtyChange,
 }: {
   token: string;
-  onUploadBusy?: (busy: boolean) => void;
   item?: ShopItemRow;
   heading?: string;
   submitLabel: string;
@@ -367,8 +354,6 @@ function ShopItemForm({
   onCancel?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  /* No picture upload here: the backend has no shop-image endpoint, so an item's picture is a link. */
-  void onUploadBusy;
   const busy = submitting;
   const [values, setValues] = useState<ShopFormValues>(() => shopForm(item));
   const [errors, setErrors] = useState<ShopFormErrors>({});

@@ -381,7 +381,6 @@ export default function UsersTab({ token, role, viewerId }: AdminPanelProps) {
           rowKey={(user) => user.id}
           expandedRow={renderEditor}
           loading={read.loading}
-          skeletonRows={8}
           {...tableError('用户列表加载失败', read.error)}
           onRetry={read.retryable ? read.refresh : undefined}
           empty={keyword ? '没有找到匹配的用户' : '暂无用户'}

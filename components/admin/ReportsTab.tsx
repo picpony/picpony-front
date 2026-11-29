@@ -242,7 +242,6 @@ export default function ReportsTab({ token }: AdminPanelProps) {
           listKey={paged.listKey}
           rowKey={(report) => report.id}
           loading={read.loading}
-          skeletonRows={6}
           {...tableError('举报加载失败', read.error)}
           onRetry={read.retryable ? read.refresh : undefined}
           empty={search.trim() ? '没有匹配的举报' : filter === 'pending' ? '没有待处理的举报' : '暂无举报'}

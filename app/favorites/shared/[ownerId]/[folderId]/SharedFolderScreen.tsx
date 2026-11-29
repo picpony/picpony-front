@@ -5,14 +5,7 @@ import { MdFolderOff, MdPersonOff, MdPhotoLibrary } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
 import { profileFaveFolders, sharedFaveIds } from '@/lib/resources';
 import { apiErrorMessage, isApiError, isNotFound, isRetryable } from '@/lib/api/errors';
-import {
-  FAVE_PAGE_SIZE,
-  faveFolderHref,
-  favoritesHref,
-  folderLabel,
-  sharedFolderHref,
-  type FaveOwner,
-} from '@/lib/favorites';
+import { faveFolderHref, favoritesHref, folderLabel, sharedFolderHref } from '@/lib/favorites';
 import { useBackOrParent } from '@/lib/backNavigation';
 import { readFolderSeedCover, useFolderPage } from '@/lib/folderTransit';
 import { useEscapeBack, useSession } from '@/lib/hooks';
@@ -36,17 +29,15 @@ function SharedSkeleton() {
         <Skeleton className="h-8 w-48" />
         <Skeleton className="h-4 w-40" />
       </div>
-      <ImageGridSkeleton count={FAVE_PAGE_SIZE} />
+      <ImageGridSkeleton />
     </div>
   );
 }
 
 /**
- * Somebody's public favourite folder — what a profile's 收藏夹 tab, a folder share card and the
- * original front end's `#mode=shared_faves` links open. Anonymous when the owner is named by id:
- * the ids come from `get_shared_faves`, and the pictures a page of fifty at a time
- * (`favePictures`), through the viewer's own content settings (C11). A link naming the owner by
- * username is resolved first (`GET /users/by-username/{username}`, public).
+ * Somebody's public favourite folder — what a profile's 收藏夹 tab and a folder share card open.
+ * Anonymous: the ids come from `GET /users/{ownerId}/favorites`, and the pictures a page of fifty
+ * at a time (`favePictures`), through the viewer's own content settings (C11).
  *
  * An owner who does not exist (404 `USER_NOT_FOUND`), a folder that is not there or not public
  * (404 `FOLDER_NOT_FOUND`, or absent from the owner's public list — an owner who hides favourites
@@ -59,25 +50,20 @@ function SharedSkeleton() {
  * mounts, rather than from a placeholder that changed shape under the landing when the folder's
  * read came in. The count is then the read's own (the list counts a repeated id twice).
  */
-export default function SharedFolderScreen({ owner, folderId }: { owner: FaveOwner; folderId: number }) {
+export default function SharedFolderScreen({ ownerId, folderId }: { ownerId: number; folderId: number }) {
   const router = useRouter();
   const back = useBackOrParent('/');
   useEscapeBack(back);
   const { user } = useSession();
-  const read = useResource(sharedFaveIds, { ...owner, folderId });
-  const publicList = useResource(profileFaveFolders, folderId > 0 ? owner : SKIP);
-  const username = read.data?.username ?? ('username' in owner ? owner.username : null);
-  const ownerKey = 'ownerId' in owner ? `~${owner.ownerId}` : owner.username;
-  const own = read.data
-    ? Number(user?.id) === read.data.ownerId
-    : 'ownerId' in owner
-      ? Number(user?.id) === owner.ownerId
-      : typeof user?.username === 'string' && user.username === username;
-  const route = sharedFolderHref(owner, folderId);
+  const read = useResource(sharedFaveIds, { ownerId, folderId });
+  const publicList = useResource(profileFaveFolders, folderId > 0 ? { ownerId } : SKIP);
+  const username = read.data?.username ?? null;
+  const own = Number(user?.id) === ownerId;
+  const route = sharedFolderHref(ownerId, folderId);
   const [page, setPage] = useAddressPage(route, false);
   const listed = folderId === 0 || !publicList.data || publicList.data.some((folder) => folder.id === folderId);
   const ids = listed ? read.data?.ids : undefined;
-  const state = useFavePage({ ids, page, setPage, listKey: `fave-shared:${ownerKey}:${folderId}` });
+  const state = useFavePage({ ids, page, setPage, listKey: `fave-shared:${ownerId}:${folderId}` });
   if (ids && page > state.totalPages) setPage(state.totalPages);
 
   /* The folder as the public list has it — the card's own name, so the header and the card that
@@ -113,7 +99,7 @@ export default function SharedFolderScreen({ owner, folderId }: { owner: FaveOwn
               fill
               icon={<MdPersonOff size={ICON.display} />}
               title="用户不存在"
-              description={username ? `没有名为「${username}」的用户` : '该用户不存在或已注销'}
+              description="该用户不存在或已注销"
             />
           ) : (
             <ErrorRetry
@@ -203,10 +189,9 @@ export default function SharedFolderScreen({ owner, folderId }: { owner: FaveOwn
             state={state}
             page={page}
             setPage={setPage}
-            listKey={`fave-shared:${ownerKey}:${folderId}`}
+            listKey={`fave-shared:${ownerId}:${folderId}`}
             failureTitle="收藏夹加载失败"
             seedCover={entry ? readFolderSeedCover(route, entry.latestImageId) : undefined}
-            placeholderCount={read.data?.ids.length ?? entry?.itemCount}
             empty={<EmptyState size="pane" icon={<MdPhotoLibrary size={ICON.display} />} title="暂无图片" />}
           />
         </div>

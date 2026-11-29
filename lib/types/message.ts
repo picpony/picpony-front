@@ -1,8 +1,6 @@
 /**
- * One contact row of 私信 — a person you have a conversation with.
- *
- * `id` is the other person's user id. `last_message` is optional: the Rust contact row
- * (`GET /me/contacts`) does not carry the preview, and a row without it shows its day label alone.
+ * One contact row of 私信 — a person you have a conversation with (`GET /me/contacts`).
+ * `id` is the other person's user id.
  */
 export interface Contact {
   id: number;
@@ -21,35 +19,24 @@ export interface Message {
   sender_id: number;
   receiver_id: number;
   content: string;
-  is_read: number;
+  read_at: string | null;
   created_at: string;
   sender_name: string;
   sender_avatar: string | null;
 }
 
-/** A user found by `search_users` — somebody a conversation can be started with. */
+/** A user found by `GET /users` — somebody a conversation can be started with. */
 export interface ChatUser {
   id: number;
   username: string;
   avatar: string | null;
 }
 
-export interface AuditMessage {
-  id: number;
-  sender_id: number;
-  sender_name: string;
-  receiver_id: number;
-  receiver_name: string;
-  content: string;
-  is_read: number;
-  created_at: string;
-}
-
 export interface Notification {
   id: number;
   title: string;
   content: string;
-  is_read: number;
+  read: boolean;
   created_at: string;
 }
 

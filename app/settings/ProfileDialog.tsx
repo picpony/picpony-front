@@ -9,7 +9,7 @@ import { showToast } from '@/components/Toast';
 import { isRefusal, saveProfile } from '@/lib/api/picpony';
 import { apiErrorMessage } from '@/lib/api/errors';
 import { GENDER_OPTIONS, RACE_OPTIONS, normalizeGender, normalizeRace, optionsWith } from '@/lib/profileFields';
-import { readToken, readUserInfo } from '@/lib/hooks';
+import { readToken, readUserInfo, type StoredUserInfo } from '@/lib/hooks';
 import { enforceContentGate, todayOnBeijingCalendar } from '@/lib/settingsSync';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { sessionUser } from '@/lib/resources';
@@ -19,8 +19,7 @@ import { profileRevision, saveAccountFields, text } from './useAccount';
 const RACE_BADGES = new Set(RACE_OPTIONS.map((option) => option.value).filter((value) => value && value !== '其他'));
 
 const BIO_MAX = 500;
-/* By character, as PHP's `mb_strlen` counts (review P5-O8): `.length` counted an emoji as two.
-   The backend's own unit could not be measured without an account; this is the usual one. */
+/* By Unicode scalar value (matching Rust `str::chars().count()`): `.length` counts an emoji as two. */
 const bioLength = (text: string) => Array.from(text).length;
 
 export interface ProfileValues {
@@ -30,7 +29,7 @@ export interface ProfileValues {
   race: string;
 }
 
-export function profileOf(record: Record<string, unknown>): ProfileValues {
+export function profileOf(record: Pick<StoredUserInfo, 'bio' | 'gender' | 'birthday' | 'race'>): ProfileValues {
   return {
     bio: text(record.bio),
     gender: normalizeGender(record.gender),

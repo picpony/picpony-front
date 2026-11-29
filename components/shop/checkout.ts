@@ -24,12 +24,11 @@ function purchaseKey(account: string, lines: readonly CheckoutLine[]): string {
   return pending && pending.body === body ? pending.key : randomId();
 }
 
-/** The session's coin balance, or `null` when it does not carry one (a session from before). */
-export function balanceOf(user: Readonly<Record<string, unknown>> | null | undefined): number | null {
+/** The session's coin balance, or `null` when absent. */
+export function balanceOf(user: { readonly coins?: unknown } | null | undefined): number | null {
   const value = user?.coins;
-  if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) return null;
-  const coins = Number(value);
-  return Number.isFinite(coins) && coins >= 0 ? Math.floor(coins) : null;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return Math.floor(value);
 }
 
 export type CheckoutOutcome =

@@ -18,7 +18,7 @@ A forced server policy overrides local switches. Settings show the named line wi
 | --- | --- |
 | `direct` | Canonical `trixiebooru.org/api/v1/json/...` |
 | `api_accel` | `PROXY_API_BASE` plus encoded Derpibooru URL; GET / HEAD / OPTIONS only |
-| `picpony_api` | Same-origin `/relay?url=…&xp_user=…` |
+| `picpony_api` | Same-origin `/api/relay?url=…&xp_user=…` |
 | `third_party` | Admin-supplied origin with the Derpibooru path and query |
 
 | Image line | Destination |
@@ -39,7 +39,7 @@ Apply policy per request over a canonical URL. Do not mutate exported base const
 - `third_party` strips `key=` unless `global_api_third_party_pass_api_key` is enabled.
 - A write on a third-party line goes directly to Derpibooru through `applyApiLineToWrite`.
 - `xp_user` is an untrusted accounting label, never identity or authorization.
-- `/relay` and `/upload/submit` are limited per address: 600 reads per minute and 30 submissions per ten minutes. Exceeding the limit returns 429.
+- `/api/relay`, `/api/upload/submit` and `/api/search/*` are limited per client address (validated `X-Real-IP`, else the last validated `X-Forwarded-For` hop): 600 reads per minute, 30 submissions per ten minutes and 60 reverse-image searches per minute. Exceeding a limit returns 429 with `SANDBOX_HEADERS`.
 
 Keys forwarded in URL queries can reach access logs on this server and the relay. Keep the key-stripping branch working even when an administrator enables forwarding.
 
@@ -65,22 +65,28 @@ Image probes use a decoded `Image()`, not an opaque no-CORS fetch. Probing start
 
 ## Relay and response boundaries
 
-`app/relay/route.ts` makes the server-side hop required by the relay's Origin allowlist.
+`app/api/relay/route.ts` makes the server-side hop required by the relay's Origin allowlist:
 
-- Forward GET / HEAD only.
+- Forward GET / HEAD only, handling `HEAD`, `204` and `205` null-body responses cleanly.
 - Validate protocol, host, port, credentials and path. Path validation prevents serving third-party HTML from this origin.
-- Reject redirects.
+- Reject redirects and non-JSON upstream bodies (upstream 4xx statuses pass through as JSON errors without the upstream body).
 - Bound and validate `xp_user`.
 - Preserve the handler's response sandbox policy.
 
-`next.config.ts` applies `frame-ancestors 'self'`, `X-Frame-Options`, `nosniff` and `strict-origin-when-cross-origin`. Exclude `/api/v1`, `/relay`, `/share.php` and `/upload/submit`, whose handlers own their policies; a second config policy can replace the handler's sandbox. Proxies remove upstream server-identifying headers.
+`app/api/upload/submit/route.ts` proxies Derpibooru submissions through the relay with `BODY_IDLE_MS` (30 s) stall pacing (`408 BODY_STALLED`), client abort cancellation (`499`) and a 512 KiB `BODY_TOO_LARGE` (`413`) ceiling.
 
-Short links are created through `POST /api/v1/share-links`. Visiting `/share.php?id=...` redirects to the backend's preview page instead of serving its user-supplied HTML from this origin.
+`app/api/search/[...path]/route.ts` proxies reverse image search under `/api/search/*` (replacing the former raw `/search-api/*` rewrite):
 
-## Thread-link redirect
+- Allow `POST` only for `api/upload-search` (multipart, 20 MiB cap, `BODY_IDLE_MS` pacing) and `api/reverse-search` (JSON, 64 KiB cap buffered whole with `Content-Length`); answer `404` for any other path.
+- Strip incoming credentials (`Cookie`, `Authorization`, `X-CSRF-Token`) and upstream `Server`, `X-Powered-By`, `Set-Cookie` and CORS headers.
+- Reject upstream redirects and non-JSON responses.
 
-`proxy.ts` handles only `/?post=N` and redirects to `/forum/N`. Keep its matcher narrow. A config redirect would preserve the `post` query; in-post links already use the client-side `inAppHref` mapping.
+All five route handlers (`/api/v1/*`, `/api/relay`, `/api/upload/submit`, `/api/search/*`, `/s/*`) and `rateLimited()` 429 answers emit `SANDBOX_HEADERS` (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`, `X-Robots-Tag: noindex, nofollow`) from [lib/routeResponse.server.ts](../lib/routeResponse.server.ts).
+
+`next.config.ts` applies `frame-ancestors 'self'`, `X-Frame-Options`, `nosniff` and `strict-origin-when-cross-origin` to every path except the five handlers (`/api/v1/*`, `/api/relay`, `/api/upload/submit`, `/api/search/*`, `/s/*`), whose handlers own their policies; a second config policy replaces the handler's sandbox. Catch-all prefixes require a trailing slash and exact handlers match whole segments, so bare `/api/v1`, `/api/search`, `/s` HTML 404s and app routes (`/search`, `/settings`, `/shop`, `/stats`, `/subscriptions`, `/upload`) retain the application's security headers. Proxies remove upstream server-identifying headers.
+
+Short links are created through `POST /api/v1/share-links`. Visiting `/s/<id>` redirects to the backend's preview page with `SANDBOX_HEADERS` instead of serving its user-supplied HTML from this origin. [app/robots.ts](../app/robots.ts) disallows `/_next/image`, `/api/`, `/s/`, `/admin`, `/perf`, `/settings`, `/messages`, `/claim-badge` and `/favorites/privacy/`.
 
 ## Verification
 
-Run `bun run check`; routing changes are covered by `tests/unit/routeFallback.test.mjs`, `tests/unit/siteStatus.test.mjs`, `tests/unit/apiTransport.test.mjs` and `tests/unit/proxyPacing.test.mjs`. Changes to screen reads also require `bun run net:audit`.
+Run `bun run check`; routing and handler boundaries are covered by `tests/unit/dataBoundaries.test.mjs`, `tests/unit/routeFallback.test.mjs`, `tests/unit/siteStatus.test.mjs`, `tests/unit/apiTransport.test.mjs` and `tests/unit/proxyPacing.test.mjs`. Changes to screen reads also require `bun run net:audit`.

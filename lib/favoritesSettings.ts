@@ -32,15 +32,8 @@ let seenToken: string | null = null;
 let seenPublic = '';
 
 function visibilityOf(user: ReturnType<typeof readUserInfo>) {
-  let settings: unknown = user?.settings;
-  if (typeof settings === 'string') {
-    try {
-      settings = JSON.parse(settings);
-    } catch {
-      settings = null;
-    }
-  }
-  const record = settings && typeof settings === 'object' ? (settings as Record<string, unknown>) : {};
+  const settings = user?.settings;
+  const record = settings && typeof settings === 'object' ? settings : {};
   return JSON.stringify([record.showFaves, record.publicFaveFolderIds]);
 }
 

@@ -81,7 +81,7 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 | Animated gallery card | Bypass optimizer; `pickRendition` uses card width at up to 1.5× density |
 | Detail final | Original CDN rendition via `shouldBypassImageOptimizer(true)` |
 
-Do not send line-wrapped open proxy URLs into Next's optimizer. `MASONRY_CARD_SIZES` comes from the actual drawer, gutters and column cap. Development bypasses optimization, so verify production too.
+Do not send line-wrapped open proxy URLs into Next's optimizer. `next.config.ts` restricts `localPatterns` to `/api/v1/media/**` (empty query), disables redirects (`maximumRedirects: 0`), caps `maximumResponseBody` at 15 MB and caps `deviceSizes` at `1920`. `MASONRY_CARD_SIZES` comes from the actual drawer, gutters and column cap. Development bypasses optimization, so verify production too.
 
 ## Video cards
 

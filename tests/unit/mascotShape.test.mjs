@@ -1,34 +1,25 @@
 /** The mascot's silhouette: the runs read off its artwork, the hit region drawn from them, where its
-    bubble points, and the route that reads them — with the upstream stubbed, never a live read. */
+    bubble points, and backend precomputed shape validation — with the upstream stubbed. */
 import assert from 'node:assert/strict';
 import { after, afterEach, test } from 'node:test';
-import sharp from 'sharp';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
-import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('mascotShape');
 
-const { shapeRows, parseMascotShape, shapePath, shapeHead, shapeLift, MASCOT_SHAPE_GRID, MASCOT_SHAPE_ALPHA } =
+const { shapeRows, parseMascotShape, shapePath, shapeHead, shapeLift, MASCOT_SHAPE_ALPHA } =
   await import('@/lib/mascot/shapeModel.ts');
-const { GET } = await import('@/app/mascot-shape/route.ts');
 const { getMascotConfig } = await import('@/lib/api/mascot.ts');
 
 const originalFetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
 const originalFetch = globalThis.fetch;
 
-/* The route also reads the public mascot list, `GET /api/v1/mascots` (review P1-F8). Those reads
-   are answered here, never by the network and never by a test's image stub: `mascotConfig` is the
-   backend's answer, and `null` is an unreachable backend. Every assignment to `globalThis.fetch`
-   below sets the image stub behind this. */
 let mascotConfig = null;
-const configReads = [];
 let imageFetch = originalFetch;
 Object.defineProperty(globalThis, 'fetch', {
   configurable: true,
   get: () => async (url, init) => {
     const address = new URL(String(url), 'https://app.invalid');
     if (address.pathname === '/api/v1/mascots') {
-      configReads.push(address.pathname);
       return mascotConfig ? Response.json(mascotConfig) : new Response('down', { status: 503 });
     }
     return imageFetch(url, init);
@@ -41,7 +32,6 @@ Object.defineProperty(globalThis, 'fetch', {
 afterEach(() => {
   globalThis.fetch = originalFetch;
   mascotConfig = null;
-  configReads.length = 0;
 });
 
 after(() => {
@@ -264,180 +254,7 @@ test('a box near the head rises just clear of it, and one clear already stays pu
   }
 });
 
-/* ---- The route ---- */
-
-const SRC = 'https://picpony.top/uploads/mascots/pony.png';
-const call = (src) =>
-  GET({
-    nextUrl: new URL(`http://localhost/mascot-shape${src === undefined ? '' : `?src=${encodeURIComponent(src)}`}`),
-  });
-
-async function png(width, height, paint) {
-  const raw = Buffer.alloc(width * height * 4);
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      if (paint(x, y)) raw.writeUInt32BE(0xe06c9fff, (y * width + x) * 4);
-    }
-  }
-  return sharp(raw, { raw: { width, height, channels: 4 } })
-    .png()
-    .toBuffer();
-}
-
-test('the route reads nothing that is not an image on the asset host', async () => {
-  let reads = 0;
-  globalThis.fetch = async () => {
-    reads += 1;
-    throw new Error('no upstream in this test');
-  };
-  for (const src of [
-    undefined,
-    '',
-    'not a url',
-    'http://picpony.top/a.png',
-    'https://picpony.top.evil.example/a.png',
-    'https://evil.example/a.png',
-    'https://picpony.top:8443/a.png',
-    'https://user:pass@picpony.top/a.png',
-    'https://picpony.top/a.png?x=1',
-    'https://picpony.top/a.png#x',
-    'https://picpony.top/api.php',
-    'https://picpony.top/a.svg',
-    'https://picpony.top/',
-    `https://picpony.top/${'a'.repeat(520)}.png`,
-  ]) {
-    const response = await call(src);
-    assert.equal(response.status, 400, String(src));
-    assert.equal(response.headers.get('cache-control'), 'no-store');
-  }
-  assert.equal(reads, 0);
-});
-
-test('the route answers the runs of the artwork’s alpha, read once, never redirected', async () => {
-  /* At the grid's own size, so no resampling blurs the edges the runs are checked against. */
-  const bytes = await png(MASCOT_SHAPE_GRID, MASCOT_SHAPE_GRID / 2, (x, y) => x >= 24 && x < 72 && y >= 12);
-  const seen = [];
-  globalThis.fetch = async (url, init) => {
-    seen.push([String(url), init.redirect, init.cache]);
-    return new Response(bytes, {
-      headers: { 'content-type': 'image/png', 'content-length': String(bytes.length) },
-    });
-  };
-  const [first, second] = await Promise.all([call(SRC), call(SRC)]);
-  assert.equal(first.status, 200);
-  assert.match(first.headers.get('cache-control'), /max-age=86400/);
-  const shape = await first.json();
-  assert.deepEqual(await second.json(), shape);
-  assert.deepEqual(seen, [[SRC, 'error', 'no-store']], 'two callers, one read');
-  assert.equal(shape.w, MASCOT_SHAPE_GRID);
-  assert.equal(shape.h, MASCOT_SHAPE_GRID / 2);
-  assert.deepEqual(parseMascotShape(shape), shape);
-  assert.deepEqual(shape.rows[11], []);
-  assert.deepEqual(shape.rows[12], [24, 72]);
-  assert.deepEqual(shape.rows.at(-1), [24, 72]);
-});
-
-test('the route gives up on what is not a picture, or too much of one', async () => {
-  const bytes = await png(8, 8, () => true);
-  const cases = [
-    ['https://picpony.top/u/html.png', () => new Response('<html>', { headers: { 'content-type': 'text/html' } })],
-    [
-      'https://picpony.top/u/missing.png',
-      () => new Response(bytes, { status: 404, headers: { 'content-type': 'image/png' } }),
-    ],
-    [
-      'https://picpony.top/u/declared.png',
-      () =>
-        new Response(bytes, {
-          headers: { 'content-type': 'image/png', 'content-length': String(64 * 1024 * 1024) },
-        }),
-    ],
-    [
-      'https://picpony.top/u/streamed.png',
-      () =>
-        new Response(
-          new ReadableStream({
-            pull(controller) {
-              controller.enqueue(new Uint8Array(1024 * 1024));
-            },
-          }),
-          { headers: { 'content-type': 'image/png' } },
-        ),
-    ],
-    [
-      'https://picpony.top/u/broken.png',
-      () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/png' } }),
-    ],
-    [
-      'https://picpony.top/u/redirect.png',
-      () => {
-        throw new TypeError('fetch failed: redirect mode is set to error');
-      },
-    ],
-  ];
-  for (const [src, answer] of cases) {
-    globalThis.fetch = async () => answer();
-    const response = await call(src);
-    assert.equal(response.status, 502, src);
-    assert.equal(response.headers.get('cache-control'), 'no-store', src);
-  }
-});
-
-test('a failure is not remembered: the next request reads again', async () => {
-  const src = 'https://picpony.top/u/flaky.png';
-  const bytes = await png(MASCOT_SHAPE_GRID, MASCOT_SHAPE_GRID, (x) => x < MASCOT_SHAPE_GRID / 2);
-  let reads = 0;
-  globalThis.fetch = async () => {
-    reads += 1;
-    if (reads === 1) throw new TypeError('fetch failed');
-    return new Response(bytes, { headers: { 'content-type': 'image/png' } });
-  };
-  assert.equal((await call(src)).status, 502);
-  const retried = await call(src);
-  assert.equal(retried.status, 200);
-  assert.deepEqual((await retried.json()).rows[0], [0, MASCOT_SHAPE_GRID / 2]);
-  assert.equal(reads, 2);
-});
-
-/* ---- Review P1-F8: only the configured artworks ---- */
-
-test('P1-F8: with the configuration readable, only a configured mascot is read', async () => {
-  const bytes = await png(MASCOT_SHAPE_GRID, MASCOT_SHAPE_GRID, () => true);
-  configReads.length = 0;
-  mascotConfig = {
-    enabled: true,
-    revision: 1,
-    tips: [],
-    mascots: [
-      { id: 1, name: 'one', image_url: '/uploads/one.png', tips: '' },
-      { id: 2, name: 'two', image_url: 'uploads/two.png', tips: '' },
-      { id: 3, name: 'three', image_url: 'https://picpony.top/uploads/three.png', tips: '' },
-      { id: 4, name: 'upload', image_url: `/api/v1/mascots/images/${'a'.repeat(64)}`, tips: '' },
-    ],
-  };
-  const reads = [];
-  globalThis.fetch = async (url) => {
-    reads.push(String(url));
-    return new Response(bytes, { headers: { 'content-type': 'image/png' } });
-  };
-  for (const name of ['one', 'two', 'three']) {
-    assert.equal((await call(`https://picpony.top/uploads/${name}.png`)).status, 200, name);
-  }
-  /* A backend upload has no extension and is read from the backend at the same path. */
-  assert.equal((await call(`https://picpony.top/api/v1/mascots/images/${'a'.repeat(64)}`)).status, 200, 'upload');
-  assert.match(reads.at(-1), new RegExp(`/api/v1/mascots/images/${'a'.repeat(64)}$`));
-  assert.deepEqual(configReads, ['/api/v1/mascots'], 'the list, read once');
-  /* Any other picture on the asset host is refused before a byte is fetched — and a miss re-reads
-     the configuration at most once a minute. */
-  configReads.length = 0;
-  const before = reads.length;
-  assert.equal((await call('https://picpony.top/uploads/someone-else.png')).status, 400);
-  assert.equal((await call('https://picpony.top/uploads/another.png')).status, 400);
-  assert.equal(reads.length, before);
-  assert.deepEqual(configReads, ['/api/v1/mascots'], 'one forced re-read for the two misses');
-});
-
-/* ---- Precomputed backend shape vs /mascot-shape fallback ---- */
+/* ---- Precomputed backend shape validation ---- */
 
 test('getMascotConfig parses valid embedded shape and rejects malformed or absent shapes', async () => {
   const validShape = {
@@ -462,8 +279,8 @@ test('getMascotConfig parses valid embedded shape and rejects malformed or absen
       },
       {
         id: 11,
-        name: '外链无预计算轮廓',
-        image_url: 'https://picpony.top/uploads/external.png',
+        name: '无预计算轮廓',
+        image_url: `/api/v1/mascots/images/${'e'.repeat(64)}`,
         tips: '',
       },
       {
@@ -484,7 +301,7 @@ test('getMascotConfig parses valid embedded shape and rejects malformed or absen
 
     const withoutShape = await getMascotConfig('11');
     assert.equal(withoutShape.shape, null);
-    assert.equal(withoutShape.image, 'https://picpony.top/uploads/external.png');
+    assert.equal(withoutShape.image, `/api/v1/mascots/images/${'e'.repeat(64)}`);
 
     const malformedShape = await getMascotConfig('12');
     assert.equal(malformedShape.shape, null);
@@ -492,116 +309,4 @@ test('getMascotConfig parses valid embedded shape and rejects malformed or absen
     if (originalWindow === undefined) delete globalThis.window;
     else globalThis.window = originalWindow;
   }
-});
-
-test('Mascot skips /mascot-shape when config carries a valid shape and falls back when absent', () => {
-  const SKIP = Symbol('SKIP');
-  const mascotConfigToken = { name: 'mascot-config' };
-  const mascotShapeToken = { name: 'mascot-shape' };
-  const shapeArgs = [];
-  let currentConfig = null;
-  let fallbackShape = null;
-
-  const hooks = createReactHarness();
-  const { default: Mascot } = loadTsModule('components/mascot/Mascot.tsx', {
-    overrides: {
-      ...hooks.dependencies,
-      'react-icons/md': { MdClose: 'MdClose', MdExpandMore: 'MdExpandMore' },
-      '@/components/IconButton': { default: 'IconButton' },
-      '@/components/ScrollArea': { default: 'ScrollArea' },
-      '@/lib/settingsSync': { useSyncedSetting: (k) => (k === 'mascotId' ? '10' : 'medium') },
-      '@/lib/hooks': { useMediaQuery: () => false, useStoredBoolean: () => false },
-      '@/lib/constants': {
-        MEDIA: {
-          md: '(min-width:768px)',
-          pointerCoarse: '(pointer:coarse)',
-          pointerFine: '(pointer:fine)',
-        },
-      },
-      '@/lib/mascot/settings': {
-        MASCOT_KEYS: { collapsed: 'c' },
-        MASCOT_PIXELS: { desktop: { medium: 160 }, mobile: { medium: 120 } },
-        writeStored() {},
-      },
-      '@/lib/resource': {
-        SKIP,
-        useResource(res, args) {
-          if (res === mascotConfigToken) return { data: currentConfig };
-          if (res === mascotShapeToken) {
-            shapeArgs.push(args);
-            return { data: args === SKIP ? undefined : fallbackShape };
-          }
-          return { data: undefined };
-        },
-      },
-      '@/lib/mascot/queries': { mascotConfig: mascotConfigToken, mascotShape: mascotShapeToken },
-      '@/lib/mascot/shapeModel': { shapeHead, shapeLift, shapePath },
-      '@/lib/appearance': {
-        MOTION_SPEED_SCALE: { slow: 1.5 },
-        entranceMotion: () => false,
-        motionTier: () => 'standard',
-        scaledMs: (ms) => ms,
-      },
-      '@/lib/appScroller': { getAppScroller: () => null },
-      '@/lib/ripple': { TOUCH_PRESS_DELAY_MS: 80, TOUCH_SLOP_PX: 10 },
-      '@/lib/spring': { SPRING_MS: { fastEffects: 150, defaultSpatial: 500 } },
-      '@/lib/springTiming': { springTiming: () => ({ duration: 200, easing: 'linear' }) },
-      '@/lib/utils': {
-        clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, v)),
-        cn: (...xs) => xs.filter(Boolean).join(' '),
-      },
-      './Mascot.module.css': { default: new Proxy({}, { get: (_t, prop) => String(prop) }) },
-    },
-  });
-
-  const renderLoaded = () => {
-    const initial = hooks.render(() => Mascot({ onChat() {} }));
-    const img = findElement(initial, (node) => node.type === 'img');
-    img.props.onLoad({ currentTarget: { naturalWidth: 120, naturalHeight: 120 } });
-    return hooks.render(() => Mascot({ onChat() {} }));
-  };
-
-  // Case 1: Backend provides valid precomputed shape -> /mascot-shape is SKIPped and clip-path renders immediately.
-  const embedded = {
-    w: 4,
-    h: 4,
-    rows: [
-      [1, 3],
-      [1, 3],
-      [1, 3],
-      [1, 3],
-    ],
-  };
-  const imgUrl = `/api/v1/mascots/images/${'d'.repeat(64)}`;
-  currentConfig = {
-    enabled: true,
-    id: '10',
-    name: '云宝',
-    image: imgUrl,
-    shape: embedded,
-    tips: [],
-    mascots: [],
-  };
-  const treeWithShape = renderLoaded();
-  assert.equal(shapeArgs.at(-1), SKIP, 'embedded shape must skip /mascot-shape fetch');
-  const hitWithShape = findElement(treeWithShape, (node) => node.props?.className === 'hit');
-  assert.match(String(hitWithShape?.props?.style?.clipPath ?? ''), /^path\('M/);
-
-  // Case 2: Config omits shape (external asset-host URL) -> falls back to querying mascotShape resource.
-  const externalUrl = 'https://picpony.top/uploads/external.png';
-  currentConfig = {
-    enabled: true,
-    id: '11',
-    name: '外链图',
-    image: externalUrl,
-    shape: null,
-    tips: [],
-    mascots: [],
-  };
-  fallbackShape = embedded;
-  const treeFallback = renderLoaded();
-  assert.equal(shapeArgs.at(-1)?.src, externalUrl, 'absent shape must query /mascot-shape fallback');
-  const hitFallback = findElement(treeFallback, (node) => node.props?.className === 'hit');
-  assert.match(String(hitFallback?.props?.style?.clipPath ?? ''), /^path\('M/);
-  hooks.dispose();
 });

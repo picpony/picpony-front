@@ -31,8 +31,6 @@ export default function ImageGridSkeleton({
   paused = false,
   seedCover,
 }: {
-  /** Retained for caller compatibility; unknown-structure grids render one centred indicator. */
-  count?: number;
   entrance?: boolean;
   /** Pause the indicator while held invisible during a warm-cache deferral. */
   paused?: boolean;

@@ -86,18 +86,18 @@ const shopItem = {
 };
 
 /**
- * Review-only answers, by the Rust backend's operation (`scripts/lib/rustRoutes.mjs`), in its
+ * Review-only answers, by canonical Rust route (`scripts/lib/rustRoutes.mjs`), in its
  * shapes; everything else falls through to `scripts/lib/fixtures.mjs`.
  */
 const overrides = {
-  get_user: () => ({ user: reviewer() }),
-  get_forum_post_detail: (url) => {
+  'GET /me': () => ({ user: reviewer() }),
+  'GET /forum/posts/:id': (url) => {
     const answer = base(new URL(url).pathname.replace(/^\/api\/v1/, ''));
     return { ...answer, post: { ...answer.post, title: 'Review fixture thread' } };
   },
-  get_notifications: () => ({ notifications: [notification], next_cursor: null }),
-  get_shop_items: () => ({ items: [shopItem], next_cursor: null }),
-  admin_get_users: () => {
+  'GET /notifications': () => ({ notifications: [notification], next_cursor: null }),
+  'GET /shop/items': () => ({ items: [shopItem], next_cursor: null }),
+  'GET /admin/users': () => {
     const user = reviewer();
     return {
       users: [
@@ -121,7 +121,7 @@ const overrides = {
       total_pages: 1,
     };
   },
-  admin_get_notifications: () => ({
+  'GET /admin/notifications': () => ({
     notifications: [
       {
         id: 1,
@@ -136,7 +136,7 @@ const overrides = {
     ],
     next_cursor: null,
   }),
-  admin_get_reports: () => ({
+  'GET /admin/image-reports': () => ({
     reports: [
       {
         id: 1,
@@ -151,7 +151,7 @@ const overrides = {
     ],
     total_pages: 1,
   }),
-  admin_get_all_messages: () => ({
+  'GET /admin/messages': () => ({
     messages: [
       {
         id: 1,

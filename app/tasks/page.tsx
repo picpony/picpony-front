@@ -34,7 +34,7 @@ import { cn } from '@/lib/utils';
 interface TaskDefinition {
   /** The id inside its category's progress block. */
   key: string;
-  /** What `claim_task` is told. */
+  /** What `POST /me/tasks/{period}/{task}/claims` is told. */
   claimId: string;
   name: string;
   xp: number;

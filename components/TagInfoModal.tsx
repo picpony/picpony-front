@@ -50,10 +50,10 @@ function EntrySkeleton({ paused }: { paused: boolean }) {
  * dialog used to answer 登录后可查看词库信息 instead. The heading is the real tag, so a chip that
  * shows a Chinese name is one tap from the English one.
  *
- * **反馈错误** turns the same dialog into the feedback form (`submit_tag_feedback`): a reason,
- * and optionally the translation it should have — the original front end's two fields. One
- * dialog with two branches rather than a second dialog stacked on the first. It needs an
- * account: signed out, the button opens the sign-in dialog and nothing else.
+ * **反馈错误** turns the same dialog into the feedback form (`POST /dictionary/feedback`): a
+ * reason, and optionally the translation it should have. One dialog with two branches rather than
+ * a second dialog stacked on the first. It needs an account: signed out, the button opens the
+ * sign-in dialog and nothing else.
  *
  * **The switch is a pane swap, not a cut** (M1-020): the body and the action row are keyed on the
  * view and the arriving ones fade in on the pane-swap keyframe — `AuthModal`'s steps, the tier's

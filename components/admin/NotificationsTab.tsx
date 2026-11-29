@@ -399,7 +399,6 @@ ${currentPage}`,
             listKey={listKey}
             rowKey={(item) => item.id}
             loading={history.data === undefined && !history.error}
-            skeletonRows={6}
             {...historyError}
             onRetry={history.error && isRetryable(history.error) ? history.refresh : undefined}
             empty={keyword ? '没有匹配的通知' : '暂无通知记录'}

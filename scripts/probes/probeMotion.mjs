@@ -15,7 +15,7 @@ await withNextFixtureServer({ label: 'perf:motion', readyPath: '/' }, async ({ o
     await cdp.send('Runtime.enable');
     /* Pin standard motion tier and entrance motion: headless Edge reports reduced motion. */
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-      source: `try{localStorage.setItem('picpony_motion','standard');localStorage.setItem('picpony_entrance','true')}catch(e){}`,
+      source: `try{localStorage.setItem('picpony_motion','standard');localStorage.setItem('picpony_entrance_motion','non-blocking')}catch(e){}`,
     });
     await cdp.send('Page.navigate', { url: `${origin}/` });
     await sleep(4000);

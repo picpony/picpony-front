@@ -59,8 +59,8 @@ export function sortOf(value: unknown): ForumSort {
 /** The page size the forum lists at (the backend's default). */
 export const FORUM_PAGE_SIZE = 20;
 
-/** The staff who may remove anybody's post or reply (the original front end's list). */
-export const FORUM_STAFF_ROLES: ReadonlySet<string> = new Set(['admin', 'superadmin', 'super_admin']);
+/** The staff roles that may remove anybody's post or reply (`src/pg/auth.rs`). */
+export const FORUM_STAFF_ROLES: ReadonlySet<string> = new Set(['admin', 'super_admin']);
 
 // ---------------------------------------------------------------------------
 // The backend's rows

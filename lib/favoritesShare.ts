@@ -19,9 +19,10 @@ export async function copyFolderLink(
 ): Promise<boolean> {
   if (readToken() !== token) return false;
   const ownId = Number(readUserInfo()?.id);
+  if (!Number.isSafeInteger(ownId) || ownId <= 0) return false;
   const link = await createShareLink(
     {
-      targetUrl: `${window.location.origin}${sharedFolderHref(ownId > 0 ? ownId : username, folderId)}`,
+      targetUrl: `${window.location.origin}${sharedFolderHref(ownId, folderId)}`,
       title: name,
       desc: `${username} 的收藏夹`,
     },

@@ -32,7 +32,7 @@ export function isFolderPublic(folderId: number, publicIds: readonly number[] | 
  *
  * The public list (`publicFaveFolderIds`) and the default folder (`defaultFaveFolder`) are
  * settings that follow the account (C3), so a change here is the account's on every device — and
- * what `get_profile_fave_folders` and `get_shared_faves` answer visitors with. A folder is public
+ * what `GET /users/{id}/favorite-folders` and `GET /users/{id}/favorites` answer visitors with. A folder is public
  * only while 公开我的收藏 (`showFaves`) is on as well.
  */
 export function useFolderCommands({
@@ -59,7 +59,9 @@ export function useFolderCommands({
   const run = async (folder: FaveFolder, command: FolderCommand) => {
     if (readToken() !== token) return;
     const name = folderLabel(folder);
-    const username = readUserInfo()?.username;
+    const storedUser = readUserInfo();
+    const username = storedUser?.username;
+    const ownerId = Number(storedUser?.id);
     switch (command) {
       case 'default':
         setDefaultFaveFolder(token, folder);
@@ -85,7 +87,7 @@ export function useFolderCommands({
       }
       case 'share':
       case 'copy': {
-        if (typeof username !== 'string' || !username) return;
+        if (!Number.isSafeInteger(ownerId) || ownerId <= 0 || typeof username !== 'string' || !username) return;
         /* 公开我的收藏 is off: no folder can be opened by anyone, and there is nothing to ask —
            the way there is a toast's action, as for the same condition one case above (G3-005). */
         if (!showFaves) {
@@ -110,7 +112,7 @@ export function useFolderCommands({
         if (command === 'share') {
           share({
             kind: 'fave-folder',
-            ownerUsername: username,
+            ownerId,
             folderId: folder.id,
             folderName: name,
           });

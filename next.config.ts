@@ -1,5 +1,4 @@
 import type { NextConfig } from 'next';
-import { upstreamOrigin } from './lib/upstream.server';
 
 /**
  * One id per build, inlined into the client bundle. Names the service worker's static cache: a
@@ -41,14 +40,10 @@ const nextConfig: NextConfig = {
    * the OS, never `require`d, so nothing traces them. A standalone build therefore ships the
    * addon without its libraries: image optimization has no decoder, and Next's optimizer falls
    * back to the **original bytes** rather than failing loudly (measured here: a `w=32` request
-   * answered the 972-byte source unchanged, where `next start` answers an optimized 1499), and
-   * `/mascot-shape` answers 502 and the figure draws its ellipse fallback.
+   * answered the 972-byte source unchanged, where `next start` answers an optimized 1499).
    *
    * `'/*'` because the optimizer is not a route: its trace rides the server entry, and the files
-   * only have to reach `standalone/node_modules/@img/**` once. `sharp`'s own JS is traced by the
-   * optimizer's `require('sharp')` — it is listed too because `/mascot-shape` now imports the
-   * package at runtime (`turbopackIgnore`, see `app/mascot-shape/route.ts`) and so traces none of
-   * it itself; the whole package is ~50 files, so carrying it explicitly costs nothing.
+   * only have to reach `standalone/node_modules/@img/**` once.
    */
   outputFileTracingIncludes: {
     '/*': ['node_modules/sharp/**/*', 'node_modules/@img/**/*'],
@@ -132,8 +127,6 @@ const nextConfig: NextConfig = {
       },
     ];
   },
-  // 以图搜图 API 走服务端代理，避免 dev.picpony.top → picpony.top 的跨域 CORS。
-  // search-api 无状态、不涉及 cookie，rewrites 足矣（区别于 /api/v1 的 route handler）。
   /**
    * The service worker must never be cached. The two failures look identical from outside: the
    * browser satisfying its own update check from the HTTP cache (covered by
@@ -145,12 +138,14 @@ const nextConfig: NextConfig = {
     return [
       {
         /* Everything except the route handlers that answer with a stricter policy of their
-           own (`sandbox; default-src 'none'; frame-ancestors 'none'`): the backend proxy
-           (`/api/v1`), `/relay`, `/share.php` and `/upload/submit`. A policy set here does not add to a handler's own, it replaces it
-           (measured on `share.php`: only this block's `frame-ancestors 'self'` survived), so a
-           handler left inside it loses its sandbox. Each name is matched as a whole first segment
-           (`(?:/|$)`), so `/relayX` or `/share.php.bak` still get the headers (review P1-F2). */
-        source: '/:path((?!(?:api/v1|relay|share\\.php|upload/submit)(?:/|$)).*)',
+           own (`sandbox; default-src 'none'; frame-ancestors 'none'`): `/api/v1/*`, `/api/relay`,
+           `/api/upload/submit`, `/api/search/*` and `/s/*`. A policy set here does not add to a
+           handler's own, it replaces it (so a handler left inside it loses its sandbox). Catch-all
+           and dynamic-segment prefixes require a trailing slash so bare `/api/v1`, `/api/search`
+           and `/s` HTML 404s keep the app's `SECURITY_HEADERS`; exact handlers match whole
+           segments (`(?:/|$)`), so `/search`, `/settings`, `/shop`, `/stats`, `/subscriptions`
+           and `/upload` keep the headers too (review P1-F2). */
+        source: '/:path((?!(?:api/v1/|api/relay(?:/|$)|api/upload/submit(?:/|$)|api/search/|s/)).*)',
         headers: SECURITY_HEADERS,
       },
       {
@@ -163,17 +158,11 @@ const nextConfig: NextConfig = {
       },
     ];
   },
-  async rewrites() {
-    return [
-      {
-        source: '/search-api/:path*',
-        /* The same server-controlled upstream as the /api/v1 handler (review P1-F7). */
-        destination: `${upstreamOrigin()}/search-api/:path*`,
-      },
-    ];
-  },
   images: {
     qualities: [75, 82, 88],
+    /* Cap generated widths to 1920px (skip 2048/3840) to bound optimizer CPU and cache variants
+       when `/_next/image` is allowlisted at the WAF. */
+    deviceSizes: [640, 750, 828, 1080, 1200, 1920],
     /**
      * 31 days. The default (4 hours) is written for images that might change under a stable URL;
      * nothing here does — every optimized variant is keyed on a Derpibooru CDN URL carrying the
@@ -185,20 +174,31 @@ const nextConfig: NextConfig = {
     /*
      * The optimizer's disk cache (`.next/cache/images`) defaults to **half of the free disk**
      * (Next 16 `disk-lru-cache`): `remotePatterns` admits every path under derpicdn's `/img/`,
-     * so anyone can mint new variants (15 widths × 3 qualities × any picture) and grow it until
+     * so anyone can mint new variants (widths × 3 qualities × any picture) and grow it until
      * the panel's disk alarm fires. 4GB holds ~200k thumbnails at ~20KB — every realistic
      * working set — and evicts least-recently-used past that.
      */
     maximumDiskCacheSize: 4 * 1024 ** 3,
+    /* Do not follow redirects and cap single upstream responses to 15 MB so `/_next/image`
+       cannot be used for redirect SSRF or large-body CPU/cache amplification. */
+    maximumRedirects: 0,
+    maximumResponseBody: 15_000_000,
     /*
      * `formats` deliberately left at its default (`['image/webp']`). AVIF is ~20-30% smaller
      * but far more expensive to encode, and this is a self-hosted server with 50 images on the
      * front page — every cold variant makes the *first* visitor wait on an encode. Revisit if
-     * the optimizer ever moves behind a CDN. `deviceSizes`/`imageSizes` likewise left alone:
-     * trimming them cannot reduce what any one visitor downloads and risks a tile picking a
-     * variant a step off; the call sites span 32px avatars to a 1216px banner, nearly the
-     * default range already.
+     * the optimizer ever moves behind a CDN.
      */
+    /*
+     * Restrict local optimization strictly to same-origin media assets (`/api/v1/media/**`, no
+     * query string) so `/_next/image` cannot be pointed at arbitrary local routes or handlers.
+     */
+    localPatterns: [
+      {
+        pathname: '/api/v1/media/**',
+        search: '',
+      },
+    ],
     /*
      * **No image line is on this list, and that is the security of the optimizer** (R8-026).
      * The PicPony worker (147052.xyz) and the CDN (wsrv.nl) are open `?url=` image proxies, and
@@ -208,7 +208,7 @@ const nextConfig: NextConfig = {
      * network, where the visitor's line means nothing, so `FadeInImage` hands it the picture's
      * raw Derpibooru URL (`lib/imageLoader.ts`) and a line is only ever used browser-direct.
      * Derpibooru is pinned to its image paths with no query string (a retry's cache-bust only
-     * ever goes browser-direct); PicPony's own assets keep theirs.
+     * ever goes browser-direct).
      */
     remotePatterns: [
       {
@@ -216,18 +216,6 @@ const nextConfig: NextConfig = {
         hostname: 'derpicdn.net',
         pathname: '/img/**',
         search: '',
-      },
-      {
-        protocol: 'https',
-        hostname: 'picpony.top',
-      },
-      {
-        protocol: 'https',
-        hostname: 'qlogo1.store.qq.com',
-      },
-      {
-        protocol: 'https',
-        hostname: 'qlogo2.store.qq.com',
       },
     ],
     unoptimized: process.env.NODE_ENV === 'development',

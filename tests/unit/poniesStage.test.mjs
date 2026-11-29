@@ -104,8 +104,7 @@ function frameDocument(viewport = { width: 1440, height: 900 }) {
   return { send, measured, calls, told, instances, viewport };
 }
 
-const configs = (...names) =>
-  names.map((name) => ({ name, ini: 'Name,x', baseurl: 'https://picpony.top/assets/ponies/x/' }));
+const configs = (...names) => names.map((name) => ({ name, ini: 'Name,x', baseurl: '/api/v1/ponies/assets/x/' }));
 
 test('the engine measures the frame itself until a stage is sent, and the stage from then on', () => {
   const frame = frameDocument();

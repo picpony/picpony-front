@@ -13,6 +13,7 @@ import {
   mergeVary,
   resolveProxyCacheControl,
 } from '@/lib/proxyHeaders';
+import { isNullBodyStatus, SANDBOX_CSP, SANDBOX_HEADERS, sandboxJsonError } from '@/lib/routeResponse.server';
 import { upstreamOrigin } from '@/lib/upstream.server';
 
 /**
@@ -72,7 +73,7 @@ const ASSISTANT_CHAT_BODY_MAX = 6 * 1024 * 1024;
 const ASSISTANT_CHAT_PATH = /^\/me\/assistant\/(?:chat|conversations\/[^/]+\/turns)$/;
 const BODY_TOO_LARGE = 'request body too large';
 
-/** Admin writes that change what the public site status (`get_site_status`) answers. */
+/** Admin writes that change what the public site status (`GET /bootstrap`) answers. */
 const STATUS_RESOURCES = new Set([
   '/admin/routing-policy',
   '/admin/api-route-policy',
@@ -273,7 +274,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   /* A decoded catch-all segment must stay a segment. URL normalisation removes dots and
      upstream servers may decode escaped separators again, escaping the /api/v1 namespace. */
   if (path?.some((part) => part === '.' || part === '..' || /[/\\%\u0000-\u001f\u007f]/.test(part))) {
-    return Response.json({ error: { code: 'INVALID_PATH', message: '接口路径无效' } }, { status: 400 });
+    return sandboxJsonError(400, 'INVALID_PATH', '接口路径无效');
   }
   const suffix = path?.length ? `/${path.map(encodeURIComponent).join('/')}` : '';
   const target = new URL(`${UPSTREAM_PATH}${suffix}`, UPSTREAM_ORIGIN);
@@ -301,9 +302,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     headers.set(key, value);
   });
   /* The visitor's address, for the backend's per-address limits and logs (`clientAddressHeaders`):
-     validated and appended rather than passed through as the client wrote it. Note: the Rust
-     backend currently limits by its socket peer only (`ConnectInfo`), which behind this proxy is
-     this server; it reads neither header yet. */
+     validated and appended rather than passed through as the client wrote it. The Rust backend
+     trusts these headers from peers listed in `PICPONY_TRUSTED_PROXIES`. */
   const address = clientAddressHeaders(request.headers);
   headers.delete('x-forwarded-for');
   headers.delete('x-real-ip');
@@ -338,19 +338,13 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     } catch (error) {
       const message = error instanceof DOMException ? error.message : '';
       if (message === BODY_TOO_LARGE) {
-        return Response.json(
-          { error: { code: 'BODY_TOO_LARGE', message: '请求内容过大' } },
-          { status: 413, headers: { 'Cache-Control': 'private, no-store' } },
-        );
+        return sandboxJsonError(413, 'BODY_TOO_LARGE', '请求内容过大');
       }
       if (message === BODY_STALLED) {
-        return Response.json(
-          { error: { code: 'BODY_STALLED', message: '请求中断，请检查网络后重试' } },
-          { status: 408, headers: { 'Cache-Control': 'private, no-store' } },
-        );
+        return sandboxJsonError(408, 'BODY_STALLED', '请求中断，请检查网络后重试');
       }
       /* The client went away mid-body; nobody is left to read an answer. */
-      return new Response(null, { status: 499 });
+      return new Response(null, { status: 499, headers: SANDBOX_HEADERS });
     }
   }
 
@@ -404,19 +398,13 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
        Nothing reached the backend as a complete request, so nothing happened there. */
     const reason: unknown = paceController?.signal.reason;
     if (reason instanceof DOMException && reason.message === BODY_STALLED) {
-      return Response.json(
-        { error: { code: 'BODY_STALLED', message: '上传中断，请检查网络后重试' } },
-        { status: 408, headers: { 'Cache-Control': 'private, no-store' } },
-      );
+      return sandboxJsonError(408, 'BODY_STALLED', '上传中断，请检查网络后重试');
     }
-    /* Same shape `app/relay/route.ts` returns for the same condition: `proxyFetch`
+    /* Same shape `app/api/relay/route.ts` returns for the same condition: `proxyFetch`
        (lib/api/client.ts) treats 502 as a failover trigger, which is exactly what it
        would have concluded from the network throw this is standing in for. A timeout
        and a refused connection are one answer here — the line is not answering. */
-    return Response.json(
-      { error: { code: 'UPSTREAM_UNAVAILABLE', message: 'PicPony 接口暂时不可用' } },
-      { status: 502 },
-    );
+    return sandboxJsonError(502, 'UPSTREAM_UNAVAILABLE', 'PicPony 接口暂时不可用');
   }
 
   /* Headers are in: the answer's own body is bounded by the total cap, not the pace. */
@@ -467,7 +455,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     responseHeaders.set('Cache-Control', 'private, no-store');
   }
   responseHeaders.set('X-Content-Type-Options', 'nosniff');
-  responseHeaders.set('Content-Security-Policy', "sandbox; default-src 'none'; frame-ancestors 'none'");
+  responseHeaders.set('Content-Security-Policy', SANDBOX_CSP);
+  responseHeaders.set('X-Robots-Tag', 'noindex, nofollow');
   if (eventStream && upstream.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
     /* The body is already streamed through; keep proxies from collecting it first. */
     responseHeaders.set('Cache-Control', 'no-cache, no-store, no-transform');
@@ -476,8 +465,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     responseHeaders.delete('content-encoding');
   }
 
-  const nullBody =
-    request.method === 'HEAD' || upstream.status === 204 || upstream.status === 205 || upstream.status === 304;
+  const nullBody = request.method === 'HEAD' || isNullBodyStatus(upstream.status);
   if (nullBody && upstream.body) {
     void upstream.body.cancel().catch(() => {});
   }

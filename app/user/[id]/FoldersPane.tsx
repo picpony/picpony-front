@@ -19,7 +19,7 @@ import { FOLDER_GRID, FolderCard, FolderGridSkeleton } from '@/components/favori
 import { OwnerHiddenNote, PaneFailure, PaneHidden, useVisited, type ProfilePaneProps } from './ProfilePaneStates';
 
 /**
- * 收藏夹 — the user's public favourite folders (decision 15, `get_profile_fave_folders`): the
+ * 收藏夹 — the user's public favourite folders (decision 15, `GET /users/{id}/favorite-folders`): the
  * folders the owner chose to make public, each opening its own page, where its pictures are read
  * and filtered. The covers are one search for every folder's newest picture, inside the viewer's
  * content settings like every other picture list. A folder's page left with Back shrinks back into

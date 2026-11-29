@@ -15,11 +15,10 @@ import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import { isPlainActivation } from '@/lib/richTextLinks';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { formatCompactDateTime } from '@/lib/format';
-import { cn, getAssetUrl } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { ICON } from '@/lib/icons';
 import type { UserComment } from '@/lib/types/user';
 import Badge from '@/components/Badge';
-import FadeInImage from '@/components/FadeInImage';
 import Pagination from '@/components/Pagination';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
@@ -34,7 +33,7 @@ import {
 } from './ProfilePaneStates';
 
 function target(comment: UserComment): { href: string; routeHref: string; label: string; icon: React.ReactNode } {
-  return comment.type === 'post'
+  return comment.kind === 'post'
     ? {
         href: `/forum/${comment.target_id}#reply-${comment.id}`,
         routeHref: `/forum/${comment.target_id}`,
@@ -52,7 +51,7 @@ function target(comment: UserComment): { href: string; routeHref: string; label:
 function CommentRow({ comment, token, now }: { comment: UserComment; token: string | null; now: number }) {
   const where = target(comment);
   const when = formatCompactDateTime(comment.created_at, now);
-  const isPost = comment.type === 'post';
+  const isPost = comment.kind === 'post';
 
   const warmImage = (priority: 'background' | 'immediate') => {
     prefetchImageDetail(comment.target_id, { priority })
@@ -139,11 +138,6 @@ function CommentRow({ comment, token, now }: { comment: UserComment; token: stri
         className="absolute inset-0 rounded-[inherit] state-layer transition-ui focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset"
       />
       <div className="pointer-events-none relative flex items-start gap-3 [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
-        {comment.cover_image ? (
-          <div className="relative size-14 shrink-0 overflow-hidden rounded-sm bg-surface-container-highest">
-            <FadeInImage src={getAssetUrl(comment.cover_image)} alt="" fill sizes="56px" className="object-cover" />
-          </div>
-        ) : null}
         <div className="min-w-0 flex-1">
           <div className="mb-1.5 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
             <Badge tone="primary" icon={where.icon}>
@@ -152,7 +146,7 @@ function CommentRow({ comment, token, now }: { comment: UserComment; token: stri
             <span className="text-body-s tabular-nums text-on-surface-variant">{when}</span>
           </div>
           <div className="line-clamp-3 text-body-m text-on-surface wrap-anywhere">
-            <RichTextRenderer content={comment.body} format="bbcode" />
+            <RichTextRenderer content={comment.content} format="bbcode" />
           </div>
         </div>
       </div>
@@ -212,7 +206,7 @@ export default function CommentsPane({ profile, id, own, ready, active, token, n
       )}
       <div className={cn('transition-opacity spring-default-effects', read.isLoading ? 'paging-dim' : 'opacity-100')}>
         {data.comments.map((comment, index) => (
-          <MemoCommentRow key={`${comment.type}-${comment.id}-${index}`} comment={comment} token={token} now={now} />
+          <MemoCommentRow key={`${comment.kind}-${comment.id}-${index}`} comment={comment} token={token} now={now} />
         ))}
       </div>
       {data.totalPages > 1 && (

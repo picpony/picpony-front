@@ -14,7 +14,7 @@ from runtime import launch_browser, output_dir, parse_runner_args
 ROUTES = [
     '/', '/?tab=forum', '/about', '/search?q=pony', '/settings', '/policy',
     '/tasks', '/messages', '/messages?tab=notification', '/messages?tab=interaction', '/messages?tab=chat&to=2',
-    '/favorites', '/favorites/folder/1', '/favorites/shared/fixture/1', '/history', '/block-groups', '/upload',
+    '/favorites', '/favorites/folder/1', '/favorites/shared/1/1', '/history', '/block-groups', '/upload',
     '/forum/create', '/shop', '/subscriptions', '/subscriptions/rainbow%20dash', '/tag-groups', '/tasks/coins',
     '/forum/1', '/pic/1000', '/user/1', '/derpi/user/fixture', '/claim-badge',
     '/missing-route',
@@ -254,7 +254,7 @@ def admin_actions(context, base):
     finally:
         page.close()
     print(
-        'PASS admin behavior: parsed API envelope, stale responses, denied reads/retry, '
+        'PASS admin behavior: parsed API response, stale responses, denied reads/retry, '
         'confirmed audiences, independent mutation locks and preserved drafts',
         flush=True,
     )
@@ -300,7 +300,7 @@ def inspect_route(page, base, output, name, route_path, results, failures):
             page.get_by_role('button', name='发布帖子', exact=True).wait_for(state='visible')
     elif route_path == '/shop':
         page.get_by_text('Fixture item', exact=True).first.wait_for(state='visible')
-    elif route_path == '/favorites/shared/fixture/1':
+    elif route_path == '/favorites/shared/1/1':
         page.locator('main a[href^="/pic/"]').first.wait_for(state='visible')
     elif route_path == '/missing-route':
         page.get_by_role('heading', name='这里什么都没有', exact=True).wait_for(state='visible')

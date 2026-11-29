@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MdCloudUpload, MdKey, MdStarBorder } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
-import { derpiFaves, faveFolders, sessionUser } from '@/lib/resources';
+import { derpiFaves, faveFolders } from '@/lib/resources';
 import { useScreenStateFor } from '@/lib/screenState';
 import { createPagedSequence } from '@/lib/imageSequence';
 import { useListReveal } from '@/lib/listReveal';
@@ -12,7 +12,7 @@ import { LOOKUP_LIMIT } from '@/lib/api/favorites';
 import { freshIndex, importFavourites } from '@/lib/favoritesActions';
 import { resolveDefaultFolder, settled } from '@/lib/favorites';
 import { useSyncedSetting } from '@/lib/settingsSync';
-import { readToken } from '@/lib/hooks';
+import { readToken, useSession } from '@/lib/hooks';
 import { formatCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
 import Button from '@/components/Button';
@@ -60,9 +60,12 @@ function importSentence(
  * batches, with progress and 停止 (`importFavourites`).
  */
 export default function DerpiPane({ token, active }: { token: string; active: boolean }) {
-  const session = useResource(sessionUser, { token });
-  const key = session.data?.kind === 'ok' ? session.data.user.api_key : undefined;
-  const apiKey = session.data ? (typeof key === 'string' && key ? key : null) : undefined;
+  const { user, ready } = useSession();
+  const apiKey = ready
+    ? typeof user?.derpiApiKey === 'string' && user.derpiApiKey
+      ? user.derpiApiKey
+      : null
+    : undefined;
   const [page, setPage] = useScreenStateFor('favorites:derpi', token, 1);
   const read = useResource(derpiFaves, apiKey ? { apiKey, page } : SKIP, {
     keepPrevious: apiKey ?? '',
@@ -197,16 +200,6 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
   const defaultFolderId = folders.length > 0 ? resolveDefaultFolder(folders, stored).id : stored.id;
 
   if (apiKey === undefined) {
-    if (session.error) {
-      return (
-        <ErrorRetry
-          size="pane"
-          title="账号信息加载失败"
-          message={apiErrorMessage(session.error)}
-          onRetry={isRetryable(session.error) ? session.refresh : undefined}
-        />
-      );
-    }
     return <PageLoadingIndicator size="pane" indicatorSize="lg" holdFooter label="正在加载账号信息…" />;
   }
   if (apiKey === null) {
@@ -240,7 +233,7 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
         <div className="mb-4 flex min-h-10 items-center" aria-hidden="true">
           <Skeleton className="h-4 w-20" />
         </div>
-        <ImageGridSkeleton count={PER_PAGE} entrance={false} />
+        <ImageGridSkeleton entrance={false} />
       </div>
     );
   }

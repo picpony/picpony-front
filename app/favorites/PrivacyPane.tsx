@@ -18,7 +18,6 @@ import {
   MdSettings,
 } from 'react-icons/md';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
-import { FAVE_PAGE_SIZE } from '@/lib/favorites';
 import {
   checkPrivacy,
   enterPrivacyScreen,
@@ -128,7 +127,7 @@ export default function PrivacyPane({ token, active }: { token: string; active: 
         <div className="mb-4 flex min-h-10 items-center" aria-hidden="true">
           <Skeleton className="h-4 w-20" />
         </div>
-        <ImageGridSkeleton count={FAVE_PAGE_SIZE} entrance={false} />
+        <ImageGridSkeleton entrance={false} />
       </div>
     );
   } else {

@@ -91,7 +91,7 @@ export default function FeaturedBanner({
   const linkRef = useRef<HTMLAnchorElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const { user, ready } = useSession();
-  const apiKey = typeof user?.api_key === 'string' && user.api_key ? user.api_key : undefined;
+  const apiKey = typeof user?.derpiApiKey === 'string' && user.derpiApiKey ? user.derpiApiKey : undefined;
 
   /* **The server's settings for the hydrating render, the device's from then on** — the same
      hand-off the feed makes with its fingerprint, so the first key agrees with the seed's and

@@ -1,5 +1,5 @@
-import type { ProfileUser } from '@/lib/resources';
-import { isProfileId, profileFromWire, type WireProfile } from '@/lib/profiles';
+import type { ProfileUser } from '@/lib/types/user';
+import { isProfileId } from '@/lib/profiles';
 import { cacheSeconds, createServerMemo } from '@/lib/serverMemo';
 import { upstreamOrigin } from '@/lib/upstream.server';
 
@@ -65,13 +65,13 @@ export const readUserProfile = createServerMemo({
         return PROFILE_MISSING;
       }
       if (!res.ok) return null;
-      const data = (await res.json()) as { user: WireProfile };
+      const data = (await res.json()) as { user: ProfileUser };
 
       /* The key is `userProfile.keyOf({ id })`, the bare id, spelled rather than imported:
          importing `lib/resources` would pull the whole client catalogue into the server bundle
          for one expression. If the key ever changes, this stops matching and the page falls back
          to a client read — the right direction to fail in. */
-      return { key: id, data: profileFromWire(data.user), generatedAt: Date.now() };
+      return { key: id, data: data.user, generatedAt: Date.now() };
     } catch {
       return null;
     }

@@ -233,13 +233,12 @@ def main():
             finally:
                 context.close()
 
-            for saved, expected in (('true', 'hidden'), ('false', 'expanded'), ('invalid', 'expanded')):
-                context = context_for(browser, base, handler, mode=saved, signed_in=False)
-                try:
-                    page = ready(context, base)
-                    assert_mode(page, expected)
-                finally:
-                    context.close()
+            context = context_for(browser, base, handler, mode='invalid', signed_in=False)
+            try:
+                page = ready(context, base)
+                assert_mode(page, 'expanded')
+            finally:
+                context.close()
 
             context = context_for(browser, base, handler, mode='icons', signed_in=False, width=390)
             try:
@@ -319,7 +318,7 @@ def main():
                         assert_mode(page, 'icons')
                 finally:
                     context.close()
-            print('PASS: legacy preferences, phone cycle, icon loading and custom motion isolation', flush=True)
+            print('PASS: invalid preference fallback, phone cycle, icon loading and custom motion isolation', flush=True)
 
             if '--performance' in rest:
                 context = context_for(browser, base, handler, signed_in=False)

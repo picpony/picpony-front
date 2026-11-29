@@ -179,7 +179,6 @@ export default function MessagesAuditTab({ token }: AdminPanelProps) {
           listKey={listKey}
           rowKey={(message) => message.id}
           loading={activeQuery !== null && read.data === undefined && !read.error}
-          skeletonRows={6}
           {...tableError('私信记录加载失败', read.error ? apiErrorMessage(read.error) : undefined)}
           onRetry={read.error && isRetryable(read.error) ? read.refresh : undefined}
           empty={activeQuery ? '没有找到相关的私信记录' : '输入用户 ID 检索，或查看全站私信'}

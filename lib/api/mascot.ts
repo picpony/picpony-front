@@ -1,4 +1,3 @@
-import { ApiError, toApiError } from './errors';
 import { api } from './http';
 import { getAssetUrl } from '@/lib/utils';
 import { parseMascotShape, type MascotShape } from '@/lib/mascot/shapeModel';
@@ -8,7 +7,7 @@ export interface MascotConfig {
   id: string;
   name: string;
   image: string;
-  /** Precomputed silhouette from `GET /mascots` when available; `null` triggers the `/mascot-shape` fallback. */
+  /** Precomputed silhouette from `GET /mascots` when available. */
   shape: MascotShape | null;
   tips: string[];
   mascots: { id: string; name: string }[];
@@ -53,7 +52,7 @@ const lines = (text: string) =>
  * a visitor, so the public list serves both: `auto` (自动 / 随机) picks one of the active mascots
  * here, an explicit id that is no longer active falls back the same way. A mascot's own lines win;
  * the site-wide `tips` (a JSON array) are the fallback. Backend-hosted uploads include a precomputed
- * `shape`, validated here via `parseMascotShape` so `Mascot` skips `/mascot-shape`.
+ * `shape`, validated here via `parseMascotShape`.
  */
 export async function getMascotConfig(selected = 'auto', signal?: AbortSignal): Promise<MascotConfig> {
   const data = await api<{ enabled: boolean; tips: unknown; mascots: MascotRow[] }>('GET', '/mascots', { signal });
@@ -74,18 +73,4 @@ export async function getMascotConfig(selected = 'auto', signal?: AbortSignal): 
     mascots: data.mascots.map((row) => ({ id: String(row.id), name: row.name })),
     tips: own.length ? own : shared,
   };
-}
-
-/** Where the character is in its artwork, read on this server (`app/mascot-shape/route.ts`). */
-export async function getMascotShape(src: string, signal?: AbortSignal): Promise<MascotShape> {
-  let response: Response;
-  try {
-    response = await fetch(`/mascot-shape?src=${encodeURIComponent(src)}`, { signal });
-  } catch (error) {
-    throw toApiError(error);
-  }
-  if (!response.ok) throw new ApiError('http', { status: response.status });
-  const shape = parseMascotShape(await response.json().catch(() => null));
-  if (!shape) throw new ApiError('invalid');
-  return shape;
 }

@@ -24,11 +24,7 @@ const QUEUE_METRICS = [
 
 /**
  * 数据维护: the image-translation queue (`GET /admin/translation`, counted by status) and its two
- * maintenance writes, after which the counts are read again. The image-tag database and PPSync
- * dictionary-package imports this section used to host have no endpoint on the `/api/v1` backend
- * (`image_tags_importer.php` / `tag_sync_importer.php` were not ported), so they are gone with
- * their `/admin/import-tools/*` proxy routes rather than offered against a server that cannot
- * answer them.
+ * maintenance writes, after which the counts are read again.
  */
 export default function ImportToolsTab({ token }: AdminPanelProps) {
   const queue = useCatalogMutation(token);

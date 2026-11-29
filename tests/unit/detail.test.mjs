@@ -20,7 +20,6 @@ const env = installBrowserEnv({
 const markup = await import('@/lib/derpiMarkup.ts');
 const translate = await import('@/lib/api/translate.ts');
 const download = await import('@/lib/download.ts');
-const searchState = await import('@/lib/searchState.ts');
 const sequence = await import('@/lib/imageSequence.ts');
 const comments = await import('@/lib/imageComments.ts');
 const { readableSourceUrl, sourceLinksOf } = await import('@/lib/imageSources.ts');
@@ -203,16 +202,6 @@ test('a download is named by the picture, whichever line carried it, and falls b
   const candidates = download.downloadCandidates(wrapped);
   assert.equal(candidates.at(-1), raw);
   assert.equal(new Set(candidates).size, candidates.length);
-});
-
-test("the original front end's picture link opens the picture, and nothing else does", () => {
-  assert.equal(searchState.legacySharedImageHref('#q=id:232093'), '/pic/232093');
-  assert.equal(searchState.legacySharedImageHref('#q=id%3A5&page=1&sf=first_seen_at&sd=desc'), '/pic/5');
-  assert.equal(searchState.legacySharedImageHref('#q=pony'), null);
-  assert.equal(searchState.legacySharedImageHref('#q=id:5 OR id:6'), null);
-  assert.equal(searchState.legacySharedImageHref('#mode=shared_search&q=id:5'), null);
-  assert.equal(searchState.legacySharedImageHref('#q=id:0'), null);
-  assert.equal(searchState.legacySharedImageHref(''), null);
 });
 
 test('P3-F3: a step past an end skips pages that add nothing and stops at the real end', async () => {

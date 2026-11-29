@@ -95,7 +95,7 @@ Compose the existing components; do not copy their class strings or interaction 
 | Motion | Existing spring APIs; [Component motion](../motion.md) |
 | General mount entrance | `Reveal`, subject to the restrictions below |
 
-Do not use browser confirm/prompt, naked clipboard writes, secure-context-only UUID generation, copied option lists or the retired runtime API aggregate.
+Do not use browser confirm/prompt, naked clipboard writes, secure-context-only UUID generation or copied option lists.
 
 ## Buttons, icons and semantics
 
@@ -311,7 +311,7 @@ The about-page developer-guide wordmark is the documented pointer-only hidden en
 
 ## Dates, subscriptions and uncertain writes
 
-`lib/format.ts` reads and prints Beijing time with fixed `zh-CN`. UTC exceptions use `parseBackendUtcTime`: history `view_time` / `last_view_time`, glossary-history `created_at` and maintenance-password `updated_at`. Unspecified epoch units use the existing magnitude parser. Relative displays use `useNow()`.
+`lib/format.ts` reads and prints Beijing time with fixed `zh-CN`. `parseBackendTime` parses RFC3339 UTC timestamps (including history `viewed_at` / `previous_viewed_at`, glossary-history `created_at` and maintenance-password `updated_at`) as well as Beijing-local dates. Unspecified epoch units use the existing magnitude parser. Relative displays use `useNow()`.
 
 SubscribeButton resolves aliases and the live Derpibooru count before saving. Confirmed share/favourite operations expire the account's task resource; do not increment task progress locally.
 

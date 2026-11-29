@@ -8,7 +8,7 @@ import { userProfile } from '@/lib/resources';
 import { isNotFound, isRetryable } from '@/lib/api/errors';
 import { useNow, useSession } from '@/lib/hooks';
 import { useSyncedSetting } from '@/lib/settingsSync';
-import { defaultProfileTab, withSettings, type ProfileTab } from '@/lib/profiles';
+import { defaultProfileTab, withVisibility, type ProfileTab } from '@/lib/profiles';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import BadgeEquipDialog from '@/components/BadgeEquipDialog';
 import Tabs from '@/components/Tabs';
@@ -60,13 +60,13 @@ export default function ProfileContent({ id, profileSeed }: { id: string; profil
   /* The owner's privacy choices as this device holds them (/settings writes them here first and
      the account a moment later): on their own profile a change shows at once — 已隐藏 on the IP
      line, the note on a hidden tab — where the record, cached for minutes, would lag it. */
-  const ownerSettings = {
+  const ownerVisibility = {
     showUploads: useSyncedSetting('showUploads'),
     showFaves: useSyncedSetting('showFaves'),
     showPosts: useSyncedSetting('showPosts'),
     showComments: useSyncedSetting('showComments'),
-    hideIpLocation: useSyncedSetting('hideIpLocation'),
   };
+  const hideIpLocation = useSyncedSetting('hideIpLocation');
 
   if (profile === undefined && profileRead.error !== undefined) {
     if (isNotFound(profileRead.error) || profileRead.data === null) return <ProfileMissing />;
@@ -84,7 +84,7 @@ export default function ProfileContent({ id, profileSeed }: { id: string; profil
   const canMessage = ready && profile !== undefined && user !== null && !own;
   /* The default tab stays on public data, so the server and every viewer choose the same one. */
   const tab = pickedTab ?? (profile ? defaultProfileTab(profile) : 'uploads');
-  const shown = own && profile ? withSettings(profile, ownerSettings) : profile;
+  const shown = own && profile ? withVisibility(profile, ownerVisibility) : profile;
 
   return (
     <>
@@ -97,6 +97,7 @@ export default function ProfileContent({ id, profileSeed }: { id: string; profil
           <ProfileHeader
             profile={shown}
             own={own}
+            hideIpLocation={own && hideIpLocation}
             canMessage={canMessage}
             now={now}
             onManageBadges={() => setEquipOpen(true)}

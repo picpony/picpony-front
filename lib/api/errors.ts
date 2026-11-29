@@ -175,16 +175,13 @@ export function isAborted(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
 }
 
-/** The HTTP status behind a failure, including the legacy `{ status }` shape. */
+/** The HTTP status behind an `ApiError`, or `undefined`. */
 export function apiErrorStatus(error: unknown): number | undefined {
-  if (error instanceof ApiError) return error.status;
-  const status = (error as { status?: unknown } | null)?.status;
-  return typeof status === 'number' ? status : undefined;
+  return error instanceof ApiError ? error.status : undefined;
 }
 
 export function isNotFound(error: unknown): boolean {
-  if (error instanceof ApiError) return error.notFound;
-  return apiErrorStatus(error) === 404;
+  return error instanceof ApiError && error.notFound;
 }
 
 /** False for answers a retry cannot change — the screen then offers no 重试. */
@@ -198,10 +195,9 @@ const HAN = /[㐀-鿿]/;
 /**
  * The sentence a screen prints for any thrown value — the one status→message helper.
  *
- * An `ApiError` already carries it. Anything else is legacy: a Chinese `Error` message is kept
- * (it was written for a screen), while an engine error (`TypeError: Failed to fetch`, a
- * `SyntaxError` from a JSON parse) never reaches the UI — those become the network sentence
- * or `fallback`.
+ * An `ApiError` already carries it. A local Chinese `Error` message (form/image validation) is
+ * kept, while an engine error (`TypeError: Failed to fetch`, a `SyntaxError` from a JSON parse)
+ * never reaches the UI — those become the network sentence or `fallback`.
  */
 export function apiErrorMessage(error: unknown, fallback: string = FAILURE_MESSAGES.generic): string {
   if (error instanceof ApiError) return error.message;
@@ -209,8 +205,7 @@ export function apiErrorMessage(error: unknown, fallback: string = FAILURE_MESSA
   if (error instanceof TypeError) return FAILURE_MESSAGES.network;
   if (error instanceof Error && HAN.test(error.message)) return error.message;
   if (typeof error === 'string' && HAN.test(error)) return error;
-  const status = apiErrorStatus(error);
-  return status !== undefined ? statusMessage(status) : fallback;
+  return fallback;
 }
 
 /**

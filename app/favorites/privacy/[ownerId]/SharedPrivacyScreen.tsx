@@ -51,10 +51,9 @@ function GateSkeleton({ delay = 0 }: { delay?: number }) {
 }
 
 /**
- * Somebody's privacy space, shared with you — what a privacy share card opens and the original
- * front end's `#shared_privacy:<id>` links lead to. Signed in only (the original refused a
- * signed-out visitor before asking). It reads `get_shared_privacy_faves`; behind the owner's
- * password, it asks for it (`verify_shared_privacy_password`) and reads again.
+ * Somebody's privacy space, shared with you — what a privacy share card opens. Signed in only.
+ * It reads `GET /users/{ownerId}/privacy-favorites`; behind the owner's password, it asks for it
+ * (`POST /users/{ownerId}/privacy-unlocks`) and reads again.
  *
  * An owner who does not exist, a wrong password and a read that failed are three different
  * answers. (Whether the owner has set a password at all the backend does not disclose: a space

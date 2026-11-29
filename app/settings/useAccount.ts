@@ -8,16 +8,24 @@ import { readUserInfo, updateUserInfo, useSession, type StoredUserInfo } from '@
  * The signed-in account as /settings shows it.
  *
  * **The stored session first, the read second.** The session already holds every field the
- * account rows show (the shell folds each `get_user` answer into it), so the rows paint from it at
+ * account rows show (the shell folds each `GET /me` answer into it), so the rows paint from it at
  * once; the read — the same `sessionUser` entry the shell reads, so no second request — only says
  * whether that copy is current. A read that fails is said so above the rows ("账户信息加载失败",
  * with 重试), rather than the rows reporting the email and the API key as missing, which is what
  * they did when this screen held only what its own fetch returned.
  */
+export const EMAIL_PENDING = 'email_pending';
+export const EMAIL_PENDING_VERIFICATION = 'email_pending_verification';
+
+export interface AccountRecord extends StoredUserInfo {
+  [EMAIL_PENDING]?: string;
+  [EMAIL_PENDING_VERIFICATION]?: string;
+}
+
 export interface Account {
   token: string;
-  record: StoredUserInfo;
-  /** `loading` until the first answer of this session; `error` if it failed or was unreadable. */
+  record: AccountRecord;
+  /** `loading` until the first answer of this session; `error` if the read failed. */
   status: 'loading' | 'ready' | 'error';
   error: unknown;
   retry: () => void;
@@ -29,19 +37,15 @@ export function useAccount(): Account | null {
   if (!user || !token) return null;
   const answered = read.data?.kind === 'ok';
   const status: Account['status'] =
-    read.error !== undefined || read.data?.kind === 'unreadable'
-      ? 'error'
-      : answered || !read.isLoading
-        ? 'ready'
-        : 'loading';
-  return { token, record: user, status, error: read.error, retry: read.refresh };
+    read.error !== undefined ? 'error' : answered || !read.isLoading ? 'ready' : 'loading';
+  return { token, record: user as AccountRecord, status, error: read.error, retry: read.refresh };
 }
 
 /**
  * Fold a successful change into the session and the cached read together, for the current account
  * only — so neither a stale read nor a response for a previous login can replay over it.
  */
-export function saveAccountFields(token: string, fields: Record<string, unknown>): boolean {
+export function saveAccountFields(token: string, fields: Partial<AccountRecord>): boolean {
   const current = readUserInfo();
   if (!current || current.token !== token) return false;
   const cached = sessionUser.peek({ token }).data;
@@ -66,15 +70,12 @@ export function profileRevision(record: StoredUserInfo | null): number {
  * address) and `EMAIL_PENDING_VERIFICATION` (the request's id) until the code is accepted, and only
  * the session that asked can confirm it.
  */
-export const EMAIL_PENDING = 'email_pending';
-export const EMAIL_PENDING_VERIFICATION = 'email_pending_verification';
-
 export function emailVerified(record: StoredUserInfo): boolean {
   return text(record.email) !== '';
 }
 
 /** The address change awaiting its code, if this session began one. */
-export function pendingEmailChange(record: StoredUserInfo): { email: string; verification: string } | null {
+export function pendingEmailChange(record: AccountRecord): { email: string; verification: string } | null {
   const email = text(record[EMAIL_PENDING]);
   const verification = text(record[EMAIL_PENDING_VERIFICATION]);
   return email && verification ? { email, verification } : null;

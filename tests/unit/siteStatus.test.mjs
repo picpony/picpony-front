@@ -738,16 +738,17 @@ test('sessionUser consumes embedded equipped_badges in a single GET /me request'
 
 test('P1-F5: the status cache is invalidated by every write to a status field', () => {
   const routeSource = readRepoFile('app/api/v1/[...path]/route.ts');
-  for (const [op, resourcePath] of [
-    ['admin_toggle_maintenance', '/admin/maintenance'],
-    ['admin_toggle_translate', '/admin/translation'],
-    ['admin_toggle_semantic_search', '/admin/semantic-search'],
-    ['admin_save_semantic_cloud', '/admin/semantic-cloud'],
-    ['admin_save_global_api_route_policy', '/admin/api-route-policy'],
-    ['admin_save_global_image_route_policy', '/admin/image-route-policy'],
+  for (const resourcePath of [
+    '/admin/maintenance',
+    '/admin/translation',
+    '/admin/semantic-search',
+    '/admin/semantic-cloud',
+    '/admin/api-route-policy',
+    '/admin/image-route-policy',
   ]) {
-    assert.equal(opOf('PUT', `/api/v1${resourcePath}`), op, `${op} is still PUT ${resourcePath}`);
-    assert.match(routeSource, new RegExp(`'${resourcePath}'`), op);
+    const route = `PUT ${resourcePath}`;
+    assert.equal(opOf('PUT', `/api/v1${resourcePath}`), route, `${route} is matched`);
+    assert.match(routeSource, new RegExp(`'${resourcePath}'`), route);
   }
   assert.match(routeSource, /STATUS_RESOURCES\.has\(resource\)/);
   assert.match(routeSource, /upstream\.ok/);

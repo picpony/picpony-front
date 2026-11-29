@@ -1,3 +1,4 @@
+import { sharedFolderHref } from '@/lib/favorites';
 import { getRawImageUrl } from '@/lib/imageLoader';
 import type {
   Announcement,
@@ -162,7 +163,7 @@ export async function readNotifications(
       id: row.id,
       title: row.title,
       content: row.content,
-      is_read: row.read ? 1 : 0,
+      read: row.read,
       created_at: row.created_at,
     })),
     totalPages: result.totalPages,
@@ -246,7 +247,7 @@ export async function readConversation(
       sender_id: row.sender_id,
       receiver_id: row.receiver_id,
       content: row.content,
-      is_read: row.read_at !== null ? 1 : 0,
+      read_at: row.read_at,
       created_at: row.created_at,
       sender_name: row.sender.username,
       sender_avatar: row.sender.avatar,
@@ -294,22 +295,19 @@ export async function sendMessage(
 }
 
 // ---------------------------------------------------------------------------
-// Share cards — the original front end's wire format, verbatim
+// Share cards
 // ---------------------------------------------------------------------------
 
 /**
  * Something shared into a conversation as a card. The content of the message *is* the card:
  *
  *     [image_share:<imageId>:<encodeURIComponent(thumbUrl)>]
- *     [fave_folder_share:<encodeURIComponent(ownerUsername)>:<folderId>:<encodeURIComponent(folderName)>]
+ *     [fave_folder_share:<ownerId>:<folderId>:<encodeURIComponent(folderName)>]
  *     [privacy_space_share:<ownerId>:<ownerName>]
- *
- * Byte for byte what the original front end sends and matches (its patterns are anchored to the
- * whole message), so a card sent from either front end renders as a card in both.
  */
 export type ShareTarget =
   | { kind: 'image'; imageId: number; thumbUrl: string }
-  | { kind: 'fave-folder'; ownerUsername: string; folderId: number; folderName: string }
+  | { kind: 'fave-folder'; ownerId: number; folderId: number; folderName: string }
   | { kind: 'privacy-space'; ownerId: number; ownerName: string };
 
 /** A positive integer id out of a card's digits, or `null`. */
@@ -352,16 +350,15 @@ export function encodeShare(target: ShareTarget): string {
     case 'image':
       return `[image_share:${target.imageId}:${encodeURIComponent(absoluteImageUrl(target.thumbUrl))}]`;
     case 'fave-folder':
-      return `[fave_folder_share:${encodeURIComponent(target.ownerUsername)}:${target.folderId}:${encodeURIComponent(target.folderName)}]`;
+      return `[fave_folder_share:${target.ownerId}:${target.folderId}:${encodeURIComponent(target.folderName)}]`;
     case 'privacy-space':
-      /* Not encoded, as the original sends it; a closing bracket would end the card early, so it
-         is the one character that cannot pass. */
+      /* A closing bracket would end the card early, so it is replaced with a full-width bracket. */
       return `[privacy_space_share:${target.ownerId}:${target.ownerName.replace(/\]/g, '］')}]`;
   }
 }
 
 const IMAGE_SHARE = /^\[image_share:(\d+):(.*)\]$/;
-const FOLDER_SHARE = /^\[fave_folder_share:([^:]+):(\d+):(.*)\]$/;
+const FOLDER_SHARE = /^\[fave_folder_share:(\d+):(\d+):(.*)\]$/;
 const PRIVACY_SHARE = /^\[privacy_space_share:(\d+):([^\]]+)\]$/;
 
 /** The card a message is, or `null` for an ordinary message. */
@@ -381,11 +378,12 @@ export function parseShare(content: string): ShareTarget | null {
   }
   match = FOLDER_SHARE.exec(value);
   if (match) {
+    const ownerId = idOf(match[1]);
     const folderId = idOf(match[2]);
-    if (folderId === null) return null;
+    if (ownerId === null || folderId === null) return null;
     return {
       kind: 'fave-folder',
-      ownerUsername: safeDecode(match[1]),
+      ownerId,
       folderId,
       folderName: safeDecode(match[3]) || '收藏夹',
     };
@@ -394,15 +392,15 @@ export function parseShare(content: string): ShareTarget | null {
 }
 
 /**
- * Where a card leads. The folder route is `/favorites/shared/[username]/[folderId]`, and the
- * privacy space's `/favorites/privacy/[ownerId]` — both built with the favourites screens.
+ * Where a card leads. The folder route is `/favorites/shared/[ownerId]/[folderId]`, and the
+ * privacy space's `/favorites/privacy/[ownerId]`.
  */
 export function shareHref(target: ShareTarget): string {
   switch (target.kind) {
     case 'image':
       return `/pic/${target.imageId}`;
     case 'fave-folder':
-      return `/favorites/shared/${encodeURIComponent(target.ownerUsername)}/${target.folderId}`;
+      return sharedFolderHref(target.ownerId, target.folderId);
     case 'privacy-space':
       return `/favorites/privacy/${target.ownerId}`;
   }

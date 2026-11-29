@@ -25,20 +25,22 @@ export function assetUrl(value: string): string {
   const result = value.trim();
   if (!result || result.length > 2048 || /[\u0000-\u0020\\]/.test(result))
     throw new ApiError('invalid', { message: '请输入有效的图片地址', retryable: false });
+  if (result.startsWith('/api/v1/')) {
+    if (!/^\/api\/v1\/[\w\-./%]+$/.test(result) || result.includes('..'))
+      throw new ApiError('invalid', { message: '请输入有效的图片地址', retryable: false });
+    return result;
+  }
   let parsed: URL;
   try {
-    parsed = new URL(result, 'https://picpony.top/');
+    parsed = new URL(result);
   } catch {
     throw new ApiError('invalid', { message: '请输入有效的图片地址', retryable: false });
   }
-  /* `https:` only, because that is what the public readers accept: `mascotAsset`
-     (`lib/api/mascot.ts`) returns `''` for any other protocol and `lib/api/desktopPonies.ts`
-     additionally pins the host, both silently. The console used to accept `http://` and even render
-     it in its own list, so an admin saw a picture the site would never show. A bare path still
-     passes — it resolves against `https://picpony.top/` here and through `getAssetUrl` there. */
+  /* Only same-origin `/api/v1/...` paths or explicit `https:` URLs without credentials pass —
+     matching `mascotAsset` (`lib/api/mascot.ts`). */
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password)
     throw new ApiError('invalid', {
-      message: '图片地址须为 HTTPS 地址，且不含账号信息',
+      message: '图片地址须为站内媒体路径或 HTTPS 地址，且不含账号信息',
       retryable: false,
     });
   return result;

@@ -106,7 +106,6 @@ const plainModules = {
   '@/lib/roles': load('lib/roles.ts'),
   '@/lib/profileFields': load('lib/profileFields.ts'),
   '@/lib/validation': load('lib/validation.ts'),
-  '@/lib/flag': load('lib/flag.ts'),
 };
 /* The shop's picture rule is the catalog tools' (review P6-O2). */
 plainModules['@/lib/adminCatalogTools/model'] = load('lib/adminCatalogTools/model.ts', {
@@ -129,7 +128,7 @@ function expandTree(tree, names) {
   return { ...tree, props };
 }
 
-/** `usersQuery`'s value: one `admin_get_users` answer, its rows and the `stats` beside them (G2-019). */
+/** `usersQuery`'s value: one `GET /admin/users` answer, its rows and the `stats` beside them (G2-019). */
 const usersOf = (rows) => ({ rows, stats: null });
 /** `GET /admin/users/{id}`: the editor's account, with the revisions its writes name. */
 const detailOf = (user) => ({
@@ -675,7 +674,7 @@ test('the user editor validates what changed and sends nothing for an untouched 
         return new Promise(() => {});
       },
     },
-    { 'admin-users': usersOf([user]), 'admin-user-detail': detailOf({ ...user, gender: 'male' }) },
+    { 'admin-users': usersOf([user]), 'admin-user-detail': detailOf({ ...user, gender: '男' }) },
   );
   fx.render();
   fx.hooks.effects();
@@ -687,7 +686,7 @@ test('the user editor validates what changed and sends nothing for an untouched 
     return expandTree(table.props.expandedRow(user), ['UserEditor']);
   };
   const gender = find(editor(), (node) => node.type === '@/components/Select:default' && node.props.label === '性别');
-  assert.equal(gender.props.value, '男', "the old admin editor's spelling opens as the vocabulary users write");
+  assert.equal(gender.props.value, '男', 'the stored canonical gender opens unchanged');
 
   adminForm(editor()).props.onSubmit();
   assert.equal(requests.length, 0, 'an untouched form is not a request');
@@ -1135,7 +1134,7 @@ test('team import fills the form from the account, and an obsolete answer cannot
   assert.equal(fx.toasts.length, 0);
 
   button(form(), '导入资料').props.onClick();
-  profileReads[1].resolve({ id: 5, username: '小明', avatar: 'uploads/a.png', role: 'admin' });
+  profileReads[1].resolve({ id: 5, username: '小明', avatar: '/api/v1/media/a', role: 'admin' });
   await settle();
   assert.equal(input(form(), 'label', '成员姓名').props.value, '小明');
   assert.equal(input(form(), 'label', '头衔').props.value, '管理员');
@@ -1296,7 +1295,7 @@ test('a shop item is refused on its own fields, saved with the item body, and ed
     id: 6,
     name: '改名卡',
     description: '',
-    image_url: 'uploads/shop/a.png',
+    image_url: '/api/v1/media/shop-a',
     price: 30,
     stock: 4,
     active: true,
@@ -1363,7 +1362,7 @@ test('a shop item is refused on its own fields, saved with the item body, and ed
   assert.deepEqual(plainOf(payloads.at(-1)), {
     name: '改名卡',
     description: '',
-    image_url: 'uploads/shop/a.png',
+    image_url: '/api/v1/media/shop-a',
     price: 30,
     stock: 4,
     active: false,
@@ -1386,8 +1385,8 @@ const glossaryTags = [1, 2].map((id) => ({
   id,
   en: `tag-${id}`,
   cn: id === 1 ? '标签' : '未翻译',
-  cat: 'general',
-  count: 0,
+  category: 'general',
+  search_count: 0,
   description: '',
   aliases: [],
   restricted: true,
@@ -1437,8 +1436,8 @@ test('a new tag is checked against the dictionary, and a confirmed save clears t
   const form = {
     en: ' Missing-Tag ',
     translations: '缺失, 别名',
-    cat: 'general',
-    count: 3,
+    category: 'general',
+    search_count: 3,
     description: '',
   };
   dialog(fx.render(), 'CreateTagDialog').props.onSave(form);
@@ -1455,8 +1454,8 @@ test('a new tag is checked against the dictionary, and a confirmed save clears t
       en: 'missing-tag',
       cn: '缺失',
       aliases: ['别名'],
-      cat: 'general',
-      count: 3,
+      category: 'general',
+      search_count: 3,
       description: '',
       restricted: false,
     },
@@ -1501,8 +1500,8 @@ test('an edit carries the row flags through, writes an untranslated name as empt
     en: 'tag-1',
     cn: '未翻译',
     aliases: [],
-    cat: 'general',
-    count: 0,
+    category: 'general',
+    search_count: 0,
     description: '',
     restricted: true,
   });
@@ -1529,8 +1528,8 @@ test('the editor sends the tag body: the restricted mark kept, no translation is
     en: 'pony',
     cn: '未翻译',
     aliases: [],
-    cat: 'species',
-    count: 5,
+    category: 'species',
+    search_count: 5,
     description: '',
     restricted: true,
     revision: 4,
@@ -1541,8 +1540,8 @@ test('the editor sends the tag body: the restricted mark kept, no translation is
     en: 'pony',
     cn: '小马',
     aliases: ['马'],
-    cat: 'species',
-    count: 5,
+    category: 'species',
+    search_count: 5,
     description: '',
     restricted: true,
     id: 7,
@@ -1555,10 +1554,10 @@ test('the editor sends the tag body: the restricted mark kept, no translation is
   );
   assert.deepEqual(
     JSON.parse(JSON.stringify(model.parseImport(model.exportText([{ ...tag, cn: '小马', aliases: ['马'] }])).tasks)),
-    [{ en: 'pony', cn: '小马', aliases: ['马'], cat: 'general', count: 0, description: '' }],
+    [{ en: 'pony', cn: '小马', aliases: ['马'], category: 'general', search_count: 0, description: '' }],
     'an export imports again',
   );
-  assert.equal(model.historyTime('2026-09-30 16:30:00'), '2026/10/01 00:30', 'history times are UTC');
+  assert.equal(model.historyTime('2026-09-30T16:30:00Z'), '2026/10/01 00:30', 'history times are RFC 3339');
   assert.equal(model.pageSizeOf('150'), 150);
   assert.equal(model.pageSizeOf('15'), 100);
 });
@@ -1584,8 +1583,8 @@ for (const operation of ['import', 'delete', 'sync']) {
     let tree = await openGlossary(fx);
     if (operation === 'import') {
       dialog(tree, 'BatchImportDialog').props.onImport([
-        { en: 'tag-one', cn: '标签一', aliases: [], cat: 'general', count: 0, description: '' },
-        { en: 'tag-two', cn: '标签二', aliases: [], cat: 'general', count: 0, description: '' },
+        { en: 'tag-one', cn: '标签一', aliases: [], category: 'general', search_count: 0, description: '' },
+        { en: 'tag-two', cn: '标签二', aliases: [], category: 'general', search_count: 0, description: '' },
       ]);
       assert.equal(fx.asked.at(-1).title, '确认批量导入');
       await settle();
@@ -1626,7 +1625,7 @@ test('a bulk write confirmed after leaving the glossary still invalidates lookup
   const fx = fixture('glossary/GlossaryTab', { batchImportDictionaryTags: () => response.promise }, glossaryData());
   const tree = await openGlossary(fx);
   dialog(tree, 'BatchImportDialog').props.onImport([
-    { en: 'new-tag', cn: '新词', aliases: [], cat: 'general', count: 0, description: '' },
+    { en: 'new-tag', cn: '新词', aliases: [], category: 'general', search_count: 0, description: '' },
   ]);
   await flush();
   fx.hooks.dispose();
@@ -1665,8 +1664,8 @@ test('handling a feedback opens its tag under its row, and saving the tag closes
     en: 'tag-2',
     cn: '标签二',
     aliases: [],
-    cat: 'general',
-    count: 0,
+    category: 'general',
+    search_count: 0,
     description: '',
     restricted: true,
   });
@@ -1718,8 +1717,8 @@ test('leaving during a new tag existence read never sends the following save', a
   dialog(fx.render(), 'CreateTagDialog').props.onSave({
     en: 'pony',
     translations: '',
-    cat: 'general',
-    count: 0,
+    category: 'general',
+    search_count: 0,
     description: '',
   });
   fx.hooks.dispose();
@@ -1741,9 +1740,9 @@ test('role choices preserve current values and restrict self, administrator and 
     ordinary.options.some((option) => option.value === 'admin'),
     false,
   );
-  const initial = rules.initialUserForm({ id: 5, username: 'Name', role: 'user', gender: 'male' });
+  const initial = rules.initialUserForm({ id: 5, username: 'Name', role: 'user', gender: '男' });
   assert.equal(initial.gender, '男');
-  assert.equal(rules.userUpdatePayload({ id: 5, username: 'Name', role: 'user', gender: 'male' }, initial, true), null);
+  assert.equal(rules.userUpdatePayload({ id: 5, username: 'Name', role: 'user', gender: '男' }, initial, true), null);
 });
 
 test('a long unpaged response renders one page and resets pagination when its filter changes', () => {
@@ -1790,8 +1789,8 @@ test('glossary bulk toasts say each count that is not zero, and a partial import
     en: 'new-tag',
     cn: '新词',
     aliases: [],
-    cat: 'general',
-    count: 0,
+    category: 'general',
+    search_count: 0,
     description: '',
   };
   find(
@@ -1850,8 +1849,8 @@ test('review P6-F2: a feedback closes only when its own tag is saved, never on a
     en: 'tag-1',
     cn: '标签',
     aliases: [],
-    cat: 'general',
-    count: 0,
+    category: 'general',
+    search_count: 0,
     description: '改了简介',
     restricted: true,
   });
@@ -1864,8 +1863,8 @@ test('review P6-F2: a feedback closes only when its own tag is saved, never on a
   dialog(fx.render(), 'CreateTagDialog').props.onSave({
     en: 'other-tag',
     translations: '别的',
-    cat: 'general',
-    count: 0,
+    category: 'general',
+    search_count: 0,
     description: '',
   });
   await settle();
@@ -1884,8 +1883,8 @@ test('review P6-F2: a feedback closes only when its own tag is saved, never on a
     en: 'tag-2',
     cn: '标签二',
     aliases: [],
-    cat: 'general',
-    count: 0,
+    category: 'general',
+    search_count: 0,
     description: '',
     restricted: true,
   });

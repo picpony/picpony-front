@@ -217,7 +217,6 @@ export default function BlacklistTab({ token }: AdminPanelProps) {
           listKey={paged.listKey}
           rowKey={(item) => item.image_id}
           loading={read.loading}
-          skeletonRows={6}
           {...tableError('屏蔽库加载失败', read.error)}
           onRetry={read.retryable ? read.refresh : undefined}
           empty={keyword ? '没有匹配的屏蔽记录' : '暂无屏蔽记录'}

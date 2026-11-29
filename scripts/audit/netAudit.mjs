@@ -21,7 +21,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { withCdpSession } from '../lib/cdpHarness.mjs';
-import { isPicponyApi, stubFor } from '../lib/fixtures.mjs';
+import { isPicponyApi, isPicponyMedia, stubFor } from '../lib/fixtures.mjs';
 import { createStepActivity } from '../lib/netAuditActivity.mjs';
 import { withNextFixtureServer } from '../lib/nextServer.mjs';
 import { opOf } from '../lib/rustRoutes.mjs';
@@ -69,9 +69,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const API_PATTERNS = [
   { label: 'derpi', test: (u) => /(^|\.)(derpibooru\.org|trixiebooru\.org)$/.test(u.hostname) },
   { label: 'accel', test: (u) => u.hostname === 'picponyapi.147052.xyz' },
-  { label: 'picpony', test: isPicponyApi },
-  { label: 'relay', test: (u) => u.pathname === '/relay' },
-  { label: 'searchapi', test: (u) => u.pathname.startsWith('/search-api/') },
+  { label: 'picpony', test: (u) => isPicponyApi(u) && !isPicponyMedia(u) },
+  { label: 'relay', test: (u) => u.pathname === '/api/relay' },
+  { label: 'searchapi', test: (u) => u.pathname.startsWith('/api/search/') },
 ];
 
 const MEDIA_PATTERNS = [
@@ -79,7 +79,7 @@ const MEDIA_PATTERNS = [
   { label: 'cdn', test: (u) => u.hostname === 'wsrv.nl' },
   { label: 'worker', test: (u) => u.hostname === '147052.xyz' },
   { label: 'next-image', test: (u) => u.pathname === '/_next/image' },
-  { label: 'asset', test: (u) => /(^|\.)picpony\.top$/.test(u.hostname) },
+  { label: 'asset', test: isPicponyMedia },
 ];
 
 function classify(rawUrl) {
@@ -165,7 +165,7 @@ const JOURNEYS = [
   {
     name: 'cold about',
     why: 'one read, no auth — the floor for any screen',
-    steps: [{ label: 'GET /about', navigate: '/about', content: /get_team_members/ }],
+    steps: [{ label: 'GET /about', navigate: '/about', content: /^GET \/team-members$/ }],
   },
   {
     name: 'cold policy',
@@ -176,14 +176,14 @@ const JOURNEYS = [
     name: 'cold favorites',
     why: 'folder covers only; unopened folders, Derpibooru and privacy must not fetch',
     auth: true,
-    steps: [{ label: 'GET /favorites', navigate: '/favorites', content: GALLERY, beside: ['get_faves'] }],
+    steps: [{ label: 'GET /favorites', navigate: '/favorites', content: GALLERY, beside: ['GET /me/favorites'] }],
   },
   {
     name: 'favorites → back → favorites',
     why: 'the screen that had no snapshot at all',
     auth: true,
     steps: [
-      { label: 'GET /favorites', navigate: '/favorites', content: GALLERY, beside: ['get_faves'] },
+      { label: 'GET /favorites', navigate: '/favorites', content: GALLERY, beside: ['GET /me/favorites'] },
       { label: '→ /', click: 'a[href="/"]', content: GALLERY },
       { label: '→ /favorites', click: 'a[href="/favorites"]', content: GALLERY },
       { label: '← back', back: true },
@@ -193,42 +193,42 @@ const JOURNEYS = [
     name: 'cold history',
     why: 'one paged read behind the shell',
     auth: true,
-    steps: [{ label: 'GET /history', navigate: '/history', content: /get_browsing_history/ }],
+    steps: [{ label: 'GET /history', navigate: '/history', content: /^GET \/me\/browsing-history$/ }],
   },
   {
     name: 'cold tasks',
     why: 'one read; the floor for a signed-in screen',
     auth: true,
-    steps: [{ label: 'GET /tasks', navigate: '/tasks', content: /get_tasks/ }],
+    steps: [{ label: 'GET /tasks', navigate: '/tasks', content: /^GET \/me\/tasks$/ }],
   },
   {
     name: 'cold messages',
     why: 'reads for three tabs when one is selected, and the shell polls unread four times',
     auth: true,
-    steps: [{ label: 'GET /messages', navigate: '/messages', content: /get_announcement_history/ }],
+    steps: [{ label: 'GET /messages', navigate: '/messages', content: /^GET \/announcements$/ }],
   },
   {
     name: 'cold shop',
     why: 'public catalogue; browsing without an account must not read a private cart',
-    steps: [{ label: 'GET /shop', navigate: '/shop', content: /get_shop_items/ }],
+    steps: [{ label: 'GET /shop', navigate: '/shop', content: /^GET \/shop\/items$/ }],
   },
   {
     name: 'cold subscriptions',
     why: 'the screen and drawer share one subscription read',
     auth: true,
-    steps: [{ label: 'GET /subscriptions', navigate: '/subscriptions', content: /get_tag_subscriptions/ }],
+    steps: [{ label: 'GET /subscriptions', navigate: '/subscriptions', content: /^GET \/me\/tag-subscriptions$/ }],
   },
   {
     name: 'cold tag groups',
     why: 'one group-list read, without opening an editor or searching its pictures',
     auth: true,
-    steps: [{ label: 'GET /tag-groups', navigate: '/tag-groups', content: /get_tag_groups/ }],
+    steps: [{ label: 'GET /tag-groups', navigate: '/tag-groups', content: /^GET \/me\/tag-groups$/ }],
   },
   {
     name: 'cold coin ledger',
     why: 'one ledger read, without fetching the parent task screen',
     auth: true,
-    steps: [{ label: 'GET /tasks/coins', navigate: '/tasks/coins', content: /get_coin_transactions/ }],
+    steps: [{ label: 'GET /tasks/coins', navigate: '/tasks/coins', content: /^GET \/me\/coins\/transactions$/ }],
   },
 ];
 
@@ -239,25 +239,20 @@ const JOURNEYS = [
 const NO_SIBLINGS = new Set();
 
 const CHROME_READS = new Set([
-  'get_user',
-  'get_my_badges',
-  'get_unread_counts',
-  'get_announcement',
-  'get_tag_subscriptions',
-  'get_mascot_config',
-  'get_mascots_list',
-  'get_my_ponies',
+  'GET /me',
+  'GET /me/badges',
+  'GET /me/unread-counts',
+  'GET /announcements/latest',
+  'GET /me/tag-subscriptions',
+  'GET /me/mascot-config',
+  'GET /mascots',
+  'GET /me/ponies',
 ]);
 
-const UNCOUNTED = new Set(['track_visitor']);
+const UNCOUNTED = new Set(['POST /site-visits']);
 
-/** Server reads made on every document regardless of route. */
-const SERVER_EVERY_ROUTE = new Set([
-  'get_maintenance_status',
-  'get_public_maintenance_status',
-  'get_website_routing_policy',
-  'get_public_blacklist',
-]);
+/** Server reads excluded from per-route counts (multi-page blocklist & standalone SSR fallbacks). */
+const SERVER_EVERY_ROUTE = new Set(['GET /maintenance-status', 'GET /routing-policy', 'GET /image-blocklist']);
 
 function computeRounds(entries, beside = NO_SIBLINGS) {
   const outside = (entry) => CHROME_READS.has(entry.name) || beside.has(entry.name);
@@ -419,7 +414,6 @@ async function resetSession(cdp, origin, { auth = false } = {}) {
     token: 'netaudit-fixture-token',
     id: 1,
     username: 'fixture',
-    api_key: 'netaudit-fixture-key',
     role: 'user',
   });
   await cdp.evaluate(
@@ -502,7 +496,7 @@ try {
               const result = await runStep(cdp, step, origin, LIVE ? null : serverReads);
               if (!LIVE) {
                 const filterReads = serverReads.filter(
-                  (name) => name === 'get_block_tags' || name === 'get_site_bootstrap',
+                  (name) => name === 'GET /filters/block-tags' || name === 'GET /bootstrap',
                 ).length;
                 if (filterReads > 1) fail(journey.name, `${result.label} duplicated the public filter-definition read`);
                 if (step.navigate && filterReads === 0) {

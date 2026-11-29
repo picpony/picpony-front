@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { LS_KEYS, MEDIA } from './constants';
 import { getImageHeroRuntime, interruptImageHero } from './hero/runtime';
+import type { MeUser } from './types/user';
 
 /**
  * Subscribes to a media query. useSyncExternalStore over useState + an
@@ -82,17 +83,19 @@ export function useStoredBoolean(key: string, fallback = false): boolean {
 }
 
 /**
- * The stored session, as a plain function: the one reader of the localStorage
- * user_info JSON, so nothing hand-parses it (and every call site gets the
- * window guard for free). A function rather than a hook because many call
- * sites read credentials at event time; rendering uses `useSession` below.
+ * The stored session (`LS_KEYS.userInfo`): the bearer/CSRF tokens, the canonical Rust `GET /me`
+ * fields once hydrated, and the device-local Derpibooru API key (`derpiApiKey`, mirrored in
+ * `LS_KEYS.derpiApiKey` because Rust never echoes stored upstream keys).
  */
-export type StoredUserInfo = {
+export interface StoredUserInfo extends Partial<MeUser> {
   token: string;
   /** The session's CSRF token (`csrf_token` from sign-in), sent as `X-CSRF-Token` on every write. */
   csrfToken?: string;
-  [key: string]: unknown;
-};
+  /** Derived convenience level (`Math.floor(experience / 100) + 1`), kept alongside `experience`. */
+  level?: number;
+  /** Device-local Derpibooru API key for direct client Derpibooru requests. */
+  derpiApiKey?: string;
+}
 
 function readSessionText(): string | null {
   if (typeof window === 'undefined') return null;
@@ -124,20 +127,36 @@ export function readUserInfo(): StoredUserInfo | null {
   return parseSession(readSessionText());
 }
 
-/** A profile response may omit credentials. Only an explicit empty string
- * clears a binding; absent/null fields retain the current account's values. */
-export function resolveDerpiCredentials(
-  incoming: Record<string, unknown>,
-  current: Record<string, unknown> | null,
-): { api_key: string; derpi_user_id: string; derpi_username: string } {
-  const key = incoming.api_key ?? current?.api_key;
-  const id = incoming.derpi_user_id ?? current?.derpi_user_id;
-  const username = incoming.derpi_username ?? current?.derpi_username;
+/**
+ * Merges a fresh `GET /me` payload onto the current device session, keeping only the three
+ * device-local credentials (`token`, `csrfToken`, `derpiApiKey`) that `/me` never returns.
+ */
+export function mergeSessionUser(stored: StoredUserInfo, incoming: MeUser): StoredUserInfo {
   return {
-    api_key: typeof key === 'string' ? key : '',
-    derpi_user_id: typeof id === 'string' || typeof id === 'number' ? String(id) : '',
-    derpi_username: typeof username === 'string' ? username : '',
+    ...incoming,
+    level: Math.floor(incoming.experience / 100) + 1,
+    token: stored.token,
+    ...(stored.csrfToken ? { csrfToken: stored.csrfToken } : {}),
+    ...(stored.derpiApiKey ? { derpiApiKey: stored.derpiApiKey } : {}),
   };
+}
+
+/** The device-local Derpibooru API key for direct client-side Derpibooru requests, or `null`. */
+export function readDerpiApiKey(): string | null {
+  const fromSession = readUserInfo()?.derpiApiKey?.trim();
+  if (fromSession) return fromSession;
+  if (typeof window === 'undefined') return null;
+  try {
+    return localStorage.getItem(LS_KEYS.derpiApiKey)?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Updates the device-local Derpibooru API key on the active session and mirrors `LS_KEYS.derpiApiKey`. */
+export function writeDerpiApiKey(token: string, apiKey: string | null): boolean {
+  const trimmed = apiKey?.trim() ?? '';
+  return updateUserInfo(token, { derpiApiKey: trimmed || undefined });
 }
 
 function subscribeSession(listener: () => void) {
@@ -174,7 +193,7 @@ export function useSession() {
  */
 export const SESSION_STORAGE_BLOCKED = '浏览器禁用了本地存储，无法保持登录';
 
-/** Publish a new login and its API key together before starting account reads.
+/** Publish a new login and its device-local Derpibooru key before starting account reads.
  * Throws a readable Chinese `Error` when storage is refused, rather than the engine's
  * `SecurityError`. */
 export function writeUserInfo(user: StoredUserInfo): void {
@@ -183,8 +202,9 @@ export function writeUserInfo(user: StoredUserInfo): void {
   if (clearedToken === user.token) clearedToken = null;
   try {
     localStorage.setItem(LS_KEYS.userInfo, serialised);
-    if (typeof user.api_key === 'string' && user.api_key) {
-      localStorage.setItem(LS_KEYS.derpiApiKey, user.api_key);
+    const key = typeof user.derpiApiKey === 'string' ? user.derpiApiKey.trim() : '';
+    if (key) {
+      localStorage.setItem(LS_KEYS.derpiApiKey, key);
     } else {
       localStorage.removeItem(LS_KEYS.derpiApiKey);
     }
@@ -195,10 +215,11 @@ export function writeUserInfo(user: StoredUserInfo): void {
 }
 
 /** Merge a response into the current account only. */
-export function updateUserInfo(token: string, patch: Record<string, unknown>): boolean {
+export function updateUserInfo(token: string, patch: Partial<StoredUserInfo>): boolean {
   const current = readUserInfo();
   if (!current || current.token !== token) return false;
-  const next = { ...current, ...patch, token };
+  const next: StoredUserInfo = { ...current, ...patch, token };
+  if (!next.derpiApiKey) delete next.derpiApiKey;
   const serialised = JSON.stringify(next);
   if (serialised === readSessionText()) return true;
   writeUserInfo(next);

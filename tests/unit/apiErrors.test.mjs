@@ -68,10 +68,11 @@ test('apiErrorMessage keeps Chinese sentences and never shows an engine error', 
   assert.equal(apiErrorMessage(new Error('收藏夹加载失败')), '收藏夹加载失败');
   assert.equal(apiErrorMessage(new Error('Cannot read properties of null')), FAILURE_MESSAGES.generic);
   assert.equal(apiErrorMessage(new SyntaxError('Unexpected token <'), '帖子加载失败'), '帖子加载失败');
-  assert.equal(apiErrorMessage({ status: 429 }), '请求过于频繁，请稍后再试', 'the legacy status shape still reads');
+  assert.equal(apiErrorMessage({ status: 429 }), FAILURE_MESSAGES.generic, 'plain objects are not ApiErrors');
   assert.equal(apiErrorMessage(new DOMException('stop', 'AbortError')), FAILURE_MESSAGES.aborted);
   assert.equal(isAborted(new DOMException('stop', 'AbortError')), true);
-  assert.equal(isNotFound({ status: 404 }), true);
+  assert.equal(isNotFound(new ApiError('http', { status: 404 })), true);
+  assert.equal(isNotFound({ status: 404 }), false);
   assert.equal(isRetryable(new DOMException('stop', 'AbortError')), false);
   const abort = new DOMException('stop', 'AbortError');
   assert.equal(toApiError(abort), abort, 'a cancellation stays the caller’s own error');

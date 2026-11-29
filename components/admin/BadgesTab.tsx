@@ -548,7 +548,6 @@ function LinksPane({
               listKey={paged.listKey}
               rowKey={(link) => link.id}
               loading={!asked || links.loading}
-              skeletonRows={4}
               {...tableError('领取链接加载失败', links.error)}
               onRetry={links.retryable ? links.refresh : undefined}
               empty="暂无领取链接"

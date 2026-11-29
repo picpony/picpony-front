@@ -431,8 +431,10 @@ test('a picture is checked before it is sent: kind, size, and a GIF is never red
     throw new Error('cannot decode');
   };
   await assert.rejects(images.prepareForumImage(file('image/heic', 6 * 1024 * 1024)), /无法在浏览器中压缩/);
+  assert.equal(images.storedAssetPath(`/api/v1/media/${'a'.repeat(64)}`), `/api/v1/media/${'a'.repeat(64)}`);
+  env.window.location = { origin: 'https://app.invalid' };
   assert.equal(
-    images.storedAssetPath(`https://picpony.top/api/v1/media/${'a'.repeat(64)}`),
+    images.storedAssetPath(`https://app.invalid/api/v1/media/${'a'.repeat(64)}`),
     `/api/v1/media/${'a'.repeat(64)}`,
   );
   assert.equal(images.storedAssetPath('https://derpicdn.net/a.png'), 'https://derpicdn.net/a.png');
@@ -479,7 +481,7 @@ test('P4-F4: a large PNG is redrawn as a PNG when that fits, and only flattened 
 /* ----- words ---------------------------------------------------------------------------------- */
 
 test('a quote is built from the words it answers: no tags, no nested quote, no cut mid-tag (R6-031)', () => {
-  const quoted = text.replyQuote('fl"utter]shy', '[quote="a"]旧的[/quote]逆天图？[img]/uploads/forum/x.png[/img]');
+  const quoted = text.replyQuote('fl"utter]shy', '[quote="a"]旧的[/quote]逆天图？[img]/api/v1/media/x[/img]');
   assert.match(quoted, /^\[quote="fluttershy"\]\n/);
   assert.doesNotMatch(quoted, /\[img\]|旧的/);
   assert.match(quoted, /逆天图？/);
@@ -540,7 +542,7 @@ test('a draft is kept per account and per post, and an empty one is not kept (R6
   }
 });
 
-test('the original front end’s draft is adopted once, by the first account to write', () => {
+test('a legacy bare forum_post_draft key is ignored rather than adopted', () => {
   env.localStorage.setItem(
     'forum_post_draft',
     JSON.stringify({
@@ -549,18 +551,9 @@ test('the original front end’s draft is adopted once, by the first account to 
       content: '<p><br></p>',
       category: 'commission',
       commissionLink: 'https://x.test',
-      taggroupsDescription: '',
-      draftImages: ['/uploads/forum/a.png'],
     }),
   );
-  const adopted = drafts.readDraft('1', null);
-  assert.equal(adopted.title, '旧草稿');
-  assert.equal(adopted.category, 'commission');
-  assert.equal(adopted.commissionLink, 'https://x.test');
-  assert.deepEqual(adopted.images, [], 'its pictures were staged on the old backend, which the new one refuses');
-  assert.equal(env.localStorage.getItem('forum_post_draft'), null, 'removed once it is this account’s');
-  assert.equal(drafts.readDraft('2', null), null, 'and nobody else adopts it');
-  assert.equal(drafts.readDraft('1', null).title, '旧草稿');
+  assert.equal(drafts.readDraft('1', null), null);
 });
 
 /* ----- components, through the shared VM loader + React harness -------------------------------- */
@@ -671,7 +664,7 @@ test('the post form checks every field, blocks on an upload, sends once and keep
 
   byLabel(tree, '标题').props.onChange({ target: { value: '一个足够长的标题' } });
   tree = hooks.render(() => PostComposer(props));
-  byType(tree, 'DynamicComponent').props.onChange(`[img]https://picpony.top/api/v1/media/${'c'.repeat(64)}[/img]正文`);
+  byType(tree, 'DynamicComponent').props.onChange(`[img]https://app.invalid/api/v1/media/${'c'.repeat(64)}[/img]正文`);
   byType(tree, 'DynamicComponent').props.onUploaded(`/api/v1/media/${'c'.repeat(64)}`);
   byType(tree, 'CoverField').props.onBusyChange(true);
   tree = hooks.render(() => PostComposer(props));
@@ -694,7 +687,7 @@ test('the post form checks every field, blocks on an upload, sends once and keep
       title: '一个足够长的标题',
       excerpt: '',
       category: 'discussion',
-      content: `[img]https://picpony.top/api/v1/media/${'c'.repeat(64)}[/img]正文`,
+      content: `[img]https://app.invalid/api/v1/media/${'c'.repeat(64)}[/img]正文`,
       commission_link: '',
       cover_image: `/api/v1/media/${'c'.repeat(64)}`,
       shared_groups: null,
@@ -1208,7 +1201,6 @@ test('edit page ignores summary previews and waits for the full forumThread payl
       fallbackProxy: true,
       overrides: {
         ...hooks.dependencies,
-        'next/navigation': { useParams: () => ({ id: '77' }) },
         '@/components/Button': { default: 'Button' },
         '@/components/EmptyState': { default: 'EmptyState' },
         '@/components/ErrorRetry': { default: 'ErrorRetry' },
@@ -1240,7 +1232,8 @@ test('edit page ignores summary previews and waits for the full forumThread payl
         '@/lib/resources': { forumThread: { invalidate: () => {} } },
       },
     });
-    return hooks.render(() => EditForumPostPage());
+    const params = Object.assign(Promise.resolve({ id: '77' }), { status: 'fulfilled', value: { id: '77' } });
+    return hooks.render(() => EditForumPostPage({ params }));
   };
 
   // While full thread is still loading, a summary preview MUST NOT open PostComposer.

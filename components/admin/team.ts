@@ -7,9 +7,9 @@
  *
  * **A member is linked by binding an account** (R9-022): 关联站内用户 ID sets `user_id`, which is the
  * binding (/about shows the account's current avatar and links its profile from it). The backend
- * accepts only an http(s) address in `link_url` — the old `user:<id>` pseudo-link is refused — so a
- * bound member saves an empty `link_url`. A stored external link is kept as it is while no account
- * is bound — it was somebody's data — and is dropped only by binding one.
+ * accepts only an http(s) address in `link_url`, so a bound member saves an empty `link_url`. A
+ * stored external link is kept as it is while no account is bound — it was somebody's data — and
+ * is dropped only by binding one.
  */
 
 import { roleInfo, type Role } from '@/lib/roles';
@@ -60,10 +60,10 @@ export function teamForm(member?: TeamMemberRow | null): TeamFormValues {
   };
 }
 
-/** A stored link that is not an account link — somebody's homepage the form does not edit. */
+/** A stored external homepage link the form preserves while no account is bound. */
 export function externalLink(link: string | null | undefined): string | null {
   const value = (link ?? '').trim();
-  return value && !value.startsWith('user:') ? value : null;
+  return value || null;
 }
 
 /** The card's stored link for a member bound to `userId` (0 for none): a binding needs none. */

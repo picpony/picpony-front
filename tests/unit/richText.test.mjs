@@ -11,7 +11,7 @@ requireTypeStripping('richText.test');
 
 const bb = await import('@/lib/bbcode.ts');
 const { remarkHardBreaks } = await import('@/lib/markdownBreaks.ts');
-const { inAppHref, isInternalHref } = await import('@/lib/richTextLinks.ts');
+const { inAppHref, isAppPath, isInternalHref } = await import('@/lib/richTextLinks.ts');
 
 test('an empty paragraph is dropped, the text around it kept (R6-050)', () => {
   assert.equal(bb.bbcodeToSafeHtml('[div][p][br][/p]\n[p]after[/p]\n[/div]'), '<div><p>after</p></div>');
@@ -42,10 +42,7 @@ test('the original front end’s alignment and highlight render, and a colour is
     '<p><span style="color:#f00;background-color:#000;">both</span></p>',
   );
   assert.equal(bb.bbcodeToHtml('[center]c[/center]'), '<p style="text-align:center;">c</p>');
-  assert.equal(
-    bb.bbcodeToHtml('[img]/uploads/forum/a.png[/img]'),
-    '<p><img src="https://picpony.top/uploads/forum/a.png" alt="" /></p>',
-  );
+  assert.equal(bb.bbcodeToHtml('[img]/api/v1/media/a[/img]'), '<p><img src="/api/v1/media/a" alt="" /></p>');
 });
 
 test('a colour is a colour: functional forms pass, a bare function name and anything else do not', () => {
@@ -71,13 +68,10 @@ test('pictures: responsive sources from the hook, a zoom button outside links, l
     srcSet: `${src} 1x`,
     sizes: '100vw',
   });
-  const html = bb.bbcodeToSafeHtml('[img]/uploads/forum/a.png[/img]', { image, zoomable: true });
+  const html = bb.bbcodeToSafeHtml('[img]/api/v1/media/a[/img]', { image, zoomable: true });
   assert.match(html, /^<button type="button" class="rt-image" data-rt-zoom="" aria-label="查看大图"><img /);
-  assert.match(
-    html,
-    /src="\/_next\/image\?url=https%3A%2F%2Fpicpony\.top%2Fuploads%2Fforum%2Fa\.png&amp;w=828&amp;q=75"/,
-  );
-  assert.match(html, /srcset="https:\/\/picpony\.top\/uploads\/forum\/a\.png 1x" sizes="100vw"/);
+  assert.match(html, /src="\/_next\/image\?url=%2Fapi%2Fv1%2Fmedia%2Fa&amp;w=828&amp;q=75"/);
+  assert.match(html, /srcset="\/api\/v1\/media\/a 1x" sizes="100vw"/);
   assert.match(html, /loading="lazy" decoding="async" data-loading=""/);
   /* Inside a link the link takes the press: no second control inside it. */
   const linked = bb.bbcodeToSafeHtml('[url=https://example.test/][img]https://example.test/a.png[/img][/url]', {
@@ -99,34 +93,91 @@ test('an internal link navigates in place; an external one opens beside the app 
   );
 });
 
-test('the original front end’s links lead to this app’s routes: a picture, a shared search or tag group, a thread', () => {
+test('canonical in-app links resolve to app routes; short links, API and external URLs stay outside the app', () => {
   const site = 'https://picpony.top';
-  assert.equal(inAppHref(`${site}/#q=id:5`), '/pic/5');
-  /* A shared tag group is its tags as a search, from the person who shared it. */
-  const group = new URL(
-    inAppHref(
-      `${site}/#mode=shared_tag_group&user=${encodeURIComponent('小明')}&q=${encodeURIComponent('fluttershy, safe')}`,
-    ),
-    site,
-  );
-  assert.equal(group.pathname, '/search');
-  assert.equal(group.searchParams.get('q'), 'fluttershy, safe');
-  assert.equal(group.searchParams.get('from'), '小明');
-  assert.equal(inAppHref(`${site}/#mode=shared_search&user=x&q=*`), '/search');
-  assert.equal(inAppHref(`${site}/?post=21`), '/forum/21');
-  assert.equal(inAppHref(`${site}/index.html`), '/');
   assert.equal(inAppHref('/forum/21?page=2'), '/forum/21?page=2');
   assert.equal(inAppHref('https://www.picpony.top/user/3'), '/user/3');
-  /* The backend's own files and endpoints, and anybody else's site, are the browser's. */
-  assert.equal(inAppHref(`${site}/uploads/forum/a.png`), null);
-  assert.equal(inAppHref(`${site}/api.php?action=x`), null);
+  assert.equal(inAppHref(`${site}/pic/5`), '/pic/5');
+  assert.equal(inAppHref(`${site}/favorites/shared/7/3?page=2`), '/favorites/shared/7/3?page=2');
+  assert.equal(inAppHref(`${site}/search?q=pony`), '/search?q=pony');
+  assert.equal(inAppHref(`${site}/settings`), '/settings');
+  assert.equal(inAppHref(`${site}/shop`), '/shop');
+  assert.equal(inAppHref(`${site}/stats`), '/stats');
+  assert.equal(inAppHref(`${site}/subscriptions/pony`), '/subscriptions/pony');
+  /* Route handlers, API endpoints, and anybody else's site stay outside in-app routing. */
+  assert.equal(inAppHref(`${site}/api/v1/media/a`), null);
+  assert.equal(inAppHref(`${site}/s/AbCdEfGhIjKlMnOpQrStUvWx`), null);
+  assert.equal(inAppHref(`${site}/s`), null);
+  assert.equal(inAppHref(`${site}/s/`), null);
+  assert.equal(inAppHref(`${site}/S/AbCdEfGhIjKlMnOpQrStUvWx`), null);
+  assert.equal(inAppHref(`${site}/api/relay?url=x`), null);
+  assert.equal(inAppHref(`${site}/api/upload/submit`), null);
+  assert.equal(inAppHref(`${site}/api/search/api/upload-search`), null);
   assert.equal(inAppHref('https://example.test/forum/21'), null);
   assert.equal(inAppHref('javascript:alert(1)'), null);
   /* The page's own origin counts, read at the event (a preview deployment, localhost). */
   assert.equal(inAppHref('http://localhost:3101/forum/5', 'http://localhost:3101'), '/forum/5');
   assert.equal(isInternalHref('//example.test/x'), false);
-  assert.equal(isInternalHref('/uploads/x.png'), false);
+  assert.equal(isInternalHref('/api/v1/media/x'), false);
+  assert.equal(isInternalHref('/api/relay?url=x'), false);
+  assert.equal(isInternalHref('/api/upload/submit'), false);
+  assert.equal(isInternalHref('/api/search/api/upload-search'), false);
+  assert.equal(isInternalHref('/s/AbCdEfGhIjKlMnOpQrStUvWx'), false);
+  assert.equal(isInternalHref('/s'), false);
+  assert.equal(isInternalHref('/S/abc'), false);
+  assert.equal(isInternalHref('/search?q=pony'), true);
+  assert.equal(isInternalHref('/settings'), true);
+  assert.equal(isInternalHref('/shop'), true);
+  assert.equal(isInternalHref('/stats'), true);
+  assert.equal(isInternalHref('/subscriptions'), true);
+  assert.equal(isInternalHref('/upload'), true);
   assert.equal(isInternalHref('https://picpony.top/forum/5'), true);
+});
+
+test('isAppPath excludes BFF handlers, short links, Next internals and static PWA/companion assets', () => {
+  for (const excluded of [
+    '/api',
+    '/api/',
+    '/api/v1/me',
+    '/API/V1/me',
+    '/api/relay',
+    '/api/relay?url=x',
+    '/api/upload/submit',
+    '/api/search/api/upload-search',
+    '/api.php',
+    '/s',
+    '/s/',
+    '/s/abc',
+    '/S/abc',
+    '/_next',
+    '/_next/static/x',
+    '/companions',
+    '/companions/a',
+    '/sw.js',
+    '/offline.html',
+    '/manifest.webmanifest',
+    'search',
+  ]) {
+    assert.equal(isAppPath(excluded), false, excluded);
+  }
+  for (const app of [
+    '/',
+    '/search',
+    '/search?q=pony',
+    '/settings',
+    '/shop',
+    '/stats',
+    '/subscriptions',
+    '/subscriptions/pony',
+    '/upload',
+    '/forum/12',
+    '/pic/42',
+    '/user/3',
+    '/favorites/folder/1',
+    '/admin',
+  ]) {
+    assert.equal(isAppPath(app), true, app);
+  }
 });
 
 test('P2-F5: a link the browser resolves to another host is never internal', () => {
@@ -157,10 +208,10 @@ test('plain text comes from the parse tree: pictures are words, quotes are left 
   assert.equal(bb.bbcodeToPlainText(reply), '我也要撸肚皮');
   assert.equal(bb.bbcodeToPlainText(reply, { quotes: true }), '吃一半开始互撸对方肚皮了() 我也要撸肚皮');
   assert.equal(
-    bb.bbcodeToPlainText('逆天图？一大堆欸。[img]/uploads/forum/forum_6a40.png[/img]'),
+    bb.bbcodeToPlainText('逆天图？一大堆欸。[img]/api/v1/media/forum_6a40[/img]'),
     '逆天图？一大堆欸。 [图片]',
   );
-  assert.equal(bb.bbcodeToPlainText('[img]/a.png[/img]', { images: 'drop' }), '');
+  assert.equal(bb.bbcodeToPlainText('[img]/api/v1/media/a[/img]', { images: 'drop' }), '');
   assert.equal(bb.bbcodeToPlainText('[url=https://example.test/]链接文字[/url]'), '链接文字');
   assert.equal(bb.bbcodeToPlainText('a[br]b', { singleLine: false }), 'a\nb');
   /* Code points, not UTF-16 units: an emoji at the cut survives whole. */
@@ -171,10 +222,7 @@ test('plain text comes from the parse tree: pictures are words, quotes are left 
 });
 
 test('the first picture a text shows is its cover, as written', () => {
-  assert.equal(
-    bb.firstImageOf('text [b][img]/uploads/forum/a.png[/img][/b] [img]/b.png[/img]'),
-    '/uploads/forum/a.png',
-  );
+  assert.equal(bb.firstImageOf('text [b][img]/api/v1/media/a[/img][/b] [img]/api/v1/media/b[/img]'), '/api/v1/media/a');
   assert.equal(bb.firstImageOf('[code][img]/not-a-picture.png[/img][/code]'), null);
   assert.equal(bb.firstImageOf('no pictures'), null);
 });

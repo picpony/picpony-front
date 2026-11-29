@@ -86,7 +86,7 @@ import * as tagGroupApi from '@/lib/api/tagGroups';
 import { mirrorBlockGroups } from '@/lib/blockGroupMirror';
 import { COOKIE_KEYS, LS_KEYS } from '@/lib/constants';
 import { readUserInfo } from '@/lib/hooks';
-import { faveOwnerOf, type FaveOwner } from '@/lib/favorites';
+import type { FaveOwner } from '@/lib/favorites';
 import { currentBlockFilters, currentPublicBlacklist, withBlockFiltersFingerprint } from '@/lib/blockFilters';
 import { DEFAULT_BROWSING_FINGERPRINT, UNMIRRORABLE_FINGERPRINT } from '@/lib/searchQuery';
 import { adoptCloudSettings, type SettingsSyncBridge } from '@/lib/settingsSync';
@@ -216,16 +216,14 @@ export function syncBrowsingCookie() {
 // The shell
 // ---------------------------------------------------------------------------
 
-export type SessionResult =
-  { kind: 'ok'; user: Record<string, unknown> } | { kind: 'unauthorized' } | { kind: 'unreadable' };
+export type SessionResult = { kind: 'ok'; user: picpony.MeUser } | { kind: 'unauthorized' };
 
 /**
  * The signed-in user, as the server currently has them.
  *
  * A discriminated result rather than a throw, because "this token is dead" is an *answer* and
- * wants caching like one — a rejected promise would be retried on every navigation. Also the
- * shape this endpoint imposes: it answers 200 with an empty body when the PHP session has died.
- * Five minutes: nothing here changes without the user's own action.
+ * wants caching like one — a rejected promise would be retried on every navigation. Five minutes:
+ * nothing here changes without the user's own action.
  *
  * Every answer carries the account's synced settings, and this is where they arrive — at sign-in,
  * on each load and on each return to the tab — so the cloud sync (`lib/settingsSync.ts`) adopts
@@ -240,11 +238,11 @@ async function readSession(token: string, signal: AbortSignal): Promise<SessionR
     void res.body?.cancel().catch(() => {});
     return { kind: 'unauthorized' };
   }
-  const data = await picpony.readSessionUser(res);
-  if (data && !signal.aborted) {
-    adoptCloudSettings(token, data, startedAt);
+  const user = await picpony.readSessionUser(res);
+  if (!signal.aborted) {
+    adoptCloudSettings(token, user, startedAt);
   }
-  return data ? { kind: 'ok', user: data } : { kind: 'unreadable' };
+  return { kind: 'ok', user };
 }
 
 export const sessionUser = /* @__PURE__ */ defineResource<{ token: string }, SessionResult>({
@@ -696,13 +694,13 @@ export const derpiUserUploads = /* @__PURE__ */ defineResource<
     derpi.searchDerpiImages(`uploader_id:${id}`, page, perPage, signal, contentFilter),
 });
 
-/** A public profile. An unknown id is a `notFound` error (the backend answers an HTML 404). */
+/** A public profile (`GET /users/{id}`). An unknown id is a 404 `notFound` error. */
 export const userProfile = /* @__PURE__ */ defineResource<{ id: string }, ProfileUser | null>({
   name: 'user-profile',
   key: ({ id }) => id,
   ttl: 5 * MINUTES,
   maxEntries: 12,
-  fetch: async ({ id }, signal) => (await picpony.getUserProfile(id, signal)).user,
+  fetch: ({ id }, signal) => picpony.getUserProfile(id, signal),
 });
 
 /** A folder of somebody's favourites: whose (by id; the username when it is known), and its ids. */
@@ -712,56 +710,26 @@ export interface SharedFolder {
   ids: number[];
 }
 
-/** An owner as a cache key: an id and a username naming the same person are two keys (rare). */
-function faveOwnerKey(owner: FaveOwner): string {
-  const normal = faveOwnerOf(owner);
-  return 'ownerId' in normal ? `#${normal.ownerId}` : `@${normal.username}`;
-}
-
-/**
- * An owner's id — the backend's only handle on somebody's favourites. A username is the signed-in
- * user's own, or looked up (`resolveUsername`, the public `GET /users/by-username/{username}`).
- */
-async function faveOwnerId(
-  owner: FaveOwner,
-  signal: AbortSignal,
-): Promise<{ ownerId: number; username: string | null }> {
-  const normal = faveOwnerOf(owner);
-  if ('ownerId' in normal) return { ownerId: normal.ownerId, username: null };
-  const me = readUserInfo();
-  if (me && me.username === normal.username && Number(me.id) > 0)
-    return { ownerId: Number(me.id), username: normal.username };
-  return {
-    ownerId: await favorites.resolveUsername(normal.username, signal),
-    username: normal.username,
-  };
-}
-
 /**
  * A folder of somebody's favourites — the *ids*, which are then looked up as pictures a page at a
  * time (`favePictures`). `folderId` 0, or none, is every public folder of theirs. The route
- * `/favorites/shared/…` reads it, and every change to your own favourites expires it.
+ * `/favorites/shared/[ownerId]/[folderId]` reads it, and every change to your own favourites expires it.
  *
  * An unknown owner is 404 `USER_NOT_FOUND`, a folder that does not exist or is not public 404
  * `FOLDER_NOT_FOUND`; an owner who hides favourites answers an empty list.
  */
 export const sharedFaveIds = /* @__PURE__ */ defineResource<FaveOwner & { folderId?: number }, SharedFolder>({
   name: 'shared-fave-ids',
-  key: (args) => `${faveOwnerKey(args)}\n${args.folderId ?? 0}`,
+  key: ({ ownerId, folderId }) => `${ownerId}\n${folderId ?? 0}`,
   ttl: 2 * MINUTES,
   maxEntries: 8,
-  fetch: async (args, signal) => {
-    const { ownerId, username } = await faveOwnerId(args, signal);
-    const ids = await favorites.getSharedFaves(ownerId, args.folderId ?? 0, signal);
-    let name = username;
-    if (name === null) {
-      /* The answer names nobody; the header does. A profile that cannot be read leaves the name out. */
-      const id = String(ownerId);
-      const profile =
-        userProfile.peek({ id }).data ?? (await untilAborted(userProfile.read({ id }), signal).catch(() => null));
-      name = profile?.username ?? null;
-    }
-    return { ownerId, username: name, ids };
+  fetch: async ({ ownerId, folderId }, signal) => {
+    const ids = await favorites.getSharedFaves(ownerId, folderId ?? 0, signal);
+    /* The answer names nobody; the header does. A profile that cannot be read leaves the name out. */
+    const id = String(ownerId);
+    const profile =
+      userProfile.peek({ id }).data ?? (await untilAborted(userProfile.read({ id }), signal).catch(() => null));
+    return { ownerId, username: profile?.username ?? null, ids };
   },
 });
 
@@ -821,17 +789,13 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 /**
- * A profile's uploads: its bound Derpibooru account's pictures.
- *
- * PicPony never had an uploads action — `get_user_uploads` answered an HTML 404 for every user,
- * so every profile landed on a permanent error with a 重试 that re-sent the same 404. The
- * original front end searched Derpibooru by the profile's bound account, inside the viewer's
- * exclusions and the public blacklist; so does this. The profile comes from `userProfile`
- * (usually already cached or seeded — a different lane, see the module note), and two answers
- * are not lists at all: `binding: 'unbound'` (no account bound) and `binding: 'hidden'` (the
- * owner hides the tab and the viewer is not the owner) — the screen shows each as its own empty
- * state. The token is in the key because the owner sees what visitors do not; `fp` carries the
- * exclusions (it falls back to reading the fingerprint for callers that do not pass it yet).
+ * A profile's uploads: its bound Derpibooru account's pictures, searched inside the viewer's
+ * exclusions and the public blacklist. The profile comes from `userProfile` (usually already
+ * cached or seeded — a different lane, see the module note), and two answers are not lists at all:
+ * `binding: 'unbound'` (no account bound) and `binding: 'hidden'` (the owner hides the tab and the
+ * viewer is not the owner) — the screen shows each as its own empty state. The token is in the key
+ * because the owner sees what visitors do not; `fp` carries the exclusions (it falls back to
+ * reading the fingerprint for callers that do not pass it yet).
  */
 export const userUploads = /* @__PURE__ */ defineResource<
   { id: string; page: number; perPage: number; token: string | null; fp?: string },
@@ -864,16 +828,16 @@ export const userUploads = /* @__PURE__ */ defineResource<
 });
 
 /**
- * A profile's public favourite folders — the 收藏夹 tab (decision 15). Keyed on the owner (pass
- * `{ ownerId }`; a username is looked up first); not sent until the tab is
- * opened. Each folder opens its own page (`sharedFolderHref`), which reads the folder's pictures.
+ * A profile's public favourite folders — the 收藏夹 tab (`GET /users/{owner_id}/favorite-folders`).
+ * Keyed on `{ ownerId }`; not sent until the tab is opened. Each folder opens its own page
+ * (`sharedFolderHref`), which reads the folder's pictures.
  */
 export const profileFaveFolders = /* @__PURE__ */ defineResource<FaveOwner, ProfileFaveFolder[]>({
   name: 'profile-fave-folders',
-  key: faveOwnerKey,
+  key: ({ ownerId }) => String(ownerId),
   ttl: 2 * MINUTES,
   maxEntries: 8,
-  fetch: async (owner, signal) => favorites.getProfileFaveFolders((await faveOwnerId(owner, signal)).ownerId, signal),
+  fetch: ({ ownerId }, signal) => favorites.getProfileFaveFolders(ownerId, signal),
 });
 
 /**
@@ -929,16 +893,6 @@ export const myBadges = /* @__PURE__ */ defineResource<
   fetch: ({ token }, signal) => picpony.getMyBadges(token, signal),
 });
 
-export interface DictionaryEntry {
-  id: number;
-  en: string;
-  cn: string;
-  cat: string;
-  count: number;
-  description: string;
-  aliases: string[];
-}
-
 // ---------------------------------------------------------------------------
 // The signed-in screens
 // ---------------------------------------------------------------------------
@@ -959,7 +913,7 @@ ${folderId ?? 0}`,
   fetch: ({ token, folderId }, signal) => favorites.getFaves(token, folderId ?? 0, signal),
 });
 
-/** The account's favourite folders (`get_fave_folders`), and the privacy space's state. */
+/** The account's favourite folders (`GET /me/favorite-folders`), and the privacy space's state. */
 export const faveFolders = /* @__PURE__ */ defineResource<{ token: string }, favorites.FaveFolderList>({
   name: 'fave-folders',
   key: ({ token }) => token,
@@ -1008,9 +962,9 @@ ${page}`,
 });
 
 /**
- * Somebody's privacy space (`get_shared_privacy_faves`): open with its pictures, or behind its
- * password. Signed in only; in memory only, like every resource (signing out
- * clears them all). After the password is accepted the screen reads it again with `force`.
+ * Somebody's privacy space (`GET /users/{owner_id}/privacy-space/favorites`): open with its
+ * pictures, or behind its password. Signed in only; in memory only, like every resource (signing
+ * out clears them all). After the password is accepted the screen reads it again with `force`.
  */
 export const sharedPrivacyFaves = /* @__PURE__ */ defineResource<
   { token: string; ownerId: number },
@@ -1117,7 +1071,7 @@ export const teamMembers = /* @__PURE__ */ defineResource<Record<string, never>,
      changes when somebody joins the team. */
   ttl: 30 * MINUTES,
   maxEntries: 1,
-  fetch: async (_, signal) => (await picpony.getTeamMembers(signal)).members,
+  fetch: (_, signal) => picpony.getTeamMembers(signal),
 });
 
 /**
@@ -1138,9 +1092,9 @@ export const siteStats = /* @__PURE__ */ defineResource<StatsWindow, statsApi.Si
 // ---------------------------------------------------------------------------
 
 /**
- * 金币商店's items on sale. Public — `get_shop_items` answers without a token — but the token is
- * sent when there is one, as the original front end sent it, so it is in the key. A minute:
- * other people's purchases move the stock. A checkout invalidates it.
+ * 金币商店's items on sale. Public — `GET /shop/items` answers without a token — and the token is
+ * sent when signed in, so it is in the key. A minute: other people's purchases move the stock. A
+ * checkout invalidates it.
  */
 export const shopItems = /* @__PURE__ */ defineResource<{ token: string | null }, shop.ShopItem[]>({
   name: 'shop-items',

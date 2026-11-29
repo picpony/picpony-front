@@ -5,7 +5,7 @@
  * `ServiceWorker.tsx` registers `sw.js` as it ships in production. Reports four checks:
  *   1. Registration & activation
  *   2. Controlled reload and static chunks
- *   3. Cache contents (`/api/v1`, `/relay`, `/search-api/` and HTML documents must be absent)
+ *   3. Cache contents (`/api/*`, `/s/*` and HTML documents must be absent)
  *   4. Dead-origin navigation landing on `/offline.html` (stops the Next server because
  *      page-scoped network emulation does not reach the worker thread)
  */
@@ -61,9 +61,11 @@ await withNextFixtureServer({ label: 'perf:sw', readyPath: '/' }, async ({ origi
         return {
           names,
           counts: Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.length])),
+          hasApi: all.some((p) => p === '/api' || p.indexOf('/api/') === 0),
           hasApiV1: all.some((p) => p === '/api/v1' || p.indexOf('/api/v1/') === 0),
-          hasRelay: all.some((p) => p === '/relay'),
-          hasSearchApi: all.some((p) => p.indexOf('/search-api/') === 0),
+          hasRelay: all.some((p) => p === '/api/relay'),
+          hasSearchApi: all.some((p) => p.indexOf('/api/search/') === 0),
+          hasShortLink: all.some((p) => p === '/s' || p.indexOf('/s/') === 0),
           hasDocument: all.some((p) => p === '/policy' || p === '/'),
           hasOffline: all.some((p) => p === '/offline.html'),
         };

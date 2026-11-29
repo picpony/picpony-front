@@ -346,7 +346,7 @@ export default function UploadPage() {
   const router = useRouter();
   const { confirm, confirmDialog } = useConfirm();
   const { draft, job } = useUpload(token);
-  const apiKey = typeof user?.api_key === 'string' && user.api_key.trim() ? user.api_key.trim() : null;
+  const apiKey = typeof user?.derpiApiKey === 'string' && user.derpiApiKey.trim() ? user.derpiApiKey.trim() : null;
   const username = typeof user?.username === 'string' ? user.username : undefined;
 
   const [errors, setErrors] = useState<Errors>({});

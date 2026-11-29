@@ -48,7 +48,7 @@ The host names a type role: post body `body-l`, reply `body-m`. Keep first/last-
 - Background highlights use `data-highlight` at the shared mix.
 - Supported uploaded images use the optimizer, load lazily and retain a placeholder until `complete && naturalWidth > 0`.
 - An image outside a link is a real `.rt-image` button opening `PicLightbox`. Inside a link, the link owns activation.
-- App/PicPony links route through `lib/richTextLinks.ts`; external links open separately.
+- Canonical in-app PicPony links route through `lib/richTextLinks.ts`; external links open separately.
 - Quote colour is relative to the host through `--rt-quote-surface`. The default is `surface-container-high`; a higher host supplies its own value. Attribution text uses `on-surface-variant`.
 
 ### Editor

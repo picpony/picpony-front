@@ -18,7 +18,6 @@
  *   translation (text translation was never behind the switch).
  */
 
-import { getAssetUrl } from '@/lib/utils';
 import { ApiError, isApiError } from './errors';
 import { API_V1, api } from './http';
 
@@ -85,7 +84,7 @@ const UNAVAILABLE_CODES = new Set(['IMAGE_TRANSLATION_DISABLED', 'IMAGE_TRANSLAT
     same-origin proxy, like every other `/api/v1` read. */
 function pictureUrl(url: string): string {
   if (/^(?:https?:|data:|blob:)/i.test(url)) return url;
-  return url.startsWith(`${API_V1}/`) ? url : getAssetUrl(url);
+  return url.startsWith(`${API_V1}/`) ? url : '';
 }
 
 function readStatus(data: QueueAnswer): ImageTranslationStatus {

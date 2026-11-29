@@ -34,7 +34,7 @@ function UploadsSkeleton() {
       <div className="mb-4 flex h-10 items-center" aria-hidden="true">
         <Skeleton className="h-4 w-20" />
       </div>
-      <ImageGridSkeleton count={UPLOADS_PER_PAGE} entrance={false} />
+      <ImageGridSkeleton entrance={false} />
     </div>
   );
 }

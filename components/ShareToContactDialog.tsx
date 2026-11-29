@@ -72,15 +72,13 @@ type RowState = 'sending' | 'sent';
  *
  *     const { share, shareDialog } = useShareToContact();
  *     share({ kind: 'image', imageId, thumbUrl: shareThumbUrl(image.representations) });
- *     share({ kind: 'fave-folder', ownerUsername, folderId, folderName });
+ *     share({ kind: 'fave-folder', ownerId, folderId, folderName });
  *     …
  *     {shareDialog}
  *
  * Render `shareDialog` once, anywhere in the tree (the same shape as `useConfirm`). One tap on a
- * person sends the card (`send_message`); the row turns to 已发送 and the dialog stays open, so the
- * same thing can go to several people. The wire format is the original front end's, verbatim
- * (`encodeShare`), so a card sent from either front end renders as a card in both. Signed out,
- * the dialog says so and offers 登录 (decision 4).
+ * person sends the card (`POST /me/messages`); the row turns to 已发送 and the dialog stays open, so the
+ * same thing can go to several people. Signed out, the dialog says so and offers 登录 (decision 4).
  */
 export function useShareToContact() {
   const [target, setTarget] = useState<ShareTarget | null>(null);

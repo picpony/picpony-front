@@ -72,7 +72,7 @@ export default function NotificationsPane({ token, type, active, unread }: Notif
     if (!token || !active || page !== 1 || !data || read.isPrevious || unread <= 0) return;
     if (markedFor.current === data) return;
     markedFor.current = data;
-    const ids = data.notifications.filter((item) => item.is_read === 0).map((item) => item.id);
+    const ids = data.notifications.filter((item) => !item.read).map((item) => item.id);
     if (ids.length === 0) return;
     const tab = type === 'system' ? 'notification' : 'interaction';
     /* The badge follows the receipt rather than racing it: `markRead` re-reads the count, and a
@@ -135,7 +135,7 @@ export default function NotificationsPane({ token, type, active, unread }: Notif
 }
 
 function NotificationRow({ item, now }: { item: Notification; now: number | null }) {
-  const unread = item.is_read === 0;
+  const unread = !item.read;
   const stamp = parseBackendTime(item.created_at);
   return (
     <li
@@ -164,7 +164,7 @@ function NotificationRow({ item, now }: { item: Notification; now: number | null
           {now === null ? formatDateTime(item.created_at) : formatRelativeTime(item.created_at, now)}
         </time>
       </div>
-      {/* The body is plain text with the backend's link markers: its line breaks are kept. */}
+      {/* The body is plain text with clickable URLs and canonical in-app paths; its line breaks are kept. */}
       <p className="text-body-m whitespace-pre-wrap wrap-anywhere">
         <NotificationBody content={item.content} />
       </p>

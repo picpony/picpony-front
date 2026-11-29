@@ -98,13 +98,11 @@ export default function HistoryDialog({
               <dl className="grid gap-x-6 gap-y-3 rounded-md bg-surface-container-highest p-4 text-body-m sm:grid-cols-2">
                 <div className="sm:col-span-2">
                   <dt className="text-label-l text-on-surface-variant">英文标签</dt>
-                  <dd className="font-mono text-on-surface wrap-anywhere">{selected.en_name || '—'}</dd>
+                  <dd className="font-mono text-on-surface wrap-anywhere">{selected.en || '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-label-l text-on-surface-variant">中文翻译</dt>
-                  <dd className="text-on-surface wrap-anywhere">
-                    {selected.cn_name?.trim() ? selected.cn_name : '未翻译'}
-                  </dd>
+                  <dd className="text-on-surface wrap-anywhere">{selected.cn?.trim() ? selected.cn : '未翻译'}</dd>
                 </div>
                 <div>
                   <dt className="text-label-l text-on-surface-variant">别名</dt>

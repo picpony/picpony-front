@@ -29,7 +29,7 @@ import {
 } from '@/lib/api/picpony';
 import { apiErrorMessage } from '@/lib/api/errors';
 import { sessionUser } from '@/lib/resources';
-import { readToken, readUserInfo, resolveDerpiCredentials, updateUserInfo, writeUserInfo } from '@/lib/hooks';
+import { mergeSessionUser, readToken, readUserInfo, updateUserInfo, writeUserInfo } from '@/lib/hooks';
 import { LS_KEYS } from '@/lib/constants';
 import { startCooldown, useCooldown } from '@/lib/useCooldown';
 import { focusField, useFieldErrors } from '@/lib/useFieldErrors';
@@ -316,13 +316,8 @@ async function establishSession(
     const result = await sessionUser.read({ token: base.token });
     if (!isCurrent(pending)) return false;
     if (result.kind === 'ok') {
-      /* The account read carries no API key (the backend never returns it), so the device's own
-         stays — on a fresh sign-in there is none, and `resolveDerpiCredentials` answers ''. */
-      updateUserInfo(base.token, {
-        ...result.user,
-        ...base,
-        ...resolveDerpiCredentials(result.user as unknown as Record<string, unknown>, readUserInfo()),
-      });
+      const merged = mergeSessionUser(readUserInfo() ?? base, result.user);
+      updateUserInfo(base.token, { ...merged, ...base });
     }
   } catch {
     // The session is valid without the extra fields; the shell reads them again itself.

@@ -45,39 +45,23 @@ export function faveFolderHref(folderId: number, page = 1): string {
   return page > 1 ? `/favorites/folder/${folderId}?page=${page}` : `/favorites/folder/${folderId}`;
 }
 
-/**
- * Whose public favourites: by id — what the backend takes (`/users/{owner}/…`) — or by username,
- * for a link that names the owner that way (a folder share card carries the username; it is
- * resolved by the public lookup, `resolveUsername` in `lib/api/favorites.ts`).
- */
-export type FaveOwner = { ownerId: number } | { username: string };
+/** Whose public favourites: strictly by numeric owner id (`/users/{owner_id}/…`). */
+export type FaveOwner = { ownerId: number };
 
-/**
- * The shared-folder route's first segment for an owner. An id is written `~<id>`: `~` cannot occur
- * in a username (letters, digits, `_`, `-` and CJK only), so an all-digit username stays a username.
- */
-export function faveOwnerSegment(owner: FaveOwner | number | string): string {
-  if (typeof owner === 'number') return `~${owner}`;
-  if (typeof owner === 'string') return encodeURIComponent(owner);
-  return 'ownerId' in owner ? `~${owner.ownerId}` : encodeURIComponent(owner.username);
-}
-
-/** A decoded route segment (or a username handed over) as an owner: `~<id>` is an id. */
-export function faveOwnerOf(owner: FaveOwner | string): FaveOwner {
-  if (typeof owner !== 'string') {
-    return 'username' in owner ? faveOwnerOf(owner.username) : owner;
-  }
-  const id = /^~(\d{1,15})$/.exec(owner);
-  if (id && Number(id[1]) > 0) return { ownerId: Number(id[1]) };
-  return { username: owner };
+/** Parses a positive integer owner id from a route segment, or `null`. */
+export function parseOwnerId(segment: string): number | null {
+  const trimmed = segment.trim();
+  if (!/^[1-9]\d{0,14}$/.test(trimmed)) return null;
+  const id = Number(trimmed);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
 /**
  * Somebody's public folder (0: every public folder of theirs) — what a profile's 收藏夹 tab and a
- * share card open. Pass the owner's id where it is known (a number); a string is a username.
+ * share card open.
  */
-export function sharedFolderHref(owner: FaveOwner | number | string, folderId: number): string {
-  return `/favorites/shared/${faveOwnerSegment(owner)}/${folderId}`;
+export function sharedFolderHref(ownerId: number, folderId: number): string {
+  return `/favorites/shared/${ownerId}/${folderId}`;
 }
 
 /** Somebody's privacy space, behind its password — what a privacy share card opens. */
@@ -89,31 +73,6 @@ export function sharedPrivacyHref(ownerId: number): string {
 export function pageParam(value: string | null | undefined): number {
   const n = Number(value);
   return Number.isSafeInteger(n) && n > 1 ? n : 1;
-}
-
-/**
- * The original front end's favourites links, as this app's routes — for a link saved or sent
- * before the move (its share cards and its 复制链接 copied these): a shared folder
- * (`#mode=shared_faves&user=<name>[&folder=<id>][&page=<n>]`), a shared privacy space
- * (`#shared_privacy:<ownerId>:<name>`) and the own favourites (`#mode=cloud_faves`). `null` for any
- * other fragment.
- */
-export function legacyFavoritesHref(hash: string): string | null {
-  const fragment = hash.replace(/^#/, '');
-  const privacy = /^shared_privacy:(\d{1,10})(?::|$)/.exec(fragment);
-  if (privacy) {
-    const owner = Number(privacy[1]);
-    return owner > 0 ? sharedPrivacyHref(owner) : null;
-  }
-  if (fragment.startsWith('mode=cloud_faves')) return favoritesHref();
-  if (!fragment.startsWith('mode=shared_faves')) return null;
-  const params = new URLSearchParams(fragment);
-  const user = (params.get('user') ?? '').trim();
-  if (!user) return null;
-  const folder = Number(params.get('folder'));
-  const href = sharedFolderHref(user, Number.isSafeInteger(folder) && folder > 0 ? folder : 0);
-  const page = pageParam(params.get('page'));
-  return page > 1 ? `${href}?page=${page}` : href;
 }
 
 // ---------------------------------------------------------------------------
@@ -174,9 +133,8 @@ export function withheldSentence(filtered: number, missing: number): string {
 const VERB: Record<TransferMode, string> = { move: '移动', copy: '复制' };
 
 /**
- * What a batch move or copy ends with — the original front end's `formatCloudFaveTransferSummary`
- * in this app's register: per target folder, how many arrived and, when some did not, why (the
- * backend's own reasons). `partial` asks for the warning tone and its longer dwell.
+ * What a batch move or copy ends with: per target folder, how many arrived and, when some did not,
+ * why (the backend's own reasons). `partial` asks for the warning tone and its longer dwell.
  */
 export function transferSummary(
   result: TransferResult,
@@ -225,8 +183,8 @@ export const NO_DEFAULT_FOLDER: DefaultFolder = { id: 0, name: MAIN_FOLDER_NAME 
 
 /**
  * The default folder as the folder list knows it: the stored one while it exists, otherwise the
- * main folder (the original front end's `updateDefaultFaveFolderLabel`). `corrected` says the
- * stored choice no longer names a folder of this account and should be written back.
+ * main folder. `corrected` says the stored choice no longer names a folder of this account and
+ * should be written back.
  */
 export function resolveDefaultFolder(
   folders: readonly FaveFolder[],
@@ -247,9 +205,9 @@ export function resolveDefaultFolder(
 // ---------------------------------------------------------------------------
 
 /**
- * Whether a new favourite goes to the privacy space instead (`autoPrivacyFaves`) — exactly the
- * original front end's rule (`handleFaveClick`): a picture not yet favourited, the switch on,
- * the device on 开发者模式 (the one filter that shows explicit pictures), and the `explicit` tag.
+ * Whether a new favourite goes to the privacy space instead (`autoPrivacyFaves`): a picture not
+ * yet favourited, the switch on, the device on 开发者模式 (the one filter that shows explicit
+ * pictures), and the `explicit` tag.
  */
 export function goesToPrivacySpace(input: {
   alreadyFaved: boolean;
@@ -261,7 +219,7 @@ export function goesToPrivacySpace(input: {
   return (input.tags ?? []).some((tag) => typeof tag === 'string' && tag.trim().toLowerCase() === 'explicit');
 }
 
-/** The unlock durations the privacy space offers, in seconds — the original front end's set. */
+/** The unlock durations the privacy space offers, in seconds. */
 export const PRIVACY_UNLOCK_SECONDS = [15, 30, 60, 300, 600, 1800, 3600] as const;
 export type PrivacyUnlockSeconds = (typeof PRIVACY_UNLOCK_SECONDS)[number];
 export const DEFAULT_PRIVACY_UNLOCK_SECONDS: PrivacyUnlockSeconds = 15;

@@ -89,8 +89,7 @@ export default function CoinLedger() {
 
   /* The session's figure (the shop and a claim keep it current); absent, the subtitle is too. */
   const stored = user?.coins;
-  const balance =
-    typeof stored === 'number' || (typeof stored === 'string' && stored.trim() !== '') ? Number(stored) : NaN;
+  const balance = typeof stored === 'number' && Number.isFinite(stored) ? stored : NaN;
   const header = (
     <PageHeader
       title="金币明细"

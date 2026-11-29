@@ -1,7 +1,6 @@
 'use client';
 
-import { useState } from 'react';
-import { useParams } from 'next/navigation';
+import { use, useState } from 'react';
 import Button from '@/components/Button';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
@@ -25,8 +24,10 @@ import { forumThread } from '@/lib/resources';
  * affordance, to the thread. Saved, it goes back to the thread, which shows the edit at once:
  * the list's copy and the thread's are corrected here rather than re-read.
  */
-export default function EditForumPostPage() {
-  const { id } = useParams<{ id: string }>();
+export default function EditForumPostPage({ params }: { params: Promise<{ id: string }> }) {
+  /* The thread's id comes from this route's own `params`, never `useParams()`: that follows the
+     foreground, so opening `@imageDetail/(.)pic/[id]` over the editor cannot hijack the post id. */
+  const { id } = use(params);
   const { user, token, ready } = useSession();
   const back = useBackOrParent(`/forum/${id}`);
   const [preview] = useState(() => {

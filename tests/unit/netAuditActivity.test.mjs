@@ -26,7 +26,7 @@ test('a late profile prefetch stays in the favorites step after its browser APIs
   now = 1101;
   assert.equal(activity.isQuiet(), false, 'the old API-only idle test would already start the next step');
   now = 1400;
-  activity.touch(); // the route payload starts get_user_profile on the server
+  activity.touch(); // the route payload starts GET /users/:id on the server
   now = 1600;
   activity.finish('profile');
   now = 2499;

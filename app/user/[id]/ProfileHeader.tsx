@@ -5,7 +5,6 @@ import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import {
   MdAccessTime,
-  MdCake,
   MdChevronRight,
   MdEdit,
   MdEvent,
@@ -31,7 +30,7 @@ import ButtonLink from '@/components/ButtonLink';
 /* 编辑资料, the API key, the privacy switches: all of them are 账户's, and the bare address opens
    偏好 (review P5-F3). */
 import { settingsHref } from '@/app/settings/tabs';
-import { birthdayLabel, formatDate, lastOnlineStatus } from '@/lib/format';
+import { formatDate, lastOnlineStatus } from '@/lib/format';
 import { genderLabel, normalizeGender, raceLabel } from '@/lib/profileFields';
 import { bioOf, derpiProfileHref, ipLocationOf } from '@/lib/profiles';
 import { parseEquippedBadges, parseHeldBadges, wornBadges } from '@/lib/userBadges';
@@ -130,7 +129,7 @@ function DerpiAccountCard({ profile, own }: { profile: ProfileUser; own: boolean
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 truncate text-title-s text-on-surface">{profile.derpi_username}</span>
+            <span className="min-w-0 truncate text-title-s text-on-surface">{profile.upstream_identity?.name}</span>
           </span>
           <span className="truncate text-body-s text-on-surface-variant">{supporting}</span>
         </span>
@@ -144,6 +143,8 @@ interface ProfileHeaderProps {
   /** `undefined` while the record loads: the header draws its own placeholders in place. */
   profile: ProfileUser | undefined;
   own: boolean;
+  /** Owner's local setting to hide IP location immediately before the server copy refreshes. */
+  hideIpLocation?: boolean;
   /** The viewer is signed in and is not the owner: 发送私信 is offered. */
   canMessage: boolean;
   /** The page's clock (see `ProfileContent`); `null` only when nothing has told the time yet. */
@@ -163,7 +164,14 @@ interface ProfileHeaderProps {
  * depends on it — 发送私信, 编辑资料, 管理佩戴, the owner's wording — takes space that is already
  * there: the actions sit in the band beside the avatar, the wall's heading row keeps its height.
  */
-export default function ProfileHeader({ profile, own, canMessage, now, onManageBadges }: ProfileHeaderProps) {
+export default function ProfileHeader({
+  profile,
+  own,
+  hideIpLocation = false,
+  canMessage,
+  now,
+  onManageBadges,
+}: ProfileHeaderProps) {
   const held = parseHeldBadges(profile?.badges);
   const worn = profile && now !== null ? wornBadges(parseEquippedBadges(profile.equipped_badges), held, now) : [];
   const experience = profile && typeof profile.experience === 'number' ? profile.experience : null;
@@ -172,11 +180,9 @@ export default function ProfileHeader({ profile, own, canMessage, now, onManageB
 
   const gender = profile ? genderLabel(profile.gender) : null;
   const race = profile ? raceLabel(profile.race) : null;
-  /* A public profile carries no birthday on the Rust backend; the line shows only if one arrives. */
-  const birthday = profile ? birthdayLabel(profile.birthday) : null;
-  const joined = profile?.created_at ? formatDate(profile.created_at) : '';
+  const joined = profile?.created_on ? formatDate(profile.created_on) : '';
   const seen = profile?.last_online && now !== null ? lastOnlineStatus(profile.last_online, now) : null;
-  const location = profile ? ipLocationOf(profile) : null;
+  const location = profile ? ipLocationOf(profile, hideIpLocation) : null;
   const bio = profile ? bioOf(profile) : '';
 
   return (
@@ -228,7 +234,7 @@ export default function ProfileHeader({ profile, own, canMessage, now, onManageB
               {/* Ordinary users carry no role mark (R7-015): "this person is a person" is not an
                   annotation. */}
               <RoleBadge role={profile.role} size="md" />
-              {profile.derpi_username && (
+              {profile.upstream_identity?.name && (
                 <Badge tone="success" size="md" icon={<MdVerified />}>
                   已核验
                 </Badge>
@@ -268,7 +274,6 @@ export default function ProfileHeader({ profile, own, canMessage, now, onManageB
           <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-body-m tabular-nums text-on-surface-variant">
             {gender && <MetaItem icon={genderIcon(profile.gender)}>{gender}</MetaItem>}
             {race && <MetaItem icon={<MdPets size={ICON.dense} />}>{race}</MetaItem>}
-            {birthday && <MetaItem icon={<MdCake size={ICON.dense} />}>{birthday}</MetaItem>}
             {joined && <MetaItem icon={<MdEvent size={ICON.dense} />}>注册于 {joined}</MetaItem>}
             {seen &&
               (seen.online ? (

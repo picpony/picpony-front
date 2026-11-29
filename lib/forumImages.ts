@@ -1,15 +1,13 @@
 'use client';
 
-import { PICPONY_API_ORIGIN } from '@/lib/constants';
 import { uploadForumImage } from '@/lib/api/forum';
 import { apiErrorMessage, isAborted } from '@/lib/api/errors';
 
 /**
  * A picture for the forum — in a post, in a reply, as a cover — made fit to upload, then
- * uploaded. The limits and the compression are the original front end's (`uploadForumImageFile`
- * / `compressImageIfNeeded`): the backend takes 5MB, so a larger photo is redrawn at most 2048px
- * on its long edge and re-encoded, stepping the quality down until it fits; a GIF is never
- * redrawn, because a canvas keeps only its first frame.
+ * uploaded. The backend takes 5MB, so a larger photo is redrawn at most 2048px on its long edge
+ * and re-encoded, stepping the quality down until it fits; a GIF is never redrawn, because a
+ * canvas keeps only its first frame.
  */
 
 /** The largest file `POST /me/uploads/forum-images` accepts. */
@@ -145,11 +143,15 @@ export async function uploadForumPicture(
 }
 
 /**
- * A PicPony asset URL as the backend stores it — `/api/v1/media/…` rather than the absolute address
- * the editor shows — so a first-picture cover taken from the body goes back to the stored form
- * (the backend accepts a relative cover only in that form).
+ * A PicPony media URL as the backend stores it — `/api/v1/media/…` rather than an origin-prefixed
+ * URL — so a first-picture cover taken from the body goes back to the stored form (the backend
+ * accepts a relative cover only in that form).
  */
 export function storedAssetPath(url: string): string {
-  const origin = `${PICPONY_API_ORIGIN}/`;
-  return url.startsWith(origin) ? `/${url.slice(origin.length)}` : url;
+  if (url.startsWith('/api/v1/')) return url;
+  if (typeof window !== 'undefined') {
+    const prefix = `${window.location.origin}/api/v1/`;
+    if (url.startsWith(prefix)) return url.slice(window.location.origin.length);
+  }
+  return url;
 }

@@ -108,7 +108,7 @@ export function validatePasswordConfirmation(password: string, confirmation: str
 /** Only presence: see the module note on login passwords. */
 /**
  * A Derpibooru API key: 20 characters of `[A-Za-z0-9_-]`, exactly what Philomena mints and what
- * the upload hop (`app/upload/submit/route.ts`'s `KEY_OK`) accepts. One rule for the user's own
+ * the upload hop (`app/api/upload/submit/route.ts`'s `KEY_OK`) accepts. One rule for the user's own
  * 账户 dialog (review P5-F2) and the administrator's user editor (review P6-F4), so a key either
  * can save is one publishing takes.
  */

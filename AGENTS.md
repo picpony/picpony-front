@@ -140,7 +140,7 @@ before relying on variants, comment removal, inline transforms or stack margins.
 | Imports, lazy loading, storage keys | [Module boundaries](docs/module-boundaries.md), [Architecture](docs/architecture-guide.md) |
 | API adapters and auth | [Backend API](docs/backend-api.md) |
 | Resources, caching, SSR, prefetch, settings sync | [Data requests](docs/data-requests.md) |
-| Request lines, relay, maintenance, `proxy.ts` | [Request lines](docs/request-lines.md) |
+| Request lines, relay, maintenance | [Request lines](docs/request-lines.md) |
 
 All documentation follows the [documentation standard](docs/writing-guide.md). Source comments
 link directly to current topic sections.

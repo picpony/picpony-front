@@ -244,7 +244,6 @@ async function imageShareLink(image: ImagePreview, token: string | null): Promis
       targetUrl: new URL(`/pic/${image.id}`, window.location.origin).href,
       title: shareTitle(image.id),
       desc: shareDescription(image.description),
-      imageUrl: shareThumbUrl(image.representations) || undefined,
       imageId: image.id,
     },
     { token },

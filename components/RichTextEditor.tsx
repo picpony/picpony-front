@@ -61,7 +61,7 @@ interface RichTextEditorProps {
   /** The id of the line that describes the field — its error, usually. */
   describedBy?: string;
   handleRef?: Ref<RichTextEditorHandle>;
-  /** Each uploaded picture's stored path — what a post lists in `draft_images`. */
+  /** Each uploaded picture's stored `/api/v1/media/<asset>` path. */
   onUploaded?: (path: string) => void;
   /** Whether a picture is uploading, for a caller that must not submit half a message. */
   onUploadingChange?: (uploading: boolean) => void;

@@ -65,7 +65,7 @@ function outgoingMessage(item: OutboxItem, me: { name: string; avatar: string | 
     sender_id: 0,
     receiver_id: item.contactId,
     content: item.content,
-    is_read: 0,
+    read_at: null,
     created_at: item.createdAt,
     sender_name: me.name,
     sender_avatar: me.avatar,
@@ -193,7 +193,7 @@ export default function Conversation({
     for (const message of data.messages) {
       if (message.sender_id !== contactId) continue;
       newest = Math.max(newest, message.id);
-      if (!message.is_read) unreadSeen += 1;
+      if (message.read_at === null) unreadSeen += 1;
     }
     if (markedUpTo.current !== null && newest <= markedUpTo.current) return;
     markedUpTo.current = newest;

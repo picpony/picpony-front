@@ -116,8 +116,8 @@ function isBackground(value: unknown): value is ImageHeroBackgroundLocation {
   return typeof location.pathname === 'string' && typeof location.search === 'string';
 }
 
-function isRole(value: unknown, allowProvisional: boolean): value is HistoryRole {
-  return value === 'base' || value === 'guard' || (allowProvisional && value === 'provisional');
+function isRole(value: unknown): value is HistoryRole {
+  return value === 'base' || value === 'guard' || value === 'provisional';
 }
 
 export function readHeroHistoryMarker(state: unknown): HeroMarker | null {
@@ -126,27 +126,25 @@ export function readHeroHistoryMarker(state: unknown): HeroMarker | null {
   if (!value || typeof value !== 'object') return null;
   const marker = value as Record<string, unknown>;
 
-  const legacy = marker.version === 1;
-  if (!legacy && marker.version !== 2) return null;
-  const role = legacy ? marker.kind : marker.role;
+  if (marker.version !== 2) return null;
   if (
     typeof marker.token !== 'string' ||
-    !isRole(role, !legacy) ||
+    !isRole(marker.role) ||
     typeof marker.imageId !== 'number' ||
     typeof marker.detailHref !== 'string' ||
     !isBackground(marker.background) ||
-    (!legacy && typeof marker.sessionId !== 'number')
+    typeof marker.sessionId !== 'number'
   ) {
     return null;
   }
   return {
     token: marker.token,
-    role,
-    sessionId: legacy ? 0 : (marker.sessionId as number),
+    role: marker.role,
+    sessionId: marker.sessionId,
     imageId: marker.imageId,
     detailHref: marker.detailHref,
     background: marker.background,
-    backgroundDepth: !legacy && marker.backgroundDepth === 2 ? 2 : 1,
+    backgroundDepth: marker.backgroundDepth === 2 ? 2 : 1,
   };
 }
 

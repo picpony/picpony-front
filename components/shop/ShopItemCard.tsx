@@ -29,18 +29,14 @@ const NARROW_UNSEEN = '@max-[8.125rem]/card:sr-only';
 const CARD_SIZES = '(min-width: 1024px) 18rem, 50vw';
 
 /**
- * A PicPony upload goes through the optimizer; any other host an administrator typed into the
- * item cannot (`images.remotePatterns` names `picpony.top` alone, and an unlisted host is a
- * render error in production), so it is shown as it is.
+ * Shop item pictures come from backend `/api/v1/media/...` paths or explicit external URLs —
+ * neither is in `images.remotePatterns` (which is restricted to Derpibooru CDN), so they render
+ * unoptimized directly.
  */
 export function shopImageProps(imageUrl: string): { src: string; unoptimized: boolean } | null {
   const src = getAssetUrl(imageUrl);
   if (!src) return null;
-  try {
-    return { src, unoptimized: new URL(src).hostname !== 'picpony.top' };
-  } catch {
-    return null;
-  }
+  return { src, unoptimized: true };
 }
 
 /** The item's picture in the card's square, or the gift glyph the original shop drew without one. */

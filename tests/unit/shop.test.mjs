@@ -53,7 +53,7 @@ const row = (id, name, overrides = {}) => ({
 const ROWS = [
   row(4, '绘云彩彩钥匙扣', {
     description: ' 现场领取 ',
-    image_url: 'https://picpony.top/uploads/643.jpg',
+    image_url: `/api/v1/media/${'a'.repeat(64)}`,
     price: 8,
     stock: 3,
   }),
@@ -92,7 +92,7 @@ test('the items on sale: a switched-off one (what an administrator’s read also
     id: 4,
     name: '绘云彩彩钥匙扣',
     description: '现场领取',
-    imageUrl: 'https://picpony.top/uploads/643.jpg',
+    imageUrl: `/api/v1/media/${'a'.repeat(64)}`,
     price: 8,
     stock: 3,
   });
@@ -165,10 +165,10 @@ test('a checkout answer without its figures is not a purchase, and a refusal car
 
 // --- the cart ---------------------------------------------------------------------------------
 
-test('a cart belongs to an account: by id, else by name, never to nobody', () => {
+test('a cart belongs to an account by numeric id, never to nobody', () => {
   assert.equal(cart.cartAccount({ id: 3, username: 'a' }), 'id:3');
   assert.equal(cart.cartAccount({ id: '12', username: 'a' }), 'id:12');
-  assert.equal(cart.cartAccount({ username: ' Old Session ' }), 'name:Old Session');
+  assert.equal(cart.cartAccount({ username: ' Old Session ' }), null);
   assert.equal(cart.cartAccount({ id: 0, username: '' }), null);
   assert.equal(cart.cartAccount(null), null);
   assert.deepEqual(cart.readCart(null), []);
@@ -380,7 +380,7 @@ test('a rate-limited checkout is not a verdict: the cart is kept and the sentenc
   const [keyring] = await items();
   signIn(100);
   cart.addToCart('id:1', { id: keyring.id, name: keyring.name }, 3);
-  respond = () => Response.json({ success: false, error: '请求过于频繁' }, { status: 429 });
+  respond = () => Response.json({ error: { code: 'RATE_LIMITED', message: '请求过于频繁' } }, { status: 429 });
   const outcome = await checkout.runCheckout('tok', 'id:1', [{ item: keyring, quantity: 1 }]);
   assert.equal(outcome.kind, 'unknown', 'a limiter may have answered after accepting the charge');
   assert.match(outcome.message, /金币明细/);
@@ -418,8 +418,8 @@ test('a server failure or unreadable checkout response cannot prove that nothing
     () => new Response('request timed out', { status: 408 }),
     () => new Response('<html>broken</html>', { status: 200 }),
     () => Response.json({}),
-    () => Response.json({ message: 'response without a success flag', spent: 8 }),
-    () => Response.json({ success: 'true', message: 'wrong flag type', spent: 8 }),
+    () => Response.json({ spent: 8 }),
+    () => Response.json({ balance: '92', spent: 8 }),
   ]) {
     respond = response;
     const outcome = await checkout.runCheckout('tok', 'id:1', [{ item: keyring, quantity: 1 }]);
@@ -471,9 +471,9 @@ test('a lost answer is not a refusal: the cart is kept and the sentence says to 
   assert.notEqual(keys[1], keys[0], 'after a definite answer the next press is a new purchase');
 });
 
-test('the balance is read from the session only when it carries one', () => {
+test('the balance is read from the session only when it carries a numeric balance', () => {
   assert.equal(checkout.balanceOf({ coins: 12.9 }), 12);
-  assert.equal(checkout.balanceOf({ coins: '30' }), 30);
+  assert.equal(checkout.balanceOf({ coins: '30' }), null);
   assert.equal(checkout.balanceOf({ coins: -1 }), null);
   assert.equal(checkout.balanceOf({}), null);
   assert.equal(checkout.balanceOf(null), null);

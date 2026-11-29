@@ -318,9 +318,9 @@ export class NoPrivacyPasswordError extends Error {
 }
 
 /**
- * Move pictures into the privacy space — the original front end's `moveToPrivacyFaves`: the space
- * must have a password, then for each picture `add_privacy_fave` with its record and, once that
- * landed, `toggle_fave {saved: false}`. In order; the caller may stop between pictures.
+ * Move pictures into the privacy space: the space must have a password, then for each picture
+ * `PUT /me/privacy-space/favorites/{image_id}` with its record and, once that landed,
+ * `PUT /me/favorites/{image_id} {saved: false}`. In order; the caller may stop between pictures.
  */
 export async function moveToPrivacy(
   token: string,

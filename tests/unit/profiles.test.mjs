@@ -9,7 +9,6 @@ import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { flush, installBrowserEnv, plain, readRepoFile } from '../helpers/env.mjs';
-import { groupHolds, lex } from '../helpers/philomenaLexer.mjs';
 import { createReactHarness, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('profiles.test');
@@ -29,7 +28,6 @@ const { ApiError, isNotFound, isRetryable } = await import('@/lib/api/errors.ts'
 const catalogue = await import('@/lib/resources.ts');
 const { PROFILE_MISSING, readUserProfile } = await import('@/lib/profile.server.ts');
 const { settingsHref } = await import('@/app/settings/tabs.ts');
-const { buildSearchQueryFrom } = await import('@/lib/searchQuery.ts');
 const { philomenaSlug, derpiProfileUrl, derpiFallbackUrl } = await import('@/app/derpi/user/[id]/derpiLinks.ts');
 await (await import('@/lib/route.ts')).ensureRoutePolicy();
 
@@ -66,26 +64,25 @@ const wire = (over = {}) => ({
   upstream_identity: null,
   ...over,
 });
-const P = (over) => profiles.profileFromWire(wire(over));
+const P = wire;
 
-test('the wire profile maps once: identity, day joined, visibility as the owner’s tab settings', () => {
+test('the public profile carries Rust fields directly: upstream_identity, created_on, visibility', () => {
   const profile = P({
     upstream_identity: { id: 583672, name: 'Nocturne' },
     created_on: '2025-05-01',
   });
-  assert.equal(profile.derpi_user_id, 583672);
-  assert.equal(profile.derpi_username, 'Nocturne');
-  assert.equal(profile.has_api_key, true);
-  assert.equal(profile.created_at, '2025-05-01');
-  assert.deepEqual(profile.settings, {
+  assert.deepEqual(profile.upstream_identity, { id: 583672, name: 'Nocturne' });
+  assert.equal(profile.created_on, '2025-05-01');
+  assert.deepEqual(profile.visibility, {
     showUploads: true,
     showFaves: true,
     showPosts: true,
     showComments: true,
   });
+  assert.equal(profiles.hasBoundAccount(profile), true);
   const unbound = P();
-  assert.equal(unbound.derpi_user_id, null);
-  assert.equal(unbound.has_api_key, false);
+  assert.equal(unbound.upstream_identity, null);
+  assert.equal(profiles.hasBoundAccount(unbound), false);
 });
 
 test('a tab the owner hides is hidden from visitors only', () => {
@@ -97,7 +94,7 @@ test('a tab the owner hides is hidden from visitors only', () => {
   assert.equal(profiles.tabVisible(profile, 'uploads', false), false);
   assert.equal(profiles.tabVisible(profile, 'uploads', true), true, 'the owner always sees their own');
   assert.equal(
-    profiles.hiddenFromVisitors(profiles.withSettings(profile, { showUploads: true }), 'uploads'),
+    profiles.hiddenFromVisitors(profiles.withVisibility(profile, { showUploads: true }), 'uploads'),
     false,
     'the owner’s device choices lay over the record',
   );
@@ -130,7 +127,7 @@ test('the IP location shows unless it is missing or 未知; hidden by its owner,
   assert.equal(profiles.ipLocationOf(P({ ip_location: '' })), null);
   assert.equal(profiles.ipLocationOf(P({ ip_location: '该用户已隐藏' })), '已隐藏', "the backend's own answer");
   assert.equal(
-    profiles.ipLocationOf(profiles.withSettings(P({ ip_location: '中国 广东' }), { hideIpLocation: true })),
+    profiles.ipLocationOf(P({ ip_location: '中国 广东' }), true),
     '已隐藏',
     'the owner’s own setting wins even over a location the backend still sent',
   );
@@ -150,8 +147,8 @@ test('the Derpibooru card links in the app, by id', () => {
 });
 
 test("P5-O4: a Derpibooru link needs the bound account's id, never a page that cannot open", () => {
-  assert.equal(profiles.derpiProfileHref({ id: 1, username: 'a', derpi_user_id: 42 }), '/derpi/user/42');
-  assert.equal(profiles.derpiProfileHref({ id: 1, username: 'a', derpi_user_id: null }), null);
+  assert.equal(profiles.derpiProfileHref(P({ upstream_identity: { id: 42, name: 'x' } })), '/derpi/user/42');
+  assert.equal(profiles.derpiProfileHref(P({ upstream_identity: null })), null);
 });
 
 test('a bio is trimmed, and an id that cannot be one is not asked about', () => {
@@ -175,57 +172,9 @@ test('P5-F3: the profile sends its owner to 账户 for what lives there, never t
   }
 });
 
-test('P5-F4: a bound name is one literal term, whatever it contains', () => {
-  const names = [
-    'a, b',
-    'x OR y',
-    'p AND q',
-    'p && q',
-    'p || q',
-    'x OR (y',
-    'NOT z',
-    'Foo Bar',
-    'tab\there',
-    'a,b,c',
-    'safe) OR (explicit',
-    '"quoted", name',
-  ];
-  for (const name of names) {
-    const term = profiles.uploaderTerm({ id: 1, username: 'u', derpi_username: name, has_api_key: true });
-    const tokens = lex(term);
-    assert.ok(tokens, `${name} lexes`);
-    assert.deepEqual(
-      tokens.map((token) => token.type),
-      ['term'],
-      `${JSON.stringify(name)} → ${term}`,
-    );
-    /* Wrapped in the viewer's exclusions as the uploads read does, the group still closes on ours. */
-    const query = decodeURIComponent(
-      buildSearchQueryFrom({ contentFilter: 'safe', banAnthro: false, onlyPony: false, hiddenTags: [] }, term),
-    );
-    assert.ok(query.startsWith(`(${term})`), query);
-    assert.ok(groupHolds(term), query);
-  }
-  /* The unescaped spellings the term used to produce are several terms: what P5-F4 is. */
-  assert.deepEqual(
-    lex('uploader:a, b').map((t) => t.type),
-    ['term', 'and', 'term'],
-  );
-  assert.deepEqual(
-    lex('uploader:x OR y').map((t) => t.type),
-    ['term', 'or', 'term'],
-  );
-  /* An id is still preferred, and needs nothing escaped. */
-  assert.equal(
-    profiles.uploaderTerm({
-      id: 1,
-      username: 'u',
-      derpi_user_id: 9,
-      derpi_username: 'a, b',
-      has_api_key: true,
-    }),
-    'uploader_id:9',
-  );
+test('P5-F4: uploaderTerm uses only the numeric upstream_identity id, never an unescaped name', () => {
+  assert.equal(profiles.uploaderTerm(P({ upstream_identity: { id: 9, name: 'a, b OR (explicit' } })), 'uploader_id:9');
+  assert.equal(profiles.uploaderTerm(P({ upstream_identity: null })), null);
 });
 
 test('P5-F5: the Derpibooru profile link is the slug the site keys it by', () => {
@@ -467,7 +416,7 @@ test('the profile seed: the record, not-found for the backend’s 404 or an impo
   const seed = await readUserProfile('7');
   assert.equal(seed.key, '7');
   assert.equal(seed.data.username, 'u7');
-  assert.equal(seed.data.has_api_key, false, 'the seed is the mapped domain profile');
+  assert.equal(seed.data.upstream_identity, null, 'the seed is the canonical Rust profile');
   assert.equal(await readUserProfile('404'), PROFILE_MISSING);
   assert.equal(await readUserProfile('500'), null, 'a fault is left to the client read, and not retained');
   assert.equal(await readUserProfile('7&x=1'), PROFILE_MISSING);

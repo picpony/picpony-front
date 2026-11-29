@@ -25,7 +25,7 @@ const drafts = await import('@/lib/forumDraft.ts');
 const { mirrorBlockGroups } = await import('@/lib/blockGroupMirror.ts');
 const { LS_KEYS } = await import('@/lib/constants.ts');
 const { FlutedGlassTrail } = await import('@/lib/flutedGlassTrail.ts');
-const { POST } = await import('@/app/upload/submit/route.ts');
+const { POST } = await import('@/app/api/upload/submit/route.ts');
 
 beforeEach(() => {
   env.reset();
@@ -36,7 +36,7 @@ after(() => {
 });
 
 test('history reads the backend’s rows and its UTC stamps, versions every write, and refuses a failed read', async () => {
-  assert.equal(history.utcStamp('2026-10-01 12:00:00'), '2026-10-01T12:00:00Z');
+  assert.equal(history.utcStamp('2026-10-01T12:00:00Z'), '2026-10-01T12:00:00Z');
   const row = {
     image_id: 7,
     preview_url: '',
@@ -242,12 +242,13 @@ test('the upload submit hop rebuilds the fixed-target JSON contract', async () =
     sent = { url: String(url), init };
     return Response.json({ image: { id: 123 } });
   });
-  const req = new Request('https://app.invalid/upload/submit', {
+  const mediaUrl = `https://api.picpony.top/api/v1/media/${'a'.repeat(64)}?cap=${'b'.repeat(64)}`;
+  const req = new Request('https://app.invalid/api/upload/submit', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       key: 'fixtureKey123',
-      url: 'https://picpony.top/uploads/fixture.png',
+      url: mediaUrl,
       tag_input: 'safe, pony, cute',
       xp_user: 'fixture',
     }),
@@ -260,7 +261,7 @@ test('the upload submit hop rebuilds the fixed-target JSON contract', async () =
   assert.equal(target.searchParams.get('key'), 'fixtureKey123');
   assert.deepEqual(JSON.parse(sent.init.body), {
     image: { tag_input: 'safe, pony, cute' },
-    url: 'https://picpony.top/uploads/fixture.png',
+    url: mediaUrl,
   });
   assert.equal(sent.init.redirect, 'manual');
 });
@@ -269,10 +270,10 @@ test('invalid upload input sends nothing, and lost success is unconfirmed', asyn
   let count = 0;
   env.setFetch(async () => {
     count++;
-    return Response.json({ success: true });
+    return Response.json({});
   });
   const res = await POST(
-    new Request('https://app.invalid/upload/submit', {
+    new Request('https://app.invalid/api/upload/submit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
@@ -487,7 +488,7 @@ test('upload submit bounds streamed UTF-8 bytes before contacting upstream', asy
     },
   });
   const response = await POST(
-    new Request('https://app.invalid/upload/submit', {
+    new Request('https://app.invalid/api/upload/submit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
@@ -495,6 +496,7 @@ test('upload submit bounds streamed UTF-8 bytes before contacting upstream', asy
     }),
   );
   assert.equal(response.status, 413);
+  assert.equal((await response.json()).error.code, 'BODY_TOO_LARGE');
   assert.equal(requests, 0);
   assert.equal(cancelled, true);
 });
@@ -515,11 +517,7 @@ test('unknown profile fields never resolve inherited object properties', () => {
   }
 });
 
-test('an unusable legacy forum draft is ignored rather than crashing the composer', () => {
-  for (const raw of ['null', '[]', '1', '"words"']) {
-    env.values.set('forum_post_draft', raw);
-    assert.equal(drafts.readDraft('fixture', null), null);
-  }
-  env.values.set('forum_post_draft', JSON.stringify({ title: 'kept' }));
-  assert.equal(drafts.readDraft('fixture', null).title, 'kept');
+test('bare legacy forum draft key is ignored in favour of per-account keys', () => {
+  env.values.set('forum_post_draft', JSON.stringify({ title: 'legacy' }));
+  assert.equal(drafts.readDraft('fixture', null), null);
 });

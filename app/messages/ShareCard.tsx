@@ -16,12 +16,12 @@ import { shareThumbSrc } from './messageText';
  *
  * A real anchor (`Card as="a"`), so it can be middle-clicked, copied and long-pressed like a
  * link; a plain click navigates in the app. The picture opens the image detail (`/pic/<id>`)
- * on its own, with no list to step through. The folder's page is `/favorites/shared/<owner>/
+ * on its own, with no list to step through. The folder's page is `/favorites/shared/<ownerId>/
  * <folderId>` and the privacy space's `/favorites/privacy/<ownerId>`, the favourites screens'.
  *
  * The thumbnail goes through the viewer's own image line (`FadeInImage resilient`), with the
  * give-up plate when every line fails; the URL in the message is the raw one — drawn only from
- * Derpibooru's and PicPony's own hosts (`shareThumbSrc`), since the sender wrote it.
+ * Derpibooru's hosts (`shareThumbSrc`), since the sender wrote it.
  */
 export default function ShareCard({ target }: { target: ShareTarget; own?: boolean }) {
   const router = useRouter();
@@ -94,7 +94,7 @@ export default function ShareCard({ target }: { target: ShareTarget; own?: boole
             {folder ? target.folderName : `${target.ownerName} 的隐私空间`}
           </span>
           <span className="truncate text-body-s text-on-surface-variant">
-            {folder ? `${target.ownerUsername} 分享的收藏夹` : '输入密码后查看'}
+            {folder ? '点击查看公开收藏夹' : '输入密码后查看'}
           </span>
         </span>
         <MdChevronRight size={ICON.standard} aria-hidden="true" className="shrink-0 text-on-surface-variant" />

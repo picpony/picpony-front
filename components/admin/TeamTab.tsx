@@ -268,7 +268,6 @@ export default function TeamTab({ token }: AdminPanelProps) {
             rowKey={(member) => member.id}
             expandedRow={renderEditor}
             loading={read.loading}
-            skeletonRows={6}
             {...tableError('团队成员加载失败', read.error)}
             onRetry={read.retryable ? read.refresh : undefined}
             empty="暂无成员"
@@ -290,8 +289,8 @@ export default function TeamTab({ token }: AdminPanelProps) {
 
 /**
  * One member's fields — the add form above the list and the editor under a row are this one form.
- * 导入资料 fills it from the account typed into 关联站内用户 ID (`get_user_profile`, the original
- * console's 快捷导入); typing again, or leaving, makes a slower answer obsolete before it lands.
+ * 导入资料 fills it from the account typed into 关联站内用户 ID (`GET /users/{id}`); typing
+ * again, or leaving, makes a slower answer obsolete before it lands.
  */
 function TeamMemberForm({
   member,

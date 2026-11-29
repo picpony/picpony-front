@@ -1,4 +1,4 @@
-import { parseBackendUtcTime } from '@/lib/format';
+import { parseBackendTime } from '@/lib/format';
 import { randomId } from '@/lib/utils';
 import { ApiError } from './errors';
 import { api, seg } from './http';
@@ -34,10 +34,10 @@ export interface HistoryPage {
   totalPages: number;
 }
 
-/** A UTC column value as ISO with `Z` (whole seconds stay whole), or `null` when it is not a time. */
+/** An ISO 8601 UTC stamp (whole seconds stay whole), or `null` when it is not a time. */
 export function utcStamp(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  const date = parseBackendUtcTime(value);
+  const date = parseBackendTime(value);
   return date ? date.toISOString().replace(/\.000Z$/, 'Z') : null;
 }
 
@@ -115,7 +115,7 @@ function versioned(token: string, send: (revision: number, key: string) => Promi
 
 /**
  * `GET /me/browsing-history?page=&limit=&date=` — one page, optionally one calendar day
- * (`YYYY-MM-DD`, Beijing — the original front end's 按日期筛选). `limit` is the backend's default.
+ * (`YYYY-MM-DD`, Asia/Shanghai). `limit` is the backend's default.
  */
 export async function getBrowsingHistory(
   token: string,

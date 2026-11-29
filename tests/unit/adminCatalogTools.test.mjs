@@ -116,8 +116,8 @@ test('purchase pages read by cursor with keyword and signal; a refund is one POS
 test('mascot and pony writes name the revision; 台词 is one text of at most 500 characters', async () => {
   const { api, requests } = fixtureApi();
   const model = load('lib/adminCatalogTools/model.ts');
-  await api.saveMascot('t', 4, model.mascotPayload(' 彩彩 ', '/mascot.png', '你好\n\n 欢迎'));
-  await api.saveMascot('t', 5, model.mascotPayload('彩彩', '/mascot.png', '你好'), 9);
+  await api.saveMascot('t', 4, model.mascotPayload(' 彩彩 ', '/api/v1/mascots/images/mascot.png', '你好\n\n 欢迎'));
+  await api.saveMascot('t', 5, model.mascotPayload('彩彩', '/api/v1/mascots/images/mascot.png', '你好'), 9);
   await api.toggleMascot('t', 6, 9, false);
   await api.deleteMascot('t', 7, 9);
   await api.saveMascotSwitch('t', 8, true);
@@ -128,12 +128,12 @@ test('mascot and pony writes name the revision; 台词 is one text of at most 50
     {
       method: 'POST',
       path: '/admin/mascots',
-      json: { expected_revision: 4, name: '彩彩', image_url: '/mascot.png', tips: '你好\n欢迎' },
+      json: { expected_revision: 4, name: '彩彩', image_url: '/api/v1/mascots/images/mascot.png', tips: '你好\n欢迎' },
     },
     {
       method: 'PUT',
       path: '/admin/mascots/9',
-      json: { expected_revision: 5, name: '彩彩', image_url: '/mascot.png', tips: '你好' },
+      json: { expected_revision: 5, name: '彩彩', image_url: '/api/v1/mascots/images/mascot.png', tips: '你好' },
     },
     {
       method: 'POST',
@@ -162,8 +162,8 @@ test('mascot and pony writes name the revision; 台词 is one text of at most 50
       json: { expected_revision: 3, speech_name: 'hello', new_text: '友谊' },
     },
   ]);
-  assert.throws(() => model.mascotPayload('彩彩', '/m.png', '字'.repeat(501)), /500/);
-  assert.equal(model.mascotPayload('彩彩', '/m.png', '字'.repeat(500)).tips.length, 500);
+  assert.throws(() => model.mascotPayload('彩彩', '/api/v1/mascots/images/m.png', '字'.repeat(501)), /500/);
+  assert.equal(model.mascotPayload('彩彩', '/api/v1/mascots/images/m.png', '字'.repeat(500)).tips.length, 500);
   assert.equal(model.tipCount('一\n\n二\n'), 2);
 });
 test('mascot and pony reads keep the revision; scan preserves drafts and missing roles', async () => {
@@ -336,7 +336,7 @@ test('acknowledged catalogue cache changes outlive their view but never a differ
     );
     cleanup.forEach((fn) => fn());
     if (changed) token = 'second';
-    release({ success: true });
+    release({});
     await waiting;
     assert.equal(committed, changed ? 0 : 1);
     assert.equal(ui, 0);

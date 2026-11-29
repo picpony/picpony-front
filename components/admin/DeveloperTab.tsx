@@ -12,7 +12,7 @@ import SectionHeading from '@/components/SectionHeading';
 import Skeleton from '@/components/Skeleton';
 import { showToast } from '@/components/Toast';
 import { useConfirm, usePrompt } from '@/components/ConfirmDialog';
-import { formatDateTime, parseBackendUtcTime } from '@/lib/format';
+import { formatDateTime, parseBackendTime } from '@/lib/format';
 import { copyText } from '@/lib/utils';
 import * as adminApi from '@/lib/api/admin';
 import DeveloperSiteTools from './siteTools/DeveloperSiteTools';
@@ -54,7 +54,7 @@ const accessRevision = (token: string, userId: number) =>
 function utcTime(value: string): string {
   const text = value.trim();
   if (!text) return '';
-  const date = parseBackendUtcTime(text);
+  const date = parseBackendTime(text);
   return date ? formatDateTime(date) : text;
 }
 
@@ -400,7 +400,6 @@ export default function DeveloperTab({ token, viewerId, role, openTab }: AdminPa
             listKey={paged.listKey}
             rowKey={(user) => user.id}
             loading={users.loading}
-            skeletonRows={5}
             {...tableError('开发者列表加载失败', users.error)}
             onRetry={users.retryable ? users.refresh : undefined}
             empty="暂无开发者用户"

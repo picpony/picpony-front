@@ -34,7 +34,6 @@ ADMIN_USER = {
     'username': 'Review Admin',
     'role': 'super_admin',
     'token': 'review-fixture-token',
-    'api_key': 'review-fixture-key',
     'email': 'review@example.test',
     'email_verified': True,
     'avatar': '',
@@ -56,7 +55,7 @@ DEFAULT_STORAGE = {
     'picpony_hk_relay': 'false',
 }
 
-_LOCAL_PASSTHROUGH_BLOCKED = ('/api/v1', '/relay', '/search-api', '/_next/image')
+_LOCAL_PASSTHROUGH_BLOCKED = ('/api/', '/s/', '/_next/image')
 _VP8_CLIP_CACHE = []
 _AXE_SOURCE_CACHE = []
 
@@ -256,7 +255,7 @@ class GalleryFixtures:
         profile = picpony and re.fullmatch(r'/users/([^/]+)', picpony)
         if (profile and request.method == 'GET') or '/profiles/' in target.path:
             self.profile_reads.append({
-                'action': 'get_user_profile' if profile else None,
+                'route': 'GET /users/:id' if profile else None,
                 'userId': profile.group(1) if profile else None,
                 'path': target.path,
             })

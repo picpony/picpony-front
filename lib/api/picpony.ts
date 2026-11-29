@@ -1,7 +1,18 @@
 import { SEARCH_IMAGE_API } from '@/lib/constants';
 import type { Announcement, UnreadCountsResponse } from '@/lib/types/message';
-import type { ProfileUser, UserComment, UserCommentsResponse, UserPost, UserPostsResponse } from '@/lib/types/user';
-import { isProfileId, profileFromWire } from '@/lib/profiles';
+import type {
+  DeveloperState,
+  MeUser,
+  ProfileUser,
+  UpstreamIdentity,
+  UserComment,
+  UserCommentsResponse,
+  UserPost,
+  UserPostsResponse,
+} from '@/lib/types/user';
+import { isProfileId } from '@/lib/profiles';
+
+export type { DeveloperState, MeUser, UpstreamIdentity };
 import { parseEquippedBadges, parseHeldBadges, type EquippedBadge, type HeldBadge } from '@/lib/userBadges';
 import type { Comment, PonyImage } from '@/lib/types/image';
 import type { TeamMember } from '@/lib/types/site';
@@ -141,84 +152,22 @@ export async function getUser(token: string, signal?: AbortSignal) {
 }
 
 /**
- * The `GET /me` record in the shape the stored session keeps (`StoredUserInfo`). The Derpibooru
- * identity is the verified upstream binding (`upstream_identity`, `null` when none is verified),
- * so an empty string there is the backend's word that there is none. The API key itself is never
- * sent back, so `api_key` is absent and the device keeps the one it holds.
- */
-export function sessionRecordFromMe(user: MeUser): Record<string, unknown> {
-  const identity = user.upstream_identity;
-  return {
-    id: user.id,
-    username: user.username,
-    email: user.email ?? '',
-    email_verified: user.email_verified,
-    role: user.role,
-    coins: user.coins,
-    experience: user.experience,
-    level: Math.floor(user.experience / 100) + 1,
-    avatar: user.avatar ?? '',
-    banner: user.banner ?? '',
-    bio: user.bio,
-    gender: user.gender,
-    race: user.race,
-    birthday: user.birthday,
-    created_at: user.created_at,
-    profile_revision: user.profile_revision,
-    settings: user.settings,
-    settings_revision: user.settings_revision,
-    derpi_user_id: identity ? String(identity.id) : '',
-    derpi_username: identity ? identity.name : '',
-    is_developer: user.developer_access.active === true,
-    developer_access: user.developer_access,
-    ...(Array.isArray(user.equipped_badges) ? { equipped_badges: user.equipped_badges } : {}),
-  };
-}
-
-/** `GET /me`'s `user` (`auth::me`). */
-export interface MeUser {
-  id: number;
-  username: string;
-  email: string | null;
-  email_verified: boolean;
-  role: string;
-  coins: number;
-  experience: number;
-  avatar: string | null;
-  banner: string | null;
-  bio: string;
-  gender: string;
-  race: string;
-  birthday: string | null;
-  created_at: string;
-  profile_revision: number;
-  settings: Record<string, unknown>;
-  settings_revision: number;
-  upstream_identity: { id: number; name: string } | null;
-  developer_access: DeveloperState;
-  equipped_badges?: unknown[];
-}
-
-/**
  * The user record from a `GET /me` response that was not a 401. An HTTP failure throws — an
  * outage is not an answer about the session, and caching it as one would hold it for the whole TTL.
  */
-export async function readSessionUser(res: Response): Promise<Record<string, unknown> | null> {
+export async function readSessionUser(res: Response): Promise<MeUser> {
   const data = await readApi<{ user: MeUser }>(res);
-  return sessionRecordFromMe(data.user);
+  return data.user;
 }
 
 /**
  * A public profile (`GET /users/{id}`). An unknown id is the backend's 404 (`USER_NOT_FOUND`) —
  * a `notFound` `ApiError` — and an id that cannot be one is the same answer without asking.
  */
-export async function getUserProfile(
-  userId: string,
-  signal?: AbortSignal,
-): Promise<{ success: true; user: ProfileUser }> {
+export async function getUserProfile(userId: string, signal?: AbortSignal): Promise<ProfileUser> {
   if (!isProfileId(userId)) throw new ApiError('http', { status: 404 });
-  const data = await api<{ user: Parameters<typeof profileFromWire>[0] }>('GET', `/users/${seg(userId)}`, { signal });
-  return { success: true, user: profileFromWire(data.user) };
+  const data = await api<{ user: ProfileUser }>('GET', `/users/${seg(userId)}`, { signal });
+  return data.user;
 }
 
 /** `PUT /me/username` — versioned on the account's `profile_revision`. */
@@ -382,10 +331,9 @@ export async function getUserComments(
     comments: data.comments.map((row): UserComment => ({
       id: row.id,
       target_id: row.target_id,
-      body: decodeSanitizedText(row.content),
+      content: decodeSanitizedText(row.content),
       created_at: row.created_at,
-      type: row.kind,
-      cover_image: null,
+      kind: row.kind,
     })),
     total_pages: Math.max(1, data.total_pages),
   };
@@ -477,13 +425,12 @@ export async function sanitizeAnnouncements(list: Announcement[]): Promise<Annou
   return list.map((item) => ({ ...item, content: sanitizeHtml(item.content) }));
 }
 
-/** `GET /announcements/latest` — `{announcement: null}` when nothing has been published.
- *  When `skipVersion` matches the server's version (the visitor already dismissed it), return
- *  without loading the HTML sanitiser chunk or exposing unsanitised HTML. */
+/** `GET /announcements/latest` — `null` when nothing has been published or `skipVersion` matches
+ *  (returning early without loading the HTML sanitiser chunk or exposing unsanitised HTML). */
 export async function getAnnouncement(
   signal?: AbortSignal,
   options?: { skipVersion?: string | null },
-): Promise<{ success: true; announcement?: Announcement }> {
+): Promise<Announcement | null> {
   const data = await api<{
     announcement: {
       id: number;
@@ -493,13 +440,13 @@ export async function getAnnouncement(
       created_at: string;
     } | null;
   }>('GET', '/announcements/latest', { signal });
-  if (!data.announcement) return { success: true };
+  if (!data.announcement) return null;
   if (options?.skipVersion != null && data.announcement.version === options.skipVersion) {
-    return { success: true };
+    return null;
   }
   const { created_at, ...rest } = data.announcement;
   const [announcement] = await sanitizeAnnouncements([{ ...rest, date: created_at }]);
-  return { success: true, announcement };
+  return announcement;
 }
 
 // ---------------------------------------------------------------------------
@@ -707,27 +654,8 @@ export async function getBadgeDictionary(signal?: AbortSignal): Promise<Record<s
 // Dictionary (`src/pg/dictionary.rs`, `src/pg/dictionary_feedback.rs`)
 // ---------------------------------------------------------------------------
 
-/* The glossary console's `get_glossary_entries` / `create_` / `update_` / `delete_glossary_entry`
-   have no route on the Rust backend and had no caller here; their adapters are gone. */
-
-/** A dictionary row as the editor and the tag dialog read it. */
+/** A dictionary row (`GET /dictionary/tags` & `GET /editor/dictionary/duplicates`). */
 export interface DictionaryRow {
-  id: number;
-  en: string;
-  cn: string;
-  cat: string;
-  count: number;
-  description: string;
-  aliases: string[];
-  restricted: boolean;
-  /** The row's version — a save must name it (`expected_revision`). */
-  revision: number;
-  last_editor: string | null;
-  updated_at: string;
-  [key: string]: unknown;
-}
-
-interface WireDictionaryTag {
   id: number;
   en: string;
   cn: string;
@@ -736,15 +664,10 @@ interface WireDictionaryTag {
   search_count: number;
   description: string;
   restricted: boolean;
+  /** The row's version — a save must name it (`expected_revision`). */
   revision: number;
   last_editor: string | null;
   updated_at: string;
-  [key: string]: unknown;
-}
-
-function dictionaryRow(row: WireDictionaryTag): DictionaryRow {
-  const { category, search_count, ...rest } = row;
-  return { ...rest, cat: category, count: search_count };
 }
 
 /** The editor's statistics block (page 1 of an unfiltered-size list). */
@@ -755,7 +678,6 @@ export interface DictionaryStats {
 }
 
 export interface DictionaryResult {
-  success: true;
   tags: DictionaryRow[];
   total_matches?: number;
   stats?: DictionaryStats;
@@ -776,7 +698,7 @@ export async function getDictionary(
   signal?: AbortSignal,
 ): Promise<DictionaryResult> {
   const data = await api<{
-    tags: WireDictionaryTag[];
+    tags: DictionaryRow[];
     total_matches: number | null;
     stats: DictionaryStats | null;
   }>('GET', '/dictionary/tags', {
@@ -794,8 +716,7 @@ export async function getDictionary(
     },
   });
   return {
-    success: true,
-    tags: data.tags.map(dictionaryRow),
+    tags: data.tags,
     total_matches: data.total_matches ?? undefined,
     stats: data.stats ?? undefined,
   };
@@ -803,22 +724,20 @@ export async function getDictionary(
 
 /** `POST /dictionary/translations` — keys are lower-cased tag names; untranslated ones are absent. */
 export async function getTagTranslations(tags: string[]): Promise<{
-  success: true;
   translations: Record<string, string>;
   categories: Record<string, string>;
 }> {
-  const data = await api<{
+  return api<{
     translations: Record<string, string>;
     categories: Record<string, string>;
   }>('POST', '/dictionary/translations', { json: { tags } });
-  return { success: true, ...data };
 }
 
 /**
  * `POST /dictionary/feedback {tag, content}` — a report on a tag's glossary entry (a wrong
  * translation, a missing one), which lands in the glossary console's feedback panel. A suggested
- * translation is appended to the content on a line of its own, as the original front end wrote it.
- * Anonymous reports are allowed; a signed-in one is attributed.
+ * translation is appended to the content on a line of its own. Anonymous reports are allowed;
+ * a signed-in one is attributed.
  */
 export async function submitTagFeedback(
   token: string | null,
@@ -830,45 +749,12 @@ export async function submitTagFeedback(
 }
 
 /** `GET /me/developer-access` (`developer::projection`). */
-export interface DeveloperState {
-  user_id: number;
-  revision: number;
-  enabled: boolean;
-  active: boolean;
-  banned: boolean;
-  source: string | null;
-  maintenance_generation: number;
-  maintenance_expires_at: string | null;
-  inactive_reason: string | null;
-  attempts: number;
-  locked_until: string | null;
-  retry_after: number;
-  prerequisites: { api_bound: boolean; level_gt_3: boolean; current_level: number };
-}
-
-/** 开发者模式状态. `is_developer` is the *effective* access (`active`), not the stored flag. */
-export async function getDeveloperStatus(
-  token: string,
-  signal?: AbortSignal,
-): Promise<{
-  success: true;
-  is_developer: boolean;
-  is_developer_banned: boolean;
-  prerequisites: { logged_in?: boolean; api_bound?: boolean; level_gt_3?: boolean };
-  state: DeveloperState;
-}> {
-  const state = await api<DeveloperState>('GET', '/me/developer-access', {
+export async function getDeveloperStatus(token: string, signal?: AbortSignal): Promise<DeveloperState> {
+  return api<DeveloperState>('GET', '/me/developer-access', {
     token,
     signal,
     cache: 'no-store',
   });
-  return {
-    success: true,
-    is_developer: state.active,
-    is_developer_banned: state.banned,
-    prerequisites: { logged_in: true, ...state.prerequisites },
-    state,
-  };
 }
 
 /**
@@ -905,13 +791,12 @@ export async function disableDeveloperMode(token: string): Promise<DeveloperStat
 
 /** `GET /editor/dictionary/duplicates` — every row whose English name another row shares. */
 export async function getDictionaryDuplicates(token: string, signal?: AbortSignal): Promise<DictionaryResult> {
-  const data = await api<{ tags: WireDictionaryTag[]; total_matches: number }>('GET', '/editor/dictionary/duplicates', {
+  return api<{ tags: DictionaryRow[]; total_matches: number }>('GET', '/editor/dictionary/duplicates', {
     token,
     signal,
     cache: 'no-store',
     query: { limit: 200 },
   });
-  return { success: true, tags: data.tags.map(dictionaryRow), total_matches: data.total_matches };
 }
 
 /**
@@ -926,8 +811,8 @@ export async function saveDictionaryTag(
     cn: string;
     en: string;
     aliases: string[];
-    cat: string;
-    count: number;
+    category: string;
+    search_count: number;
     description: string;
     restricted?: boolean;
   },
@@ -936,8 +821,8 @@ export async function saveDictionaryTag(
     en: data.en,
     cn: data.cn,
     aliases: data.aliases,
-    category: data.cat,
-    search_count: data.count,
+    category: data.category,
+    search_count: data.search_count,
     description: data.description,
     restricted: data.restricted ?? false,
     expected_revision: data.id ? data.revision : undefined,
@@ -957,18 +842,14 @@ export async function deleteDictionaryTag(token: string, id: number): Promise<vo
   await api('DELETE', `/editor/dictionary/tags/${seg(id)}`, { token });
 }
 
-/* `get_dictionary_leaderboard` (`GET /dictionary/contributors`) has no adapter here on purpose. The
-   original console's 词库贡献排行榜 查看全部 has no counterpart in 词库编辑 yet; add it back beside
-   the UI that reads it. */
-
 /** One edit of a dictionary row, flattened from its snapshot for the history list. */
 export interface DictionaryHistoryRow {
   id: number;
   operation: 'create' | 'update' | 'delete';
   editor_username: string;
   created_at: string;
-  en_name: string;
-  cn_name: string;
+  en: string;
+  cn: string;
   aliases: string[];
   category: string;
   search_count: number;
@@ -980,14 +861,14 @@ export async function getDictionaryTagHistory(
   token: string,
   tagId: number,
   signal?: AbortSignal,
-): Promise<{ success: true; history: DictionaryHistoryRow[] }> {
+): Promise<DictionaryHistoryRow[]> {
   const data = await api<{
     history: {
       id: number;
       operation: DictionaryHistoryRow['operation'];
       editor_username: string;
       created_at: string;
-      snapshot: WireDictionaryTag;
+      snapshot: DictionaryRow;
     }[];
   }>('GET', `/editor/dictionary/tags/${seg(tagId)}/history`, {
     token,
@@ -995,27 +876,21 @@ export async function getDictionaryTagHistory(
     cache: 'no-store',
     query: { limit: 100 },
   });
-  return {
-    success: true,
-    history: data.history.map((row) => ({
-      id: row.id,
-      operation: row.operation,
-      editor_username: row.editor_username,
-      created_at: row.created_at,
-      en_name: row.snapshot.en,
-      cn_name: row.snapshot.cn,
-      aliases: row.snapshot.aliases,
-      category: row.snapshot.category,
-      search_count: row.snapshot.search_count,
-      description: row.snapshot.description,
-    })),
-  };
+  return data.history.map((row) => ({
+    id: row.id,
+    operation: row.operation,
+    editor_username: row.editor_username,
+    created_at: row.created_at,
+    en: row.snapshot.en,
+    cn: row.snapshot.cn,
+    aliases: row.snapshot.aliases,
+    category: row.snapshot.category,
+    search_count: row.snapshot.search_count,
+    description: row.snapshot.description,
+  }));
 }
 
 /** The 运营团队 list for /about (`GET /team-members`, public) — every page, in the roster's order. */
-export async function getTeamMembers(signal?: AbortSignal): Promise<{ success: true; members: TeamMember[] }> {
-  return {
-    success: true,
-    members: await allPages<TeamMember>('/team-members', 'members', { signal }),
-  };
+export async function getTeamMembers(signal?: AbortSignal): Promise<TeamMember[]> {
+  return allPages<TeamMember>('/team-members', 'members', { signal });
 }

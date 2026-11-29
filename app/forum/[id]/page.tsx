@@ -1,7 +1,7 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, use, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   MdDeleteOutline,
   MdEdit,
@@ -95,17 +95,19 @@ function ThreadLoading() {
  * Every write updates what is on screen and the list the reader returns to in place
  * (`lib/forumCache.ts`) — a like, a reply, a deleted reply or post — rather than reloading.
  */
-export default function ForumThreadPage() {
+export default function ForumThreadPage({ params }: { params: Promise<{ id: string }> }) {
   return (
     <Suspense fallback={<ThreadLoading />}>
-      <ForumThreadContent />
+      <ForumThreadContent params={params} />
     </Suspense>
   );
 }
 
-function ForumThreadContent() {
-  const params = useParams<{ id: string }>();
-  const id = params.id;
+function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
+  /* The thread's id comes from this route's own `params`, never `useParams()`: that follows the
+     foreground, so opening `@imageDetail/(.)pic/[id]` over a thread would otherwise replace the
+     thread id with the picture's id. */
+  const { id } = use(params);
   const page = searchPage(useSearchParams().get('page'));
   const router = useRouter();
   const { user, token, ready } = useSession();

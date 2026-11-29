@@ -379,7 +379,7 @@ export async function setPrivacyFavesPresence(
 
 interface PrivacyItem {
   image_id: number;
-  /** The snapshot stored with the picture (`add_privacy_fave`'s `image`). */
+  /** The snapshot stored with the picture (`PUT /me/privacy-space/favorites/{image_id}`). */
   image: PonyImage;
   revision: number;
   created_at: string;
@@ -470,17 +470,7 @@ export async function batchTransferPrivacyFaves(
 // ---------------------------------------------------------------------------
 
 /**
- * `GET /users/by-username/{username}` — somebody's username → their id, for an old link that names
- * the owner by username (a folder share card carries the username). Public. No such user: 404
- * (`notFound`).
- */
-export async function resolveUsername(username: string, signal?: AbortSignal): Promise<number> {
-  const data = await api<{ id: number; username: string }>('GET', `/users/by-username/${seg(username)}`, { signal });
-  return data.id;
-}
-
-/**
- * `GET /users/{owner}/favorites[?folder_id=]` — a folder of somebody's (no folder: every public
+ * `GET /users/{owner_id}/favorites[?folder_id=]` — a folder of somebody's (no folder: every public
  * folder of theirs), every page. Anonymous. An unknown owner is 404 `USER_NOT_FOUND`; a folder
  * that does not exist or is not public is 404 `FOLDER_NOT_FOUND`; an owner who hides favourites
  * answers an empty list.

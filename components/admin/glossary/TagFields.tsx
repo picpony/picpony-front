@@ -44,7 +44,7 @@ export default function TagFields({
             readOnly={busy}
             onChange={(en) => onChange({ en })}
             onPick={(tag: DerpiTagRow) =>
-              onChange({ en: tag.name, cat: tag.category || 'general', count: tag.images || 0 })
+              onChange({ en: tag.name, category: tag.category || 'general', search_count: tag.images || 0 })
             }
           />
         ) : (
@@ -59,10 +59,10 @@ export default function TagFields({
         )}
         <Select
           label="分类"
-          value={form.cat}
+          value={form.category}
           options={TAG_CATEGORIES}
           disabled={busy}
-          onChange={(cat) => onChange({ cat })}
+          onChange={(category) => onChange({ category })}
         />
       </FormGrid>
       <Input
@@ -84,8 +84,7 @@ export default function TagFields({
         placeholder="例如：该角色首次登场于第一季…"
         onChange={(event) => onChange({ description: event.target.value })}
       />
-      {/* 限制级, in the original editor's words (ciku.html; review P6-O6) — the one mark the
-          backend's dictionary row keeps (`restricted`). Its automatic suggestion is not reproduced. */}
+      {/* 限制级 (review P6-O6) — the one mark the backend's dictionary row keeps (`restricted`). */}
       {form.flags && (
         <ToggleSwitch
           layout="row"

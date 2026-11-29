@@ -17,7 +17,7 @@ import {
 import { useResource } from '@/lib/resource';
 import { faveFolders, faveIds, useBrowsingFingerprint } from '@/lib/resources';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
-import { FAVE_PAGE_SIZE, faveFolderHref, favoritesHref, folderLabel } from '@/lib/favorites';
+import { faveFolderHref, favoritesHref, folderLabel } from '@/lib/favorites';
 import { useSelectionMode } from '@/lib/favoritesSelection';
 import { useDefaultFaveFolder } from '@/lib/favoritesSettings';
 import { readFolderSeedCover, useFolderPage } from '@/lib/folderTransit';
@@ -53,7 +53,7 @@ function FolderSkeleton() {
         <Skeleton className="h-8 w-48 max-w-full" />
         <Skeleton className="h-4 w-24" />
       </div>
-      <ImageGridSkeleton count={FAVE_PAGE_SIZE} />
+      <ImageGridSkeleton />
     </div>
   );
 }
@@ -367,7 +367,6 @@ function Folder({ folderId, token, back }: { folderId: number; token: string; ba
               selection={gridSelection}
               failureTitle="收藏夹加载失败"
               seedCover={readFolderSeedCover(route, folder.latestImageId)}
-              placeholderCount={count}
               empty={<EmptyState size="pane" icon={<MdPhotoLibrary size={ICON.display} />} title="暂无图片" />}
             />
           </div>

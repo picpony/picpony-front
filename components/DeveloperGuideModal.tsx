@@ -45,9 +45,9 @@ function PreqRow({ label, met }: { label: string; met: boolean }) {
 }
 
 /**
- * 开发者模式激活向导（参考旧前端 devPasswordModal + get_developer_status）。
+ * 开发者模式激活向导（`GET /me/developer-access`）。
  * 流程：打开时拉取开发者状态与前置条件 → 满足后输入 8 位维护密码 →
- * enable_developer_mode → 本地标记 + 广播事件（设置页据此显示"开发者模式"选项）。
+ * 激活开发者模式 → 本地标记 + 广播事件（设置页据此显示"开发者模式"选项）。
  */
 export default function DeveloperGuideModal({ isOpen, onClose }: DeveloperGuideModalProps) {
   const { token, ready } = useSession();
@@ -86,11 +86,11 @@ export default function DeveloperGuideModal({ isOpen, onClose }: DeveloperGuideM
       getDeveloperStatus(token, controller.signal)
         .then((data) => {
           if (!isCurrent()) return;
-          if (data.is_developer_banned) {
+          if (data.banned) {
             setStatus('banned');
             return;
           }
-          setIsDeveloper(data.is_developer);
+          setIsDeveloper(data.active);
           setPrerequisites(data.prerequisites);
           setStatus('ready');
         })

@@ -51,7 +51,7 @@ test('browser sanitizer URL and attribute validators enforce safe schemes and bo
   assert.equal(sanitizeAnnouncementUrl('href', '//evil.test/x'), null);
   assert.equal(sanitizeAnnouncementUrl('href', '/\\evil.test/x'), null);
   assert.equal(sanitizeAnnouncementUrl('src', 'https://picpony.top/a.png'), 'https://picpony.top/a.png');
-  assert.equal(sanitizeAnnouncementUrl('src', '/uploads/a.png'), '/uploads/a.png');
+  assert.equal(sanitizeAnnouncementUrl('src', '/api/v1/media/a'), '/api/v1/media/a');
   assert.equal(sanitizeAnnouncementUrl('src', 'mailto:a@b.c'), null);
   assert.equal(sanitizeAnnouncementUrl('src', 'data:image/svg+xml,<svg/>'), null);
   assert.equal(sanitizeAnnouncementUrl('src', ''), null);

@@ -1,5 +1,3 @@
-import { PICPONY_API_ORIGIN } from './constants';
-
 /**
  * Joins class names, keeping only non-empty strings (repo components compose
  * classes with template literals, which leak undefined/false into the output).
@@ -25,19 +23,17 @@ export function clamp01(value: number): number {
 }
 
 /**
- * A PicPony-hosted path as a URL, normalising the leading slash — one function because call sites
- * hand-joined the host with several conflicting join semantics, and the URL shape must have a
- * single answer. The Rust backend's media (`/api/v1/media/<asset>`, what every upload answers)
- * stays a same-origin path: the browser reaches it through this app's `/api/v1` proxy
- * (`app/api/v1/[...path]/route.ts`), never through picpony.top. Any other bare path is an old
- * site asset and resolves against picpony.top.
+ * Normalises a media URL: the Rust backend's same-origin media paths (`/api/v1/media/<asset>`,
+ * `/api/v1/mascots/images/<asset>`, `/api/v1/ponies/assets/...`, `/api/v1/translation/files/...`)
+ * stay same-origin paths through `app/api/v1/[...path]/route.ts`, and explicit `http(s)://` URLs
+ * pass through unchanged. Anything else (such as retired bare `/uploads/...` paths) resolves to `''`.
  */
 export function getAssetUrl(path: string): string {
   if (!path) return '';
   if (/^https?:\/\//.test(path)) return path;
   const bare = path.replace(/^\/+/, '');
   if (bare.startsWith('api/v1/')) return `/${bare}`;
-  return `${PICPONY_API_ORIGIN}/${bare}`;
+  return '';
 }
 
 /** The avatar case of getAssetUrl, which tolerates a missing value. */

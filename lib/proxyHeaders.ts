@@ -1,7 +1,8 @@
 /**
- * The header rules the server hops share (`app/api/v1/[...path]`, `app/relay`, `app/upload/submit`)
- * — review P1-F12. They had drifted: one hop dropped the headers its upstream's `Connection` named,
- * another did not, and each kept its own copy of the hop-by-hop list.
+ * The header rules the server hops share (`app/api/v1/[...path]`, `app/api/relay`,
+ * `app/api/upload/submit`, `app/api/search/[...path]`) — review P1-F12. They had drifted: one hop
+ * dropped the headers its upstream's `Connection` named, another did not, and each kept its own
+ * copy of the hop-by-hop list.
  *
  * What stays **per hop** is deliberate and is not here: which cookies travel (only the `/api/v1`
  * proxy forwards any), and the extra response headers a hop refuses (`set-cookie` on

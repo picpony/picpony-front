@@ -1,10 +1,11 @@
 import type { NextRequest } from 'next/server';
-import { PICPONY_API_ORIGIN, PICPONY_RELAY_UPSTREAM } from '@/lib/constants';
+import { PICPONY_RELAY_UPSTREAM, SITE_ORIGIN } from '@/lib/constants';
 import { forwardableResponseHeaders } from '@/lib/proxyHeaders';
 import { clientAddress, createRateLimiter, rateLimited } from '@/lib/rateLimit.server';
+import { isNullBodyStatus, SANDBOX_HEADERS, sandboxJsonError } from '@/lib/routeResponse.server';
 
 /**
- * Server-side hop for the `picpony_api` request line.
+ * Server-side hop for the `picpony_api` request line (`/api/relay`).
  *
  * The relay at `cdn.picpony.top/relay` enforces an `Origin` allowlist of `picpony.top`
  * and `www.picpony.top` and answers everything else 403, so the browser cannot use that
@@ -52,7 +53,7 @@ const EXTRA_SKIPPED_HEADERS: ReadonlySet<string> = new Set([
 const takeRelay = createRateLimiter({ limit: 600, windowMs: 60_000 });
 
 function badRequest(message: string): Response {
-  return Response.json({ success: false, message }, { status: 400 });
+  return sandboxJsonError(400, 'BAD_REQUEST', message);
 }
 
 async function relay(request: NextRequest): Promise<Response> {
@@ -103,8 +104,8 @@ async function relay(request: NextRequest): Promise<Response> {
       method: request.method,
       headers: {
         /* The allowlist the relay checks. Also the reason this handler exists. */
-        Origin: PICPONY_API_ORIGIN,
-        Referer: `${PICPONY_API_ORIGIN}/`,
+        Origin: SITE_ORIGIN,
+        Referer: `${SITE_ORIGIN}/`,
         Accept: 'application/json',
         'User-Agent': request.headers.get('user-agent') ?? 'PicPony/1.0',
       },
@@ -114,7 +115,7 @@ async function relay(request: NextRequest): Promise<Response> {
   } catch {
     /* A dead line, reported as one. `proxyFetch` treats 502 as a failover trigger,
        which is the same thing it would have concluded from a network throw. */
-    return Response.json({ success: false, message: 'PicPony API 线路不可用' }, { status: 502 });
+    return sandboxJsonError(502, 'RELAY_UNAVAILABLE', 'PicPony API 线路不可用');
   }
 
   /* A redirect is not passed on: the browser's own fetch would follow it straight to
@@ -124,17 +125,16 @@ async function relay(request: NextRequest): Promise<Response> {
      from. */
   if (response.status >= 300 && response.status < 400) {
     void response.body?.cancel().catch(() => {});
-    return Response.json({ success: false, message: 'PicPony API 线路返回了重定向' }, { status: 502 });
+    return sandboxJsonError(502, 'RELAY_REDIRECT', 'PicPony API 线路返回了重定向');
   }
 
   /* Even /api/ can answer an HTML error or challenge page. Serving that document from our
      origin would grant upstream scripts access to localStorage. Only JSON is a relay answer;
-     the body-less HEAD/204 cases do not carry executable content. */
+     the body-less HEAD/204/205 cases do not carry executable content. */
   const mediaType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
   if (
     request.method !== 'HEAD' &&
-    response.status !== 204 &&
-    response.status !== 205 &&
+    !isNullBodyStatus(response.status) &&
     mediaType !== 'application/json' &&
     !/^application\/[\w.+-]+\+json$/.test(mediaType ?? '')
   ) {
@@ -143,20 +143,22 @@ async function relay(request: NextRequest): Promise<Response> {
        missing account with a plain-text 404, and as a 502 it reached the screen as a failing
        line offering 重试, never as 不存在. Its status passes through; its body never does. */
     if (response.status >= 400 && response.status < 500) {
-      return Response.json(
-        { success: false, message: `Derpibooru 返回 ${response.status}` },
-        { status: response.status },
-      );
+      return sandboxJsonError(response.status, 'UPSTREAM_ERROR', `Derpibooru 返回 ${response.status}`);
     }
-    return Response.json({ success: false, message: 'PicPony API 线路返回了非 JSON 内容' }, { status: 502 });
+    return sandboxJsonError(502, 'INVALID_UPSTREAM_RESPONSE', 'PicPony API 线路返回了非 JSON 内容');
   }
 
   const headers = forwardableResponseHeaders(response.headers, EXTRA_SKIPPED_HEADERS);
-  headers.set('Cache-Control', 'private, no-store');
-  headers.set('X-Content-Type-Options', 'nosniff');
-  headers.set('Content-Security-Policy', "sandbox; default-src 'none'; frame-ancestors 'none'");
+  for (const [key, value] of Object.entries(SANDBOX_HEADERS)) {
+    headers.set(key, value);
+  }
 
-  return new Response(request.method === 'HEAD' ? null : response.body, {
+  const nullBody = request.method === 'HEAD' || isNullBodyStatus(response.status);
+  if (nullBody && response.body) {
+    void response.body.cancel().catch(() => {});
+  }
+
+  return new Response(nullBody ? null : response.body, {
     status: response.status,
     statusText: response.statusText,
     headers,

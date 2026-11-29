@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
-import { blockFiltersEnvelope, publicBlacklistPage } from '../../scripts/lib/fixtures.mjs';
+import { blockFiltersFixture, publicBlacklistPage } from '../../scripts/lib/fixtures.mjs';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { flush, installBrowserEnv } from '../helpers/env.mjs';
 
@@ -131,7 +131,7 @@ test('the SSR feed seeds nothing it must not share and backs off the upstream af
   let answer = () => new Response('', { status: 429, headers: { 'retry-after': '30' } });
   env.setFetch(async (url) => {
     const parsed = new URL(String(url));
-    if (String(url).includes('/api/v1/filters/block-tags')) return json(blockFiltersEnvelope());
+    if (String(url).includes('/api/v1/filters/block-tags')) return json(blockFiltersFixture());
     if (String(url).includes('/api/v1/image-blocklist')) return json(publicBlacklistPage([]));
     reads.push(parsed);
     return answer();
@@ -188,7 +188,7 @@ test('a failed policy read still inlines the public rules and leaves the rest to
   clearBlockFiltersMemo();
   clearPublicBlacklistMemo();
   env.setFetch(async (url) => {
-    if (String(url).includes('/api/v1/filters/block-tags')) return json(blockFiltersEnvelope());
+    if (String(url).includes('/api/v1/filters/block-tags')) return json(blockFiltersFixture());
     if (String(url).includes('/api/v1/image-blocklist')) return json(publicBlacklistPage([5, 3]));
     return new Response('<html>down</html>', { status: 502 });
   });
@@ -322,13 +322,13 @@ test('P2-F4: a new stay on the backup line checks home after 10s, whatever the l
 test('P1-F11 / P2-O1: a user key never rides the third-party accel worker; a keyless read still does', () => {
   const keyed = 'https://derpibooru.org/api/v1/json/search/images?q=my%3Afaves&key=abcdefghij0123456789';
   const viaAccel = route.buildApiLineUrl(keyed, 'api_accel');
-  assert.ok(viaAccel.startsWith('/relay?url='), viaAccel);
+  assert.ok(viaAccel.startsWith('/api/relay?url='), viaAccel);
   assert.equal(
-    new URL(decodeURIComponent(viaAccel.slice('/relay?url='.length).split('&')[0])).searchParams.get('key'),
+    new URL(decodeURIComponent(viaAccel.slice('/api/relay?url='.length).split('&')[0])).searchParams.get('key'),
     'abcdefghij0123456789',
   );
   const anonymous = route.buildApiLineUrl('https://derpibooru.org/api/v1/json/search/images?q=safe', 'api_accel');
-  assert.doesNotMatch(anonymous, /^\/relay/);
+  assert.doesNotMatch(anonymous, /^\/api\/relay/);
   assert.ok(route.carriesApiKey(keyed));
   assert.ok(!route.carriesApiKey('https://derpibooru.org/api/v1/json/images/1?keyword=x'));
 });

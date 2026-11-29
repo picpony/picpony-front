@@ -272,7 +272,7 @@ def inspect_folders(page, fixtures):
     scope = gallery_scope(page)
     cards = scope.locator('a[href^="/favorites/shared/"]')
     expect(cards).to_have_count(len(FOLDERS))
-    assert fixtures.folder_reads, 'The folders tab did not read get_profile_fave_folders'
+    assert fixtures.folder_reads, 'The folders tab did not read GET /users/:id/favorite-folders'
     hrefs = cards.evaluate_all('ns => ns.map(n => n.getAttribute("href"))')
     for href, folder in zip(hrefs, FOLDERS):
         assert re.fullmatch(r'/favorites/shared/[^/]+/' + str(folder['id']), href), href

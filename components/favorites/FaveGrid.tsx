@@ -305,7 +305,6 @@ export function FaveGridView({
   entrance = true,
   footer,
   seedCover,
-  placeholderCount,
 }: {
   state: FavePageState;
   page: number;
@@ -321,8 +320,6 @@ export function FaveGridView({
   footer?: ReactNode;
   /** Pressed folder card's cover for slot #0 while page 1 is loading. */
   seedCover?: FolderSeedCover;
-  /** Known item count for the loading skeleton, bounded to one page. */
-  placeholderCount?: number;
 }) {
   const fp = useBrowsingFingerprint();
   const [rows, setRows] = useState<HTMLDivElement | null>(null);
@@ -340,9 +337,7 @@ export function FaveGridView({
         />
       );
     }
-    const count =
-      placeholderCount && placeholderCount > 0 ? Math.min(FAVE_PAGE_SIZE, placeholderCount) : FAVE_PAGE_SIZE;
-    return <ImageGridSkeleton count={count} entrance={entrance} seedCover={page === 1 ? seedCover : undefined} />;
+    return <ImageGridSkeleton entrance={entrance} seedCover={page === 1 ? seedCover : undefined} />;
   }
 
   /* A failed read the screen owes an answer for: a turn whose rows are still another page's, or a

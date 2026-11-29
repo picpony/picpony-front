@@ -9,7 +9,7 @@
  * flight) and routes whose first read needs destination-only state.
  */
 
-import { readToken, readUserInfo } from '@/lib/hooks';
+import { readDerpiApiKey, readToken } from '@/lib/hooks';
 import { getBrowsingSettings } from '@/lib/api/client';
 import { warmSearchArtwork } from '@/lib/lottieAssets';
 import {
@@ -35,7 +35,7 @@ import {
   userUploads,
 } from '@/lib/resources';
 import { SUBSCRIPTION_PER_PAGE, tagFromSegment } from '@/lib/subscriptionHref';
-import { faveOwnerOf } from '@/lib/favorites';
+import { parseOwnerId } from '@/lib/favorites';
 
 /** The profile grid's page size, which the screen also declares. Kept in step by being small. */
 const PROFILE_PER_PAGE = 12;
@@ -80,7 +80,7 @@ export function prefetchRoute(href: string) {
     /* `fp` must be the same string the screen will compute (`homeFeed` in `lib/resources.ts`),
        or the warm entry lands under a key nothing reads. */
     homeFeed.prefetch({ page: 1, sort: settings.homeSort, fp: browsingFingerprint() });
-    featuredImage.prefetch({ apiKey: (readUserInfo()?.api_key as string) || undefined });
+    featuredImage.prefetch({ apiKey: readDerpiApiKey() ?? undefined });
     return;
   }
 
@@ -145,18 +145,12 @@ export function prefetchRoute(href: string) {
      other than the main one — the owner's public list the screen checks it against. */
   const shared = /^\/favorites\/shared\/([^/]+)\/(\d{1,10})$/.exec(path);
   if (shared) {
-    let segment = shared[1];
-    try {
-      segment = decodeURIComponent(segment);
-    } catch {
-      /* Warmed as it came; the screen decodes the same way. */
-    }
-    /* The same owner the route hands its screen (`faveOwnerOf`): `~<id>` by id, else an old
-       username link, looked up first. */
-    const owner = faveOwnerOf(segment.trim());
+    const ownerId = parseOwnerId(shared[1]);
     const folderId = Number(shared[2]);
-    sharedFaveIds.prefetch({ ...owner, folderId });
-    if (folderId > 0) profileFaveFolders.prefetch(owner);
+    if (ownerId !== null) {
+      sharedFaveIds.prefetch({ ownerId, folderId });
+      if (folderId > 0) profileFaveFolders.prefetch({ ownerId });
+    }
     return;
   }
 

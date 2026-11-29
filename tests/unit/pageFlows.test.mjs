@@ -28,14 +28,9 @@ test('searchState validates page numbers, sort fields, ranking queries, and sear
   for (const sort of ['_score', 'width', 'height', 'size', 'random', 'updated_at'])
     assert.equal(searchState.searchSort(sort), sort);
   assert.equal(searchState.searchSort('score&filter_id=0'), 'created_at');
-  /* Legacy values: `relevance` always meant `_score`; `hotness` was never a field. */
-  assert.equal(searchState.searchSort('relevance'), '_score');
+  assert.equal(searchState.searchSort('relevance'), 'created_at');
   assert.equal(searchState.searchSort('hotness'), 'created_at');
-  assert.equal(
-    searchState.defaultSearchSort('relevance'),
-    'created_at',
-    'a default cannot rank a query it has not seen',
-  );
+  assert.equal(searchState.defaultSearchSort('_score'), 'created_at', 'a default cannot rank a query it has not seen');
   /* 相关性 only where the query gives something to rank by. */
   assert.equal(searchState.queryHasRanking('fluttershy, safe'), false);
   assert.equal(searchState.queryHasRanking('orange, colored'), false, 'lower-case or inside a tag is not an operator');
@@ -730,7 +725,7 @@ test('glossary SyncDialog validates ranges, counts rejected pages, and stops cle
   for (let i = 0; i < 10; i++) await flush();
   assert.equal(rejectedSync.imports.length, 1, 'one batch write per page');
   assert.deepEqual(
-    rejectedSync.imports[0].map((task) => [task.en, task.cn, task.cat, task.count]),
+    rejectedSync.imports[0].map((task) => [task.en, task.cn, task.category, task.search_count]),
     [
       ['pony', '未翻译', 'species', 9],
       ['safe', '未翻译', 'rating', 8],

@@ -12,10 +12,9 @@ import {
 import { apiErrorMessage } from '@/lib/api/errors';
 import { createRetryKeys } from '@/lib/api/idempotency';
 import { createShareLink } from '@/lib/api/share';
-import { firstImageOf } from '@/lib/bbcode';
 import { forumTeaser } from '@/lib/forumText';
 import type { ForumPost, ForumPostDetailResponse } from '@/lib/types/forum';
-import { copyText, getAssetUrl } from '@/lib/utils';
+import { copyText } from '@/lib/utils';
 
 /**
  * The thread's writes, at module scope: each resolves with an outcome rather than throwing, so
@@ -100,10 +99,9 @@ function shareTextOf(post: ForumPost): string {
 
 /** The short link for the post (the long one when the backend cannot make one). */
 async function postShareLink(post: ForumPost, token: string | null): Promise<string> {
-  const picture = post.cover_image ?? firstImageOf(post.content);
   /* Keyed by what the card shows, not only the post (review P4-O10): after an edit, a share used
      to hand out the short link minted with the old title and teaser until the page reloaded. */
-  const cacheKey = JSON.stringify([post.id, post.title, shareTextOf(post), picture ?? '']);
+  const cacheKey = JSON.stringify([post.id, post.title, shareTextOf(post)]);
   const cached = shareLinks.get(cacheKey);
   if (cached) return cached;
   const link = await createShareLink(
@@ -111,7 +109,6 @@ async function postShareLink(post: ForumPost, token: string | null): Promise<str
       targetUrl: new URL(`/forum/${post.id}`, window.location.origin).href,
       title: post.title,
       desc: shareTextOf(post),
-      imageUrl: picture ? getAssetUrl(picture) : undefined,
     },
     { token },
   );

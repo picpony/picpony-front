@@ -12,7 +12,7 @@ const { validateNewPassword, passwordLength } = await import('@/lib/validation.t
 
 const load = (file, overrides = {}, globals = {}) => loadTsModule(file, { overrides, globals, resolveImports: false });
 
-const constants = { PICPONY_API_ORIGIN: 'https://picpony.top', LS_KEYS: {}, MEDIA: {} };
+const constants = { SITE_ORIGIN: 'https://picpony.top', LS_KEYS: {}, MEDIA: {} };
 
 function videoPreviewHarness() {
   const events = () => {
@@ -730,8 +730,8 @@ test('developer-mode writes preserve accepted settings after closing without upd
         getDeveloperStatus: async (_token, signal) => {
           statusSignal = signal;
           return {
-            is_developer: false,
-            is_developer_banned: false,
+            active: false,
+            banned: false,
             prerequisites: { logged_in: true, api_bound: true, level_gt_3: true },
           };
         },
@@ -1287,14 +1287,11 @@ test('AnnouncementModal formats RFC3339 announcement timestamps instead of print
       react,
       '@/lib/api/picpony': {
         getAnnouncement: async () => ({
-          success: true,
-          announcement: {
-            id: 9,
-            version: 'v2.4.0',
-            title: '系统更新',
-            content: '<p>正文</p>',
-            date: '2026-11-23T14:29:37.837878+00:00',
-          },
+          id: 9,
+          version: 'v2.4.0',
+          title: '系统更新',
+          content: '<p>正文</p>',
+          date: '2026-11-23T14:29:37.837878+00:00',
         }),
       },
       './Modal': { default: 'Modal' },
@@ -1350,7 +1347,7 @@ test('AnnouncementModal forwards saved readAnnouncementVersion as skipVersion to
       '@/lib/api/picpony': {
         getAnnouncement: async (signal, options) => {
           calls.push({ signal, options });
-          return { success: true };
+          return null;
         },
       },
       './Modal': { default: 'Modal' },
@@ -1415,7 +1412,7 @@ test('P2-O3: a new password is measured in bytes, as the backend measures it', (
 
 test('P2-F9 follow-up: both session merges use the one credential rule', () => {
   for (const file of ['components/AppLayout.tsx', 'components/AuthForms.tsx']) {
-    assert.match(readRepoFile(file), /resolveDerpiCredentials\(/, file);
+    assert.match(readRepoFile(file), /mergeSessionUser\(/, file);
   }
 });
 

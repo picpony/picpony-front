@@ -24,7 +24,7 @@ import {
   type UpstreamCredential,
 } from '@/lib/api/picpony';
 import { apiErrorMessage, isAborted } from '@/lib/api/errors';
-import { readToken } from '@/lib/hooks';
+import { readToken, writeDerpiApiKey, type StoredUserInfo } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
 import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
 import { getAssetUrl, validateImageFile } from '@/lib/utils';
@@ -41,17 +41,15 @@ type DialogKind = 'username' | 'password' | 'email' | 'profile' | 'apikey';
 
 /**
  * The account's Derpibooru identity as the session keeps it, from the backend's credential record:
- * a verified binding names its owner, anything else names nobody. `api_key` is the device's own
+ * a verified binding names its owner, anything else names nobody. `derpiApiKey` is the device's own
  * copy, which the backend never sends back — it is set when this device binds a key and cleared
  * when the binding ends.
  */
-function credentialFields(credential: UpstreamCredential): Record<string, unknown> {
+function credentialFields(credential: UpstreamCredential): Partial<StoredUserInfo> {
   const { identity } = credential;
-  const verified = identity.status === 'verified' && identity.id !== null;
   return {
-    derpi_user_id: verified ? String(identity.id) : '',
-    derpi_username: verified ? (identity.name ?? '') : '',
-    ...(credential.has_key ? {} : { api_key: '' }),
+    upstream_identity:
+      identity.status === 'verified' && identity.id !== null ? { id: identity.id, name: identity.name ?? '' } : null,
   };
 }
 
@@ -82,7 +80,7 @@ function AccountSections({ account }: { account: Account }) {
   const email = text(record.email);
   const verified = emailVerified(record);
   const emailChange = pendingEmailChange(record);
-  const apiKey = text(record.api_key);
+  const apiKey = text(record.derpiApiKey);
 
   /* The key's binding is the backend's (`GET /me/upstream-credential`): whether a key is stored, its
      hint, and whose account it was verified to be. The stored session only knows the key itself if
@@ -98,6 +96,7 @@ function AccountSections({ account }: { account: Account }) {
         setCredential(value);
         setCredentialError(null);
         saveAccountFields(token, credentialFields(value));
+        if (!value.has_key) writeDerpiApiKey(token, null);
       })
       .catch((error) => {
         if (!isAborted(error) && readToken() === token) setCredentialError(error);
@@ -108,6 +107,7 @@ function AccountSections({ account }: { account: Account }) {
   const adoptCredential = (value: UpstreamCredential) => {
     setCredential(value);
     saveAccountFields(token, credentialFields(value));
+    if (!value.has_key) writeDerpiApiKey(token, null);
   };
   const bound = credential ? credential.has_key : apiKey !== '';
   const identified = credential?.identity.status === 'verified';

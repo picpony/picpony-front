@@ -246,7 +246,7 @@ test('the content filter stays inside its gate', () => {
     'token-a',
     {
       ...ACCOUNT,
-      is_developer: 1,
+      developer_access: { active: true },
       settings: { ...serverUser.settings, contentFilter: 'developer' },
     },
     Date.now(),
@@ -257,21 +257,12 @@ test('the content filter stays inside its gate', () => {
     'token-a',
     {
       ...ACCOUNT,
-      is_developer: 0,
+      developer_access: { active: false },
       settings: { ...serverUser.settings, contentFilter: 'developer' },
     },
     Date.now(),
   );
   assert.equal(values.get(LS_KEYS.contentFilter), 'safe');
-});
-
-test('the palette travels as the original front end’s theme', async (t) => {
-  setupSignedIn();
-  sync.adoptCloudSettings('token-a', { ...ACCOUNT, settings: { ...serverUser.settings, theme: 'auto' } }, Date.now());
-  assert.equal(values.get(LS_KEYS.palette), 'default', 'auto reads as the default palette');
-  sync.changeSyncedSetting('banAnthro', false);
-  await settle(t);
-  assert.equal(writes.at(-1).theme, 'auto', 'and is not rewritten while the default is what is chosen');
 });
 
 test('a palette picked here is noticed through the appearance store and sent as the theme', async (t) => {
@@ -347,7 +338,7 @@ test('signing out ends developer mode, and the developer filter returns to 完�
       id: 9,
       token: 'token-dev',
       username: 'dev',
-      is_developer: 1,
+      developer_access: { active: true },
       settings: { contentFilter: 'developer' },
     },
     Date.now(),
@@ -621,7 +612,7 @@ test("P2-F2: an unconfirmed change survives the account's name settling from use
   assert.equal(sync.settingsSyncSnapshot().account, 'zebra');
   /* A change made before any account read: nothing to write over yet, so it stays pending. */
   sync.changeSyncedSetting('banAnthro', false);
-  /* `get_user` lands and the shell merges the id into the stored session. */
+  /* `GET /me` lands and the shell merges the id into the stored session. */
   signIn({ ...fresh, id: 12 });
   assert.equal(sync.settingsSyncSnapshot().account, '12');
   const record = JSON.parse(values.get(LS_KEYS.settingsSyncPending));
@@ -636,7 +627,7 @@ test('P2-F11: turning developer mode off takes the developer filter with it at o
     token: 'token-dev',
     username: 'dev',
     birthday: '2000-01-01',
-    is_developer: 1,
+    developer_access: { active: true },
   };
   signIn(dev);
   sync.adoptCloudSettings(dev.token, { ...dev, settings: { contentFilter: 'developer' } }, Date.now());
@@ -701,7 +692,7 @@ test('P5-F1: an entry the other tab re-keyed or replaced with a newer change is 
 /* ---- Settings screen validation & copy contracts (review P5-F2, P5-F7, P5-O7, P5-O8) ---- */
 
 test('P5-F2: the settings field accepts exactly the keys Derpibooru mints, and only keys the upload hop takes', () => {
-  const hop = readRepoFile('app/upload/submit/route.ts');
+  const hop = readRepoFile('app/api/upload/submit/route.ts');
   const keyOk = new RegExp(/const KEY_OK = \/(.+)\/;/.exec(hop)[1]);
   /* Philomena: `:crypto.strong_rand_bytes(15) |> Base.url_encode64()`. */
   for (let i = 0; i < 500; i += 1) {

@@ -31,7 +31,7 @@ let respond;
 beforeEach(() => {
   env.reset();
   calls = [];
-  respond = () => Response.json({ success: true });
+  respond = () => Response.json({});
   env.setFetch(async (url, init = {}) => {
     const request = { url: new URL(String(url), 'https://app.invalid'), init };
     calls.push(request);
@@ -160,12 +160,11 @@ test('file uploads retain their field names and let the browser set multipart bo
     [picpony.uploadBanner, '/api/v1/me/banner', 'banner'],
     [admin.adminUploadMascotImage, '/api/v1/admin/mascots/images', 'image'],
   ];
-  for (const [upload, action, field] of uploads) {
-    respond = () => Response.json({ success: true, asset: 'a', url: '/api/v1/media/a' });
+  for (const [upload, path, field] of uploads) {
+    respond = () => Response.json({ asset: 'a', url: '/api/v1/media/a' });
     await upload('session', file);
     const { url, init } = calls.at(-1);
-    if (action.startsWith('/')) assert.equal(url.pathname, action);
-    else assert.equal(url.searchParams.get('action'), action);
+    assert.equal(url.pathname, path);
     assert.equal(init.method, 'POST');
     assert.ok(init.body instanceof FormData);
     assert.deepEqual([...init.body.keys()], [field]);
@@ -237,7 +236,7 @@ test('dictionary and audit filters retain optional fields, timestamps and encode
     Response.json(
       url.pathname === '/api/v1/dictionary/tags'
         ? { tags: [], total_matches: 0, stats: null, dictionary_revision: 1 }
-        : { success: true, feedbacks: [] },
+        : { feedbacks: [] },
     );
   const keyword = 'name + other&action=unexpected';
   await picpony.getDictionary('session', {
@@ -416,15 +415,15 @@ test('announcement HTML is sanitised inside the adapter for every consumer', asy
       },
     });
   assert.equal(
-    (await picpony.getAnnouncement(undefined, { skipVersion: 'V2' })).announcement,
-    undefined,
-    'a dismissed version returns empty before loading or running the HTML sanitiser',
+    await picpony.getAnnouncement(undefined, { skipVersion: 'V2' }),
+    null,
+    'a dismissed version returns null before loading or running the HTML sanitiser',
   );
   const latest = await picpony.getAnnouncement(undefined, { skipVersion: 'V1' });
-  assert.doesNotMatch(latest.announcement.content, /onerror|javascript:/i);
-  assert.equal(latest.announcement.date, '2026-09-18T00:00:00Z');
+  assert.doesNotMatch(latest.content, /onerror|javascript:/i);
+  assert.equal(latest.date, '2026-09-18T00:00:00Z');
   respond = () => Response.json({ announcement: null });
-  assert.equal((await picpony.getAnnouncement()).announcement, undefined, 'nothing published is no announcement');
+  assert.equal(await picpony.getAnnouncement(), null, 'nothing published is no announcement');
   respond = () => Response.json({ error: { code: 'UNAVAILABLE', message: '服务暂时不可用' } }, { status: 503 });
   await assert.rejects(
     messaging.readAnnouncementHistory(1),
@@ -506,7 +505,7 @@ test('HTTP and network mutation failures are never retried implicitly', async ()
   ];
   for (const mutate of mutations) {
     let count = calls.length;
-    respond = () => Response.json({ success: false }, { status: 503 });
+    respond = () => Response.json({ error: { code: 'UNAVAILABLE', message: '服务暂时不可用' } }, { status: 503 });
     assert.equal((await mutate()).status, 503);
     assert.equal(calls.length, count + 1);
     const failure = new TypeError('network unavailable');

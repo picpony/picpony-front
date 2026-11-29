@@ -57,7 +57,7 @@ For a specification claim, consult the [Compose Material 3 token sources](https:
 
 Chat messages are text-width rows with 16 dp outer corners, 4 dp grouped seams and 2 dp gaps within a turn.
 
-Direct messages use the plain model in `app/messages/messageText.ts`: preserve breaks, linkify URLs and render emoji tokens. Existing BBCode messages normalize into that model; do not parse new direct messages as Markdown.
+Direct messages use the plain model in `app/messages/messageText.ts`: preserve breaks, linkify URLs and render emoji tokens. Do not parse direct messages as BBCode or Markdown.
 
 Shared pictures, folders and privacy spaces render as attachment cards without a second bubble fill. One to three standalone emoji also use attachment treatment. Keep the shared wire format in `encodeShare` / `parseShare`.
 

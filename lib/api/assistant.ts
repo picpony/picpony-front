@@ -521,8 +521,7 @@ export async function readAssistantSiteInfo(
 
 /**
  * The words of an assistant search turned into tags by the site's semantic parse
- * (`lib/api/semantic.ts`, owned by the search migration). The PHP-era `ai_context` /
- * `ai_receipt` cross-check has no counterpart on the Rust backend and is gone.
+ * (`POST /api/v1/semantic-searches` via `lib/api/semantic.ts`).
  */
 export async function resolveAssistantSearch(query: string): Promise<{ tags: string[] }> {
   const parsed = await parseSemanticQuery(query, { timeoutMs: 45_000 });

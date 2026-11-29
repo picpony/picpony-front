@@ -51,9 +51,8 @@ export function inlineRoutePolicyScript(policy: InlineRoutePolicy): string {
   return `window.__picponyRoutePolicy=${json};`;
 }
 
-/** Where the server reads the policy from: `PICPONY_API_ORIGIN` unless overridden, e.g. to
- *  point a deployment at a staging backend or to stub the Node-side fetch for an audit (CDP
- *  stubbing reaches only browser requests, never this one). */
+/** Where the server reads the policy from: `upstreamOrigin()` (`https://api.picpony.top` unless
+ *  overridden by `PICPONY_UPSTREAM_ORIGIN` for staging or local audits). */
 const UPSTREAM_ORIGIN = upstreamOrigin();
 
 /**

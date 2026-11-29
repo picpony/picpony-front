@@ -3,7 +3,7 @@ import { ApiError, isAborted, toApiError } from './errors';
 import { catalogWrite } from './adminCatalogTools';
 import { readAnnouncementHistory } from './messages';
 import { adminWrite, requestUuid } from '@/lib/adminMutations';
-import { readToken, readUserInfo } from '@/lib/hooks';
+import { readDerpiApiKey, readToken } from '@/lib/hooks';
 import {
   apiPolicy,
   buildApiLineUrl,
@@ -12,13 +12,7 @@ import {
   refreshRoutePolicy,
   resolveApiLine,
 } from '@/lib/route';
-import {
-  DERPIBOORU_API_BASE,
-  IMAGE_CDN_BASE,
-  IMAGE_PROBE_URL,
-  IMAGE_WORKER_BASE,
-  PICPONY_API_ORIGIN,
-} from '@/lib/constants';
+import { DERPIBOORU_API_BASE, IMAGE_CDN_BASE, IMAGE_PROBE_URL, IMAGE_WORKER_BASE, SITE_ORIGIN } from '@/lib/constants';
 import {
   record,
   rows,
@@ -853,8 +847,8 @@ export async function collectSiteStats(token: string, current: () => boolean, si
     url.searchParams.set('q', '*');
     url.searchParams.set('per_page', '1');
     if (type === 'images') url.searchParams.set('filter_id', '56027');
-    const key = readUserInfo()?.api_key;
-    if (typeof key === 'string' && key) url.searchParams.set('key', key);
+    const key = readDerpiApiKey();
+    if (key) url.searchParams.set('key', key);
     const deadline = deadlineSignal(signal, 20000);
     try {
       const res = await fetch(buildApiLineUrl(url.toString(), resolveApiLine()), {
@@ -909,7 +903,7 @@ export async function checkServiceLines(token: string, signal: AbortSignal, repo
     { name: '图库 API 直连', url, opaque: true },
     { name: 'PicPony API 中转', url: buildApiLineUrl(url, 'picpony_api'), opaque: false },
     { name: '图片直连', url: IMAGE_PROBE_URL, opaque: true, image: true },
-    { name: 'PicPony 主站', url: `${PICPONY_API_ORIGIN}/favicon.ico`, opaque: true },
+    { name: 'PicPony 主站', url: `${SITE_ORIGIN}/favicon.ico`, opaque: true },
     ...(apiPolicy() === 'third_party'
       ? [{ name: '全站第三方 API', url: buildApiLineUrl(url, 'third_party'), opaque: true }]
       : []),

@@ -93,8 +93,8 @@ test('R9-033/035 glossary exports round-trip translated names and aliases, witho
       en: 'twilight sparkle',
       cn: '紫悦',
       aliases: ['暮光闪闪', 'ts'],
-      cat: 'general',
-      count: 0,
+      category: 'general',
+      search_count: 0,
       description: '',
     },
   ]);
@@ -104,32 +104,26 @@ test('R9-033/035 glossary exports round-trip translated names and aliases, witho
   assert.equal(parseImport('TAG = 译名\ntag = 重复\ninvalid').tasks.length, 1);
 });
 
-test('glossary history uses the cached original editor UTC contract and displays Beijing time', () => {
+test('glossary history formats RFC3339 UTC and Beijing timestamps in Beijing time', () => {
   const { historyTime } = load('components/admin/glossary/model.ts');
-  assert.equal(historyTime('2026-09-24 12:00:00'), historyTime('2026-09-24T12:00:00Z'));
-  assert.match(historyTime('2026-09-24 12:00:00'), /20:00/);
+  assert.match(historyTime('2026-09-24T12:00:00Z'), /20:00/);
   assert.match(historyTime('2026-09-24T12:00:00+08:00'), /12:00/);
-  assert.equal(historyTime('2026-09-24 17:30:00'), '2026/09/25 01:30', 'a UTC evening is the next Beijing morning');
+  assert.equal(historyTime('2026-09-24T17:30:00Z'), '2026/09/25 01:30', 'a UTC evening is the next Beijing morning');
   assert.equal(historyTime(null), '');
   assert.equal(historyTime('not a time'), 'not a time');
 });
 
-/* G4-018: three columns are UTC on the original front end's evidence (lib/format.ts names them);
-   every other stamp is Beijing wall-clock. Both readings, one parser. */
-test('G4-018 the three UTC columns and every other stamp are read by one parser in two zones', () => {
+test('G4-018 RFC3339 UTC stamps and Beijing wall-clock stamps are parsed consistently by parseBackendTime', () => {
   const format = load('lib/format.ts');
   const iso = (date) => date.toISOString();
-  /* An offset-less stamp: Beijing by default, UTC for the three columns. */
+  /* An offset-less stamp is Beijing wall-clock; an explicit Z or offset is taken as written. */
   assert.equal(iso(format.parseBackendTime('2026-08-31 17:30:00')), '2026-08-31T09:30:00.000Z');
-  assert.equal(iso(format.parseBackendUtcTime('2026-08-31 17:30:00')), '2026-08-31T17:30:00.000Z');
-  /* A stamp that names its zone is taken as written by both. */
-  for (const zoned of ['2026-08-31T17:30:00Z', '2026-09-01T01:30:00+08:00', '2026-09-01T01:30:00+0800']) {
-    assert.equal(iso(format.parseBackendUtcTime(zoned)), iso(format.parseBackendTime(zoned)));
-  }
-  assert.equal(format.parseBackendUtcTime(''), null);
-  assert.equal(format.parseBackendUtcTime('0000-00-00 00:00:00'), null);
-  assert.equal(iso(format.parseBackendUtcTime(Date.UTC(2026, 8, 1))), '2026-09-01T00:00:00.000Z');
-  /* Every other column keeps the Beijing reading: a blacklist row written at noon prints noon. */
+  assert.equal(iso(format.parseBackendTime('2026-08-31T17:30:00Z')), '2026-08-31T17:30:00.000Z');
+  assert.equal(iso(format.parseBackendTime('2026-09-01T01:30:00+08:00')), '2026-08-31T17:30:00.000Z');
+  assert.equal(iso(format.parseBackendTime('2026-09-01T01:30:00+0800')), '2026-08-31T17:30:00.000Z');
+  assert.equal(format.parseBackendTime(''), null);
+  assert.equal(format.parseBackendTime('0000-00-00 00:00:00'), null);
+  assert.equal(iso(format.parseBackendTime(Date.UTC(2026, 8, 1))), '2026-09-01T00:00:00.000Z');
   assert.equal(format.formatDateTime('2026-09-24 12:00:00'), '2026/09/24 12:00');
 });
 
@@ -143,10 +137,10 @@ test('G4-018 a late-night view lands on its Beijing day, and a day boundary spli
     '@/lib/utils': { randomId: () => 'k' },
   });
   /* The shape testPersonalScreens pins: ISO with Z, whole seconds kept whole. */
-  assert.equal(history.utcStamp('2026-10-01 12:00:00'), '2026-10-01T12:00:00Z');
+  assert.equal(history.utcStamp('2026-10-01T12:00:00Z'), '2026-10-01T12:00:00Z');
   assert.equal(history.utcStamp('2026-10-01T20:00:00+08:00'), '2026-10-01T12:00:00Z');
   assert.equal(history.utcStamp('garbage'), null);
-  /* The backend's row: `viewed_at` is UTC. */
+  /* The backend's row: `viewed_at` is RFC3339 UTC. */
   const at = (stamp) =>
     history.historyEntryOf({
       image_id: 7,
@@ -156,11 +150,11 @@ test('G4-018 a late-night view lands on its Beijing day, and a day boundary spli
       previous_viewed_at: null,
     }).viewedAt;
   /* 17:30 UTC on 31 August is 01:30 on 1 September in Beijing: that day's group, at that clock. */
-  assert.equal(format.beijingDateKey(at('2026-08-31 17:30:00')), '2026-09-01');
-  assert.equal(format.formatClock(at('2026-08-31 17:30:00')), '01:30');
+  assert.equal(format.beijingDateKey(at('2026-08-31T17:30:00Z')), '2026-09-01');
+  assert.equal(format.formatClock(at('2026-08-31T17:30:00Z')), '01:30');
   /* The Beijing midnight is 16:00 UTC: 15:59 is still the 31st, 16:00 is the 1st. */
-  assert.equal(format.beijingDateKey(at('2026-08-31 15:59:00')), '2026-08-31');
-  assert.equal(format.beijingDateKey(at('2026-08-31 16:00:00')), '2026-09-01');
+  assert.equal(format.beijingDateKey(at('2026-08-31T15:59:00Z')), '2026-08-31');
+  assert.equal(format.beijingDateKey(at('2026-08-31T16:00:00Z')), '2026-09-01');
 });
 
 /* G4-015: a figure that did not arrive is never a zero in the console that sets it. */
@@ -1047,15 +1041,15 @@ test('admin console wraps TabPanes in FollowHeight floored by the sticky rail an
 
 test('P6-F3: saving a tag without touching its names sends them as stored; 、 is not a separator', () => {
   const model = load('components/admin/glossary/model.ts', {
-    '@/lib/format': { formatDateTime: String, parseBackendUtcTime: () => null },
+    '@/lib/format': { formatDateTime: String, parseBackendTime: () => null },
   });
   const tag = {
     id: 3,
     en: 'applejack',
     cn: '苹果嘉儿、AJ',
     aliases: ['小苹果，大苹果'],
-    cat: 'character',
-    count: 1,
+    category: 'character',
+    search_count: 1,
     description: '',
   };
   const form = { ...model.tagFormOf(tag), description: '只改简介' };
@@ -1091,7 +1085,7 @@ test('P6-O1: the import tools, their proxy routes and the PHP proxy are gone wit
   }
 });
 
-test('P6-O2: a shop picture must be an HTTPS address without credentials', () => {
+test('P6-O2: a shop picture must be a media path or an HTTPS address without credentials', () => {
   const { shopPayload } = load('components/admin/shop.ts');
   const form = (imageUrl) => ({
     name: 'x',
@@ -1103,9 +1097,10 @@ test('P6-O2: a shop picture must be an HTTPS address without credentials', () =>
   });
   assert.ok(shopPayload(form('http://evil.example/a.png')).errors?.imageUrl);
   assert.ok(shopPayload(form('https://u:p@picpony.top/a.png')).errors?.imageUrl);
+  assert.equal(shopPayload(form('/api/v1/media/shop-a')).payload?.image_url, '/api/v1/media/shop-a');
   assert.equal(
-    shopPayload(form('https://picpony.top/uploads/a.png')).payload?.image_url,
-    'https://picpony.top/uploads/a.png',
+    shopPayload(form('https://cdn.example.test/shop/a.png')).payload?.image_url,
+    'https://cdn.example.test/shop/a.png',
   );
   assert.equal(shopPayload(form('')).payload?.image_url, null, 'no picture is `null` on `POST /admin/shop/items`');
 });
@@ -1126,15 +1121,15 @@ test('P6-O5: badge dates are checked against today and each other', () => {
 
 test("P6-O6: the glossary editor sets 限制级; a form without it carries the row's, and an edit names the revision", () => {
   const model = load('components/admin/glossary/model.ts', {
-    '@/lib/format': { formatDateTime: String, parseBackendUtcTime: () => null },
+    '@/lib/format': { formatDateTime: String, parseBackendTime: () => null },
   });
   const tag = {
     id: 3,
     en: 'oc',
     cn: '原创角色',
     aliases: [],
-    cat: 'general',
-    count: 0,
+    category: 'general',
+    search_count: 0,
     description: '',
     restricted: true,
     revision: 7,
@@ -1144,24 +1139,9 @@ test("P6-O6: the glossary editor sets 限制级; a form without it carries the r
   const payload = plain(model.tagSavePayload({ ...form, flags: { restricted: false } }, tag));
   assert.equal(payload.restricted, false);
   assert.equal(payload.revision, 7);
-  const { flags, ...legacy } = form;
+  const { flags, ...withoutFlags } = form;
   void flags;
-  assert.equal(model.tagSavePayload(legacy, tag).restricted, true);
-});
-
-test('P6-O8: one reading of a backend yes/no', () => {
-  const { flag } = load('lib/flag.ts');
-  assert.deepEqual([true, 1, '1', 'true'].map(flag), [true, true, true, true]);
-  assert.deepEqual([false, 0, '0', '', null, undefined, 'false', 2].map(flag), [
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-  ]);
+  assert.equal(model.tagSavePayload(withoutFlags, tag).restricted, true);
 });
 
 test('P6-O10: team order must be a safe integer', () => {

@@ -39,42 +39,39 @@ test('session updates enforce token ownership, preserve Derpi credentials, and r
   assert.equal(session.clearUserInfo('A'), false);
   assert.equal(session.readUserInfo().token, 'B');
   assert.equal(announcements, 0);
-  assert.equal(session.updateUserInfo('B', { api_key: 'new-key' }), true);
+  assert.equal(session.writeDerpiApiKey('B', 'new-key'), true);
   assert.equal(session.readUserInfo().username, 'account B');
+  assert.equal(session.readDerpiApiKey(), 'new-key');
+  assert.equal(storage.getItem('derpi_api_key'), 'new-key');
   assert.equal(announcements, 1);
-  assert.equal(session.updateUserInfo('B', { api_key: 'new-key' }), true);
+  assert.equal(session.writeDerpiApiKey('B', 'new-key'), true);
   assert.equal(announcements, 1, 'unchanged values do not publish again');
 
-  // A redacted get_user response is not an unbind. The settings-page merge uses
-  // the same resolver before publishing both the session and resource answer.
-  session.updateUserInfo('B', { derpi_user_id: '42', derpi_username: 'saved-owner' });
-  const credentials = session.resolveDerpiCredentials(
-    { username: 'updated profile', has_api_key: true },
-    session.readUserInfo(),
+  // Merging a fresh GET /me response preserves device-local token, csrfToken and derpiApiKey.
+  const merged = session.mergeSessionUser(
+    { ...session.readUserInfo(), csrfToken: 'csrf-b' },
+    {
+      id: 7,
+      username: 'updated profile',
+      experience: 350,
+      upstream_identity: { id: 42, name: 'saved-owner' },
+    },
   );
-  assert.equal(credentials.api_key, 'new-key');
-  assert.equal(credentials.derpi_user_id, '42');
-  assert.equal(credentials.derpi_username, 'saved-owner');
-  session.updateUserInfo('B', credentials);
+  assert.equal(merged.token, 'B');
+  assert.equal(merged.csrfToken, 'csrf-b');
+  assert.equal(merged.derpiApiKey, 'new-key');
+  assert.equal(merged.level, 4);
+  assert.deepEqual(merged.upstream_identity, { id: 42, name: 'saved-owner' });
+  session.updateUserInfo('B', merged);
   assert.equal(storage.getItem('derpi_api_key'), 'new-key');
-  assert.equal(session.resolveDerpiCredentials({ api_key: null }, session.readUserInfo()).api_key, 'new-key');
 
-  const verified = session.resolveDerpiCredentials(
-    { api_key: 'verified-key', derpi_user_id: 73, derpi_username: 'verified-owner' },
-    session.readUserInfo(),
-  );
-  session.updateUserInfo('B', verified);
-  assert.equal(session.readUserInfo().derpi_user_id, '73');
+  assert.equal(session.writeDerpiApiKey('B', 'verified-key'), true);
+  assert.equal(session.readDerpiApiKey(), 'verified-key');
   assert.equal(storage.getItem('derpi_api_key'), 'verified-key');
 
-  const unbound = session.resolveDerpiCredentials(
-    { api_key: '', derpi_user_id: '', derpi_username: '' },
-    session.readUserInfo(),
-  );
-  session.updateUserInfo('B', unbound);
-  assert.equal(session.readUserInfo().api_key, '');
-  assert.equal(session.readUserInfo().derpi_user_id, '');
-  assert.equal(session.readUserInfo().derpi_username, '');
+  assert.equal(session.writeDerpiApiKey('B', null), true);
+  assert.equal(session.readUserInfo().derpiApiKey, undefined);
+  assert.equal(session.readDerpiApiKey(), null);
   assert.equal(storage.getItem('derpi_api_key'), null, 'an explicit unbind still clears the key');
 
   values.set('derpi_api_key', 'new-key');
@@ -134,7 +131,7 @@ test('tag translation cache persists negative misses with TTL without poisoning 
           getTagTranslations: async () => {
             calls += 1;
             if (fail) throw new TypeError('offline');
-            return { success: true, translations: { pony: '小马' } };
+            return { translations: { pony: '小马' }, categories: {} };
           },
         },
       },

@@ -545,7 +545,7 @@ ${duplicatePage.listKey}`
       width: 'minmax(0, 1.8fr)',
       render: (tag) => (
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Badge colors={tagCategoryChip(tag.cat)}>{tag.cat || 'general'}</Badge>
+          <Badge colors={tagCategoryChip(tag.category)}>{tag.category || 'general'}</Badge>
           <a
             href={`/search?q=${encodeURIComponent(tag.en)}`}
             target="_blank"
@@ -555,7 +555,7 @@ ${duplicatePage.listKey}`
             {tag.en}
           </a>
           <span className="text-body-s tabular-nums text-on-surface-variant">
-            {tag.count > 0 ? `原站（${formatCount(tag.count)} 图）` : '本地标签'}
+            {tag.search_count > 0 ? `原站（${formatCount(tag.search_count)} 图）` : '本地标签'}
           </span>
         </span>
       ),
@@ -747,7 +747,6 @@ ${duplicatePage.listKey}`
           rowKey={(tag) => tag.id}
           expandedRow={renderEditor}
           loading={Boolean(token) && read.data === undefined && !read.error}
-          skeletonRows={Math.min(perPage, 8)}
           {...(read.data === undefined ? tableError(duplicates ? '查重结果加载失败' : '词库加载失败', failure) : {})}
           onRetry={read.error && isRetryable(read.error) ? read.refresh : undefined}
           empty={

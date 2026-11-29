@@ -18,10 +18,26 @@ import { loadTsModule } from '../helpers/vmLoader.mjs';
 
 const require = createRequire(import.meta.url);
 
-/* The shared header rules the route imports (review P1-F12) — pure, so the real module is loaded. */
+/* The shared header/response helpers the routes import (review P1-F12) — pure, so real modules load directly. */
 const proxyHeaders = loadTsModule('lib/proxyHeaders.ts', { jsx: false });
+const routeResponse = loadTsModule('lib/routeResponse.server.ts', { jsx: false });
+const uploadLimits = loadTsModule('lib/uploadLimits.ts', { jsx: false });
+const constants = loadTsModule('lib/constants.ts', { jsx: false });
+const rateLimit = loadTsModule('lib/rateLimit.server.ts', {
+  jsx: false,
+  overrides: {
+    '@/lib/proxyHeaders': proxyHeaders,
+    '@/lib/routeResponse.server': routeResponse,
+  },
+});
 
-function loadProxy(fetchImpl) {
+function assertSandboxHeaders(response, label) {
+  for (const [key, expected] of Object.entries(routeResponse.SANDBOX_HEADERS)) {
+    assert.equal(response.headers.get(key), expected, `${label}: ${key}`);
+  }
+}
+
+function makeTimerHarness() {
   const timers = [];
   const budgets = [];
   const FakeAbortSignal = {
@@ -31,6 +47,23 @@ function loadProxy(fetchImpl) {
       return new AbortController().signal;
     },
   };
+  const globals = {
+    AbortSignal: FakeAbortSignal,
+    setTimeout: (fn, ms) => {
+      const timer = { fn, ms, cleared: false };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: (timer) => {
+      if (timer) timer.cleared = true;
+    },
+  };
+  const live = () => timers.filter((timer) => !timer.cleared);
+  return { timers, budgets, globals, live };
+}
+
+function loadProxy(fetchImpl) {
+  const harness = makeTimerHarness();
   const exports = loadTsModule('app/api/v1/[...path]/route.ts', {
     jsx: false,
     overrides: {
@@ -44,22 +77,51 @@ function loadProxy(fetchImpl) {
       '@/lib/constants': { COOKIE_KEYS: {}, SITE_STATUS_CACHE_TAG: 'c' },
       '@/lib/upstream.server': { upstreamOrigin: () => 'https://picpony.top' },
       '@/lib/proxyHeaders': proxyHeaders,
+      '@/lib/routeResponse.server': routeResponse,
     },
     globals: {
-      AbortSignal: FakeAbortSignal,
-      setTimeout: (fn, ms) => {
-        const timer = { fn, ms, cleared: false };
-        timers.push(timer);
-        return timer;
-      },
-      clearTimeout: (timer) => {
-        if (timer) timer.cleared = true;
-      },
+      ...harness.globals,
       fetch: fetchImpl,
     },
   });
-  const live = () => timers.filter((timer) => !timer.cleared);
-  return { exports, timers, live, budgets };
+  return { exports, timers: harness.timers, live: harness.live, budgets: harness.budgets };
+}
+
+function loadUploadSubmit(fetchImpl) {
+  const harness = makeTimerHarness();
+  const exports = loadTsModule('app/api/upload/submit/route.ts', {
+    jsx: false,
+    overrides: {
+      '@/lib/constants': constants,
+      '@/lib/proxyHeaders': proxyHeaders,
+      '@/lib/rateLimit.server': rateLimit,
+      '@/lib/routeResponse.server': routeResponse,
+      '@/lib/uploadLimits': uploadLimits,
+    },
+    globals: {
+      ...harness.globals,
+      fetch: fetchImpl,
+    },
+  });
+  return { exports, timers: harness.timers, live: harness.live, budgets: harness.budgets };
+}
+
+function loadSearchProxy(fetchImpl) {
+  const harness = makeTimerHarness();
+  const exports = loadTsModule('app/api/search/[...path]/route.ts', {
+    jsx: false,
+    overrides: {
+      '@/lib/proxyHeaders': proxyHeaders,
+      '@/lib/rateLimit.server': rateLimit,
+      '@/lib/routeResponse.server': routeResponse,
+      '@/lib/upstream.server': { upstreamOrigin: () => 'https://api.picpony.top' },
+    },
+    globals: {
+      ...harness.globals,
+      fetch: fetchImpl,
+    },
+  });
+  return { exports, timers: harness.timers, live: harness.live, budgets: harness.budgets };
 }
 
 function request(url, init) {
@@ -328,6 +390,163 @@ test('P4-O2: an upstream that fails on its own is still a 502', async () => {
   assert.equal(response.status, 502);
 });
 
+test('upload/submit bounds client body pacing (BODY_IDLE_MS -> 408), aborts (499), and size (413 BODY_TOO_LARGE)', async () => {
+  /* Stalled client JSON body trips BODY_IDLE_MS (30s) and answers 408 BODY_STALLED without touching upstream. */
+  let upstreamCalls = 0;
+  const stalledBody = new ReadableStream({ start() {} });
+  const submit = loadUploadSubmit(async () => {
+    upstreamCalls += 1;
+    return Response.json({});
+  });
+  const pending = submit.exports.POST(
+    request('https://app.invalid/api/upload/submit', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.10' },
+      body: stalledBody,
+      duplex: 'half',
+    }),
+  );
+  await flush();
+  const [idle] = submit.live();
+  assert.equal(idle.ms, 30_000);
+  idle.fn();
+  const stalledRes = await pending;
+  assert.equal(stalledRes.status, 408);
+  assertSandboxHeaders(stalledRes, 'upload/submit 408');
+  assert.equal((await stalledRes.json()).error.code, 'BODY_STALLED');
+  assert.equal(submit.live().length, 0);
+  assert.equal(upstreamCalls, 0);
+
+  /* Client abort while reading body cancels the stream and answers 499 with SANDBOX_HEADERS. */
+  const controller = new AbortController();
+  let cancelled = false;
+  const abortableBody = new ReadableStream({
+    start() {},
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const pendingAbort = submit.exports.POST(
+    request('https://app.invalid/api/upload/submit', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.11' },
+      body: abortableBody,
+      duplex: 'half',
+      signal: controller.signal,
+    }),
+  );
+  await flush();
+  controller.abort();
+  const abortedRes = await pendingAbort;
+  assert.equal(abortedRes.status, 499);
+  assertSandboxHeaders(abortedRes, 'upload/submit 499');
+  assert.equal(cancelled, true);
+  assert.equal(submit.live().length, 0);
+
+  /* Declared oversize answers 413 BODY_TOO_LARGE with SANDBOX_HEADERS. */
+  const oversizeRes = await submit.exports.POST(
+    request('https://app.invalid/api/upload/submit', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'content-length': String(512 * 1024 + 1),
+        'x-real-ip': '198.51.100.12',
+      },
+      body: '{}',
+    }),
+  );
+  assert.equal(oversizeRes.status, 413);
+  assertSandboxHeaders(oversizeRes, 'upload/submit 413');
+  assert.equal((await oversizeRes.json()).error.code, 'BODY_TOO_LARGE');
+  assert.equal(upstreamCalls, 0);
+});
+
+test('search proxy paces JSON and multipart bodies (408 BODY_STALLED, 499 abort) and buffers reverse-search JSON', async () => {
+  /* Stalled JSON reverse-search body answers 408 BODY_STALLED without reaching upstream. */
+  let received;
+  const search = loadSearchProxy(async (url, init) => {
+    received = { url: String(url), init };
+    return Response.json({ images: [], total: 0 });
+  });
+  const stalledJson = search.exports.POST(
+    request('https://app.invalid/api/search/api/reverse-search', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.20' },
+      body: new ReadableStream({ start() {} }),
+      duplex: 'half',
+    }),
+    context('api', 'reverse-search'),
+  );
+  await flush();
+  const [jsonIdle] = search.live();
+  assert.equal(jsonIdle.ms, 30_000);
+  jsonIdle.fn();
+  const jsonStalledRes = await stalledJson;
+  assert.equal(jsonStalledRes.status, 408);
+  assertSandboxHeaders(jsonStalledRes, 'search JSON 408');
+  assert.equal((await jsonStalledRes.json()).error.code, 'BODY_STALLED');
+  assert.equal(received, undefined);
+
+  /* Client abort mid-JSON answers 499 with SANDBOX_HEADERS. */
+  const abortController = new AbortController();
+  const abortedJson = search.exports.POST(
+    request('https://app.invalid/api/search/api/reverse-search', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.21' },
+      body: new ReadableStream({ start() {} }),
+      duplex: 'half',
+      signal: abortController.signal,
+    }),
+    context('api', 'reverse-search'),
+  );
+  await flush();
+  abortController.abort();
+  const abortedJsonRes = await abortedJson;
+  assert.equal(abortedJsonRes.status, 499);
+  assertSandboxHeaders(abortedJsonRes, 'search JSON 499');
+
+  /* Normal JSON reverse-search is buffered whole as ArrayBuffer (never chunked for upstream WAF). */
+  const payload = JSON.stringify({ targetImageUrl: 'https://derpicdn.net/img/1/small.png', distance: 10 });
+  const okJson = await search.exports.POST(
+    request('https://app.invalid/api/search/api/reverse-search', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '198.51.100.22' },
+      body: payload,
+    }),
+    context('api', 'reverse-search'),
+  );
+  assert.equal(okJson.status, 200);
+  assertSandboxHeaders(okJson, 'search JSON 200');
+  assert.equal(received.url, 'https://api.picpony.top/search-api/api/reverse-search');
+  assert.equal(Object.prototype.toString.call(received.init.body), '[object ArrayBuffer]');
+  assert.equal(new TextDecoder().decode(received.init.body), payload);
+
+  /* Stalled multipart upload-search aborts upstream and answers 408 BODY_STALLED. */
+  const multipartSearch = loadSearchProxy(
+    (_url, init) =>
+      new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+      }),
+  );
+  const stalledUpload = multipartSearch.exports.POST(
+    request('https://app.invalid/api/search/api/upload-search', {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data; boundary=x', 'x-real-ip': '198.51.100.23' },
+      body: new ReadableStream({ start() {} }),
+      duplex: 'half',
+    }),
+    context('api', 'upload-search'),
+  );
+  await flush();
+  const [uploadIdle] = multipartSearch.live();
+  assert.equal(uploadIdle.ms, 30_000);
+  uploadIdle.fn();
+  const stalledUploadRes = await stalledUpload;
+  assert.equal(stalledUploadRes.status, 408);
+  assertSandboxHeaders(stalledUploadRes, 'search multipart 408');
+  assert.equal((await stalledUploadRes.json()).error.code, 'BODY_STALLED');
+});
+
 test('P1-F2: security headers skip exactly the handlers with their own sandbox policy', () => {
   const config = readRepoFile('next.config.ts');
   const literal = /source: ('\/:path\(\(\?!.*?\)'),/.exec(config)?.[1];
@@ -335,20 +554,49 @@ test('P1-F2: security headers skip exactly the handlers with their own sandbox p
   const source = vm.runInNewContext(literal);
   const { pathToRegexp } = require('next/dist/compiled/path-to-regexp');
   const re = pathToRegexp(source, [], { strict: true, sensitive: false, delimiter: '/' });
-  for (const own of ['/api/v1', '/api/v1/me', '/relay', '/share.php', '/upload/submit']) {
+  for (const own of [
+    '/api/v1/',
+    '/api/v1/me',
+    '/API/V1/me',
+    '/api/relay',
+    '/api/relay/',
+    '/api/upload/submit',
+    '/api/upload/submit/',
+    '/api/search/',
+    '/api/search/api/upload-search',
+    '/api/search/api/reverse-search',
+    '/s/',
+    '/s/abc123',
+    '/s/AbCdEfGhIjKlMnOpQrStUvWx',
+    '/S/abc123',
+  ]) {
     assert.equal(re.test(own), false, `${own} keeps its own policy`);
   }
   for (const app of [
     '/',
     '/forum/1',
-    '/relayX',
     '/api',
+    '/api/v1',
     '/api/v1x',
+    '/api/relayx',
+    '/api/upload/submitx',
+    '/api/search',
+    '/api/searchx',
     '/api.php',
-    '/share.php.bak',
+    '/relay',
+    '/relayX',
+    '/s',
+    '/s.bak',
+    '/sx',
+    '/search',
+    '/settings',
+    '/shop',
+    '/stats',
+    '/subscriptions',
+    '/subscriptions/pony',
     '/upload',
+    '/upload/submit',
     '/upload/submitx',
-    '/mascot-shape',
   ]) {
     assert.equal(re.test(app), true, `${app} gets the app's headers`);
   }

@@ -910,8 +910,8 @@ export interface DictionaryImportTask {
   en: string;
   cn: string;
   aliases: string[];
-  cat: string;
-  count: number;
+  category: string;
+  search_count: number;
   description: string;
 }
 
@@ -932,8 +932,8 @@ export async function batchImportDictionaryTags(token: string, tasks: Dictionary
           en: task.en,
           cn: task.cn,
           aliases: task.aliases,
-          category: task.cat,
-          search_count: task.count,
+          category: task.category,
+          search_count: task.search_count,
           description: task.description,
         },
       });

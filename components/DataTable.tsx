@@ -51,8 +51,6 @@ interface DataTableProps<T> {
    * when the empty body genuinely needs custom content.
    */
   empty?: string | ReactNode;
-  /** Retained for caller compatibility; loading renders one centred `PageLoadingIndicator` row. */
-  skeletonRows?: number;
   className?: string;
   /** Renders an optional editor/details row immediately below its data row. */
   expandedRow?: (row: T, index: number) => ReactNode;

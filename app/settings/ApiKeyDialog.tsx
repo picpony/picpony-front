@@ -8,11 +8,10 @@ import { Input } from '@/components/Input';
 import { showToast } from '@/components/Toast';
 import { isRefusal, saveApikey, type UpstreamCredential } from '@/lib/api/picpony';
 import { apiErrorMessage } from '@/lib/api/errors';
-import { readToken } from '@/lib/hooks';
+import { readToken, writeDerpiApiKey } from '@/lib/hooks';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { ICON } from '@/lib/icons';
 import { validateApiKey } from '@/lib/validation';
-import { saveAccountFields } from './useAccount';
 
 const ACCOUNT_SETTINGS_URL = 'https://derpibooru.org/registrations/edit';
 /* One string: JSX would join its lines with a space, which Chinese prose does not take after 。 */
@@ -73,7 +72,7 @@ export default function ApiKeyDialog({
       const credential = await saveApikey(token, { api_key: trimmed, expected_revision: revision });
       if (readToken() !== token) return;
       onSaved(credential);
-      saveAccountFields(token, { api_key: trimmed });
+      writeDerpiApiKey(token, trimmed);
       const verified = credential.identity.status === 'verified';
       showToast(
         verified

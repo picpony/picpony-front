@@ -13,7 +13,6 @@ import ServiceWorker from '@/components/ServiceWorker';
 import SettingsSync from '@/components/SettingsSync';
 import TagSubscriptionSync from '@/components/subscriptions/TagSubscriptionSync';
 import VisitorTracker from '@/components/VisitorTracker';
-import LegacySharedSearch from '@/app/search/LegacySharedSearch';
 import { COOKIE_KEYS } from '@/lib/constants';
 import { parseSidebarMode } from '@/lib/sidebarMode';
 import {
@@ -414,8 +413,6 @@ export default async function RootLayout({
             load, never this one. `buildId` versions the worker's caches — a file in `public/`
             cannot read a build-time variable, so it arrives in the registration URL. */}
         <ServiceWorker version={process.env.NEXT_PUBLIC_BUILD_ID ?? 'dev'} />
-        {/* Renders nothing: an original-front-end shared-search link, sent on to /search. */}
-        <LegacySharedSearch />
         {/* Renders nothing: the settings sync, which writes to the account — not under maintenance. */}
         {!maintenanceLocked && <SettingsSync />}
         {/* Renders nothing: the tag-subscription sync, which writes to the account too. */}

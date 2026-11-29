@@ -152,7 +152,7 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
       />
     ) : (
       <div data-page-loading>
-        <ImageGridSkeleton count={PER_PAGE} />
+        <ImageGridSkeleton />
       </div>
     );
   } else if (read.data.images.length === 0 && !read.isPrevious) {

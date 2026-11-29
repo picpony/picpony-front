@@ -62,22 +62,103 @@ test('links are found in running text and end at Chinese punctuation and sentenc
   assert.equal(plain(tokens), '地址：<link>，测试 see <link>. 和 (<link>)');
 });
 
-test('PicPony pages and mirrored Derpibooru pictures open in the app; other schemes are never links', () => {
+test('PicPony pages and mirrored Derpibooru pictures open in the app; non-app handlers and other schemes stay outside', () => {
   assert.deepEqual(text.resolveLink('https://picpony.top/pic/12', ORIGIN), {
     href: '/pic/12',
     internal: true,
   });
-  assert.deepEqual(text.resolveLink('https://www.picpony.top/forum/5/', ORIGIN), {
-    href: '/forum/5',
+  assert.deepEqual(text.resolveLink('https://www.picpony.top/forum/5/#reply-9', ORIGIN), {
+    href: '/forum/5#reply-9',
+    internal: true,
+  });
+  assert.deepEqual(text.resolveLink('https://dev.picpony.top/subscriptions', ORIGIN), {
+    href: '/subscriptions',
+    internal: true,
+  });
+  assert.deepEqual(text.resolveLink('https://picpony.top/admin', ORIGIN), {
+    href: '/admin',
     internal: true,
   });
   assert.deepEqual(text.resolveLink('https://derpibooru.org/images/3456', ORIGIN), {
     href: '/pic/3456',
     internal: true,
   });
-  assert.equal(text.resolveLink('https://picpony.top/admin', ORIGIN).internal, false);
+  for (const nonApp of [
+    'https://picpony.top/api/v1/me',
+    'https://picpony.top/api/relay?url=x',
+    'https://picpony.top/api/upload/submit',
+    'https://picpony.top/api/search/api/upload-search',
+    'https://picpony.top/s/AbCdEfGhIjKlMnOpQrStUvWx',
+  ]) {
+    assert.equal(text.resolveLink(nonApp, ORIGIN).internal, false, nonApp);
+  }
   assert.equal(text.resolveLink('javascript:alert(1)', ORIGIN), null);
   assert.deepEqual(text.messageTokens('javascript:alert(1)', ORIGIN), [{ type: 'text', text: 'javascript:alert(1)' }]);
+});
+
+test('notificationTokens turns canonical bare Rust notification paths into internal links without affecting prose or DMs', () => {
+  /* Exact strings emitted by picpony-rust (`src/pg/forum.rs`, `src/pg/interactions.rs`, `src/pg/subscriptions.rs`). */
+  const forumReply = text.notificationTokens('用户 #42 回复或提及了你：/forum/100#reply-55', ORIGIN);
+  assert.deepEqual(forumReply, [
+    { type: 'text', text: '用户 #42 回复或提及了你：' },
+    { type: 'link', text: '/forum/100#reply-55', href: '/forum/100#reply-55', internal: true },
+  ]);
+
+  const imageComment = text.notificationTokens('用户 #7 回复或提及了你：/pic/42#comment-99', ORIGIN);
+  assert.deepEqual(imageComment, [
+    { type: 'text', text: '用户 #7 回复或提及了你：' },
+    { type: 'link', text: '/pic/42#comment-99', href: '/pic/42#comment-99', internal: true },
+  ]);
+
+  const tagSub = text.notificationTokens('订阅标签更新：pony +10（共1个标签），前往 /subscriptions 查看', ORIGIN);
+  assert.deepEqual(tagSub, [
+    { type: 'text', text: '订阅标签更新：pony +10（共1个标签），前往 ' },
+    { type: 'link', text: '/subscriptions', href: '/subscriptions', internal: true },
+    { type: 'text', text: ' 查看' },
+  ]);
+
+  /* Other canonical notification paths and full URLs also resolve cleanly. */
+  const extras = text.notificationTokens(
+    '查看 /subscriptions/fluttershy、/user/12、/favorites/shared/7/3、/favorites/privacy/7 和 https://picpony.top/forum/8',
+    ORIGIN,
+  );
+  assert.deepEqual(
+    extras.filter((token) => token.type === 'link').map((token) => [token.text, token.href, token.internal]),
+    [
+      ['/subscriptions/fluttershy', '/subscriptions/fluttershy', true],
+      ['/user/12', '/user/12', true],
+      ['/favorites/shared/7/3', '/favorites/shared/7/3', true],
+      ['/favorites/privacy/7', '/favorites/privacy/7', true],
+      ['https://picpony.top/forum/8', '/forum/8', true],
+    ],
+  );
+
+  /* Prose slashes, non-canonical paths, and route handlers never become links. */
+  for (const prose of [
+    '进度 1/2 已完成',
+    '比例 a/b 正常',
+    'foo/forum/1 不算路径',
+    'example.com/pic/1 没协议不算',
+    '//pic/1 协议相对不算',
+    '/api/forum/1 和 /api/v1/me 和 /s/abc',
+    '/forum/abc 或 /tag-subscriptions',
+  ]) {
+    const tokens = text.notificationTokens(prose, ORIGIN);
+    assert.equal(
+      tokens.some((token) => token.type === 'link'),
+      false,
+      `must not linkify: ${prose}`,
+    );
+  }
+
+  /* Direct messages never linkify bare paths. */
+  for (const bare of [
+    '用户 #42 回复或提及了你：/forum/100#reply-55',
+    '用户 #7 回复或提及了你：/pic/42#comment-99',
+    '前往 /subscriptions 查看',
+  ]) {
+    assert.deepEqual(text.messageTokens(bare, ORIGIN), [{ type: 'text', text: bare }]);
+  }
 });
 
 test('emoji markers draw as pictures; a marker naming no picture stays text', () => {
@@ -89,29 +170,9 @@ test('emoji markers draw as pictures; a marker naming no picture stays text', ()
   assert.deepEqual(tokens[2], { type: 'text', text: '$emoji_nosuchface$' });
 });
 
-test('the original front end’s BBCode reads into the same plain model', () => {
-  const tokens = text.messageTokens(
-    '[p]第一行[/p]\n[p][b]第二行[/b][br]第三行[/p][p][img]https://derpicdn.net/a.png[/img][/p][p][url=https://picpony.top/forum/5]帖子[/url][/p]',
-    ORIGIN,
-  );
-  assert.equal(plain(tokens), '第一行\n第二行\n第三行\n<image>\n<link>');
-  assert.deepEqual(
-    tokens.find((token) => token.type === 'image'),
-    { type: 'image', src: 'https://derpicdn.net/a.png' },
-  );
-  assert.deepEqual(
-    tokens.find((token) => token.type === 'link'),
-    { type: 'link', text: '帖子', href: '/forum/5', internal: true },
-  );
-  /* A digit-only paragraph is text, not a hole the sentinels left behind. */
-  assert.equal(plain(text.messageTokens('[p]12345[/p]', ORIGIN)), '12345');
-  assert.equal(plain(text.messageTokens('[p][img]javascript:alert(1)[/img]x[/p]', ORIGIN)), 'x');
-});
-
 test('a contact row’s preview is one line: cards by their summary, emoji by their name', () => {
   assert.equal(text.messagePreview('[image_share:12:https%3A%2F%2Fderpicdn.net%2Fa.png]'), '[图片]');
   assert.equal(text.messagePreview(`看$emoji_${PONY_EMOJI[0].name}$\n第二行`), `看[${PONY_EMOJI[0].label}] 第二行`);
-  assert.equal(text.messagePreview('[p]旧消息[/p]'), '旧消息');
 });
 
 test('a cut contact preview (/me/contacts sends 120 characters) never shows half a card, marker or entity', () => {
@@ -121,7 +182,7 @@ test('a cut contact preview (/me/contacts sends 120 characters) never shows half
     'an uncut preview is the usual line, entities decoded',
   );
   assert.equal(text.contactPreview('[image_share:12:https%3A%2F%2Fderpicdn.net%2Fimg%2F2026', true), '[图片]');
-  assert.equal(text.contactPreview('[fave_folder_share:alice:3:%E6%94%B6', true), '[收藏夹]');
+  assert.equal(text.contactPreview('[fave_folder_share:7:3:%E6%94%B6', true), '[收藏夹]');
   assert.equal(text.contactPreview('[privacy_space_share:7:ali', true), '[隐私空间]');
   assert.equal(text.contactPreview('猫 &am', true), '猫…');
   assert.equal(text.contactPreview('猫 &amp;', true), '猫 &…', 'a complete entity right at the cut decodes normally');
@@ -129,8 +190,6 @@ test('a cut contact preview (/me/contacts sends 120 characters) never shows half
   assert.equal(text.contactPreview('R&D 讨论', true), 'R&D 讨论…', 'non-entity ampersand text survives intact');
   assert.equal(text.contactPreview(`看$emoji_${PONY_EMOJI[0].name.slice(0, 2)}`, true), '看…');
   assert.equal(text.contactPreview(`看$emoji_${PONY_EMOJI[0].name}$然后`, true), `看[${PONY_EMOJI[0].label}]然后…`);
-  assert.equal(text.contactPreview('[p]看图[img]https://derpicdn.net/img/2026/1/1', true), '看图[图片]…');
-  assert.equal(text.contactPreview('说到 [url=https://exa', true), '说到…');
 });
 
 test('decodeSanitizedText decodes serializer entities once and strips only incomplete trailing entities when truncated', () => {
@@ -172,29 +231,6 @@ test('decodeSanitizedText decodes serializer entities once and strips only incom
   assert.equal(sanitized.decodeSanitizedText('hi &am'), 'hi &am', 'untruncated text keeps incomplete tails intact');
 });
 
-test('notification link markers become links, the tag-subscription marker its subscription', () => {
-  const tokens = text.notificationTokens(
-    '[user:12|小马] 回复了 [post:5|帖子]：[image:9|图片] [tag_subscription|oc:nyx] https://example.com',
-    ORIGIN,
-  );
-  const links = tokens.filter((token) => token.type === 'link');
-  assert.deepEqual(
-    links.map((link) => link.href),
-    ['/user/12', '/forum/5', '/pic/9', '/subscriptions/oc%3Anyx', 'https://example.com/'],
-  );
-  assert.deepEqual(links[3], {
-    type: 'link',
-    text: 'oc:nyx',
-    href: '/subscriptions/oc%3Anyx',
-    internal: true,
-  });
-  /* Any tag name survives its path segment, a slash included. */
-  const [slashed] = text
-    .notificationTokens('[tag_subscription|80s/90s style]')
-    .filter((token) => token.type === 'link');
-  assert.equal(slashed.href, '/subscriptions/80s%2F90s%20style');
-});
-
 test('the composer holds pictures and sends markers', () => {
   const name = PONY_EMOJI[1].name;
   const value = `你好$emoji_${name}$\n再见`;
@@ -226,7 +262,7 @@ test('the composer’s undo coalesces typing and keeps an insertion its own step
   assert.equal(history.redo(), null, 'a new edit drops the redo branch');
 });
 
-test('share cards are the original front end’s wire format, byte for byte', () => {
+test('share cards use canonical wire formats (numeric ownerId for folders)', () => {
   const image = {
     kind: 'image',
     imageId: 3456,
@@ -240,14 +276,11 @@ test('share cards are the original front end’s wire format, byte for byte', ()
 
   const folder = {
     kind: 'fave-folder',
-    ownerUsername: 'pony: 小马',
+    ownerId: 42,
     folderId: 7,
     folderName: '最爱:第一',
   };
-  assert.equal(
-    messaging.encodeShare(folder),
-    '[fave_folder_share:pony%3A%20%E5%B0%8F%E9%A9%AC:7:%E6%9C%80%E7%88%B1%3A%E7%AC%AC%E4%B8%80]',
-  );
+  assert.equal(messaging.encodeShare(folder), '[fave_folder_share:42:7:%E6%9C%80%E7%88%B1%3A%E7%AC%AC%E4%B8%80]');
   assert.deepEqual(messaging.parseShare(messaging.encodeShare(folder)), folder);
 
   const privacy = { kind: 'privacy-space', ownerId: 12, ownerName: '小马' };
@@ -256,6 +289,7 @@ test('share cards are the original front end’s wire format, byte for byte', ()
 
   assert.equal(messaging.parseShare('看 [image_share:1:x]'), null, 'a card is the whole message');
   assert.equal(messaging.parseShare('[image_share:abc:x]'), null);
+  assert.equal(messaging.parseShare('[fave_folder_share:alice:7:name]'), null, 'non-numeric owner is rejected');
   assert.deepEqual(messaging.parseShare('[image_share:5:javascript%3Aalert(1)]'), {
     kind: 'image',
     imageId: 5,
@@ -263,7 +297,7 @@ test('share cards are the original front end’s wire format, byte for byte', ()
   });
 
   assert.equal(messaging.shareHref(image), '/pic/3456');
-  assert.equal(messaging.shareHref(folder), '/favorites/shared/pony%3A%20%E5%B0%8F%E9%A9%AC/7');
+  assert.equal(messaging.shareHref(folder), '/favorites/shared/42/7');
   assert.equal(messaging.shareSummary(folder), '[收藏夹] 最爱:第一');
 });
 
@@ -285,12 +319,13 @@ test('a card’s thumbnail is the small rendition, absolute and off any image li
   assert.equal(messaging.shareThumbUrl(null), '');
 });
 
+const READ_AT = '2026-09-24T12:00:00Z';
 const message = (id, sender, extra = {}) => ({
   id,
   sender_id: sender,
   receiver_id: sender === 2 ? 1 : 2,
   content: `m${id}`,
-  is_read: 0,
+  read_at: null,
   created_at: '2026-09-24 12:00:00',
   sender_name: '',
   sender_avatar: null,
@@ -311,16 +346,16 @@ test('pages merge into one thread: repeats once, a later copy wins, oldest first
     withOlder.map((m) => m.id),
     [1, 2, 3, 4],
   );
-  const read = model.mergeMessages(withOlder, [message(4, 1, { is_read: 1 })]);
-  assert.equal(read.find((m) => m.id === 4).is_read, 1);
+  const read = model.mergeMessages(withOlder, [message(4, 1, { read_at: READ_AT })]);
+  assert.equal(read.find((m) => m.id === 4).read_at, READ_AT);
 });
 
 test('已读 sits under the newest message they have read, 已送达 under a newer one', () => {
-  assert.deepEqual(model.receiptPlacement([message(1, 1, { is_read: 1 }), message(2, 2), message(3, 1)], isOwn), {
+  assert.deepEqual(model.receiptPlacement([message(1, 1, { read_at: READ_AT }), message(2, 2), message(3, 1)], isOwn), {
     readId: 1,
     deliveredId: 3,
   });
-  assert.deepEqual(model.receiptPlacement([message(1, 1), message(2, 1, { is_read: 1 })], isOwn), {
+  assert.deepEqual(model.receiptPlacement([message(1, 1), message(2, 1, { read_at: READ_AT })], isOwn), {
     readId: 2,
     deliveredId: null,
   });
@@ -473,7 +508,7 @@ test('inbox reads speak /api/v1: keyset pages read by number, rows mapped field 
   );
   assert.equal(first.hasMore, true);
   assert.equal(first.messages[0].sender_name, 'u2');
-  assert.equal(first.messages[0].is_read, 0);
+  assert.equal(first.messages[0].read_at, null);
   const read = calls.find((call) => call.init.method === 'GET');
   assert.equal(read.url.pathname, '/api/v1/me/conversations/2/messages');
   assert.equal(read.init.cache, 'no-store', 'a poll must never be answered from a cache');
@@ -536,7 +571,7 @@ test('inbox reads speak /api/v1: keyset pages read by number, rows mapped field 
     [3, 1],
     'the backend leaves the interactions out; every row it sends is shown',
   );
-  assert.equal(guest.notifications[1].is_read, 1);
+  assert.equal(guest.notifications[1].read, true);
   assert.equal(guest.totalPages, 1);
   assert.equal(calls.at(-1).url.searchParams.has('kind'), false);
   assert.equal(
@@ -630,14 +665,6 @@ test("P4-F7: a share card's thumbnail is drawn only from Derpibooru's and PicPon
     assert.equal(text.shareThumbSrc(hostile), '', hostile);
   }
   assert.match(readRepoFile('app/messages/ShareCard.tsx'), /const thumb = shareThumbSrc\(target\.thumbUrl\)/);
-});
-
-test('P4-O1: a message picture is drawn only from the known image hosts; others become links', () => {
-  const drawn = text.legacyTokens('[p]看[/p][img]https://derpicdn.net/img/1.png[/img]');
-  assert.ok(drawn.some((token) => token.type === 'image' && token.src === 'https://derpicdn.net/img/1.png'));
-  const tracked = text.legacyTokens('[br][img]https://tracker.example/pixel.gif[/img]');
-  assert.ok(!tracked.some((token) => token.type === 'image'), 'no fetch on open');
-  assert.ok(tracked.some((token) => token.type === 'link' && token.href.startsWith('https://tracker.example/')));
 });
 
 test('P4-O8: shares queue behind the conversation outbox', () => {

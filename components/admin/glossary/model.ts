@@ -1,6 +1,6 @@
 /**
- * The glossary editor's rules as plain functions — no React, no browser — so the Node suite can
- * hold them to the original glossary editor's contract (`https://picpony.top/ciku.html`):
+ * The glossary editor's rules as plain functions — no React, no browser — held to the backend's
+ * dictionary contract (`src/pg/dictionary.rs`):
  *
  * - **Untranslated is `cn === ''` or `cn === '未翻译'`**, and a save writes `未翻译` for "no
  *   translation" (the backend refuses an empty `cn`). The first translation is the main one, the rest are aliases.
@@ -8,24 +8,21 @@
  *   edit names the row's `revision` (`expected_revision`), so a save made on a stale row answers 409
  *   instead of overwriting someone else's edit. The backend keeps no 原创翻译 / 敏感 marks.
  * - **Batch import is create-only**: a tag the dictionary already holds answers 409 and is skipped.
- * - **History times are UTC**: the original editor appends `Z` before converting
- *   (`formatHistoryTime`) — one of the three UTC columns `lib/format.ts` reads with
- *   `parseBackendUtcTime`. Every other timestamp the backend writes is Beijing time.
+ * - **Timestamps are RFC 3339 (`TIMESTAMPTZ`)**, parsed with `parseBackendTime`.
  */
 
-import { formatDateTime, parseBackendUtcTime } from '@/lib/format';
+import { formatDateTime, parseBackendTime } from '@/lib/format';
 
 export interface GlossaryTag {
   id: number;
   en: string;
   cn: string;
-  cat: string;
-  count: number;
+  category: string;
+  search_count: number;
   description: string;
   aliases: string[];
   restricted: boolean;
   revision: number;
-  [key: string]: unknown;
 }
 
 export interface DerpiTagRow {
@@ -37,8 +34,8 @@ export interface DerpiTagRow {
 export interface TagForm {
   en: string;
   translations: string;
-  cat: string;
-  count: number;
+  category: string;
+  search_count: number;
   description: string;
   /**
    * 限制级 (review P6-O6) — the one mark the backend keeps. Absent means "as the row has it": a
@@ -131,8 +128,8 @@ export function emptyTagForm(prefill?: Partial<DerpiTagRow>): TagForm {
   return {
     en: prefill?.name ?? '',
     translations: '',
-    cat: prefill?.category || 'general',
-    count: Number(prefill?.images) || 0,
+    category: prefill?.category || 'general',
+    search_count: Number(prefill?.images) || 0,
     description: '',
     flags: { restricted: false },
   };
@@ -142,8 +139,8 @@ export function tagFormOf(tag: GlossaryTag): TagForm {
   return {
     en: tag.en,
     translations: translationsText(tag),
-    cat: tag.cat || 'general',
-    count: tag.count,
+    category: tag.category || 'general',
+    search_count: tag.search_count,
     description: tag.description,
     flags: { restricted: tag.restricted },
   };
@@ -156,8 +153,8 @@ export interface TagSave {
   en: string;
   cn: string;
   aliases: string[];
-  cat: string;
-  count: number;
+  category: string;
+  search_count: number;
   description: string;
   restricted: boolean;
 }
@@ -165,10 +162,9 @@ export interface TagSave {
 /**
  * The save body, the row's `restricted` carried through on an edit.
  *
- * **An untouched translations field sends the stored names as they are** (review P6-F3). The
- * original editor gives each name its own input, so a stored name may contain a comma; this one
- * joins them into one comma-separated field, and re-parsing that on every save split such a name in
- * two — on a save that only changed the description. Only a field the operator edited is parsed.
+ * **An untouched translations field sends the stored names as they are** (review P6-F3): a stored
+ * name may contain a comma, and re-parsing the comma-joined field on a save that only changed the
+ * description would split it in two. Only a field the operator edited is parsed.
  */
 export function tagSavePayload(form: TagForm, tag?: GlossaryTag | null): TagSave {
   const untouched = tag && !isUntranslated(tag.cn) && form.translations === translationsText(tag);
@@ -179,8 +175,8 @@ export function tagSavePayload(form: TagForm, tag?: GlossaryTag | null): TagSave
        translation" in every filter and count, so that is what "no translation" is written as. */
     cn: cn || UNTRANSLATED,
     aliases,
-    cat: form.cat || 'general',
-    count: Number(form.count) || 0,
+    category: form.category || 'general',
+    search_count: Number(form.search_count) || 0,
     description: form.description.trim(),
     restricted: form.flags ? form.flags.restricted : (tag?.restricted ?? false),
   };
@@ -197,7 +193,7 @@ export function savedTag(tag: GlossaryTag, payload: TagSave, revision?: number):
     ...tag,
     cn: payload.cn,
     aliases: payload.aliases,
-    cat: payload.cat,
+    category: payload.category,
     description: payload.description,
     restricted: payload.restricted,
     revision: revision ?? tag.revision,
@@ -208,15 +204,15 @@ export interface ImportTask {
   en: string;
   cn: string;
   aliases: string[];
-  cat: string;
-  count: number;
+  category: string;
+  search_count: number;
   description: string;
 }
 
 /**
- * `英文标签 = 主中文名, 别名1, 别名2`, one per line, as the original editor parses it: a line
- * without `=` or starting with `#` is skipped, the English tag is lower-cased, a tag repeated
- * later in the text is ignored, and a line with no Chinese name is not a task.
+ * `英文标签 = 主中文名, 别名1, 别名2`, one per line: a line without `=` or starting with `#` is
+ * skipped, the English tag is lower-cased, a tag repeated later in the text is ignored, and a line
+ * with no Chinese name is not a task.
  */
 export function parseImport(text: string): { tasks: ImportTask[]; skipped: number } {
   const tasks: ImportTask[] = [];
@@ -233,7 +229,7 @@ export function parseImport(text: string): { tasks: ImportTask[]; skipped: numbe
       continue;
     }
     seen.add(en);
-    tasks.push({ en, cn, aliases, cat: 'general', count: 0, description: '' });
+    tasks.push({ en, cn, aliases, category: 'general', search_count: 0, description: '' });
   }
   return { tasks, skipped };
 }
@@ -264,8 +260,8 @@ export function syncTasks(tags: readonly DerpiTagRow[]): ImportTask[] {
       en: tag.name.toLowerCase(),
       cn: UNTRANSLATED,
       aliases: [],
-      cat: tag.category || 'general',
-      count: Number(tag.images) || 0,
+      category: tag.category || 'general',
+      search_count: Number(tag.images) || 0,
       description: '',
     }));
 }
@@ -288,33 +284,22 @@ export function syncRange(
   return { from, to };
 }
 
-/** A history row's time: written in UTC (see the module docstring), shown on the app's clock. */
+/** A history row's timestamp, shown on the app's clock. */
 export function historyTime(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) return '';
-  const date = parseBackendUtcTime(value);
+  const date = parseBackendTime(value);
   return date ? formatDateTime(date) : value.trim();
 }
 
-/** A history row's aliases, whichever wire spelling it came in. */
+/** A history row's aliases (`string[]`), joined for display. */
 export function historyAliases(value: unknown): string {
-  if (Array.isArray(value)) return value.filter((alias) => typeof alias === 'string' && alias).join('、');
-  if (typeof value === 'string') {
-    const text = value.trim();
-    if (text.startsWith('[')) {
-      try {
-        const parsed: unknown = JSON.parse(text);
-        if (Array.isArray(parsed)) return historyAliases(parsed);
-      } catch {
-        /* Not JSON: the text itself. */
-      }
-    }
-    return text;
-  }
-  return '';
+  return Array.isArray(value)
+    ? value.filter((alias): alias is string => typeof alias === 'string' && alias.length > 0).join('、')
+    : '';
 }
 
 /**
- * What a feedback offers as the translation: the line `submit_tag_feedback` appends for a
+ * What a feedback offers as the translation: the line `POST /dictionary/feedback` appends for a
  * suggested one (「建议的正确翻译：…」, `lib/api/picpony.ts`), else the whole text.
  */
 export function suggestedTranslation(content: string): string {

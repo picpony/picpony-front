@@ -32,7 +32,7 @@ export const BBCODE_SAMPLES = [
   '[i]italic[/i] [u]underlined[/u] [s]struck[/s]',
   '[url=https://example.test/?a=1&b=2][b]label[/b][/url]',
   '[url=https://outer.test][url=https://inner.test]nested[/url][/url]',
-  '[img]/uploads/example.png?a=1&b=2[/img]',
+  '[img]/api/v1/media/example?a=1&b=2[/img]',
   '[quote="Alice"]first\n\n[code][b]literal[/b]\n\n<script>x</script>[/code][/quote]\n\nreply',
   '[list=1][*]one[*]two[list][*]nested[/list][/list]',
   '[color=rgb(1, 2, 3)]colour[/color]',
@@ -60,7 +60,7 @@ export const BBCODE_EDITOR_SOURCES = [
   '[table][tr][th]名称[/th][th]日期[/th][/tr][tr][td]a[/td][td]b[/td][/tr][/table]',
   '[list][*]one[*]two[/list]\n\n[list=1][*]first[*]second[/list]',
   '[h2]heading[/h2]\n\nparagraph',
-  '[img]https://picpony.top/uploads/forum/example.png[/img]',
+  '[img]/api/v1/media/example[/img]',
   '[url=https://example.test/?a=1&b=2]link[/url] after',
   '[quote="Alice"]body[/quote]',
 ];

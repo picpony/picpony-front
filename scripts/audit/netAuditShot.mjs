@@ -31,7 +31,6 @@ await withNextFixtureServer({ label: 'net:shot', readyPath: '/policy' }, async (
       token: 'shot',
       id: 1,
       username: 'fixture',
-      api_key: 'k',
       role: 'user',
     });
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
