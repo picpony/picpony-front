@@ -20,10 +20,12 @@
 
 /** Above this the clone's own layout costs more than the fade is worth. */
 const MAX_CLONE_NODES = 2000;
+/** Hard ceiling on the raw source tree before off-screen pruning runs. */
+const MAX_SOURCE_NODES = 12000;
 /** How many rect reads to spend finding off-screen subtrees. */
 const PRUNE_BUDGET = 600;
 /** How deep to descend looking for prunable subtrees. */
-const PRUNE_DEPTH = 10;
+const PRUNE_DEPTH = 16;
 /** Keep this much beyond the scrollport, so an in-flight lazy row survives. */
 const PRUNE_MARGIN_PX = 200;
 
@@ -269,6 +271,33 @@ function nodeAt(root: Element, path: number[]): Element | null {
 }
 
 /**
+ * Ancestors of any vertically scrolled or overflowing element inside `source` (excluding `skip`).
+ * An element wholly inside the scrollport cannot house off-screen descendants unless it — or a
+ * nested scroller inside it (such as `ScrollArea` around `.image-detail-overlay-scroll`) — overflows
+ * vertically. Skipping descent into non-overflowing visible subtrees keeps `PRUNE_BUDGET` for the
+ * off-screen siblings and deep comment rows that actually need pruning.
+ */
+function overflowAncestorsOf(source: HTMLElement, skip: ReadonlySet<Element>): Set<Element> {
+  const ancestors = new Set<Element>();
+  const stack: Element[] = [...source.children];
+  while (stack.length > 0) {
+    const el = stack.pop()!;
+    if (skip.has(el)) continue;
+    const hasMetrics = typeof el.scrollHeight === 'number' && typeof el.clientHeight === 'number';
+    if (el.scrollTop !== 0 || (hasMetrics && el.scrollHeight > el.clientHeight + 1)) {
+      for (let cur: Element | null = el; cur && cur !== source; cur = cur.parentElement) {
+        if (ancestors.has(cur)) break;
+        ancestors.add(cur);
+      }
+    }
+    for (let i = el.children.length - 1; i >= 0; i -= 1) {
+      stack.push(el.children[i]);
+    }
+  }
+  return ancestors;
+}
+
+/**
  * Finds subtrees entirely outside the scrollport so the clone can replace them with
  * same-size spacers. All reads happen before any write: one forced layout, not one per node.
  */
@@ -279,26 +308,40 @@ function offscreenPaths(
   /* Concealed tab panes, pruned whole by the caller. A rect read inside one would make the
      engine lay out the subtree it is keeping skipped. */
   skip: ReadonlySet<Element>,
-): number[][] {
+  overflowAncestors: ReadonlySet<Element>,
+): { nodes: Element[]; paths: number[][] } {
+  const nodes: Element[] = [];
   const paths: number[][] = [];
   let budget = PRUNE_BUDGET;
-  const walk = (element: Element, depth: number) => {
-    if (depth > PRUNE_DEPTH || budget <= 0) return;
+  /* Breadth-first so shallow off-screen sections and deep comment/reply rows are pruned before
+     spending rect reads inside visible cards' nested markup. */
+  const queue: { element: Element; depth: number }[] = [{ element: source, depth: 0 }];
+  for (let head = 0; head < queue.length && budget > 0; head += 1) {
+    const { element, depth } = queue[head];
+    if (depth > PRUNE_DEPTH) continue;
     for (const child of element.children) {
       if (skip.has(child)) continue;
-      if (budget-- <= 0) return;
+      if (budget-- <= 0) break;
       const rect = child.getBoundingClientRect();
       if (rect.height === 0 && rect.width === 0) continue;
       if (rect.bottom < viewTop || rect.top > viewBottom) {
         const path = pathTo(source, child);
-        if (path) paths.push(path);
+        if (path) {
+          nodes.push(child);
+          paths.push(path);
+        }
         continue;
       }
-      walk(child, depth + 1);
+      const hasMetrics = typeof child.scrollHeight === 'number' && typeof child.clientHeight === 'number';
+      if (hasMetrics && rect.top >= viewTop && rect.bottom <= viewBottom && !overflowAncestors.has(child)) {
+        continue;
+      }
+      if (depth < PRUNE_DEPTH && child.children.length > 0) {
+        queue.push({ element: child, depth: depth + 1 });
+      }
     }
-  };
-  walk(source, 0);
-  return paths;
+  }
+  return { nodes, paths };
 }
 
 /**
@@ -357,11 +400,12 @@ export function captureVisualClone(
       hiddenPanes.push(pane);
     }
   }
-  let nodeCount = source.getElementsByTagName('*').length;
+  const sourceAll = source.getElementsByTagName('*');
+  let sourceNodes = sourceAll.length;
   /* Descendants only: the pane element itself survives the prune as a 0×0 spacer, so it is
      still a node in the clone and counting it as saved is the same under-report. */
-  for (const pane of hiddenPanes) nodeCount -= pane.getElementsByTagName('*').length;
-  if (nodeCount > MAX_CLONE_NODES) return null;
+  for (const pane of hiddenPanes) sourceNodes -= pane.getElementsByTagName('*').length;
+  if (sourceNodes > MAX_SOURCE_NODES) return null;
 
   const sourceRect = source.getBoundingClientRect();
   if (sourceRect.width === 0 || sourceRect.height === 0) return null;
@@ -371,24 +415,37 @@ export function captureVisualClone(
   // Everything measured here comes from the LIVE source, before any mutation:
   // a detached clone has no layout, so rect reads on one return zeroes, and
   // sizing media spacers from it collapsed every video and canvas to 0×0.
-  const prune = offscreenPaths(
+  const hiddenPaneSet = new Set<Element>(hiddenPanes);
+  const overflowAncestors = overflowAncestorsOf(source, hiddenPaneSet);
+  const offscreen = offscreenPaths(
     source,
     hostRect.top - PRUNE_MARGIN_PX,
     hostRect.bottom + PRUNE_MARGIN_PX,
-    new Set(hiddenPanes),
+    hiddenPaneSet,
+    overflowAncestors,
   );
-  /* Appended to the same list, so both kinds of removal go through one pass and a concealed
-     pane inside an already-pruned ancestor resolves to null, which is correct. Concealed panes
+  const prune: number[][] = [...offscreen.paths];
+  /* Gate `MAX_CLONE_NODES` on the surviving (post-prune) tree rather than the raw source: a
+     comment-heavy image detail or long forum thread easily exceeds 2,000 live nodes while only a
+     few hundred survive on screen once off-screen rows become spacers. `offscreen.nodes` are
+     pairwise disjoint and never enter `hiddenPanes`, so skipping concealed panes already nested
+     under an off-screen ancestor keeps the subtraction exact without double-counting. */
+  let survivingNodes = sourceAll.length;
+  for (const node of offscreen.nodes) survivingNodes -= node.getElementsByTagName('*').length;
+  /* Appended to the same list, so both kinds of removal go through one pass. Concealed panes
      are always replaced with a hidden placeholder without reading their rect, so the engine keeps
      their layout skipped. */
   const hiddenPanePaths = new Set<number[]>();
   for (const pane of hiddenPanes) {
+    if (offscreen.nodes.some((ancestor) => ancestor.contains(pane))) continue;
+    survivingNodes -= pane.getElementsByTagName('*').length;
     const path = pathTo(source, pane);
     if (path) {
       prune.push(path);
       hiddenPanePaths.add(path);
     }
   }
+  if (survivingNodes > MAX_CLONE_NODES) return null;
   const pruneSpecs = prune.map((path) =>
     hiddenPanePaths.has(path) ? ({ hidden: true } as const) : measureSpacer(nodeAt(source, path)),
   );
@@ -410,19 +467,20 @@ export function captureVisualClone(
      one yet — `complete && naturalWidth > 0`, since `complete` alone is also true of a
      failed image. Under `keepLoading`, an eager one still on its way is recorded apart and its
      copy left as it was cloned. */
-  const sourceAll = source.getElementsByTagName('*');
   const imgSrcByIndex = new Map<number, string | null>();
   const loadingImgIndices: number[] = [];
   const mediaSpecByIndex = new Map<number, SpacerSpec>();
   const scrolledByIndex = new Map<number, { top: number; left: number }>();
   for (let i = 0; i < sourceAll.length; i += 1) {
     const element = sourceAll[i];
-    /* Layout is already clean from the rect reads above, so these are plain reads. */
-    if (element.scrollTop || element.scrollLeft) {
+    const inHiddenPane = hiddenPanes.length > 0 && hiddenPanes.some((pane) => pane.contains(element));
+    /* Layout is already clean from the rect reads above, so these are plain reads — except inside
+       a concealed `content-visibility: hidden` tab pane, which is replaced by a 0×0 spacer anyway
+       and must not be forced into layout. */
+    if (!inHiddenPane && (element.scrollTop || element.scrollLeft)) {
       scrolledByIndex.set(i, { top: element.scrollTop, left: element.scrollLeft });
     }
     if (REPLACE_TAGS.has(element.tagName)) {
-      const inHiddenPane = hiddenPanes.length > 0 && hiddenPanes.some((pane) => pane.contains(element));
       mediaSpecByIndex.set(i, inHiddenPane ? { hidden: true } : measureSpacer(element));
     } else if (element.tagName === 'IMG') {
       const img = element as HTMLImageElement;

@@ -32,6 +32,7 @@ import ThreadComments, { replyElementId } from '@/components/forum/ThreadComment
 import { copyPostLink, removeComment, removePost, sendLike, sharePostNatively } from '@/components/forum/threadActions';
 import { findForumReplyPage, FORUM_STAFF_ROLES } from '@/lib/api/forum';
 import { apiErrorMessage, isNotFound, isRetryable } from '@/lib/api/errors';
+import { getAppScroller } from '@/lib/appScroller';
 import { useBackOrParent } from '@/lib/backNavigation';
 import { focusLanding } from '@/lib/focusLanding';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
@@ -43,6 +44,7 @@ import {
   readForumPreview,
   rememberForumPreview,
   rememberForumReturn,
+  warmForumTransition,
 } from '@/lib/forumTransition';
 import { formatCount, formatDateTime } from '@/lib/format';
 import { readToken, useEscapeBack, useHashEntityId, useSession } from '@/lib/hooks';
@@ -134,6 +136,12 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
   const failed = read.error !== undefined;
   const notFound = failed && isNotFound(read.error);
 
+  /* Warm the container-transform playback chunk while reading the thread so a swipe-back from a
+     cold or direct load never misses `playForumReturn` on the return's first frame. */
+  useEffect(() => {
+    warmForumTransition();
+  }, []);
+
   /* Once the full thread lands, replace any summary list preview so navigating to `/edit` opens
      the composer immediately with the complete body and shared groups. */
   useEffect(() => {
@@ -153,7 +161,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
 
   useDocumentTitle(post?.title ? `${post.title} - PicPony` : null);
 
-  const targetReplyId = useHashEntityId('reply-');
+  const targetReplyId = useHashEntityId('reply-', `/forum/${id}`);
   const targetReplyNodeRef = useRef<{ id: number; node: HTMLElement } | null>(null);
 
   /* ----- the container transform ----------------------------------------------------------- */
@@ -172,7 +180,10 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
         const reply = targetReplyNodeRef.current;
         if (reply && reply.node.isConnected) {
           const rect = reply.node.getBoundingClientRect();
-          if (rect.top < window.innerHeight && rect.bottom > 0) {
+          const view = getAppScroller()?.getBoundingClientRect();
+          const viewTop = view ? view.top : 0;
+          const viewBottom = view ? view.bottom : window.innerHeight;
+          if (rect.top < viewBottom && rect.bottom > viewTop) {
             rememberForumReturn(id, reply.node, { replyId: reply.id });
             stop?.();
             return;

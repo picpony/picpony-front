@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { LS_KEYS, MEDIA } from './constants';
 import { getImageHeroRuntime, interruptImageHero } from './hero/runtime';
 import type { MeUser } from './types/user';
@@ -434,33 +434,57 @@ export function escapeMeansBack(
  * `onBack` is held in a ref written from an effect: pages rebuild their handler
  * every render, and a render React discards must not mutate it.
  */
-function subscribeHashChange(onChange: () => void) {
-  window.addEventListener('hashchange', onChange);
-  window.addEventListener('popstate', onChange);
-  return () => {
-    window.removeEventListener('hashchange', onChange);
-    window.removeEventListener('popstate', onChange);
-  };
+const noHashEntityId = () => null;
+const mountedHashes = new Map<string, string>();
+
+function parseHashEntityId(hash: string, prefix: string): number | null {
+  const head = `#${prefix}`;
+  if (!hash.startsWith(head)) return null;
+  const digits = hash.slice(head.length);
+  if (!/^\d+$/.test(digits)) return null;
+  const value = Number(digits);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-const noHashEntityId = () => null;
+function readHashEntityId(instanceId: string, prefix: string, pathname?: string): number | null {
+  if (typeof window === 'undefined') return null;
+  if (pathname !== undefined && window.location.pathname !== pathname) {
+    return parseHashEntityId(mountedHashes.get(instanceId) ?? '', prefix);
+  }
+  const hash = window.location.hash;
+  if (pathname !== undefined) mountedHashes.set(instanceId, hash);
+  return parseHashEntityId(hash, prefix);
+}
 
-/** Reads a positive integer entity id from `window.location.hash` (`#${prefix}${id}`). */
-export function useHashEntityId(prefix: string): number | null {
-  return useSyncExternalStore(
-    subscribeHashChange,
-    () => {
-      if (typeof window === 'undefined') return null;
-      const hash = window.location.hash;
-      const head = `#${prefix}`;
-      if (!hash.startsWith(head)) return null;
-      const digits = hash.slice(head.length);
-      if (!/^\d+$/.test(digits)) return null;
-      const value = Number(digits);
-      return Number.isSafeInteger(value) && value > 0 ? value : null;
+/**
+ * Reads a positive integer entity id from `window.location.hash` (`#${prefix}${id}`).
+ *
+ * When `pathname` is supplied, snapshots and notifications ignore locations on other routes:
+ * during an async `popstate` back to another page, `window.location` updates before Next.js
+ * unmounts the outgoing screen, so holding this mounted instance's last hash on `pathname` keeps
+ * targeted highlights and return-transition refs intact until unmount.
+ */
+export function useHashEntityId(prefix: string, pathname?: string): number | null {
+  const instanceId = useId();
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const onLocation = () => {
+        if (pathname !== undefined && window.location.pathname !== pathname) return;
+        if (pathname !== undefined) mountedHashes.set(instanceId, window.location.hash);
+        onChange();
+      };
+      window.addEventListener('hashchange', onLocation);
+      window.addEventListener('popstate', onLocation);
+      return () => {
+        window.removeEventListener('hashchange', onLocation);
+        window.removeEventListener('popstate', onLocation);
+        mountedHashes.delete(instanceId);
+      };
     },
-    noHashEntityId,
+    [instanceId, pathname],
   );
+  const getSnapshot = useCallback(() => readHashEntityId(instanceId, prefix, pathname), [instanceId, pathname, prefix]);
+  return useSyncExternalStore(subscribe, getSnapshot, noHashEntityId);
 }
 
 export function useEscapeBack(onBack: () => void, enabled = true) {

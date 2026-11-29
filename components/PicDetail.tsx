@@ -463,7 +463,8 @@ export function DetailPageFallback() {
 export default function PicDetail({ presentation = 'page', seed = null }: PicDetailProps) {
   const params = useParams();
   const routeImageId = Number(params.id);
-  const targetCommentId = useHashEntityId('comment-');
+  const routePathname = typeof params.id === 'string' ? `/pic/${params.id}` : undefined;
+  const targetCommentId = useHashEntityId('comment-', routePathname);
   const [steppedForRoute, setSteppedForRoute] = useState<number | null>(null);
   const router = useRouter();
   const { openAuth } = useAuthModal();

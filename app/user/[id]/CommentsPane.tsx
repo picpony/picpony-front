@@ -124,6 +124,10 @@ function CommentRow({ comment, token, now }: { comment: UserComment; token: stri
         onBlur={hoverIntent.onBlur}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
+          /* Touch has no hover and cancels `useIntentPrefetch`'s 100ms timer on a normal tap, so
+             warm the static playback chunk at pointerdown (zero API calls) ahead of `click`. */
+          if (isPost) warmForumTransition();
+          else warmDetailTransit();
           hoverIntent.onPointerDown(event);
           if (isPost) pressIntent.onPointerDown(event);
         }}
