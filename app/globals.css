@@ -468,9 +468,14 @@
 /* The UA's own parts — form-control internals, autofill, a scroller without one of the app's
    scrollbar classes, the canvas shown during an overscroll — follow the scheme the *app* is
    in. The colour-scheme meta in the layout only states that both are supported, so without
-   this they followed the OS: an app in dark mode on a light OS painted light widgets. */
+   this they followed the OS: an app in dark mode on a light OS painted light widgets.
+
+   `only light` (CSS Color Adjustment 1) also opts the light scheme out of UA algorithmic
+   darkening (Chrome Auto Dark, Android WebView algorithmic darkening, and compliant OEM
+   browsers) when the user explicitly chooses light mode or a daytime sky phase under a dark
+   OS; plain `light` leaves UA force-dark overrides permitted. */
 :root {
-  color-scheme: light;
+  color-scheme: only light;
 }
 
 :root.dark {

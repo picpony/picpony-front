@@ -324,8 +324,10 @@ export default async function RootLayout({
         {custom && <style id="palette-custom">{custom.css}</style>}
         {/* No `media`: this reports the scheme the *app* is in, which can differ from the OS's.
             Next's media-keyed tags meant that forcing dark mode on a light desktop left the
-            browser chrome painted the light colour. */}
+            browser chrome painted the light colour. `darkreader-lock` opts out of Dark Reader
+            and compatible extensions that otherwise re-invert the app's own M3 palettes. */}
         <meta name="color-scheme" content="light dark" />
+        <meta name="darkreader-lock" />
         <meta
           name="theme-color"
           content={
