@@ -7,13 +7,15 @@ import { useConfirm } from '@/components/ConfirmDialog';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import { GroupRowsSkeleton } from '@/components/groups/GroupRow';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import PageHeader from '@/components/PageHeader';
 import PresenceList from '@/components/PresenceList';
 import SignInRequired from '@/components/SignInRequired';
+import Skeleton from '@/components/Skeleton';
 import { showToast } from '@/components/Toast';
 import PresenceBlock from '@/components/PresenceBlock';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
-import { createShareLink, trackShare } from '@/lib/api/share';
+import { createShareLink } from '@/lib/api/share';
 import { deleteTagGroup, MAX_TAG_GROUPS, saveTagGroup, type TagGroup } from '@/lib/api/tagGroups';
 import { readToken, readUserInfo, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
@@ -73,120 +75,143 @@ export default function TagGroupsPage() {
   const save = async (input: TagGroupInput) => {
     if (!token || saving || readToken() !== token) return;
     setSaving(true);
-    const saved = await settle(saveTagGroup(token, input));
+    /* An edit carries the version the list holds; a group changed elsewhere since is refused. */
+    const revision = input.id
+      ? tagGroups.peek({ token }).data?.find((group) => group.id === input.id)?.revision
+      : undefined;
+    const saved = await settle(saveTagGroup(token, { ...input, revision }));
     if (!saved.ok) {
       if (readToken() === token) showToast(apiErrorMessage(saved.error, '保存失败'), 'error');
     } else if (readToken() === token) {
       if (input.id) {
-        writeGroups(token, (list) => list.map((group) => (group.id === input.id ? { ...group, name: input.name, tags: [...input.tags] } : group)));
+        const { revision: next } = saved.value;
+        writeGroups(token, (list) =>
+          list.map((group) =>
+            group.id === input.id ? { ...group, name: input.name, tags: [...input.tags], revision: next } : group,
+          ),
+        );
         tagGroups.expire({ token });
       } else {
         /* A new group waits for the list, so the card arrives as the dialog leaves. */
         await tagGroups.read({ token }, { force: true }).catch(() => tagGroups.expire({ token }));
         shareableGroups.invalidate({ token });
       }
-      if (readToken() !== token) { setSaving(false); return; }
+      if (readToken() !== token) {
+        setSaving(false);
+        return;
+      }
       setEditorOpen(false);
       showToast(input.id ? '已保存标签组' : '已创建标签组', 'success');
     }
     setSaving(false);
   };
 
-  const remove = useCallback(async (group: TagGroup) => {
-    if (!token || readToken() !== token || deleting.has(group.id)) return;
-    if (!(await confirm({
-      title: '确认删除',
-      message: `确定要删除标签组「${group.name || '未命名标签组'}」吗？`,
-      tone: 'danger',
-    }))) return;
-    if (readToken() !== token) return;
-    setDeleting((previous) => new Set(previous).add(group.id));
-    const deleted = await settle(deleteTagGroup(token, group.id));
-    if (readToken() === token) {
-      if (deleted.ok) {
-        /* The user's removal: the list places a focus the confirmation has not returned yet. */
-        presence.current?.claimFocus([group.id]);
-        writeGroups(token, (list) => list.filter((item) => item.id !== group.id));
-        tagGroups.expire({ token });
-        showToast('已删除标签组', 'success');
-      } else {
-        showToast(apiErrorMessage(deleted.error, '删除失败'), 'error');
+  const remove = useCallback(
+    async (group: TagGroup) => {
+      if (!token || readToken() !== token || deleting.has(group.id)) return;
+      if (
+        !(await confirm({
+          title: '确认删除',
+          message: `确定要删除标签组「${group.name || '未命名标签组'}」吗？`,
+          tone: 'danger',
+        }))
+      )
+        return;
+      if (readToken() !== token) return;
+      setDeleting((previous) => new Set(previous).add(group.id));
+      const deleted = await settle(deleteTagGroup(token, group.id));
+      if (readToken() === token) {
+        if (deleted.ok) {
+          /* The user's removal: the list places a focus the confirmation has not returned yet. */
+          presence.current?.claimFocus([group.id]);
+          writeGroups(token, (list) => list.filter((item) => item.id !== group.id));
+          tagGroups.expire({ token });
+          showToast('已删除标签组', 'success');
+        } else {
+          showToast(apiErrorMessage(deleted.error, '删除失败'), 'error');
+        }
       }
-    }
-    setDeleting((previous) => {
-      const next = new Set(previous);
-      next.delete(group.id);
-      return next;
-    });
-  }, [token, confirm, deleting]);
+      setDeleting((previous) => {
+        const next = new Set(previous);
+        next.delete(group.id);
+        return next;
+      });
+    },
+    [token, confirm, deleting],
+  );
 
   /**
-   * 分享 — the original's contract: a short link (falling back to the long one) to the group's
-   * search, naming who shared it, copied. A copy the browser refuses once the link has been made
+   * 分享 — the original's contract: a link to the group's search (`createShareLink`), naming who
+   * shared it, copied. A copy the browser refuses once the link has been made
    * (the gesture can be spent by then) is offered again as the toast's 复制.
    */
-  const share = useCallback(async (group: TagGroup) => {
-    if (!token || readToken() !== token || sharePending.current || group.tags.length === 0) return;
-    sharePending.current = true;
-    shareRequest.current?.abort();
-    const controller = new AbortController();
-    shareRequest.current = controller;
-    const current = () => !controller.signal.aborted && readToken() === token && window.location.pathname === '/tag-groups';
-    setSharing(group.id);
-    const username = readUserInfo()?.username;
-    const sharer = (typeof username === 'string' && username.trim()) || ANONYMOUS;
-    const target = new URL(tagGroupSearchHref(group.tags), window.location.origin);
-    target.searchParams.set(SHARED_BY_PARAM, sharer);
-    const link = await settle(createShareLink(
-      {
-        targetUrl: target.href,
-        title: `分享标签组：${group.name || '未命名标签组'}`,
-        desc: `包含标签：${group.tags.join(', ')}\n点击链接即可在 PicPony 中搜索这组标签`,
-      },
-      { token, signal: controller.signal },
-    ));
-    sharePending.current = false;
-    setSharing(null);
-    if (!current()) return;
-    if (!link.ok) {
-      showToast(apiErrorMessage(link.error, '分享失败'), 'error');
-      return;
-    }
-    const url = link.value.url;
-    // The fallback action can be pressed again while its toast leaves. The link counts once.
-    let counted = false;
-    const copyLink = async () => {
-      if (!current() || !(await copyText(url)) || !current()) return false;
-      showToast('已复制分享链接', 'success');
-      if (!counted) {
-        counted = true;
-        trackShare(token);
+  const share = useCallback(
+    async (group: TagGroup) => {
+      if (!token || readToken() !== token || sharePending.current || group.tags.length === 0) return;
+      sharePending.current = true;
+      shareRequest.current?.abort();
+      const controller = new AbortController();
+      shareRequest.current = controller;
+      const current = () =>
+        !controller.signal.aborted && readToken() === token && window.location.pathname === '/tag-groups';
+      setSharing(group.id);
+      const username = readUserInfo()?.username;
+      const sharer = (typeof username === 'string' && username.trim()) || ANONYMOUS;
+      const target = new URL(tagGroupSearchHref(group.tags), window.location.origin);
+      target.searchParams.set(SHARED_BY_PARAM, sharer);
+      const link = await settle(
+        createShareLink(
+          {
+            targetUrl: target.href,
+            title: `分享标签组：${group.name || '未命名标签组'}`,
+            desc: `包含标签：${group.tags.join('、')}\n点击链接即可在 PicPony 中搜索此标签组`,
+          },
+          { token, signal: controller.signal },
+        ),
+      );
+      sharePending.current = false;
+      setSharing(null);
+      if (!current()) return;
+      if (!link.ok) {
+        showToast(apiErrorMessage(link.error, '分享失败'), 'error');
+        return;
       }
-      return true;
-    };
-    if (await copyLink() || !current()) return;
-    showToast('分享链接已生成', 'info', {
-      action: {
-        label: '复制',
-        onClick: () => {
-          void copyLink().then((copied) => {
-            if (!copied && current()) showToast('复制失败，请检查浏览器的剪贴板权限', 'error');
-          });
+      const url = link.value.url;
+      const copyLink = async () => {
+        if (!current() || !(await copyText(url)) || !current()) return false;
+        showToast('已复制分享链接', 'success');
+        return true;
+      };
+      if ((await copyLink()) || !current()) return;
+      showToast('已生成分享链接', 'info', {
+        action: {
+          label: '复制',
+          onClick: () => {
+            void copyLink().then((copied) => {
+              if (!copied && current()) showToast('复制失败，请检查剪贴板权限', 'error');
+            });
+          },
         },
-      },
-    });
-  }, [token]);
+      });
+    },
+    [token],
+  );
 
   const signedIn = ready && Boolean(token);
+  const loading = signedIn && groups === undefined && read.error === undefined;
   const header = (
     <PageHeader
       title="标签组"
       subtitle={
-        signedIn && groups
-          ? full
-            ? `已创建 ${count} / ${MAX_TAG_GROUPS} 个标签组，已达上限`
-            : `已创建 ${count} / ${MAX_TAG_GROUPS} 个标签组。把常用的标签放在一起，一键搜索`
-          : undefined
+        loading ? (
+          <Skeleton className="h-5 w-40" />
+        ) : signedIn && groups ? (
+          full ? (
+            `已创建 ${count} / ${MAX_TAG_GROUPS} 个标签组（已达上限）`
+          ) : (
+            `已创建 ${count} / ${MAX_TAG_GROUPS} 个标签组`
+          )
+        ) : undefined
       }
       actions={
         signedIn && groups && count > 0 ? (
@@ -200,10 +225,12 @@ export default function TagGroupsPage() {
   );
 
   let body;
-  if (!ready || (token && groups === undefined && read.error === undefined)) {
-    body = <GroupRowsSkeleton control="button" />;
+  if (!ready) {
+    body = <PageLoadingIndicator size="page" holdFooter delay={160} label="正在读取登录状态…" />;
+  } else if (loading) {
+    body = <GroupRowsSkeleton />;
   } else if (!token) {
-    body = <SignInRequired description="登录后即可创建标签组，把常用的标签放在一起一键搜索。" />;
+    body = <SignInRequired description="登录后即可创建和管理标签组" />;
   } else if (!groups) {
     body = (
       <ErrorRetry
@@ -249,8 +276,8 @@ export default function TagGroupsPage() {
                 <EmptyState
                   entrance={!emptyAfterRows}
                   icon={<MdBookmarks size={ICON.display} />}
-                  title="还没有任何标签组"
-                  description="把常用的标签放在一起，以后一键就能搜索这组标签。"
+                  title="暂无标签组"
+                  description="将常用标签归为一组，便于一键搜索"
                   action={
                     <Button variant="filled" icon={<MdAdd />} onClick={() => openEditor(null)}>
                       新建标签组

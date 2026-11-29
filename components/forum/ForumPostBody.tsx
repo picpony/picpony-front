@@ -13,10 +13,8 @@ import { showToast } from '@/components/Toast';
 import {
   importSharedBlockGroup,
   importSharedTagGroup,
-  parseCommission,
-  parseSharedGroups,
   type SharedBlockGroup,
-  type SharedGroupsBody,
+  type SharedGroups as SharedGroupsBody,
   type SharedTagGroup,
 } from '@/lib/api/forum';
 import { apiErrorMessage } from '@/lib/api/errors';
@@ -37,8 +35,7 @@ function CommissionLink({ href }: { href: string }) {
   const open = async () => {
     const ok = await confirm({
       title: '确认前往约稿平台',
-      message:
-        'PicPony 只提供画师的约稿信息，不为交易的任何细节担保。此链接应通向正规的交易托管平台，交易前请与画师仔细沟通。\n确定要前往吗？',
+      message: 'PicPony 仅提供画师约稿信息，不担保交易细节。\n确定要前往此约稿平台吗？',
       tone: 'filled',
     });
     if (ok) window.open(href, '_blank', 'noopener,noreferrer');
@@ -74,7 +71,7 @@ function TagList({ label, tags }: { label?: string; tags: string[] }) {
         </Badge>
       ))}
       {tags.length > TAG_PREVIEW && (
-        <span className="text-body-s text-on-surface-variant">+{tags.length - TAG_PREVIEW}</span>
+        <span className="text-body-s tabular-nums text-on-surface-variant">+{tags.length - TAG_PREVIEW}</span>
       )}
     </div>
   );
@@ -108,7 +105,7 @@ function GroupRow({
   onImport: () => void;
 }) {
   return (
-    <li className="m3-row flex flex-col gap-3 bg-surface-container p-4 sm:flex-row sm:items-start">
+    <li className="m3-row flex flex-col gap-3 bg-surface-container-high p-4 sm:flex-row sm:items-start">
       <div className="min-w-0 flex-1 space-y-2">
         <p className="flex min-w-0 items-center gap-2 text-title-s text-on-surface">
           <span className="shrink-0 text-on-surface-variant [&>svg]:block" aria-hidden="true">
@@ -126,7 +123,14 @@ function GroupRow({
           已导入
         </Badge>
       ) : (
-        <Button variant="tonal" size="xs" icon={<MdBookmarkAdd />} loading={state === 'busy'} onClick={onImport} className="self-start">
+        <Button
+          variant="tonal"
+          size="xs"
+          icon={<MdBookmarkAdd />}
+          loading={state === 'busy'}
+          onClick={onImport}
+          className="self-start"
+        >
           导入
         </Button>
       )}
@@ -158,8 +162,8 @@ function SharedGroups({ groups }: { groups: SharedGroupsBody }) {
       title: target.kind === 'tag' ? '确认导入标签组' : '确认导入屏蔽组',
       message:
         target.kind === 'tag'
-          ? `确定要将标签组「${target.group.name}」导入到你的标签组吗？`
-          : `确定要将屏蔽组「${target.group.name}」导入到你的屏蔽组吗？导入后需要在屏蔽组页面启用才会生效。`,
+          ? `确定要导入标签组「${target.group.name}」吗？`
+          : `确定要导入屏蔽组「${target.group.name}」吗？`,
       tone: 'filled',
     });
     if (!ok) return;
@@ -187,7 +191,7 @@ function SharedGroups({ groups }: { groups: SharedGroupsBody }) {
   const stateOf = (key: string) => (imported.has(key) ? 'done' : busy === key ? 'busy' : 'idle');
 
   if (groups.tagGroups.length === 0 && groups.blockGroups.length === 0) {
-    return <p className="mt-4 text-body-m text-on-surface-variant">这篇帖子没有分享任何组</p>;
+    return <p className="mt-4 text-body-m text-on-surface-variant">此帖子未分享标签组或屏蔽组</p>;
   }
 
   return (
@@ -211,7 +215,7 @@ function SharedGroups({ groups }: { groups: SharedGroupsBody }) {
                   {group.tags.length > 0 ? (
                     <TagList tags={group.tags} />
                   ) : (
-                    <p className="text-body-s text-on-surface-variant">没有标签</p>
+                    <p className="text-body-s text-on-surface-variant">暂无标签</p>
                   )}
                 </GroupRow>
               );
@@ -237,8 +241,8 @@ function SharedGroups({ groups }: { groups: SharedGroupsBody }) {
                   onImport={() => void run(key, { kind: 'block', group })}
                 >
                   <TagList label="隐藏" tags={group.hidden_tags} />
-                  <TagList label="打码" tags={group.spoilered_tags} />
-                  {empty && <p className="text-body-s text-on-surface-variant">没有标签</p>}
+                  <TagList label="遮挡" tags={group.spoilered_tags} />
+                  {empty && <p className="text-body-s text-on-surface-variant">暂无标签</p>}
                 </GroupRow>
               );
             })}
@@ -252,34 +256,31 @@ function SharedGroups({ groups }: { groups: SharedGroupsBody }) {
 
 /**
  * A post's body, by kind: a discussion is its BBCode; a commission is its description and the
- * way to the artist's page; a tag-group share is its note and the groups it shares. A body that
- * does not parse as its kind says (an older post, a hand-written one) is shown as text.
+ * way to the artist's page; a tag-group share is its note and the groups it shares.
  *
  * Render it inside a container that names the type role — the rich-text rhythm is in `em`.
  */
-export default function ForumPostBody({ post }: { post: Pick<ForumPost, 'category' | 'content'> }) {
+export default function ForumPostBody({
+  post,
+}: {
+  post: Pick<ForumPost, 'category' | 'content' | 'commission_link' | 'shared_groups'>;
+}) {
   if (post.category === 'commission') {
-    const commission = parseCommission(post.content);
-    if (commission) {
-      return (
-        <>
-          {commission.description.trim() && <RichTextRenderer content={commission.description} format="bbcode" />}
-          {commission.link && <CommissionLink href={commission.link} />}
-        </>
-      );
-    }
+    return (
+      <>
+        {post.content.trim() && <RichTextRenderer content={post.content} format="bbcode" />}
+        {post.commission_link && <CommissionLink href={post.commission_link} />}
+      </>
+    );
   }
   if (post.category === 'taggroups') {
-    const groups = parseSharedGroups(post.content);
-    if (groups) {
-      return (
-        <>
-          {/* Plain text: the original front end took it from a text box, not the editor. */}
-          {groups.description.trim() && <p className="whitespace-pre-line">{groups.description.trim()}</p>}
-          <SharedGroups groups={groups} />
-        </>
-      );
-    }
+    return (
+      <>
+        {/* Plain text: the original front end took it from a text box, not the editor. */}
+        {post.content.trim() && <p className="whitespace-pre-line">{post.content.trim()}</p>}
+        {post.shared_groups && <SharedGroups groups={post.shared_groups} />}
+      </>
+    );
   }
   return <RichTextRenderer content={post.content} format="bbcode" />;
 }

@@ -6,7 +6,9 @@
  * symbol while the reset form accepted any six, so a reset could create a password sign-up
  * would refuse — or be refused by the server with a message the form never prepared anyone
  * for. The rule is the backend's own, as the original front end checked it
- * (`/^(?=.*[A-Za-z])(?=.*[^A-Za-z]).{8,20}$/`), and it governs every new password.
+ * (`/^(?=.*[A-Za-z])(?=.*[^A-Za-z]).{8,20}$/`), which the Rust backend keeps (`auth::password`: 8–20
+ * bytes, an ASCII letter and a non-letter), and it governs every new password. A password reset
+ * names the account by its email address alone (`POST /auth/password-resets {email}`).
  *
  * Every validator returns `null` for a valid value and otherwise the message, so a form can
  * write it straight into the field's `error`. A **login** password is not validated against
@@ -20,7 +22,8 @@
  */
 
 export const USERNAME_MAX = 20;
-export const EMAIL_MAX = 50;
+/** The backend's limit (`account::email`: at most 254 bytes, a valid address). */
+export const EMAIL_MAX = 254;
 export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 20;
 /** Every one-time code this app sends is six digits. */
@@ -44,19 +47,9 @@ export function validateUsername(value: string): string | null {
 export function validateEmail(value: string): string | null {
   const email = value.trim();
   if (!email) return '请输入邮箱';
-  if (email.length > EMAIL_MAX) return `邮箱最多 ${EMAIL_MAX} 个字符`;
+  if (passwordLength(email) > EMAIL_MAX) return `邮箱最多 ${EMAIL_MAX} 个字节`;
   if (!EMAIL_SHAPE.test(email)) return '请输入有效的邮箱地址';
   return null;
-}
-
-/**
- * The account a password reset is for: a username or the account's email address, told apart
- * by the `@` — an address is checked as one, anything else against the username rule.
- */
-export function validateAccount(value: string): string | null {
-  const account = value.trim();
-  if (!account) return '请输入用户名或邮箱';
-  return account.includes('@') ? validateEmail(account) : validateUsername(account);
 }
 
 /**
@@ -80,10 +73,7 @@ export function validateNewPassword(value: string): string | null {
   if (!value) return '请输入密码';
   const length = passwordLength(value);
   if (length < PASSWORD_MIN || length > PASSWORD_MAX) {
-    /* Only a password with a non-ASCII character can be surprised by the byte count. */
-    return length === value.length
-      ? `密码需为 ${PASSWORD_MIN} 到 ${PASSWORD_MAX} 位`
-      : `密码需为 ${PASSWORD_MIN} 到 ${PASSWORD_MAX} 位（中文等字符每个按 3 位计）`;
+    return `密码需为 ${PASSWORD_MIN} 到 ${PASSWORD_MAX} 位`;
   }
   if (!/[A-Za-z]/.test(value) || !/[^A-Za-z]/.test(value)) return '密码需包含字母和数字或符号';
   return null;
@@ -118,12 +108,12 @@ export function validatePasswordConfirmation(password: string, confirmation: str
 /** Only presence: see the module note on login passwords. */
 /**
  * A Derpibooru API key: 20 characters of `[A-Za-z0-9_-]`, exactly what Philomena mints and what
- * the upload hop (`app/upload/submit/route.ts`'s `KEY_OK`) accepts. One rule for the user's own
+ * the upload hop (`app/api/upload/submit/route.ts`'s `KEY_OK`) accepts. One rule for the user's own
  * 账户 dialog (review P5-F2) and the administrator's user editor (review P6-F4), so a key either
  * can save is one publishing takes.
  */
 export const API_KEY_PATTERN = /^[A-Za-z0-9_-]{20}$/;
-export const API_KEY_MESSAGE = 'API Key 应为 20 位字母、数字、- 或 _，请检查是否多复制或漏复制了字符';
+export const API_KEY_MESSAGE = 'API Key 须为 20 位字母、数字、- 或 _';
 
 export function validateApiKey(value: string): string | null {
   return API_KEY_PATTERN.test(value.trim()) ? null : API_KEY_MESSAGE;

@@ -20,17 +20,18 @@
  * runtime store says whether one is running, and the shell reaches this module.
  */
 
-import { motionTier, scaledMs, MOTION_SPEED_SCALE } from '@/lib/appearance';
+import { motionTier, MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { getImageHeroRuntime, isImageHeroTransitionRunning } from '@/lib/hero/runtime';
-import { DURATION, EASE } from '@/lib/motionTokens';
+import { TRAVEL_PX } from '@/lib/motionTokens';
+import { SPRING_MS } from '@/lib/spring';
+import { springTiming, surfaceArrival } from '@/lib/springTiming';
 import { captureVisualClone, restoreSnapshotScroll, type RouteSnapshot } from '@/lib/pageSnapshot';
 
 /** How long a press on a row stays the reason for the next open: the navigation, with room. */
 const ORIGIN_TTL_MS = 3000;
-/** Standard travel and the weak form's (AGENTS: "8px is the weak form's travel"). */
-const TRAVEL_PX = { standard: 16, reduced: 8 } as const;
-
 let origin: { id: string; at: number } | null = null;
+/** Exact pressed row for disambiguating multiple rows targeting one image (e.g. profile comments). */
+let originRow: { id: string; ref: WeakRef<HTMLElement> } | null = null;
 
 /**
  * The entrance running on each overlay, so a second mount of the same overlay adopts it instead of
@@ -67,33 +68,77 @@ function heroIdle(): boolean {
   return (phase === 'gallery-idle' || phase === 'detail-idle') && !isImageHeroTransitionRunning();
 }
 
-/**
- * Call on the press of a row marked `data-detail-origin={id}`, before the link navigates. Under
- * 减弱 and 关闭 nothing is recorded: the container transform is the standard tier's.
- */
-export function rememberDetailOrigin(id: number | string) {
-  if (motionTier() !== 'standard') return;
+/** Pulls the container-transform playback chunk on gesture intent so a warm first open never misses it. */
+export function warmDetailTransit() {
+  if (motionTier('image') !== 'standard') return;
   ensurePlay();
-  origin = { id: String(id), at: performance.now() };
+}
+
+/**
+ * Call on the press of a row marked `data-detail-origin={id}`, before the link navigates. Passing
+ * `row` pins the exact pressed row when several rows on the page target the same picture (such as
+ * multiple comments on one picture). Under 减弱 and 关闭 nothing animates, though `row` is still
+ * remembered so closing returns focus to the pressed row.
+ */
+export function rememberDetailOrigin(id: number | string, row?: HTMLElement | null) {
+  const imageId = String(id);
+  originRow = row ? { id: imageId, ref: new WeakRef(row) } : null;
+  if (motionTier('image') !== 'standard') return;
+  ensurePlay();
+  origin = { id: imageId, at: performance.now() };
+}
+
+/**
+ * Whether an overlay of this picture mounting now grows out of the row it was pressed in — the
+ * press recorded it, inside the TTL, on the tier that plays the container. Read by the detail's
+ * first render, which then leaves its body for a later commit, as a flight's open does: the copy
+ * the container carries is taken in the commit that mounts the overlay, and with the whole body in
+ * that commit (its actions, tags, description and comments) a 4× throttled phone started the
+ * container ~300ms after it could have. The body mounts under the layer while the container runs
+ * and comes in with the handoff's fade.
+ */
+export function opensFromDetailOrigin(id: number | string): boolean {
+  return (
+    motionTier('image') === 'standard' &&
+    origin !== null &&
+    origin.id === String(id) &&
+    performance.now() - origin.at <= ORIGIN_TTL_MS
+  );
+}
+
+function isVisibleOriginRow(row: HTMLElement | null): row is HTMLElement {
+  if (!row?.isConnected || row.getClientRects().length === 0) return false;
+  for (let pane = row.closest('[data-tab-pane]'); pane; pane = pane.parentElement?.closest('[data-tab-pane]') ?? null) {
+    if (!pane.hasAttribute('data-tab-pane-active')) return false;
+  }
+  return true;
 }
 
 /** The row a picture was opened from, while it is in the list on screen. */
 export function findDetailOriginRow(id: number | string): HTMLElement | null {
-  const row = document.querySelector<HTMLElement>(`[data-detail-origin="${CSS.escape(String(id))}"]`);
-  if (!row?.isConnected || row.getClientRects().length === 0) return null;
-  for (let pane = row.closest('[data-tab-pane]'); pane; pane = pane.parentElement?.closest('[data-tab-pane]') ?? null) {
-    if (!pane.hasAttribute('data-tab-pane-active')) return null;
+  const targetId = String(id);
+  if (originRow) {
+    const el = originRow.ref.deref() ?? null;
+    if (!el || !el.isConnected) originRow = null;
+    else if (originRow.id === targetId && isVisibleOriginRow(el)) return el;
   }
-  return row;
+  for (const candidate of document.querySelectorAll<HTMLElement>(`[data-detail-origin="${CSS.escape(targetId)}"]`)) {
+    if (isVisibleOriginRow(candidate)) return candidate;
+  }
+  return null;
 }
 
 /** The control inside that row — where focus returns when the picture closes. */
 export function findDetailOriginLink(id: number | string): HTMLElement | null {
-  return findDetailOriginRow(id)?.querySelector<HTMLElement>('a[href]') ?? null;
+  const row = findDetailOriginRow(id);
+  if (!row) return null;
+  return row.matches('a[href]')
+    ? row
+    : (row.querySelector<HTMLElement>(':scope > a[href]') ?? row.querySelector<HTMLElement>('a[href]'));
 }
 
 function travel(): number {
-  return motionTier() === 'reduced' ? TRAVEL_PX.reduced : TRAVEL_PX.standard;
+  return motionTier('image') === 'reduced' ? TRAVEL_PX.small : TRAVEL_PX.standard;
 }
 
 function adopt(section: HTMLElement, entry: { stop: () => void; timer: number }): () => void {
@@ -120,21 +165,25 @@ export function playDetailEntrance(section: HTMLElement): () => void {
     return adopt(section, running);
   }
   /* 减弱 has its keyframe in globals.css; 关闭 is a cut. */
-  if (motionTier() !== 'standard' || !heroIdle()) return () => {};
+  if (motionTier('image') !== 'standard' || !heroIdle()) return () => {};
   const imageId = section.getAttribute('data-image-hero-route-id') ?? '';
   /* Not consumed by reading: the id and the TTL bound it; a close clears it. */
   const pressed = origin && origin.id === imageId && performance.now() - origin.at <= ORIGIN_TTL_MS;
   const row = pressed ? findDetailOriginRow(imageId) : null;
   let stop: (() => void) | null = row && play ? play.playDetailOpen(section, row) : null;
   if (!stop) {
-    const arrival = section.animate(
-      [
-        { opacity: 0, transform: `translateY(${TRAVEL_PX.standard}px)` },
-        { opacity: 1, transform: 'none' },
-      ],
-      { duration: scaledMs(DURATION.long * 1000), easing: EASE.decelerate },
+    /* No card to fly from: the detail arrives as a full-screen surface (`surfaceArrival('slow')`),
+       its rise on the slow spatial spring and its fade on the slow effects one. */
+    const { spatial, effects } = surfaceArrival('slow', 'image');
+    const fade = section.animate([{ opacity: 0 }, { opacity: 1 }], effects);
+    const rise = section.animate(
+      [{ transform: `translateY(${TRAVEL_PX.standard}px)` }, { transform: 'none' }],
+      spatial,
     );
-    stop = () => arrival.cancel();
+    stop = () => {
+      fade.cancel();
+      rise.cancel();
+    };
   }
   const entry = { stop, timer: 0 };
   entrances.set(section, entry);
@@ -158,7 +207,7 @@ export interface DetailExitSnapshot {
  */
 export function captureDetailExit(): DetailExitSnapshot | null {
   origin = null;
-  if (motionTier() === 'off' || !heroIdle()) return null;
+  if (motionTier('image') === 'off' || !heroIdle()) return null;
   const section = document.querySelector<HTMLElement>('[data-image-detail-overlay]');
   const parent = section?.parentElement;
   if (!section || !parent || exited.has(section)) return null;
@@ -174,8 +223,27 @@ export function captureDetailExit(): DetailExitSnapshot | null {
   node.style.visibility = 'visible';
   node.style.opacity = '';
   node.removeAttribute('inert');
-  for (const back of node.querySelectorAll<HTMLElement>('[data-image-detail-floating-back]')) back.style.visibility = '';
-  return { id: section.getAttribute('data-image-hero-route-id') ?? '', snapshot, parent, box: section.getBoundingClientRect() };
+  unsealDetailCopy(node);
+  return {
+    id: section.getAttribute('data-image-hero-route-id') ?? '',
+    snapshot,
+    parent,
+    box: section.getBoundingClientRect(),
+  };
+}
+
+/**
+ * Shows a copy of the overlay's back affordance, which the hero's seal hides with the overlay
+ * (`leaseHeroRouteSealed`). Found by its class: the copy has lost every `data-image-detail-*`
+ * marker (`captureVisualClone` strips them so no lookup resolves into it), and the marker the
+ * close used to look for matched nothing — the back affordance was missing from every copy, and
+ * popped back in as the live overlay took over.
+ */
+export function unsealDetailCopy(copy: HTMLElement) {
+  for (const back of copy.querySelectorAll<HTMLElement>('.image-detail-back')) {
+    back.style.visibility = '';
+    back.style.pointerEvents = '';
+  }
 }
 
 /** The overlay is on screen again (Forward before the router committed the close): its next close
@@ -191,7 +259,7 @@ export function forgetDetailExit() {
  * quicker than arriving.
  */
 export function playDetailExit(exit: DetailExitSnapshot) {
-  const row = motionTier() === 'standard' && play ? findDetailOriginRow(exit.id) : null;
+  const row = motionTier('image') === 'standard' && play ? findDetailOriginRow(exit.id) : null;
   if (row && play && play.playDetailReturn(exit, row)) return;
   const node = exit.snapshot.node;
   node.inert = true;
@@ -205,10 +273,10 @@ export function playDetailExit(exit: DetailExitSnapshot) {
       { opacity: 1, transform: 'none' },
       { opacity: 0, transform: `translateY(${travel()}px)` },
     ],
-    { duration: scaledMs(DURATION.short * 1000), easing: EASE.accelerate, fill: 'forwards' },
+    { ...springTiming('defaultEffects', 'image'), fill: 'forwards' },
   );
   const remove = () => node.remove();
   leaving.finished.then(remove, remove);
   /* By the wall-clock rule, in case the animation never settles (a frozen tab). */
-  window.setTimeout(remove, DURATION.short * 1000 * MOTION_SPEED_SCALE.slow + 300);
+  window.setTimeout(remove, SPRING_MS.defaultEffects * MOTION_SPEED_SCALE.slow + 300);
 }

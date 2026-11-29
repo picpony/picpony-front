@@ -101,7 +101,10 @@ function enqueue(lane: Lane, job: Job) {
       const oldest = state.background.findIndex((queued) => !queued.keep);
       if (oldest !== -1) state.background.splice(oldest, 1)[0].cancel();
       /* With every queued job a kept refresh, a new guess is the one that goes. */
-      else if (!job.keep) { job.cancel(); return; }
+      else if (!job.keep) {
+        job.cancel();
+        return;
+      }
     }
     state.background.push(job);
   }
@@ -398,12 +401,17 @@ export function expireAllResources() {
   for (const entry of registry) entry.expireAll();
 }
 
+/**
+ * Constructing a resource has no external effects. It joins the global clear/refresh registry
+ * only when it first holds an entry (a read, subscription, seed or write). This lets callers
+ * mark the factory call PURE: importing one catalogue member need not retain every adapter.
+ */
 export function defineResource<Args, T>(options: ResourceOptions<Args, T>): Resource<Args, T> {
   const { name, key: keyOf, fetch: fetcher, ttl = 60_000, maxEntries = 32, publishGate, lane = 'picpony' } = options;
   const store = new Map<string, Entry<T>>();
+  let registered = false;
 
-  const isStale = (entry: Entry<T>) =>
-    entry.status === 'resolved' && Date.now() - entry.fetchedAt >= ttl;
+  const isStale = (entry: Entry<T>) => entry.status === 'resolved' && Date.now() - entry.fetchedAt >= ttl;
 
   function buildSnapshot(entry: Entry<T>): ResourceSnapshot<T> {
     return Object.freeze({
@@ -443,6 +451,10 @@ export function defineResource<Args, T>(options: ResourceOptions<Args, T>): Reso
   }
 
   function touch(key: string, entry: Entry<T>) {
+    if (!registered) {
+      registry.add(registration);
+      registered = true;
+    }
     store.delete(key);
     store.set(key, entry);
   }
@@ -461,9 +473,7 @@ export function defineResource<Args, T>(options: ResourceOptions<Args, T>): Reso
   }
 
   function clear(refetch: boolean, args?: Args) {
-    const entries = args === undefined
-      ? Array.from(store)
-      : [[keyOf(args), store.get(keyOf(args))] as const];
+    const entries = args === undefined ? Array.from(store) : [[keyOf(args), store.get(keyOf(args))] as const];
     for (const [key, entry] of entries) {
       if (!entry) continue;
       discard(key, entry);
@@ -491,7 +501,7 @@ export function defineResource<Args, T>(options: ResourceOptions<Args, T>): Reso
             listeners: entry.listeners,
           };
           holder.snapshot = buildSnapshot(holder);
-          store.set(key, holder);
+          touch(key, holder);
           const holderArgs = entry.args as Args;
           queueMicrotask(() => {
             if (store.get(key) === holder) void read(holderArgs, { force: true }).catch(() => {});
@@ -499,7 +509,7 @@ export function defineResource<Args, T>(options: ResourceOptions<Args, T>): Reso
         } else {
           /* An as-yet unread subscriber still needs its listener slot. */
           entry.snapshot = EMPTY as ResourceSnapshot<T>;
-          store.set(key, entry);
+          touch(key, entry);
         }
       }
       for (const listener of entry.listeners) listener();
@@ -512,8 +522,12 @@ export function defineResource<Args, T>(options: ResourceOptions<Args, T>): Reso
       if (store.size <= maxEntries) break;
       /* Never evict a key a mounted component is reading, nor an entry with no answer yet —
          dropping an in-flight one would restart it on the next render. */
-      if (key === preserve || entry.listeners.size > 0 ||
-          (!entry.placeholder && (entry.status === 'queued' || entry.status === 'loading'))) continue;
+      if (
+        key === preserve ||
+        entry.listeners.size > 0 ||
+        (!entry.placeholder && (entry.status === 'queued' || entry.status === 'loading'))
+      )
+        continue;
       discard(key, entry);
     }
   }
@@ -537,10 +551,15 @@ export function defineResource<Args, T>(options: ResourceOptions<Args, T>): Reso
       priority,
       promise,
       settle: { resolve, reject },
-      snapshot: Object.freeze({ data: undefined, error: undefined, isLoading: true, isStale: false }),
+      snapshot: Object.freeze({
+        data: undefined,
+        error: undefined,
+        isLoading: true,
+        isStale: false,
+      }),
       listeners: new Set(),
     };
-    store.set(key, entry);
+    touch(key, entry);
 
     const controller = new AbortController();
     entry.controller = controller;
@@ -747,7 +766,7 @@ export function defineResource<Args, T>(options: ResourceOptions<Args, T>): Reso
           listeners: new Set(),
         };
         entry.promise.catch(() => {});
-        store.set(key, entry);
+        touch(key, entry);
       }
       entry.listeners.add(listener);
       return () => {
@@ -801,12 +820,7 @@ export function defineResource<Args, T>(options: ResourceOptions<Args, T>): Reso
 
       /* Never clobber a client value that is at least as fresh: makes a remount from the router
          cache harmless, and stops a stale RSC payload overwriting a refreshed value. */
-      if (
-        stored &&
-        !stored.placeholder &&
-        stored.value !== undefined &&
-        stored.fetchedAt >= fetchedAt
-      ) {
+      if (stored && !stored.placeholder && stored.value !== undefined && stored.fetchedAt >= fetchedAt) {
         return;
       }
 
@@ -861,10 +875,7 @@ export function defineResource<Args, T>(options: ResourceOptions<Args, T>): Reso
       /* A placeholder holds listeners and nothing else — no previous value to update from; the
          flag must come off or the next `read` would discard the written value. */
       const entry = stored && !stored.placeholder ? stored : undefined;
-      const next =
-        typeof update === 'function'
-          ? (update as (previous: T | undefined) => T)(entry?.value)
-          : update;
+      const next = typeof update === 'function' ? (update as (previous: T | undefined) => T)(entry?.value) : update;
       /* A write is already an answer, including on a cold key. Never call create(): enqueue
          starts the fetch synchronously. Replacing the entry also fences off older reads and
          revalidations, so their late responses cannot undo a successful mutation. */
@@ -913,11 +924,11 @@ export function defineResource<Args, T>(options: ResourceOptions<Args, T>): Reso
     },
   };
 
-  registry.add({
+  const registration = {
     /* Signing out must never re-read entries belonging to the old token. */
     clear: () => clear(false),
     expireAll: () => resource.expire(),
-  });
+  };
 
   return resource;
 }
@@ -1075,17 +1086,20 @@ export function useResource<Args, T>(
     if (key === null || !refetchInterval || refetchInterval <= 0 || typeof document === 'undefined') return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let lastTick = Date.now();
-    const due = () => document.visibilityState === 'visible' &&
-      (typeof navigator === 'undefined' || navigator.onLine !== false);
+    const due = () =>
+      document.visibilityState === 'visible' && (typeof navigator === 'undefined' || navigator.onLine !== false);
     const tick = () => {
       lastTick = Date.now();
       resource.expire(args as Args);
     };
     const schedule = () => {
-      timer = setTimeout(() => {
-        if (due()) tick();
-        schedule();
-      }, refetchInterval * (0.9 + Math.random() * 0.2));
+      timer = setTimeout(
+        () => {
+          if (due()) tick();
+          schedule();
+        },
+        refetchInterval * (0.9 + Math.random() * 0.2),
+      );
     };
     /* A hidden tab skips its ticks; coming back after one was missed reads at once rather than
        waiting out a fresh interval — and restarts the interval from that read, or the timer
@@ -1127,12 +1141,9 @@ export function useResource<Args, T>(
     scope: boolean | string;
     data: T | undefined;
   }>(() => ({ resource, scope: retentionScope, data: undefined }));
-  const previous = retained.resource === resource && retained.scope === retentionScope
-    ? retained.data
-    : undefined;
-  const nextRetained = keepPrevious && key !== null
-    ? snapshot.data !== undefined ? snapshot.data : previous
-    : undefined;
+  const previous = retained.resource === resource && retained.scope === retentionScope ? retained.data : undefined;
+  const nextRetained =
+    keepPrevious && key !== null ? (snapshot.data !== undefined ? snapshot.data : previous) : undefined;
   if (retained.resource !== resource || retained.scope !== retentionScope || retained.data !== nextRetained) {
     // Clearing a scope or disabling the read must also clear its retained answer.
     setRetained({ resource, scope: retentionScope, data: nextRetained });

@@ -9,7 +9,7 @@
  * flight) and routes whose first read needs destination-only state.
  */
 
-import { readToken, readUserInfo } from '@/lib/hooks';
+import { readDerpiApiKey, readToken } from '@/lib/hooks';
 import { getBrowsingSettings } from '@/lib/api/client';
 import { warmSearchArtwork } from '@/lib/lottieAssets';
 import {
@@ -34,7 +34,8 @@ import {
   userProfile,
   userUploads,
 } from '@/lib/resources';
-import { SUBSCRIPTION_PER_PAGE, tagFromSegment } from '@/components/subscriptions/href';
+import { SUBSCRIPTION_PER_PAGE, tagFromSegment } from '@/lib/subscriptionHref';
+import { parseOwnerId } from '@/lib/favorites';
 
 /** The profile grid's page size, which the screen also declares. Kept in step by being small. */
 const PROFILE_PER_PAGE = 12;
@@ -79,7 +80,7 @@ export function prefetchRoute(href: string) {
     /* `fp` must be the same string the screen will compute (`homeFeed` in `lib/resources.ts`),
        or the warm entry lands under a key nothing reads. */
     homeFeed.prefetch({ page: 1, sort: settings.homeSort, fp: browsingFingerprint() });
-    featuredImage.prefetch({ apiKey: (readUserInfo()?.api_key as string) || undefined });
+    featuredImage.prefetch({ apiKey: readDerpiApiKey() ?? undefined });
     return;
   }
 
@@ -103,7 +104,13 @@ export function prefetchRoute(href: string) {
     userProfile.prefetch({ id });
     /* `fp` spelled out, the same string the profile passes: a key function must not read
        storage itself, and the warm entry has to land under the key the screen will read. */
-    userUploads.prefetch({ id, page: 1, perPage: PROFILE_PER_PAGE, token, fp: browsingFingerprint() });
+    userUploads.prefetch({
+      id,
+      page: 1,
+      perPage: PROFILE_PER_PAGE,
+      token,
+      fp: browsingFingerprint(),
+    });
     return;
   }
 
@@ -138,15 +145,12 @@ export function prefetchRoute(href: string) {
      other than the main one — the owner's public list the screen checks it against. */
   const shared = /^\/favorites\/shared\/([^/]+)\/(\d{1,10})$/.exec(path);
   if (shared) {
-    let username = shared[1];
-    try {
-      username = decodeURIComponent(username);
-    } catch {
-      /* Warmed as it came; the screen decodes the same way. */
-    }
+    const ownerId = parseOwnerId(shared[1]);
     const folderId = Number(shared[2]);
-    sharedFaveIds.prefetch({ username, folderId });
-    if (folderId > 0) profileFaveFolders.prefetch({ username });
+    if (ownerId !== null) {
+      sharedFaveIds.prefetch({ ownerId, folderId });
+      if (folderId > 0) profileFaveFolders.prefetch({ ownerId });
+    }
     return;
   }
 

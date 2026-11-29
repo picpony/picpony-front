@@ -80,9 +80,10 @@ function publish(source: ImageSequenceSource | null) {
 export function openFromSequence(source: ImageSequenceSource) {
   if (snapshot.source === source) return;
   unsubscribeSource?.();
-  unsubscribeSource = source.subscribe?.(() => {
-    if (snapshot.source === source) publish(source);
-  }) ?? null;
+  unsubscribeSource =
+    source.subscribe?.(() => {
+      if (snapshot.source === source) publish(source);
+    }) ?? null;
   publish(source);
 }
 
@@ -109,7 +110,13 @@ export function imageNeighbours(id: number, source = snapshot.source): ImageNeig
   const ids = source?.ids() ?? [];
   const index = ids.indexOf(id);
   if (!source || index === -1) {
-    return { previous: null, next: null, canLoadPrevious: false, canLoadNext: false, inSequence: false };
+    return {
+      previous: null,
+      next: null,
+      canLoadPrevious: false,
+      canLoadNext: false,
+      inSequence: false,
+    };
   }
   return {
     previous: index > 0 ? ids[index - 1] : null,
@@ -121,7 +128,11 @@ export function imageNeighbours(id: number, source = snapshot.source): ImageNeig
 }
 
 export function useImageNeighbours(id: number): ImageNeighbours {
-  const current = useSyncExternalStore(subscribeImageSequence, () => snapshot, () => SERVER_SNAPSHOT);
+  const current = useSyncExternalStore(
+    subscribeImageSequence,
+    () => snapshot,
+    () => SERVER_SNAPSHOT,
+  );
   return imageNeighbours(id, current.source);
 }
 

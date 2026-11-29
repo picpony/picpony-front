@@ -7,11 +7,19 @@ indent_size = 2
 insert_final_newline = true
 trim_trailing_whitespace = true
 
-[*.{ts,tsx,js,mjs,cjs,json}]
+# Files pinned to LF by `.gitattributes` (shell scripts, Bun patches, generated outputs).
+[*.{sh,patch}]
 end_of_line = lf
 
+[app/theme-palettes.css]
+end_of_line = lf
+
+[lib/generated/*.ts]
+end_of_line = lf
+
+# Trailing whitespace in Markdown is rejected by `bun run format:whitespace`.
 [*.md]
-trim_trailing_whitespace = false
+trim_trailing_whitespace = true
 
 [*.py]
 indent_size = 4

@@ -23,18 +23,33 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { getImageHeroRuntime } from '@/lib/hero/runtime';
 import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
+import { findHashAnchor, scrollAppToElement } from '@/lib/scrollTo';
 import { clearTabScroll } from '@/lib/tabScroll';
 import { noteInAppNavigation } from '@/lib/backNavigation';
 
 /** The Navigation API surface this needs, which TypeScript's DOM lib does not have yet. */
 type NavigationEntryLike = { key?: string };
-type NavigationLike = { currentEntry?: NavigationEntryLike | null };
+type NavigationLike = {
+  currentEntry?: NavigationEntryLike | null;
+  addEventListener?: (type: 'currententrychange', listener: () => void) => void;
+  removeEventListener?: (type: 'currententrychange', listener: () => void) => void;
+};
 
 /**
  * Offsets by history entry, for the session. Module scope like `lib/screenState.ts`: reload is
  * a legitimate reset.
  */
 const offsets = new Map<string, number>();
+
+/** The history entry key of the route currently on screen, for pre-commit scroll capture. */
+let activeEntryKey: string | null = null;
+/** Active deferred traversal restore (waiting past `data-route-fallback` / `data-page-loading`). */
+let cancelPendingRestore: (() => void) | null = null;
+
+/** Maximum wait for a returning dynamic route's fallback/loading boundary to clear. */
+const FALLBACK_RESTORE_MS = 1500;
+/** Short settle bound once fallback/loading markers are gone yet height is still catching up. */
+const SETTLE_RESTORE_MS = 400;
 
 /**
  * The entry a `popstate` landed on, consumed by the next apply. Keyed, not boolean, and that
@@ -82,7 +97,99 @@ function mayOwn(pathname: string) {
   return !heroIsMoving() && !pathname.startsWith('/pic/');
 }
 
-function useRouteScrollMemory() {
+/** True when `el` is not hidden inside an inactive `<TabPane>`. */
+function inShownPanes(el: Element): boolean {
+  for (let pane = el.closest('[data-tab-pane]'); pane; pane = pane.parentElement?.closest('[data-tab-pane]') ?? null) {
+    if (!pane.hasAttribute('data-tab-pane-active')) return false;
+  }
+  return true;
+}
+
+function hasPendingContent(content: Element | null): boolean {
+  if (!content) return false;
+  for (const node of content.querySelectorAll('[data-route-fallback], [data-page-loading]')) {
+    if (inShownPanes(node)) return true;
+  }
+  return false;
+}
+
+/**
+ * Snapshot the outgoing route's live `scrollTop` right before React mutates the DOM (called from
+ * `RouteCrossFade.getSnapshotBeforeUpdate`), so clicking a link while scroll momentum is still
+ * settling never loses the user's position before `scrollend` fires.
+ */
+export function saveCurrentRouteScroll(): void {
+  if (typeof window === 'undefined' || !activeEntryKey || cancelPendingRestore !== null || heroOwnsScreen()) return;
+  const content = document.querySelector('[data-page-content]');
+  if (content?.querySelector('[data-route-fallback]')) return;
+  const scroller = getAppScroller();
+  if (!scroller) return;
+  offsets.set(activeEntryKey, scroller.scrollTop);
+}
+
+/**
+ * Keeps re-applying a traversal's saved scroll offset while a dynamic route's fallback
+ * (`app/loading.tsx`) or first-load pane placeholder is replaced by its real content, then stops
+ * immediately once the offset fits or the user starts scrolling/interacting.
+ */
+function scheduleTraversalRestore(scroller: HTMLElement, content: Element, target: number): void {
+  cancelPendingRestore?.();
+  let stopped = false;
+  let sawContent = !hasPendingContent(content);
+  let timer = 0;
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    observer.disconnect();
+    resizeObserver?.disconnect();
+    window.clearTimeout(timer);
+    window.removeEventListener('wheel', stop, true);
+    window.removeEventListener('touchstart', stop, true);
+    window.removeEventListener('pointerdown', stop, true);
+    window.removeEventListener('keydown', stop, true);
+    if (cancelPendingRestore === stop) cancelPendingRestore = null;
+  };
+
+  const tryApply = () => {
+    if (stopped) return;
+    if (!scroller.isConnected || !content.isConnected || heroIsMoving()) {
+      stop();
+      return;
+    }
+    scroller.scrollTop = target;
+    const waiting = hasPendingContent(content);
+    if (!waiting && scroller.scrollTop >= target - 1) {
+      stop();
+      return;
+    }
+    if (!waiting && !sawContent) {
+      sawContent = true;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(stop, SETTLE_RESTORE_MS);
+    }
+  };
+
+  const observer = new MutationObserver(tryApply);
+  observer.observe(content, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['data-route-fallback', 'data-page-loading'],
+  });
+  const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(tryApply) : null;
+  resizeObserver?.observe(content);
+
+  window.addEventListener('wheel', stop, { passive: true, capture: true });
+  window.addEventListener('touchstart', stop, { passive: true, capture: true });
+  window.addEventListener('pointerdown', stop, { passive: true, capture: true });
+  window.addEventListener('keydown', stop, { passive: true, capture: true });
+
+  timer = window.setTimeout(stop, sawContent ? SETTLE_RESTORE_MS : FALLBACK_RESTORE_MS);
+  cancelPendingRestore = stop;
+}
+
+function useRouteScrollMemory(search: string) {
   const pathname = usePathname();
   /** The pathname the last apply ran for; `null` until the first navigation. */
   const seenRef = useRef<string | null>(null);
@@ -97,37 +204,61 @@ function useRouteScrollMemory() {
   }, []);
 
   useEffect(() => {
+    const syncSamePathKey = () => {
+      if (seenRef.current !== null && window.location.pathname === seenRef.current) {
+        activeEntryKey = entryKey(seenRef.current);
+      }
+    };
     const onPop = () => {
       traversedKey = entryKey(window.location.pathname);
+      syncSamePathKey();
     };
+    const nav = (window as unknown as { navigation?: NavigationLike }).navigation;
     window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    nav?.addEventListener?.('currententrychange', syncSamePathKey);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      nav?.removeEventListener?.('currententrychange', syncSamePathKey);
+      cancelPendingRestore?.();
+    };
   }, []);
 
-  /* Saving is continuous and coalesced, keyed to the entry current *while* the scrolling
-     happens. `scrollend` where it exists, else a rAF — enough, since the value is only read
-     on a navigation. Registering both `remember` and the coalescer on `scroll` would be a
-     write plus an uncancelled frame per event. */
+  /* Keep `activeEntryKey` aligned on same-pathname history changes (`?tab=`, `?page=`, `?q=`)
+     without running scroll restoration, so `saveCurrentRouteScroll()` snapshots into the live
+     history slot rather than an earlier tab or query entry at the same pathname. */
+  useLayoutEffect(() => {
+    if (seenRef.current === pathname) activeEntryKey = entryKey(pathname);
+  }, [pathname, search]);
+
+  /* Saving is continuous and coalesced on rAF during scroll, flushed immediately on `scrollend`
+     and `pagehide`. Suppressed while a fallback-clamped traversal restore is still settling so
+     `app/loading.tsx` clamping `scrollTop` to 0 never overwrites the remembered offset. */
   useEffect(() => {
     const scroller = getAppScroller();
     if (!scroller) return;
     let frame = 0;
     const remember = () => {
-      frame = 0;
-      if (heroOwnsScreen()) return;
-      offsets.set(entryKey(window.location.pathname), scroller.scrollTop);
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      if (heroOwnsScreen() || cancelPendingRestore !== null) return;
+      if (document.querySelector('[data-page-content] [data-route-fallback]')) return;
+      const key = entryKey(window.location.pathname);
+      if (window.location.pathname === seenRef.current) activeEntryKey = key;
+      offsets.set(key, scroller.scrollTop);
     };
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(remember);
     };
     const supportsScrollEnd = 'onscrollend' in window;
-    const event = supportsScrollEnd ? 'scrollend' : 'scroll';
-    const listener = supportsScrollEnd ? remember : onScroll;
-    scroller.addEventListener(event, listener, { passive: true });
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    if (supportsScrollEnd) scroller.addEventListener('scrollend', remember, { passive: true });
     window.addEventListener('pagehide', remember);
     return () => {
       if (frame) cancelAnimationFrame(frame);
-      scroller.removeEventListener(event, listener);
+      scroller.removeEventListener('scroll', onScroll);
+      if (supportsScrollEnd) scroller.removeEventListener('scrollend', remember);
       window.removeEventListener('pagehide', remember);
     };
   }, [pathname]);
@@ -144,10 +275,12 @@ function useRouteScrollMemory() {
     const samePage = content !== null && content === contentRef.current;
     contentRef.current = content;
     const key = entryKey(pathname);
+    activeEntryKey = key;
     const wasTraversal = traversedKey !== null && traversedKey === key;
     traversedKey = null;
     // First mount: the browser is already at the top, and a deep link's own anchor is its own.
     if (previous === null || previous === pathname) return;
+    cancelPendingRestore?.();
     noteInAppNavigation();
     /* The same rule for the page's tab groups: arriving by a push is a fresh visit, so their
        remembered offsets go; a traversal keeps them (see `lib/tabScroll.ts`). */
@@ -162,17 +295,32 @@ function useRouteScrollMemory() {
     if (wasTraversal && samePage && previous.startsWith('/pic/')) return;
     const scroller = getAppScroller();
     if (!scroller) return;
-    /* No growth watcher and no second attempt: the resource cache (`lib/resource.ts`) and the
-       screen state (`lib/screenState.ts`) re-seed a returning page from what it was showing,
-       so the height is usually right on the first commit;
-       when it is short the browser clamps and the landing is as close as it can be — the same
-       rule the per-tab memory applies through its own clamp. */
-    scroller.scrollTop = wasTraversal ? (offsets.get(key) ?? 0) : 0;
+    /* Restore immediately when the page is already full height; if a dynamic Server Component
+       returns via `app/loading.tsx` (`data-route-fallback`) or a short loading placeholder,
+       watch until that boundary clears so the returning page lands at its original offset before
+       paint (and before container-return measurements) instead of clamping to 0. On a fresh push
+       carrying a `#hash` whose anchor is already mounted (e.g. a warmed forum reply `#reply-123`),
+       position comfortably around the upper third before paint so a container transform measures
+       and lands on it. */
+    if (wasTraversal) {
+      const target = offsets.get(key) ?? 0;
+      scroller.scrollTop = target;
+      if (target > 0 && content && (hasPendingContent(content) || scroller.scrollTop < target - 1)) {
+        scheduleTraversalRestore(scroller, content, target);
+      }
+      return;
+    }
+    const anchor = findHashAnchor(scroller);
+    if (anchor) {
+      scrollAppToElement(anchor, { smooth: false, align: 'comfortable', scroller });
+      return;
+    }
+    scroller.scrollTop = 0;
   }, [pathname]);
 }
 
 /** Renders nothing; exists so the hook can be ordered against `RouteCrossFade`. */
-export default function RouteScrollMemory() {
-  useRouteScrollMemory();
+export default function RouteScrollMemory({ search = '' }: { search?: string }) {
+  useRouteScrollMemory(search);
   return null;
 }

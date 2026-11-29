@@ -1,25 +1,27 @@
 'use client';
 
 import { type RefObject } from 'react';
-import { MdChevronLeft, MdChevronRight, MdErrorOutline, MdOutlineChatBubbleOutline } from 'react-icons/md';
+import { MdChevronLeft, MdChevronRight, MdErrorOutline } from '@/components/icons/common';
+import { MdOutlineChatBubbleOutline } from '@/components/icons/messages';
 import Avatar from '@/components/Avatar';
 import { CountBadge } from '@/components/Badge';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import IconButton from '@/components/IconButton';
+import ScrollArea from '@/components/ScrollArea';
 import { useTooltip } from '@/components/Tooltip';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { useNow } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
 import { cn } from '@/lib/utils';
 import type { ChatUser, Contact } from '@/lib/types/message';
-import { messagePreview } from './messageText';
+import { contactPreview } from './messageText';
 import { ContactRowsSkeleton } from './Skeletons';
 import { contactTime } from './threadModel';
 import UserSearchField from './UserSearchField';
 
-/** The drawer's springs, per direction — see the note on the rail below. */
-const railSpring = (collapsed: boolean) => (collapsed ? 'spring-fast-effects' : 'spring-default-spatial');
+/** A collapsible panel's clock (globals.css, the spring utilities): the layout spring both ways — see the note on the rail below. */
+const railSpring = () => 'spring-layout';
 
 interface ContactListProps {
   token: string;
@@ -46,14 +48,16 @@ interface ContactListProps {
  * with the last message (when the backend sends one) and a day label rather than the raw
  * 19-character stamp it printed.
  *
- * **The rail.** In the two-pane frame the column collapses to its portraits, on the drawer's
- * springs per direction (`default-spatial` open, `fast-effects` closed), with every clock of the
+ * **The rail.** In the two-pane frame the column collapses to its portraits, on a collapsible
+ * panel's clock — the layout spring both ways, since the thread beside it re-lays out to follow
+ * the rail's edge and must never overshoot it — with every clock of the
  * gesture — width, the header's gap, the search box's width and grow, the labels' fade — on the
  * same one, because they are one movement. Nothing about a row's own layout changes: it keeps
- * its 72dp box and the rail narrows over it, clipping the text. The collapsed width is derived,
- * not chosen: the row's height plus the list's 8px inset either side (88), so the row comes out
- * square and its 48dp portrait centres itself at the row's 12px padding. Three numbers move
- * together — the rail's collapsed width, the row's height, the row's padding.
+ * its 64dp box and the rail narrows over it, clipping the text. The collapsed width is derived,
+ * not chosen: the row's height plus the list's 8px inset either side (80), so the row comes out
+ * square and its 40dp portrait centres itself at the row's 12px padding. This compact two-line
+ * row is a project refinement: the 40dp search and collapse control stay on one scale, and the
+ * contacts match the search results' portraits instead of dwarfing the field above them.
  */
 export default function ContactList({
   token,
@@ -67,21 +71,21 @@ export default function ContactList({
 }: ContactListProps) {
   const rail = mode === 'rail';
   const collapsed = rail && collapsedProp;
-  const spring = railSpring(collapsed);
+  const spring = railSpring();
   const now = useNow();
   const { data, error } = contacts;
 
   const rows = (() => {
     if (data === undefined && error === undefined) return <ContactRowsSkeleton flow={!rail} faded={collapsed} />;
     if (data === undefined) {
-      /* Collapsed, the rail is 88px wide and a status block wraps to a column of two-character
+      /* Collapsed, the rail is 80px wide and a status block wraps to a column of two-character
          lines, so the state is the one control it is about: retry, named by the failure. */
       if (collapsed) {
         return (
           <div className="flex justify-center pt-2">
             <IconButton
               onClick={contacts.refresh}
-              aria-label={`联系人加载失败：${apiErrorMessage(error)}，点按重试`}
+              aria-label={`联系人加载失败：${apiErrorMessage(error)}，重试`}
               variant="danger-text"
               icon={<MdErrorOutline />}
             />
@@ -103,8 +107,8 @@ export default function ContactList({
         <EmptyState
           size="inline"
           icon={<MdOutlineChatBubbleOutline size={ICON.large} />}
-          title="还没有任何私信"
-          description="在上方搜索用户，即可发起私信。"
+          title="暂无私信"
+          description="在上方搜索用户发起私信"
         />
       );
     }
@@ -133,18 +137,18 @@ export default function ContactList({
         rail && 'transition-[width]',
         rail && spring,
         /* One branch or the other, never both: `cn` is a plain join. */
-        rail ? (collapsed ? 'w-22' : 'w-72') : 'w-full',
+        rail ? (collapsed ? 'w-20' : 'w-72') : 'w-full',
       )}
     >
       <div
         className={cn(
-          'flex items-center gap-2',
+          'flex items-center',
           rail ? 'p-3' : 'pb-3',
           /* The gap is on the rail's clock and reaches 0 collapsed, or the toggle cannot end up
-             centred in the 88px rail. */
+             centred in the 80px rail. */
           rail && 'transition-[gap]',
           rail && spring,
-          collapsed && 'gap-0',
+          collapsed ? 'gap-0' : 'gap-2',
         )}
       >
         {/* Kept mounted and faded rather than unmounted while the rail collapses — pulled out
@@ -173,7 +177,14 @@ export default function ContactList({
           />
         )}
       </div>
-      <div className={cn(rail && 'popover-scrollbar min-h-0 flex-1 overflow-y-auto p-2')}>{rows}</div>
+      <ScrollArea
+        axis="y"
+        enabled={rail}
+        className="flex min-h-0 flex-1 flex-col"
+        viewportClassName={cn(rail && 'popover-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-2')}
+      >
+        {rows}
+      </ScrollArea>
     </div>
   );
 }
@@ -197,7 +208,7 @@ function ContactRow({
   const name = unread > 0 ? `${contact.username}，${unread} 条未读` : contact.username;
   /* Collapsed, the row is its portrait: the name comes back as the plain tooltip. */
   const { anchorRef, anchorProps, tooltip } = useTooltip(collapsed ? contact.username : undefined);
-  const preview = contact.last_message ? messagePreview(contact.last_message) : '';
+  const preview = contact.last_message ? contactPreview(contact.last_message, contact.last_message_truncated) : '';
   /* The open row's supporting lines take its container's ink: under forced colors the row wears
      the system's selection pair, and a line keeping its own ink read dim on it. */
   const supporting = active ? undefined : 'text-on-surface-variant';
@@ -213,24 +224,28 @@ function ContactRow({
         aria-current={active ? 'true' : undefined}
         aria-label={name}
         data-ripple=""
-        /* **72dp at every density** (`ItemTwoLineContainerHeight`), a pill like the drawer's
-           rows, the state layer for hover and press and the container pair for the one that is
-           open — "selected" and "hovered" must not look alike. */
+        /* 64dp at every density: a compact two-line row with a 40dp portrait (12dp leading, 20dp
+           trailing when expanded so timestamps stay clear of the pill's arc; 12dp symmetric collapsed).
+           The state layer answers hover and press; the container pair marks the open contact. */
         className={cn(
-          'flex h-18 w-full cursor-pointer items-center gap-3 overflow-hidden rounded-full px-3 text-left',
-          'transition-ui focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
-          active ? 'forced-selected bg-secondary-container text-on-secondary-container' : 'state-layer text-on-surface',
+          'flex h-16 w-full cursor-pointer items-center gap-3 overflow-hidden rounded-full text-left',
+          collapsed ? 'px-3' : 'pl-3 pr-5',
+          'state-layer ripple-secondary transition-ui focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
+          active ? 'forced-selected bg-secondary-container text-on-secondary-container' : 'text-on-surface',
         )}
       >
         <span className="relative shrink-0">
-          <Avatar src={contact.avatar} name={contact.username} size={48} />
+          <Avatar src={contact.avatar} name={contact.username} size={40} />
           <span className="absolute -top-0.5 -right-0.5">
             <CountBadge count={unread} label={`${unread} 条未读`} />
           </span>
         </span>
         {/* Faded, never unmounted: removing it on the first frame made the row change height the
             instant the toggle was pressed. */}
-        <span aria-hidden="true" className={cn('flex min-w-0 flex-1 flex-col transition-opacity', spring, collapsed && 'opacity-0')}>
+        <span
+          aria-hidden="true"
+          className={cn('flex min-w-0 flex-1 flex-col transition-opacity', spring, collapsed && 'opacity-0')}
+        >
           <span className="flex items-baseline gap-2">
             <span className="text-label-l-emphasized min-w-0 flex-1 truncate">{contact.username}</span>
             {time && <span className={cn('text-label-s shrink-0 tabular-nums', supporting)}>{time}</span>}

@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { MdToll } from 'react-icons/md';
 import Button from '@/components/Button';
 import DataTable, { type Column } from '@/components/DataTable';
+import FollowHeight from '@/components/FollowHeight';
 import { Input } from '@/components/Input';
 import Modal from '@/components/Modal';
 import SearchInput from '@/components/SearchInput';
@@ -12,6 +13,7 @@ import Select from '@/components/Select';
 import { showToast } from '@/components/Toast';
 import { ICON } from '@/lib/icons';
 import * as adminApi from '@/lib/api/admin';
+import type { WealthAdjustment } from '@/lib/api/admin';
 import SectionHeader from './SectionHeader';
 import { AdminForm, FormGrid } from './AdminForm';
 import { AdminListAnchor, AdminPager, usePagedRows } from './paging';
@@ -51,7 +53,11 @@ export default function WealthTab({ token }: AdminPanelProps) {
   const users: readonly WealthUser[] = read.data?.rows ?? EMPTY;
   const mutation = useAdminMutation(token);
   const [query, setQuery] = useState('');
-  const [editing, setEditing] = useState<{ user: WealthUser; open: boolean; session: number } | null>(null);
+  const [editing, setEditing] = useState<{
+    user: WealthUser;
+    open: boolean;
+    session: number;
+  } | null>(null);
 
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase();
@@ -74,8 +80,18 @@ export default function WealthTab({ token }: AdminPanelProps) {
       primary: true,
       render: (user) => <span className="text-body-m-emphasized text-on-surface">{user.username}</span>,
     },
-    { key: 'id', header: 'ID', width: 'auto', render: (user) => `#${user.id}` },
-    { key: 'exp', header: '经验', render: (user) => <span className="tabular-nums">{figureText(user.experience)}</span> },
+    {
+      key: 'id',
+      header: 'ID',
+      width: 'auto',
+      className: 'tabular-nums',
+      render: (user) => `#${user.id}`,
+    },
+    {
+      key: 'exp',
+      header: '经验',
+      render: (user) => <span className="tabular-nums">{figureText(user.experience)}</span>,
+    },
     {
       key: 'coins',
       header: '金币',
@@ -110,7 +126,6 @@ export default function WealthTab({ token }: AdminPanelProps) {
           listKey={paged.listKey}
           rowKey={(user) => user.id}
           loading={read.loading}
-          skeletonRows={8}
           {...tableError('用户列表加载失败', read.error)}
           onRetry={read.retryable ? read.refresh : undefined}
           empty={keyword ? '没有找到匹配的用户' : '暂无用户'}
@@ -131,14 +146,15 @@ export default function WealthTab({ token }: AdminPanelProps) {
           onClose={close}
           onSubmit={(payload) =>
             void mutation.run(
-              () => adminApi.adminUpdateWealth(token, payload),
+              () => adminApi.adminUpdateWealth(token, editing.user.id, payload),
               () => {
                 showToast(`已更新「${editing.user.username}」的资产`, 'success');
                 setEditing((current) => (current ? { ...current, open: false } : current));
               },
               '修改失败',
               { key: editing.user.id, onCommitted: read.refresh },
-            )}
+            )
+          }
         />
       )}
     </div>
@@ -156,7 +172,7 @@ function WealthDialog({
   open: boolean;
   busy: boolean;
   onClose: () => void;
-  onSubmit: (payload: Record<string, unknown>) => void;
+  onSubmit: (payload: WealthAdjustment) => void;
 }) {
   const currentExp = figureOf(user.experience);
   const currentCoins = figureOf(user.coins);
@@ -180,7 +196,13 @@ function WealthDialog({
   const coins = wholeNumber(form.coinsValue);
   /* 设为 needs no balance; adding or deducting does, so an unknown one previews nothing. */
   const coinsResult =
-    coins === null ? null : form.coinsOp === 'set' ? coins : currentCoins === null ? null : coinsAfter(currentCoins, form.coinsOp, coins);
+    coins === null
+      ? null
+      : form.coinsOp === 'set'
+        ? coins
+        : currentCoins === null
+          ? null
+          : coinsAfter(currentCoins, form.coinsOp, coins);
 
   const submit = () => {
     if (busy) return;
@@ -192,8 +214,10 @@ function WealthDialog({
     if (form.coinsValue.trim() && coins === null) next.coinsValue = '金币数值必须是不小于 0 的整数';
     /* 增加 0 / 扣除 0 changes nothing and still writes a line into the user's 金币账单 under the
        reason typed (review P6-F8). 设为 0 is a real change and stays allowed. */
-    else if (coins === 0 && form.coinsOp !== 'set') next.coinsValue = `${form.coinsOp === 'add' ? '增加' : '扣除'}的金币须大于 0`;
-    if (coinsResult !== null && coinsResult < 0) next.coinsValue = `扣除后金币为 ${figureText(coinsResult)}，不能少于 0`;
+    else if (coins === 0 && form.coinsOp !== 'set')
+      next.coinsValue = `${form.coinsOp === 'add' ? '增加' : '扣除'}的金币须大于 0`;
+    if (coinsResult !== null && coinsResult < 0)
+      next.coinsValue = `扣除后金币为 ${figureText(coinsResult)}，不能少于 0`;
     if (coins !== null && !form.coinsReason.trim()) next.coinsReason = '请填写金币变动的原因';
     if (!Object.values(next).some(Boolean)) {
       const payload = wealthPayload(user, form);
@@ -219,69 +243,79 @@ function WealthDialog({
             取消
           </Button>
           <Button type="submit" form={formId} variant="filled" loading={busy}>
-            确认修改
+            保存修改
           </Button>
         </>
       }
     >
-      <AdminForm id={formId} onSubmit={submit} className="max-w-none" aria-label={`修改 ${user.username} 的资产`}>
-        <SectionHeading as="h3" aside={`当前 ${figureText(user.experience)}`}>经验值</SectionHeading>
-        <Input
-          label="设为"
-          inputMode="numeric"
-          autoComplete="off"
-          value={form.experience}
-          readOnly={busy}
-          error={errors.experience}
-          helper={expChanged ? `当前 ${figureText(user.experience)} → 修改后 ${figureText(experience)}` : '经验值直接设为这里的数值'}
-          onChange={(event) => set('experience', event.target.value)}
-          data-autofocus=""
-        />
-        {expChanged && (
+      <FollowHeight>
+        <AdminForm id={formId} onSubmit={submit} className="max-w-none" aria-label={`修改 ${user.username} 的资产`}>
+          <SectionHeading as="h3" aside={`当前 ${figureText(user.experience)}`}>
+            经验值
+          </SectionHeading>
           <Input
-            label="经验值变动的原因"
-            value={form.experienceReason}
-            readOnly={busy}
-            error={errors.experienceReason}
-            onChange={(event) => set('experienceReason', event.target.value)}
-          />
-        )}
-        <SectionHeading as="h3" aside={`当前 ${figureText(user.coins)}`}>金币</SectionHeading>
-        <FormGrid>
-          <Select
-            label="操作"
-            value={form.coinsOp}
-            options={COINS_OPS}
-            disabled={busy}
-            onChange={(value) => set('coinsOp', value)}
-          />
-          <Input
-            label="数值"
+            label="设为"
             inputMode="numeric"
             autoComplete="off"
-            value={form.coinsValue}
+            value={form.experience}
             readOnly={busy}
-            error={errors.coinsValue}
-            helper={coinsResult !== null && coinsResult >= 0 ? `当前 ${figureText(user.coins)} → 修改后 ${figureText(coinsResult)}` : '留空则不变动金币'}
-            onChange={(event) => set('coinsValue', event.target.value)}
+            error={errors.experience}
+            helper={expChanged ? `当前 ${figureText(user.experience)} → 修改后 ${figureText(experience)}` : undefined}
+            onChange={(event) => set('experience', event.target.value)}
+            data-autofocus=""
           />
-        </FormGrid>
-        {coins !== null && (
-          <Input
-            label={REASON_LABEL[form.coinsOp]}
-            value={form.coinsReason}
-            readOnly={busy}
-            error={errors.coinsReason}
-            helper="会显示在该用户的金币账单中"
-            onChange={(event) => set('coinsReason', event.target.value)}
-          />
-        )}
-        {errors.form && (
-          <p role="alert" className="px-4 text-body-s text-error">
-            {errors.form}
-          </p>
-        )}
-      </AdminForm>
+          {expChanged && (
+            <Input
+              label="经验值变动的原因"
+              value={form.experienceReason}
+              readOnly={busy}
+              error={errors.experienceReason}
+              onChange={(event) => set('experienceReason', event.target.value)}
+            />
+          )}
+          <SectionHeading as="h3" aside={`当前 ${figureText(user.coins)}`}>
+            金币
+          </SectionHeading>
+          <FormGrid from="sm">
+            <Select
+              label="操作"
+              value={form.coinsOp}
+              options={COINS_OPS}
+              disabled={busy}
+              onChange={(value) => set('coinsOp', value)}
+            />
+            <Input
+              label="数值"
+              inputMode="numeric"
+              autoComplete="off"
+              value={form.coinsValue}
+              readOnly={busy}
+              error={errors.coinsValue}
+              helper={
+                coinsResult !== null && coinsResult >= 0
+                  ? `当前 ${figureText(user.coins)} → 修改后 ${figureText(coinsResult)}`
+                  : '留空则不变动金币'
+              }
+              onChange={(event) => set('coinsValue', event.target.value)}
+            />
+          </FormGrid>
+          {coins !== null && (
+            <Input
+              label={REASON_LABEL[form.coinsOp]}
+              value={form.coinsReason}
+              readOnly={busy}
+              error={errors.coinsReason}
+              helper="会显示在该用户的金币账单中"
+              onChange={(event) => set('coinsReason', event.target.value)}
+            />
+          )}
+          {errors.form && (
+            <p role="alert" className="text-body-s text-error">
+              {errors.form}
+            </p>
+          )}
+        </AdminForm>
+      </FollowHeight>
     </Modal>
   );
 }

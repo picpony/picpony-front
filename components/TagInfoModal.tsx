@@ -7,14 +7,13 @@ import Button from '@/components/Button';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import Modal from '@/components/Modal';
-import Skeleton from '@/components/Skeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { Textarea } from '@/components/Input';
 import { showToast } from '@/components/Toast';
 import { useAuthModal } from '@/components/AuthModal';
 import FollowHeight from '@/components/FollowHeight';
 import SubscribeButton from '@/components/subscriptions/SubscribeButton';
 import { submitTagFeedback } from '@/lib/api/picpony';
-import { readJson } from '@/lib/api/http';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { MEDIA } from '@/lib/constants';
 import { readToken, useMediaQuery, useSession } from '@/lib/hooks';
@@ -28,46 +27,19 @@ type SendOutcome = { ok: true } | { ok: false; message: string };
 
 async function sendFeedback(token: string, tagName: string, reason: string, translation: string): Promise<SendOutcome> {
   try {
-    const data = await readJson<{ success?: unknown; message?: string; error?: string }>(
-      await submitTagFeedback(token, { tagName, reason, translation }),
-    );
-    if (data.success === true) return { ok: true };
-    return { ok: false, message: data.error || data.message || '反馈提交失败' };
+    await submitTagFeedback(token, { tagName, reason, translation });
+    return { ok: true };
   } catch (error) {
     return { ok: false, message: apiErrorMessage(error, '反馈提交失败') };
   }
 }
 
 /**
- * The entry while it is read, in the entry's own shape (M1-019): 中文名 over a row of name marks,
- * then 标签简介 over one line of prose, each placeholder inside the line box of the type role it
- * stands in for — so the commonest entry lands without the dialog moving at all, and any other
- * one moves only by the difference, on `FollowHeight`'s spring. One line because that is the
- * plurality: of fifteen live entries sampled (the tags a picture carries — rating, species,
- * characters), six had a one-line description, three none and six five lines or more, and none
- * had a category. A spinner here was a box of its own size: the panel grew 57px and re-centred
- * 28px in the frame the entry arrived.
+ * Centred M3E loading indicator while a tag's glossary entry is fetched; `FollowHeight`
+ * smoothly adapts the dialog height once the entry (or empty state) arrives.
  */
-function EntrySkeleton() {
-  return (
-    <div className="space-y-3">
-      <p className="sr-only" role="status">
-        正在查询词库…
-      </p>
-      <div aria-hidden="true">
-        <div className="text-label-m"><Skeleton className="inline-block h-2.5 w-9 align-middle" /></div>
-        <div className="mt-1 flex flex-wrap gap-1.5">
-          {/* A mark's own corner and its 20px box (`Badge` at `sm`). */}
-          <Skeleton className="h-5 w-10 rounded-xs" />
-          <Skeleton className="h-5 w-14 rounded-xs" />
-        </div>
-      </div>
-      <div aria-hidden="true">
-        <div className="text-label-m"><Skeleton className="inline-block h-2.5 w-12 align-middle" /></div>
-        <div className="mt-1 text-body-m"><Skeleton className="inline-block h-3 w-4/5 align-middle" /></div>
-      </div>
-    </div>
-  );
+function EntrySkeleton({ paused }: { paused: boolean }) {
+  return <PageLoadingIndicator size="inline" paused={paused} delay={120} label="正在查询词库…" className="min-h-24" />;
 }
 
 /**
@@ -78,10 +50,10 @@ function EntrySkeleton() {
  * dialog used to answer 登录后可查看词库信息 instead. The heading is the real tag, so a chip that
  * shows a Chinese name is one tap from the English one.
  *
- * **反馈错误** turns the same dialog into the feedback form (`submit_tag_feedback`): a reason,
- * and optionally the translation it should have — the original front end's two fields. One
- * dialog with two branches rather than a second dialog stacked on the first. It needs an
- * account: signed out, the button opens the sign-in dialog and nothing else.
+ * **反馈错误** turns the same dialog into the feedback form (`POST /dictionary/feedback`): a
+ * reason, and optionally the translation it should have. One dialog with two branches rather than
+ * a second dialog stacked on the first. It needs an account: signed out, the button opens the
+ * sign-in dialog and nothing else.
  *
  * **The switch is a pane swap, not a cut** (M1-020): the body and the action row are keyed on the
  * view and the arriving ones fade in on the pane-swap keyframe — `AuthModal`'s steps, the tier's
@@ -103,7 +75,10 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
   const reasonId = useId();
   const finePointer = useMediaQuery(MEDIA.pointerFine);
   const [shown, setShown] = useState(tag);
-  const [mode, setMode] = useState<{ tag: string | null; view: 'entry' | 'feedback' }>({ tag, view: 'entry' });
+  const [mode, setMode] = useState<{ tag: string | null; view: 'entry' | 'feedback' }>({
+    tag,
+    view: 'entry',
+  });
   /* Whether the view has been switched in this opening: the dialog's own entrance brings the first
      view, and a second fade on it would lag behind the panel (`AuthModal`'s `switched`). */
   const [switched, setSwitched] = useState(false);
@@ -141,7 +116,8 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
     focusAfterSwitch.current = null;
     if (target === 'return') feedbackButtonRef.current?.focus({ preventScroll: true });
     else if (target === 'form' && finePointer) reasonRef.current?.focus({ preventScroll: true });
-    else if (target === 'form') bodyRef.current?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+    else if (target === 'form')
+      bodyRef.current?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
   }, [view, finePointer]);
 
   const openFeedback = () => {
@@ -166,7 +142,7 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
         showToast(outcome.message, 'error');
         return;
       }
-      showToast('已提交反馈，感谢帮助完善词库', 'success');
+      showToast('已提交反馈', 'success');
       setReason('');
       setTranslation('');
       switchTo('entry');
@@ -186,8 +162,14 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
       onClose={() => {
         if (!sending) onClose();
       }}
-      title={heading ? <span key={view} className={cn(swap)}>{heading}</span> : undefined}
-      maxWidth="md"
+      title={
+        heading ? (
+          <span key={view} className={cn(swap)}>
+            {heading}
+          </span>
+        ) : undefined
+      }
+      maxWidth="lg"
       closeOnOverlayClick={!sending}
       footer={
         /* One wrapper for the row so it can fade and change height as one block; the row inside
@@ -208,14 +190,18 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
                 <Button ref={feedbackButtonRef} variant="text" className="mr-auto" onClick={openFeedback}>
                   反馈错误
                 </Button>
-                <Button variant="text" onClick={() => {
-                  if (shown === null) return;
-                  const outcome = addPendingTag(shown);
-                  if (outcome === 'added') showToast('已添加到待定标签库', 'success');
-                  else if (outcome === 'exists') showToast('此标签已在待定标签库中', 'info');
-                  else if (outcome === 'full') showToast(`待定标签库已满（最多 ${MAX_PENDING} 个），请先整理后再添加`, 'error');
-                  else showToast('待定标签保存失败，请检查浏览器是否允许本地存储', 'error');
-                }}>
+                <Button
+                  variant="text"
+                  onClick={() => {
+                    if (shown === null) return;
+                    const outcome = addPendingTag(shown);
+                    if (outcome === 'added') showToast('已添加到待定标签库', 'success');
+                    else if (outcome === 'exists') showToast('此标签已在待定标签库中', 'info');
+                    else if (outcome === 'full')
+                      showToast(`待定标签库已满（最多 ${MAX_PENDING} 个），请先整理后再添加`, 'error');
+                    else showToast('保存失败，请检查浏览器本地存储权限', 'error');
+                  }}
+                >
                   添加到待定标签
                 </Button>
                 {/* The original front end's 订阅此标签: the account's list says which of the two it is. */}
@@ -241,7 +227,8 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
           {view === 'feedback' ? (
             <div className="space-y-4">
               <p className="text-body-m text-on-surface-variant">
-                标签：<span className="text-body-m-emphasized text-on-surface wrap-anywhere">{shown}</span>
+                标签：
+                <span className="text-body-m-emphasized text-on-surface wrap-anywhere">{shown}</span>
               </p>
               <Textarea
                 ref={reasonRef}
@@ -255,7 +242,7 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
                 disabled={sending}
               />
               <Textarea
-                label="建议的正确翻译（可选）"
+                label="建议译名（选填）"
                 value={translation}
                 onChange={(event) => setTranslation(event.target.value)}
                 rows={2}
@@ -264,11 +251,11 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
               />
             </div>
           ) : loading ? (
-            <EntrySkeleton />
+            <EntrySkeleton paused={tag === null} />
           ) : result.error !== undefined && entry === undefined ? (
             <ErrorRetry
               size="inline"
-              title="词库查询失败"
+              title="标签信息加载失败"
               message={apiErrorMessage(result.error)}
               onRetry={isRetryable(result.error) ? result.refresh : undefined}
             />
@@ -291,7 +278,9 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
               {entry.description && (
                 <div>
                   <p className="text-label-m text-on-surface-variant">标签简介</p>
-                  <p className="mt-1 whitespace-pre-wrap text-body-m text-on-surface wrap-anywhere">{entry.description}</p>
+                  <p className="mt-1 whitespace-pre-wrap text-body-m text-on-surface wrap-anywhere">
+                    {entry.description}
+                  </p>
                 </div>
               )}
               {entry.category && (
@@ -302,7 +291,7 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
               )}
             </div>
           ) : (
-            <EmptyState size="inline" title="词库中暂无此标签的详细信息" />
+            <EmptyState size="inline" title="暂无此标签的详细信息" />
           )}
         </div>
       </FollowHeight>

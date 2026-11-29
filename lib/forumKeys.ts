@@ -20,4 +20,10 @@ export function forumListKey({ page, category, sort, search, token }: ForumListK
 }
 
 /** The list a visitor lands on: the first page, every category, the default order, no search. */
-export const DEFAULT_FORUM_LIST = { page: 1, category: 'all', sort: 'updated_at', search: '', token: null } as const;
+export const DEFAULT_FORUM_LIST = {
+  page: 1,
+  category: 'all',
+  sort: 'updated_at',
+  search: '',
+  token: null,
+} as const;

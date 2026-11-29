@@ -89,10 +89,17 @@ async function runRemoval(
 }
 
 /** `已移出 3 张，1 张失败`, the tone it is said in, and whether it is the backend's own refusal. */
-function countSentence(done: number, failed: unknown[], verb: string, fallback: string): { text: string; tone: ToastType } {
+function countSentence(
+  done: number,
+  failed: unknown[],
+  verb: string,
+  fallback: string,
+): { text: string; tone: ToastType } {
   if (done === 0 && failed.length > 0) return { text: apiErrorMessage(failed[0], fallback), tone: 'error' };
-  const text = `${verb} ${done} 张${failed.length > 0 ? `，${failed.length} 张失败` : ''}`;
-  return { text, tone: failed.length > 0 ? 'warning' : 'success' };
+  return {
+    text: runSummary(verb, done, failed.length),
+    tone: failed.length > 0 ? 'warning' : 'success',
+  };
 }
 
 /**
@@ -145,7 +152,12 @@ export function usePictureBatch({
   const [busy, setBusy] = useState(false);
   const run = useRef<AbortController | null>(null);
   const running = useRef(false);
-  useEffect(() => () => { run.current?.abort(); }, []);
+  useEffect(
+    () => () => {
+      run.current?.abort();
+    },
+    [],
+  );
 
   /** Claims the run, or `null` when one is already going. */
   const begin = (title: string, detail: string, total: number, show: boolean) => {
@@ -186,7 +198,12 @@ export function usePictureBatch({
     const imageIds = images.map((image) => image.id);
     const outcome = await settled(
       source.kind === 'folder'
-        ? transferPictures(token, { imageIds, sourceFolderId: source.folderId, targetFolderIds: targetIds, mode })
+        ? transferPictures(token, {
+            imageIds,
+            sourceFolderId: source.folderId,
+            targetFolderIds: targetIds,
+            mode,
+          })
         : transferFromPrivacy(token, { imageIds, targetFolderIds: targetIds, mode }),
     );
     if (readToken() !== token) return false;
@@ -211,15 +228,19 @@ export function usePictureBatch({
         title: `确认移出${where}`,
         message:
           source.kind === 'folder'
-            ? `确定要将选中的 ${images.length} 张图片移出此收藏夹吗？不在其他收藏夹中的图片将取消收藏。`
-            : `确定要将选中的 ${images.length} 张图片移出隐私空间吗？移出后无法从隐私空间找回。`,
+            ? `确定要将已选的 ${images.length} 张图片移出此收藏夹吗？未在其他收藏夹中的图片将取消收藏。`
+            : `确定要将已选的 ${images.length} 张图片移出此隐私空间吗？移出后无法从隐私空间找回。`,
+        tone: 'danger',
       });
       if (!ok || readToken() !== token) return;
     }
     const controller = begin(`正在移出${where}`, '正在移出', images.length, !single);
     if (!controller) return;
     const outcome = await settled(runRemoval(token, source, images, controller.signal, step('正在移出')));
-    await end(controller, !single && outcome.ok ? runSummary('已移出', outcome.value.left.length, outcome.value.failed.length) : null);
+    await end(
+      controller,
+      !single && outcome.ok ? runSummary('已移出', outcome.value.left.length, outcome.value.failed.length) : null,
+    );
     if (readToken() !== token) return;
     if (!outcome.ok) {
       if (!isAborted(outcome.error)) showToast(apiErrorMessage(outcome.error, '移出失败'), 'error');
@@ -232,7 +253,10 @@ export function usePictureBatch({
       showToast(`已移出${where}`, 'success', {
         action: {
           label: '撤销',
-          onClick: () => void settled(undo()).then((result) => !result.ok && showToast(apiErrorMessage(result.error, '撤销失败'), 'error')),
+          onClick: () =>
+            void settled(undo()).then(
+              (result) => !result.ok && showToast(apiErrorMessage(result.error, '撤销失败'), 'error'),
+            ),
         },
       });
     } else if (report.left.length > 0 || report.failed.length > 0) {
@@ -245,21 +269,29 @@ export function usePictureBatch({
     if (running.current || images.length === 0 || source.kind !== 'folder') return;
     const ok = await confirm({
       title: '确认移入隐私空间',
-      message: `确定要将选中的 ${images.length} 张图片移入隐私空间吗？移入后它们将从收藏夹中移除。`,
+      message: `确定要将已选的 ${images.length} 张图片移入隐私空间吗？移入后将从收藏夹移除。`,
       tone: 'filled',
     });
     if (!ok || readToken() !== token) return;
     const several = images.length > 1;
     const controller = begin('正在移入隐私空间', '正在移入', images.length, several);
     if (!controller) return;
-    const outcome = await settled(moveToPrivacy(token, images, { signal: controller.signal, onProgress: step('正在移入') }));
-    await end(controller, several && outcome.ok ? runSummary('已移入', outcome.value.succeeded.length, outcome.value.failed.length) : null);
+    const outcome = await settled(
+      moveToPrivacy(token, images, { signal: controller.signal, onProgress: step('正在移入') }),
+    );
+    await end(
+      controller,
+      several && outcome.ok ? runSummary('已移入', outcome.value.succeeded.length, outcome.value.failed.length) : null,
+    );
     if (readToken() !== token) return;
     if (!outcome.ok) {
       if (outcome.error instanceof NoPrivacyPasswordError) {
         showToast(outcome.error.message, 'warning', {
           action: showPrivacy
-            ? { label: '前往', onClick: () => router.push(favoritesHref('privacy'), { scroll: false }) }
+            ? {
+                label: '前往',
+                onClick: () => router.push(favoritesHref('privacy'), { scroll: false }),
+              }
             : { label: '设置', onClick: () => router.push('/settings', { scroll: false }) },
         });
       } else {
@@ -269,12 +301,15 @@ export function usePictureBatch({
     }
     const moved = outcome.value.succeeded;
     // A successful add remains in the space even if the following removal failed.
-    addPrivacyPictures(token, images.filter((image) => outcome.value.added.includes(image.id)));
+    addPrivacyPictures(
+      token,
+      images.filter((image) => outcome.value.added.includes(image.id)),
+    );
     if (outcome.value.failed.length === 0 && !controller.signal.aborted) onSettled?.(moved);
     const sentence = countSentence(
       moved.length,
       outcome.value.failed.map((failure) => failure.error),
-      '已移入隐私空间',
+      '已移入',
       '移入失败',
     );
     showToast(sentence.text, sentence.tone);
@@ -286,7 +321,9 @@ export function usePictureBatch({
       const image = images[0];
       const controller = begin('正在下载', '正在下载', 1, false);
       if (!controller) return;
-      const outcome = await settled(downloadOriginal({ id: image.id, url: originalUrl(image), format: image.format }, controller.signal));
+      const outcome = await settled(
+        downloadOriginal({ id: image.id, url: originalUrl(image), format: image.format }, controller.signal),
+      );
       await end(controller, null);
       if (readToken() !== token || controller.signal.aborted) return;
       if (outcome.ok) showToast('已开始下载');
@@ -308,7 +345,10 @@ export function usePictureBatch({
         },
       }),
     );
-    await end(controller, outcome.ok && !outcome.value.cancelled ? runSummary('已打包', outcome.value.packed, outcome.value.failed) : null);
+    await end(
+      controller,
+      outcome.ok && !outcome.value.cancelled ? runSummary('已打包', outcome.value.packed, outcome.value.failed) : null,
+    );
     if (readToken() !== token) return;
     if (!outcome.ok) {
       if (!isAborted(outcome.error)) showToast(apiErrorMessage(outcome.error, '下载失败'), 'error');
@@ -318,9 +358,12 @@ export function usePictureBatch({
     if (packed.cancelled) {
       showToast(packed.archives > 0 ? `已停止下载，已保存 ${packed.archives} 个压缩包` : '已停止下载', 'info');
     } else if (packed.archives === 0) {
-      showToast('所选图片均下载失败，没有生成空压缩包', 'error');
+      showToast('所选图片均下载失败', 'error');
     } else {
-      showToast(packedSentence(packed.packed, packed.failed, packed.archives), packed.failed > 0 ? 'warning' : 'success');
+      showToast(
+        packedSentence(packed.packed, packed.failed, packed.archives),
+        packed.failed > 0 ? 'warning' : 'success',
+      );
     }
   };
 

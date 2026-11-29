@@ -29,6 +29,7 @@ import {
 import { getAppScroller } from '@/lib/appScroller';
 import { motionTier } from '@/lib/appearance';
 import { springTiming } from '@/lib/springTiming';
+import { ENTER_SCALE } from '@/lib/motionTokens';
 import { StaggerGrid } from '@/lib/motionLazy';
 import { SKIP, useResource } from '@/lib/resource';
 import { useMounted } from '@/lib/overlay';
@@ -93,7 +94,7 @@ function revealCard(grid: string, id: number): boolean {
 
 /**
  * Whether every tab pane around `el` is the shown one. Geometry read inside a concealed pane makes
- * the engine lay the hidden subtree out just to answer (AGENTS), so a grid there is not measured.
+ * the engine lay the hidden subtree out (docs/transitions.md#tab-state-and-history), so a grid there is not measured.
  */
 function inShownPanes(el: Element): boolean {
   for (let pane = el.closest('[data-tab-pane]'); pane; pane = pane.parentElement?.closest('[data-tab-pane]') ?? null) {
@@ -180,7 +181,7 @@ function editOf(rendered: MountedRun, images: ImagePreview[]): MountedRun | null
   });
 
   /* Under 关闭 nothing is kept to fade: what left is simply gone, as everything else is a cut. */
-  const motion = typeof document !== 'undefined' && motionTier() !== 'off';
+  const motion = typeof document !== 'undefined' && motionTier('list') !== 'off';
   const live = new Set(images.slice(range.from, range.to).map((image) => image.id));
   const leaving: Leaver[] = [];
   if (motion) {
@@ -229,7 +230,11 @@ const FOLLOWER_MARGIN = 200;
 function followersOf(from: HTMLElement): HTMLElement[] {
   const result: HTMLElement[] = [];
   const bottom = window.innerHeight + FOLLOWER_MARGIN;
-  for (let node: HTMLElement | null = from; node && !node.hasAttribute('data-page-content'); node = node.parentElement) {
+  for (
+    let node: HTMLElement | null = from;
+    node && !node.hasAttribute('data-page-content');
+    node = node.parentElement
+  ) {
     for (let sibling = node.nextElementSibling; sibling; sibling = sibling.nextElementSibling) {
       if (!(sibling instanceof HTMLElement)) continue;
       const position = getComputedStyle(sibling).position;
@@ -312,7 +317,7 @@ function playEdit({
   placement: () => readonly Record<string, string>[];
   onLeft: (id: number) => void;
 }) {
-  const motion = motionTier() !== 'off';
+  const motion = motionTier('list') !== 'off';
   const scroller = grid.closest<HTMLElement>('[data-app-scroll-container]') ?? getAppScroller();
   const anchoring = scroller?.style.overflowAnchor ?? '';
   if (scroller) scroller.style.overflowAnchor = 'none';
@@ -350,7 +355,7 @@ function playEdit({
   setHold(floor && scroller ? watchFloor(grid, scroller, floor, placement) : null);
   if (!geometry || !motion) return;
 
-  const move = springTiming('defaultSpatial');
+  const move = springTiming('layout', 'list');
   const track = (el: HTMLElement, animation: Animation) => {
     moves.get(el)?.cancel();
     moves.set(el, animation);
@@ -370,10 +375,16 @@ function playEdit({
       const at = shift ? `translate(${shift.x}px, ${shift.y}px)` : '';
       moves.get(el)?.cancel();
       const fade = el.animate(
-        [{ opacity: 1, transform: at || 'none' }, { opacity: 0, transform: `${at} scale(0.92)` }],
-        { ...springTiming('fastEffects'), fill: 'forwards' },
+        [
+          { opacity: 1, transform: at || 'none' },
+          { opacity: 0, transform: `${at} scale(${ENTER_SCALE.item})` },
+        ],
+        { ...springTiming('fastEffects', 'list'), fill: 'forwards' },
       );
-      fade.finished.then(() => onLeft(id), () => {});
+      fade.finished.then(
+        () => onLeft(id),
+        () => {},
+      );
       continue;
     }
     /* Back from leaving (撤销): its fade is cancelled, and it comes in like an arrival. */
@@ -386,8 +397,8 @@ function playEdit({
     const was = edit.from.get(id);
     if (at === undefined) continue;
     if (!was || returning) {
-      el.animate([{ opacity: 0 }, { opacity: 1 }], springTiming('defaultEffects'));
-      track(el, el.animate([{ transform: 'scale(0.92)' }, { transform: 'none' }], move));
+      el.animate([{ opacity: 0 }, { opacity: 1 }], springTiming('defaultEffects', 'list'));
+      track(el, el.animate([{ transform: `scale(${ENTER_SCALE.item})` }, { transform: 'none' }], move));
       continue;
     }
     const from = slotBox(was, geometry);
@@ -479,8 +490,7 @@ function watchFloor(
  * mounted — no chunk restart, no remount, no image read again — and the edit plays (`playEdit`):
  * the cards that moved glide from their old slot to their new one, what left fades where it was,
  * and the page under the grid follows its height instead of jumping. A press lands every move at
- * once, so the hero flight never measures a card mid-glide (AGENTS: no residual transform on a
- * gallery card's ancestor).
+ * once, so the hero flight never measures a card mid-glide (docs/hero.md#window-content-and-interruption).
  */
 export default memo(function MasonryGrid({
   images: latestImages,
@@ -522,7 +532,15 @@ export default memo(function MasonryGrid({
      first chunk too, aimed. */
   const arriving = (): MountedRun => {
     const first = Math.min(images.length, FIRST_CHUNK);
-    const fresh = { list: images, key: shown.key, from: 0, to: first, aim: true, leaving: [], edit: null };
+    const fresh = {
+      list: images,
+      key: shown.key,
+      from: 0,
+      to: first,
+      aim: true,
+      leaving: [],
+      edit: null,
+    };
     if (rendered.key !== shown.key) return fresh;
     const same =
       rendered.list.length === images.length && rendered.list.every((image, index) => image.id === images[index]?.id);
@@ -552,13 +570,13 @@ export default memo(function MasonryGrid({
       const port = scroller?.getBoundingClientRect();
       const band = grid && port ? slotsInBand(layout.items, grid, port.top, port.bottom) : null;
       if (!band || (band.from >= from && band.to <= to)) {
-        startTransition(() => setRendered((state) => (state.list === images && state.aim ? { ...state, aim: false } : state)));
+        startTransition(() =>
+          setRendered((state) => (state.list === images && state.aim ? { ...state, aim: false } : state)),
+        );
         return;
       }
       const target =
-        band.from <= to && band.to >= from
-          ? { from: Math.min(from, band.from), to: Math.max(to, band.to) }
-          : band;
+        band.from <= to && band.to >= from ? { from: Math.min(from, band.from), to: Math.max(to, band.to) } : band;
       flushSync(() =>
         setRendered((state) => (state.list === images && state.aim ? { ...state, ...target, aim: false } : state)),
       );
@@ -726,7 +744,8 @@ export default memo(function MasonryGrid({
   /* The leavers follow the card they followed, so a fading card is never moved in the DOM. */
   const children: ReactNode[] = [];
   const after = (id: number | null) => {
-    for (const leaver of leaving) if (leaver.after === id) children.push(slot(leaver.image, leaver.index, leaver.style, true));
+    for (const leaver of leaving)
+      if (leaver.after === id) children.push(slot(leaver.image, leaver.index, leaver.style, true));
   };
   after(null);
   images.slice(from, to).forEach((image, offset) => {
@@ -738,7 +757,13 @@ export default memo(function MasonryGrid({
   return (
     <>
       <div className="masonry">
-        <div ref={gridRef} role="list" data-masonry-grid={listId} className="masonry-grid" style={gridStyle as CSSProperties}>
+        <div
+          ref={gridRef}
+          role="list"
+          data-masonry-grid={listId}
+          className="masonry-grid"
+          style={gridStyle as CSSProperties}
+        >
           {children}
         </div>
       </div>
@@ -748,13 +773,7 @@ export default memo(function MasonryGrid({
           the entrance silently never ran. The cascade lives behind a dynamic
           import, so the gallery chunk does not carry GSAP; with the engine absent
           the cards are simply there. */}
-      {entrance && (
-        <StaggerGrid
-          gridRef={gridRef}
-          selector=".image-card"
-          deps={[images.length, images[0]?.id]}
-        />
-      )}
+      {entrance && <StaggerGrid gridRef={gridRef} selector=".image-card" deps={[images.length, images[0]?.id]} />}
     </>
   );
 });
@@ -764,7 +783,7 @@ const LONG_PRESS_MS = 500;
 
 /**
  * One card's part of the selection mode, a **sibling of the card** in its slot — never inside the
- * card's link, where a control would be interactive content nested in an anchor (AGENTS).
+ * card's link, where a control would be interactive content nested in an anchor (docs/design/primitives.md#buttons-icons-and-semantics).
  *
  * It is the card's checkbox: a button over the whole picture, named by it, that a press, a tap,
  * Enter or Space toggles. The card under it is `inert` for the mode's length — out of the tab
@@ -889,8 +908,12 @@ const CardSelection = memo(function CardSelection({
       inert={!active}
       data-select-card=""
       data-ripple=""
-      onPointerDown={() => { heldPress.current = false; }}
-      onContextMenu={(event) => { if (heldPress.current) event.preventDefault(); }}
+      onPointerDown={() => {
+        heldPress.current = false;
+      }}
+      onContextMenu={(event) => {
+        if (heldPress.current) event.preventDefault();
+      }}
       onClick={(event) => {
         if (heldPress.current) {
           heldPress.current = false;
@@ -900,10 +923,11 @@ const CardSelection = memo(function CardSelection({
         onToggle(id, event.shiftKey);
       }}
       onTransitionEnd={(event) => {
-        if (!active && event.target === event.currentTarget && event.propertyName === 'opacity') setShownSelected(selected);
+        if (!active && event.target === event.currentTarget && event.propertyName === 'opacity')
+          setShownSelected(selected);
       }}
       className={cn(
-        'group absolute inset-0 z-10 block overflow-hidden rounded-lg select-none touch-manipulation',
+        'group ripple-on-media absolute inset-0 z-10 block overflow-hidden rounded-lg select-none touch-manipulation',
         /* The focus ring is the gallery card's own, drawn inward on a pseudo-element
            (`[data-select-card]` in globals.css): over a picture, beside the mat below. */
         'focus-visible:outline-hidden transition-[opacity,box-shadow] spring-fast-effects',
@@ -918,7 +942,11 @@ const CardSelection = memo(function CardSelection({
         aria-hidden="true"
         className={cn(
           'absolute top-2 left-2 flex size-6 items-center justify-center rounded-full border-2',
-          'transition-[background-color,border-color,scale] spring-fast-effects',
+          /* Arriving (selection mode on), the box grows on FastSpatial like `Radio`'s dot; its
+             colours, and everything leaving, on FastEffects (rules 1 and 4). */
+          active
+            ? '[transition:scale_var(--duration-spring-fast-spatial)_var(--ease-spring-fast-spatial),background-color_var(--duration-spring-fast-effects)_var(--ease-spring-effects),border-color_var(--duration-spring-fast-effects)_var(--ease-spring-effects)]'
+            : 'transition-[background-color,border-color,scale] spring-fast-effects',
           ticked
             ? 'border-primary bg-primary text-on-primary forced-selected forced-colors:border-[color:Highlight]'
             : 'border-on-media bg-media-plate forced-boundary',
@@ -934,7 +962,9 @@ const CardSelection = memo(function CardSelection({
             /* An effects spring: a dash offset that overshoots draws past the end of the path and
                retracts. The press step lets the disc settle before the stroke starts. */
             className: 'spring-fast-effects transition-[stroke-dashoffset]',
-            style: { transitionDelay: ticked ? 'var(--transition-duration-press)' : '0ms' },
+            style: {
+              transitionDelay: ticked ? 'calc(var(--motion-base-handoff) * var(--motion-scale))' : '0ms',
+            },
           }}
         />
       </span>

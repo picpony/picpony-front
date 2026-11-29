@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { MdRefresh, MdSpeed } from 'react-icons/md';
+import { MdRefresh } from '@/components/icons/common';
+import { MdSpeed } from '@/components/icons/settings';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import { ICON } from '@/lib/icons';
@@ -56,13 +57,14 @@ export default function LinesSection() {
     setRefreshing(false);
   };
 
-  const forced = lines.apiForced && lines.imageForced
-    ? '线路已由管理员统一指定'
-    : lines.apiForced
-      ? 'API 线路已由管理员统一指定'
-      : lines.imageForced
-        ? '图片线路已由管理员统一指定'
-        : undefined;
+  const forced =
+    lines.apiForced && lines.imageForced
+      ? '线路已由管理员统一指定'
+      : lines.apiForced
+        ? 'API 线路已由管理员统一指定'
+        : lines.imageForced
+          ? '图片线路已由管理员统一指定'
+          : undefined;
 
   return (
     <SettingsSection
@@ -79,8 +81,14 @@ export default function LinesSection() {
           pin one, and a failover can move it mid-session. The row reports; the switches ask. */}
       <SettingsRow
         label="当前线路"
-        badge={lines.apiForced || lines.imageForced ? <Badge tone="warning" size="sm">全站强制</Badge> : undefined}
-        supporting={lines.ready ? `API：${lines.api} ｜ 图片：${lines.image}` : '检测中…'}
+        badge={
+          lines.apiForced || lines.imageForced ? (
+            <Badge tone="warning" size="sm">
+              全站强制
+            </Badge>
+          ) : undefined
+        }
+        supporting={lines.ready ? `API：${lines.api} · 图片：${lines.image}` : '检测中…'}
       />
       {!lines.imageForced && (
         <>
@@ -91,8 +99,8 @@ export default function LinesSection() {
             onChange={(on) => changeSyncedSetting('useCdn', on)}
           />
           <SwitchRow
-            label="启用 PicPony 加速服务器 (beta)"
-            description="通过 PicPony 代理服务器加载图片，开启后自动启用 CDN 作为下一档"
+            label="启用 PicPony 加速服务器（Beta）"
+            description="通过 PicPony 代理服务器加载图片，开启后同时启用 CDN"
             checked={picponyProxy}
             onChange={(on) => {
               changeSyncedSetting('usePicponyProxy', on);

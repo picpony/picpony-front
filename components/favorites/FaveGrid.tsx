@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useRouter } from 'next/navigation';
 import { MdTune } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
 import { favePictures, useBrowsingFingerprint } from '@/lib/resources';
@@ -11,6 +10,7 @@ import { clearImageSequence, createPagedSequence, type ImageSequenceSource } fro
 import { useListReveal } from '@/lib/listReveal';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { FAVE_PAGE_SIZE, withheldSentence, withholdFromDevice, type FilteredPage } from '@/lib/favorites';
+import type { FolderSeedCover } from '@/lib/folderTransit';
 import type { PonyImage } from '@/lib/types/image';
 import MasonryGrid, { type GridSelection } from '@/components/MasonryGrid';
 import ImageGridSkeleton from '@/components/ImageGridSkeleton';
@@ -18,7 +18,7 @@ import Pagination from '@/components/Pagination';
 import ErrorRetry from '@/components/ErrorRetry';
 import EmptyState from '@/components/EmptyState';
 import FailedTurnHold from '@/components/FailedTurnHold';
-import Button from '@/components/Button';
+import ButtonLink from '@/components/ButtonLink';
 
 /** The device's content settings, now — the rules every search writes into its query (C11). */
 function withholdNow(found: readonly PonyImage[], asked: readonly number[]): FilteredPage {
@@ -104,7 +104,9 @@ export function useFavePage({
   const rules = useDeviceRules();
   const totalPages = Math.max(1, Math.ceil((ids?.length ?? 0) / FAVE_PAGE_SIZE));
   const pageIds = useMemo(() => ids?.slice((page - 1) * FAVE_PAGE_SIZE, page * FAVE_PAGE_SIZE) ?? [], [ids, page]);
-  const read = useResource(favePictures, pageIds.length > 0 ? { ids: pageIds } : SKIP, { keepPrevious: listKey });
+  const read = useResource(favePictures, pageIds.length > 0 ? { ids: pageIds } : SKIP, {
+    keepPrevious: listKey,
+  });
 
   const inList = useMemo(() => new Set(ids ?? []), [ids]);
   const data = read.data;
@@ -149,7 +151,11 @@ export function useFavePage({
         ? createPagedSequence({
             key: listKey,
             page: dataPage,
-            current: { ids: shownImages.map((image) => image.id), previews: shownImages, totalPages },
+            current: {
+              ids: shownImages.map((image) => image.id),
+              previews: shownImages,
+              totalPages,
+            },
             pageSize: FAVE_PAGE_SIZE,
             fetchPage: async (target) => {
               const kept = await pageOf(target);
@@ -211,13 +217,19 @@ export function useLocalFavePage({
   const shown = useMemo(() => {
     if (!images) return undefined;
     const slice = images.slice((page - 1) * FAVE_PAGE_SIZE, page * FAVE_PAGE_SIZE);
-    return rules.withhold(slice, slice.map((image) => image.id));
+    return rules.withhold(
+      slice,
+      slice.map((image) => image.id),
+    );
   }, [images, page, rules]);
 
   const pageOf = useCallback(
     (target: number) => {
       const slice = (images ?? []).slice((target - 1) * FAVE_PAGE_SIZE, target * FAVE_PAGE_SIZE);
-      return rules.withhold(slice, slice.map((image) => image.id)).images;
+      return rules.withhold(
+        slice,
+        slice.map((image) => image.id),
+      ).images;
     },
     [images, rules],
   );
@@ -231,7 +243,11 @@ export function useLocalFavePage({
         ? createPagedSequence({
             key: listKey,
             page,
-            current: { ids: shownImages.map((image) => image.id), previews: shownImages, totalPages },
+            current: {
+              ids: shownImages.map((image) => image.id),
+              previews: shownImages,
+              totalPages,
+            },
             pageSize: FAVE_PAGE_SIZE,
             fetchPage: async (target) => {
               const kept = pageOf(target);
@@ -259,15 +275,14 @@ export function useLocalFavePage({
 
 /** 本页有 3 张收藏因当前的内容筛选设置未显示 · 前往设置 — nothing disappears silently (C11). */
 export function WithheldNotice({ filtered, missing }: { filtered: number; missing: number }) {
-  const router = useRouter();
   if (filtered === 0 && missing === 0) return null;
   return (
     <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-body-s text-on-surface-variant">
-      <span>{withheldSentence(filtered, missing)}</span>
+      <span className="tabular-nums">{withheldSentence(filtered, missing)}</span>
       {filtered > 0 && (
-        <Button variant="text" size="xs" icon={<MdTune />} onClick={() => router.push('/settings', { scroll: false })}>
+        <ButtonLink href="/settings" variant="text" size="xs" icon={<MdTune />}>
           前往设置
-        </Button>
+        </ButtonLink>
       )}
     </div>
   );
@@ -289,6 +304,7 @@ export function FaveGridView({
   failureTitle,
   entrance = true,
   footer,
+  seedCover,
 }: {
   state: FavePageState;
   page: number;
@@ -302,6 +318,8 @@ export function FaveGridView({
   entrance?: boolean;
   /** Under the pager: the room a selection bar needs, for one. */
   footer?: ReactNode;
+  /** Pressed folder card's cover for slot #0 while page 1 is loading. */
+  seedCover?: FolderSeedCover;
 }) {
   const fp = useBrowsingFingerprint();
   const [rows, setRows] = useState<HTMLDivElement | null>(null);
@@ -319,7 +337,7 @@ export function FaveGridView({
         />
       );
     }
-    return <ImageGridSkeleton count={FAVE_PAGE_SIZE} entrance={entrance} />;
+    return <ImageGridSkeleton entrance={entrance} seedCover={page === 1 ? seedCover : undefined} />;
   }
 
   /* A failed read the screen owes an answer for: a turn whose rows are still another page's, or a
@@ -351,9 +369,7 @@ export function FaveGridView({
           ref={setRows}
           /* The paging dim, for a turn only (M1-001): dimmed on every read, a removal blinked
              the whole grid while it re-read the page underneath the rows it already showed. */
-          className={`transition-opacity duration-standard ease-[var(--ease-standard)] ${
-            turning ? 'pointer-events-none opacity-50' : 'opacity-100'
-          }`}
+          className={`transition-opacity spring-default-effects ${turning ? 'paging-dim' : 'opacity-100'}`}
         >
           <MasonryGrid
             images={shown.images}
@@ -371,7 +387,7 @@ export function FaveGridView({
           onPageChange={setPage}
           onPrefetchPage={state.prefetchPage}
           disabled={turning}
-          className="mt-8 mb-4"
+          className="mt-8"
         />
       )}
       <FailedTurnHold failed={failed} rows={rows} failure={failureRef} />

@@ -32,7 +32,7 @@ export function isFolderPublic(folderId: number, publicIds: readonly number[] | 
  *
  * The public list (`publicFaveFolderIds`) and the default folder (`defaultFaveFolder`) are
  * settings that follow the account (C3), so a change here is the account's on every device — and
- * what `get_profile_fave_folders` and `get_shared_faves` answer visitors with. A folder is public
+ * what `GET /users/{id}/favorite-folders` and `GET /users/{id}/favorites` answer visitors with. A folder is public
  * only while 公开我的收藏 (`showFaves`) is on as well.
  */
 export function useFolderCommands({
@@ -59,7 +59,9 @@ export function useFolderCommands({
   const run = async (folder: FaveFolder, command: FolderCommand) => {
     if (readToken() !== token) return;
     const name = folderLabel(folder);
-    const username = readUserInfo()?.username;
+    const storedUser = readUserInfo();
+    const username = storedUser?.username;
+    const ownerId = Number(storedUser?.id);
     switch (command) {
       case 'default':
         setDefaultFaveFolder(token, folder);
@@ -71,7 +73,10 @@ export function useFolderCommands({
         if (on && !showFaves) {
           /* Public, and still shown to nobody: 公开我的收藏 is the switch above every folder's. */
           showToast(`「${name}」已设为公开，开启公开我的收藏后才会显示在个人主页`, 'info', {
-            action: { label: '前往设置', onClick: () => router.push(settingsHref('account'), { scroll: false }) },
+            action: {
+              label: '前往设置',
+              onClick: () => router.push(settingsHref('account'), { scroll: false }),
+            },
           });
         } else {
           showToast(on ? `「${name}」已在个人主页公开` : `「${name}」已在个人主页隐藏`, 'success', {
@@ -82,12 +87,15 @@ export function useFolderCommands({
       }
       case 'share':
       case 'copy': {
-        if (typeof username !== 'string' || !username) return;
+        if (!Number.isSafeInteger(ownerId) || ownerId <= 0 || typeof username !== 'string' || !username) return;
         /* 公开我的收藏 is off: no folder can be opened by anyone, and there is nothing to ask —
            the way there is a toast's action, as for the same condition one case above (G3-005). */
         if (!showFaves) {
           showToast('公开我的收藏已关闭，对方打开链接时将无法查看', 'info', {
-            action: { label: '前往设置', onClick: () => router.push(settingsHref('account'), { scroll: false }) },
+            action: {
+              label: '前往设置',
+              onClick: () => router.push(settingsHref('account'), { scroll: false }),
+            },
           });
           return;
         }
@@ -95,15 +103,19 @@ export function useFolderCommands({
         if (!isFolderPublic(folder.id, publicIds)) {
           const ok = await confirm({
             title: '确认公开收藏夹',
-            message: `「${name}」未在个人主页公开，对方打开链接时将无法查看。确定要公开该收藏夹吗？`,
-            confirmLabel: '公开',
+            message: `「${name}」尚未在个人主页公开，对方暂时无法通过链接查看。\n确定要公开此收藏夹吗？`,
             tone: 'filled',
           });
           if (!ok || readToken() !== token) return;
           setPublic(folder, true);
         }
         if (command === 'share') {
-          share({ kind: 'fave-folder', ownerUsername: username, folderId: folder.id, folderName: name });
+          share({
+            kind: 'fave-folder',
+            ownerId,
+            folderId: folder.id,
+            folderName: name,
+          });
         } else {
           const copied = await copyFolderLink(token, username, folder.id, name);
           if (readToken() !== token) return;
@@ -115,7 +127,8 @@ export function useFolderCommands({
         if (folder.isMain) return;
         const ok = await confirm({
           title: '确认删除收藏夹',
-          message: `确定要删除收藏夹「${name}」及其中的收藏记录吗？此操作不可撤销。`,
+          message: `确定要删除收藏夹「${name}」吗？其中的图片将移入主收藏夹。`,
+          tone: 'danger',
         });
         if (!ok || readToken() !== token) return;
         /* The settings it rewrites are read as it rewrites them, not from this render (G3-007). */
@@ -135,11 +148,22 @@ export function useFolderCommands({
     const isDefault = folder.id === defaultFolder.id;
     const shown = isFolderPublic(folder.id, publicIds);
     return [
-      { value: 'default', label: isDefault ? '已是默认收藏夹' : '设为默认收藏夹', icon: <MdStar />, disabled: isDefault },
-      { value: 'public', label: shown ? '在个人主页隐藏' : '在个人主页公开', icon: shown ? <MdPublicOff /> : <MdPublic /> },
+      {
+        value: 'default',
+        label: isDefault ? '已是默认收藏夹' : '设为默认收藏夹',
+        icon: <MdStar />,
+        disabled: isDefault,
+      },
+      {
+        value: 'public',
+        label: shown ? '在个人主页隐藏' : '在个人主页公开',
+        icon: shown ? <MdPublicOff /> : <MdPublic />,
+      },
       { value: 'share', label: '分享给联系人', icon: <MdSend /> },
       { value: 'copy', label: '复制链接', icon: <MdContentCopy /> },
-      ...(folder.isMain ? [] : [{ value: 'delete', label: '删除收藏夹', icon: <MdDeleteOutline />, destructive: true }]),
+      ...(folder.isMain
+        ? []
+        : [{ value: 'delete', label: '删除收藏夹', icon: <MdDeleteOutline />, destructive: true }]),
     ];
   };
 

@@ -2,7 +2,8 @@
 
 import { useRouter } from 'next/navigation';
 import type { MouseEvent } from 'react';
-import { MdChevronRight, MdFolderShared, MdImage, MdLock } from 'react-icons/md';
+import { MdChevronRight, MdImage, MdLock } from '@/components/icons/common';
+import { MdFolderShared } from '@/components/icons/messages';
 import Card from '@/components/Card';
 import FadeInImage from '@/components/FadeInImage';
 import { shareHref, type ShareTarget } from '@/lib/api/messages';
@@ -15,18 +16,25 @@ import { shareThumbSrc } from './messageText';
  *
  * A real anchor (`Card as="a"`), so it can be middle-clicked, copied and long-pressed like a
  * link; a plain click navigates in the app. The picture opens the image detail (`/pic/<id>`)
- * on its own, with no list to step through. The folder's page is `/favorites/shared/<owner>/
+ * on its own, with no list to step through. The folder's page is `/favorites/shared/<ownerId>/
  * <folderId>` and the privacy space's `/favorites/privacy/<ownerId>`, the favourites screens'.
  *
  * The thumbnail goes through the viewer's own image line (`FadeInImage resilient`), with the
  * give-up plate when every line fails; the URL in the message is the raw one — drawn only from
- * Derpibooru's and PicPony's own hosts (`shareThumbSrc`), since the sender wrote it.
+ * Derpibooru's hosts (`shareThumbSrc`), since the sender wrote it.
  */
 export default function ShareCard({ target }: { target: ShareTarget; own?: boolean }) {
   const router = useRouter();
   const href = shareHref(target);
   const navigate = (event: MouseEvent<HTMLElement>) => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
       return;
     }
     event.preventDefault();
@@ -64,7 +72,7 @@ export default function ShareCard({ target }: { target: ShareTarget; own?: boole
         </span>
         <span className="flex items-center gap-2 px-3 py-2.5">
           <MdImage size={ICON.dense} aria-hidden="true" className="shrink-0 text-on-surface-variant" />
-          <span className="min-w-0 flex-1 truncate text-label-l text-on-surface">分享了一张图片</span>
+          <span className="min-w-0 flex-1 truncate text-label-l text-on-surface">分享的图片</span>
           <span className="shrink-0 text-label-m text-on-surface-variant tabular-nums">#{target.imageId}</span>
         </span>
       </Card>
@@ -73,15 +81,7 @@ export default function ShareCard({ target }: { target: ShareTarget; own?: boole
 
   const folder = target.kind === 'fave-folder';
   return (
-    <Card
-      as="a"
-      href={href}
-      onClick={navigate}
-      variant="filled"
-      padding="sm"
-      interactive
-      className="w-64 max-w-full"
-    >
+    <Card as="a" href={href} onClick={navigate} variant="filled" padding="sm" interactive className="w-64 max-w-full">
       <span className="flex items-center gap-3">
         <span
           aria-hidden="true"
@@ -94,7 +94,7 @@ export default function ShareCard({ target }: { target: ShareTarget; own?: boole
             {folder ? target.folderName : `${target.ownerName} 的隐私空间`}
           </span>
           <span className="truncate text-body-s text-on-surface-variant">
-            {folder ? `${target.ownerUsername} 分享的收藏夹` : '输入密码后查看'}
+            {folder ? '点击查看公开收藏夹' : '输入密码后查看'}
           </span>
         </span>
         <MdChevronRight size={ICON.standard} aria-hidden="true" className="shrink-0 text-on-surface-variant" />

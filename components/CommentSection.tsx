@@ -7,7 +7,7 @@ import Avatar from '@/components/Avatar';
 import Badge from '@/components/Badge';
 import IconButton from '@/components/IconButton';
 import RichTextRenderer from '@/components/RichTextRenderer';
-import Skeleton, { SkeletonCircle, SkeletonText } from '@/components/Skeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import CommentComposer, { type ReplyTarget } from '@/components/CommentComposer';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
@@ -19,15 +19,19 @@ import { useConfirm } from '@/components/ConfirmDialog';
 import { showToast } from '@/components/Toast';
 import { useAuthModal } from '@/components/AuthModal';
 import { deleteComment } from '@/lib/api/picpony';
-import { readJson } from '@/lib/api/http';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { derpiCommentTarget, derpiMarkdown, plainTextOf } from '@/lib/derpiMarkup';
 import { formatCompactDateTime, formatCount, formatDate, formatDateTime } from '@/lib/format';
-import { useImageComments } from '@/lib/imageComments';
+import { hasCachedImageComments, useImageComments } from '@/lib/imageComments';
 import { useTextTranslation } from '@/lib/translation';
+import { focusLanding } from '@/lib/focusLanding';
 import { readToken, useNow, useSession } from '@/lib/hooks';
+import { MOTION_SPEED_SCALE } from '@/lib/appearance';
+import { FORUM_TRANSFORM_MS } from '@/lib/forumContainer';
+import { SPRING_MS } from '@/lib/spring';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import { ICON } from '@/lib/icons';
+import { cn } from '@/lib/utils';
 import type { Comment } from '@/lib/types/image';
 
 export type { ReplyTarget };
@@ -43,9 +47,13 @@ interface CommentSectionProps {
   composerRef: React.RefObject<HTMLDivElement | null>;
   /** The scroller the detail lives in (the overlay's own); `null` is the app's. */
   scrollerRef?: React.RefObject<HTMLElement | null> | null;
+  /** Deep-linked PicPony comment id (`#comment-{id}`), loaded immediately, highlighted and scrolled into view. */
+  targetCommentId?: number | null;
+  /** Jump without gliding on direct page loads; keep the glide inside an arriving overlay. */
+  instantScrollTarget?: boolean;
 }
 
-const STAFF_ROLES = new Set(['admin', 'super_admin', 'superadmin']);
+const STAFF_ROLES = new Set(['admin', 'super_admin']);
 
 /** A PicPony author's level, as the profile computes it. */
 const levelOf = (experience: number) => Math.floor(Math.max(0, experience) / 100) + 1;
@@ -58,11 +66,8 @@ type DeleteOutcome = { ok: true } | { ok: false; message: string };
 /** The deletion itself, at module scope (the React Compiler lowers no value block inside a `try`). */
 async function removeComment(token: string, commentId: number): Promise<DeleteOutcome> {
   try {
-    const data = await readJson<{ success?: unknown; message?: string; error?: string }>(
-      await deleteComment(token, commentId),
-    );
-    if (data.success === true) return { ok: true };
-    return { ok: false, message: data.error || data.message || '删除失败' };
+    await deleteComment(token, commentId);
+    return { ok: true };
   } catch (error) {
     return { ok: false, message: apiErrorMessage(error, '删除失败') };
   }
@@ -88,6 +93,7 @@ function CommentRow({
   comment,
   canDelete,
   deleting,
+  highlighted = false,
   now,
   onReply,
   onDelete,
@@ -95,6 +101,7 @@ function CommentRow({
   comment: Comment;
   canDelete: boolean;
   deleting: boolean;
+  highlighted?: boolean;
   now: number | null;
   onReply: (comment: Comment) => void;
   onDelete: (comment: Comment) => void;
@@ -107,13 +114,17 @@ function CommentRow({
 
   return (
     <article
+      id={!fromDerpibooru ? `comment-${comment.id}` : undefined}
       data-comment-key={rowKey(comment)}
-      /* A reply's `@name` link lands focus here, so a keyboard user arrives where the eye does. */
+      /* A reply's `@name` link or `#comment-{id}` lands focus here, so a keyboard user arrives where the eye does. */
       tabIndex={-1}
       aria-label={`${comment.username} 的评论`}
       /* A grouped list: `m3-row` is the app's shape for a run of related rows — large outer
          corners, the small step at every cut, a 2px seam between. */
-      className="m3-row bg-surface-container-low flex gap-3 p-3 focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset sm:gap-4 sm:p-4"
+      className={cn(
+        'group m3-row scroll-mt-20 flex gap-3 p-3 focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset sm:gap-4 sm:p-4',
+        highlighted ? 'bg-surface-container-high inset-ring-2 inset-ring-primary-ink' : 'bg-surface-container-low',
+      )}
     >
       <CommentAvatar comment={comment} />
       <div className="min-w-0 flex-1">
@@ -122,8 +133,13 @@ function CommentRow({
             comment, which made a one-line comment 125px tall. */}
         <div className="flex min-h-8 items-center gap-2">
           <span className="min-w-0 truncate text-label-l-emphasized text-on-surface">{comment.username}</span>
-          {level !== null && <Badge className="shrink-0">Lv.{level}</Badge>}
-          <div className="ms-auto flex shrink-0 items-center">
+          {level !== null && <Badge className="hidden shrink-0 sm:inline-flex">Lv.{level}</Badge>}
+          <div
+            className={cn(
+              'ms-auto flex shrink-0 items-center gap-1 pointer-coarse:gap-4',
+              !translation.busy && !deleting && translation.translation === null && 'hover-reveal',
+            )}
+          >
             <IconButton
               size="sm"
               toggle
@@ -137,7 +153,7 @@ function CommentRow({
             {canDelete && (
               <IconButton
                 size="sm"
-                variant="danger-text"
+                variant="danger-quiet"
                 loading={deleting}
                 aria-label="删除"
                 icon={<MdDeleteOutline />}
@@ -147,6 +163,7 @@ function CommentRow({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-body-s text-on-surface-variant">
+          {level !== null && <Badge className="shrink-0 sm:hidden">Lv.{level}</Badge>}
           <time dateTime={comment.created_at} title={formatDateTime(comment.created_at)} className="tabular-nums">
             {now === null ? formatDate(comment.created_at) : formatCompactDateTime(comment.created_at, now)}
           </time>
@@ -157,7 +174,7 @@ function CommentRow({
         </div>
         {/* `wrap-anywhere` and `min-w-0`: a comment holding one long URL used to keep its
             min-content width and push the detail's scroller sideways, which now clips. */}
-        <div className="mt-1 min-w-0 text-body-m text-on-surface wrap-anywhere">
+        <div className="mt-2 min-w-0 text-body-m text-on-surface wrap-anywhere">
           <RichTextRenderer content={body} />
         </div>
         {translation.translation !== null && (
@@ -173,24 +190,9 @@ function CommentRow({
   );
 }
 
-/** Three rows in the row's own geometry: avatar, a name line with its actions, a meta line, text. */
+/** Placeholder while comment count and multiline body heights are unknown. */
 function CommentRowsSkeleton() {
-  return (
-    <div aria-hidden="true">
-      {Array.from({ length: 3 }, (_, i) => (
-        <div key={i} className="m3-row bg-surface-container-low flex gap-3 p-3 sm:gap-4 sm:p-4">
-          <SkeletonCircle size={40} delay={i * 120} />
-          <div className="min-w-0 flex-1">
-            <div className="flex min-h-8 items-center gap-2">
-              <Skeleton className="h-3.5 w-28" delay={i * 120 + 60} />
-            </div>
-            <Skeleton className="h-3 w-20" delay={i * 120 + 90} />
-            <SkeletonText lines={2} className="mt-1 py-1" delay={i * 120 + 120} />
-          </div>
-        </div>
-      ))}
-    </div>
-  );
+  return <PageLoadingIndicator size="inline" indicatorSize="md" label="正在加载评论…" className="min-h-36" />;
 }
 
 /**
@@ -214,6 +216,8 @@ export default function CommentSection({
   onCancelReply,
   composerRef,
   scrollerRef = null,
+  targetCommentId = null,
+  instantScrollTarget = false,
 }: CommentSectionProps) {
   const headingId = useId();
   const session = useSession();
@@ -221,6 +225,7 @@ export default function CommentSection({
   const { confirm, confirmDialog } = useConfirm();
   const now = useNow();
   const listRef = useRef<HTMLDivElement>(null);
+  const landedTargetRef = useRef<string | null>(null);
 
   /* Within reach, per picture: a step to the next picture keeps this section mounted. */
   const [reachedFor, setReachedFor] = useState<number | null>(null);
@@ -240,8 +245,73 @@ export default function CommentSection({
     },
     [imageId],
   );
-  const enabled = reachedFor === imageId;
-  const thread = useImageComments(imageId, enabled);
+  /* A thread already in the cache (a reopen, a prefetch the detail started on landing) or opened
+     directly for a targeted comment (`#comment-{id}`) loads at once rather than waiting for scroll. */
+  const enabled = targetCommentId !== null || reachedFor === imageId || hasCachedImageComments(imageId);
+  const thread = useImageComments(imageId, enabled, { prioritizeSite: targetCommentId !== null });
+
+  const userScrolledRef = useRef(false);
+  const wasDerpiLoadingRef = useRef(false);
+  /* Land directly on `#comment-{id}` once mounted — waiting for an in-flight detail container
+     transform to hand off first so scrolling the overlay does not cancel the opening morph.
+     If Derpibooru comments settle later and insert newer rows above an older PicPony comment,
+     re-align once as long as the reader has not scrolled away manually. */
+  useEffect(() => {
+    const derpiLoading = thread.derpi.loading;
+    const derpiJustSettled = wasDerpiLoadingRef.current && !derpiLoading;
+    wasDerpiLoadingRef.current = derpiLoading;
+    if (targetCommentId === null) {
+      userScrolledRef.current = false;
+      return;
+    }
+    const key = `${imageId}:${targetCommentId}`;
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-comment-key="picpony-${targetCommentId}"]`);
+    if (!row) return;
+    if (landedTargetRef.current === key) {
+      if (derpiJustSettled && !userScrolledRef.current) {
+        scrollAppToElement(row, {
+          scroller: scrollerRef?.current ?? undefined,
+          align: 'comfortable',
+          smooth: false,
+        });
+      }
+      return;
+    }
+    userScrolledRef.current = false;
+    const deadline = performance.now() + (FORUM_TRANSFORM_MS + SPRING_MS.fastEffects) * MOTION_SPEED_SCALE.slow + 300;
+    let frame = 0;
+    const land = () => {
+      if (document.querySelector('[data-detail-transform]') && performance.now() < deadline) {
+        frame = requestAnimationFrame(land);
+        return;
+      }
+      if (!row.isConnected) return;
+      landedTargetRef.current = key;
+      scrollAppToElement(row, {
+        scroller: scrollerRef?.current ?? undefined,
+        align: 'comfortable',
+        smooth: !instantScrollTarget,
+      });
+      focusLanding(row);
+    };
+    frame = requestAnimationFrame(land);
+    return () => cancelAnimationFrame(frame);
+  }, [imageId, instantScrollTarget, scrollerRef, targetCommentId, thread.comments, thread.derpi.loading]);
+
+  useEffect(() => {
+    if (targetCommentId === null || !thread.derpi.loading) return;
+    const onInput = () => {
+      userScrolledRef.current = true;
+    };
+    window.addEventListener('wheel', onInput, { passive: true, capture: true });
+    window.addEventListener('touchstart', onInput, { passive: true, capture: true });
+    window.addEventListener('keydown', onInput, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('wheel', onInput, true);
+      window.removeEventListener('touchstart', onInput, true);
+      window.removeEventListener('keydown', onInput, true);
+    };
+  }, [targetCommentId, thread.derpi.loading]);
 
   /* Back online: a source that failed for want of a network tries again by itself. */
   const siteRetry = thread.site.retry;
@@ -296,7 +366,15 @@ export default function CommentSection({
   /* A reply's `@name` link names a comment on Derpibooru; when that comment is on screen here,
      go to it rather than to Derpibooru (a modified click still opens the link). */
   const handleThreadClick = (event: MouseEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
     const anchor = (event.target as Element).closest?.('a[href]');
     const target = derpiCommentTarget(anchor?.getAttribute('href'));
     if (!target || target.imageId !== imageId) return;
@@ -316,9 +394,15 @@ export default function CommentSection({
   const loading = !enabled || !thread.shown;
 
   return (
-    <section ref={observe} aria-labelledby={headingId} className="mt-8 border-t border-outline-variant pt-8">
-      <SectionHeading as="h2" id={headingId} icon={<MdChatBubbleOutline size={ICON.standard} />} className="mb-6">
-        {known === null ? '评论' : `评论（${formatCount(known)}）`}
+    <section ref={observe} aria-labelledby={headingId} className="mt-3 border-t border-outline-variant pt-8">
+      <SectionHeading
+        as="h2"
+        id={headingId}
+        icon={<MdChatBubbleOutline size={ICON.standard} />}
+        aside={known !== null ? formatCount(known) : undefined}
+        className="mb-6"
+      >
+        评论
       </SectionHeading>
 
       <div ref={composerRef} className="mb-6">
@@ -370,6 +454,7 @@ export default function CommentSection({
                     (isStaff || (Number.isFinite(myId) && comment.user_id === myId))
                   }
                   deleting={deletingId === comment.id}
+                  highlighted={comment.source !== 'trixiebooru' && targetCommentId === comment.id}
                   now={now}
                   onReply={handleReply}
                   onDelete={handleDelete}
@@ -380,7 +465,7 @@ export default function CommentSection({
             !thread.site.loading &&
             !thread.derpi.loading &&
             !siteFailed &&
-            !derpiFailed && <EmptyState size="inline" title="还没有评论" />
+            !derpiFailed && <EmptyState size="inline" title="暂无评论" />
           )}
           {thread.derpi.loading && (
             <p role="status" className="flex items-center justify-center gap-2 text-body-m text-on-surface-variant">

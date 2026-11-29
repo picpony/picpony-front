@@ -42,7 +42,7 @@ export type ImageHeroSnapshot = {
 };
 
 export type ImageHeroStageState = {
-  phase: 'idle' | 'opening' | 'landed';
+  phase: 'idle' | 'armed' | 'opening' | 'landed';
   snapshot: ImageHeroSnapshot | null;
   sessionId: number | null;
 };
@@ -58,6 +58,12 @@ export type ImageHeroRuntimeState = {
      in the controller. */
   stage: ImageHeroStageState;
   background: ImageHeroBackgroundLocation | null;
+  /**
+   * A close has put its flight on the compositor, so the shell may hand the gallery back
+   * (lift `inert`, show its scrollbar). Until then the list stays exactly as it was under the
+   * detail — see `HeroController.exposeGallery`.
+   */
+  galleryExposed: boolean;
 };
 
 export type ImageHeroCloseOutcome = 'closed' | 'handled' | 'restored';
@@ -75,6 +81,17 @@ export type HeroRouteRegistration = HeroSurfaceNodes & {
   surfaceId: string;
   imageId: number;
   target: HTMLElement | null;
+  /**
+   * The flight's plane inside the route's scroller, for an open whose route takes the scroll
+   * over before the picture lands. Absent on a page presentation and in older registrations.
+   */
+  anchor?: HTMLElement | null;
+  /**
+   * Non-scrolling plane inside `[data-image-detail-unclip]` outside the scroller, used when the
+   * media target is `position: sticky` in the split layout so scrolling the right feed mid-flight
+   * never drags the flyer off its stationary landing box.
+   */
+  fixedAnchor?: HTMLElement | null;
   /** The route can paint the same pixels the flyer is showing. */
   previewPaintable: boolean;
   /**
@@ -90,6 +107,8 @@ export type HeroStageNodes = HeroSurfaceNodes & {
   target: HTMLElement;
   /** Positions the flight layer inside the stage scroller's own coordinates. */
   anchor: HTMLElement;
+  /** Positions the flight layer in the overlay's own non-scrolling coordinates for sticky split targets. */
+  fixedAnchor?: HTMLElement | null;
 };
 
 export type HeroNavigation = {
@@ -112,10 +131,8 @@ export type HeroOpenIntent = {
 /**
  * Which of the two exit choreographies a close runs.
  *
- * `container` shrinks the whole detail surface back into the thumbnail — Material's container
- * transform read backwards. `dismiss` does not: a swipe-down is a gesture the hand is already
- * driving, so the surface keeps the translate and veil the finger left it at and only
- * continues them. M3 draws the same line for a drawer.
+ * Both return an opaque window to the thumbnail. `container` fades the stationary content;
+ * `dismiss` continues the fade at the position and opacity the finger left it at.
  */
 export type HeroChoreography = 'container' | 'dismiss';
 
@@ -124,6 +141,8 @@ export type HeroCloseIntent = {
   navigation: HeroNavigation;
   backgroundMode?: 'fresh' | 'continue';
   cause?: 'button' | 'history' | 'dismiss' | 'interrupt';
+  /** A dismiss drag's finger velocity at release, px/ms; the close leaves at that speed. */
+  releaseVelocity?: { x: number; y: number };
 };
 
 /**

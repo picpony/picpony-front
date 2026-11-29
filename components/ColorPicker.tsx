@@ -8,10 +8,11 @@ import { Input } from '@/components/Input';
 import Modal from '@/components/Modal';
 import PalettePreview from '@/components/PalettePreview';
 import PaletteTileFace from '@/components/PaletteTileFace';
-import Skeleton from '@/components/Skeleton';
+import ScrollArea from '@/components/ScrollArea';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { useScheme, type AccentChoice, type CustomSpec, type PaletteHues } from '@/lib/appearance';
 import { usePaletteTools, type PaletteTools } from '@/lib/paletteLazy';
-import type { AccentPreset } from '@/lib/paletteSpec';
+import { BRAND_SEED, type AccentPreset } from '@/lib/paletteSpec';
 import { cn } from '@/lib/utils';
 
 /**
@@ -34,7 +35,7 @@ import { cn } from '@/lib/utils';
  *
  * **A grey is a legitimate answer.** `rampChroma` tapers its floor as the fill
  * runs out of hue, so a grey lands on a near-monochrome scheme; the hard chroma
- * bar survives only for the ten built-in fills, where `scripts/palette.mjs`
+ * bar survives only for the ten built-in fills, where `scripts/gen/palette.mjs`
  * asserts it.
  *
  * **This dialog names one colour and, under 多色, its 副色相 — one hue the second
@@ -85,7 +86,7 @@ const inkOn = (tone: number) => (tone > 55 ? '#000' : '#fff');
  * wrapping row that left two stops alone on a third line.
  */
 const RAIL_CLASS =
-  'grid grid-cols-6 place-items-center gap-y-2 p-1 sm:pointer-fine:grid-cols-12 pointer-coarse:gap-y-4 pointer-coarse:p-2';
+  'grid grid-cols-4 min-[384px]:grid-cols-6 place-items-center gap-y-2 p-1 sm:pointer-fine:grid-cols-12 pointer-coarse:gap-y-4 pointer-coarse:p-2';
 /**
  * The tone × chroma board fills the dialog's width: a fixed label column, then five
  * columns sharing the rest (never under 40px, and the board scrolls sideways before it
@@ -117,7 +118,7 @@ const modeOf = (accent: AccentChoice): AccentMode =>
  * covers — measured, content showed through it otherwise. The same 4px margin back keeps the
  * preview where it always sat at rest.
  */
-const PREVIEW_DOCK = 'sticky -top-1 z-10 -mt-1 bg-surface-container-high pt-1 pb-1';
+const PREVIEW_DOCK = 'sticky top-0 z-10 -mt-2 bg-surface-container-high pt-2 pb-2';
 
 /** The tiles: five across where there is room; two across, in three rows, where there is not. */
 const MODES_CLASS = 'grid grid-cols-2 gap-2 p-1 sm:grid-cols-5';
@@ -138,12 +139,34 @@ export interface ColorPickerProps {
   onPick: (spec: CustomSpec) => void;
   /** The dialog has finished leaving — where the theme wipe may start. */
   onExited?: () => void;
+  /**
+   * The headline. 自定义主题色 on /settings; an arbitrary colour field (`ColorSwatch`) names its
+   * own, and opens with `hues="mono"`, which is the dialog without its 多色 part.
+   */
+  title?: string;
+  /**
+   * The docked theme miniature at the top. On /settings, where a whole theme is being chosen; an
+   * arbitrary colour field (`ColorSwatch`) picks one colour, which the board's own check and the
+   * hex field already show, so it leaves the miniature out.
+   */
+  preview?: boolean;
 }
 
-export default function ColorPicker({ isOpen, onClose, initial, hues, onPick, onExited }: ColorPickerProps) {
+export default function ColorPicker({
+  isOpen,
+  onClose,
+  initial,
+  hues,
+  onPick,
+  onExited,
+  title,
+  preview = true,
+}: ColorPickerProps) {
   const tools = usePaletteTools(isOpen);
   return (
     <PickerDialog
+      title={title}
+      preview={preview}
       tools={tools}
       isOpen={isOpen}
       initial={initial}
@@ -156,46 +179,11 @@ export default function ColorPicker({ isOpen, onClose, initial, hues, onPick, on
 }
 
 /**
- * The dialog's own placeholder, in the shape of the thing it is waiting for —
- * not a `Spinner`, which is for an action in flight, while a destination whose
- * shape is known loads as that shape. The shape is known to the pixel: the chunk
- * decides the *colours*, not the layout.
+ * Centred M3E loading indicator while the lazy HCT palette chunk arrives, replacing
+ * 70+ individual swatch skeletons inside the modal.
  */
-function PickerSkeleton({ caption, hues }: { caption: string; hues: PaletteHues }) {
-  return (
-    <div className="flex flex-col gap-5" aria-hidden="true">
-      <div className={PREVIEW_DOCK}>
-        <PalettePreview caption={caption} hues={hues} />
-      </div>
-      <Group label="十六进制"><Skeleton className="h-10 w-40 rounded-sm" /></Group>
-      <Group label="色相">
-        <div className={RAIL_CLASS}>
-          {HUE_STOPS.map((hue) => <Skeleton key={hue} className="size-8 rounded-full" />)}
-        </div>
-      </Group>
-      <Group label="明度与彩度">
-        <div className="popover-scrollbar overflow-x-auto">
-          <div className="grid gap-1 p-1 pointer-coarse:gap-2" style={{ gridTemplateColumns: BOARD_COLUMNS }}>
-            <span />
-            {CHROMAS.map((x) => <span key={x} className="text-label-s text-center">{Math.round(x * 100)}%</span>)}
-            {TONES.map((tone) => (
-              <Row key={tone}>
-                <span className="text-label-s self-center pr-2 text-right">{tone}</span>
-                {CHROMAS.map((x) => <Skeleton key={x} className="h-10 rounded-xs" />)}
-              </Row>
-            ))}
-          </div>
-        </div>
-      </Group>
-      {hues === 'multi' && (
-        <Group label="副色相">
-          <div className={MODES_CLASS}>
-            {ACCENT_MODES.map(({ mode }) => <Skeleton key={mode} className={cn(MODE_TILE_HEIGHT, 'rounded-md')} />)}
-          </div>
-        </Group>
-      )}
-    </div>
-  );
+function PickerSkeleton({ paused }: { paused: boolean }) {
+  return <PageLoadingIndicator size="pane" paused={paused} delay={120} label="正在加载取色器…" className="min-h-80" />;
 }
 
 /**
@@ -203,6 +191,8 @@ function PickerSkeleton({ caption, hues }: { caption: string; hues: PaletteHues 
  * palette tools arrive, so loading cannot restart the overlay's entrance.
  */
 function PickerDialog({
+  title = '自定义颜色',
+  preview,
   tools,
   isOpen,
   initial,
@@ -211,6 +201,8 @@ function PickerDialog({
   onClose,
   onExited,
 }: {
+  title?: string;
+  preview: boolean;
   tools: PaletteTools | null;
   isOpen: boolean;
   initial: CustomSpec;
@@ -237,9 +229,8 @@ function PickerDialog({
     mode: modeOf(initial.accent),
     hue: typeof initial.accent === 'number' ? initial.accent : null,
   }));
-  const { hex, hue, cell } = pick ?? (tools
-    ? pickFrom(tools, initialSeed, 0)
-    : { hex: initialSeed, hue: 0, cell: null });
+  const { hex, hue, cell } =
+    pick ?? (tools ? pickFrom(tools, initialSeed, 0) : { hex: initialSeed, hue: 0, cell: null });
 
   /** The stored form of a mode. 自选 before a hue is chosen starts where 自动 is. */
   const choiceFor = (mode: AccentMode, customHue: number | null): AccentChoice => {
@@ -353,7 +344,7 @@ function PickerDialog({
     const value = raw.trim().toLowerCase();
     const withHash = value.startsWith('#') ? value : `#${value}`;
     if (!HEX.test(withHash)) {
-      setError('需要六位十六进制，例如 #e06c9f');
+      setError(`需要六位十六进制，例如 ${BRAND_SEED}`);
       return;
     }
     setPick(pickFrom(tools, withHash, hue));
@@ -365,12 +356,14 @@ function PickerDialog({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="自定义主题色"
+      title={title}
       maxWidth="lg"
       onExited={onExited}
       footer={
         <>
-          <Button variant="text" onClick={onClose}>取消</Button>
+          <Button variant="text" onClick={onClose}>
+            取消
+          </Button>
           <Button
             variant="filled"
             disabled={!tools || Boolean(error)}
@@ -388,10 +381,16 @@ function PickerDialog({
         <div className="flex flex-col gap-5">
           {/* Docked while the controls under it scroll: the 副色相 tiles sit a whole board
               further down, and a choice made with its consequence out of view is a guess. */}
-          <div className={PREVIEW_DOCK}>
-            {/* Cached: the chosen 副色相 tile below derives the same spec. */}
-            <PalettePreview derived={tools.deriveCustomThemeCached({ seed: hex, accent: choice })} hues={hues} caption={hex} />
-          </div>
+          {preview && (
+            <div className={PREVIEW_DOCK}>
+              {/* Cached: the chosen 副色相 tile below derives the same spec. */}
+              <PalettePreview
+                derived={tools.deriveCustomThemeCached({ seed: hex, accent: choice })}
+                hues={hues}
+                caption={hex}
+              />
+            </div>
+          )}
 
           {/* Straight under the preview it drives, where it is on screen without
               scrolling past the whole board first. */}
@@ -399,7 +398,7 @@ function PickerDialog({
             <Input
               size="sm"
               aria-label="十六进制颜色值"
-              placeholder="#e06c9f"
+              placeholder={BRAND_SEED}
               spellCheck={false}
               autoComplete="off"
               autoCapitalize="none"
@@ -408,6 +407,7 @@ function PickerDialog({
               value={draft}
               error={error}
               fieldClassName="max-w-40"
+              className="font-mono tabular-nums"
               onChange={(event) => {
                 setError(undefined);
                 setDraft(event.target.value);
@@ -455,7 +455,7 @@ function PickerDialog({
           </Group>
 
           <Group label="明度与彩度" id={boardLabel}>
-            <div className="popover-scrollbar overflow-x-auto">
+            <ScrollArea axis="x" viewportClassName="popover-scrollbar overflow-x-auto">
               <div
                 role="radiogroup"
                 aria-labelledby={boardLabel}
@@ -464,7 +464,7 @@ function PickerDialog({
               >
                 <span />
                 {CHROMAS.map((x) => (
-                  <span key={x} className="text-label-s text-on-surface-variant text-center">
+                  <span key={x} className="text-label-s text-on-surface-variant text-center tabular-nums">
                     {Math.round(x * 100)}%
                   </span>
                 ))}
@@ -472,7 +472,7 @@ function PickerDialog({
                   const ceiling = tools.maxChroma(hue, t);
                   return (
                     <Row key={t}>
-                      <span className="text-label-s text-on-surface-variant self-center pr-2 text-right">
+                      <span className="text-label-s text-on-surface-variant self-center pr-2 text-right tabular-nums">
                         {t}
                       </span>
                       {CHROMAS.map((x) => {
@@ -510,7 +510,7 @@ function PickerDialog({
                   );
                 })}
               </div>
-            </div>
+            </ScrollArea>
           </Group>
 
           {hues === 'multi' && (
@@ -523,7 +523,10 @@ function PickerDialog({
                 {ACCENT_MODES.map(({ mode, label, caption }, index) => {
                   const on = accent.mode === mode;
                   const tones = tools.paletteTones(
-                    tools.deriveCustomThemeCached({ seed: hex, accent: choiceFor(mode, accent.hue) }),
+                    tools.deriveCustomThemeCached({
+                      seed: hex,
+                      accent: choiceFor(mode, accent.hue),
+                    }),
                   );
                   return (
                     <button
@@ -540,20 +543,21 @@ function PickerDialog({
                       onKeyDown={(event) => onModeKey(event, index)}
                       data-ripple
                       className={cn(
-                        'state-layer focus-ring relative flex cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden rounded-md px-2 py-2 focus-visible:outline-hidden focus-visible:ring-2',
+                        'state-layer focus-ring ripple-secondary relative flex cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden rounded-md px-2 py-2 focus-visible:outline-hidden focus-visible:ring-2',
                         MODE_TILE_HEIGHT,
                         on
                           ? 'bg-secondary-container text-on-secondary-container forced-selected'
                           : 'bg-surface-container-highest text-on-surface forced-boundary',
                       )}
                     >
-                      {/* Its own stacking context and clip, as the palette tile's box is; the
-                          corner is the chip step, picked against a 36px box. */}
-                      <span className="forced-boundary relative isolate h-9 w-12 shrink-0 overflow-hidden rounded-sm">
+                      {/* Concentric inside the 12dp tile with 8dp inset: 12 − 8 = 4dp (`rounded-xs`). */}
+                      <span className="forced-boundary forced-color-adjust-auto relative -z-10 h-9 w-12 shrink-0 overflow-hidden rounded-xs">
                         <PaletteTileFace size="compact" tone={tones[scheme]} face={tones.face[scheme]} hues="multi" />
                       </span>
                       <span className="text-label-l">{label}</span>
-                      <span className={cn('text-label-s', on ? 'text-on-secondary-container' : 'text-on-surface-variant')}>
+                      <span
+                        className={cn('text-label-s', on ? 'text-on-secondary-container' : 'text-on-surface-variant')}
+                      >
                         {caption}
                       </span>
                     </button>
@@ -561,7 +565,7 @@ function PickerDialog({
                 })}
               </div>
               {accent.mode === 'custom' && (
-                <div role="radiogroup" aria-label="副色相的色相" className={RAIL_CLASS}>
+                <div role="radiogroup" aria-label="副色相" className={RAIL_CLASS}>
                   {HUE_STOPS.map((h, index) => {
                     const on = choice === h;
                     const swatch = tools.accentSwatch(tools.customAccents(hex, h));
@@ -591,21 +595,25 @@ function PickerDialog({
           )}
         </div>
       ) : (
-        <PickerSkeleton caption={initialSeed} hues={hues} />
+        <PickerSkeleton paused={!isOpen} />
       )}
     </Modal>
   );
 }
 
 /** The rail stop nearest a hue — where 自选 starts from 自动. */
-const nearestStop = (h: number) => HUE_STOPS.reduce((best, s) =>
-  Math.abs(((h - s + 540) % 360) - 180) < Math.abs(((h - best + 540) % 360) - 180) ? s : best);
+const nearestStop = (h: number) =>
+  HUE_STOPS.reduce((best, s) =>
+    Math.abs(((h - s + 540) % 360) - 180) < Math.abs(((h - best + 540) % 360) - 180) ? s : best,
+  );
 
 /** A labelled block. Not `Input`'s `Field`, which wraps one control rather than a group. */
 function Group({ label, id, children }: { label: string; id?: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
-      <p id={id} className="text-label-m text-on-surface-variant">{label}</p>
+      <p id={id} className="text-label-m text-on-surface-variant">
+        {label}
+      </p>
       {children}
     </div>
   );

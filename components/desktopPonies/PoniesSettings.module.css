@@ -22,8 +22,10 @@
   text-align: center;
   /* `Card` transitions its keyline and shadow only; a choice also changes its container, and the
      selection should arrive on the same FastEffects clock rather than in one frame. The duration
-     and curve stay the card's own (`spring-fast-effects`). */
+     and curve stay the card's own (`spring-fast-effects`). Both unselected and selected presses
+     use `secondary-ink` so the wave stays visibly tinted on the card. */
   transition-property: background-color, color, border-color;
+  --ripple-color: var(--md-sys-color-secondary-ink);
 }
 
 .choice[aria-pressed='true'] {
@@ -37,6 +39,7 @@
   position: absolute;
   inset-block-start: 12px;
   inset-inline-end: 12px;
+  z-index: 1;
   display: grid;
   place-items: center;
   width: 20px;
@@ -69,9 +72,10 @@
 }
 
 .sprite {
-  width: 112px;
-  height: 96px;
-  max-width: 100%;
+  width: auto;
+  height: auto;
+  max-width: min(112px, 100%);
+  max-height: 96px;
   object-fit: contain;
   image-rendering: pixelated;
 }
@@ -87,12 +91,18 @@
   min-height: 20px;
 }
 
-/* The six places. Square, up to 56dp, and as many as fit a phone's row in one line: on a 390px
-   screen the row holds 326px, six places and five 8px gaps. */
+/* The six places. Square, up to 56dp, in one row where there is room; on narrow coarse-pointer
+   phones, two rows of three keep every remove button above the 48dp touch floor. */
 .lineup {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 56px));
   gap: 8px;
+}
+
+@media (pointer: coarse) and (max-width: 440px) {
+  .lineup {
+    grid-template-columns: repeat(3, minmax(48px, 56px));
+  }
 }
 
 .slot {

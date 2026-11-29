@@ -14,9 +14,10 @@ export interface ConfirmOptions {
   /** Defaults to 取消. */
   cancelLabel?: string;
   /**
-   * `danger` for anything that destroys or is hard to undo — deleting a row,
-   * blacklisting an image. `filled` for a step that merely needs acknowledging,
-   * which is what an upload's guideline check is.
+   * `danger` (default) for anything that destroys or is hard to undo — deleting a row,
+   * blacklisting an image. Pairs the danger button, cancel-first focus, and the danger
+   * scrim together. An action a user can simply undo — logging out, unbinding a key —
+   * or a step that merely needs acknowledging is `filled`, not `danger`.
    */
   tone?: 'danger' | 'filled';
 }
@@ -44,10 +45,13 @@ export function useConfirm() {
   const [isOpen, setIsOpen] = useState(false);
   const resolveRef = useRef<((confirmed: boolean) => void) | null>(null);
 
-  useEffect(() => () => {
-    resolveRef.current?.(false);
-    resolveRef.current = null;
-  }, []);
+  useEffect(
+    () => () => {
+      resolveRef.current?.(false);
+      resolveRef.current = null;
+    },
+    [],
+  );
 
   const confirm = useCallback((next: ConfirmOptions) => {
     return new Promise<boolean>((resolve) => {
@@ -91,26 +95,19 @@ export function useConfirm() {
       aria-describedby={messageId}
       hideCloseButton
       maxWidth="sm"
+      danger={tone === 'danger'}
       footer={
         <>
-          <Button
-            variant="text"
-            onClick={() => settle(false)}
-            data-autofocus={tone === 'danger' ? '' : undefined}
-          >
+          <Button variant="text" onClick={() => settle(false)} data-autofocus={tone === 'danger' ? '' : undefined}>
             {options?.cancelLabel ?? '取消'}
           </Button>
-          <Button
-            variant={tone}
-            onClick={() => settle(true)}
-            data-autofocus={tone === 'danger' ? undefined : ''}
-          >
+          <Button variant={tone} onClick={() => settle(true)} data-autofocus={tone === 'danger' ? undefined : ''}>
             {options?.confirmLabel ?? '确认'}
           </Button>
         </>
       }
     >
-      <div id={messageId} className="text-body-m text-on-surface-variant whitespace-pre-line">
+      <div id={messageId} className="text-body-m text-on-surface-variant whitespace-pre-line wrap-anywhere">
         {options?.message}
       </div>
     </Modal>
@@ -147,10 +144,13 @@ export function usePrompt() {
   const [value, setValue] = useState('');
   const resolveRef = useRef<((value: string | null) => void) | null>(null);
 
-  useEffect(() => () => {
-    resolveRef.current?.(null);
-    resolveRef.current = null;
-  }, []);
+  useEffect(
+    () => () => {
+      resolveRef.current?.(null);
+      resolveRef.current = null;
+    },
+    [],
+  );
 
   const prompt = useCallback((next: PromptOptions) => {
     return new Promise<string | null>((resolve) => {
@@ -174,6 +174,7 @@ export function usePrompt() {
       isOpen={isOpen}
       onClose={() => settle(null)}
       title={options?.title ?? ''}
+      hideCloseButton
       maxWidth="sm"
       footer={
         <>
@@ -190,9 +191,7 @@ export function usePrompt() {
         </>
       }
     >
-      {options?.message && (
-        <p className="text-body-m text-on-surface-variant mb-4">{options.message}</p>
-      )}
+      {options?.message && <p className="text-body-m text-on-surface-variant mb-4 wrap-anywhere">{options.message}</p>}
       {/* A one-line answer (a name, a link to copy) is a one-line field, where Enter
           confirms — a resizable textarea for a folder's name read as unfinished. Enter
           that commits an IME composition is the composition's, not the dialog's. */}

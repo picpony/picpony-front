@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import Lightbox from 'yet-another-react-lightbox';
 import Zoom from 'yet-another-react-lightbox/plugins/zoom';
 import Counter from 'yet-another-react-lightbox/plugins/counter';
@@ -12,9 +12,9 @@ import type { ControllerRef, Slide, SlideshowRef } from 'yet-another-react-light
 /* The library's stylesheet travels with this module — it is only ever needed once the viewer is
    open, and this module is the lazily loaded one. */
 import 'yet-another-react-lightbox/styles.css';
-import Spinner from '@/components/Spinner';
-import { MOTION_SPEED_SCALE, useMotionSpeed, useMotionTier } from '@/lib/appearance';
-import { DURATION, EASE } from '@/lib/motionTokens';
+import LoadingIndicator from '@/components/LoadingIndicator';
+import { MOTION_SPEED_SCALE, useMotionScale } from '@/lib/appearance';
+import { COMPONENT_SPRING_MS, SPRING_MS, springLinear } from '@/lib/spring';
 import { useHistoryLayer } from '@/lib/historyLayers';
 
 /**
@@ -41,6 +41,40 @@ import { useHistoryLayer } from '@/lib/historyLayers';
  */
 export type PicLightboxSlide = Slide;
 
+// One shell depth lease per viewer, including overlapping viewer departures.
+// See docs/transitions.md#fullscreen-image-viewer.
+const backgroundOwners = new WeakMap<HTMLElement, Set<object>>();
+const backdropOwners = new Set<object>();
+
+function sinkBackground() {
+  const root = document.querySelector<HTMLElement>('[data-app-root]');
+  if (!root) return { acquireDepth: () => {}, releaseDepth: () => {}, releaseBackdrop: () => {} };
+  const owners = backgroundOwners.get(root) ?? new Set<object>();
+  const owner = {};
+  owners.add(owner);
+  backgroundOwners.set(root, owners);
+  backdropOwners.add(owner);
+  root.setAttribute('data-lightbox-depth', '');
+  /* Dark stage behind the shrinking shell so light mode recedes into cinema black instead of
+     exposing a pale cream margin around the rounded 92% root. Held through exit until the shell
+     is back to full bleed. */
+  document.body.setAttribute('data-lightbox-backdrop', '');
+  return {
+    acquireDepth: () => {
+      owners.add(owner);
+      root.setAttribute('data-lightbox-depth', '');
+    },
+    releaseDepth: () => {
+      owners.delete(owner);
+      if (!owners.size) root.removeAttribute('data-lightbox-depth');
+    },
+    releaseBackdrop: () => {
+      backdropOwners.delete(owner);
+      if (!backdropOwners.size) document.body.removeAttribute('data-lightbox-backdrop');
+    },
+  };
+}
+
 export default function PicLightbox({
   open,
   close,
@@ -63,15 +97,53 @@ export default function PicLightbox({
   onSlideshowStart?: () => void;
   onSlideshowStop?: () => void;
 }) {
-  const tier = useMotionTier();
-  const speed = useMotionSpeed();
-  const scale = tier === 'off' ? 0 : MOTION_SPEED_SCALE[speed];
+  const scale = useMotionScale('image');
+  const portalId = useId();
+  const releaseBackground = useRef<{
+    acquireDepth: () => void;
+    releaseDepth: () => void;
+    releaseBackdrop: () => void;
+  } | null>(null);
+  const closeTurn = useRef(0);
+  const exitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  /* Back closes the viewer and nothing under it (`lib/historyLayers.ts`). The library owns
-     its exit: `close` is only called once its fade has finished, so a Back press asks the
-     controller to close — the same fade Esc and the close button play — and the entry is
-     released the moment that fade starts, so the step back off it (after a close from
-     inside) runs beside the fade rather than after it. */
+  useEffect(
+    () => () => {
+      closeTurn.current += 1;
+      if (exitTimer.current !== null) clearTimeout(exitTimer.current);
+      releaseBackground.current?.releaseDepth();
+      releaseBackground.current?.releaseBackdrop();
+      releaseBackground.current = null;
+    },
+    [open],
+  );
+
+  const finishClose = async () => {
+    const turn = ++closeTurn.current;
+    const animations = document.getElementById(portalId)?.getAnimations() ?? [];
+    // YARL skips its lifetime on OS reduced motion. Keep the controlled portal mounted
+    // through the app's remaining departure, including an explicit standard preference.
+    if (animations.length) {
+      await Promise.race([
+        Promise.allSettled(animations.map((animation) => animation.finished)),
+        new Promise<void>((resolve) => {
+          exitTimer.current = setTimeout(resolve, SPRING_MS.defaultEffects * MOTION_SPEED_SCALE.slow);
+        }),
+      ]);
+      if (turn !== closeTurn.current) return;
+      if (exitTimer.current !== null) clearTimeout(exitTimer.current);
+      exitTimer.current = null;
+    }
+    if (turn === closeTurn.current) {
+      releaseBackground.current?.releaseDepth();
+      releaseBackground.current?.releaseBackdrop();
+      releaseBackground.current = null;
+      close();
+    }
+  };
+
+  /* Back closes the viewer and nothing under it (docs/transitions.md#fullscreen-image-viewer).
+     Release the history entry when departure starts, alongside the shell's return. */
   const controller = useRef<ControllerRef>(null);
   const slideshowController = useRef<SlideshowRef>(null);
   const resumeOnVisible = useRef(false);
@@ -108,13 +180,22 @@ export default function PicLightbox({
   return (
     <Lightbox
       open={open}
-      close={close}
+      close={finishClose}
+      className="pic-lightbox"
+      portal={{ container: { id: portalId } }}
       slides={slides}
       index={index}
       controller={{ ref: controller }}
       on={{
-        entering: () => setExiting(false),
+        entering: () => {
+          closeTurn.current += 1;
+          if (exitTimer.current !== null) clearTimeout(exitTimer.current);
+          if (!releaseBackground.current) releaseBackground.current = sinkBackground();
+          else releaseBackground.current.acquireDepth();
+          setExiting(false);
+        },
         exiting: () => {
+          releaseBackground.current?.releaseDepth();
           resumeOnVisible.current = false;
           slideshowController.current?.pause();
           setExiting(true);
@@ -131,19 +212,32 @@ export default function PicLightbox({
       }}
       /* A counter reading 1 / 1 says nothing, and neither does a download control with nothing
          behind it. */
-      plugins={[Zoom, ...(slides.length > 1 ? [Counter] : []), Fullscreen, ...(onDownload ? [Download] : []), Video, ...(slideshow ? [Slideshow] : [])]}
+      plugins={[
+        Zoom,
+        ...(slides.length > 1 ? [Counter] : []),
+        Fullscreen,
+        ...(onDownload ? [Download] : []),
+        Video,
+        ...(slideshow ? [Slideshow] : []),
+      ]}
       slideshow={{ autoplay: slideshow, delay: 5000, ref: slideshowController }}
       /* These numbers also drive the library's JS lifetime and zoom/swipe
          tracks. A CSS-only fade left slow exits cut off at 250ms and kept an
          invisible portal blocking input under the off tier. */
       animation={{
-        fade: DURATION.medium * 1000 * scale,
-        swipe: DURATION.emphasized * 1000 * scale,
-        zoom: DURATION.emphasized * 1000 * scale,
+        /* YARL's lifetime follows departure. CSS splits fullscreen arrival into SlowSpatial
+           travel and SlowEffects opacity; departure uses DefaultEffects for both. */
+        fade: SPRING_MS.defaultEffects * scale,
+        /* A slide is a pager turning: `PAGER_SPRING`, Compose's `HorizontalPager` snap (ζ1 k400) —
+           the same spring the tab strip pages on, so the app's two pagers turn alike. A zoom step
+           docks to its new scale on the layout spring. Both critically damped, so a picture never
+           swings past its slot and back. */
+        swipe: COMPONENT_SPRING_MS.pager * scale,
+        zoom: SPRING_MS.layout * scale,
         easing: {
-          fade: EASE.standard,
-          swipe: EASE.standard,
-          navigation: EASE.standard,
+          fade: springLinear('defaultEffects'),
+          swipe: springLinear('layout'),
+          navigation: springLinear('layout'),
         },
       }}
       zoom={{
@@ -172,15 +266,10 @@ export default function PicLightbox({
       carousel={{
         finite: true,
       }}
-      /* Replace the library's own loading ring with `Spinner` like everything
-         else; `tone="inherit"` because this sits on media-stage whose ink is
-         `on-media`, which neither other tone names. */
+      /* Replace the library's own loading ring with the M3E media loading indicator (`on-media`
+         tone over the dark media stage) so fullscreen media loading matches detail and card wells. */
       render={{
-        iconLoading: () => (
-          <span className="text-on-media">
-            <Spinner size="lg" tone="inherit" track />
-          </span>
-        ),
+        iconLoading: () => <LoadingIndicator variant="contained" size="md" tone="on-media" label="正在加载图片" />,
         /* One picture has nowhere to go: the library would still draw both arrows,
            disabled, at the two edges (R4-034). */
         ...(slides.length <= 1 ? { buttonPrev: () => null, buttonNext: () => null } : null),

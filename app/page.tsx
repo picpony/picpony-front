@@ -19,12 +19,8 @@ const isForumTab = (params: Awaited<HomeSearchParams>) => first(params.tab) === 
 
 /** The two tabs are two destinations, and the document title says which one is open. The pill
  *  keeps it in step on a switch (`HomeContent`), which does not re-run this. */
-export async function generateMetadata({
-  searchParams,
-}: {
-  searchParams: HomeSearchParams;
-}): Promise<Metadata> {
-  return { title: isForumTab(await searchParams) ? '论坛' : '主页' };
+export async function generateMetadata({ searchParams }: { searchParams: HomeSearchParams }): Promise<Metadata> {
+  return { title: isForumTab(await searchParams) ? '论坛' : '首页' };
 }
 
 /**
@@ -71,6 +67,10 @@ function HomeGallerySkeleton() {
   return (
     <div className="max-w-7xl mx-auto">
       <FeaturedBannerSkeleton />
+      <div className="mb-4 flex h-12 items-center border-b border-outline-variant sm:mb-6" aria-hidden="true">
+        <span className="inline-flex h-full items-center px-4 text-title-s text-on-surface-variant">全部</span>
+        <span className="inline-flex h-full items-center px-4 text-title-s text-on-surface-variant">本站讨论</span>
+      </div>
       <ImageGridSkeleton />
     </div>
   );

@@ -4,23 +4,17 @@ import { useState } from 'react';
 import Modal from './Modal';
 import Button from './Button';
 import Checkbox from './Checkbox';
-import Skeleton from './Skeleton';
+import { PageLoadingIndicator } from './LoadingIndicator';
 import ErrorRetry from './ErrorRetry';
 import EmptyState from './EmptyState';
 import UserBadge from './UserBadge';
 import { showToast } from './Toast';
 import { SKIP, useResource } from '@/lib/resource';
-import { myBadges, tasks, userProfile } from '@/lib/resources';
+import { myBadges, sessionUser, tasks, userProfile } from '@/lib/resources';
 import { equipBadges } from '@/lib/api/picpony';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { readToken, updateUserInfo } from '@/lib/hooks';
-import {
-  MAX_EQUIPPED_BADGES,
-  badgeValidity,
-  sameEquipped,
-  type EquippedBadge,
-  type HeldBadge,
-} from '@/lib/userBadges';
+import { MAX_EQUIPPED_BADGES, badgeValidity, sameEquipped, type EquippedBadge, type HeldBadge } from '@/lib/userBadges';
 
 interface BadgeEquipDialogProps {
   open: boolean;
@@ -79,7 +73,7 @@ export default function BadgeEquipDialog({ open, onClose, token, profileId, now 
   const held = source?.badges ?? [];
   const chosenList: EquippedBadge[] = held
     .filter((badge) => draft.chosen.has(badge.name))
-    .map((badge) => ({ badge_name: badge.name, badge_color: badge.color }));
+    .map((badge) => ({ id: badge.id, badge_name: badge.name, badge_color: badge.color }));
   const initialList = (source?.equipped ?? []).filter((badge) =>
     held.some((h) => h.name === badge.badge_name && !badgeValidity(h.expiresAt, now).expired),
   );
@@ -115,7 +109,7 @@ export default function BadgeEquipDialog({ open, onClose, token, profileId, now 
     }
     setSaving(false);
     if (failure !== null) {
-      showToast(apiErrorMessage(failure, '徽章佩戴保存失败，请稍后再试'), 'error');
+      showToast(apiErrorMessage(failure, '保存失败，请稍后再试'), 'error');
       return;
     }
     /* A save that lands after the account changed is not this account's to write. */
@@ -123,10 +117,22 @@ export default function BadgeEquipDialog({ open, onClose, token, profileId, now 
     myBadges.write({ token }, (previous) => ({ badges: previous?.badges ?? held, equipped: list }));
     /* Only a profile record already held is corrected; a write on an empty key would *create*
        one, and `null` there means "no such user". */
+    /* Both records hold the backend's spelling (`parseEquippedBadges` reads it). */
+    const wire = list.map((badge) => ({
+      id: badge.id,
+      name: badge.badge_name,
+      color: badge.badge_color,
+    }));
     const shown = userProfile.peek({ id: profileId }).data;
-    if (shown) userProfile.write({ id: profileId }, { ...shown, equipped_badges: list });
+    if (shown) userProfile.write({ id: profileId }, { ...shown, equipped_badges: wire });
+    const cachedSession = sessionUser.peek({ token }).data;
+    if (cachedSession?.kind === 'ok') {
+      sessionUser.write({ token }, { ...cachedSession, user: { ...cachedSession.user, equipped_badges: wire } });
+    } else {
+      sessionUser.expire({ token });
+    }
     tasks.expire({ token });
-    updateUserInfo(token, { equipped_badges: list });
+    updateUserInfo(token, { equipped_badges: wire });
     showToast(list.length > 0 ? '已更新佩戴的徽章' : '已取下全部徽章', 'success');
     onClose();
   };
@@ -149,29 +155,19 @@ export default function BadgeEquipDialog({ open, onClose, token, profileId, now 
         </>
       }
     >
-      <p className="text-body-m text-on-surface-variant">
-        最多同时佩戴 {MAX_EQUIPPED_BADGES} 个徽章，佩戴的徽章会显示在你的名字旁。
-      </p>
+      <p className="text-body-m text-on-surface-variant">最多可佩戴 {MAX_EQUIPPED_BADGES} 个徽章，将显示在你的名称旁</p>
       {source === null && data === undefined && read.error ? (
         <ErrorRetry
           size="inline"
+          className="mt-4"
           title="徽章加载失败"
           message={apiErrorMessage(read.error)}
           onRetry={isRetryable(read.error) ? read.refresh : undefined}
         />
       ) : source === null ? (
-        /* The rows' own shape: a 40dp checkbox cell, the badge, its validity. */
-        <ul className="mt-4 flex flex-col gap-1" aria-hidden="true">
-          {Array.from({ length: 3 }, (_, index) => (
-            <li key={index} className="flex min-h-12 items-center gap-3 px-1">
-              <Skeleton className="size-5 shrink-0 rounded-xs" delay={index * 80} />
-              <Skeleton className="h-5 w-20 rounded-xs" delay={index * 80 + 40} />
-              <Skeleton className="h-4 w-16" delay={index * 80 + 80} />
-            </li>
-          ))}
-        </ul>
+        <PageLoadingIndicator size="inline" indicatorSize="md" label="正在加载徽章…" className="mt-4 min-h-32" />
       ) : held.length === 0 ? (
-        <EmptyState size="inline" title="你还没有获得任何徽章" />
+        <EmptyState size="inline" className="mt-4" title="暂无徽章" />
       ) : (
         <>
           <ul className="mt-4 flex flex-col gap-1">
@@ -181,6 +177,7 @@ export default function BadgeEquipDialog({ open, onClose, token, profileId, now 
               return (
                 <li key={badge.name} className="flex min-h-12 items-center">
                   <Checkbox
+                    className="w-full"
                     checked={checked}
                     onChange={(next) => toggle(badge.name, next)}
                     disabled={validity.expired || (!checked && full)}
@@ -196,7 +193,7 @@ export default function BadgeEquipDialog({ open, onClose, token, profileId, now 
             })}
           </ul>
           <p className="mt-3 text-body-s text-on-surface-variant tabular-nums" aria-live="polite">
-            已选择 {draft.chosen.size} / {MAX_EQUIPPED_BADGES}
+            已佩戴 {draft.chosen.size} / {MAX_EQUIPPED_BADGES}
           </p>
         </>
       )}

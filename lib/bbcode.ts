@@ -62,7 +62,7 @@ export function safeColor(raw: string): string | null {
 /**
  * The editor's HTML as BBCode.
  *
- * **Self-contained on purpose**: `scripts/repairSecurityTest.mjs` runs this function's source
+ * **Self-contained on purpose**: `tests/browser/security.mjs` runs this function's source
  * inside a browser page next to the real editor, so every helper lives inside it.
  *
  * Styles are read through the CSSOM, never matched as text: a regex for `color:` also matched
@@ -90,8 +90,7 @@ export function htmlToBBCode(html: string | null | undefined): string {
     return /^[#a-z0-9(),.%\s/-]+$/i.test(colour) ? colour : '';
   };
   /** `[`, `]`, quotes and whitespace percent-encoded: none of them may end an `[url=…]`. */
-  const encodeTarget = (value: string) =>
-    value.trim().replace(/[\s[\]"'<>]/g, (ch) => encodeURIComponent(ch));
+  const encodeTarget = (value: string) => value.trim().replace(/[\s[\]"'<>]/g, (ch) => encodeURIComponent(ch));
   const allowedHref = (value: string) => /^(?:https?:|mailto:|\/(?!\/))/i.test(value.trim());
   const allowedSrc = (value: string) => /^(?:https?:|\/(?!\/))/i.test(value.trim());
   const align = (el: HTMLElement) => {
@@ -232,8 +231,32 @@ type BBNode = string | BBElement;
 type Piece = { kind: 'inline' | 'block' | 'paragraph'; html: string };
 
 const TAGS = new Set([
-  'b', 'i', 'u', 's', 'color', 'bg', 'center', 'right', 'url', 'quote', 'code', 'img', 'list',
-  'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'span', 'table', 'tr', 'td', 'th',
+  'b',
+  'i',
+  'u',
+  's',
+  'color',
+  'bg',
+  'center',
+  'right',
+  'url',
+  'quote',
+  'code',
+  'img',
+  'list',
+  'div',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'p',
+  'span',
+  'table',
+  'tr',
+  'td',
+  'th',
 ]);
 const PARAMETERISED = new Set(['color', 'bg', 'url', 'quote', 'list']);
 
@@ -253,8 +276,8 @@ function parseBBCode(source: string): BBNode[] {
     cursor = match.index + match[0].length;
     const [, closing, name, parameter] = match;
     const tag = name.toLowerCase();
-    const literal = parent.tag === 'code' || parent.tag === 'img' ||
-      (parent.tag === 'url' && parent.parameter === undefined);
+    const literal =
+      parent.tag === 'code' || parent.tag === 'img' || (parent.tag === 'url' && parent.parameter === undefined);
     if (literal) {
       if (closing && tag === parent.tag && parameter === undefined) {
         parent.closed = true;
@@ -309,15 +332,17 @@ function parseBBCode(source: string): BBNode[] {
 
 /** `style` wraps every line of text in one span carrying it — the editor presentation's marks. */
 function textPieces(text: string, style = ''): Piece[] {
-  return text.split(/(\n[ \t]*\n+)/).map((part, index) => index % 2
-    ? { kind: 'paragraph', html: '' }
-    : {
-        kind: 'inline',
-        html: part
-          .split('\n')
-          .map((line) => (line && style ? `<span style="${style}">${escapeHTML(line)}</span>` : escapeHTML(line)))
-          .join('<br />'),
-      });
+  return text.split(/(\n[ \t]*\n+)/).map((part, index) =>
+    index % 2
+      ? { kind: 'paragraph', html: '' }
+      : {
+          kind: 'inline',
+          html: part
+            .split('\n')
+            .map((line) => (line && style ? `<span style="${style}">${escapeHTML(line)}</span>` : escapeHTML(line)))
+            .join('<br />'),
+        },
+  );
 }
 
 /** Leading and trailing breaks and whitespace, which never carry meaning at a block's edge. */
@@ -356,9 +381,7 @@ function wrapInline(pieces: Piece[], open: string, close: string, links = false)
     if (piece.kind === 'inline') run += piece.html;
     else {
       flush();
-      result.push(links && piece.kind === 'block'
-        ? { kind: 'block', html: open + piece.html + close }
-        : piece);
+      result.push(links && piece.kind === 'block' ? { kind: 'block', html: open + piece.html + close } : piece);
     }
   }
   flush();
@@ -473,18 +496,24 @@ function renderNodes(nodes: BBNode[], inLink: boolean, presentation: Presentatio
          paragraphs. The editor still does not preserve citation metadata. */
       const body = flow(content, !editor);
       if (!body && !who) return [];
-      return [{ kind: 'block', html: `<blockquote>${who ? `<cite>${escapeHTML(who)}</cite>` : ''}${body}</blockquote>` }];
+      return [
+        {
+          kind: 'block',
+          html: `<blockquote>${who ? `<cite>${escapeHTML(who)}</cite>` : ''}${body}</blockquote>`,
+        },
+      ];
     }
     if (tag === 'list') {
       const listTag = parameter === '1' ? 'ol' : 'ul';
       // Only items may be direct list children; preserve any text before [*].
-      const items = children.flatMap((child) => {
-        if (typeof child === 'string' && !child.trim()) return [];
-        const rendered = flow(renderNodes([child], inLink, presentation, marks), false);
-        if (!rendered) return [];
-        return [typeof child !== 'string' && child.tag === 'li'
-          ? rendered : `<li>${rendered}</li>`];
-      }).join('');
+      const items = children
+        .flatMap((child) => {
+          if (typeof child === 'string' && !child.trim()) return [];
+          const rendered = flow(renderNodes([child], inLink, presentation, marks), false);
+          if (!rendered) return [];
+          return [typeof child !== 'string' && child.tag === 'li' ? rendered : `<li>${rendered}</li>`];
+        })
+        .join('');
       return items ? [{ kind: 'block', html: `<${listTag}>${items}</${listTag}>` }] : [];
     }
     if (tag === 'li') {
@@ -494,20 +523,24 @@ function renderNodes(nodes: BBNode[], inLink: boolean, presentation: Presentatio
     if (tag === 'table') {
       const rows = flow(content, false);
       if (!rows) return [];
-      return [{
-        kind: 'block',
-        html: editor
-          ? `<table><tbody>${rows}</tbody></table>`
-          : `<div class="popover-scrollbar overflow-x-auto"><table>${rows}</table></div>`,
-      }];
+      return [
+        {
+          kind: 'block',
+          html: editor
+            ? `<table><tbody>${rows}</tbody></table>`
+            : `<div class="popover-scrollbar overflow-x-auto"><table>${rows}</table></div>`,
+        },
+      ];
     }
     if (tag === 'center' || tag === 'right') {
       const body = flow(content);
       if (!body) return [];
-      return [{
-        kind: 'block',
-        html: editor ? alignOpenings(body, tag) : `<div style="text-align:${tag};">${body}</div>`,
-      }];
+      return [
+        {
+          kind: 'block',
+          html: editor ? alignOpenings(body, tag) : `<div style="text-align:${tag};">${body}</div>`,
+        },
+      ];
     }
     if (tag === 'p' || /^h[1-6]$/.test(tag)) {
       // Malformed input can place blocks inside a paragraph/heading. Lift those
@@ -557,9 +590,34 @@ export interface PlainTextOptions {
   quotes?: boolean;
   /** One line (the default): every run of whitespace becomes one space. */
   singleLine?: boolean;
+  /** Input was cut at a fixed character budget (e.g. a 600-char list summary), so unclosed known
+   *  tags and a trailing partial tag fragment are stripped instead of emitted verbatim. */
+  truncated?: boolean;
 }
 
 export const IMAGE_MARKER = '[图片]';
+
+/** Drops a cut-off BBCode tag fragment at the end of a fixed-length summary prefix (e.g.
+ *  `[url=https://…`, `[/cen`, `[`), leaving literal brackets such as `[原创` intact. */
+function stripTrailingPartialTag(source: string): string {
+  const open = source.lastIndexOf('[');
+  if (open === -1 || source.indexOf(']', open) !== -1) return source;
+  const tail = source.slice(open);
+  if (tail === '[' || tail === '[/') return source.slice(0, open);
+  const match = /^\[(\/?)([a-z][a-z0-9]*|\*)(?:=([^\]\r\n]*))?$/i.exec(tail);
+  if (!match) return source;
+  const [, closing, name, param] = match;
+  const lower = name.toLowerCase();
+  if (param !== undefined) {
+    return !closing && PARAMETERISED.has(lower) ? source.slice(0, open) : source;
+  }
+  if (lower === '*' || lower === 'br' || TAGS.has(lower)) return source.slice(0, open);
+  for (const known of TAGS) {
+    if (known.startsWith(lower)) return source.slice(0, open);
+  }
+  if ('br'.startsWith(lower)) return source.slice(0, open);
+  return source;
+}
 
 function plainNodes(nodes: BBNode[], options: PlainTextOptions): string {
   let text = '';
@@ -568,7 +626,7 @@ function plainNodes(nodes: BBNode[], options: PlainTextOptions): string {
       text += node;
       continue;
     }
-    if (!node.closed) {
+    if (!node.closed && !options.truncated) {
       text += node.opening + plainNodes(node.children, options);
       continue;
     }
@@ -624,11 +682,17 @@ function plainNodes(nodes: BBNode[], options: PlainTextOptions): string {
  */
 export function bbcodeToPlainText(bbcode: string | null | undefined, options: PlainTextOptions = {}): string {
   if (!bbcode) return '';
-  const { maxLength, singleLine = true } = options;
-  let text = plainNodes(parseBBCode(bbcode.replace(/\r\n?/g, '\n')), options);
+  const { maxLength, singleLine = true, truncated = false } = options;
+  const normalized = bbcode.replace(/\r\n?/g, '\n');
+  const source = truncated ? stripTrailingPartialTag(normalized) : normalized;
+  let text = plainNodes(parseBBCode(source), options);
   text = singleLine
     ? text.replace(/\s+/g, ' ').trim()
-    : text.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    : text
+        .replace(/[ \t]+/g, ' ')
+        .replace(/ *\n */g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
   if (maxLength === undefined) return text;
   const chars = Array.from(text);
   return chars.length > maxLength ? `${chars.slice(0, maxLength).join('').trimEnd()}…` : text;

@@ -1,16 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { MdRotateRight, MdZoomIn, MdZoomOut, MdRestartAlt } from 'react-icons/md';
+import { MdRotateRight, MdZoomIn, MdZoomOut, MdRestartAlt } from '@/components/icons/settings';
 import Modal from '@/components/Modal';
 import Button from '@/components/Button';
 import IconButton from '@/components/IconButton';
 import Slider from '@/components/Slider';
-import Spinner from '@/components/Spinner';
+import LoadingIndicator from '@/components/LoadingIndicator';
 import ErrorRetry from '@/components/ErrorRetry';
 import { showToast } from '@/components/Toast';
 import { apiErrorMessage } from '@/lib/api/errors';
-import { ICON } from '@/lib/icons';
 import { clamp } from '@/lib/utils';
 
 export type CropShape = 'circle' | 'rect';
@@ -217,10 +216,7 @@ export default function ImageCropper({
     [constrainView],
   );
 
-  const nudgeZoom = useCallback(
-    (delta: number) => zoomAt((zoom) => zoom + delta),
-    [zoomAt],
-  );
+  const nudgeZoom = useCallback((delta: number) => zoomAt((zoom) => zoom + delta), [zoomAt]);
 
   /** A client position as a point relative to the crop window's centre. */
   const toStagePoint = useCallback(
@@ -278,7 +274,11 @@ export default function ImageCropper({
     const from = panFrom.current;
     if (!from) return;
     setView((prev) =>
-      constrainView({ ...prev, x: from.x + (e.clientX - from.px), y: from.y + (e.clientY - from.py) }),
+      constrainView({
+        ...prev,
+        x: from.x + (e.clientX - from.px),
+        y: from.y + (e.clientY - from.py),
+      }),
     );
   };
 
@@ -356,11 +356,8 @@ export default function ImageCropper({
       ctx.scale(scale, scale);
       ctx.drawImage(img, -natural.w / 2, -natural.h / 2, natural.w, natural.h);
 
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, 'image/webp', QUALITY),
-      ).then(
-        (b) =>
-          b ?? new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', QUALITY)),
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', QUALITY)).then(
+        (b) => b ?? new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', QUALITY)),
       );
 
       if (!blob) throw new Error('导出失败');
@@ -413,7 +410,7 @@ export default function ImageCropper({
         onPointerCancel={ready ? onPointerUp : undefined}
         /* The stage is a photograph's plate and clips its content, so its focus ring is
            drawn inward, in the media ring. */
-        className="relative h-[46vh] min-h-[260px] touch-none overflow-hidden bg-media-stage select-none focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-on-media"
+        className="relative h-[min(46dvh,24rem)] min-h-44 touch-none overflow-hidden bg-media-stage select-none focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-on-media"
         style={{ cursor: ready ? 'grab' : 'default' }}
       >
         {src && (
@@ -444,12 +441,20 @@ export default function ImageCropper({
 
         {imageError ? (
           <div className="absolute inset-0 grid place-items-center bg-surface-container-low">
-            <ErrorRetry size="inline" title="图片无法读取，请选择其他图片" onRetry={onClose} retryLabel="重新选择" />
+            <ErrorRetry
+              size="inline"
+              title="图片加载失败"
+              message="无法读取此图片"
+              onRetry={onClose}
+              retryLabel="重新选择"
+            />
           </div>
-        ) : !ready && (
-          <div className="text-on-media absolute inset-0 grid place-items-center">
-            <Spinner size="lg" tone="inherit" />
-          </div>
+        ) : (
+          !ready && (
+            <div className="absolute inset-0 grid place-items-center">
+              <LoadingIndicator variant="contained" size="md" tone="on-media" label="正在加载图片" />
+            </div>
+          )
         )}
 
         {/* Mask. One element with a huge spread shadow rather than four dimming
@@ -482,7 +487,7 @@ export default function ImageCropper({
         )}
       </div>
 
-      <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-3 px-6 pt-4 pb-2 sm:flex-row sm:items-center">
         <div className="flex items-center gap-2">
           {/* `IconButton`, not a hand-rolled box: a padding-sized box changes
               the control's size whenever the glyph changes. */}
@@ -490,7 +495,7 @@ export default function ImageCropper({
             onClick={() => nudgeZoom(-ZOOM_STEP)}
             disabled={!ready || v.zoom <= 1}
             aria-label="缩小"
-            icon={<MdZoomOut size={ICON.control} />}
+            icon={<MdZoomOut />}
           />
           {/* `Slider`, the primitive — not a global class remembered at each
               call site, which left the two range inputs without a focus ring. */}
@@ -509,7 +514,7 @@ export default function ImageCropper({
             onClick={() => nudgeZoom(ZOOM_STEP)}
             disabled={!ready || v.zoom >= MAX_ZOOM}
             aria-label="放大"
-            icon={<MdZoomIn size={ICON.control} />}
+            icon={<MdZoomIn />}
           />
         </div>
 
@@ -519,19 +524,11 @@ export default function ImageCropper({
             size="xs"
             icon={<MdRotateRight />}
             disabled={!ready}
-            onClick={() =>
-              setView((prev) => constrainView({ ...prev, rotation: (prev.rotation + 90) % 360 }))
-            }
+            onClick={() => setView((prev) => constrainView({ ...prev, rotation: (prev.rotation + 90) % 360 }))}
           >
             旋转
           </Button>
-          <Button
-            variant="text"
-            size="xs"
-            icon={<MdRestartAlt />}
-            disabled={!ready}
-            onClick={() => setView(INITIAL)}
-          >
+          <Button variant="text" size="xs" icon={<MdRestartAlt />} disabled={!ready} onClick={() => setView(INITIAL)}>
             重置
           </Button>
         </div>

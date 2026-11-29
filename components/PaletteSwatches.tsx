@@ -2,15 +2,19 @@
 
 import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
-import { MdColorize, MdImage, MdPalette } from 'react-icons/md';
+import { MdImage, MdPalette } from '@/components/icons/common';
+import { MdColorize } from '@/components/icons/settings';
 
 import Button from '@/components/Button';
-import PaletteTileFace from '@/components/PaletteTileFace';
+import PaletteTileFace, { tileRippleStyle } from '@/components/PaletteTileFace';
 import Select from '@/components/Select';
 import { showToast } from '@/components/Toast';
 import {
   CUSTOM_PALETTE,
   PALETTES,
+  SKY_LABEL,
+  SKY_PALETTE,
+  notifySkyClock,
   unpackCustomTones,
   useCustomAccent,
   useCustomSeed,
@@ -18,6 +22,7 @@ import {
   usePalette,
   usePaletteHues,
   useScheme,
+  useSkyPhase,
   type AccentChoice,
   type CustomPaletteInstall,
   type CustomSpec,
@@ -25,7 +30,8 @@ import {
   type PaletteId,
 } from '@/lib/appearance';
 import { BRAND_SEED } from '@/lib/paletteSpec';
-import { THEME_FACES } from '@/lib/generated/themeFaces';
+import { SKY_FACES, THEME_FACES } from '@/lib/generated/themeFaces';
+import { SKY_PHASES_DAY_FIRST, msUntilNextSkyPhase, skyPhaseEntry, skyPhaseRangeLabel } from '@/lib/skyPalette';
 import { ICON } from '@/lib/icons';
 import { changeCustomPalette, changePalette, changePaletteHues } from '@/lib/motionLazy';
 import { resolveCustomPalette, warmPalette } from '@/lib/paletteLazy';
@@ -70,7 +76,7 @@ function warmDialog(id: keyof typeof DIALOG_CHUNKS) {
 /** What the picker opens on before anything has been chosen: the brand's own light fill, 自动. */
 const UNSET: CustomSpec = { seed: BRAND_SEED, accent: null };
 
-/** The two doors into the eleventh palette. */
+/** The two doors into the custom palette. */
 type PickerId = 'hex' | 'image';
 
 /** How a 副色相 reads in the custom row, with no recipe needed to say it. */
@@ -83,57 +89,63 @@ const accentName = (accent: AccentChoice) =>
   accent === null ? '自动' : typeof accent === 'number' ? `${accent}°` : ACCENT_NAMES[accent];
 
 /** The owner's own line for the choice, under its label. */
-const HUES_DESCRIPTION = '多色在选中、收藏、等级等少数地方加入角色的第二色与点缀色；单色只用主色一种色相';
+const HUES_DESCRIPTION = '多色会在选中、收藏等处使用副色相与点缀色；单色仅使用主色';
 
 /**
- * A palette's tile: 72 × 56 at the card's corner, and no edge of its own — the miniature inside
- * separates from the row by tone (`PaletteTileFace`), and under forced colours the tile draws the
- * system's edge instead. Well past the touch floor at every density, so the box is the target.
- * `data-ripple` and the state layer give press and hover, the standard ring (following the corner)
- * gives the keyboard. Its ink — which the state layer and the ripple paint from — is set per tile:
- * one ink utility per element, since the class join resolves nothing.
+ * A palette's card: a full-width grid cell with a 12dp corner, a 4dp bezel around the concentric
+ * 8dp miniature preview (`PaletteTileFace`) layered at `-z-10` inside the card's isolated stacking
+ * context, and the palette's name centred beneath it. Making the whole card the radio control keeps
+ * the label clickable, aligns hover/focus/ripple across the entire card (matching
+ * `DetailLayoutSection` beneath it), and separates selected (`secondary-container`) from resting
+ * (`surface-container-high`, which stays distinct from the `surface-container-low` row in both
+ * schemes) by tone. Well past the touch floor at every density, so the box is the target.
  */
-const TILE_CLASS =
-  'state-layer focus-ring forced-boundary relative h-14 w-18 cursor-pointer overflow-hidden rounded-md focus-visible:outline-hidden focus-visible:ring-2 disabled:cursor-not-allowed disabled:disabled-content';
+const CARD_CLASS =
+  'state-layer focus-ring flex min-w-0 cursor-pointer flex-col items-stretch gap-1.5 rounded-md p-1 pb-1.5 text-center transition-ui select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 disabled:cursor-not-allowed disabled:disabled-content';
 
-/** The label under a tile; the selected one takes the emphasized role, one role per branch. */
-const labelClass = (selected: boolean) =>
-  cn('text-center', selected ? 'text-label-s-emphasized text-on-surface' : 'text-label-s text-on-surface-variant');
+/** Concentric inside the 12dp card with a 4dp bezel: 12 − 4 = 8dp (`rounded-sm`). Restores
+ * `forced-color-adjust: auto` so a selected card's `forced-selected` opt-out never leaks raw
+ * palette fills into only the active tile under forced colours. */
+const PREVIEW_CLASS = 'forced-boundary forced-color-adjust-auto relative -z-10 h-14 w-full overflow-hidden rounded-sm';
+
+/** The label inside a card; `px-1` pairs with the card's 4dp bezel for 8dp horizontal clearance. */
+const labelClass = (selected: boolean) => cn('truncate px-1', selected ? 'text-label-m-emphasized' : 'text-label-m');
 
 /**
- * The theme colour picker: ten built-in palettes and the user's own, and the 配色方案 they are
- * shown in.
+ * The theme colour picker: ten static built-in palettes, the dynamic time-of-day 天空 palette and
+ * the user's own custom palette, plus the 配色方案 they are shown in.
  *
  * A screen-level component, not a design primitive — one call site, and no
  * primitive can hold it: `SelectOption` has nowhere to put a swatch, and a colour
  * you choose from a list of names is a colour you cannot see until you have
  * picked it.
  *
- * **A tile is the theme in miniature** (`PaletteTileFace`): its bar over its own page, a
+ * **Each card holds the theme in miniature** (`PaletteTileFace`): its bar over its own page, a
  * selection's pill and, under 多色, the accent's dot — the thing being chosen is a theme, which a
- * disc of one colour could only show by being cut into a pie. Selected, a check badge at its
- * top-right in that theme's own `on-primary`, and the label in the emphasized role; nothing rings
- * it, and the focus ring is the standard one.
+ * disc of one colour could only show by being cut into a pie. Selected, the card takes
+ * `secondary-container`, its preview wears a check badge at top-right in that theme's own
+ * `on-primary`, and the label takes the emphasized role; nothing rings it, and the focus ring is
+ * the standard one.
  *
  * **The tiles cannot read the tokens.** Every colour token is the *active* theme's, and
- * ten of the eleven tiles have to show a theme that is not active — so the hexes come
+ * eleven of the twelve tiles have to show a theme that is not active — so the hexes come
  * from `lib/generated/themeColors.ts` (the bar) and `lib/generated/themeFaces.ts` (the
- * rest), which `scripts/palette.mjs` writes from the same run that writes the CSS. The
- * eleventh reads the fourteen hexes `applyCustomPalette` parks on `<html>` — the same
+ * rest), which `scripts/gen/palette.mjs` writes from the same run that writes the CSS. The
+ * custom tile reads the fourteen hexes `applyCustomPalette` parks on `<html>` — the same
  * rule, not an exception to it.
  *
  * `role="radiogroup"` with a roving tab stop, because that is what a single choice
- * among eleven is: the arrows move the choice through the eleven in reading order,
+ * among twelve is: the arrows move the choice through the twelve in reading order,
  * Home and End jump to either end.
  *
  * ---------------------------------------------------------------------------
- * 配色方案, and the eleventh tile's two controls
+ * 配色方案, and the custom tile's two controls
  *
  * 配色方案 sits right under the tiles because it changes what they show — every tile's
  * selection pill and accent dot follow it — and it takes the same wipe a palette does.
  *
- * The eleventh tile and the controls under it are **separate objects with separate
- * jobs**. The tile answers *"use my colour"* — a radio like the other ten. The row
+ * The custom tile and the controls under it are **separate objects with separate
+ * jobs**. The tile answers *"use my colour"* — a radio like the other eleven. The row
  * answers *"what is my colour"*, in two ways because they are two different questions:
  * 选择颜色 opens `ColorPicker` (name a colour and its 副色相), 从图片取色 opens
  * `ImagePalettePicker` (find a pair). **Two triggers, two dialogs.** Two triggers into
@@ -142,31 +154,38 @@ const labelClass = (selected: boolean) =>
  * none of this app's tokens, speaks RGB/HSV where the system speaks HCT, and shows a
  * colour where a *theme* is being chosen.
  *
- * **The tile is disabled until a colour exists** — until then there is no eleventh
- * palette to select, so it is a tonal placeholder with a palette glyph. Disabled rather
- * than hidden (a control that vanishes is a control the user has to go looking for); the
- * arrow keys skip it, so the roving cursor never lands on a stop that does nothing.
+ * **Before a custom colour exists**, the custom tile shows a tonal placeholder with a palette
+ * glyph and stays reachable inside the radiogroup; activating it opens the colour picker directly
+ * rather than leaving a dead disabled tile.
  */
 export default function PaletteSwatches({ className }: { className?: string }) {
   const active = usePalette();
   const scheme = useScheme();
   const hues = usePaletteHues();
+  const skyPhase = useSkyPhase();
   const customSeed = useCustomSeed();
   const customAccent = useCustomAccent();
-  /* The eleventh tile's own colours, which cannot come from the tokens: those are always
+  const liveSkyPhase = skyPhaseEntry(skyPhase);
+  const skyTone = { primary: liveSkyPhase.primary, onPrimary: liveSkyPhase.onPrimary };
+  /* The custom tile's own colours, which cannot come from the tokens: those are always
      the *active* theme's. `applyCustomPalette` parks the fourteen hexes on `<html>` and
      leaves them there when you switch away — same trap the generated files keep the
-     other ten out of. The screen mounts once the session is known, never in hydration,
+     other eleven out of. The screen mounts once the session is known, never in hydration,
      so the scheme and 配色方案 hooks read the root on their first render. */
   const customTones = unpackCustomTones(useCustomTonesRaw());
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   /* The button each dialog was opened from: its wipe grows out of that one. */
   const triggers = useRef<Record<PickerId, HTMLButtonElement | null>>({ hex: null, image: null });
+  const openedTrigger = useRef<HTMLButtonElement | null>(null);
   /* A confirmed palette waiting for its dialog to finish leaving. The wipe snapshots the
      screen, so starting it at the confirm froze the leaving dialog and its scrim into the
      old theme's picture and dragged them away with it — two exits for one gesture. The
      recipe resolves while the dialog leaves, so nothing is waited for twice. */
-  const pendingPick = useRef<{ install: Promise<CustomPaletteInstall | null>; from: PickerId } | null>(null);
+  const pendingPick = useRef<{
+    install: Promise<CustomPaletteInstall | null>;
+    from: PickerId;
+    origin: HTMLButtonElement | null;
+  } | null>(null);
   /* One counter per dialog, two jobs. Non-zero is the **latch**: each dialog is
      rendered with `isOpen={false}` rather than conditionally, so `dynamic()` alone
      would fetch the chunk at mount — the latch mounts it only once it has ever
@@ -180,21 +199,53 @@ export default function PaletteSwatches({ className }: { className?: string }) {
     open: null,
     opens: { hex: 0, image: 0 },
   });
-  const openPicker = (id: PickerId) =>
+  const openPicker = (id: PickerId, trigger?: HTMLButtonElement | null) => {
+    openedTrigger.current = trigger ?? triggers.current[id];
     setPicker((p) => ({ open: id, opens: { ...p.opens, [id]: p.opens[id] + 1 } }));
+  };
   const closePicker = () => setPicker((p) => ({ ...p, open: null }));
 
-  const count = PALETTES.length + 1;
+  const skyIndex = PALETTES.length;
+  const customIndex = PALETTES.length + 1;
+  const count = PALETTES.length + 2;
+  const skySelected = active === SKY_PALETTE;
+  const customActive = active === CUSTOM_PALETTE;
+  const customSelected = Boolean(customSeed && customActive);
   /* A radiogroup with every stop at −1 is one the tab key cannot reach, which is
      what the per-tile tabIndex alone produces when nothing matches; this keeps
      the roving stop from depending on the id normalisation. */
-  const activeExists = active === CUSTOM_PALETTE || PALETTES.some((p) => p.id === active);
-  const customActive = active === CUSTOM_PALETTE;
+  const activeExists = customSelected || skySelected || PALETTES.some((p) => p.id === active);
 
   /* The recipe is ~7 KB of HCT behind a dynamic import. Warming it on mount keeps
      the resolve's `await` off the interaction's path — /settings is the only
      screen that can reach it. */
   useEffect(warmPalette, []);
+
+  /* Keep the 天空 preview tile live across hour boundaries while another theme is active. */
+  useEffect(() => {
+    if (active === SKY_PALETTE) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const arm = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        notifySkyClock();
+        arm();
+      }, msUntilNextSkyPhase());
+    };
+    const onReturn = () => {
+      if (document.visibilityState === 'hidden') return;
+      notifySkyClock();
+      arm();
+    };
+    arm();
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    return () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
+    };
+  }, [active]);
 
   /* Leaving the screen before the dialog finished leaving still applies the palette that
      was confirmed — without the wipe, whose origin is gone. */
@@ -219,7 +270,11 @@ export default function PaletteSwatches({ className }: { className?: string }) {
    * install is resolved now and applied once the dialog has gone (`applyPending`).
    */
   const confirmCustom = (spec: CustomSpec, from: PickerId) => {
-    pendingPick.current = { install: resolveCustomPalette(spec), from };
+    pendingPick.current = {
+      install: resolveCustomPalette(spec),
+      from,
+      origin: openedTrigger.current,
+    };
   };
 
   /**
@@ -236,7 +291,7 @@ export default function PaletteSwatches({ className }: { className?: string }) {
       showToast('颜色格式无法识别', 'error');
       return;
     }
-    changeCustomPalette(install, originOf(triggers.current[pending.from]));
+    changeCustomPalette(install, originOf(pending.origin ?? triggers.current[pending.from]));
   };
 
   const pick = (id: PaletteId, element: HTMLElement | null) => {
@@ -246,104 +301,194 @@ export default function PaletteSwatches({ className }: { className?: string }) {
   };
 
   const onKeyDown = (event: React.KeyboardEvent, index: number) => {
-    /* The eleventh tile is out of the cycle while it has nothing to select. */
-    const reachable = customSeed ? count : PALETTES.length;
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
     let next: number | null = null;
-    if (step !== undefined) next = (index + step + reachable) % reachable;
+    if (step !== undefined) next = (index + step + count) % count;
     else if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = reachable - 1;
+    else if (event.key === 'End') next = count - 1;
     if (next === null) return;
     event.preventDefault();
     const button = refs.current[next];
     button?.focus();
-    pick(next === PALETTES.length ? CUSTOM_PALETTE : PALETTES[next]!.id, button);
+    if (next === customIndex) {
+      if (customSeed) pick(CUSTOM_PALETTE, button);
+    } else if (next === skyIndex) {
+      pick(SKY_PALETTE, button);
+    } else {
+      pick(PALETTES[next]!.id, button);
+    }
   };
 
   return (
     <div className={cn('flex w-full flex-col gap-4', className)}>
-      {/* At most six tiles to a row (six 72px cells and their 12px gaps), so eleven fall
-          into two rows of six and five instead of ten and one left alone on the second;
-          narrower, they wrap four or three to a row on their own. */}
-      <div role="radiogroup" aria-label="主题配色" className="flex max-w-123 flex-wrap gap-3">
-        {PALETTES.map((palette, index) => {
-          const selected = palette.id === active;
-          return (
-            /* The caption is a sibling of the control rather than a child, so the
-               control is exactly the tile (`data-ripple` clips the wave to its own
-               box). The name reaches the accessibility tree through `aria-label`,
-               which is why the visible copy is hidden to AT. */
-            <div key={palette.id} className="flex w-18 flex-col items-center gap-1.5">
+      {/* Measure the settings column rather than the viewport so sidebar mode changes re-flow the
+          grid cleanly. Twelve cards fill 3 (4×3), 4 (3×4) or 6 (2×6) columns evenly across the
+          full row width at every breakpoint. */}
+      <div className="@container w-full">
+        <div
+          role="radiogroup"
+          aria-label="主题配色"
+          className="grid grid-cols-3 gap-2 @sm:grid-cols-4 @sm:gap-3 @xl:grid-cols-6"
+        >
+          {PALETTES.map((palette, index) => {
+            const selected = palette.id === active;
+            return (
               <button
+                key={palette.id}
                 ref={(node) => {
                   refs.current[index] = node;
                 }}
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                aria-label={palette.label}
-                /* One stop for the group: the selected tile, or the first if a stored id
+                /* One stop for the group: the selected card, or the first if a stored id
                    ever fails to match. Arrow keys move within it. */
                 tabIndex={selected || (!activeExists && index === 0) ? 0 : -1}
                 onClick={(event) => pick(palette.id, event.currentTarget)}
                 onKeyDown={(event) => onKeyDown(event, index)}
                 data-ripple
-                className={cn(TILE_CLASS, 'text-on-surface')}
+                style={tileRippleStyle(palette[scheme], scheme)}
+                className={cn(
+                  CARD_CLASS,
+                  selected
+                    ? 'forced-selected bg-secondary-container text-on-secondary-container'
+                    : 'forced-boundary bg-surface-container-high text-on-surface',
+                )}
               >
-                <PaletteTileFace
-                  tone={palette[scheme]}
-                  face={THEME_FACES[palette.id][scheme]}
-                  hues={hues}
-                  selected={selected}
-                />
+                <span aria-hidden="true" className={cn(PREVIEW_CLASS, 'block')}>
+                  <PaletteTileFace
+                    tone={palette[scheme]}
+                    face={THEME_FACES[palette.id][scheme]}
+                    hues={hues}
+                    selected={selected}
+                  />
+                </span>
+                <span className={labelClass(selected)}>{palette.label}</span>
               </button>
-              <span aria-hidden="true" className={labelClass(selected)}>
-                {palette.label}
-              </span>
-            </div>
-          );
-        })}
+            );
+          })}
 
-        <div className="flex w-18 flex-col items-center gap-1.5">
           <button
             ref={(node) => {
-              refs.current[PALETTES.length] = node;
+              refs.current[skyIndex] = node;
             }}
             type="button"
             role="radio"
-            aria-checked={customActive}
-            aria-label={customSeed ? `自定义 ${customSeed}` : '自定义，尚未选择颜色'}
-            disabled={!customSeed}
-            tabIndex={customActive ? 0 : -1}
-            onClick={(event) => pick(CUSTOM_PALETTE, event.currentTarget)}
-            onKeyDown={(event) => onKeyDown(event, PALETTES.length)}
+            aria-checked={skySelected}
+            aria-label={`${SKY_LABEL}（当前：${liveSkyPhase.label}）`}
+            tabIndex={skySelected ? 0 : -1}
+            onClick={(event) => pick(SKY_PALETTE, event.currentTarget)}
+            onKeyDown={(event) => onKeyDown(event, skyIndex)}
             data-ripple
+            style={tileRippleStyle(skyTone, liveSkyPhase.scheme)}
             className={cn(
-              TILE_CLASS,
-              /* With no colour chosen there is no theme to draw, so the tile takes the tone
-                 step every unselected filter control in the app takes rather than inventing
-                 a placeholder colour. */
-              customTones ? 'text-on-surface' : 'bg-surface-container-high text-on-surface-variant',
+              CARD_CLASS,
+              skySelected
+                ? 'forced-selected bg-secondary-container text-on-secondary-container'
+                : 'forced-boundary bg-surface-container-high text-on-surface',
+            )}
+          >
+            <span aria-hidden="true" className={cn(PREVIEW_CLASS, 'block')}>
+              <PaletteTileFace tone={skyTone} face={SKY_FACES[liveSkyPhase.id]} hues={hues} selected={skySelected} />
+            </span>
+            <span aria-hidden="true" className={labelClass(skySelected)}>
+              {SKY_LABEL}
+            </span>
+          </button>
+
+          <button
+            ref={(node) => {
+              refs.current[customIndex] = node;
+            }}
+            type="button"
+            role="radio"
+            aria-checked={customSelected}
+            aria-label={customSeed ? `自定义 ${customSeed}` : '自定义颜色，点击选择'}
+            tabIndex={customSelected ? 0 : -1}
+            onPointerEnter={!customSeed ? () => warmDialog('hex') : undefined}
+            onPointerDown={!customSeed ? () => warmDialog('hex') : undefined}
+            onFocus={!customSeed ? () => warmDialog('hex') : undefined}
+            onClick={(event) => {
+              if (customSeed) pick(CUSTOM_PALETTE, event.currentTarget);
+              else openPicker('hex', event.currentTarget);
+            }}
+            onKeyDown={(event) => onKeyDown(event, customIndex)}
+            data-ripple
+            style={customTones ? tileRippleStyle(customTones[scheme], scheme) : undefined}
+            className={cn(
+              CARD_CLASS,
+              customSelected
+                ? 'forced-selected bg-secondary-container text-on-secondary-container'
+                : 'forced-boundary bg-surface-container-high text-on-surface',
             )}
           >
             {customTones ? (
-              <PaletteTileFace
-                tone={customTones[scheme]}
-                face={customTones.face[scheme]}
-                hues={hues}
-                selected={customActive}
-              />
+              <span aria-hidden="true" className={cn(PREVIEW_CLASS, 'block')}>
+                <PaletteTileFace
+                  tone={customTones[scheme]}
+                  face={customTones.face[scheme]}
+                  hues={hues}
+                  selected={customSelected}
+                />
+              </span>
             ) : (
-              <span className="grid size-full place-items-center">
+              /* With no colour chosen there is no theme to draw, so the preview well steps to
+                 `surface-container-low` inside the resting `surface-container-high` card — clearly
+                 distinct in both light and dark — and opens the colour picker directly on click. */
+              <span
+                aria-hidden="true"
+                className={cn(
+                  PREVIEW_CLASS,
+                  'grid place-items-center bg-surface-container-low text-on-surface-variant',
+                )}
+              >
                 <MdPalette size={ICON.standard} />
               </span>
             )}
+            <span aria-hidden="true" className={labelClass(customSelected)}>
+              自定义
+            </span>
           </button>
-          <span aria-hidden="true" className={labelClass(customActive)}>
-            自定义
-          </span>
         </div>
       </div>
+
+      {skySelected && (
+        <div className="border-outline-variant @container flex flex-col gap-3 border-t pt-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <p className="text-label-l text-on-surface">天空时段</p>
+              <p className="text-label-m text-primary-ink tabular-nums">
+                {liveSkyPhase.label} · {skyPhaseRangeLabel(liveSkyPhase)}
+              </p>
+            </div>
+            <p className="text-body-s text-on-surface-variant mt-0.5">配色与深浅模式随时间自动变化，深浅切换已禁用</p>
+          </div>
+          <div aria-hidden="true" className="grid grid-cols-4 gap-2 @sm:grid-cols-8">
+            {SKY_PHASES_DAY_FIRST.map((phase) => {
+              const current = phase.id === liveSkyPhase.id;
+              return (
+                <div
+                  key={phase.id}
+                  className={cn(
+                    'flex min-w-0 flex-col items-stretch gap-1.5 rounded-sm p-1 pb-1.5 text-center select-none',
+                    current
+                      ? 'forced-selected bg-secondary-container text-on-secondary-container'
+                      : 'forced-boundary bg-surface-container-high text-on-surface-variant',
+                  )}
+                >
+                  <span
+                    className="forced-boundary forced-color-adjust-auto block h-5 w-full rounded-xs"
+                    style={{ background: phase.primary }}
+                  />
+                  <span className={cn('truncate px-0.5', current ? 'text-label-s-emphasized' : 'text-label-s')}>
+                    {phase.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* 配色方案, as a row: label and its line at the leading edge, the choice at the
           trailing edge. Under the tiles because it changes what they show. The rules on
@@ -370,15 +515,11 @@ export default function PaletteSwatches({ className }: { className?: string }) {
           set, and is drawn in every state. */}
       <div className="border-outline-variant flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-t pt-4">
         <div className="min-w-0 flex-auto">
-          <p className="text-label-l text-on-surface mb-0.5">自定义颜色</p>
-          <p className="text-body-m-emphasized text-on-surface">
-            {customSeed ?? '未设置'}
+          <p className="text-label-l text-on-surface">自定义颜色</p>
+          <p className="text-body-s text-on-surface-variant mt-0.5">
+            {customSeed ? <span className="font-mono tabular-nums">{customSeed}</span> : '未设置'}
             {/* The 副色相 only means something under 多色, and only once a colour exists. */}
-            {customSeed && (
-              <span className="mono:hidden text-body-m text-on-surface-variant">
-                {` · 副色相 ${accentName(customAccent)}`}
-              </span>
-            )}
+            {customSeed && <span className="mono:hidden">{` · 副色相 ${accentName(customAccent)}`}</span>}
           </p>
         </div>
         {/* Two ways in, side by side, because they are two different questions:

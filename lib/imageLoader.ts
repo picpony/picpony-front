@@ -132,7 +132,12 @@ export function toCurrentImageLine(url: string, thumb = false): string {
 function tierAttempt(
   rawUrl: string,
   tier: ImageTier,
-  { bust = false, thumb = false, retries = 0, delayMs = 0 }: {
+  {
+    bust = false,
+    thumb = false,
+    retries = 0,
+    delayMs = 0,
+  }: {
     bust?: boolean;
     thumb?: boolean;
     retries?: number;
@@ -186,11 +191,7 @@ export function createInitialAttempt(rawUrl: string, options: InitialAttemptOpti
  *   (the worker's failure also races the other two lines, so the next picture starts on the one
  *   that works); the direct rung backs off exponentially, then gives up.
  */
-export function resolveNextAttempt(
-  rawUrl: string,
-  attempt: LoadAttempt,
-  thumb = false,
-): LoadAttempt {
+export function resolveNextAttempt(rawUrl: string, attempt: LoadAttempt, thumb = false): LoadAttempt {
   if (attempt.giveUp) return attempt;
 
   if (attempt.optimized) {
@@ -202,12 +203,22 @@ export function resolveNextAttempt(
     if (forcedTier !== attempt.tier) return tierAttempt(rawUrl, forcedTier, { bust: true, thumb });
     if (attempt.retries >= DIRECT_MAX_RETRIES) return { ...attempt, giveUp: true };
     const retries = attempt.retries + 1;
-    return tierAttempt(rawUrl, attempt.tier, { bust: true, thumb, retries, delayMs: backoffDelay(retries) });
+    return tierAttempt(rawUrl, attempt.tier, {
+      bust: true,
+      thumb,
+      retries,
+      delayMs: backoffDelay(retries),
+    });
   }
 
   // 代理/CDN 层先原地重试一次（带防缓存参数，稍候再试）
   if (attempt.retries === 0 && attempt.tier < 2) {
-    return tierAttempt(rawUrl, attempt.tier, { bust: true, thumb, retries: 1, delayMs: jitter(LINE_RETRY_MS) });
+    return tierAttempt(rawUrl, attempt.tier, {
+      bust: true,
+      thumb,
+      retries: 1,
+      delayMs: jitter(LINE_RETRY_MS),
+    });
   }
 
   if (attempt.tier === 0) {
@@ -256,6 +267,64 @@ export function renditionWidth(name: RenditionName, width: number, height: numbe
   return Math.round(width * scale);
 }
 
+/** A still frame at this density does not read soft in motion; past it the bytes are wasted. */
+export const ANIMATED_MAX_DENSITY = 1.5;
+
+export interface CardImageCandidate {
+  format?: string;
+  animated?: unknown;
+  width?: number;
+  height?: number;
+  view_url?: string;
+  representations?: {
+    full?: string;
+    large?: string;
+    medium?: string;
+    small?: string;
+    thumb?: string;
+    thumb_small?: string;
+    thumb_tiny?: string;
+  };
+}
+
+/** Upper-case format string for a Derpibooru image record. */
+export function imageFormatOf(image: CardImageCandidate): string {
+  const fullUrl = image.representations?.full || image.view_url || '';
+  return (image.format || fullUrl.split(/[?#]/)[0].split('.').pop() || 'UNKNOWN').toUpperCase();
+}
+
+/**
+ * An animated non-video picture: the optimizer passes animations through unresized, so cards
+ * pick a Derpibooru rendition sized for the card instead (R12-001).
+ */
+export function isAnimatedImage(image: CardImageCandidate, format = imageFormatOf(image)): boolean {
+  if (format === 'WEBM' || format === 'MP4') return false;
+  return image.animated === true || format === 'GIF';
+}
+
+/** Best still thumbnail URL for a gallery or folder card, shared so cached covers never reload. */
+export function cardStillSource(image: CardImageCandidate): string {
+  const r = image.representations;
+  return r?.medium || r?.small || r?.thumb || r?.thumb_small || r?.thumb_tiny || r?.full || image.view_url || '';
+}
+
+/**
+ * Card image URL shared by `ImageCard` and `FolderCard`: identical still fallback and identical
+ * animated rendition selection (for `targetCssWidth > 0`) so opening/closing a folder hands off
+ * the exact same browser-cached bitmap without re-fetching.
+ */
+export function cardImageSource(
+  image: CardImageCandidate,
+  { animated, targetWidth }: { animated: boolean; targetWidth?: number },
+): string {
+  const still = cardStillSource(image);
+  if (!animated) return still;
+  if (typeof targetWidth === 'number' && targetWidth > 0) {
+    return pickRendition(image.representations, image.width || 0, image.height || 0, targetWidth) || still;
+  }
+  return image.representations?.thumb || still;
+}
+
 /**
  * The smallest rendition at least `targetWidth` wide (10% short still counts — a slightly soft
  * frame does not read in motion), from those the row carries; the largest available if none is
@@ -264,7 +333,7 @@ export function renditionWidth(name: RenditionName, width: number, height: numbe
  * R12-001).
  */
 export function pickRendition(
-  representations: Partial<Record<string, string>> | undefined,
+  representations: Partial<Record<RenditionName, string>> | undefined,
   width: number,
   height: number,
   targetWidth: number,

@@ -1,5 +1,3 @@
-import { PICPONY_API_ORIGIN } from './constants';
-
 /**
  * Joins class names, keeping only non-empty strings (repo components compose
  * classes with template literals, which leak undefined/false into the output).
@@ -24,11 +22,18 @@ export function clamp01(value: number): number {
   return clamp(value, 0, 1);
 }
 
-/** A PicPony-hosted path, made absolute, normalising the leading slash — one function because call sites hand-joined the host with several conflicting join semantics, and the URL shape must have a single answer. */
+/**
+ * Normalises a media URL: the Rust backend's same-origin media paths (`/api/v1/media/<asset>`,
+ * `/api/v1/mascots/images/<asset>`, `/api/v1/ponies/assets/...`, `/api/v1/translation/files/...`)
+ * stay same-origin paths through `app/api/v1/[...path]/route.ts`, and explicit `http(s)://` URLs
+ * pass through unchanged. Anything else (such as retired bare `/uploads/...` paths) resolves to `''`.
+ */
 export function getAssetUrl(path: string): string {
   if (!path) return '';
   if (/^https?:\/\//.test(path)) return path;
-  return `${PICPONY_API_ORIGIN}/${path.replace(/^\/+/, '')}`;
+  const bare = path.replace(/^\/+/, '');
+  if (bare.startsWith('api/v1/')) return `/${bare}`;
+  return '';
 }
 
 /** The avatar case of getAssetUrl, which tolerates a missing value. */
@@ -98,7 +103,7 @@ export function randomId(): string {
 export function validateImageFile(file: File, maxSizeMB = 5): void {
   if (!file.type.startsWith('image/')) throw new Error('请选择有效的图片文件');
   if (file.size > maxSizeMB * 1024 * 1024) {
-    throw new Error(`图片大小不能超过 ${maxSizeMB}MB`);
+    throw new Error(`图片大小不能超过 ${maxSizeMB} MB`);
   }
 }
 
@@ -140,27 +145,6 @@ export function distributeToMasonryColumns<T extends { height?: number; width?: 
   });
 
   return columnData;
-}
-
-/**
- * Encrypt track data using XOR with key 0x5A (90), then base64 encode.
- * Matches backend validation in api.php captcha_verify / production Vue captcha.
- * Track format: array of [x, relativeY, elapsedMs] points — x: slider offset in the
- * 310-wide puzzle (0..260); relativeY: clientY - startY (NOT absolute clientY);
- * elapsedMs: ms since drag start. First point is always [0, 0, 0].
- */
-export function encodeTrack(track: [number, number, number][]): string {
-  const jsonStr = JSON.stringify(track);
-  const key = 0x5a;
-  const bytes = new Uint8Array(jsonStr.length);
-  for (let i = 0; i < jsonStr.length; i++) {
-    bytes[i] = jsonStr.charCodeAt(i) ^ key;
-  }
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
 }
 
 /**

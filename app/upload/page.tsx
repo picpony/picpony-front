@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { MdBrokenImage, MdCheck, MdClose, MdCloudUpload, MdKey, MdOpenInNew, MdSettings } from 'react-icons/md';
 import Button from '@/components/Button';
-import { buttonClasses } from '@/components/buttonStyles';
+import ButtonLink from '@/components/ButtonLink';
+import Collapse from '@/components/Collapse';
 import { useConfirm } from '@/components/ConfirmDialog';
 import DropZone from '@/components/DropZone';
 import EmptyState from '@/components/EmptyState';
@@ -15,7 +15,7 @@ import PageHeader from '@/components/PageHeader';
 import ProgressBar from '@/components/ProgressBar';
 import Radio from '@/components/Radio';
 import SignInRequired from '@/components/SignInRequired';
-import Skeleton from '@/components/Skeleton';
+import { MediaLoadingPlaceholder, PageLoadingIndicator } from '@/components/LoadingIndicator';
 import TagComboField, { type TagComboFieldHandle } from '@/components/groups/TagComboField';
 import TagWell from '@/components/groups/TagWell';
 import { settingsHref } from '@/app/settings/tabs';
@@ -32,12 +32,7 @@ import { getAppScroller } from '@/lib/appScroller';
 import { readToken, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
 import { scrollAppToTop } from '@/lib/scrollTo';
-import {
-  UPLOAD_MAX_TAG_INPUT,
-  uploadDescriptionProblem,
-  uploadSourceUrl,
-  uploadTagInput,
-} from '@/lib/uploadLimits';
+import { UPLOAD_MAX_TAG_INPUT, uploadDescriptionProblem, uploadSourceUrl, uploadTagInput } from '@/lib/uploadLimits';
 import { cn } from '@/lib/utils';
 import SizeSwap from './SizeSwap';
 import UploadQuickTags from './UploadQuickTags';
@@ -91,7 +86,7 @@ function megabytes(bytes: number): string {
 
 function fileProblem(file: File): string | null {
   if (!(UPLOAD_TYPES as readonly string[]).includes(file.type)) {
-    return '不支持这种文件格式，请选择 PNG / JPG / GIF / WebP 图片或 WebM / MP4 视频';
+    return '不支持此文件格式，请选择 PNG / JPG / GIF / WebP 图片或 WebM / MP4 视频';
   }
   if (file.size > UPLOAD_MAX_BYTES) return `文件为 ${megabytes(file.size)} MB，超过 50 MB 的上限`;
   return null;
@@ -162,7 +157,9 @@ function measureMedia(file: File, url: string): Promise<MediaSize | null> {
         video.load();
       };
       video.onloadedmetadata = () =>
-        finish(video.videoWidth > 0 && video.videoHeight > 0 ? { width: video.videoWidth, height: video.videoHeight } : null);
+        finish(
+          video.videoWidth > 0 && video.videoHeight > 0 ? { width: video.videoWidth, height: video.videoHeight } : null,
+        );
       video.onerror = () => finish(null);
       video.src = url;
       return;
@@ -178,16 +175,7 @@ function measureMedia(file: File, url: string): Promise<MediaSize | null> {
 }
 
 function UploadSkeleton() {
-  return (
-    <div data-page-loading aria-hidden="true" className="space-y-6">
-      <Skeleton className="h-56 w-full rounded-md" />
-      <Skeleton className="h-10 w-3/4" />
-      <Skeleton className="h-14 w-full rounded-xs" />
-      <Skeleton className="h-14 w-full rounded-xs" />
-      <Skeleton className="h-24 w-full rounded-xs" />
-      <Skeleton className="h-14 w-full rounded-full" />
-    </div>
-  );
+  return <PageLoadingIndicator size="page" holdFooter delay={160} label="正在加载发布页…" />;
 }
 
 /**
@@ -201,11 +189,13 @@ function FilePreview({
   file,
   preview,
   disabled,
+  dragging = false,
   onRemove,
 }: {
   file: File;
   preview: Preview | null;
   disabled: boolean;
+  dragging?: boolean;
   onRemove: () => void;
 }) {
   const video = file.type.startsWith('video/');
@@ -218,7 +208,13 @@ function FilePreview({
     : undefined;
   let media: ReactNode;
   if (preview === null) {
-    media = <Skeleton className="h-48 w-64 max-w-full rounded-md" />;
+    media = (
+      <MediaLoadingPlaceholder
+        variant="contained"
+        size="md"
+        className="relative h-48 w-64 max-w-full rounded-md bg-surface-container-highest"
+      />
+    );
   } else if (video) {
     /* The video takes its own pointer events back from the zone (whose target lies behind the
        content): its controls play, pause and seek, and never open the picker (R7-007). */
@@ -231,8 +227,10 @@ function FilePreview({
       />
     );
   } else if (size) {
-    // eslint-disable-next-line @next/next/no-img-element -- a local blob preview
-    media = <img src={preview.url} alt="已选择的作品预览" className="block size-full rounded-md object-contain" />;
+    media = (
+      // eslint-disable-next-line @next/next/no-img-element -- a local blob preview
+      <img src={preview.url} alt="已选择的作品预览" className="block size-full rounded-md object-contain" />
+    );
   } else {
     media = (
       <div className="flex h-48 w-64 max-w-full flex-col items-center justify-center gap-2 rounded-md bg-surface-container-highest px-4 text-on-surface-variant forced-boundary">
@@ -257,29 +255,10 @@ function FilePreview({
           className="absolute -right-3 -top-3"
         />
       </div>
-      <p className="max-w-full text-body-s text-on-surface-variant">
+      <p className={cn('max-w-full text-body-s tabular-nums', !dragging && 'text-on-surface-variant')}>
         <span className="break-all">{file.name || '未命名文件'}</span> · {megabytes(file.size)} MB
-        <span className="block">{video ? '点击视频以外的区域可更换文件' : '点击此区域可更换文件'}</span>
+        <span className="block">{video ? '点击视频以外区域更换文件' : '点击此区域更换文件'}</span>
       </p>
-    </div>
-  );
-}
-
-/**
- * A status row that opens and closes by its own height on DefaultEffects — the offline banner's
- * arrangement — so what follows it glides instead of jumping (M1-026: the progress row pushed the
- * submit button 68px in a frame). Its content is held by the caller while it closes; closed, it
- * is out of the tab order and the accessibility tree. The clip keeps a 4px margin, so a focused
- * control at the row's edge keeps its whole ring.
- */
-function Collapse({ open, children }: { open: boolean; children: ReactNode }) {
-  return (
-    <div
-      inert={!open}
-      aria-hidden={open ? undefined : true}
-      className={cn('grid spring-default-effects transition-[grid-template-rows,opacity]', open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr] opacity-0')}
-    >
-      <div className="min-h-0 overflow-clip [overflow-clip-margin:4px]">{children}</div>
     </div>
   );
 }
@@ -292,13 +271,16 @@ function Collapse({ open, children }: { open: boolean; children: ReactNode }) {
 function OutcomeNotice({ outcome, live }: { outcome: NoticeOutcome; live: boolean }) {
   if (outcome.kind === 'unconfirmed') {
     return (
-      <div role={live ? 'alert' : undefined} className="rounded-md bg-warning-container p-4 text-body-m text-on-warning-container">
+      <div
+        role={live ? 'alert' : undefined}
+        className="rounded-md bg-warning-container p-4 text-body-m text-on-warning-container"
+      >
         <p>{outcome.message}</p>
         <a
           href={DERPI_MY_UPLOADS}
           target="_blank"
           rel="noopener noreferrer"
-          className="mt-2 inline-flex items-center gap-1 text-label-l underline underline-offset-2"
+          className="touch-target mt-2 inline-flex items-center gap-1 rounded-xs text-label-l underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
         >
           在 Derpibooru 查看我的上传
           <MdOpenInNew size={ICON.dense} aria-hidden="true" />
@@ -307,7 +289,10 @@ function OutcomeNotice({ outcome, live }: { outcome: NoticeOutcome; live: boolea
     );
   }
   return (
-    <p role={live ? 'alert' : undefined} className="rounded-md bg-error-container p-4 text-body-m text-on-error-container">
+    <p
+      role={live ? 'alert' : undefined}
+      className="rounded-md bg-error-container p-4 text-body-m text-on-error-container"
+    >
       {outcome.message}
     </p>
   );
@@ -320,7 +305,7 @@ function ProgressRow({ job, onCancel }: { job: UploadJob; onCancel: () => void }
     <div className="space-y-2">
       <div className="flex min-h-8 items-center justify-between gap-3">
         <p aria-hidden="true" className="text-body-m text-on-surface-variant">
-          {staging ? '正在上传文件' : '正在提交到 Derpibooru，请稍候'}
+          {staging ? '正在上传文件' : '正在提交到 Derpibooru…'}
           {staging && job.progress !== null && (
             <span className="ml-2 tabular-nums">{Math.round(job.progress * 100)}%</span>
           )}
@@ -361,7 +346,7 @@ export default function UploadPage() {
   const router = useRouter();
   const { confirm, confirmDialog } = useConfirm();
   const { draft, job } = useUpload(token);
-  const apiKey = typeof user?.api_key === 'string' && user.api_key.trim() ? user.api_key.trim() : null;
+  const apiKey = typeof user?.derpiApiKey === 'string' && user.derpiApiKey.trim() ? user.derpiApiKey.trim() : null;
   const username = typeof user?.username === 'string' ? user.username : undefined;
 
   const [errors, setErrors] = useState<Errors>({});
@@ -499,7 +484,8 @@ export default function UploadPage() {
   if (busy && job !== rowJob) setRowJob(job);
   const noticeOutcome = outcome && outcome.kind !== 'uploaded' && !landing ? outcome : null;
   const [notice, setNotice] = useState<{ outcome: NoticeOutcome; seq: number } | null>(null);
-  if (noticeOutcome && noticeOutcome !== notice?.outcome) setNotice({ outcome: noticeOutcome, seq: (notice?.seq ?? 0) + 1 });
+  if (noticeOutcome && noticeOutcome !== notice?.outcome)
+    setNotice({ outcome: noticeOutcome, seq: (notice?.seq ?? 0) + 1 });
 
   const chosen = useMemo(
     () => new Set(formDraft.rating ? [...formDraft.tags, formDraft.rating] : formDraft.tags),
@@ -570,12 +556,15 @@ export default function UploadPage() {
     }
     /* Focus waits on the busy button, which keeps it (a disabled field would drop it). */
     submitRef.current?.focus();
-    if (!(await confirm({
-      title: '确认发布',
-      message:
-        '作品会以你的 Derpibooru 账号直接提交到 Derpibooru。请确认你拥有作品的版权或授权、分级与标签准确，并且 Derpibooru 上还没有这张图片。多次违反上传规则可能导致 Derpibooru 账户被封禁。\n确定要发布吗？',
-      tone: 'filled',
-    }))) return;
+    if (
+      !(await confirm({
+        title: '确认发布',
+        message:
+          '作品将通过当前绑定的 Derpibooru 账号直接发布。请确认拥有版权或授权、分级与标签准确，且 Derpibooru 尚无相同作品。多次违规可能导致账号被封禁。\n确定要发布此作品吗？',
+        tone: 'filled',
+      }))
+    )
+      return;
     if (readToken() !== token) return;
     const tagInput = uploadTagInput(draft.rating, draft.tags);
     void startUpload({
@@ -587,38 +576,37 @@ export default function UploadPage() {
     });
   };
 
-  const signedIn = ready && Boolean(token);
-  const header = (
-    <PageHeader
-      title="发布图片"
-      subtitle={signedIn && apiKey ? '作品会以你的 Derpibooru 账号直接提交到 Derpibooru' : undefined}
-    />
-  );
+  const header = <PageHeader title="发布图片" />;
 
   let body;
   if (!ready) {
     body = <UploadSkeleton />;
   } else if (!token) {
-    body = <SignInRequired description="登录后即可把作品发布到 Derpibooru。" />;
+    body = <SignInRequired description="登录后即可发布作品到 Derpibooru" />;
   } else if (!apiKey) {
     body = (
       <EmptyState
         icon={<MdKey size={ICON.display} />}
         title="需要绑定 API Key"
-        description="发布作品需要绑定 Derpibooru API Key，作品会以对应的 Derpibooru 账号发布。"
+        description="发布作品需绑定 Derpibooru API Key，作品将通过对应账号发布"
         action={
-          <Link scroll={false} href={settingsHref('account')} className={buttonClasses({ variant: 'filled' })}>
-            <MdSettings aria-hidden="true" />
+          <ButtonLink href={settingsHref('account')} variant="filled" icon={<MdSettings />}>
             前往设置
-          </Link>
+          </ButtonLink>
         }
       />
     );
   } else {
     const staging = job?.phase === 'staging';
     const content = showResult ? (
-      <section aria-labelledby="upload-done" className="rounded-md bg-success-container p-8 text-center text-on-success-container">
-        <span className="mx-auto mb-4 flex size-16 items-center justify-center rounded-full bg-success-fill text-on-fill" aria-hidden="true">
+      <section
+        aria-labelledby="upload-done"
+        className="rounded-md bg-success-container p-8 text-center text-on-success-container"
+      >
+        <span
+          className="mx-auto mb-4 flex size-16 items-center justify-center rounded-full bg-success-fill text-on-fill"
+          aria-hidden="true"
+        >
           <MdCheck size={ICON.large} />
         </span>
         <h2 id="upload-done" ref={doneRef} tabIndex={-1} className="mb-2 text-title-l focus-visible:outline-hidden">
@@ -627,11 +615,11 @@ export default function UploadPage() {
         <p className="text-body-m">
           图片 ID：<span className="text-body-m-emphasized font-mono">{uploaded}</span>
         </p>
-        <p className="mb-6 mt-1 text-body-s">Derpibooru 处理完成后作品即会上架；不符合上传规则的作品不会上架。</p>
+        <p className="mb-6 mt-1 text-body-s">Derpibooru 处理完成后作品才会显示，不符合规范的作品不会通过审核</p>
         <div className="flex flex-wrap items-center justify-center gap-3">
-          <Link scroll={false} href={`/pic/${uploaded}`} className={buttonClasses({ variant: 'filled' })}>
+          <ButtonLink href={`/pic/${uploaded}`} variant="filled">
             查看图片
-          </Link>
+          </ButtonLink>
           <Button variant="tonal" onClick={() => resetUpload(token)}>
             继续发布
           </Button>
@@ -645,32 +633,45 @@ export default function UploadPage() {
             disabled={showBusy}
             accept={UPLOAD_ACCEPT}
             onFile={pickFile}
-            onReject={() => setErrors((previous) => ({
-              ...previous,
-              file: '不支持这种文件格式，请选择 PNG / JPG / GIF / WebP 图片或 WebM / MP4 视频',
-            }))}
+            onReject={() =>
+              setErrors((previous) => ({
+                ...previous,
+                file: '不支持此文件格式，请选择 PNG / JPG / GIF / WebP 图片或 WebM / MP4 视频',
+              }))
+            }
             filled={zone !== 'prompt'}
             aria-label={zone !== 'prompt' ? '更换文件' : '选择或拖拽要发布的图片或视频'}
           >
-            <SizeSwap contentKey={zone === 'preview' && preview ? `preview:${preview.url}` : zone} className="w-full">
-              {zone !== 'prompt' && formDraft.file ? (
-                <FilePreview
-                  file={zone === 'preview' && preview ? preview.file : formDraft.file}
-                  preview={zone === 'preview' ? preview : null}
-                  disabled={showBusy}
-                  onRemove={() => edit({ file: null }, ['file'])}
-                />
-              ) : (
-                <div>
-                  <MdCloudUpload size={ICON.display} className="mx-auto mb-4 text-on-surface-variant" aria-hidden="true" />
-                  <p className="mb-1 text-body-l-emphasized text-on-surface">点击选择或拖拽文件到此处</p>
-                  <p className="text-body-m text-on-surface-variant">支持 PNG / JPG / GIF / WebP / WebM / MP4，最大 50 MB</p>
-                </div>
-              )}
-            </SizeSwap>
+            {(dropState) => (
+              <SizeSwap contentKey={zone === 'preview' && preview ? `preview:${preview.url}` : zone} className="w-full">
+                {zone !== 'prompt' && formDraft.file ? (
+                  <FilePreview
+                    file={zone === 'preview' && preview ? preview.file : formDraft.file}
+                    preview={zone === 'preview' ? preview : null}
+                    disabled={showBusy}
+                    dragging={dropState === 'dragging'}
+                    onRemove={() => edit({ file: null }, ['file'])}
+                  />
+                ) : (
+                  <div>
+                    <MdCloudUpload
+                      size={ICON.display}
+                      className={cn('mx-auto mb-4', dropState !== 'dragging' && 'text-on-surface-variant')}
+                      aria-hidden="true"
+                    />
+                    <p className={cn('mb-1 text-body-l-emphasized', dropState !== 'dragging' && 'text-on-surface')}>
+                      点击选择或拖拽文件到此处
+                    </p>
+                    <p className={cn('text-body-m', dropState !== 'dragging' && 'text-on-surface-variant')}>
+                      支持 PNG / JPG / GIF / WebP / WebM / MP4，最大 50 MB
+                    </p>
+                  </div>
+                )}
+              </SizeSwap>
+            )}
           </DropZone>
           {errors.file && (
-            <p role="alert" className="mt-1.5 px-4 text-body-s text-error">
+            <p role="alert" className="mt-1 text-body-s text-error">
               {errors.file}
             </p>
           )}
@@ -685,10 +686,10 @@ export default function UploadPage() {
           }}
         >
           <fieldset ref={ratingRef} aria-describedby={errors.rating ? 'upload-rating-error' : undefined}>
-            <legend className="mb-1 text-label-l text-on-surface">
-              分级 <span className="text-on-surface-variant">（必选）</span>
+            <legend className="mb-2 text-label-l text-on-surface">
+              分级<span className="text-on-surface-variant">（必选）</span>
             </legend>
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
               {RATING_TAGS.map((rating) => (
                 <Radio
                   key={rating.tag}
@@ -706,7 +707,7 @@ export default function UploadPage() {
               ))}
             </div>
             {errors.rating && (
-              <p id="upload-rating-error" role="alert" className="mt-1 px-4 text-body-s text-error">
+              <p id="upload-rating-error" role="alert" className="mt-1 text-body-s text-error">
                 {errors.rating}
               </p>
             )}
@@ -728,7 +729,7 @@ export default function UploadPage() {
               title="已添加的标签"
               tags={formDraft.tags}
               onRemove={(tag) => edit({ tags: draft.tags.filter((item) => item !== tag) }, ['tags'])}
-              empty="还没有添加标签"
+              empty="暂无标签"
               disabled={showBusy}
             />
             <UploadQuickTags chosen={chosen} onToggle={toggleTag} disabled={showBusy} />
@@ -741,7 +742,7 @@ export default function UploadPage() {
             value={formDraft.source}
             disabled={showBusy}
             error={errors.source}
-            helper="选填。作品首次发布的地址，例如画师的个人主页"
+            helper="作品首次发布的地址（选填）"
             placeholder="https://"
             onChange={(event) => edit({ source: event.target.value }, ['source'])}
           />
@@ -754,7 +755,7 @@ export default function UploadPage() {
             error={errors.description}
             helper="选填"
             rows={3}
-            placeholder="简单介绍这件作品"
+            placeholder="介绍此作品"
             onChange={(event) => edit({ description: event.target.value }, ['description'])}
           />
 
@@ -763,7 +764,7 @@ export default function UploadPage() {
                 sentence changes is what gets said (the row's own text would announce every
                 percent, or nothing at all as it opened). */}
             <p role="status" className="sr-only">
-              {busy ? (staging ? '正在上传文件' : '正在提交到 Derpibooru，请稍候') : ''}
+              {busy ? (staging ? '正在上传文件' : '正在提交到 Derpibooru…') : ''}
             </p>
             <Collapse open={noticeOutcome !== null}>
               {notice && (
@@ -787,12 +788,17 @@ export default function UploadPage() {
               )}
             </Collapse>
             <p className="text-body-s text-on-surface-variant">
-              发布即表示你拥有作品的版权或授权，并遵守{' '}
-              <a href={DERPI_RULES} target="_blank" rel="noopener noreferrer" className="text-link underline underline-offset-2">
+              发布即表示确认拥有作品授权并遵守{' '}
+              <a
+                href={DERPI_RULES}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="prose-link focus-visible:ring-2 focus-ring"
+              >
                 Derpibooru 上传规则
                 <MdOpenInNew size={ICON.dense} className="ml-0.5 inline align-[-0.125em]" aria-hidden="true" />
               </a>
-              。Derpibooru 上已有的图片不能重复上传。
+              ，勿重复上传已有图片
             </p>
             <Button
               ref={submitRef}
@@ -804,7 +810,7 @@ export default function UploadPage() {
               icon={<MdCloudUpload />}
               className="mt-6"
             >
-              确认发布
+              发布图片
             </Button>
           </div>
         </form>
@@ -815,7 +821,7 @@ export default function UploadPage() {
        box closes: it rises from the bottom of the screen to its floor on the slow effects
        response, rather than crossing into view in a frame. */
     body = (
-      <SizeSwap contentKey={showResult ? 'result' : 'form'} shrink="slowEffects" endsPage>
+      <SizeSwap contentKey={showResult ? 'result' : 'form'} endsPage>
         {content}
       </SizeSwap>
     );

@@ -1,6 +1,6 @@
 'use client';
 
-import { HERO_BACKGROUND_SELECTOR, HERO_BACKGROUND_VISUAL_SELECTOR } from './constants';
+import { HERO_BACKGROUND_SELECTOR, HERO_BACKGROUND_VISUAL_SELECTOR, HERO_UNCLIP_SELECTOR } from './constants';
 import type { HeroRect } from './geometry';
 
 export type VisualMedia = HTMLImageElement | HTMLVideoElement;
@@ -36,10 +36,7 @@ type InlineStyleLeaseState = {
  * a fresh open) routinely want the same property on the same node; last writer
  * wins visually and releasing out of order still restores the correct value.
  */
-const inlineStyleLeases = new WeakMap<
-  HTMLElement,
-  Map<LeasedStyleProperty, InlineStyleLeaseState>
->();
+const inlineStyleLeases = new WeakMap<HTMLElement, Map<LeasedStyleProperty, InlineStyleLeaseState>>();
 
 function escapeSelector(value: string) {
   if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
@@ -68,6 +65,30 @@ export function getHeroRect(element: HTMLElement): HeroRect {
 }
 
 /**
+ * The detail's landing box with its window/counter-transform pair removed. Their sampled
+ * tracks are inverse at keyframes, but can drift between them. Measuring that drift as layout
+ * re-aims a flight at a box the resting detail will never occupy; see docs/hero.md#opening.
+ * Both window boxes fill the untransformed overlay, so the counter box supplies the complete
+ * axis-aligned projection, including the transform origins, without changing any live track.
+ */
+export function getHeroRestingDetailRect(element: HTMLElement, overlay: HTMLElement): HeroRect {
+  const rect = getHeroRect(element);
+  const unclip = overlay.querySelector<HTMLElement>(HERO_UNCLIP_SELECTOR);
+  if (!unclip?.contains(element)) return rect;
+  const projected = getHeroRect(unclip);
+  const host = getHeroRect(overlay);
+  if (Math.min(projected.width, projected.height, host.width, host.height) <= 0) return rect;
+  const scaleX = host.width / projected.width;
+  const scaleY = host.height / projected.height;
+  return {
+    left: host.left + (rect.left - projected.left) * scaleX,
+    top: host.top + (rect.top - projected.top) * scaleY,
+    width: rect.width * scaleX,
+    height: rect.height * scaleY,
+  };
+}
+
+/**
  * The corner a flyer or a container mask starts from. Read rather than assumed: the
  * gallery tile and the detail media happen to share 16dp today, and pinning either one
  * would silently break the morph the day the shape scale moves.
@@ -77,16 +98,26 @@ export function getHeroCornerRadius(element: HTMLElement) {
 }
 
 /**
+ * Whether a detail media target rides inside a sticky split pane rather than scrolling with the
+ * detail's scroller. A sticky target stays pinned to the overlay's own box while the right info
+ * feed scrolls, so an opening flyer must mount in the non-scrolling plane (`fixedAnchor`) and
+ * compositor scroll-follow must translate only the scrolling right-column blocks.
+ */
+export function isHeroTargetSticky(target: HTMLElement | null): boolean {
+  if (!target?.isConnected) return false;
+  const pane = target.closest<HTMLElement>('[data-image-detail-media-pane]');
+  if (!pane) return false;
+  return getComputedStyle(pane).position === 'sticky';
+}
+
+/**
  * Measure an element as if a transformed ancestor were at rest.
  *
  * The gallery sinks under an open detail view, so a thumbnail measured during
  * that sink reports a shrunken box. The flyer must land on the box the
  * thumbnail will occupy once the sink unwinds.
  */
-export function getHeroRectWithoutAncestorTransform(
-  element: HTMLElement,
-  ancestor: HTMLElement | null,
-): HeroRect {
+export function getHeroRectWithoutAncestorTransform(element: HTMLElement, ancestor: HTMLElement | null): HeroRect {
   const rect = getHeroRect(element);
   if (!ancestor || !ancestor.contains(element)) return rect;
   const style = getComputedStyle(ancestor);
@@ -130,13 +161,17 @@ export function findImageHeroThumbnail(imageId: number, sourceKey?: string | nul
      keeps both trees. Land in the active pane rather than the first DOM match.
      Check layout, not visibility: the flight itself hides the real thumbnail
      while its captured frame is on screen. */
-  const candidates = [...document.querySelectorAll<HTMLElement>(
-    `[data-image-hero-role="thumbnail"][data-image-hero-id="${id}"]`,
-  )].filter((candidate) => {
+  const candidates = [
+    ...document.querySelectorAll<HTMLElement>(`[data-image-hero-role="thumbnail"][data-image-hero-id="${id}"]`),
+  ].filter((candidate) => {
     /* Every enclosing pane, not only the nearest: a concealed pane keeps its layout
        (`content-visibility: hidden`), so a card in the active inner pane of a concealed outer
        one still has client rects — and reading them would lay the hidden subtree out. */
-    for (let pane = candidate.closest('[data-tab-pane]'); pane; pane = pane.parentElement?.closest('[data-tab-pane]') ?? null) {
+    for (
+      let pane = candidate.closest('[data-tab-pane]');
+      pane;
+      pane = pane.parentElement?.closest('[data-tab-pane]') ?? null
+    ) {
       if (!pane.hasAttribute('data-tab-pane-active')) return false;
     }
     return candidate.getClientRects().length > 0;
@@ -203,6 +238,54 @@ export function getMediaSize(media: VisualMedia) {
   return width > 0 && height > 0 ? { width, height } : null;
 }
 
+/**
+ * The pixels the element actually decoded, which is what a capture should be sized from.
+ *
+ * `naturalWidth` is not that for a `srcset` image: the spec makes it the *density-corrected*
+ * width, `pixels / (w-descriptor / sizes)`. A production card is `next/image` with a `w`-descriptor
+ * srcset, so a 244px card on a 2× screen that downloaded the 640px file reports `naturalWidth`
+ * 244, and a capture sized from it threw away 60% of the card's own pixels — the flyer took off
+ * blurrier than the card it left. Dev serves the card unoptimized (a bare `src`, density 1), which
+ * is why only production showed it.
+ *
+ * Same URL, bare `src`: the document's list of available images answers it synchronously with
+ * the bitmap already decoded, density 1. Where it does not (an engine without that path), the
+ * chosen candidate's `w` descriptor is the file's width, at most a few percent over when the
+ * optimizer would not upscale — and `drawImage` maps the whole bitmap either way.
+ */
+export function getMediaPixelSize(media: VisualMedia) {
+  const size = getMediaSize(media);
+  if (!size || !(media instanceof HTMLImageElement) || !media.srcset || !media.currentSrc) return size;
+  const probe = new Image();
+  probe.src = media.currentSrc;
+  if (probe.complete && probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+    if (probe.naturalWidth >= size.width) return { width: probe.naturalWidth, height: probe.naturalHeight };
+    return size;
+  }
+  probe.removeAttribute('src');
+  const descriptor = getSrcsetWidth(media.srcset, media.currentSrc);
+  if (descriptor <= size.width) return size;
+  return {
+    width: descriptor,
+    height: Math.max(1, Math.round((size.height * descriptor) / size.width)),
+  };
+}
+
+function getSrcsetWidth(srcset: string, currentSrc: string) {
+  for (const candidate of srcset.split(/,\s+/)) {
+    const [url, descriptor] = candidate.trim().split(/\s+/);
+    if (!url || !descriptor?.endsWith('w')) continue;
+    let resolved = url;
+    try {
+      resolved = new URL(url, document.baseURI).href;
+    } catch {
+      continue;
+    }
+    if (resolved === currentSrc) return Number.parseInt(descriptor, 10) || 0;
+  }
+  return 0;
+}
+
 function isPaintableVisualMedia(media: VisualMedia) {
   if (!getVisualMediaSrc(media) || !getMediaSize(media)) return false;
   if (media instanceof HTMLImageElement) return true;
@@ -225,8 +308,7 @@ function getPresentedMediaOpacity(media: VisualMedia) {
  */
 export function getVisualMedia(element: HTMLElement | null): VisualMedia | null {
   if (!element) return null;
-  const directMedia =
-    element instanceof HTMLImageElement || element instanceof HTMLVideoElement ? element : null;
+  const directMedia = element instanceof HTMLImageElement || element instanceof HTMLVideoElement ? element : null;
   const detailHost = directMedia?.hasAttribute('data-image-detail-layer')
     ? directMedia.matches('[data-image-detail-hero-active]')
       ? directMedia
@@ -240,12 +322,8 @@ export function getVisualMedia(element: HTMLElement | null): VisualMedia | null 
       ...(detailHost.matches('img[data-image-detail-layer], video[data-image-detail-layer]')
         ? [detailHost as VisualMedia]
         : []),
-      ...detailHost.querySelectorAll<VisualMedia>(
-        'img[data-image-detail-layer], video[data-image-detail-layer]',
-      ),
-    ].filter(
-      (media) => media.closest<HTMLElement>('[data-image-detail-hero-active]') === detailHost,
-    );
+      ...detailHost.querySelectorAll<VisualMedia>('img[data-image-detail-layer], video[data-image-detail-layer]'),
+    ].filter((media) => media.closest<HTMLElement>('[data-image-detail-hero-active]') === detailHost);
     const final = layers.find((media) => media.dataset.imageDetailLayer === 'final') ?? null;
     const preview = layers.find((media) => media.dataset.imageDetailLayer === 'preview') ?? null;
     const candidates = [preview, final]
@@ -429,10 +507,7 @@ export function leaseHeroCardChrome(element: HTMLElement | null): DomLease {
  * blink per open. `visibility: hidden` hides the subtree, takes the node out of the tab
  * order, and is not transitionable, so the reveal is a single frame.
  */
-export function leaseHeroRouteSealed(nodes: {
-  overlay: HTMLElement;
-  floatingBack: HTMLElement | null;
-}): DomLease {
+export function leaseHeroRouteSealed(nodes: { overlay: HTMLElement; floatingBack: HTMLElement | null }): DomLease {
   const sealed = { visibility: 'hidden', pointerEvents: 'none' } as const;
   return combineHeroLeases(
     leaseInlineStyles(nodes.overlay, sealed),

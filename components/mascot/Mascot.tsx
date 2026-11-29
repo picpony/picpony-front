@@ -1,14 +1,24 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+} from 'react';
 import { MdClose, MdExpandMore } from 'react-icons/md';
 import IconButton from '@/components/IconButton';
+import ScrollArea from '@/components/ScrollArea';
 import { useSyncedSetting } from '@/lib/settingsSync';
 import { useMediaQuery, useStoredBoolean } from '@/lib/hooks';
 import { MEDIA } from '@/lib/constants';
 import { MASCOT_KEYS, MASCOT_PIXELS, writeStored } from '@/lib/mascot/settings';
-import { SKIP, useResource } from '@/lib/resource';
-import { mascotConfig, mascotShape } from '@/lib/mascot/queries';
+import { useResource } from '@/lib/resource';
+import { mascotConfig } from '@/lib/mascot/queries';
 import { shapeHead, shapeLift, shapePath } from '@/lib/mascot/shapeModel';
 import { MOTION_SPEED_SCALE, entranceMotion, motionTier, scaledMs } from '@/lib/appearance';
 import { getAppScroller } from '@/lib/appScroller';
@@ -18,8 +28,9 @@ import { springTiming } from '@/lib/springTiming';
 import { clamp, cn } from '@/lib/utils';
 import styles from './Mascot.module.css';
 
-/** How long a hold takes to open 彩彩 AI — the original's three seconds. */
-const HOLD_MS = 3000;
+/** How long a hold takes to open 彩彩 AI. The original asked three seconds; a hold that long reads
+    as "nothing happened" on a phone, and the countdown already explains itself after 350 ms. */
+const HOLD_MS = 1500;
 /** A hold shows its countdown only once it is clearly a hold, so a tap never flashes the hint. */
 const HOLD_HINT_MS = 350;
 /** The squash shows for at least this long — scaled with the motion speed — so a tap too quick to
@@ -68,8 +79,8 @@ const dwellFor = (text: string) => Math.min(12_000, Math.max(4_500, 3_000 + text
  * **What is kept from the original**, which is the identity decision 30 asks for: the character
  * standing at the bottom-right in its own silhouette shadow; lifting under a hovering pointer and
  * squashing under a press; hopping when it speaks a tip (on a tap, or a hover on a desktop); a long
- * press — or Space held — for three seconds opening 彩彩 AI; collapsing into a small, quiet peek in
- * the corner and greeting you with 我回来啦！ when brought back; and a drag that starts on it
+ * press — or Space held — for a second and a half opening 彩彩 AI; collapsing into a small, quiet
+ * peek in the corner and greeting you with 我回来啦！ when brought back; and a drag that starts on it
  * scrolling the page instead of being swallowed.
  *
  * **What is this app's**: the motion system (springs per object, the three tiers, the speed scale,
@@ -78,11 +89,11 @@ const dwellFor = (text: string) => Math.min(12_000, Math.max(4_500, 3_000 + text
  * box, a countdown that shows the hold is working, rising above the route's bottom navigation, one
  * live region for screen readers, and leaving and returning with an animation instead of a cut.
  *
- * **The character's outline comes from the server** (`app/mascot-shape/route.ts`): the artwork's
- * host sends no CORS headers, so the page cannot read its alpha. It is the hit region — a
- * `clip-path`, which clips hit-testing with the paint, so the artwork's transparent margins and the
- * gaps between wing and tail are the page's — and it says where the head is, which is where the
- * speech bubble's tail points. Until it lands, or if it never does, an ellipse over the art stands in.
+ * **The character's outline comes directly with `GET /api/v1/mascots`** (precomputed in Rust when
+ * uploaded). It is the hit region — a `clip-path`, which clips hit-testing with the paint, so the
+ * artwork's transparent margins and the gaps between wing and tail are the page's — and it says
+ * where the head is, which is where the speech bubble's tail points. Until it lands, or if absent,
+ * an ellipse over the art stands in.
  */
 export default function Mascot({ onChat, active = true }: { onChat: () => void; active?: boolean }) {
   const selected = useSyncedSetting('mascotId');
@@ -93,7 +104,7 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
   const coarse = useMediaQuery(MEDIA.pointerCoarse);
   const collapsed = useStoredBoolean(MASCOT_KEYS.collapsed);
   const src = config.data?.enabled ? config.data.image : '';
-  const shape = useResource(mascotShape, src ? { src } : SKIP);
+  const embeddedShape = config.data?.enabled ? config.data.shape : null;
 
   const [art, setArt] = useState<{ src: string; w: number; h: number } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -118,8 +129,22 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
   const bubbleKind = useRef<Bubble['kind'] | null>(null);
   const holdFill = useRef<HTMLDivElement | null>(null);
   const meter = useRef<Animation | null>(null);
-  const hold = useRef<{ pointer: number; x: number; y: number; timer: number; hint: number; started: number; hinted: boolean } | null>(null);
-  const press = useRef<{ pointer: number; x: number; y: number; timer: number; shown: boolean } | null>(null);
+  const hold = useRef<{
+    pointer: number;
+    x: number;
+    y: number;
+    timer: number;
+    hint: number;
+    started: number;
+    hinted: boolean;
+  } | null>(null);
+  const press = useRef<{
+    pointer: number;
+    x: number;
+    y: number;
+    timer: number;
+    shown: boolean;
+  } | null>(null);
   /* When the squash went on, and when it lets go: the hop of a tap waits for the release. */
   const pressedAt = useRef(0);
   const releaseAt = useRef(0);
@@ -149,12 +174,26 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
   const visible = active && ready;
   const open = bubbleOpen && shown && !collapsed;
   /* An outline of another shape is another picture's (a stale answer, a rotated file): not used. */
-  const outline = ready && art && shape.data && Math.abs(shape.data.w / shape.data.h - aspect) < 0.05 ? shape.data : null;
+  const outline =
+    ready && art && embeddedShape && Math.abs(embeddedShape.w / embeddedShape.h - aspect) < 0.05 ? embeddedShape : null;
   const hitPath = outline ? shapePath(outline, artW, artH, coarse ? HIT_PAD.coarse : HIT_PAD.fine) : null;
   const head = outline ? shapeHead(outline) : null;
   const reach = Math.max(0, ((coarse ? TOUCH_FLOOR.coarse : TOUCH_FLOOR.fine) - TOOLS_PX) / 2);
   const toolsLift = outline
-    ? Math.ceil(shapeLift(outline, artW, artH, { left: artW + TOOLS_OUT - TOOLS_PX - reach, right: artW + TOOLS_OUT + reach, top: -TOOLS_OUT - reach, bottom: TOOLS_PX - TOOLS_OUT + reach }, TOOLS_GAP))
+    ? Math.ceil(
+        shapeLift(
+          outline,
+          artW,
+          artH,
+          {
+            left: artW + TOOLS_OUT - TOOLS_PX - reach,
+            right: artW + TOOLS_OUT + reach,
+            top: -TOOLS_OUT - reach,
+            bottom: TOOLS_PX - TOOLS_OUT + reach,
+          },
+          TOOLS_GAP,
+        ),
+      )
     : 0;
 
   useLayoutEffect(() => {
@@ -164,9 +203,8 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
     toolsAt.current = coarse ? null : toolsLift;
   }, [head, coarse, toolsLift]);
 
-  /* Arrive and leave on the tier's terms. The first appearance is volunteered by the app — an
-     entrance — so 入场动画 off makes the figure simply be there; leaving and returning with a
-     route or an overlay is the tier's business and always animates (AGENTS: 入场动画). */
+  /* Entrance preferences gate the first appearance; later visibility changes use the motion tier.
+     See docs/motion-system.md#entrance-and-splash. */
   useEffect(() => {
     if (!visible) {
       const frame = requestAnimationFrame(() => setShown(false));
@@ -181,7 +219,10 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
       setShown(true);
       if (skip) settle = requestAnimationFrame(() => requestAnimationFrame(() => setInstant(false)));
     });
-    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(settle); };
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(settle);
+    };
   }, [visible]);
 
   /* Away (another route's media, a dialog, the keyboard) or collapsed, nothing is in progress.
@@ -189,26 +230,48 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
      an effect reading a function before its declaration is a bail-out for the React Compiler. */
   useEffect(() => {
     if (active && !collapsed) return;
-    if (hold.current) { clearTimeout(hold.current.timer); clearTimeout(hold.current.hint); hold.current = null; }
-    if (press.current) { clearTimeout(press.current.timer); press.current = null; }
-    if (pending.current) { clearTimeout(pending.current.timer); pending.current = null; }
+    if (hold.current) {
+      clearTimeout(hold.current.timer);
+      clearTimeout(hold.current.hint);
+      hold.current = null;
+    }
+    if (press.current) {
+      clearTimeout(press.current.timer);
+      press.current = null;
+    }
+    if (pending.current) {
+      clearTimeout(pending.current.timer);
+      pending.current = null;
+    }
     clearTimeout(releaseTimer.current);
     clearTimeout(hopTimer.current);
     clearTimeout(dismissTimer.current);
     releaseAt.current = 0;
     pressedAt.current = 0;
-    if (openNow.current) { openNow.current = false; closedAt.current = performance.now(); }
-    queueMicrotask(() => { setPressed(false); setBubbleOpen(false); });
+    if (openNow.current) {
+      openNow.current = false;
+      closedAt.current = performance.now();
+    }
+    queueMicrotask(() => {
+      setPressed(false);
+      setBubbleOpen(false);
+    });
   }, [active, collapsed]);
 
-  useEffect(() => () => {
-    if (hold.current) { clearTimeout(hold.current.timer); clearTimeout(hold.current.hint); }
-    if (press.current) clearTimeout(press.current.timer);
-    if (pending.current) clearTimeout(pending.current.timer);
-    clearTimeout(releaseTimer.current);
-    clearTimeout(hopTimer.current);
-    clearTimeout(dismissTimer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (hold.current) {
+        clearTimeout(hold.current.timer);
+        clearTimeout(hold.current.hint);
+      }
+      if (press.current) clearTimeout(press.current.timer);
+      if (pending.current) clearTimeout(pending.current.timer);
+      clearTimeout(releaseTimer.current);
+      clearTimeout(hopTimer.current);
+      clearTimeout(dismissTimer.current);
+    },
+    [],
+  );
 
   /* Where the bubble stands, measured each time it is given something to say, since its own width
      decides it: centred over the head where the scroller allows, never past the art's right edge,
@@ -243,7 +306,10 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
 
   function closeBubble() {
     clearTimeout(dismissTimer.current);
-    if (pending.current) { clearTimeout(pending.current.timer); pending.current = null; }
+    if (pending.current) {
+      clearTimeout(pending.current.timer);
+      pending.current = null;
+    }
     if (!openNow.current) return;
     openNow.current = false;
     closedAt.current = performance.now();
@@ -279,30 +345,39 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
       queueMicrotask(() => setAnnouncement(next.text));
       scheduleDismiss(next.text);
     };
-    const wait = closedAt.current + scaledMs(SPRING_MS.fastEffects) - performance.now();
+    const wait = closedAt.current + scaledMs(SPRING_MS.fastEffects, 'ambient') - performance.now();
     if (wait > 0) pending.current = { timer: window.setTimeout(reveal, wait), kind: next.kind };
     else reveal();
   }
 
-  /* The hop when it speaks: up on the fast spatial spring, then down on the expressive one, whose
-     small overshoot is the landing. Its own box (`.react`), because the pose's CSS transition would
+  /* The hop when it speaks: up and down on the fast spatial spring, whose overshoot is the spring
+     in the jump and the give of the landing. Its own box (`.react`), because the pose's CSS transition would
      outrank a WAAPI animation on the same element. After a tap it waits for the squash to let go,
      so the release springs into the hop. The reduced tier's spring substitution removes the
      overshoot and keeps a 6px rise; the off tier keeps the figure still. */
   function leap() {
     const node = reaction.current;
-    if (!node || motionTier() === 'off') return;
+    if (!node || motionTier('ambient') === 'off') return;
     for (const running of node.getAnimations()) running.cancel();
-    const up = springTiming('fastSpatial');
-    const down = springTiming('expressiveFastSpatial');
-    const lift = node.animate([{ transform: 'none' }, { transform: 'translateY(-6px) scale(1.05)' }], { duration: up.duration, easing: up.easing, fill: 'forwards' });
+    const up = springTiming('fastSpatial', 'ambient');
+    const down = springTiming('fastSpatial', 'ambient');
+    const lift = node.animate([{ transform: 'none' }, { transform: 'translateY(-6px) scale(1.05)' }], {
+      duration: up.duration,
+      easing: up.easing,
+      fill: 'forwards',
+    });
     lift.finished
       .then(() => {
-        const land = node.animate([{ transform: 'translateY(-6px) scale(1.05)' }, { transform: 'none' }], { duration: down.duration, easing: down.easing });
+        const land = node.animate([{ transform: 'translateY(-6px) scale(1.05)' }, { transform: 'none' }], {
+          duration: down.duration,
+          easing: down.easing,
+        });
         lift.cancel();
         return land.finished;
       })
-      .catch(() => { /* Cancelled by the next hop, which has already taken over. */ });
+      .catch(() => {
+        /* Cancelled by the next hop, which has already taken over. */
+      });
   }
   function hop() {
     clearTimeout(hopTimer.current);
@@ -347,16 +422,19 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
       spoken = true;
       node?.removeEventListener('transitionend', onEnd);
       window.clearTimeout(bound);
-      present({ kind: 'tip', text: '我回来啦！' });
+      present({ kind: 'tip', text: '我回来啦' });
     };
     const onEnd = (event: TransitionEvent) => {
       if (event.target === node && event.propertyName === 'transform') greet();
     };
     node?.addEventListener('transitionend', onEnd);
-    const bound = window.setTimeout(greet, motionTier() === 'off' ? 0 : SPRING_MS.defaultSpatial * MOTION_SPEED_SCALE.slow + 50);
+    const bound = window.setTimeout(
+      greet,
+      motionTier('ambient') === 'off' ? 0 : SPRING_MS.defaultSpatial * MOTION_SPEED_SCALE.slow + 50,
+    );
   }
 
-  /* ---- The hold: three seconds to 彩彩 AI ---------------------------------------------------- */
+  /* ---- The hold: 1.5s to 彩彩 AI ------------------------------------------------------------- */
 
   /** `started` is the pressing event's own time stamp, on the clock `performance.now()` reads. */
   function beginHold(pointer: number, x: number, y: number, started: number) {
@@ -392,13 +470,17 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
 
   /* The countdown starts where the hold already is — the hint appears 350ms in — and runs to the
      end of the hold on a linear clock, because it *is* that clock: a determinate meter of elapsed
-     time, which every tier shows (AGENTS: under 关闭 a determinate meter still shows its value). */
+     time, whose value remains visible on every tier (docs/motion-system.md#reduced-and-off-behaviour). */
   useEffect(() => {
     const fill = holdFill.current;
     const current = hold.current;
     if (!fill || !open || bubble?.kind !== 'hold' || !current) return;
     meter.current?.cancel();
-    const animation = fill.animate([{ transform: 'translateX(-100%)' }, { transform: 'translateX(0)' }], { duration: HOLD_MS, easing: 'linear', fill: 'forwards' });
+    const animation = fill.animate([{ transform: 'translateX(-100%)' }, { transform: 'translateX(0)' }], {
+      duration: HOLD_MS,
+      easing: 'linear',
+      fill: 'forwards',
+    });
     animation.currentTime = Math.min(HOLD_MS, performance.now() - current.started);
     meter.current = animation;
     /* Let go, the meter stays where the hold left it while the bubble fades: cancelled, it snapped
@@ -425,8 +507,18 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
   function beginPress(event: PointerEvent<HTMLElement>) {
     endPress('cancel');
     const touch = event.pointerType === 'touch';
-    const current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, timer: 0, shown: !touch };
-    if (touch) current.timer = window.setTimeout(() => { current.shown = true; pressIn(); }, TOUCH_PRESS_DELAY_MS);
+    const current = {
+      pointer: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      timer: 0,
+      shown: !touch,
+    };
+    if (touch)
+      current.timer = window.setTimeout(() => {
+        current.shown = true;
+        pressIn();
+      }, TOUCH_PRESS_DELAY_MS);
     else pressIn();
     press.current = current;
   }
@@ -443,7 +535,7 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
     }
     if (current && !current.shown) pressIn();
     if (!pressedAt.current) return;
-    const left = pressedAt.current + scaledMs(MIN_PRESS_MS) - performance.now();
+    const left = pressedAt.current + scaledMs(MIN_PRESS_MS, 'ambient') - performance.now();
     if (left <= 0) {
       letGo();
       return;
@@ -492,20 +584,27 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
       visit. A tap is the way to ask for another. */
   function onPointerEnter(event: PointerEvent<HTMLElement>) {
     if (event.pointerType !== 'mouse' || collapsed) return;
-    if (performance.now() - leftAt.current < scaledMs(HOVER_GRACE_MS)) return;
+    if (performance.now() - leftAt.current < scaledMs(HOVER_GRACE_MS, 'ambient')) return;
     if (pending.current || (openNow.current && bubbleKind.current === 'tip')) return;
     if (window.matchMedia(`(hover: hover) and ${MEDIA.pointerFine}`).matches) speak();
   }
 
   function onClick(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail === 0) swallow.current = false;
-    if (swallow.current) { swallow.current = false; return; }
+    if (swallow.current) {
+      swallow.current = false;
+      return;
+    }
     if (collapsed) expand();
     else speak();
   }
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.key === 'Enter') swallow.current = false;
-    if (event.key === 'Escape') { endHold(); closeBubble(); return; }
+    if (event.key === 'Escape') {
+      endHold();
+      closeBubble();
+      return;
+    }
     if (event.key === ' ' && !collapsed) {
       event.preventDefault();
       if (event.repeat) return;
@@ -526,28 +625,36 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
   if (!src || failed === src) return null;
 
   return (
-    <div className={cn(styles.dock, 'z-page-chrome')}>
+    <div data-mascot-dock="" className={cn(styles.dock, 'z-page-chrome')}>
       <div className={styles.lift}>
         <div
           ref={stage}
           data-mascot=""
           data-state={shown ? 'shown' : 'hidden'}
+          data-motion-category="ambient"
           data-pressed={pressed ? '' : undefined}
           data-speaking={open ? '' : undefined}
           aria-hidden={!shown || undefined}
           inert={!shown || undefined}
-          className={cn(styles.stage, collapsed ? styles.collapsed : styles.expanded, instant && styles.instant, 'group')}
-          style={{
-            '--box-w': `${artW}px`,
-            '--box-h': `${artH}px`,
-            '--plate': `${PLATE_PX}px`,
-            '--art-w': `${artW}px`,
-            '--art-h': `${artH}px`,
-            '--peek': String(peek),
-            '--peek-x': `${peekX}px`,
-            '--peek-y': `${peekY}px`,
-            '--tools-lift': `${toolsLift}px`,
-          } as CSSProperties}
+          className={cn(
+            styles.stage,
+            collapsed ? styles.collapsed : styles.expanded,
+            instant && styles.instant,
+            'group',
+          )}
+          style={
+            {
+              '--box-w': `${artW}px`,
+              '--box-h': `${artH}px`,
+              '--plate': `${PLATE_PX}px`,
+              '--art-w': `${artW}px`,
+              '--art-h': `${artH}px`,
+              '--peek': String(peek),
+              '--peek-x': `${peekX}px`,
+              '--peek-y': `${peekY}px`,
+              '--tools-lift': `${toolsLift}px`,
+            } as CSSProperties
+          }
         >
           <div
             ref={bubbleNode}
@@ -556,20 +663,34 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
             aria-hidden={!open || undefined}
             className={cn(styles.bubble, 'rounded-lg bg-surface-container text-on-surface forced-boundary')}
             onPointerEnter={() => clearTimeout(dismissTimer.current)}
-            onPointerLeave={() => { if (bubble?.kind === 'tip' && openNow.current) scheduleDismiss(bubble.text); }}
+            onPointerLeave={() => {
+              if (bubble?.kind === 'tip' && openNow.current) scheduleDismiss(bubble.text);
+            }}
             onFocus={() => clearTimeout(dismissTimer.current)}
-            onBlur={() => { if (bubble?.kind === 'tip' && openNow.current) scheduleDismiss(bubble.text); }}
+            onBlur={() => {
+              if (bubble?.kind === 'tip' && openNow.current) scheduleDismiss(bubble.text);
+            }}
           >
             {bubble?.kind === 'hold' ? (
               <div className="w-56 max-w-full px-4 py-3">
                 <p className="text-body-m">{bubble.text}</p>
-                <div className={cn(styles.holdTrack, 'mt-2.5 bg-secondary-container')}>
+                <div className={cn(styles.holdTrack, 'mt-2 bg-secondary-container')}>
                   <div ref={holdFill} className={cn(styles.holdFill, 'bg-secondary')} />
                 </div>
               </div>
             ) : (
-              <div className="flex items-start gap-1 py-2 pl-4 pr-1">
-                <p className={cn(styles.bubbleBody, 'popover-scrollbar min-w-0 flex-1 py-1.5 text-body-m wrap-anywhere')}>{bubble?.text}</p>
+              <div className="flex items-start gap-1 py-2 pl-4 pr-2">
+                <ScrollArea
+                  as="p"
+                  axis="y"
+                  className="flex min-w-0 flex-1"
+                  viewportClassName={cn(
+                    styles.bubbleBody,
+                    'popover-scrollbar min-w-0 flex-1 overscroll-y-contain py-1.5 text-body-m wrap-anywhere',
+                  )}
+                >
+                  {bubble?.text}
+                </ScrollArea>
                 <IconButton dismiss size="sm" aria-label="关闭吉祥物对话" onClick={closeBubble} icon={<MdClose />} />
               </div>
             )}
@@ -581,9 +702,12 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
             data-ripple={collapsed ? 'inner' : undefined}
             /* The ring keeps a band of the page's surface inside it: the figure stands over whatever
                the page shows, a picture included, and the band gives the ring the edge it has
-               everywhere else (G1-022; AGENTS → Focus). */
-            className={cn(styles.control, 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-ring')}
-            aria-label={collapsed ? '展开吉祥物' : '与彩彩互动，长按或按住空格 3 秒打开彩彩 AI'}
+               everywhere else (docs/design/colour.md#focus). */
+            className={cn(
+              styles.control,
+              'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-ring',
+            )}
+            aria-label={collapsed ? '展开吉祥物' : '吉祥物（长按或按住空格打开彩彩 AI）'}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
@@ -594,10 +718,18 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
             onClick={onClick}
             onKeyDown={onKeyDown}
             onKeyUp={onKeyUp}
-            onBlur={() => { endHold(); endPress('cancel'); }}
+            onBlur={() => {
+              endHold();
+              endPress('cancel');
+            }}
           >
-            {/* The plate is the collapsed control's ripple host: a FAB's press. */}
-            <span data-ripple-host="" className={cn(styles.plate, 'bg-surface-container-high text-on-surface shadow-e3')} aria-hidden="true" />
+            {/* The plate is the collapsed control's ripple host, aligned with `IconButton variant="quiet"`:
+                neutral circle at rest, tonal rounded square under a pointer, tighter corners on press. */}
+            <span
+              data-ripple-host=""
+              className={cn(styles.plate, 'bg-surface-container-highest text-on-surface forced-boundary shadow-e2')}
+              aria-hidden="true"
+            />
             <span
               className={styles.hit}
               style={hitPath && !collapsed ? { clipPath: `path('${hitPath}')` } : undefined}
@@ -636,13 +768,15 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
             </span>
           </button>
 
-          {/* Tucks the figure into its plate: the chevron that collapses a docked player into its mini
-              form, on the tonal container an action sitting over content takes. */}
+          {/* Tucks the figure into its plate: aligned with the detail page's pinned page actions
+              (`quiet`, neutral disc at rest becoming the tonal rounded square under a pointer). */}
           <div className={cn(styles.tools, 'hover-reveal')} inert={collapsed || undefined}>
-            <IconButton variant="tonal" size="sm" aria-label="收起吉祥物" onClick={collapse} icon={<MdExpandMore />} />
+            <IconButton variant="quiet" size="sm" aria-label="收起吉祥物" onClick={collapse} icon={<MdExpandMore />} />
           </div>
 
-          <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
+          <p className="sr-only" role="status" aria-live="polite">
+            {announcement}
+          </p>
         </div>
       </div>
     </div>

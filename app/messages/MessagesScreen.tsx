@@ -32,7 +32,11 @@ import {
 const TAB_CHOICE_WAIT_MS = 800;
 
 function byTab(counts: UnreadBreakdown): UnreadByTab {
-  return { notification: counts.notifications, interaction: counts.interactions, chat: counts.messages };
+  return {
+    notification: counts.notifications,
+    interaction: counts.interactions,
+    chat: counts.messages,
+  };
 }
 
 /** A positive user id off the address, or `null`. */
@@ -97,7 +101,7 @@ function dropQueuedAddress() {
  *
  * **It opens on the tab with something unread** (R6-015) — the one you were last on if it has
  * some, else the first that has any — unless a link names a tab (`?tab=`) or a person
- * (`?to=` / `?user=`, which opens that conversation at once). With nothing unread it opens where
+ * (`?to=`, which opens that conversation at once). With nothing unread it opens where
  * you were last, or on 公告. The bell used to land on 公告 while the unread messages waited two
  * tabs away.
  *
@@ -129,7 +133,7 @@ export default function MessagesScreen({ token }: { token: string | null }) {
   const searchParams = useSearchParams();
   const tabParam = searchParams.get('tab');
   const requestedTab = isMessagesTab(tabParam) ? tabParam : null;
-  const linkedUser = userIdParam(searchParams.get('to') ?? searchParams.get('user'));
+  const linkedUser = userIdParam(searchParams.get('to'));
 
   const [storedTab, setStoredTab] = useScreenState<MessagesTab | null>('messages:tab', null);
   const unread = useResource(unreadCounts, token ? { token } : SKIP);
@@ -182,11 +186,7 @@ export default function MessagesScreen({ token }: { token: string | null }) {
 
   /* Signed in on the spot, the request is opened — once the screen is quiet (the sign-in
      dialog gone), so the tab changes in view. */
-  const quiet = useSyncExternalStore(
-    token && pending ? subscribeScreenQuiet : noSubscription,
-    isScreenQuiet,
-    notQuiet,
-  );
+  const quiet = useSyncExternalStore(token && pending ? subscribeScreenQuiet : noSubscription, isScreenQuiet, notQuiet);
   if (token && pending && quiet) {
     setPending(null);
     if (pending.user !== null) setTarget(pending.user);
@@ -238,7 +238,7 @@ export default function MessagesScreen({ token }: { token: string | null }) {
        screen reader's virtual cursor and for a stray tap alike. */
     <div className="mx-auto max-w-4xl" inert={screenOpen || undefined}>
       <PageHeader title="消息" />
-      <Tabs className="mb-3" value={shown} onChange={selectTab} label="消息分类" tabs={tabs} />
+      <Tabs className="mb-6" value={shown} onChange={selectTab} label="消息分类" tabs={tabs} />
       {tab === null ? (
         <ListRowsSkeleton />
       ) : (

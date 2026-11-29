@@ -15,18 +15,17 @@ import { derpiTagCounts, tagSubscriptions, unreadCounts } from '@/lib/resources'
 
 /**
  * The tag-subscription sync: the only way the backend learns that a subscribed tag gained
- * pictures, and so the source of every `[tag_subscription|…]` notification.
+ * pictures, and so the source of every tag-subscription update notification.
  *
- * One run, as the original front end's `Ln()`: read the list; for each fifty, read their live
- * counts from Derpibooru and report the ones found (`sync_tag_subscriptions`, all under one
- * `sync_token`); then `finalize_tag_subscription_sync`, which compares, raises each updated
+ * One run: read the list; for each fifty, read their live counts from Derpibooru and report the
+ * ones found (`POST /me/tag-subscription-syncs`, all under one `sync_id`); then
+ * `POST /me/tag-subscription-syncs/{sync_id}/completion`, which compares, raises each updated
  * subscription's count of new pictures and writes its notification; re-read the list.
  *
- * **When**, also the original's: once per tab session and account — at load and right after a
- * sign-in — then every ten minutes while the tab is in view, and on returning to it, never
- * twice within a minute. The stamp lives in `sessionStorage` under the original's key, so a
- * reload does not sync again inside the ten minutes (the original lost its clock on a reload
- * and synced on the first return to the tab).
+ * **When**: once per tab session and account — at load and right after a sign-in — then every ten
+ * minutes while the tab is in view, and on returning to it, never twice within a minute. The stamp
+ * lives in `sessionStorage` keyed by a non-reversible fingerprint of the bearer token (never the
+ * raw token itself), so a reload does not sync again inside the ten minutes.
  *
  * **Never on the critical path, never a storm.** The shell schedules it on an idle callback;
  * Derpibooru's reads are background-priority on its lane (which can never take a screen's last
@@ -34,25 +33,36 @@ import { derpiTagCounts, tagSubscriptions, unreadCounts } from '@/lib/resources'
  * schedule rather than retrying; and a run whose account signed out midway stops writing.
  */
 
-/** The original front end's `sessionStorage` key, per token. Holds when the last run finished. */
-const STAMP_PREFIX = 'tag_subscription_sync_v2_';
+/** Canonical `sessionStorage` key prefix for per-session sync timestamps. */
+const STAMP_PREFIX = 'picpony_tag_subscription_sync:';
 /** Between two runs while the tab is in view. */
 export const SYNC_PERIOD_MS = 10 * 60 * 1000;
 /** The least time between two attempts for one account, failed ones included. */
 export const SYNC_MIN_GAP_MS = 60 * 1000;
 
-function stampKey(token: string) {
-  return `${STAMP_PREFIX}${token}`;
+/** Non-reversible 64-bit FNV-1a hex fingerprint so raw bearer tokens never appear in `sessionStorage` keys. */
+function tokenFingerprint(token: string): string {
+  let hi = 0x811c9dc5;
+  let lo = 0xcbf29ce4;
+  for (let i = 0; i < token.length; i += 1) {
+    const code = token.charCodeAt(i);
+    hi = Math.imul(hi ^ code, 0x01000193) >>> 0;
+    lo = Math.imul(lo ^ (code + i), 0x01000193) >>> 0;
+  }
+  return `${hi.toString(16).padStart(8, '0')}${lo.toString(16).padStart(8, '0')}`;
+}
+
+export function syncStampKey(token: string): string {
+  return `${STAMP_PREFIX}${tokenFingerprint(token)}`;
 }
 
 /** When the last successful run for `token` finished in this tab session, or `null`. */
 export function lastSyncAt(token: string): number | null {
   try {
-    const raw = sessionStorage.getItem(stampKey(token));
+    const raw = sessionStorage.getItem(syncStampKey(token));
     if (raw === null) return null;
     const at = Number(raw);
-    /* The original wrote "1" — a run happened this session, time unknown: as old as it gets. */
-    return Number.isFinite(at) ? at : 0;
+    return Number.isFinite(at) && at > 0 ? at : null;
   } catch {
     return null;
   }
@@ -60,7 +70,7 @@ export function lastSyncAt(token: string): number | null {
 
 function stamp(token: string, at: number) {
   try {
-    sessionStorage.setItem(stampKey(token), String(at));
+    sessionStorage.setItem(syncStampKey(token), String(at));
   } catch {
     /* Storage refused: the next load syncs again, which costs requests, not correctness. */
   }
@@ -125,7 +135,7 @@ async function run(token: string, now: () => number): Promise<SyncResult> {
     for (const entry of batch) {
       const count = counts[normaliseTagName(entry.tagName)];
       if (typeof count !== 'number') continue;
-      updates.push({ tag_name: entry.tagName, image_count: count });
+      updates.push({ subscription_id: entry.id, image_count: count });
       if (count !== entry.imageCount) moved = true;
     }
     if (updates.length === 0) continue;
@@ -150,7 +160,8 @@ async function run(token: string, now: () => number): Promise<SyncResult> {
   /* The new counts, and — when there are any — the notifications that came with them. A run that
      found every count where the list already had it changed nothing the list shows, and the shell
      has just read it: a second read would only repeat the drawer's. */
-  if (updatedTags > 0 || moved) void tagSubscriptions.read({ token }, { force: true, priority: 'background' }).catch(() => {});
+  if (updatedTags > 0 || moved)
+    void tagSubscriptions.read({ token }, { force: true, priority: 'background' }).catch(() => {});
   if (updatedTags > 0) unreadCounts.expire({ token });
   return { ok: true, updatedTags };
 }
@@ -172,7 +183,9 @@ export function syncTagSubscriptionsNow(token: string, now: () => number = Date.
  * run nor the handler (a toast) may leave an unhandled rejection behind (G3-016).
  */
 export function attemptSync(token: string, onResult: (result: SyncResult) => void): Promise<void> {
-  return syncTagSubscriptionsNow(token).then(onResult).catch(() => {});
+  return syncTagSubscriptionsNow(token)
+    .then(onResult)
+    .catch(() => {});
 }
 
 /** The first run of a tab session for this account: due when nothing has run yet. */

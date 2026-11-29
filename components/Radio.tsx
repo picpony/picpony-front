@@ -1,6 +1,7 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { startCenteredRipple } from '@/lib/ripple';
 import { cn } from '@/lib/utils';
 
 interface RadioProps {
@@ -49,19 +50,29 @@ export default function Radio({
   tone = 'neutral',
   'aria-label': ariaLabel,
 }: RadioProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const rippleHostRef = useRef<HTMLSpanElement>(null);
   return (
     <label
+      data-ripple-own=""
+      onPointerDown={(event) => {
+        if (disabled) return;
+        startCenteredRipple(event.nativeEvent, rippleHostRef.current, () =>
+          Boolean(inputRef.current?.matches(':disabled')),
+        );
+      }}
       className={cn(
-        'group/radio flex items-center gap-2 select-none',
+        'group/radio inline-flex min-w-0 max-w-full items-center gap-3 select-none touch-manipulation',
+        Boolean(label) && 'touch-target pointer-coarse:min-h-12',
         disabled ? 'cursor-not-allowed disabled-content' : 'cursor-pointer',
         className,
       )}
     >
-      {/* `touch-target` on the dial, not on the label: when there is a label the
-          whole label is already the hit area, and when there is not, this is the
-          only thing to hit. Safe here — no `data-ripple` to clip the overflow. */}
-      <span className="touch-target relative flex h-5 w-5 shrink-0 items-center justify-center">
+      {/* `touch-target` on the dial when bare; with a label the label itself holds the
+          coarse-pointer 48dp floor so wrapped rows never overlap hit boxes. */}
+      <span className={cn('relative flex h-5 w-5 shrink-0 items-center justify-center', !label && 'touch-target')}>
         <input
+          ref={inputRef}
           type="radio"
           name={name}
           value={value}
@@ -72,25 +83,32 @@ export default function Radio({
           className="peer sr-only"
         />
         <span
+          ref={rippleHostRef}
           aria-hidden="true"
           className={cn(
-            /* 150ms `standard`, the same clock the `state-layer` utility uses.
-               The three selection controls all paint this 40dp circle by hand
-               (the utility keys on the element's own `:hover` and the circle has
-               to light from a hover anywhere on the label), so they have to
-               agree with it explicitly — one object, one clock. */
-            'pointer-events-none absolute size-10 rounded-full bg-current opacity-0 transition-opacity duration-state ease-[var(--ease-standard)]',
+            /* The 40dp state-layer and press-wave circle (same structure as `Checkbox` and
+               `ToggleSwitch`), clipped and isolated here so `touch-target` on the parent dial
+               stays intact. The dial itself takes `primary-ink` when selected (regardless of
+               label tone), so the centred press wave carries `ripple-primary`. */
+            'ripple-primary pointer-events-none absolute isolate size-10 overflow-hidden rounded-full',
             checked ? 'text-primary-ink' : 'text-on-surface',
-            !disabled &&
-              'group-hover/radio:opacity-[var(--md-sys-state-hover-opacity)] group-active/radio:opacity-[var(--md-sys-state-pressed-opacity)] peer-focus-visible:opacity-[var(--md-sys-state-focus-opacity)]',
           )}
-        />
+        >
+          <span
+            className={cn(
+              'absolute inset-0 rounded-full bg-current opacity-0 transition-opacity spring-fast-effects',
+              !disabled &&
+                'group-hover/radio:opacity-[var(--md-sys-state-hover-opacity)] no-motion:group-active/radio:opacity-[var(--md-sys-state-pressed-opacity)] group-has-[:focus-visible]/radio:opacity-[var(--md-sys-state-focus-opacity)]',
+            )}
+          />
+        </span>
         <span
           aria-hidden="true"
           className={cn(
-            'relative h-5 w-5 rounded-full border-2 spring-fast-effects transition-[border-color] pointer-events-none',
+            /* The ring's colour on DefaultEffects, as `RadioButton.kt`'s `animateColorAsState`. */
+            'relative h-5 w-5 rounded-full border-2 spring-default-effects transition-[border-color,box-shadow] pointer-events-none',
             /* The outline half comes back under forced colors, where the ring is not painted. */
-            'peer-focus-visible:ring-2 peer-focus-visible:focus-ring peer-focus-visible:outline-hidden',
+            'peer-focus-visible:ring-2 peer-focus-visible:focus-ring peer-focus-visible:outline-hidden forced-colors:peer-focus-visible:outline-solid forced-colors:peer-focus-visible:outline-2 forced-colors:peer-focus-visible:outline-offset-2 forced-colors:peer-focus-visible:outline-[color:Highlight]',
             checked ? 'border-primary-ink forced-colors:border-[color:Highlight]' : 'border-on-surface-variant',
           )}
         />
@@ -110,7 +128,7 @@ export default function Radio({
             /* A painted mark, so forced colors repaints it in the system highlight
                rather than flattening it — and the selection with it. */
             'bg-primary-ink pointer-events-none absolute h-3 w-3 rounded-full forced-mark',
-            '[transition:scale_var(--duration-spring-expressive-fast-spatial)_var(--ease-spring-expressive-spatial-fast),opacity_var(--duration-spring-fast-effects)_var(--ease-spring-effects)]',
+            '[transition:scale_var(--duration-spring-fast-spatial)_var(--ease-spring-fast-spatial),opacity_var(--duration-spring-fast-effects)_var(--ease-spring-effects)]',
             checked ? 'scale-100 opacity-100' : 'scale-0 opacity-0',
           )}
         />

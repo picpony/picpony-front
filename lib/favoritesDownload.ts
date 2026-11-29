@@ -37,7 +37,7 @@ import { ZipWriter, uniqueEntryName } from '@/lib/zip';
 const STALL_MS = 20_000;
 const TRANSFER_MS = 45_000;
 /** The slowest average a transfer may keep once past `TRANSFER_MS`: each byte buys this much time. */
-const MIN_RATE_BYTES_PER_MS = 128 * 1024 / 1000;
+const MIN_RATE_BYTES_PER_MS = (128 * 1024) / 1000;
 const PROBE_MS = 8_000;
 
 type Line = 'worker' | 'cdn' | 'direct';
@@ -85,7 +85,11 @@ export async function probeLines(lines: readonly Line[], signal?: AbortSignal): 
   const answers = await Promise.all(
     lines.map(async (line) => {
       try {
-        const response = await fetchWithin(`${onLine(IMAGE_PROBE_URL, line)}${line === 'direct' ? '?' : '&'}_t=${Date.now()}`, PROBE_MS, signal);
+        const response = await fetchWithin(
+          `${onLine(IMAGE_PROBE_URL, line)}${line === 'direct' ? '?' : '&'}_t=${Date.now()}`,
+          PROBE_MS,
+          signal,
+        );
         void response.body?.cancel().catch(() => {});
         return response.ok ? line : null;
       } catch {
@@ -120,7 +124,11 @@ async function readBytes(url: string, signal?: AbortSignal): Promise<Uint8Array>
   let overall = setTimeout(timeout, transferBudgetMs(0));
   let stall = setTimeout(() => controller.abort(new DOMException('stalled', 'TimeoutError')), STALL_MS);
   try {
-    const response = await fetch(url, { mode: 'cors', credentials: 'omit', signal: controller.signal });
+    const response = await fetch(url, {
+      mode: 'cors',
+      credentials: 'omit',
+      signal: controller.signal,
+    });
     if (!response.ok || !isMedia(response)) {
       void response.body?.cancel().catch(() => {});
       throw new Error(`HTTP ${response.status}`);
@@ -178,7 +186,11 @@ export async function packFavourites(
     signal,
     onProgress,
     lines: given,
-  }: { signal?: AbortSignal; onProgress?: (done: number, failed: number, total: number) => void; lines?: readonly Line[] } = {},
+  }: {
+    signal?: AbortSignal;
+    onProgress?: (done: number, failed: number, total: number) => void;
+    lines?: readonly Line[];
+  } = {},
 ): Promise<ZipOutcome> {
   signal?.throwIfAborted();
   if (images.length === 0) return { packed: 0, failed: 0, cancelled: false, archive: null };
@@ -230,7 +242,8 @@ export function planArchives<T extends Packable>(images: readonly T[]): T[][] {
   let current: T[] = [];
   let bytes = 0;
   for (const image of images) {
-    const size = typeof image.size === 'number' && Number.isFinite(image.size) && image.size > 0 ? image.size : UNKNOWN_SIZE;
+    const size =
+      typeof image.size === 'number' && Number.isFinite(image.size) && image.size > 0 ? image.size : UNKNOWN_SIZE;
     if (current.length > 0 && (current.length >= ARCHIVE_LIMIT || bytes + size > ARCHIVE_BYTES)) {
       plan.push(current);
       current = [];

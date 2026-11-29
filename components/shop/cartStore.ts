@@ -36,12 +36,11 @@ type CartBook = Record<string, CartLine[]>;
 const UPDATED = 'picpony_cart_updated';
 const EMPTY: readonly CartLine[] = Object.freeze([]);
 
-/** The account a cart belongs to: the session's id, or its name when an old session has none. */
-export function cartAccount(user: Readonly<Record<string, unknown>> | null | undefined): string | null {
+/** The account a cart belongs to, keyed by the session's numeric user id. */
+export function cartAccount(user: { readonly id?: unknown } | null | undefined): string | null {
   if (!user) return null;
   const id = Number(user.id);
-  if (Number.isSafeInteger(id) && id > 0) return `id:${id}`;
-  return typeof user.username === 'string' && user.username.trim() ? `name:${user.username.trim()}` : null;
+  return Number.isSafeInteger(id) && id > 0 ? `id:${id}` : null;
 }
 
 function lineOf(value: unknown): CartLine | null {
@@ -196,9 +195,14 @@ export function removeFromCart(account: string, ids: readonly number[]): boolean
 /** Consume only the purchased quantities; additions made while checkout waited stay in the cart. */
 export function consumeFromCart(account: string, bought: readonly { id: number; quantity: number }[]): boolean {
   const quantities = new Map(bought.map((line) => [line.id, line.quantity]));
-  return update(account, (lines) => lines.map((line) => ({
-    ...line, quantity: line.quantity - (quantities.get(line.id) ?? 0),
-  })).filter((line) => line.quantity > 0));
+  return update(account, (lines) =>
+    lines
+      .map((line) => ({
+        ...line,
+        quantity: line.quantity - (quantities.get(line.id) ?? 0),
+      }))
+      .filter((line) => line.quantity > 0),
+  );
 }
 
 /** What a refused write says, wherever in the cart it happens. */

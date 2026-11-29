@@ -1,3 +1,4 @@
+import { sharedFolderHref } from '@/lib/favorites';
 import { getRawImageUrl } from '@/lib/imageLoader';
 import type {
   Announcement,
@@ -10,122 +11,92 @@ import type {
   NotificationPage,
 } from '@/lib/types/message';
 import type { ImageRepresentation } from '@/lib/types/image';
-import { ApiError } from './errors';
-import { listOf, pageCount, picponyPostJson, picponyRequest, readEnvelope } from './http';
+import { api, seg } from './http';
+import { createCursorPager, type CursorPage } from './cursorPages';
 import { sanitizeAnnouncements } from './picpony';
+import { randomId } from '@/lib/utils';
 
 /*
- * The inbox and direct messages: PicPony's messaging actions as **strict** reads — a normalised
- * page of rows or an `ApiError`, never `{ success: false }` for a caller to forget to check —
- * plus the two writes and the share-card wire format.
+ * The inbox and direct messages over the Rust backend (`/api/v1`): strict reads — a normalised
+ * page of rows or an `ApiError` — plus the writes and the share-card wire format.
  *
- * Every read that polls or that another person changes (a conversation, the contact list, the
- * notification lists) is `no-store`: a cached answer is the one thing a poll must not get.
+ * The backend pages these lists by cursor (`before` / `next_cursor`, newest first) and reports
+ * no totals; the screens page by number, so `lib/api/cursorPages.ts` keeps each list's cursors
+ * and `totalPages` is the pages known to exist. Reading no longer marks anything read on the
+ * server: a conversation's page 1 and the notices on screen are marked with their own writes.
+ *
+ * Every read that polls or that another person changes is `no-store`.
  */
 
 // ---------------------------------------------------------------------------
-// Normalising rows
+// The backend's rows (src/pg/messages.rs, src/pg/notices.rs, src/pg/profiles.rs)
 // ---------------------------------------------------------------------------
 
-type Row = Record<string, unknown>;
-
-/** Only objects survive into a list — a `null` row would crash the first `.id` read. */
-function objects(value: unknown): Row[] {
-  return listOf<unknown>(value).filter((row): row is Row => row !== null && typeof row === 'object');
+interface WireUser {
+  id: number;
+  username: string;
+  avatar: string | null;
 }
 
-/** A positive integer id off the wire (numbers and numeric strings both occur), or `null`. */
-function idOf(value: unknown): number | null {
-  const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
-  return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : null;
-}
-
-function text(value: unknown): string {
-  return typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '';
-}
-
-function optionalText(value: unknown): string | null {
-  const s = text(value).trim();
-  return s ? s : null;
-}
-
-/** `is_read` and friends: `1`, `'1'` and `true` all mean yes. */
-function flag(value: unknown): number {
-  return value === true || value === 1 || value === '1' ? 1 : 0;
-}
-
-function countOf(value: unknown): number {
-  const n = Number(value);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-}
-
-/** The list a read exists to deliver: a success without it is a failure, never an empty list. */
-function listField(data: Row, field: string): Row[] {
-  if (!Array.isArray(data[field])) throw new ApiError('invalid');
-  return objects(data[field]);
-}
-
-/** The last-message preview, under whichever name the backend used. */
-const LAST_MESSAGE_FIELDS = ['last_message', 'last_msg', 'last_content', 'last_msg_content'] as const;
-
-function toContact(row: Row): Contact | null {
-  const id = idOf(row.id);
-  if (id === null) return null;
-  const contact: Contact = {
-    id,
-    username: optionalText(row.username) ?? optionalText(row.name) ?? `用户 ${id}`,
-    avatar: optionalText(row.avatar),
-    last_msg_time: text(row.last_msg_time),
-    unread_count: countOf(row.unread_count),
-  };
-  for (const field of LAST_MESSAGE_FIELDS) {
-    const value = row[field];
-    if (typeof value === 'string') {
-      contact.last_message = value;
-      break;
-    }
-  }
-  return contact;
-}
-
-function toMessage(row: Row): Message | null {
-  const id = idOf(row.id);
-  const sender = idOf(row.sender_id);
-  if (id === null || sender === null) return null;
-  return {
-    id,
-    sender_id: sender,
-    receiver_id: idOf(row.receiver_id) ?? 0,
-    content: text(row.content),
-    is_read: flag(row.is_read),
-    created_at: text(row.created_at),
-    sender_name: optionalText(row.sender_name) ?? '',
-    sender_avatar: optionalText(row.sender_avatar),
+interface WireContact {
+  /** The conversation's newest message id — the list's cursor, not the person. */
+  id: number;
+  user_id: number;
+  username: string;
+  avatar: string | null;
+  experience: number;
+  last_message_at: string;
+  unread_count: number;
+  /** The conversation's newest message: its first 120 characters, as stored (sanitizer entities included). */
+  last_message: {
+    id: number;
+    sender_id: number;
+    preview: string;
+    truncated: boolean;
+    created_at: string;
   };
 }
 
-function toNotification(row: Row): Notification | null {
-  const id = idOf(row.id);
-  if (id === null) return null;
-  return {
-    id,
-    title: text(row.title),
-    content: text(row.content),
-    is_read: flag(row.is_read),
-    created_at: text(row.created_at),
-  };
+interface WireMessage {
+  id: number;
+  sender_id: number;
+  receiver_id: number;
+  content: string;
+  read_at: string | null;
+  created_at: string;
+  sender: WireUser;
 }
 
-function toChatUser(row: Row): ChatUser | null {
-  const id = idOf(row.id);
-  const username = optionalText(row.username) ?? optionalText(row.name);
-  if (id === null || !username) return null;
-  return { id, username, avatar: optionalText(row.avatar) };
+interface WireNotification {
+  id: number;
+  kind: 'system' | 'interaction' | 'announcement';
+  title: string;
+  content: string;
+  important: boolean;
+  broadcast: boolean;
+  created_at: string;
+  /** Always `true` for a signed-out read. */
+  read: boolean;
 }
 
-function present<T>(value: T | null): value is T {
-  return value !== null;
+interface WireAnnouncement {
+  id: number;
+  version: string;
+  title: string;
+  content: string;
+  created_at: string;
 }
+
+type Keyset<K extends string, T> = { [key in K]: T[] } & { next_cursor: number | null };
+
+const pager = createCursorPager();
+
+/** 公告 ten to a page, as the screen always showed them. */
+const ANNOUNCEMENT_PAGE = 10;
+const NOTIFICATION_PAGE = 20;
+const CONVERSATION_PAGE = 50;
+/** The contact list is one page: the backend's largest. */
+const CONTACT_PAGE = 100;
 
 // ---------------------------------------------------------------------------
 // Reads
@@ -133,22 +104,35 @@ function present<T>(value: T | null): value is T {
 
 /** 公告: public, paged. Bodies are sanitised here, the same way the pop-up's are. */
 export async function readAnnouncementHistory(page: number, signal?: AbortSignal): Promise<AnnouncementPage> {
-  const data = await readEnvelope<Row>(
-    await picponyRequest('get_announcement_history', { query: { page }, signal }),
+  const result = await pager.read(
+    'announcements',
+    page,
+    async (before, s): Promise<CursorPage<WireAnnouncement>> => {
+      const data = await api<Keyset<'announcements', WireAnnouncement>>('GET', '/announcements', {
+        query: { before, limit: ANNOUNCEMENT_PAGE },
+        signal: s,
+      });
+      return { rows: data.announcements, next: data.next_cursor };
+    },
+    signal,
   );
-  const rows = listField(data, 'announcements')
-    .map((row): Announcement | null => {
-      const id = idOf(row.id);
-      if (id === null) return null;
-      return { id, version: text(row.version), title: text(row.title), content: text(row.content), date: text(row.date) };
-    })
-    .filter(present);
-  return { announcements: await sanitizeAnnouncements(rows), totalPages: pageCount(data.total_pages) };
+  const rows: Announcement[] = result.rows.map((row) => ({
+    id: row.id,
+    version: row.version,
+    title: row.title,
+    content: row.content,
+    date: row.created_at,
+  }));
+  return { announcements: await sanitizeAnnouncements(rows), totalPages: result.totalPages };
 }
 
 /**
  * 系统 or 互动, paged. The system list is public — a signed-out visitor reads the site-wide
- * notices without a token, as the original front end did — while the interaction list needs one.
+ * notices without a token — while the interaction list needs one.
+ *
+ * 系统 is every notice that is not an interaction: the backend's `system` and `announcement`
+ * kinds, which its unread count also counts together — asked for as `exclude_kind=interaction`,
+ * so every page is a full one.
  */
 export async function readNotifications(
   token: string | null,
@@ -156,38 +140,73 @@ export async function readNotifications(
   page: number,
   signal?: AbortSignal,
 ): Promise<NotificationPage> {
-  const data = await readEnvelope<Row>(
-    await picponyRequest('get_notifications', {
-      token: token ?? undefined,
-      query: { type, page },
-      cache: 'no-store',
-      signal,
-    }),
+  const result = await pager.read(
+    `notifications:${token ?? 'guest'}:${type}`,
+    page,
+    async (before, s) => {
+      const data = await api<Keyset<'notifications', WireNotification>>('GET', '/notifications', {
+        token: token ?? undefined,
+        query: {
+          before,
+          limit: NOTIFICATION_PAGE,
+          ...(type === 'interaction' ? { kind: 'interaction' } : { exclude_kind: 'interaction' }),
+        },
+        cache: 'no-store',
+        signal: s,
+      });
+      return { rows: data.notifications, next: data.next_cursor };
+    },
+    signal,
   );
   return {
-    notifications: listField(data, 'notifications').map(toNotification).filter(present),
-    totalPages: pageCount(data.total_pages),
+    notifications: result.rows.map((row): Notification => ({
+      id: row.id,
+      title: row.title,
+      content: row.content,
+      read: row.read,
+      created_at: row.created_at,
+    })),
+    totalPages: result.totalPages,
   };
 }
 
-export async function readRecentContacts(token: string, signal?: AbortSignal): Promise<Contact[]> {
-  const data = await readEnvelope<Row>(
-    await picponyRequest('get_recent_contacts', { token, cache: 'no-store', signal }),
-  );
-  const seen = new Set<number>();
-  return listField(data, 'contacts')
-    .map(toContact)
-    .filter((contact): contact is Contact => {
-      if (!contact || seen.has(contact.id)) return false;
-      seen.add(contact.id);
-      return true;
-    });
+/** Marks notices read (1–100 ids, the backend's bound). Resolves with how many changed. */
+export async function markNotificationsRead(token: string, ids: readonly number[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  const data = await api<{ marked: number }>('POST', '/me/notifications/read-receipts', {
+    token,
+    json: { ids: ids.slice(0, 100) },
+  });
+  return data.marked;
 }
 
 /**
- * One page of the conversation with `withUserId`, oldest first. Page 1 is the newest messages;
- * reading it also marks the other side's messages read, server-side. A body without `has_more`
- * is a conversation that fits one page.
+ * The people the account has conversations with, the most recent first, each with the start of
+ * the newest message (`last_message.preview`, at most 120 characters, `truncated` when cut) — the
+ * row turns it into one line (`contactPreview` in `app/messages/messageText.ts`).
+ */
+export async function readRecentContacts(token: string, signal?: AbortSignal): Promise<Contact[]> {
+  const data = await api<Keyset<'contacts', WireContact>>('GET', '/me/contacts', {
+    token,
+    query: { limit: CONTACT_PAGE },
+    cache: 'no-store',
+    signal,
+  });
+  return data.contacts.map((row) => ({
+    id: row.user_id,
+    username: row.username,
+    avatar: row.avatar,
+    last_msg_time: row.last_message_at,
+    unread_count: row.unread_count,
+    last_message: row.last_message.preview,
+    last_message_truncated: row.last_message.truncated,
+  }));
+}
+
+/**
+ * One page of the conversation with `withUserId`, oldest first (the backend's own order). Page 1
+ * is the newest messages; reading it marks the other side's messages on it read, with the
+ * backend's read receipt — a read does not do that by itself any more.
  */
 export async function readConversation(
   token: string,
@@ -195,40 +214,60 @@ export async function readConversation(
   page: number,
   signal?: AbortSignal,
 ): Promise<ConversationPage> {
-  const data = await readEnvelope<Row>(
-    await picponyRequest('get_messages', {
-      token,
-      query: { with_user_id: withUserId, page },
-      cache: 'no-store',
-      signal,
-    }),
+  const result = await pager.read(
+    `conversation:${token}:${withUserId}`,
+    page,
+    async (before, s) => {
+      const data = await api<Keyset<'messages', WireMessage>>('GET', `/me/conversations/${seg(withUserId)}/messages`, {
+        token,
+        query: { before, limit: CONVERSATION_PAGE },
+        cache: 'no-store',
+        signal: s,
+      });
+      return { rows: data.messages, next: data.next_cursor };
+    },
+    signal,
   );
-  const messages = listField(data, 'messages').map(toMessage).filter(present);
-  /* Oldest first, whatever order the page arrived in: the thread appends at the bottom. Ids are
-     the backend's auto-increment, so they order a conversation without parsing a clock. */
-  messages.sort((a, b) => a.id - b.id);
+  if (result.page === 1) {
+    let upTo = 0;
+    for (const row of result.rows)
+      if (row.sender_id === withUserId && row.read_at === null) upTo = Math.max(upTo, row.id);
+    /* Awaited, so the screen's badge correction (and its re-read of the count) comes after the
+       receipt rather than racing it; never fatal to the read itself. */
+    if (upTo > 0) {
+      await api('POST', `/me/conversations/${seg(withUserId)}/read-receipts`, {
+        token,
+        json: { up_to: upTo },
+      }).catch(() => {});
+    }
+  }
   return {
-    messages,
-    hasMore: data.has_more === true || data.has_more === 1 || data.has_more === '1',
-    page: idOf(data.page) ?? page,
+    messages: result.rows.map((row): Message => ({
+      id: row.id,
+      sender_id: row.sender_id,
+      receiver_id: row.receiver_id,
+      content: row.content,
+      read_at: row.read_at,
+      created_at: row.created_at,
+      sender_name: row.sender.username,
+      sender_avatar: row.sender.avatar,
+    })),
+    hasMore: result.hasMore,
+    page: result.page,
   };
 }
 
-/** `search_users`: people to start a conversation with. The body has used both field names. */
+/** People to start a conversation with, by name. */
 export async function searchUsers(token: string, keyword: string, signal?: AbortSignal): Promise<ChatUser[]> {
-  const data = await readEnvelope<Row>(
-    await picponyRequest('search_users', { token, query: { kw: keyword }, signal }),
-  );
-  const list = Array.isArray(data.users) ? data.users : Array.isArray(data.results) ? data.results : null;
-  if (!list) throw new ApiError('invalid');
-  const seen = new Set<number>();
-  return objects(list)
-    .map(toChatUser)
-    .filter((user): user is ChatUser => {
-      if (!user || seen.has(user.id)) return false;
-      seen.add(user.id);
-      return true;
-    });
+  const data = await api<{
+    users: (WireUser & { experience: number })[];
+    next_cursor: number | null;
+  }>('GET', '/users', {
+    token,
+    query: { keyword, limit: 20 },
+    signal,
+  });
+  return data.users.map(({ id, username, avatar }) => ({ id, username, avatar }));
 }
 
 // ---------------------------------------------------------------------------
@@ -237,31 +276,45 @@ export async function searchUsers(token: string, keyword: string, signal?: Abort
 
 /**
  * Send one message. Resolves once the server has accepted it and throws `ApiError` otherwise —
- * the refusal's own sentence (a rate limit, a blocked recipient) is the error's message. No
- * deadline, like every write: aborting a POST does not stop the server acting on it.
+ * the refusal's own sentence is the error's message. No deadline, like every write.
+ *
+ * `idempotencyKey` names this one send: a retry of the same message passes the same key, so a
+ * send whose answer was lost is not written twice; a new message gets a new one.
  */
-export async function sendMessage(token: string, receiverId: number, content: string): Promise<void> {
-  await readEnvelope(await picponyPostJson('send_message', { receiver_id: receiverId, content }, { token }));
+export async function sendMessage(
+  token: string,
+  receiverId: number,
+  content: string,
+  idempotencyKey: string = randomId(),
+): Promise<void> {
+  await api('POST', `/me/conversations/${seg(receiverId)}/messages`, {
+    token,
+    json: { content },
+    idempotencyKey,
+  });
 }
 
 // ---------------------------------------------------------------------------
-// Share cards — the original front end's wire format, verbatim
+// Share cards
 // ---------------------------------------------------------------------------
 
 /**
  * Something shared into a conversation as a card. The content of the message *is* the card:
  *
  *     [image_share:<imageId>:<encodeURIComponent(thumbUrl)>]
- *     [fave_folder_share:<encodeURIComponent(ownerUsername)>:<folderId>:<encodeURIComponent(folderName)>]
+ *     [fave_folder_share:<ownerId>:<folderId>:<encodeURIComponent(folderName)>]
  *     [privacy_space_share:<ownerId>:<ownerName>]
- *
- * Byte for byte what the original front end sends and matches (its patterns are anchored to the
- * whole message), so a card sent from either front end renders as a card in both.
  */
 export type ShareTarget =
   | { kind: 'image'; imageId: number; thumbUrl: string }
-  | { kind: 'fave-folder'; ownerUsername: string; folderId: number; folderName: string }
+  | { kind: 'fave-folder'; ownerId: number; folderId: number; folderName: string }
   | { kind: 'privacy-space'; ownerId: number; ownerName: string };
+
+/** A positive integer id out of a card's digits, or `null`. */
+function idOf(digits: string): number | null {
+  const n = Number(digits);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
 
 function safeDecode(value: string): string {
   try {
@@ -297,16 +350,15 @@ export function encodeShare(target: ShareTarget): string {
     case 'image':
       return `[image_share:${target.imageId}:${encodeURIComponent(absoluteImageUrl(target.thumbUrl))}]`;
     case 'fave-folder':
-      return `[fave_folder_share:${encodeURIComponent(target.ownerUsername)}:${target.folderId}:${encodeURIComponent(target.folderName)}]`;
+      return `[fave_folder_share:${target.ownerId}:${target.folderId}:${encodeURIComponent(target.folderName)}]`;
     case 'privacy-space':
-      /* Not encoded, as the original sends it; a closing bracket would end the card early, so it
-         is the one character that cannot pass. */
+      /* A closing bracket would end the card early, so it is replaced with a full-width bracket. */
       return `[privacy_space_share:${target.ownerId}:${target.ownerName.replace(/\]/g, '］')}]`;
   }
 }
 
 const IMAGE_SHARE = /^\[image_share:(\d+):(.*)\]$/;
-const FOLDER_SHARE = /^\[fave_folder_share:([^:]+):(\d+):(.*)\]$/;
+const FOLDER_SHARE = /^\[fave_folder_share:(\d+):(\d+):(.*)\]$/;
 const PRIVACY_SHARE = /^\[privacy_space_share:(\d+):([^\]]+)\]$/;
 
 /** The card a message is, or `null` for an ordinary message. */
@@ -326,11 +378,12 @@ export function parseShare(content: string): ShareTarget | null {
   }
   match = FOLDER_SHARE.exec(value);
   if (match) {
+    const ownerId = idOf(match[1]);
     const folderId = idOf(match[2]);
-    if (folderId === null) return null;
+    if (ownerId === null || folderId === null) return null;
     return {
       kind: 'fave-folder',
-      ownerUsername: safeDecode(match[1]),
+      ownerId,
       folderId,
       folderName: safeDecode(match[3]) || '收藏夹',
     };
@@ -339,15 +392,15 @@ export function parseShare(content: string): ShareTarget | null {
 }
 
 /**
- * Where a card leads. The folder route is `/favorites/shared/[username]/[folderId]`, and the
- * privacy space's `/favorites/privacy/[ownerId]` — both built with the favourites screens.
+ * Where a card leads. The folder route is `/favorites/shared/[ownerId]/[folderId]`, and the
+ * privacy space's `/favorites/privacy/[ownerId]`.
  */
 export function shareHref(target: ShareTarget): string {
   switch (target.kind) {
     case 'image':
       return `/pic/${target.imageId}`;
     case 'fave-folder':
-      return `/favorites/shared/${encodeURIComponent(target.ownerUsername)}/${target.folderId}`;
+      return sharedFolderHref(target.ownerId, target.folderId);
     case 'privacy-space':
       return `/favorites/privacy/${target.ownerId}`;
   }

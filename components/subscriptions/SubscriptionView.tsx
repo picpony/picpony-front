@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import { MdImage, MdSearch, MdSettings } from 'react-icons/md';
 import Button from '@/components/Button';
 import EmptyState from '@/components/EmptyState';
@@ -12,7 +11,7 @@ import MasonryGrid from '@/components/MasonryGrid';
 import PageBack from '@/components/PageBack';
 import Pagination from '@/components/Pagination';
 import Skeleton from '@/components/Skeleton';
-import { buttonClasses } from '@/components/buttonStyles';
+import ButtonLink from '@/components/ButtonLink';
 import FollowHeight from '@/components/FollowHeight';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { normaliseTagName } from '@/lib/api/tagSubscriptions';
@@ -28,7 +27,7 @@ import { useScreenStateFor } from '@/lib/screenState';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import { cn } from '@/lib/utils';
 import { findSubscription, markSubscriptionSeen } from './actions';
-import { SUBSCRIPTION_PER_PAGE, subscriptionPages } from './href';
+import { SUBSCRIPTION_PER_PAGE, subscriptionPages } from '@/lib/subscriptionHref';
 import NameFade from './NameFade';
 import SubscribeButton from './SubscribeButton';
 import { useTagNames } from './useTagNames';
@@ -76,11 +75,9 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
 
   const fp = useBrowsingFingerprint();
   const [page, setPage] = useScreenStateFor('subscription:page', `${scope}\n${contentFilter}`, 1);
-  const read = useResource(
-    tagGallery,
-    ready && tag ? { tag, page, perPage: PER_PAGE, contentFilter, fp } : SKIP,
-    { keepPrevious: `${scope}\n${contentFilter}\n${fp}` },
-  );
+  const read = useResource(tagGallery, ready && tag ? { tag, page, perPage: PER_PAGE, contentFilter, fp } : SKIP, {
+    keepPrevious: `${scope}\n${contentFilter}\n${fp}`,
+  });
 
   const [grid, setGrid] = useState<HTMLDivElement | null>(null);
   const [rows, setRows] = useState<HTMLDivElement | null>(null);
@@ -91,7 +88,9 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
   const listKey = `subscription:${scope}:${contentFilter}:${fp}`;
   const readPage = useCallback(
     async (target: number) =>
-      (await tagGallery.read({ tag, page: target, perPage: PER_PAGE, contentFilter, fp })).images.map((image) => image.id),
+      (await tagGallery.read({ tag, page: target, perPage: PER_PAGE, contentFilter, fp })).images.map(
+        (image) => image.id,
+      ),
     [tag, contentFilter, fp],
   );
   const reveal = useListReveal(readPage, page, setPage, () => grid);
@@ -107,7 +106,13 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
             current: { ids: images.map((image) => image.id), previews: images, totalPages },
             pageSize: PER_PAGE,
             fetchPage: async (target) => {
-              const result = await tagGallery.read({ tag, page: target, perPage: PER_PAGE, contentFilter, fp });
+              const result = await tagGallery.read({
+                tag,
+                page: target,
+                perPage: PER_PAGE,
+                contentFilter,
+                fp,
+              });
               return {
                 ids: result.images.map((image) => image.id),
                 previews: result.images,
@@ -127,11 +132,12 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
     status = <Skeleton className="inline-block h-4 w-48 align-middle" />;
   } else if (subscription) {
     const fresh = arrived ?? subscription.newCount;
-    status = fresh > 0
-      ? `自上次查看新增 ${formatCount(fresh)} 张 · 记录 ${formatCount(subscription.imageCount)} 张`
-      : `暂无新图片 · 记录 ${formatCount(subscription.imageCount)} 张`;
+    status =
+      fresh > 0
+        ? `自上次查看新增 ${formatCount(fresh)} 张 · 记录 ${formatCount(subscription.imageCount)} 张`
+        : `暂无新图片 · 记录 ${formatCount(subscription.imageCount)} 张`;
   } else {
-    status = token ? '未订阅此标签，订阅后有新图片时会通知你' : '登录并订阅后，有新图片时会通知你';
+    status = token ? '未订阅此标签' : '登录后可订阅此标签';
   }
 
   const failedTurn = read.isPrevious && Boolean(read.error);
@@ -146,7 +152,7 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
       />
     ) : (
       <div data-page-loading>
-        <ImageGridSkeleton count={PER_PAGE} />
+        <ImageGridSkeleton />
       </div>
     );
   } else if (read.data.images.length === 0 && !read.isPrevious) {
@@ -154,20 +160,23 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
       page > 1 ? (
         <EmptyState
           size="pane"
-          title="这一页没有图片"
-          action={<Button variant="tonal" onClick={() => setPage(1)}>回到第一页</Button>}
+          title="此页暂无图片"
+          action={
+            <Button variant="tonal" onClick={() => setPage(1)}>
+              回到第一页
+            </Button>
+          }
         />
       ) : (
         <EmptyState
           size="pane"
           icon={<MdImage size={ICON.display} />}
           title="暂无可显示的图片"
-          description="此标签下没有图片，或者都在当前的内容筛选设置之外"
+          description="在当前内容筛选设置下，此标签暂无可显示的图片"
           action={
-            <Link scroll={false} href="/settings" className={buttonClasses({ variant: 'tonal' })}>
-              <MdSettings aria-hidden="true" />
+            <ButtonLink href="/settings" variant="tonal" icon={<MdSettings />}>
               前往设置
-            </Link>
+            </ButtonLink>
           }
         />
       );
@@ -187,9 +196,7 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
         )}
         <div
           ref={setRows}
-          className={`transition-opacity duration-standard ease-[var(--ease-standard)] ${
-            read.isLoading ? 'pointer-events-none opacity-50' : 'opacity-100'
-          }`}
+          className={`transition-opacity spring-default-effects ${read.isLoading ? 'paging-dim' : 'opacity-100'}`}
         >
           <MasonryGrid images={read.data.images} sequence={sequence} listKey={listKey} />
         </div>
@@ -210,7 +217,7 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
   return (
     <>
       <PageBack onClick={back} />
-      <div className="@container mx-auto w-full max-w-7xl page-back-room-7xl">
+      <div className="mx-auto w-full max-w-7xl page-back-room-7xl">
         <div className="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
           {/* The heading always holds text (it names the page), so while the dictionary is asked
               it is the tag itself, and the line under it — where the tag goes once a Chinese name
@@ -229,7 +236,10 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
               <p className="mt-0.5 text-body-m text-on-surface-variant wrap-anywhere">
                 {/* Held open by the very text it will show, unseen, so it is exactly that tall. */}
                 <NameFade name={chinese === undefined ? undefined : tagName}>
-                  <span aria-hidden={chinese === undefined || undefined} className={cn(chinese === undefined && 'invisible')}>
+                  <span
+                    aria-hidden={chinese === undefined || undefined}
+                    className={cn(chinese === undefined && 'invisible')}
+                  >
                     {tagName}
                   </span>
                 </NameFade>
@@ -238,15 +248,10 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
             {/* A block rather than a paragraph: while the list loads it holds a placeholder. */}
             <div className="mt-1 text-body-m text-on-surface-variant tabular-nums">{status}</div>
           </FollowHeight>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Link
-              scroll={false}
-              href={`/search?q=${encodeURIComponent(tagName)}`}
-              className={buttonClasses({ variant: 'text' })}
-            >
-              <MdSearch aria-hidden="true" />
+          <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+            <ButtonLink href={`/search?q=${encodeURIComponent(tagName)}`} variant="text" icon={<MdSearch />}>
               在搜索中查看
-            </Link>
+            </ButtonLink>
             <SubscribeButton tag={tagName} />
           </div>
         </div>

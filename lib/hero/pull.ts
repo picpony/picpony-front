@@ -6,7 +6,6 @@ import {
   DRAG_RESISTANCE_PX,
   HERO_CHROME_SELECTOR,
   HERO_REVEAL_SELECTOR,
-  HERO_SURFACE_SELECTOR,
   PULL_RELEASE_DURATION_MS,
   PULL_RELEASE_MIN_DURATION_MS,
   PULL_RELEASE_RESPONSE,
@@ -22,30 +21,47 @@ import { progressAt, relaunch } from './progress';
    a spring while closing it on an effects curve. */
 import { motionScale, motionTier } from '@/lib/appearance';
 import { clamp } from '@/lib/utils';
+import { heroProbeMark } from './probe';
 
 const PULL_ATTRIBUTE = 'imageHeroPulling';
-type PullStyle = { element: HTMLElement; property: 'transform' | 'opacity'; original: string; written: string };
+const PULL_READY_ATTRIBUTE = 'imageHeroPullReady';
+type PullStyle = {
+  element: HTMLElement;
+  property: 'transform' | 'opacity';
+  original: string;
+  written: string;
+};
 
 export type HeroPullSample = {
-  /** Unresisted finger travel, in px. Drives every derived value. */
+  /** Downward finger travel past the touch slop, in px. Drives every derived value. */
   raw: number;
+  /** Raw horizontal finger travel past the claim point, before rubber-band scaling. */
+  rawX: number;
   /** Rubber-banded travel actually applied to the surface. */
   distance: number;
+  /** Horizontal travel applied once the drag is claimed, at the vertical band's ratio. */
+  x: number;
   opacity: number;
   backgroundAmount: number;
 };
 
 /** The nodes a dismissible detail surface is made of. */
 export type HeroPullNodes = {
-  /** Owns the moving content and fading surface/reveal nodes. */
+  /** Owns the moving content and fading reveal nodes. The surface stays opaque. */
   overlay: HTMLElement;
   /** Rendered outside the overlay; participates in the same veil. */
   floatingBack: HTMLElement | null;
 };
 
 export type HeroPullOptions = {
+  /**
+   * Further surfaces the gesture moves with its own — the routed detail an opening revealed
+   * early in the Stage's place (`HeroMotion.attachMirror`). Read when a pull begins and whenever
+   * the surface's tree changes, so a mirror that arrives mid-drag is picked up.
+   */
+  mirrors?: () => readonly HTMLElement[];
   /** Mirror the drag onto an in-flight flyer's compensator. */
-  onOffset?: (distance: number) => void;
+  onOffset?: (distance: number, x: number) => void;
   /** Fired once per gesture, after the first pose is ready to take over. */
   onSeize?: () => void;
   /** Held for the duration of the gesture (e.g. the destination thumbnail). */
@@ -58,18 +74,23 @@ function resistedDistance(raw: number) {
   return positive / (1 + positive / DRAG_RESISTANCE_PX);
 }
 
-export function createPullSample(rawDistance: number): HeroPullSample {
+/* The vertical travel keeps its rubber band (an owner decision: it does not cost the feel). The
+   horizontal follow, once the drag is claimed, takes the *same* ratio, so the surface moves
+   along the finger's own direction instead of sliding sideways faster than it sinks. */
+export function createPullSample(rawDistance: number, x = 0): HeroPullSample {
   const raw = Math.max(0, rawDistance);
+  const distance = resistedDistance(raw);
   return {
     raw,
-    distance: resistedDistance(raw),
+    rawX: x,
+    distance,
+    x: raw > 0 ? x * (distance / raw) : 0,
     opacity: Math.max(0, 1 - raw / SURFACE_FADE_DISTANCE_PX),
     backgroundAmount: Math.max(0, 1 - raw / BACKGROUND_REVEAL_DISTANCE_PX),
   };
 }
 
 export const PULL_REST = createPullSample(0);
-
 
 /**
  * The dismiss-drag presentation for one detail surface.
@@ -95,6 +116,15 @@ export class HeroPullSurface {
   private styles: PullStyle[] = [];
   private observer: MutationObserver | null = null;
   private background: HTMLElement | null = null;
+  /**
+   * The flyer's compensator is the pull's until a reversal takes the flyer over: the reverse
+   * folds the drag into the leg's start and clears the compensator, so a later write from here —
+   * the tree observer re-applying the last pose when the Stage re-renders for the new phase —
+   * would offset the flyer a second time (measured: a 149px jump on the first reversed frame).
+   */
+  private offsetOwned = true;
+  /** The mirror overlays this pull marked, so `reset` unmarks exactly those. */
+  private markedMirrors: HTMLElement[] = [];
 
   constructor(
     private readonly nodes: HeroPullNodes,
@@ -103,6 +133,24 @@ export class HeroPullSurface {
 
   get isActive() {
     return this.active;
+  }
+
+  /**
+   * A finger is down where a pull could start. The pull's layers are promoted now, a frame or
+   * two before the slop is crossed, so the first dragged frame moves layers instead of creating
+   * (and rasterizing) them — which made the first moves of every pull the slowest (~45ms to
+   * screen against ~30 for the rest, 1× CPU). Undone when the candidate ends without a pull.
+   */
+  prime(ready: boolean) {
+    if (this.disposed) return;
+    const { overlay, floatingBack } = this.nodes;
+    if (ready) {
+      overlay.dataset[PULL_READY_ATTRIBUTE] = '';
+      if (floatingBack) floatingBack.dataset[PULL_READY_ATTRIBUTE] = '';
+    } else {
+      delete overlay.dataset[PULL_READY_ATTRIBUTE];
+      if (floatingBack) delete floatingBack.dataset[PULL_READY_ATTRIBUTE];
+    }
   }
 
   /** Batched drag update. Safe to call at pointer rate. */
@@ -149,7 +197,10 @@ export class HeroPullSurface {
       return Promise.resolve();
     }
     const start = Math.max(0, sample.raw);
-    if (start < 0.5 || motionTier() === 'off') {
+    // Interpolate raw horizontal travel rather than the already-damped `sample.x`, so `createPullSample`
+    // does not apply the rubber-band factor a second time and jump horizontally on frame 1 of release.
+    const startRawX = sample.rawX;
+    if (start < 0.5 || motionTier('image') === 'off') {
       this.reset();
       return Promise.resolve();
     }
@@ -159,7 +210,7 @@ export class HeroPullSurface {
        reaches it and the multiplication has to be here. The floor is scaled with it rather
        than left absolute: it exists to stop a flick from a near-closed position reading as a
        cut, which is a proportion of the gesture rather than a wall-clock minimum. */
-    const scale = motionScale();
+    const scale = motionScale('image');
     const duration = clamp(
       PULL_RELEASE_DURATION_MS * scale * Math.sqrt(start / DISMISS_DISTANCE_PX),
       PULL_RELEASE_MIN_DURATION_MS * scale,
@@ -191,7 +242,7 @@ export class HeroPullSurface {
           return;
         }
         const progress = progressAt(model, elapsed / duration);
-        this.write(createPullSample(start * (1 - progress)));
+        this.write(createPullSample(start * (1 - progress), startRawX * (1 - progress)));
         heroFrameScheduler.request(this.settleOwner, { read: () => undefined, write: step });
       };
       heroFrameScheduler.request(this.settleOwner, { read: () => undefined, write: step });
@@ -227,6 +278,8 @@ export class HeroPullSurface {
     if (floatingBack) {
       delete floatingBack.dataset[PULL_ATTRIBUTE];
     }
+    this.markedMirrors.forEach((mirror) => delete mirror.dataset[PULL_ATTRIBUTE]);
+    this.markedMirrors = [];
     this.styles.forEach(({ element, property, original, written }) => {
       if (element.style[property] === written) element.style[property] = original;
     });
@@ -239,10 +292,15 @@ export class HeroPullSurface {
       background.style.willChange = '';
     }
     this.background = null;
-    this.options.onOffset?.(0);
+    if (this.offsetOwned) this.options.onOffset?.(0, 0);
 
     this.lease?.release();
     this.lease = null;
+  }
+
+  /** Stop driving the flyer's offset — a reversal now owns it (`offsetOwned`). */
+  releaseOffset() {
+    this.offsetOwned = false;
   }
 
   dispose() {
@@ -264,7 +322,8 @@ export class HeroPullSurface {
     const scroller = this.background?.parentElement;
     // Keep the sink's pivot when taking over from a flight; changing it at s<1
     // translates the gallery even though the user's hand has only moved vertically.
-    const origin = this.background?.style.transformOrigin ||
+    const origin =
+      this.background?.style.transformOrigin ||
       `center ${scroller ? scroller.scrollTop + scroller.clientHeight / 2 : 0}px`;
     this.active = true;
     this.refreshTargets();
@@ -285,6 +344,7 @@ export class HeroPullSurface {
       this.write(this.latest);
     });
     this.observer.observe(this.nodes.overlay, { childList: true, subtree: true });
+    this.options.mirrors?.().forEach((mirror) => this.observer?.observe(mirror, { childList: true, subtree: true }));
   }
 
   private refreshTargets() {
@@ -293,18 +353,25 @@ export class HeroPullSurface {
       if (this.styles.some((style) => style.element === element && style.property === property)) return;
       this.styles.push({ element, property, original: element.style[property], written: '' });
     };
-    const content = overlay.querySelector<HTMLElement>('.image-detail-overlay-content');
-    if (content) remember(content, 'transform');
-    overlay.querySelectorAll<HTMLElement>(
-      `${HERO_SURFACE_SELECTOR}, ${HERO_REVEAL_SELECTOR}, ${HERO_CHROME_SELECTOR}`,
-    ).forEach((element) => remember(element, 'opacity'));
+    const surfaces = [overlay, ...(this.options.mirrors?.() ?? [])];
+    surfaces.forEach((surface) => {
+      const content = surface.querySelector<HTMLElement>('.image-detail-overlay-content');
+      if (content) remember(content, 'transform');
+      surface
+        .querySelectorAll<HTMLElement>(`${HERO_REVEAL_SELECTOR}, ${HERO_CHROME_SELECTOR}`)
+        .forEach((element) => remember(element, 'opacity'));
+      if (surface !== overlay && !this.markedMirrors.includes(surface)) {
+        surface.dataset[PULL_ATTRIBUTE] = '';
+        this.markedMirrors.push(surface);
+      }
+    });
     if (floatingBack) remember(floatingBack, 'opacity');
   }
 
   private write(sample: HeroPullSample) {
     if (this.disposed) return;
     this.latest = sample;
-    const transform = `translate3d(0px, ${sample.distance}px, 0px)`;
+    const transform = `translate3d(${sample.x}px, ${sample.distance}px, 0px)`;
     const veil = String(sample.opacity);
     this.styles.forEach((style) => {
       if (!style.element.isConnected) return;
@@ -320,6 +387,7 @@ export class HeroPullSurface {
       background.style.transform = getHeroBackgroundSinkTransform(sample.backgroundAmount);
     }
 
-    this.options.onOffset?.(sample.distance);
+    heroProbeMark('hx:pull-write');
+    if (this.offsetOwned) this.options.onOffset?.(sample.distance, sample.x);
   }
 }

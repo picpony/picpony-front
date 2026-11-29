@@ -1,37 +1,39 @@
 'use client';
 
 import { forwardRef, useRef, type InputHTMLAttributes } from 'react';
-import { MdClose, MdSearch } from 'react-icons/md';
+import { MdClose, MdSearch } from '@/components/icons/shell';
 import IconButton from '@/components/IconButton';
 import { Input } from '@/components/Input';
 import { ICON } from '@/lib/icons';
 
-interface SearchInputProps
-  extends Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'size' | 'type' | 'className'> {
+interface SearchInputProps extends Omit<
+  InputHTMLAttributes<HTMLInputElement>,
+  'value' | 'onChange' | 'size' | 'type' | 'className'
+> {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   className?: string;
+  /** A compact toolbar filter, or a standalone 56dp search bar. */
+  variant?: 'filter' | 'search';
   /** Accessible name. Defaults to the placeholder — not a real label, but the
    *  text the sighted user sees is a better fallback than a generic one. */
   'aria-label'?: string;
 }
 
 /**
- * The filter field: a magnifier, a placeholder, and whatever you type applied
- * immediately. `size="sm"` (the 40dp dense step) is baked in rather than
- * offered, because every call site is a filter bar beside a 40dp dropdown and a
- * 32dp chip — the step is what this object *is*, not a per-site choice. A
- * search field that wants the 56dp box is a form slot and should use `Input`
- * directly at `size="lg"`.
+ * A magnifier, a placeholder, and a clear control. A toolbar's `filter` uses
+ * the 40dp dense field beside its dropdowns. A standalone `search` (finding a
+ * person in the share dialog) uses the 56dp pill and body-l text. The compact
+ * message rail keeps `filter`, matching its adjacent 40dp collapse control.
+ * Both are immediate actions, so neither borrows a form field's outlined label.
  *
- * **`shape="pill"` is baked in beside it**, because this is /search's bar one height down:
- * the same corner, the same magnifier, the same clear control. Keyed on the shape rather
- * than the size — a corner that only `lg` implied would have left the two search fields one
- * shape apart. The 32dp clear button needs no corner of its own: it is round, and a centred
- * circle in a pill is concentric at any radius.
+ * **`shape="pill"` is baked in**, because this is /search's bar: the same corner,
+ * the same magnifier, the same clear control. Keyed on the shape rather than the size.
+ * The clear button needs no corner of its own: it is round, and a centred circle in a
+ * pill is concentric at any radius.
  *
- * **It clears itself.** A 32dp clear control sits in the dense field's trailing slot
+ * **It clears itself.** A 32/40dp clear control sits in the matching trailing slot
  * while there is text — the system's own, in place of the engine's cross (hidden in
  * globals.css: an off-token blue glyph with no hit area). Clearing keeps the caret in
  * the field, whether it was pressed or reached by Tab (it is gone once the field is
@@ -41,10 +43,11 @@ interface SearchInputProps
  * a combobox (`useCombobox`'s `inputProps`, a keyboard handler) can be this field too.
  */
 const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(function SearchInput(
-  { value, onChange, placeholder = '搜索…', className = '', 'aria-label': ariaLabel, ...rest },
+  { value, onChange, placeholder = '搜索…', className = '', variant = 'filter', 'aria-label': ariaLabel, ...rest },
   ref,
 ) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const search = variant === 'search';
   return (
     <Input
       {...rest}
@@ -54,9 +57,9 @@ const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(function Sear
         else if (ref) ref.current = node;
       }}
       type="search"
-      size="sm"
+      size={search ? 'lg' : 'sm'}
       shape="pill"
-      icon={<MdSearch size={ICON.control} />}
+      icon={<MdSearch size={search ? ICON.standard : ICON.control} />}
       aria-label={ariaLabel ?? placeholder}
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -65,8 +68,9 @@ const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(function Sear
       trailing={
         value ? (
           <IconButton
-            size="sm"
+            size={search ? 'md' : 'sm'}
             dismiss
+            disabled={rest.disabled}
             aria-label="清除"
             icon={<MdClose />}
             onPointerDown={(event) => event.preventDefault()}

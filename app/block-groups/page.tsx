@@ -7,9 +7,11 @@ import { useConfirm } from '@/components/ConfirmDialog';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import { GroupRowsSkeleton } from '@/components/groups/GroupRow';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import PageHeader from '@/components/PageHeader';
 import PresenceList from '@/components/PresenceList';
 import SignInRequired from '@/components/SignInRequired';
+import Skeleton from '@/components/Skeleton';
 import { showToast } from '@/components/Toast';
 import PresenceBlock from '@/components/PresenceBlock';
 import {
@@ -53,7 +55,7 @@ export default function BlockGroupsPage() {
   const groups = read.data;
   const count = groups?.length ?? 0;
   const full = count >= MAX_BLOCK_GROUPS;
-  const apiKey = typeof user?.api_key === 'string' && user.api_key ? user.api_key : null;
+  const apiKey = typeof user?.derpiApiKey === 'string' && user.derpiApiKey ? user.derpiApiKey : null;
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft] = useState<BlockGroupDraft>(() => draftOf(null));
@@ -86,7 +88,12 @@ export default function BlockGroupsPage() {
   const save = async (input: BlockGroupInput) => {
     if (!token || saving || readToken() !== token) return;
     setSaving(true);
-    const saved = await settle(saveBlockGroup(token, input));
+    /* An edit carries the version the list holds and keeps the switch where it is (the backend
+       writes `active` with every save). */
+    const held = input.id ? blockGroups.peek({ token }).data?.find((group) => group.id === input.id) : undefined;
+    const saved = await settle(
+      saveBlockGroup(token, held ? { ...input, revision: held.revision, active: held.active } : input),
+    );
     if (!saved.ok) {
       if (readToken() === token) showToast(apiErrorMessage(saved.error, '保存失败'), 'error');
     } else if (readToken() === token) {
@@ -95,14 +102,28 @@ export default function BlockGroupsPage() {
            state is the server's to say), so the card arrives as the dialog leaves. */
         const hidden = [...input.hidden];
         const spoilered = [...input.spoilered];
-        writeGroups(token, (list) => list.map((group) => (group.id === input.id
-          ? { ...group, name: input.name, hidden_tags: hidden, spoilered_tags: spoilered, tags: [...new Set([...hidden, ...spoilered])] }
-          : group)));
+        const { revision } = saved.value;
+        writeGroups(token, (list) =>
+          list.map((group) =>
+            group.id === input.id
+              ? {
+                  ...group,
+                  name: input.name,
+                  hidden_tags: hidden,
+                  spoilered_tags: spoilered,
+                  revision,
+                }
+              : group,
+          ),
+        );
         blockGroups.expire({ token });
       } else {
         await reread(token);
       }
-      if (readToken() !== token) { setSaving(false); return; }
+      if (readToken() !== token) {
+        setSaving(false);
+        return;
+      }
       setEditorOpen(false);
       showToast(input.id ? '已保存屏蔽组' : '已创建屏蔽组', 'success');
     }
@@ -115,93 +136,118 @@ export default function BlockGroupsPage() {
    * so the server ends where the switch does; a refusal puts the switch back where the server last
    * agreed and says why.
    */
-  const toggle = useCallback((group: BlockGroup, active: boolean) => {
-    if (!token || readToken() !== token) return;
-    const flip = (value: boolean) =>
-      writeGroups(token, (list) => list.map((item) => (item.id === group.id ? { ...item, is_active: value ? 1 : 0 } : item)));
-    const current = toggles.current.get(group.id);
-    const state = current ?? { confirmed: group.is_active === 1, wanted: active };
-    state.wanted = active;
-    flip(active);
-    if (current) return;
-    toggles.current.set(group.id, state);
-    void (async () => {
-      let sentAny = false;
-      while (readToken() === token && state.confirmed !== state.wanted) {
-        const sending = state.wanted;
-        const sent = await settle(toggleBlockGroup(token, group.id, sending));
-        if (!sent.ok) {
-          state.wanted = state.confirmed;
-          if (readToken() === token) {
-            flip(state.confirmed);
-            showToast(apiErrorMessage(sent.error, '切换失败'), 'error');
+  const toggle = useCallback(
+    (group: BlockGroup, active: boolean) => {
+      if (!token || readToken() !== token) return;
+      const flip = (value: boolean) =>
+        writeGroups(token, (list) => list.map((item) => (item.id === group.id ? { ...item, active: value } : item)));
+      /* Each switch carries the group's version; every accepted one moves it on. */
+      const heldRevision = () =>
+        blockGroups.peek({ token }).data?.find((item) => item.id === group.id)?.revision ?? group.revision;
+      const current = toggles.current.get(group.id);
+      const state = current ?? { confirmed: group.active, wanted: active };
+      state.wanted = active;
+      flip(active);
+      if (current) return;
+      toggles.current.set(group.id, state);
+      void (async () => {
+        let sentAny = false;
+        while (readToken() === token && state.confirmed !== state.wanted) {
+          const sending = state.wanted;
+          const sent = await settle(toggleBlockGroup(token, group.id, sending, heldRevision()));
+          if (!sent.ok) {
+            state.wanted = state.confirmed;
+            if (readToken() === token) {
+              flip(state.confirmed);
+              showToast(apiErrorMessage(sent.error, '切换失败'), 'error');
+            }
+            break;
           }
-          break;
+          state.confirmed = sending;
+          sentAny = true;
+          const { revision } = sent.value;
+          if (readToken() === token) {
+            writeGroups(token, (list) => list.map((item) => (item.id === group.id ? { ...item, revision } : item)));
+          }
         }
-        state.confirmed = sending;
-        sentAny = true;
-      }
-      toggles.current.delete(group.id);
-      /* A list read that was already out when the switch flipped answers with the old state and
+        toggles.current.delete(group.id);
+        /* A list read that was already out when the switch flipped answers with the old state and
          replaces the flip — on screen and in the device's mirror — after which nothing put it
          back (review P4-F8). Once the server has the last word, the list is asked again. */
-      if (sentAny && readToken() === token) blockGroups.expire({ token });
-    })();
-  }, [token]);
+        if (sentAny && readToken() === token) blockGroups.expire({ token });
+      })();
+    },
+    [token],
+  );
 
-  const remove = useCallback(async (group: BlockGroup) => {
-    if (!token || readToken() !== token || deleting.has(group.id)) return;
-    /* The question comes first; nothing on the card changes until it is answered (R5-039). */
-    if (!(await confirm({
-      title: '确认删除',
-      message: `确定要删除屏蔽组「${group.name}」吗？`,
-      tone: 'danger',
-    }))) return;
-    if (readToken() !== token) return;
-    setDeleting((previous) => new Set(previous).add(group.id));
-    const deleted = await settle(deleteBlockGroup(token, group.id));
-    if (readToken() === token) {
-      if (deleted.ok) {
-        /* The user's removal: if the confirmation has not given the focus back to the row by the
+  const remove = useCallback(
+    async (group: BlockGroup) => {
+      if (!token || readToken() !== token || deleting.has(group.id)) return;
+      /* The question comes first; nothing on the card changes until it is answered (R5-039). */
+      if (
+        !(await confirm({
+          title: '确认删除',
+          message: `确定要删除屏蔽组「${group.name || '未命名屏蔽组'}」吗？`,
+          tone: 'danger',
+        }))
+      )
+        return;
+      if (readToken() !== token) return;
+      setDeleting((previous) => new Set(previous).add(group.id));
+      const deleted = await settle(deleteBlockGroup(token, group.id));
+      if (readToken() === token) {
+        if (deleted.ok) {
+          /* The user's removal: if the confirmation has not given the focus back to the row by the
            time it leaves, the list still places it (`PresenceList`'s `claimFocus`). */
-        presence.current?.claimFocus([group.id]);
-        writeGroups(token, (list) => list.filter((item) => item.id !== group.id));
-        blockGroups.expire({ token });
-        showToast('已删除屏蔽组', 'success');
-      } else {
-        showToast(apiErrorMessage(deleted.error, '删除失败'), 'error');
+          presence.current?.claimFocus([group.id]);
+          writeGroups(token, (list) => list.filter((item) => item.id !== group.id));
+          blockGroups.expire({ token });
+          showToast('已删除屏蔽组', 'success');
+        } else {
+          showToast(apiErrorMessage(deleted.error, '删除失败'), 'error');
+        }
       }
-    }
-    setDeleting((previous) => {
-      const next = new Set(previous);
-      next.delete(group.id);
-      return next;
-    });
-  }, [token, confirm, deleting]);
+      setDeleting((previous) => {
+        const next = new Set(previous);
+        next.delete(group.id);
+        return next;
+      });
+    },
+    [token, confirm, deleting],
+  );
 
   const importFilter = async (result: FilterImport) => {
     if (!token || readToken() !== token) return;
-    await saveBlockGroup(token, { name: result.name, hidden: result.hidden, spoilered: result.spoilered });
+    await saveBlockGroup(token, {
+      name: result.name,
+      hidden: result.hidden,
+      spoilered: result.spoilered,
+    });
     if (readToken() !== token) return;
     await reread(token);
     if (readToken() !== token) return;
     setImportOpen(false);
     showToast(
-      result.dropped > 0 ? `已导入屏蔽组，有 ${result.dropped} 个标签超出上限未导入` : '已导入屏蔽组',
+      result.dropped > 0 ? `已导入屏蔽组，${result.dropped} 个标签超出上限未导入` : '已导入屏蔽组',
       result.dropped > 0 ? 'warning' : 'success',
     );
   };
 
   const signedIn = ready && Boolean(token);
+  const loading = signedIn && groups === undefined && read.error === undefined;
   const header = (
     <PageHeader
       title="屏蔽组"
       subtitle={
-        signedIn && groups
-          ? full
-            ? `已创建 ${count} / ${MAX_BLOCK_GROUPS} 个屏蔽组，已达上限`
-            : `已创建 ${count} / ${MAX_BLOCK_GROUPS} 个屏蔽组。开启后，图库与搜索会自动处理包含这些标签的图片`
-          : undefined
+        loading ? (
+          <Skeleton className="h-5 w-40" />
+        ) : signedIn && groups ? (
+          full ? (
+            `已创建 ${count} / ${MAX_BLOCK_GROUPS} 个屏蔽组（已达上限）`
+          ) : (
+            `已创建 ${count} / ${MAX_BLOCK_GROUPS} 个屏蔽组`
+          )
+        ) : undefined
       }
       actions={
         signedIn && groups ? (
@@ -222,10 +268,12 @@ export default function BlockGroupsPage() {
   );
 
   let body;
-  if (!ready || (token && groups === undefined && read.error === undefined)) {
-    body = <GroupRowsSkeleton control="switch" />;
+  if (!ready) {
+    body = <PageLoadingIndicator size="page" holdFooter delay={160} label="正在读取登录状态…" />;
+  } else if (loading) {
+    body = <GroupRowsSkeleton />;
   } else if (!token) {
-    body = <SignInRequired description="登录后即可创建和管理屏蔽组。" />;
+    body = <SignInRequired description="登录后即可创建和管理屏蔽组" />;
   } else if (!groups) {
     /* A failed read is a failure, never 还没有任何屏蔽组 (R5-035): the adapter throws on a refusal. */
     body = (
@@ -237,8 +285,7 @@ export default function BlockGroupsPage() {
     );
   } else {
     body = (
-      /* One run of the grouped list (D1-009: a list page, as AGENTS' column table has it — the
-         three-up grid cut names to 118px). The rows come and go in place (M1-023): a deleted row
+      /* One run of the grouped list (docs/design/layout.md#columns-and-spacing). The rows come and go in place: a deleted row
          fades where it stood while the ones under it close the gap, and a created one arrives in
          its own place as the dialog that made it leaves. The list stays mounted while it is
          empty, so the first row has somewhere to arrive into; the last one leaving fades over the
@@ -274,8 +321,8 @@ export default function BlockGroupsPage() {
                 <EmptyState
                   entrance={!emptyAfterRows}
                   icon={<MdShield size={ICON.display} />}
-                  title="还没有任何屏蔽组"
-                  description="创建一个后，图库与搜索会自动处理包含这些标签的图片。"
+                  title="暂无屏蔽组"
+                  description="开启后将自动隐藏或遮挡指定标签的图片"
                   action={
                     <Button variant="filled" icon={<MdAdd />} onClick={() => openEditor(null)}>
                       新建屏蔽组

@@ -10,8 +10,8 @@
    below); drawn, it would re-run the silhouette shadow's blur every frame for as long as a page is
    open, beside whatever is being read, for two pixels of movement.
 
-   Every duration goes through the spring tokens or `--motion-scale` (AGENTS: the duration
-   invariant), so the speed setting scales all of it and the off tier collapses it to a cut. */
+   Every duration uses the shared spring clock (docs/motion-system.md#tiers-speed-and-categories),
+   so speed scales the whole interaction and the off tier collapses transitions. */
 
 .dock {
   position: sticky;
@@ -26,22 +26,28 @@
    publishes its band's height as `--app-bottom-chrome`; the figure rises by whatever of it its
    own inset does not already clear. A transform, so the move between routes is composited.
 
-   **On the pill's own legs**, so the two move as one: down on the pill's leaving leg (100ms,
-   accelerate) as the page that had it goes, up on its arriving leg (80ms behind the page, 320ms,
+   **On the pill's own legs**, so the two move as one: down on the pill's leaving leg (FastEffects)
+   as the page that had it goes, up on its arriving leg (80ms behind the page, 320ms,
    decelerate) as `/` fades in — `data-bottom-chrome` says which way the band went. On a spring of
    its own the figure rose on a different clock from the pill it was making room for. */
 .lift {
+  /* The pill's clock (the page tier's speed), gated by the ambient switch that owns the figure. */
+  --motion-pill-scale: calc(var(--motion-scale-page) * var(--motion-enabled-ambient));
   position: absolute;
   right: max(16px, env(safe-area-inset-right));
   bottom: 0;
   transform: translateY(
     calc(-1 * max(0px, var(--app-bottom-chrome, 0px) + 4px - max(16px, env(safe-area-inset-bottom))))
   );
-  transition: transform var(--transition-duration-press) var(--ease-accelerate);
+  transition: transform calc(var(--motion-base-spring-fast-effects) * var(--motion-pill-scale))
+    var(--ease-spring-effects);
 }
 
 :global(html[data-bottom-chrome]) .lift {
-  transition: transform calc(320ms * var(--motion-scale)) var(--ease-decelerate) calc(80ms * var(--motion-scale));
+  /* Clearing the page's bottom chrome as it arrives: its bounds follow a layout change, so the
+     layout spring, after the page's hand-off. */
+  transition: transform calc(var(--motion-base-spring-layout) * var(--motion-pill-scale)) var(--ease-spring-effects)
+    calc(var(--motion-base-handoff) * var(--motion-pill-scale));
 }
 
 .stage {
@@ -52,8 +58,9 @@
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   transition:
-    opacity var(--duration-spring-default-effects) var(--ease-spring-effects),
-    transform var(--duration-spring-default-spatial) var(--ease-spring-standard-spatial),
+    opacity calc(var(--motion-base-spring-default-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
+    transform calc(var(--motion-base-spring-default-spatial) * var(--motion-scale-ambient))
+      var(--ease-spring-default-spatial),
     visibility 0s;
 }
 
@@ -63,13 +70,14 @@
   transform: translateY(16px);
   visibility: hidden;
   transition:
-    opacity var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    transform var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    visibility 0s var(--duration-spring-fast-effects);
+    opacity calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
+    transform calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
+    visibility 0s calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient));
 }
 
 /* The reduced tier keeps the fade and the weak form's 8px of travel. */
-:global(html[data-motion='reduced']) .stage[data-state='hidden'] {
+:global(html:is([data-motion='reduced'], [data-motion='custom'][data-motion-ambient='reduced']))
+  .stage[data-state='hidden'] {
   transform: translateY(8px);
 }
 
@@ -86,6 +94,7 @@
   position: absolute;
   inset: 0;
   display: block;
+  isolation: isolate;
   padding: 0;
   border: 0;
   background: none;
@@ -117,11 +126,13 @@
   clip-path: ellipse(47% 47% at 50% 52%);
 }
 
-/* Collapsed, the plate is the target and the ring follows it: round, both of them, and the plate's
-   size at the stage's bottom-right corner. The stage itself keeps the art's box in both states —
-   it used to switch to the plate's in one frame, which dropped an open bubble 184px onto the
-   figure and showed the plate as a disc the art's size for a frame on the way back. A rounded
-   border box is also a rounded hit-test region, so the plate's corners pass taps through. */
+/* Collapsed, the plate is the target and the ring follows it: aligned with `IconButton
+   variant="quiet"` at the 56dp step — a 50% circle at rest that morphs into a 16dp tonal rounded
+   square under a pointer and draws in to 12dp on press. A percentage reaches the circle without
+   clamping the corner transition. The stage itself keeps the art's box in both states — it used to
+   switch to the plate's in one frame, which dropped an open bubble 184px onto the figure and
+   showed the plate as a disc the art's size for a frame on the way back. A rounded border box is
+   also a rounded hit-test region, so the plate's corners pass taps through. */
 .collapsed .control {
   inset: auto 0 0 auto;
   width: var(--plate);
@@ -130,7 +141,8 @@
 
 .collapsed .control,
 .collapsed .hit {
-  border-radius: 9999px;
+  border-radius: 50%;
+  transition: border-radius var(--duration-spring-default-effects) var(--ease-spring-effects);
 }
 
 .figure {
@@ -142,8 +154,9 @@
   transform-origin: 100% 100%;
   /* Opening: DefaultSpatial (the drawer's opening spring). */
   transition:
-    transform var(--duration-spring-default-spatial) var(--ease-spring-standard-spatial),
-    opacity var(--duration-spring-default-effects) var(--ease-spring-effects);
+    transform calc(var(--motion-base-spring-default-spatial) * var(--motion-scale-ambient))
+      var(--ease-spring-default-spatial),
+    opacity calc(var(--motion-base-spring-default-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects);
 }
 
 /* Collapsed: the original's corner peek, given a plate — the character tucked into a round chip
@@ -152,26 +165,30 @@
    drawer's closing response; the figure travels into the plate's centre as it shrinks. */
 .collapsed .figure {
   transform: translate(var(--peek-x), var(--peek-y)) scale(var(--peek));
-  transition: transform var(--duration-spring-fast-effects) var(--ease-spring-effects);
+  transition: transform calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient))
+    var(--ease-spring-effects);
 }
 
-/* The plate: M3's FAB shape and elevation, on the quiet surface tone rather than a container
-   colour — it is a resting companion, not the screen's primary action. Behind the figure, so the
-   character's own silhouette shadow stays on top of it. Collapsed it is a FAB in behaviour too:
-   the control's ripple paints into it (`data-ripple-host`, which clips it), and `::before` is its
-   state layer, lit by the control's hover, focus and press. */
+/* The plate: 56dp container aligned with `IconButton variant="quiet"`'s shape and material
+   semantics (neutral `surface-container-highest` circle at rest, tonal `secondary-container` 16dp
+   square under a pointer with `ripple-secondary`, 12dp pressed square) while keeping floating
+   `e2` elevation over scrolling content. Behind the figure (`z-index: -1` inside `.control`'s
+   isolated stacking context), so the character's own silhouette shadow stays on top of it. */
 .plate {
   position: absolute;
   inset: auto 0 0 auto;
   width: var(--plate);
   height: var(--plate);
-  border-radius: 9999px;
+  border-radius: 50%;
   transform-origin: 50% 50%;
   opacity: 0;
   transform: scale(0.6);
   transition:
-    opacity var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    transform var(--duration-spring-fast-effects) var(--ease-spring-effects);
+    opacity calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
+    transform calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
+    background-color var(--duration-spring-fast-effects) var(--ease-spring-effects),
+    color var(--duration-spring-fast-effects) var(--ease-spring-effects),
+    border-radius var(--duration-spring-default-effects) var(--ease-spring-effects);
 }
 
 .plate::before {
@@ -181,20 +198,36 @@
   border-radius: inherit;
   background: currentColor;
   opacity: 0;
-  transition: opacity var(--transition-duration-state) var(--ease-standard);
+  transition: opacity var(--duration-spring-fast-effects) var(--ease-spring-effects);
 }
 
 .collapsed .plate {
   opacity: 1;
   transform: none;
   transition:
-    opacity var(--duration-spring-default-effects) var(--ease-spring-effects),
-    transform var(--duration-spring-default-spatial) var(--ease-spring-standard-spatial);
+    opacity calc(var(--motion-base-spring-default-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
+    transform calc(var(--motion-base-spring-default-spatial) * var(--motion-scale-ambient))
+      var(--ease-spring-default-spatial),
+    background-color var(--duration-spring-fast-effects) var(--ease-spring-effects),
+    color var(--duration-spring-fast-effects) var(--ease-spring-effects),
+    border-radius var(--duration-spring-default-effects) var(--ease-spring-effects);
 }
 
 @media (hover: hover) {
+  .collapsed .control:hover .plate {
+    background-color: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+    --ripple-color: var(--md-sys-color-secondary-ink);
+  }
+
   .collapsed .control:hover .plate::before {
     opacity: var(--md-sys-state-hover-opacity);
+  }
+
+  .collapsed .control:hover:not([data-pressed]),
+  .collapsed .control:hover:not([data-pressed]) .plate,
+  .collapsed .control:hover:not([data-pressed]) .hit {
+    border-radius: var(--radius-lg);
   }
 }
 
@@ -202,8 +235,19 @@
   opacity: var(--md-sys-state-focus-opacity);
 }
 
-/* Last, at the hover rule's specificity: a mouse is always over what it presses. */
-.collapsed[data-pressed] .control .plate::before {
+/* Pressed corners take precedence over hover and hold while the pointer stays down, matching
+   `IconButton`'s M3 Expressive press morph (`data-pressed` comes from `RippleLayer`). */
+.collapsed .control[data-pressed],
+.collapsed .control[data-pressed] .plate,
+.collapsed .control[data-pressed] .hit {
+  border-radius: var(--radius-md);
+}
+
+/* Restore the flat pressed state layer when press waves are disabled, matching `state-layer`. */
+:global(html:is([data-motion='off'], [data-motion='custom'][data-motion-feedback='off']))
+  .collapsed
+  .control:active
+  .plate::before {
   opacity: var(--md-sys-state-pressed-opacity);
 }
 
@@ -225,8 +269,8 @@
 .pose {
   filter: drop-shadow(var(--md-sys-elevation-drop-2));
   transition:
-    transform var(--duration-spring-fast-spatial) var(--ease-spring-standard-spatial),
-    filter var(--duration-spring-fast-effects) var(--ease-spring-effects);
+    transform calc(var(--motion-base-spring-fast-spatial) * var(--motion-scale-ambient)) var(--ease-spring-fast-spatial),
+    filter calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -234,17 +278,13 @@
      character for a moment. The lift waits out that moment before it settles (`HOVER_GRACE_MS`),
      or every gap bobbed the figure down and up again. Only the settling waits. */
   .expanded .pose {
-    transition-delay: calc(150ms * var(--motion-scale));
+    transition-delay: calc(150ms * var(--motion-scale-ambient));
   }
 
   .expanded .control:hover .pose {
     transform: translateY(-3px) scale(1.035);
     filter: drop-shadow(var(--md-sys-elevation-drop-3));
     transition-delay: 0s;
-  }
-
-  .collapsed .control:hover .pose {
-    transform: translateY(-2px) scale(1.06);
   }
 
   /* A press puts the lifted figure back on the ground for the squash below to push into. The rule
@@ -258,18 +298,19 @@
 
 /* The press: the character squashed against the ground — wider and lower about its feet, the
    original's squash given a body rather than a uniform shrink, which read as the figure getting
-   smaller and left its shadow as the only sign of the press. Down on FastSpatial, back on the
-   expressive fast spring, whose small overshoot is the spring in the release (the reduced tier's
-   substitution takes it out). Driven by pointer events rather than `:active`, which a touch screen
+   smaller and left its shadow as the only sign of the press. Down and back on FastSpatial, whose
+   overshoot is the spring in the release (the reduced tier's substitution takes it out). Driven by pointer events rather than `:active`, which a touch screen
    delays and holds (`ToggleSwitch`'s reasoning); a finger's press waits for the tap timeout, and a
    tap too quick for it still squashes for its minimum (`MIN_PRESS_MS`). */
 .squash {
-  transition: transform var(--duration-spring-expressive-fast-spatial) var(--ease-spring-expressive-spatial-fast);
+  transition: transform calc(var(--motion-base-spring-fast-spatial) * var(--motion-scale-ambient))
+    var(--ease-spring-fast-spatial);
 }
 
 .expanded[data-pressed] .squash {
   transform: scale(1.05, 0.93);
-  transition: transform var(--duration-spring-fast-spatial) var(--ease-spring-standard-spatial);
+  transition: transform calc(var(--motion-base-spring-fast-spatial) * var(--motion-scale-ambient))
+    var(--ease-spring-fast-spatial);
 }
 
 .art {
@@ -292,22 +333,33 @@
   transform: translateY(calc(-1 * var(--tools-lift, 0px)));
   pointer-events: auto;
   transition:
-    opacity var(--duration-spring-default-effects) var(--ease-spring-effects),
-    transform var(--duration-spring-default-spatial) var(--ease-spring-standard-spatial),
+    opacity calc(var(--motion-base-spring-default-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
+    transform calc(var(--motion-base-spring-default-spatial) * var(--motion-scale-ambient))
+      var(--ease-spring-default-spatial),
     visibility 0s;
 }
 
 /* Under a mouse it is revealed with the figure's hover (`hover-reveal`), and the way to it crosses
    the artwork's empty corner — no longer the character's — so it stays a beat after the pointer
-   leaves the figure, the grace a tooltip gives (WCAG 1.4.13). Revealed at once. */
+   leaves the figure (WCAG 1.4.13). Twice the tooltip's 120ms leave grace, because that path
+   crosses a gap the pointer takes longer over than a tooltip's own edge. A wait for the hand,
+   not a duration, so it is not a step on the motion scale. Revealed at once. */
 @media (hover: hover) and (pointer: fine) {
   .tools {
-    transition-delay: calc(240ms * var(--motion-scale));
+    transition-delay: calc(240ms * var(--motion-scale-ambient));
   }
 
   .expanded:hover .tools,
   .tools:focus-within {
     transition-delay: 0s;
+  }
+
+  /* Active only while the figure is hovered so empty artwork corners never swallow rest clicks. */
+  .expanded:hover .tools::before {
+    content: '';
+    position: absolute;
+    inset: -4px -4px -16px -16px;
+    z-index: -1;
   }
 }
 
@@ -316,8 +368,8 @@
   visibility: hidden;
   pointer-events: none;
   transition:
-    opacity var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    visibility 0s var(--duration-spring-fast-effects);
+    opacity calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
+    visibility 0s calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient));
 }
 
 /* Under a finger the control is always shown, and a bubble rising out of the head passes over its
@@ -330,8 +382,8 @@
     visibility: hidden;
     pointer-events: none;
     transition:
-      opacity var(--duration-spring-fast-effects) var(--ease-spring-effects),
-      visibility 0s var(--duration-spring-fast-effects);
+      opacity calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
+      visibility 0s calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient));
   }
 }
 
@@ -349,8 +401,9 @@
   filter: var(--md-sys-elevation-filter-2);
   transform-origin: calc(100% - var(--bubble-tail, 64px)) calc(100% + 8px);
   transition:
-    opacity var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    transform var(--duration-spring-default-spatial) var(--ease-spring-standard-spatial),
+    opacity calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
+    transform calc(var(--motion-base-spring-default-spatial) * var(--motion-scale-ambient))
+      var(--ease-spring-default-spatial),
     visibility 0s;
 }
 
@@ -359,9 +412,9 @@
   transform: translateY(6px) scale(0.94);
   visibility: hidden;
   transition:
-    opacity var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    transform var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    visibility 0s var(--duration-spring-fast-effects);
+    opacity calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
+    transform calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient)) var(--ease-spring-effects),
+    visibility 0s calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-ambient));
 }
 
 /* The tail: a square of the bubble's own material turned 45°, its upper half inside the bubble,

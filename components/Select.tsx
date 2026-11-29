@@ -1,10 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { MdExpandMore } from 'react-icons/md';
+import { MdExpandMore } from '@/components/icons/common';
 import CheckGlyph from './CheckGlyph';
+import { FieldLabel } from './Input';
 import Popover, { estimateMenuHeight, type PopoverHandle } from './Popover';
 import { ICON } from '@/lib/icons';
+import { revealRow } from '@/lib/overlay';
 import { cn } from '@/lib/utils';
 
 export interface SelectOption<T extends string = string> {
@@ -112,23 +114,16 @@ export default function Select<T extends string = string>({
     close();
   };
 
-  // The portal mounts after `open` commits. Wait for its row, then scroll only
-  // the list using layout offsets, which stay stable during the scale entrance.
+  /* The portal mounts after `open` commits. Wait for its row, then keep the cursor inside
+     the list's own scroller (the panel is the frame around it) — the same arithmetic the
+     combobox's cursor uses, so the two lists reveal a row the same way. */
   useEffect(() => {
     if (!open || cursorIndex < 0) return;
     const frame = requestAnimationFrame(() => {
-      const panel = popoverRef.current?.element;
-      const option = panel?.querySelectorAll<HTMLElement>('[data-option]')[cursorIndex];
-      if (!panel || !option) return;
-      const style = getComputedStyle(panel);
-      const start = parseFloat(style.paddingTop);
-      const end = parseFloat(style.paddingBottom);
-      const top = option.offsetTop;
-      const bottom = top + option.offsetHeight;
-      if (top < panel.scrollTop + start) panel.scrollTop = top - start;
-      else if (bottom > panel.scrollTop + panel.clientHeight - end) {
-        panel.scrollTop = bottom - panel.clientHeight + end;
-      }
+      const scroller = popoverRef.current?.scroller;
+      const option = scroller?.querySelectorAll<HTMLElement>('[data-option]')[cursorIndex];
+      if (!scroller || !option) return;
+      revealRow(scroller, option);
     });
     return () => cancelAnimationFrame(frame);
   }, [open, cursorIndex]);
@@ -161,9 +156,8 @@ export default function Select<T extends string = string>({
       case 'Home':
       case 'End':
         event.preventDefault();
-        if (open) setActiveIndex(event.key === 'Home'
-          ? firstEnabled
-          : options.findLastIndex((option) => !option.disabled));
+        if (open)
+          setActiveIndex(event.key === 'Home' ? firstEnabled : options.findLastIndex((option) => !option.disabled));
         break;
       case 'Enter':
       case ' ':
@@ -189,9 +183,7 @@ export default function Select<T extends string = string>({
      take the pill shape of their neighbouring buttons. */
   const pad = size === 'sm' ? 'h-10 px-4 text-label-l' : 'h-14 px-4 text-body-l';
 
-  /* A row is 40dp under a fine pointer and 48dp under a finger. Express the
-     two sizes on the pointer axis: two base min-height utilities would leave
-     Tailwind's emission order to decide whether the touch floor applies. */
+  /* Menu and Select rows share a 40dp height across input types and widths. */
   const optionRows = () =>
     options.map((option, index) => {
       const isSelected = option.value === value;
@@ -216,12 +208,12 @@ export default function Select<T extends string = string>({
              it, which is where every open starts. It used to take neither, so the
              row the cursor opened on showed no cursor and no hover. */
           className={cn(
-            'flex min-h-10 pointer-coarse:min-h-12 items-center gap-2 rounded-sm px-2 py-1 text-label-l spring-fast-effects transition-[color,background-color,opacity]',
+            'flex min-h-10 select-none touch-manipulation items-center gap-2 rounded-sm px-2 py-1 text-label-l spring-fast-effects transition-[color,background-color,opacity]',
             option.disabled
               ? 'cursor-not-allowed text-on-surface disabled-content'
               : cn(
-                  'cursor-pointer',
-                  isSelected ? 'bg-secondary-container text-on-secondary-container' : 'text-on-surface',
+                  'cursor-pointer ripple-secondary',
+                  isSelected ? 'bg-secondary-container text-on-secondary-container forced-selected' : 'text-on-surface',
                   /* The keyboard cursor. `state-layer` paints nothing until a pointer
                      arrives, so arrowing through this list used to show no cursor at
                      all — the scroll moved and the row was announced, and nothing on
@@ -252,14 +244,15 @@ export default function Select<T extends string = string>({
   const valueCell = (
     <span className="grid min-w-0 flex-1 text-left">
       {options.map((o) => (
-        <span
-          key={o.value}
-          aria-hidden="true"
-          className="col-start-1 row-start-1 invisible truncate pr-2"
-        >
+        <span key={o.value} aria-hidden="true" className="col-start-1 row-start-1 invisible truncate">
           {o.label}
         </span>
       ))}
+      {placeholder && (
+        <span aria-hidden="true" className="col-start-1 row-start-1 invisible truncate">
+          {placeholder}
+        </span>
+      )}
       {/* `on-surface-variant`, not `outline`. A placeholder is text, and
           `outline` is a boundary role specified to the 3:1 a *non-text*
           element needs — under the 4.5:1 AA bar for body text on this app's
@@ -327,14 +320,7 @@ export default function Select<T extends string = string>({
             {valueCell}
             {arrow}
           </button>
-          <label id={labelId} htmlFor={triggerId}>
-            {label}
-          </label>
-          <fieldset aria-hidden="true">
-            <legend>
-              <span>{label}</span>
-            </legend>
-          </fieldset>
+          <FieldLabel id={labelId} htmlFor={triggerId} label={label} />
         </div>
       ) : (
         <button
@@ -363,8 +349,8 @@ export default function Select<T extends string = string>({
         </button>
       )}
 
-      {/* Popover owns the outer surface; this list owns one 8dp inset on all
-          four sides, keeping its rounded rows concentric with the panel. */}
+      {/* Popover owns the outer surface and the one 8dp inset on all four sides
+          that keeps these rounded rows concentric with it. */}
       <Popover
         open={open}
         onClose={close}
@@ -374,7 +360,6 @@ export default function Select<T extends string = string>({
         role="listbox"
         aria-label={labelled ? label : ariaLabel}
         estimatedHeight={estimateMenuHeight(options.length)}
-        className="p-2"
       >
         {optionRows()}
       </Popover>

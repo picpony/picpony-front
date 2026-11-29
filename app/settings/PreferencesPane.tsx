@@ -1,8 +1,9 @@
 'use client';
 
-import Link from 'next/link';
-import { MdFilterList, MdNotifications, MdVisibility } from 'react-icons/md';
-import Button, { buttonClasses } from '@/components/Button';
+import { MdNotifications, MdVisibility } from '@/components/icons/shell';
+import { MdFilterList, MdTroubleshoot } from '@/components/icons/settings';
+import Button from '@/components/Button';
+import ButtonLink from '@/components/ButtonLink';
 import Select from '@/components/Select';
 import { ICON } from '@/lib/icons';
 import { LS_KEYS } from '@/lib/constants';
@@ -44,7 +45,13 @@ const SORT_OPTIONS = [
  * signed in, all of it follows the account (`lib/settingsSync`). Defaults later features add — the
  * favourites' default folder among them — go here as sections of their own.
  */
-export default function PreferencesPane({ onOpenAccount }: { onOpenAccount: () => void }) {
+export default function PreferencesPane({
+  onOpenAccount,
+  semanticAvailable = false,
+}: {
+  onOpenAccount: () => void;
+  semanticAvailable?: boolean;
+}) {
   const { user } = useSession();
   const developer = useStoredBoolean(LS_KEYS.developer);
   const filter = useSyncedSetting('contentFilter');
@@ -53,6 +60,7 @@ export default function PreferencesPane({ onOpenAccount }: { onOpenAccount: () =
   const onlyPony = useSyncedSetting('onlyPony');
   const showTagCounts = useSyncedSetting('showTagCounts');
   const showChineseTags = useSyncedSetting('showChineseTags');
+  const semanticSearch = useSyncedSetting('semanticSearch');
   const homeSort = useSyncedSetting('defaultHomeSort');
   const searchSort = useSyncedSetting('defaultSearchSort');
   const notifyMessage = useSyncedSetting('emailNotifMessage');
@@ -67,14 +75,15 @@ export default function PreferencesPane({ onOpenAccount }: { onOpenAccount: () =
       <SettingsSection title="内容筛选" icon={<MdFilterList size={ICON.control} />}>
         <SettingsRow
           label="内容分级"
+          wrap="md"
           supporting={
             <>
               <span className="block">{FILTER_DESCRIPTIONS[filter] ?? FILTER_DESCRIPTIONS.safe}</span>
               {blocked && (
-                <span className="mt-0.5 flex flex-wrap items-center gap-x-2">
+                <span className="mt-0.5 flex flex-wrap items-center gap-x-3">
                   {SPOILERS_BLOCKED[blocked]}
                   {blocked === 'no-birthday' && (
-                    <Button variant="text" size="xs" onClick={onOpenAccount} className="-my-1.5">
+                    <Button variant="text" size="xs" onClick={onOpenAccount} className="-ms-3 -my-1.5">
                       前往账户
                     </Button>
                   )}
@@ -89,21 +98,21 @@ export default function PreferencesPane({ onOpenAccount }: { onOpenAccount: () =
               onChange={(value) => changeSyncedSetting('contentFilter', value)}
               aria-label="内容分级"
               options={[
-                { value: 'safe', label: '完全安全 (Safe)' },
-                { value: 'spoilers', label: '中等限制 (Spoilers)', disabled: blocked !== null },
+                { value: 'safe', label: '完全安全（Safe）' },
+                { value: 'spoilers', label: '中等限制（Spoilers）', disabled: blocked !== null },
                 ...(developer || filter === 'developer' ? [{ value: 'developer', label: '开发者模式' }] : []),
               ]}
             />
           }
         />
         <SwitchRow
-          label="禁止类人生物（马头人）"
-          description="隐藏拟人化与人形化的角色图"
+          label="隐藏类人生物"
+          description="隐藏拟人化与人形化的角色图片"
           checked={banAnthro}
           onChange={(on) => changeSyncedSetting('banAnthro', on)}
         />
         <SwitchRow
-          label="屏蔽可能令您不适的内容"
+          label="屏蔽敏感或不适内容"
           description="隐藏肥胖、惊悚、政治及部分恋物题材"
           checked={banDiscomfort}
           onChange={(on) => changeSyncedSetting('banDiscomfort', on)}
@@ -119,14 +128,9 @@ export default function PreferencesPane({ onOpenAccount }: { onOpenAccount: () =
           label="屏蔽组"
           supporting="按标签隐藏图片，或给图片盖上遮罩"
           action={
-            <Link
-              scroll={false}
-              href="/block-groups"
-              aria-label="管理屏蔽组"
-              className={buttonClasses({ variant: 'tonal' })}
-            >
+            <ButtonLink href="/block-groups" aria-label="管理屏蔽组" variant="tonal">
               管理
-            </Link>
+            </ButtonLink>
           }
         />
       </SettingsSection>
@@ -134,13 +138,12 @@ export default function PreferencesPane({ onOpenAccount }: { onOpenAccount: () =
       <SettingsSection title="显示与排序" icon={<MdVisibility size={ICON.control} />}>
         <SwitchRow
           label="显示标签数量"
-          description="在标签旁显示带有该标签的图片数"
+          description="在标签旁显示图片数量"
           checked={showTagCounts}
           onChange={(on) => changeSyncedSetting('showTagCounts', on)}
         />
         <SwitchRow
-          label="显示中文标签 (beta)"
-          description="用中文显示标签名"
+          label="显示中文标签（Beta）"
           checked={showChineseTags}
           onChange={(on) => changeSyncedSetting('showChineseTags', on)}
         />
@@ -168,6 +171,14 @@ export default function PreferencesPane({ onOpenAccount }: { onOpenAccount: () =
             />
           }
         />
+        {semanticAvailable && (
+          <SwitchRow
+            label="智能搜索"
+            description="允许在搜索页输入自然语言描述匹配标签"
+            checked={semanticSearch}
+            onChange={(on) => changeSyncedSetting('semanticSearch', on)}
+          />
+        )}
       </SettingsSection>
 
       <LinesSection />
@@ -189,20 +200,34 @@ export default function PreferencesPane({ onOpenAccount }: { onOpenAccount: () =
         >
           <SwitchRow
             label="有人给我发私信"
-            description="收到新私信时发邮件提醒"
+            description="收到新私信时发送通知"
             checked={notifyMessage}
             onChange={(on) => changeSyncedSetting('emailNotifMessage', on)}
             disabled={!email}
           />
           <SwitchRow
             label="有人回复我"
-            description="帖子或评论收到回复时发邮件提醒"
+            description="帖子或评论收到回复时发送通知"
             checked={notifyReply}
             onChange={(on) => changeSyncedSetting('emailNotifReply', on)}
             disabled={!email}
           />
         </SettingsSection>
       )}
+
+      {/* The on-device performance run (/perf): the same scripted opens, pulls, steps and scrolls
+          on whatever device this is, with a report to export and compare. */}
+      <SettingsSection title="诊断" icon={<MdTroubleshoot size={ICON.control} />}>
+        <SettingsRow
+          label="性能测试"
+          supporting="检测交互与滚动流畅度，并生成测试报告"
+          action={
+            <ButtonLink href="/perf" aria-label="打开性能测试" variant="tonal">
+              打开
+            </ButtonLink>
+          }
+        />
+      </SettingsSection>
     </div>
   );
 }

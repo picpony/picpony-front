@@ -2,7 +2,7 @@
 
 import { Fragment, useMemo, useRef, useState } from 'react';
 import Avatar from '@/components/Avatar';
-import Popover, { estimateMenuHeight } from '@/components/Popover';
+import Popover, { estimateMenuHeight, suggestionRow } from '@/components/Popover';
 import SearchInput from '@/components/SearchInput';
 import Spinner from '@/components/Spinner';
 import { matchesName, useUserSearch } from '@/components/ShareToContactDialog';
@@ -18,6 +18,9 @@ type Option =
 
 /** Contacts shown for a query before the people the server finds. */
 const CONTACT_MATCHES = 5;
+
+/** A name over what picking it does, beside a 40dp portrait: the 56dp two-line row. */
+const ROW = suggestionRow({ variant: 'menu', lines: 2 });
 
 /**
  * 搜索用户 — the field above the contacts, and the way to write to somebody new.
@@ -63,8 +66,9 @@ export default function UserSearchField({
       .map((person): Option => ({ kind: 'user', person }));
     const list = [...matches, ...people];
     if (searching) list.push({ kind: 'status', text: '正在搜索用户…', busy: true });
-    else if (error !== undefined) list.push({ kind: 'status', text: `用户搜索失败：${apiErrorMessage(error)}`, busy: false });
-    else if (list.length === 0) list.push({ kind: 'status', text: '没有找到用户', busy: false });
+    else if (error !== undefined)
+      list.push({ kind: 'status', text: `用户搜索失败：${apiErrorMessage(error)}`, busy: false });
+    else if (list.length === 0) list.push({ kind: 'status', text: '未找到用户', busy: false });
     return list;
   }, [keyword, contacts, users, myId, searching, error]);
 
@@ -86,6 +90,10 @@ export default function UserSearchField({
     resetKey: keyword,
   });
 
+  const hasGroupHeader = options.some(
+    (option, i) => i > 0 && options[i - 1].kind !== option.kind && option.kind !== 'status',
+  );
+
   return (
     <>
       <div ref={wrapRef} className="min-w-0 flex-1">
@@ -95,7 +103,7 @@ export default function UserSearchField({
             setQuery(value);
             setListOpen(value.trim() !== '');
           }}
-          placeholder="搜索用户，发起私信…"
+          placeholder="搜索用户…"
           aria-label="搜索用户"
           autoComplete="off"
           autoCorrect="off"
@@ -115,7 +123,7 @@ export default function UserSearchField({
         anchorRef={wrapRef}
         {...box.listboxProps}
         aria-label="搜索结果"
-        estimatedHeight={estimateMenuHeight(options.length, 56)}
+        estimatedHeight={estimateMenuHeight(options.length, ROW.height) + (hasGroupHeader ? 30 : 0)}
       >
         {options.map((option, index) => {
           const kindChanged = index > 0 && options[index - 1].kind !== option.kind && option.kind !== 'status';
@@ -130,15 +138,18 @@ export default function UserSearchField({
               <div
                 {...box.getOptionProps(index)}
                 className={cn(
-                  'flex min-h-14 w-full items-center gap-3 rounded-sm px-2 py-1 text-left select-none',
-                  option.kind === 'status' ? 'text-body-m text-on-surface-variant' : cn('cursor-pointer', box.optionClassName(index)),
+                  ROW.className,
+                  box.optionClassName(index),
+                  option.kind === 'status' && 'text-body-m text-on-surface-variant',
                 )}
               >
                 {option.kind === 'status' ? (
                   <>
-                    <span className="grid size-10 shrink-0 place-items-center" aria-hidden="true">
-                      {option.busy && <Spinner size="sm" />}
-                    </span>
+                    {option.busy && (
+                      <span className="grid size-10 shrink-0 place-items-center" aria-hidden="true">
+                        <Spinner size="sm" />
+                      </span>
+                    )}
                     <span className="min-w-0 flex-1 wrap-anywhere">{option.text}</span>
                   </>
                 ) : (
@@ -147,7 +158,7 @@ export default function UserSearchField({
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-label-l-emphasized text-on-surface">{option.person.username}</span>
                       <span className="truncate text-body-s text-on-surface-variant">
-                        {option.kind === 'contact' ? '联系人' : '发起私信'}
+                        {option.kind === 'contact' ? '联系人' : '新对话'}
                       </span>
                     </span>
                   </>

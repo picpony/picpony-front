@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import { clamp, cn } from '@/lib/utils';
 import { SPRING_MS } from '@/lib/spring';
 import { useExitAnimation, useMounted } from '@/lib/overlay';
+import { observeAnchorReflow } from '@/lib/anchorReflow';
 import { trackPress } from '@/lib/ripple';
 
 /** Gap between the anchor and the bubble, per M3. */
@@ -46,8 +47,9 @@ const LONG_PRESS_MS = 500;
 const TOUCH_HOLD_MS = 1500;
 /**
  * How long the bubble stays mounted after `open` goes false. Read from the spring
- * itself rather than hand-typed beside it: the fade runs on `fast-effects`, and a
- * literal here is a second copy of that number waiting to drift.
+ * itself rather than hand-typed beside it: the fade runs on `fast-effects` (the scale's longer
+ * FastSpatial tail is invisible once the fade is done), and a literal here is a second copy of
+ * that number waiting to drift.
  */
 const EXIT_MS = SPRING_MS.fastEffects;
 
@@ -55,8 +57,8 @@ const EXIT_MS = SPRING_MS.fastEffects;
  * M3 plain tooltip.
  *
  * By its own tokens (`PlainTooltipTokens`): `inverse-surface` container,
- * `inverse-on-surface` text at `body-small`, extra-small corner, and **no
- * elevation** — a plain tooltip is a label, not a surface that floats.
+ * `inverse-on-surface` text at `body-small`, extra-small corner, and a quiet
+ * level-1 shadow (`shadow-e1`) so labels stay lifted over dense dark surfaces.
  *
  * `inverse-surface` here is not the mistake the snackbar's note warns about. That
  * role flips between schemes, which is wrong for a *severity*; a tooltip carries
@@ -105,9 +107,8 @@ export function Tooltip({
     const anchor = anchorRef.current;
     if (!anchor) return;
     const a = anchor.getBoundingClientRect();
-    const bubble = bubbleRef.current?.getBoundingClientRect();
-    const width = bubble?.width ?? 0;
-    const height = bubble?.height ?? 0;
+    const width = bubbleRef.current?.offsetWidth ?? 0;
+    const height = bubbleRef.current?.offsetHeight ?? 0;
     const below = a.bottom + OFFSET;
     const above = window.innerHeight - a.top + OFFSET;
     /* Above only when it does not fit below: a tooltip belongs under its control
@@ -117,9 +118,7 @@ export function Tooltip({
     const left = clamp(centred, VIEWPORT_PADDING, window.innerWidth - VIEWPORT_PADDING - width);
     const next = { top: flip ? above : below, left, above: flip };
     setPlace((prev) =>
-      Math.abs(prev.top - next.top) < 0.5 &&
-      Math.abs(prev.left - next.left) < 0.5 &&
-      prev.above === next.above
+      Math.abs(prev.top - next.top) < 0.5 && Math.abs(prev.left - next.left) < 0.5 && prev.above === next.above
         ? prev
         : next,
     );
@@ -130,6 +129,20 @@ export function Tooltip({
     measure();
   }, [open, rendering, measure, place.top, place.left]);
 
+  useLayoutEffect(() => {
+    const bubble = bubbleRef.current;
+    if (!mounted || !rendering || !bubble || 'CSSStartingStyleRule' in window) return;
+    // Establish the closed style once; CSS then owns interruption in both directions.
+    // See docs/motion-system.md#browser-compatibility.
+    bubble.style.transition = 'none';
+    bubble.style.opacity = '0';
+    bubble.style.scale = '0.8';
+    getComputedStyle(bubble).getPropertyValue('opacity');
+    bubble.style.removeProperty('transition');
+    bubble.style.removeProperty('opacity');
+    bubble.style.removeProperty('scale');
+  }, [mounted, rendering]);
+
   /* The bubble is `position: fixed`, so it does not move with its anchor. Without
      this, opening one by keyboard focus and then scrolling the app scroller — arrow
      keys, space, a wheel over a sibling — left the bubble at its old viewport
@@ -138,25 +151,10 @@ export function Tooltip({
      never calls `preventDefault`. `Popover` solves the same problem. */
   useEffect(() => {
     if (!open || !rendering) return;
-    /* Match Popover's one read per frame. Scroll events can arrive faster than
-       paint; measuring the anchor and bubble on each one only blocks that same
-       scroll without producing an extra visible position. */
-    let frame = 0;
-    const onReflow = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        measure();
-      });
-    };
-    window.addEventListener('scroll', onReflow, { capture: true, passive: true });
-    window.addEventListener('resize', onReflow, { passive: true });
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-      window.removeEventListener('scroll', onReflow, { capture: true });
-      window.removeEventListener('resize', onReflow);
-    };
-  }, [open, rendering, measure]);
+    const anchor = anchorRef.current;
+    if (!anchor) return;
+    return observeAnchorReflow(anchor, measure);
+  }, [open, rendering, measure, anchorRef]);
 
   if (!mounted || !rendering) return null;
 
@@ -177,29 +175,30 @@ export function Tooltip({
         position: 'fixed',
         left: place.left,
         [edge]: place.top,
-        maxWidth: `calc(100vw - ${VIEWPORT_PADDING * 2}px)`,
+        maxWidth: `min(20rem, calc(100vw - ${VIEWPORT_PADDING * 2}px))`,
       }}
       className={cn(
-        /* 4dp corner, 8dp/4dp padding and a 24dp floor — M3's plain tooltip. No
-           shadow: the inverse container is the whole separation — which forced colors
-           flattens, hence the system edge. */
-        'm3-tooltip bg-inverse-surface text-inverse-on-surface text-body-s z-tooltip forced-boundary',
+        /* 4dp corner, 8dp/4dp padding and a 24dp floor — M3's plain tooltip. Subtle
+           elevation keeps the inverse surface distinct over dark photography in light mode. */
+        'm3-tooltip bg-inverse-surface text-inverse-on-surface text-body-s z-tooltip shadow-e1 forced-boundary',
         'flex min-h-6 items-center rounded-xs px-2 py-1 wrap-anywhere',
         /* Hoverable while open (WCAG 1.4.13): the pointer may move onto the bubble
            without it vanishing. Never while leaving, so a closing bubble cannot catch
            a press meant for what is under it. */
         open ? 'pointer-events-auto' : 'pointer-events-none',
-        /* `FastEffects` in **both** directions, which is what `Tooltip.kt` does.
-           One spring both ways means the bubble cannot arrive and leave on two
-           different clocks.
-
-           Only opacity moves. AOSP's tooltip also scales, which is why it reaches
-           for `FastSpatial` too; this one does not, so there is nothing for the
-           spatial spring to drive and adding a scale would be a new behaviour
-           rather than an alignment. */
-        'spring-fast-effects transition-opacity',
+        /* `Tooltip.kt`, both directions: the scale between 0.8 and 1 on FastSpatial, the
+           opacity on FastEffects — two clocks, so the fade never inherits the scale's give.
+           It grows out of the edge facing its anchor. */
+        /* On the overlay's own clock (`--motion-spring-scale`, set by `data-motion-spring`), as
+           the spring utilities are; the spatial shape through the local variable, so a custom
+           overlay tier can take the overshoot out for this element alone. */
+        '[--motion-local-spatial-fast:var(--ease-spring-fast-spatial)]',
+        '[transition:opacity_calc(var(--motion-base-spring-fast-effects)*var(--motion-spring-scale))_var(--ease-spring-effects),scale_calc(var(--motion-base-spring-fast-spatial)*var(--motion-spring-scale))_var(--motion-local-spatial-fast)]',
+        place.above ? 'origin-bottom' : 'origin-top',
+        open ? 'scale-100' : 'scale-80',
         open ? 'opacity-100' : 'opacity-0',
       )}
+      data-motion-spring="overlay"
     >
       {label}
     </div>,
@@ -230,16 +229,13 @@ export function Tooltip({
  */
 type TooltipAnchorProps = Pick<
   HTMLAttributes<HTMLElement>,
-  | 'aria-describedby'
-  | 'onPointerEnter'
-  | 'onPointerLeave'
-  | 'onPointerDown'
-  | 'onFocus'
-  | 'onBlur'
-  | 'onContextMenu'
+  'aria-describedby' | 'onPointerEnter' | 'onPointerLeave' | 'onPointerDown' | 'onFocus' | 'onBlur' | 'onContextMenu'
 >;
 
-export function useTooltip(label?: string, externalTarget?: HTMLElement | null): {
+export function useTooltip(
+  label?: string,
+  externalTarget?: HTMLElement | null,
+): {
   anchorRef: RefObject<HTMLElement | null>;
   anchorProps: TooltipAnchorProps;
   tooltip: ReactElement | null;
@@ -288,85 +284,94 @@ export function useTooltip(label?: string, externalTarget?: HTMLElement | null):
     hideTimer.current = null;
   }, []);
 
-  const showForPointer = useCallback((event: { pointerType: string }) => {
-    // A finger has no hover; its path is the long press below.
-    if (event.pointerType === 'touch') return;
-    keepOpen();
-    if (showTimer.current !== null) window.clearTimeout(showTimer.current);
-    // Rest delay describes intent, so only the fade reads the motion preference.
-    showTimer.current = window.setTimeout(() => {
-      showTimer.current = null;
-      setOpen(true);
-    }, HOVER_DELAY_MS);
-  }, [keepOpen]);
+  const showForPointer = useCallback(
+    (event: { pointerType: string }) => {
+      // A finger has no hover; its path is the long press below.
+      if (event.pointerType === 'touch') return;
+      keepOpen();
+      if (showTimer.current !== null) window.clearTimeout(showTimer.current);
+      // Rest delay describes intent, so only the fade reads the motion preference.
+      showTimer.current = window.setTimeout(() => {
+        showTimer.current = null;
+        setOpen(true);
+      }, HOVER_DELAY_MS);
+    },
+    [keepOpen],
+  );
 
-  const leaveForPointer = useCallback((event: { pointerType: string }) => {
-    if (event.pointerType === 'touch') return;
-    if (showTimer.current !== null) window.clearTimeout(showTimer.current);
-    showTimer.current = null;
-    hideAfter(LEAVE_GRACE_MS);
-  }, [hideAfter]);
+  const leaveForPointer = useCallback(
+    (event: { pointerType: string }) => {
+      if (event.pointerType === 'touch') return;
+      if (showTimer.current !== null) window.clearTimeout(showTimer.current);
+      showTimer.current = null;
+      hideAfter(LEAVE_GRACE_MS);
+    },
+    [hideAfter],
+  );
 
   /* A press dismisses the bubble — except a finger's, which may be the start of a long
      press asking for it. */
-  const onPress = useCallback((event: PointerEvent | React.PointerEvent) => {
-    touchPress.current?.disarm();
-    touchPress.current = null;
-    if (event.pointerType !== 'touch') {
+  const onPress = useCallback(
+    (event: PointerEvent | React.PointerEvent) => {
+      touchPress.current?.disarm();
+      touchPress.current = null;
+      if (event.pointerType !== 'touch') {
+        hide();
+        return;
+      }
       hide();
-      return;
-    }
-    hide();
-    const anchor = event.currentTarget as HTMLElement;
-    /* On a link a long press already means something — the platform's link menu (open in a
+      const anchor = event.currentTarget as HTMLElement;
+      /* On a link a long press already means something — the platform's link menu (open in a
        new tab, copy the address) — and a label is not worth taking that away. */
-    if (anchor.closest('a[href]')) return;
-    const press: { shown: boolean; disarm: () => void } = { shown: false, disarm: () => {} };
-    touchPress.current = press;
-    trackPress(
-      event,
-      {
-        press: () => {
-          if (touchPress.current !== press) return;
-          press.shown = true;
-          setOpen(true);
-          /* Swallow the click this press ends in, in the capture phase on `window`,
+      if (anchor.closest('a[href]')) return;
+      const press: { shown: boolean; disarm: () => void } = { shown: false, disarm: () => {} };
+      touchPress.current = press;
+      trackPress(
+        event,
+        {
+          press: () => {
+            if (touchPress.current !== press) return;
+            press.shown = true;
+            setOpen(true);
+            /* Swallow the click this press ends in, in the capture phase on `window`,
              ahead of React's own listener at the root. */
-          const swallow = (e: MouseEvent) => {
-            if (e.target instanceof Node && anchor.contains(e.target)) {
-              e.preventDefault();
-              e.stopPropagation();
-            }
+            const swallow = (e: MouseEvent) => {
+              if (e.target instanceof Node && anchor.contains(e.target)) {
+                e.preventDefault();
+                e.stopPropagation();
+              }
+              press.disarm();
+            };
+            let expiry: number | null = null;
+            press.disarm = () => {
+              window.removeEventListener('click', swallow, true);
+              if (expiry !== null) window.clearTimeout(expiry);
+              expiry = null;
+            };
+            window.addEventListener('click', swallow, true);
+            // Belt and braces: a release that produces no click must not leave it armed.
+            expiry = window.setTimeout(() => press.disarm(), LONG_PRESS_MS + 5000);
+          },
+          release: () => {
+            if (touchPress.current !== press) return;
+            // The finger is gone: nothing is holding this control any more.
+            touchPress.current = null;
+            hideAfter(TOUCH_HOLD_MS);
+            /* The click follows the release at once; after a beat, nothing is coming. */
+            window.setTimeout(() => press.disarm(), 400);
+          },
+          cancel: () => {
+            if (touchPress.current !== press) return;
             press.disarm();
-          };
-          let expiry: number | null = null;
-          press.disarm = () => {
-            window.removeEventListener('click', swallow, true);
-            if (expiry !== null) window.clearTimeout(expiry);
-            expiry = null;
-          };
-          window.addEventListener('click', swallow, true);
-          // Belt and braces: a release that produces no click must not leave it armed.
-          expiry = window.setTimeout(() => press.disarm(), LONG_PRESS_MS + 5000);
+            touchPress.current = null;
+            if (press.shown) hide();
+          },
         },
-        release: () => {
-          if (touchPress.current !== press) return;
-          // The finger is gone: nothing is holding this control any more.
-          touchPress.current = null;
-          hideAfter(TOUCH_HOLD_MS);
-          /* The click follows the release at once; after a beat, nothing is coming. */
-          window.setTimeout(() => press.disarm(), 400);
-        },
-        cancel: () => {
-          if (touchPress.current !== press) return;
-          press.disarm();
-          touchPress.current = null;
-          if (press.shown) hide();
-        },
-      },
-      LONG_PRESS_MS,
-    );
-  }, [hide, hideAfter]);
+        LONG_PRESS_MS,
+      );
+    },
+    [hide, hideAfter],
+  );
 
   /* A long press is also the platform's context-menu gesture (Edge on a Windows touch
      screen opens the page menu over the bubble). While a finger is holding this control
@@ -376,12 +381,15 @@ export function useTooltip(label?: string, externalTarget?: HTMLElement | null):
     if (touchPress.current) event.preventDefault();
   }, []);
 
-  const showForFocus = useCallback((event: { target: EventTarget | null }) => {
-    if (event.target instanceof HTMLElement && event.target.matches(':focus-visible')) {
-      keepOpen();
-      setOpen(true);
-    }
-  }, [keepOpen]);
+  const showForFocus = useCallback(
+    (event: { target: EventTarget | null }) => {
+      if (event.target instanceof HTMLElement && event.target.matches(':focus-visible')) {
+        keepOpen();
+        setOpen(true);
+      }
+    },
+    [keepOpen],
+  );
 
   // Third-party toolbars own their buttons. Bind the same behaviour directly
   // instead of adding another tooltip recipe or a wrapper around their DOM.
@@ -412,8 +420,11 @@ export function useTooltip(label?: string, externalTarget?: HTMLElement | null):
     ids.add(id);
     externalTarget.setAttribute('aria-describedby', [...ids].join(' '));
     return () => {
-      const remaining = externalTarget.getAttribute('aria-describedby')?.split(/\s+/)
-        .filter((value) => value && value !== id).join(' ');
+      const remaining = externalTarget
+        .getAttribute('aria-describedby')
+        ?.split(/\s+/)
+        .filter((value) => value && value !== id)
+        .join(' ');
       if (remaining) externalTarget.setAttribute('aria-describedby', remaining);
       else externalTarget.removeAttribute('aria-describedby');
     };

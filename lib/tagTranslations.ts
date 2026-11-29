@@ -158,9 +158,9 @@ export async function loadTagTranslations(
 
   if (joined.length > 0) {
     groups.push(
-      Promise.all(
-        joined.map(({ tag, translation }) => translation.then((t) => [tag, t] as const)),
-      ).then((pairs) => Object.fromEntries(pairs)),
+      Promise.all(joined.map(({ tag, translation }) => translation.then((t) => [tag, t] as const))).then((pairs) =>
+        Object.fromEntries(pairs),
+      ),
     );
   }
 
@@ -171,11 +171,10 @@ export async function loadTagTranslations(
       .then((data) => {
         // A failed read is settled for this view, but must not persist as a
         // dictionary miss. A later visit can retry a transient outage.
-        if (!data?.success || !data.translations) return misses();
-        const translations = Object.fromEntries(batch.map((tag) => [
-          tag,
-          typeof data.translations[tag] === 'string' ? data.translations[tag] : null,
-        ]));
+        if (!data?.translations) return misses();
+        const translations = Object.fromEntries(
+          batch.map((tag) => [tag, typeof data.translations[tag] === 'string' ? data.translations[tag] : null]),
+        );
         const now = Date.now();
         for (const tag of batch) entries.set(tag, { c: translations[tag], t: now });
         persist();

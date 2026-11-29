@@ -1,7 +1,6 @@
 'use client';
 
 import { LS_KEYS } from '@/lib/constants';
-import { htmlToBBCode } from '@/lib/bbcode';
 import { categoryOf } from '@/lib/forumModel';
 import { isBlankRichText } from '@/lib/forumText';
 import type { ForumCategory } from '@/lib/types/forum';
@@ -10,10 +9,6 @@ import type { ForumCategory } from '@/lib/types/forum';
  * A forum post being written, kept on this device so a reload, a closed tab or a slip of the
  * drawer does not lose it (R6-042). One per account and per post — a new post, or an edit to a
  * given one — so two accounts on one browser never see each other's words.
- *
- * The original front end kept one draft under `forum_post_draft`, its body as the editor's HTML;
- * the first account to open the composer here adopts it (converted to BBCode) and the old key is
- * removed, so it is adopted exactly once.
  */
 
 export interface ForumDraft {
@@ -23,16 +18,16 @@ export interface ForumDraft {
   /** BBCode, as the editor writes it. */
   content: string;
   commissionLink: string;
-  /** A tag-group share's note — plain text, as the original took it. */
+  /** A tag-group share's note — plain text. */
   groupsDescription: string;
   /** The groups chosen to share: `tag:<id>` / `block:<id>` for the writer's own, `kept-tag:<n>` /
    *  `kept-block:<n>` for those an edited post already shares. */
   groups: string[];
   /** The uploaded cover's stored path. */
   cover: string | null;
-  /** Without a cover, the post's first picture stands in (the original front end's switch). */
+  /** Without a cover, the post's first picture stands in. */
   firstImageAsCover: boolean;
-  /** Every picture uploaded while writing — the post's `draft_images`. */
+  /** Every picture uploaded while writing — candidates for the first-picture cover. */
   images: string[];
 }
 
@@ -97,49 +92,7 @@ function parse(raw: string | null): SavedDraft | null {
   }
 }
 
-/** The original front end's draft, in this draft's shape; `null` when there is none worth keeping. */
-function legacyDraft(): SavedDraft | null {
-  let raw: string | null = null;
-  try {
-    raw = localStorage.getItem(LS_KEYS.forumDraft);
-  } catch {
-    return null;
-  }
-  if (!raw) return null;
-  let data: Record<string, unknown>;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    data = parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-  const html = text(data.content);
-  let content = '';
-  try {
-    content = html && html !== '<p><br></p>' ? htmlToBBCode(html) : '';
-  } catch {
-    /* No document to read the HTML with: the rest of the draft is still worth having. */
-  }
-  const draft: SavedDraft = {
-    ...EMPTY_DRAFT,
-    title: text(data.title),
-    excerpt: text(data.excerpt),
-    category: categoryOf(data.category),
-    content,
-    commissionLink: text(data.commissionLink),
-    groupsDescription: text(data.taggroupsDescription),
-    images: strings(data.draftImages),
-    savedAt: Date.now(),
-  };
-  return isEmptyDraft(draft) ? null : draft;
-}
-
-/**
- * The draft for a new post (`postId` null) or an edit, if there is one. A new post's first read
- * adopts the original front end's draft when this account has none of its own — written under
- * this account first, and only then removed from the old key, so a refused write loses nothing.
- */
+/** The draft for a new post (`postId` null) or an edit, if there is one. */
 export function readDraft(userId: string, postId: number | null): SavedDraft | null {
   let raw: string | null = null;
   try {
@@ -147,17 +100,7 @@ export function readDraft(userId: string, postId: number | null): SavedDraft | n
   } catch {
     return null;
   }
-  const own = parse(raw);
-  if (own || postId !== null) return own;
-  const legacy = legacyDraft();
-  if (!legacy) return null;
-  writeDraft(userId, null, legacy);
-  try {
-    if (localStorage.getItem(keyOf(userId, null)) !== null) localStorage.removeItem(LS_KEYS.forumDraft);
-  } catch {
-    /* Kept where it was: the next visit adopts it again. */
-  }
-  return legacy;
+  return parse(raw);
 }
 
 /** Saves a draft; an empty one is removed instead. Storage that refuses is not an error here. */

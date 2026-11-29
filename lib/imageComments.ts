@@ -94,39 +94,73 @@ export function hasMoreDerpiComments(pages: readonly (readonly Comment[])[], tot
 }
 
 /**
- * What a reply tells the backend about the comment it answers (`post_comment`'s
- * `reply_to_user_id` / `reply_to_comment_id`). Both are PicPony's own ids (P3-F4): a Derpibooru
- * comment's id names nothing here — sent as `reply_to_comment_id` it named whichever PicPony
- * comment happens to share the number, and that comment's author could be told they were
- * answered. A Derpibooru author has no account here either, so a reply to one sends neither; the
- * quote in the body still says what it answers.
+ * What a reply tells the backend about the comment it answers (`POST /images/{id}/comments`'s
+ * `reply_to_user_id`, which the backend notifies). It is PicPony's own user id (P3-F4): a
+ * Derpibooru author has no account here, so a reply to one names nobody (`null`); the quote in
+ * the body still says what it answers. The backend takes no comment id, so `commentId` is the
+ * composer's own record of the answered row.
  */
-export function replyReference(replyTo: { id: number; source: 'picpony' | 'trixiebooru'; userId: number | null } | null): {
-  userId: number;
+export function replyReference(
+  replyTo: { id: number; source: 'picpony' | 'trixiebooru'; userId: number | null } | null,
+): {
+  userId: number | null;
   commentId: number | null;
 } {
-  if (!replyTo || replyTo.source !== 'picpony') return { userId: 0, commentId: null };
-  return { userId: replyTo.userId ?? 0, commentId: replyTo.id };
+  if (!replyTo || replyTo.source !== 'picpony') return { userId: null, commentId: null };
+  return { userId: replyTo.userId, commentId: replyTo.id };
 }
 
-export function useImageComments(imageId: number, enabled: boolean): ImageComments {
+/**
+ * Start a picture's thread before the reader scrolls to it. The section only asked once it came
+ * within reach of the viewport — below the fold on an open, so the reader scrolled down and then
+ * waited out two round trips (the relay's slowest answer among them). Called once the detail has
+ * settled: background priority, so an opened picture's own record and the list keep their slots.
+ */
+export function prefetchImageComments(imageId: number) {
+  siteComments.prefetch({ imageId }, { priority: 'background' });
+  derpiComments.prefetch({ imageId, page: 1 }, { priority: 'background' });
+}
+
+/** Both halves of the thread are already in the cache (a reopen, a step back): show it at once. */
+export function hasCachedImageComments(imageId: number) {
+  return (
+    siteComments.peek({ imageId }).data !== undefined && derpiComments.peek({ imageId, page: 1 }).data !== undefined
+  );
+}
+
+export function useImageComments(
+  imageId: number,
+  enabled: boolean,
+  { prioritizeSite = false }: { prioritizeSite?: boolean } = {},
+): ImageComments {
   const site = useResource(siteComments, enabled ? { imageId } : SKIP);
   const first = useResource(derpiComments, enabled ? { imageId, page: 1 } : SKIP);
 
   const siteSettled = site.data !== undefined || site.error !== undefined;
   const derpiSettled = first.data !== undefined || first.error !== undefined;
 
-  /* The grace: once one source is in, the other gets `JOIN_GRACE_MS` before the thread shows. */
+  /* The grace: once one source is in, the other gets `JOIN_GRACE_MS` before the thread shows.
+     When opening directly onto a PicPony comment (`#comment-{id}`), reveal as soon as `siteComments`
+     settles rather than holding the targeted comment behind Derpibooru's relay. */
   const [graceOver, setGraceOver] = useState<number | null>(null);
-  const waiting = enabled && siteSettled !== derpiSettled;
+  const waiting = enabled && !prioritizeSite && siteSettled !== derpiSettled;
   useEffect(() => {
     if (!waiting) return;
     const timer = window.setTimeout(() => setGraceOver(imageId), JOIN_GRACE_MS);
     return () => window.clearTimeout(timer);
   }, [imageId, waiting]);
-  const shown = enabled && ((siteSettled && derpiSettled) || (graceOver === imageId && (siteSettled || derpiSettled)));
+  const shown =
+    enabled &&
+    ((siteSettled && derpiSettled) ||
+      (prioritizeSite && siteSettled) ||
+      (graceOver === imageId && (siteSettled || derpiSettled)));
 
-  const [extra, setExtra] = useState<ExtraPages>({ imageId, pages: NO_PAGES, loading: false, error: undefined });
+  const [extra, setExtra] = useState<ExtraPages>({
+    imageId,
+    pages: NO_PAGES,
+    loading: false,
+    error: undefined,
+  });
   const ownPages = extra.imageId === imageId;
   const extraPages = ownPages ? extra.pages : NO_PAGES;
   const moreLoading = ownPages && extra.loading;
@@ -149,7 +183,12 @@ export function useImageComments(imageId: number, enabled: boolean): ImageCommen
       (result) =>
         setExtra((state) =>
           state.imageId === imageId && state.pages.length === page - 2
-            ? { imageId, pages: [...state.pages, result.comments], loading: false, error: undefined }
+            ? {
+                imageId,
+                pages: [...state.pages, result.comments],
+                loading: false,
+                error: undefined,
+              }
             : state,
         ),
       (error: unknown) =>

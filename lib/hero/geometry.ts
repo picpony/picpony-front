@@ -67,11 +67,7 @@ export function getHeroBoxTransform(
  * inner layer must morph its own crop as the outer box changes aspect ratio.
  * Expressed relative to the already-scaled outer box.
  */
-export function getHeroCoverTransform(
-  base: HeroRect,
-  display: HeroRect,
-  host: HeroHost,
-): HeroBoxTransform {
+export function getHeroCoverTransform(base: HeroRect, display: HeroRect, host: HeroHost): HeroBoxTransform {
   const outer = getHeroBoxTransform(base, display, host);
   const localLeft = display.left - host.left;
   const localTop = display.top - host.top;
@@ -91,12 +87,7 @@ export function formatHeroTransform({ x, y, scaleX, scaleY }: HeroBoxTransform) 
 }
 
 /** Local-space radius for the clip child, whose parent carries the scale. */
-export function formatHeroClipRadius(
-  base: HeroRect,
-  width: number,
-  height: number,
-  radius: number,
-) {
+export function formatHeroClipRadius(base: HeroRect, width: number, height: number, radius: number) {
   const scaleX = width / base.width;
   const scaleY = height / base.height;
   return `${radius / scaleX}px / ${radius / scaleY}px`;
@@ -159,57 +150,22 @@ export function getHeroContainerPose(box: HeroRect, host: HeroRect): HeroBoxTran
 }
 
 /**
- * The isotropic scale the content is fitted at: **`max(sx, sy)`, i.e. cover.**
+ * The counter-transform that **holds the destination still**: the window grows over a page that
+ * is already at its final size and position, exactly as a theme switch's circular reveal grows
+ * over a page that never moves.
  *
- * Fitting to width instead leaves an unpainted horizontal band across the window whenever
- * `sx < sy` — the window's aspect mid-leg runs between the card's and the host's while the
- * uniformly-scaled content always has the host's — and because the flyer is contained by the
- * window rather than by the paint, it hangs past the surface over the grid. Wide-desktop
- * only: that is where a portrait card meets a landscape host. Cover clips the content on the
- * other axis instead — what the empty outer margin of the column is for.
+ * It is the exact inverse of the window's own transform, so the pair composes to the identity:
+ * a block inside the window is painted where it will sit when the window is the whole screen,
+ * and the window's edge is the only thing that travels. The earlier form scaled the content to
+ * a *cover fit* (`max(sx, sy)`), which made the page ride the window — the header slid and grew
+ * with the box — and needed the flight layer's separate counter to put the picture back in
+ * screen space.
  *
- * `max` cannot flip mid-leg in practice: both scales rise to exactly 1 at p=1 from the same
- * side of each other, so the axis is decided by the card's aspect against the host's and
- * holds; at the crossing the two agree, so the compensator stays continuous.
- */
-export function heroContainerFitScale({ scaleX, scaleY }: HeroBoxTransform) {
-  return Math.max(scaleX, scaleY);
-}
-
-/**
- * The counter-scale that makes the accumulated content transform isotropic.
- *
- * Written as a two-component `scale(f/sx, f/sy)` with one component exactly 1 — load-bearing,
- * not cosmetic: a single-axis `scaleY` keyframe beside a `scaleX` one is a transform-list
- * mismatch that drops WAAPI onto matrix interpolation, and the fit axis *can* change hands
- * inside one leg. Componentwise emission keeps the interpolation continuous through the
- * crossing, where both components are 1.
+ * Written componentwise on purpose: a single-axis `scaleY` keyframe beside a `scaleX` one is a
+ * transform-list mismatch that drops WAAPI onto matrix interpolation.
  */
 export function formatHeroContainerCompensator(pose: HeroBoxTransform) {
-  const fit = heroContainerFitScale(pose);
-  return `scale(${fit / pose.scaleX}, ${fit / pose.scaleY})`;
-}
-
-/**
- * The exact inverse of the accumulated window transform, for a descendant that must stay in
- * screen space — the flight layer, on an opening leg only.
- *
- * The plane's anchor cannot leave the scroller (`sizePlaneLayer` puts it at the take-off
- * scroll offset inside a node that scrolls with the content — that is why the flyer follows
- * scrolling at zero per-frame cost), so the layer carries the inverse instead. Solving
- * `d + f*T(p) = p` with CSS's `scale(k) translate(a, b)` = `k*(p + (a, b))` gives
- * `k = 1/f, (a, b) = -d`, `f` being the fit scale, not `scaleX`.
- *
- * **Order matters and getting it backwards compiles** — `translate` before `scale` is a
- * different map, ~100px out of place on a phone; `npm run hero:path` asserts the composition
- * at the string level.
- *
- * Deliberately no scroll term: the landing target is inside the scaled subtree, so both it
- * and the flyer move by `f·Δ` and track each other for the whole leg.
- */
-export function formatHeroContainerCounter(pose: HeroBoxTransform) {
-  const fit = heroContainerFitScale(pose);
-  return `scale(${1 / fit}) translate(${-pose.x}px, ${-pose.y}px)`;
+  return `scale(${1 / pose.scaleX}, ${1 / pose.scaleY}) translate(${-pose.x}px, ${-pose.y}px)`;
 }
 
 /**
@@ -223,36 +179,12 @@ export function formatHeroContainerCounter(pose: HeroBoxTransform) {
  * CSS rescales all radii when adjacent radii exceed a side, so capping here keeps our
  * arithmetic equal to what is painted; `npm run hero:path` asserts the cap never binds.
  */
-export function formatHeroContainerRadius(
-  pose: HeroBoxTransform,
-  host: HeroRect,
-  radius: number,
-) {
+export function formatHeroContainerRadius(pose: HeroBoxTransform, host: HeroRect, radius: number) {
   if (!(radius > 0)) return '0px';
   const wanted = radius / Math.min(pose.scaleX, pose.scaleY);
   const stepped = Math.ceil(wanted / HERO_MASK_RADIUS_STEP_PX) * HERO_MASK_RADIUS_STEP_PX;
   const ceiling = Math.max(0, Math.min(host.width, host.height) / 2);
   return `${Math.min(stepped, ceiling)}px`;
-}
-
-/**
- * Screen rect to the un-transformed host-sized space, i.e. the inverse of the accumulated
- * pair: `local = hostOrigin + (screen - boxOrigin)/f`. Both axes divide by the same `f`
- * because the accumulated map is isotropic — the property the compensator exists to
- * establish; `f` is the fit scale, so this follows the fit axis rather than assuming width.
- */
-export function unprojectHeroContainerRect(
-  rect: HeroRect,
-  box: HeroRect,
-  host: HeroRect,
-): HeroRect {
-  const scale = safeScale(heroContainerFitScale(getHeroContainerPose(box, host)));
-  return {
-    left: host.left + (rect.left - box.left) / scale,
-    top: host.top + (rect.top - box.top) / scale,
-    width: rect.width / scale,
-    height: rect.height / scale,
-  };
 }
 
 /**
@@ -475,13 +407,92 @@ export function lerpHeroRectArc(arc: HeroRectArc, progress: number): HeroRect {
  * Convenience for call sites needing one sample rather than a whole track. The arc is a
  * property of the pair — build it once with `createHeroRectArc` in a loop.
  */
-export function lerpHeroRect(
-  from: HeroRect,
-  to: HeroRect,
-  progress: number,
-  bow: number,
-): HeroRect {
+export function lerpHeroRect(from: HeroRect, to: HeroRect, progress: number, bow: number): HeroRect {
   return lerpHeroRectArc(createHeroRectArc(from, to, bow), progress);
+}
+
+/**
+ * **One corner arc, sampled once for every bow.** `heroPointArcAt` is a convex combination of
+ * the chord point and the circular-arc point, and only the combination depends on the bow — so
+ * a solver that tries a hundred bows on one pair need not re-run the trigonometry, or allocate
+ * a point, a hundred times. Every value comes from the very expressions `heroPointArcAt`
+ * evaluates, in the same order, so a sampled answer is bit-identical to the direct one (the
+ * endpoint literals included). Traced at 1× CPU, `solveHeroArcContainBows` alone was 10–40ms of
+ * the press that builds an opening; it is now a few hundred microseconds.
+ */
+type HeroPointArcSamples = {
+  /** Chord point per sample (the endpoint literal at t = 0 and t = 1). */
+  chordX: Float64Array;
+  chordY: Float64Array;
+  /** Circle point per sample; only read where `bends` is set. */
+  arcX: Float64Array;
+  arcY: Float64Array;
+  /** Whether the bow applies at the sample: an interior t on a corner that has a centre. */
+  bends: Uint8Array;
+};
+
+function sampleHeroPointArc(arc: HeroPointArc, samples: number): HeroPointArcSamples {
+  const count = samples + 1;
+  const out: HeroPointArcSamples = {
+    chordX: new Float64Array(count),
+    chordY: new Float64Array(count),
+    arcX: new Float64Array(count),
+    arcY: new Float64Array(count),
+    bends: new Uint8Array(count),
+  };
+  for (let index = 0; index < count; index += 1) {
+    const t = index / samples;
+    if (t === 0) {
+      out.chordX[index] = arc.from.x;
+      out.chordY[index] = arc.from.y;
+      continue;
+    }
+    if (t >= 1) {
+      out.chordX[index] = arc.to.x;
+      out.chordY[index] = arc.to.y;
+      continue;
+    }
+    out.chordX[index] = arc.from.x + (arc.to.x - arc.from.x) * t;
+    out.chordY[index] = arc.from.y + (arc.to.y - arc.from.y) * t;
+    if (!arc.center) continue;
+    const angle = arc.beginAngle + (arc.endAngle - arc.beginAngle) * t;
+    out.arcX[index] = arc.center.x + Math.cos(angle) * arc.radius;
+    out.arcY[index] = arc.center.y + Math.sin(angle) * arc.radius;
+    out.bends[index] = 1;
+  }
+  return out;
+}
+
+/** A `HeroRectArc` sampled once (`sampleHeroPointArc`); `rectAt` is `lerpHeroRectArc`. */
+type HeroRectArcSamples = { lead: HeroPointArcSamples; trail: HeroPointArcSamples };
+
+function sampleHeroRectArc(arc: HeroRectArc, samples: number): HeroRectArcSamples {
+  return {
+    lead: sampleHeroPointArc(arc.lead, samples),
+    trail: sampleHeroPointArc(arc.trail, samples),
+  };
+}
+
+/** Writes `lerpHeroRectArc(arc @ bow, index / samples)` into `out` (no allocation). */
+function sampledRectAt(arc: HeroRectArcSamples, index: number, bow: number, out: HeroRect) {
+  const { lead, trail } = arc;
+  let ax = lead.chordX[index];
+  let ay = lead.chordY[index];
+  if (lead.bends[index] && bow > 0) {
+    ax = ax + (lead.arcX[index] - ax) * bow;
+    ay = ay + (lead.arcY[index] - ay) * bow;
+  }
+  let bx = trail.chordX[index];
+  let by = trail.chordY[index];
+  if (trail.bends[index] && bow > 0) {
+    bx = bx + (trail.arcX[index] - bx) * bow;
+    by = by + (trail.arcY[index] - by) * bow;
+  }
+  out.left = Math.min(ax, bx);
+  out.top = Math.min(ay, by);
+  out.width = Math.abs(bx - ax);
+  out.height = Math.abs(by - ay);
+  return out;
 }
 
 /**
@@ -505,11 +516,7 @@ export function heroArcCoverFraction(rect: HeroRect, baseAspect: number) {
  * is the same under any monotone reparameterisation, so this file stays independent of
  * `progress.ts` and the solver's answer is good for either clock.
  */
-export function heroArcCropRetrace(
-  arc: HeroRectArc,
-  baseAspect: number,
-  samples = HERO_ARC_SOLVE_SAMPLES,
-) {
+export function heroArcCropRetrace(arc: HeroRectArc, baseAspect: number, samples = HERO_ARC_SOLVE_SAMPLES) {
   const first = heroArcCoverFraction(lerpHeroRectArc(arc, 0), baseAspect);
   const last = heroArcCoverFraction(lerpHeroRectArc(arc, 1), baseAspect);
   const rising = last >= first;
@@ -539,23 +546,35 @@ export function heroArcCropRetrace(
  * Runs **once per leg** — `buildFlightKeyframes` and `buildContainerAnimations` take
  * `leg.bow` — not per frame.
  */
-export function solveHeroArcBow(
-  from: HeroRect,
-  to: HeroRect,
-  baseAspect: number,
-  budget = HERO_ARC_CROP_BUDGET,
-) {
+export function solveHeroArcBow(from: HeroRect, to: HeroRect, baseAspect: number, budget = HERO_ARC_CROP_BUDGET) {
   const arc = createHeroRectArc(from, to, 1);
   // Nothing bows: both corners are on an axis, so there is no arc to give back.
   if (!arc.lead.center && !arc.trail.center) return 1;
   // A degenerate box makes the criterion meaningless rather than false.
   if (Math.min(from.width, from.height, to.width, to.height) < 1) return 1;
-  if (heroArcCropRetrace(arc, baseAspect) <= budget) return 1;
+  /* `heroArcCropRetrace` over one sampling of the pair, re-weighted per bow. */
+  const samples = HERO_ARC_SOLVE_SAMPLES;
+  const sampled = sampleHeroRectArc(arc, samples);
+  const rect: HeroRect = { left: 0, top: 0, width: 0, height: 0 };
+  const retrace = (bow: number) => {
+    const first = heroArcCoverFraction(sampledRectAt(sampled, 0, bow, rect), baseAspect);
+    const last = heroArcCoverFraction(sampledRectAt(sampled, samples, bow, rect), baseAspect);
+    const rising = last >= first;
+    let extreme = first;
+    let worst = 0;
+    for (let index = 1; index <= samples; index += 1) {
+      const value = heroArcCoverFraction(sampledRectAt(sampled, index, bow, rect), baseAspect);
+      if (rising ? value > extreme : value < extreme) extreme = value;
+      else worst = Math.max(worst, Math.abs(extreme - value));
+    }
+    return worst;
+  };
+  if (retrace(1) <= budget) return 1;
   let low = 0;
   let high = 1;
   for (let step = 0; step < HERO_ARC_SOLVE_STEPS; step += 1) {
     const mid = (low + high) / 2;
-    if (heroArcCropRetrace({ ...arc, bow: mid }, baseAspect) <= budget) low = mid;
+    if (retrace(mid) <= budget) low = mid;
     else high = mid;
   }
   return low;
@@ -625,21 +644,23 @@ export function solveHeroArcContainBows(
    * whole leg, or every infeasible window reports whichever early sample first crossed the line
    * and the "friendliest" choice below is made between truncated numbers (R10-012).
    */
+  /* Both pairs sampled once; every bow below re-weights the same samples (see
+     `sampleHeroPointArc` — the results are bit-identical to rebuilding the arcs). */
+  const innerSamples = sampleHeroRectArc(createHeroRectArc(inner.from, inner.to, 1), samples);
+  const outerSamples = sampleHeroRectArc(createHeroRectArc(outer.from, outer.to, 1), samples);
+  const innerRect: HeroRect = { left: 0, top: 0, width: 0, height: 0 };
+  const outerRect: HeroRect = { left: 0, top: 0, width: 0, height: 0 };
   const escapeAt = (innerBow: number, outerBow: number, settle = true) => {
-    const innerArc = createHeroRectArc(inner.from, inner.to, innerBow);
-    const outerArc = createHeroRectArc(outer.from, outer.to, outerBow);
     let worst = -Infinity;
     for (let index = 0; index <= samples; index += 1) {
-      const progress = index / samples;
-      const seen = clip(lerpHeroRectArc(innerArc, progress));
+      const seen = clip(sampledRectAt(innerSamples, index, innerBow, innerRect));
       if (!(seen.width > 0) || !(seen.height > 0)) continue;
-      worst = Math.max(worst, heroRectEscape(seen, lerpHeroRectArc(outerArc, progress)));
+      worst = Math.max(worst, heroRectEscape(seen, sampledRectAt(outerSamples, index, outerBow, outerRect)));
       if (settle && worst > HERO_ARC_CONTAIN_SLACK) return worst;
     }
     return worst;
   };
-  const holds = (innerBow: number, outerBow: number) =>
-    escapeAt(innerBow, outerBow) <= HERO_ARC_CONTAIN_SLACK;
+  const holds = (innerBow: number, outerBow: number) => escapeAt(innerBow, outerBow) <= HERO_ARC_CONTAIN_SLACK;
   /** Largest feasible outer bow, or null when no grid point holds. */
   const scanOuter = (innerBow: number) => {
     if (holds(innerBow, 1)) return 1;
@@ -692,4 +713,26 @@ export function heroRectsEqual(a: HeroRect, b: HeroRect, epsilon: number) {
     Math.abs(a.width - b.width) < epsilon &&
     Math.abs(a.height - b.height) < epsilon
   );
+}
+
+/** Below this, a release is a let-go rather than a throw: the leg launches from rest. */
+const MIN_RELEASE_SPEED_PX_PER_MS = 0.15;
+/** A flick can be far faster than the leg can carry without overshooting the card. */
+const MAX_RELEASE_SPEED_PX_PER_MS = 4;
+
+/**
+ * The finger's speed at release along the flight's own travel (centre to centre), in px/ms —
+ * the speed a dismissed picture leaves at, the way Flutter hands a drag's fling velocity to the
+ * route's controller. Only the component heading *towards* the card counts: a sideways or
+ * backwards component would launch the picture away from where it is going.
+ */
+export function releaseSpeedAlong(velocity: { x: number; y: number } | undefined, from: HeroRect, to: HeroRect) {
+  if (!velocity) return undefined;
+  const dx = to.left + to.width / 2 - (from.left + from.width / 2);
+  const dy = to.top + to.height / 2 - (from.top + from.height / 2);
+  const length = Math.hypot(dx, dy);
+  if (length < 1) return undefined;
+  const along = (velocity.x * dx + velocity.y * dy) / length;
+  if (!Number.isFinite(along) || along < MIN_RELEASE_SPEED_PX_PER_MS) return undefined;
+  return Math.min(along, MAX_RELEASE_SPEED_PX_PER_MS);
 }

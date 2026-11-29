@@ -1,6 +1,6 @@
 'use client';
 
-import { MdErrorOutline, MdRefresh } from 'react-icons/md';
+import { MdErrorOutline, MdRefresh } from '@/components/icons/common';
 import Button from '@/components/Button';
 import StatusView, { type StatusViewSize } from './StatusView';
 import { ICON } from '@/lib/icons';
@@ -24,6 +24,7 @@ interface ErrorRetryProps {
   fill?: boolean;
   /** Off where the caller animates the swap that brought this block in. See `StatusView`. */
   entrance?: boolean;
+  className?: string;
 }
 
 /**
@@ -45,14 +46,17 @@ export default function ErrorRetry({
   size = 'page',
   fill = false,
   entrance = true,
+  className = '',
 }: ErrorRetryProps) {
   return (
     <StatusView
       size={size}
       fill={fill}
       entrance={entrance}
+      className={className}
       title={title}
       description={message}
+      iconTone="error"
       /* No glyph at `inline`, matching `EmptyState`: the two are presets over one
          `StatusView` with one silhouette, and the default tray-and-gap stood
          taller than the ~120px wells this size serves. The words are the status. */
@@ -63,11 +67,9 @@ export default function ErrorRetry({
           <Button
             onClick={onRetry}
             variant="filled"
-            className="group"
+            className="group/retry"
             icon={
-              <MdRefresh
-                className="transition-transform duration-standard ease-[var(--ease-standard)] group-hover:rotate-180 no-motion:group-hover:rotate-0"
-              />
+              <MdRefresh className="transition-[rotate] spring-fast-spatial group-hover/retry:rotate-180 no-motion:group-hover/retry:rotate-0" />
             }
           >
             {retryLabel}

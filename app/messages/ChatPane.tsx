@@ -3,7 +3,7 @@
 import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { MdOutlineChatBubbleOutline } from 'react-icons/md';
+import { MdOutlineChatBubbleOutline } from '@/components/icons/messages';
 import EmptyState from '@/components/EmptyState';
 import { showToast } from '@/components/Toast';
 import { apiErrorMessage, isNotFound } from '@/lib/api/errors';
@@ -183,7 +183,10 @@ export default function ChatPane({ token, me, active, target, onTargetConsumed, 
     void Promise.resolve().then(() => setSelected(pending.contact));
   }, [pathname, token, setSelected]);
 
-  const close = useCallback(() => { lookup.current += 1; setSelected(null); }, [setSelected]);
+  const close = useCallback(() => {
+    lookup.current += 1;
+    setSelected(null);
+  }, [setSelected]);
 
   /* Side by side the conversation is a pane, not a layer: Esc outside a field closes it. */
   useEscapeBack(close, split === true && active && selected !== null);
@@ -215,9 +218,9 @@ export default function ChatPane({ token, me, active, target, onTargetConsumed, 
         /* `surface-container-low`, the step the column inside it takes, so the search field's
            own tone has something to stand out from. As tall as the window allows between the
            chrome above and the footer's edge, within a readable band. */
-        <div className="flex h-[min(38rem,max(26rem,calc(100dvh-15rem)))] overflow-hidden rounded-md bg-surface-container-low">
+        <div className="forced-boundary flex h-[min(38rem,max(26rem,calc(100dvh-var(--app-chrome-bottom)-16.5rem)))] overflow-hidden rounded-md bg-surface-container-low">
           {list}
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-w-0 flex-1 flex-col border-l border-outline-variant">
             {selected ? (
               <Conversation key={selected.id} token={token} contact={selected} me={me} layout="pane" active={active} />
             ) : (
@@ -225,7 +228,7 @@ export default function ChatPane({ token, me, active, target, onTargetConsumed, 
                 size="pane"
                 icon={<MdOutlineChatBubbleOutline size={ICON.display} />}
                 title="选择一个联系人开始聊天"
-                className="flex-1"
+                className="min-h-0 flex-1"
               />
             )}
           </div>

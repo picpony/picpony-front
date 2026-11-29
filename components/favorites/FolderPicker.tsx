@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Button from '@/components/Button';
 import ErrorRetry from '@/components/ErrorRetry';
-import Skeleton from '@/components/Skeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { showToast } from '@/components/Toast';
 import { SKIP, useResource } from '@/lib/resource';
 import { faveFolders, faveIds } from '@/lib/resources';
@@ -116,7 +116,7 @@ export default function FolderPicker({
       });
     } else if (!faved) {
       const names = folders.filter((folder) => checked.has(folder.id)).map((folder) => `「${folderLabel(folder)}」`);
-      showToast(names.length <= 2 ? `已收藏到${names.join('')}` : `已收藏到 ${names.length} 个收藏夹`);
+      showToast(names.length <= 2 ? `已收藏到${names.join('、')}` : `已收藏到 ${names.length} 个收藏夹`);
     } else {
       showToast('已更新收藏夹');
     }
@@ -161,22 +161,24 @@ export default function FolderPicker({
           }
         />
       ) : !ready || !folders ? (
-        <ul className="flex flex-col" aria-hidden="true">
-          {Array.from({ length: 3 }, (_, row) => (
-            <li key={row} className="flex min-h-12 items-center gap-4">
-              <Skeleton className="size-4.5 rounded-xs" />
-              <Skeleton className="h-4 flex-1" />
-              <Skeleton className="h-3.5 w-10" />
-            </li>
-          ))}
-        </ul>
+        <>
+          <PageLoadingIndicator size="inline" indicatorSize="md" label="正在加载收藏夹…" className="min-h-32" />
+          <NewFolderRow
+            token={token}
+            disabled
+            onBusyChange={setCreating}
+            onCreated={(folder) => toggle(folder.id, true)}
+          />
+        </>
       ) : (
         <>
           <FolderChecklist folders={folders} checked={checked} onChange={toggle} disabled={busy} />
-          {faved && (
-            <p className="mt-1 text-body-s text-on-surface-variant">不勾选任何收藏夹即取消收藏</p>
-          )}
-          <NewFolderRow token={token} disabled={busy} onBusyChange={setCreating} onCreated={(folder) => toggle(folder.id, true)} />
+          <NewFolderRow
+            token={token}
+            disabled={busy}
+            onBusyChange={setCreating}
+            onCreated={(folder) => toggle(folder.id, true)}
+          />
         </>
       )}
     </ChoiceSurface>

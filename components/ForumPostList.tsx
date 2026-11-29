@@ -1,20 +1,21 @@
 'use client';
 
-import { memo, useLayoutEffect, useRef, type MouseEvent } from 'react';
+import { memo, type MouseEvent } from 'react';
 import Link from 'next/link';
-import { MdComment, MdThumbUp, MdVisibility } from 'react-icons/md';
+import { MdVisibility } from '@/components/icons/shell';
+import { MdComment, MdThumbUp } from '@/components/icons/common';
 import type { ForumPost } from '@/lib/types/forum';
 import FadeInImage from '@/components/FadeInImage';
 import Pagination from '@/components/Pagination';
 import Avatar from '@/components/Avatar';
-import Skeleton, { SkeletonCircle } from '@/components/Skeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { CategoryBadge, PinnedBadge } from '@/components/forum/ForumBadges';
-import { readForumLeft, rememberForumOrigin } from '@/lib/forumTransition';
+import { rememberForumOrigin, warmForumTransition } from '@/lib/forumTransition';
 import { forumThread } from '@/lib/resources';
+import { prefetchRoutePayload } from '@/lib/routePayload';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import { isPlainActivation } from '@/lib/richTextLinks';
 import { forumTeaser } from '@/lib/forumText';
-import { FORUM_PAGE_SIZE } from '@/lib/api/forum';
 import { formatCompactDate, formatCount, formatDate, formatDateTime } from '@/lib/format';
 import { useNow } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
@@ -40,8 +41,6 @@ interface ForumPostListProps {
   totalPages: number;
   onPageChange: (page: number) => void;
   onPrefetchPage?: (page: number) => void;
-  /** The rows belong to a viewer's own read: the unread marks mean something only then. */
-  signedIn: boolean;
   /** The session a thread opened from here reads with — the key its warm read must match. */
   token: string | null;
   /** A read is in flight under these rows (a page turn, a new search): dim them. */
@@ -49,27 +48,49 @@ interface ForumPostListProps {
   className?: string;
 }
 
-function ForumRow({ post, signedIn, token, now }: { post: ForumPost; signedIn: boolean; token: string | null; now: number | null }) {
+function ForumRow({ post, token, now }: { post: ForumPost; token: string | null; now: number | null }) {
   /* **Warmed on the press, never on a hover** — a thread read counts a view on the server, so
      warming a thread the pointer merely crossed would inflate the count. A press is followed by
      its click ~100ms later (a finger's after the tap timeout, and not at all if it becomes a
      scroll), which is the head start worth having. */
   const intent = useIntentPrefetch(() => forumThread.prefetch({ id: String(post.id), page: 1, token }));
-  const unread = signedIn && post.is_unread;
+  /* **The route's page, from a hover on, and at the press itself** — all a finger has. Its payload
+     is the server's render of a client page and reads nothing, so it counts no view: warmed ahead,
+     the press commits the thread in one piece and the row grows into its card at once
+     (`lib/routePayload.ts`). */
+  const href = `/forum/${post.id}`;
+  const page = useIntentPrefetch(() => {
+    warmForumTransition();
+    prefetchRoutePayload(href);
+  });
   const teaser = forumTeaser(post);
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     /* A modified click — a new tab, a new window — is the browser's; only a plain one flies. */
     if (!isPlainActivation(event)) return;
-    rememberForumOrigin(post.id, event.currentTarget, post);
+    /* Prefer a full thread already warmed by `pointerdown` prefetch or cache; `rememberForumOrigin`
+       ignores truncated `summary` list rows so a cold open never flies into a loading card. */
+    const warmed = forumThread.peek({ id: String(post.id), page: 1, token }).data?.post;
+    rememberForumOrigin(post.id, event.currentTarget, warmed ?? post);
   };
 
   return (
     <Link
-      href={`/forum/${post.id}`}
+      href={href}
       scroll={false}
       onClick={onClick}
-      onPointerDown={(event) => { if (event.button === 0) intent.onPointerDown(event); }}
-      onPointerCancel={intent.onPointerCancel}
+      onPointerEnter={page.onPointerEnter}
+      onPointerLeave={page.onPointerLeave}
+      onFocus={page.onFocus}
+      onBlur={page.onBlur}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        page.onPointerDown(event);
+        intent.onPointerDown(event);
+      }}
+      onPointerCancel={() => {
+        intent.onPointerCancel();
+        page.onPointerCancel();
+      }}
       data-forum-row={post.id}
       data-ripple=""
       className={cn(
@@ -84,23 +105,19 @@ function ForumRow({ post, signedIn, token, now }: { post: ForumPost; signedIn: b
       <span className="row-span-3 self-start">
         <Avatar src={post.avatar} name={post.username} size={40} />
       </span>
-      <span className="col-start-2 flex min-w-0 items-center gap-1.5">
-        {unread && (
-          /* A mark rather than a container: a first visit has every thread unread, and a list
-             of tinted rows says nothing. The weight carries it too. */
-          <span className="size-2 shrink-0 rounded-full bg-primary-ink forced-mark" aria-hidden="true" />
+      <span className="col-start-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 sm:flex-nowrap">
+        {(post.is_pinned || post.category !== 'discussion') && (
+          <span
+            className={cn(
+              'flex shrink-0 items-center gap-1.5',
+              post.is_pinned && post.category !== 'discussion' && 'max-sm:basis-full',
+            )}
+          >
+            {post.is_pinned && <PinnedBadge />}
+            {post.category !== 'discussion' && <CategoryBadge category={post.category} />}
+          </span>
         )}
-        {post.is_pinned && <PinnedBadge />}
-        {post.category !== 'discussion' && <CategoryBadge category={post.category} />}
-        <span
-          className={cn(
-            'min-w-0 truncate text-on-surface',
-            unread ? 'text-title-m-emphasized' : 'text-title-m',
-          )}
-        >
-          {unread && <span className="sr-only">有新动态：</span>}
-          {post.title}
-        </span>
+        <span className="min-w-0 flex-1 truncate text-title-m text-on-surface">{post.title}</span>
       </span>
       {post.cover_image && (
         <span className="col-start-3 row-span-2 row-start-1">
@@ -122,10 +139,12 @@ function ForumRow({ post, signedIn, token, now }: { post: ForumPost; signedIn: b
         <span className="line-clamp-1 text-body-m text-on-surface-variant">{teaser}</span>
       </span>
       <span className="col-span-2 col-start-2 mt-1 flex min-w-0 items-center gap-3 text-body-s text-on-surface-variant">
-        <span className="min-w-0 truncate">
-          {post.username}
-          <span aria-hidden="true"> · </span>
-          <time dateTime={post.created_at} title={formatDateTime(post.created_at)} className="tabular-nums">
+        <span className="flex min-w-0 flex-1 items-center gap-1">
+          <span className="min-w-0 truncate">{post.username}</span>
+          <span aria-hidden="true" className="shrink-0">
+            ·
+          </span>
+          <time dateTime={post.created_at} title={formatDateTime(post.created_at)} className="shrink-0 tabular-nums">
             {now === null ? formatDate(post.created_at) : formatCompactDate(post.created_at, now)}
           </time>
         </span>
@@ -163,40 +182,20 @@ export default function ForumPostList({
   totalPages,
   onPageChange,
   onPrefetchPage,
-  signedIn,
   token,
   busy = false,
   className = '',
 }: ForumPostListProps) {
   const now = useNow();
 
-  /* The row of the thread the reader has just left takes the focus back: marked for the shell's
-     route landing, which prefers it to the page's heading when the navigation left the focus
-     nowhere (`components/AppLayout.tsx`) — Back from a thread lands on its row, as closing a
-     picture lands on its card. Never scrolled to; the restored offset owns the position. */
-  const rowsRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const id = readForumLeft();
-    const row = id === null ? null : rowsRef.current?.querySelector<HTMLElement>(`[data-forum-row="${CSS.escape(id)}"]`);
-    if (!row) return;
-    row.setAttribute('data-return-focus', '');
-    return () => row.removeAttribute('data-return-focus');
-  }, [posts]);
-
   return (
     /* The pager's landing edge: a turn lands on the first row, not the top of the page. */
     <div data-pagination-anchor className={className} aria-busy={busy || undefined}>
       {/* The rows are siblings, and must stay so: the grouped list's outer corners find the
           first and last row among their siblings, and the tab lean takes each row as a block. */}
-      <div
-        ref={rowsRef}
-        className={cn(
-          'mb-8 transition-opacity duration-standard ease-[var(--ease-standard)]',
-          busy ? 'pointer-events-none opacity-50' : 'opacity-100',
-        )}
-      >
+      <div className={cn('mb-8 transition-opacity spring-default-effects', busy ? 'paging-dim' : 'opacity-100')}>
         {posts.map((post) => (
-          <MemoRow key={post.id} post={post} signedIn={signedIn} token={token} now={now} />
+          <MemoRow key={post.id} post={post} token={token} now={now} />
         ))}
       </div>
       {totalPages > 1 && (
@@ -214,43 +213,10 @@ export default function ForumPostList({
 }
 
 /**
- * The list before its first answer: a page of rows (the page size, 20) in the row's own grid,
- * with and without a cover as the real list alternates — a short skeleton let the footer land
- * mid-screen and then shoved it off when the rows arrived (CLS 0.14–0.18, R6-022).
- *
- * `data-page-loading` holds the page footer while it is on screen, and tells the tab strip's
- * lean that this pane is a placeholder: a 图库 ⇄ 论坛 switch made now slides it as one plane
- * rather than leaning rows the answer is about to replace.
+ * Placeholder while a forum list's row count and item heights are unknown.
+ * `holdFooter` (`data-page-loading`) holds the footer back and lets tab transitions treat the
+ * loading pane as one calm plane until the real rows arrive.
  */
 export function ForumListSkeleton() {
-  return (
-    <div data-page-loading="" aria-hidden="true" className="mb-8">
-      {Array.from({ length: FORUM_PAGE_SIZE }, (_, i) => {
-        const delay = Math.min(i, 6) * 80;
-        const covered = i % 3 === 1;
-        return (
-          <div key={i} className={cn('m3-row bg-surface-container-low', ROW_GRID)}>
-            <span className="row-span-3 self-start">
-              <SkeletonCircle size={40} delay={delay} />
-            </span>
-            <span className="col-start-2 flex h-6 items-center">
-              <Skeleton className="h-4 w-3/5" delay={delay + 40} />
-            </span>
-            {covered && (
-              <span className="col-start-3 row-span-2 row-start-1">
-                <Skeleton className="size-14 rounded-sm" delay={delay + 40} />
-              </span>
-            )}
-            <span className={cn('col-start-2 flex items-start pt-1', TEASER_HEIGHT)}>
-              <Skeleton className="h-3.5 w-11/12" delay={delay + 80} />
-            </span>
-            <span className="col-span-2 col-start-2 mt-1 flex h-[18px] items-center gap-3">
-              <Skeleton className="h-3 w-28" delay={delay + 120} />
-              <Skeleton className="ms-auto h-3 w-24" delay={delay + 120} />
-            </span>
-          </div>
-        );
-      })}
-    </div>
-  );
+  return <PageLoadingIndicator size="pane" indicatorSize="lg" holdFooter label="正在加载帖子…" />;
 }

@@ -11,7 +11,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import * as api from '@/lib/api/favorites';
-import { isAborted, isApiError } from '@/lib/api/errors';
+import { isAborted } from '@/lib/api/errors';
 import { LS_KEYS } from '@/lib/constants';
 import { readToken } from '@/lib/hooks';
 import { DEFAULT_PRIVACY_UNLOCK_SECONDS, parseUnlockSeconds } from '@/lib/favorites';
@@ -20,7 +20,8 @@ import { clearImageSequence } from '@/lib/imageSequence';
 import type { PonyImage } from '@/lib/types/image';
 
 export const HEARTBEAT_MS = 5_000;
-export type PrivacyStatus = 'unknown' | 'checking' | 'check-failed' | 'no-password' | 'locked' | 'loading' | 'open' | 'list-failed';
+export type PrivacyStatus =
+  'unknown' | 'checking' | 'check-failed' | 'no-password' | 'locked' | 'loading' | 'open' | 'list-failed';
 
 export interface PrivacySnapshot {
   token: string | null;
@@ -32,7 +33,14 @@ export interface PrivacySnapshot {
   refreshing: boolean;
 }
 
-const INITIAL: PrivacySnapshot = { token: null, status: 'unknown', images: null, error: null, autoLocked: false, refreshing: false };
+const INITIAL: PrivacySnapshot = {
+  token: null,
+  status: 'unknown',
+  images: null,
+  error: null,
+  autoLocked: false,
+  refreshing: false,
+};
 let snapshot = INITIAL;
 let generation = 0;
 let listVersion = 0;
@@ -45,6 +53,22 @@ let present = 0;
 let bound = false;
 const listeners = new Set<() => void>();
 
+/**
+ * The pictures this session knows are in the space, kept apart from the list: the list is dropped
+ * on every lock, but a picture locked away is still favourited, and the image detail's 收藏 has to
+ * say so (a picture the auto-privacy rule sent there read as not favourited, and a second press
+ * sent it again). Filled by every read of the list (which replaces it — the server's word wins),
+ * by every add made here and emptied of every removal; in memory only, like the list, and cleared
+ * with the session or a reset. The backend offers no per-picture lookup while the space is locked,
+ * so after a reload a locked space's pictures are known again once it is next opened.
+ */
+let knownIds: ReadonlySet<number> = new Set();
+
+function setKnown(next: ReadonlySet<number>) {
+  knownIds = next;
+  for (const listener of listeners) listener();
+}
+
 function publish(next: Partial<PrivacySnapshot>) {
   snapshot = { ...snapshot, ...next };
   for (const listener of listeners) listener();
@@ -52,7 +76,11 @@ function publish(next: Partial<PrivacySnapshot>) {
 
 function unlockMs() {
   let raw: string | null = null;
-  try { raw = localStorage.getItem(LS_KEYS.privacyUnlockSeconds); } catch { /* The default remains. */ }
+  try {
+    raw = localStorage.getItem(LS_KEYS.privacyUnlockSeconds);
+  } catch {
+    /* The default remains. */
+  }
   return (parseUnlockSeconds(raw) ?? DEFAULT_PRIVACY_UNLOCK_SECONDS) * 1000;
 }
 
@@ -88,8 +116,14 @@ function startHeartbeat() {
   if (heartbeat !== null) return;
   presence(token, true);
   heartbeat = setInterval(() => {
-    if (readToken() !== token) { sessionChanged(); return; }
-    if (present === 0 || !visible() || !unlocked()) { leftScreen(); return; }
+    if (readToken() !== token) {
+      sessionChanged();
+      return;
+    }
+    if (present === 0 || !visible() || !unlocked()) {
+      leftScreen();
+      return;
+    }
     presence(token, true);
   }, HEARTBEAT_MS);
 }
@@ -119,6 +153,7 @@ function sessionChanged() {
   stopHeartbeat();
   clearExpiry();
   present = 0;
+  knownIds = new Set();
   publish({ ...INITIAL, token });
 }
 
@@ -156,14 +191,16 @@ async function loadList(token: string) {
   publish({ status: hasList ? 'open' : 'loading', refreshing: hasList, error: null });
   if (present > 0 && visible()) startHeartbeat();
   else leftScreen();
-  const current = () => generation === asked && listVersion === version && snapshot.token === token && readToken() === token;
+  const current = () =>
+    generation === asked && listVersion === version && snapshot.token === token && readToken() === token;
   try {
     const images = await api.getPrivacyFaves(token, controller.signal);
     if (!current()) return;
+    knownIds = new Set(images.map((image) => image.id));
     publish({ status: 'open', images, refreshing: false, error: null, autoLocked: false });
   } catch (error) {
     if (!current() || isAborted(error)) return;
-    if (isApiError(error) && (error.status === 403 || /锁定|未解锁|请.*解锁|需要.*密码|密码.*过期/.test(error.serverMessage ?? ''))) {
+    if (api.isPrivacyLocked(error)) {
       lockPrivacy(token);
       return;
     }
@@ -184,14 +221,21 @@ export function checkPrivacy(token: string): Promise<void> {
       const { hasPassword, unlocked: serverUnlocked } = await api.checkHasPrivacyPassword(token);
       if (generation !== asked || !ownSession(token)) return;
       if (hasPassword && serverUnlocked) await loadList(token);
-      else publish({ status: hasPassword ? 'locked' : 'no-password', images: null, refreshing: false });
+      else
+        publish({
+          status: hasPassword ? 'locked' : 'no-password',
+          images: null,
+          refreshing: false,
+        });
     } catch (error) {
       if (generation !== asked || !ownSession(token)) return;
       publish({ status: 'check-failed', error });
     }
   })();
   checking = work;
-  void work.finally(() => { if (checking === work) checking = null; });
+  void work.finally(() => {
+    if (checking === work) checking = null;
+  });
   return work;
 }
 
@@ -232,7 +276,9 @@ export async function changePrivacyPassword(token: string, oldPassword: string, 
 export async function resetPrivacy(token: string, accountPassword: string) {
   requireSession(token);
   await api.verifyAccountPassword(token, accountPassword).catch((error: unknown) => {
-    throw Object.assign(error instanceof Error ? error : new Error(String(error)), { step: 'verify' as const });
+    throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
+      step: 'verify' as const,
+    });
   });
   requireSession(token);
   await api.resetPrivacySpace(token, accountPassword);
@@ -242,7 +288,14 @@ export async function resetPrivacy(token: string, accountPassword: string) {
   cancelRead();
   stopHeartbeat();
   clearExpiry();
-  publish({ status: 'no-password', images: null, error: null, autoLocked: false, refreshing: false });
+  knownIds = new Set();
+  publish({
+    status: 'no-password',
+    images: null,
+    error: null,
+    autoLocked: false,
+    refreshing: false,
+  });
   favouritesChanged(token);
 }
 
@@ -253,13 +306,18 @@ export async function reloadPrivacy(token: string) {
 }
 
 export function forgetPrivacyPictures(token: string, ids: readonly number[]) {
-  if (!ownSession(token) || !snapshot.images || ids.length === 0) return;
+  if (!ownSession(token) || ids.length === 0) return;
+  if (ids.some((id) => knownIds.has(id))) setKnown(new Set([...knownIds].filter((id) => !ids.includes(id))));
+  if (!snapshot.images) return;
   cancelRead();
   const gone = new Set(ids);
   publish({ images: snapshot.images.filter((image) => !gone.has(image.id)), refreshing: false });
 }
 export function addPrivacyPictures(token: string, images: readonly PonyImage[]) {
-  if (!ownSession(token) || !snapshot.images) return;
+  if (!ownSession(token)) return;
+  if (images.some((image) => !knownIds.has(image.id)))
+    setKnown(new Set([...knownIds, ...images.map((image) => image.id)]));
+  if (!snapshot.images) return;
   const known = new Set(snapshot.images.map((image) => image.id));
   const fresh = images.filter((image) => !known.has(image.id));
   if (fresh.length === 0) return;
@@ -282,8 +340,12 @@ export async function removeFromPrivacy(
   const failed: { id: number; error: unknown }[] = [];
   for (const id of ids) {
     if (signal?.aborted || !ownSession(token)) break;
-    try { await api.removePrivacyFave(token, id); removed.push(id); }
-    catch (error) { failed.push({ id, error }); }
+    try {
+      await api.removePrivacyFave(token, id);
+      removed.push(id);
+    } catch (error) {
+      failed.push({ id, error });
+    }
     onProgress?.(removed.length + failed.length, ids.length);
   }
   forgetPrivacyPictures(token, removed);
@@ -309,12 +371,30 @@ export function enterPrivacyScreen(token: string): () => void {
 function subscribe(listener: () => void) {
   bind();
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+  };
 }
 export function usePrivacySpace(token: string | null): PrivacySnapshot {
-  const current = useSyncExternalStore(subscribe, () => snapshot, () => INITIAL);
+  const current = useSyncExternalStore(
+    subscribe,
+    () => snapshot,
+    () => INITIAL,
+  );
   return current.token === token ? current : { ...INITIAL, token };
 }
+/** Whether this session knows the picture is in the account's privacy space (see `knownIds`). */
+export function isInPrivacySpace(token: string | null, imageId: number): boolean {
+  return token !== null && snapshot.token === token && knownIds.has(imageId);
+}
+export function usePrivacyFaved(token: string | null, imageId: number): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => isInPrivacySpace(token, imageId),
+    () => false,
+  );
+}
+
 /** The store's view for its regression tests. */
 export function privacySnapshot() {
   return { ...snapshot, present, beating: heartbeat !== null, expiring: expiresAt !== null };

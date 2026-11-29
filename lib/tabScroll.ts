@@ -82,15 +82,43 @@ export const TAB_SHARED_CHROME_PX = 64;
  * profile could still jump under the preference.
  */
 export function tabPanelTop(panel: HTMLElement, scroller: HTMLElement) {
-  return (
-    scroller.scrollTop + panel.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-  );
+  return scroller.scrollTop + panel.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+}
+
+/**
+ * Whether a switch on this panel may jump the page to the arriving tab's remembered offset: only
+ * when the panel *is* the page — no more than an app bar of shared chrome above it — and it is
+ * neither in a bounded region (`data-tab-window`) nor paired with shared controls below it
+ * (`data-tab-follower`). Bounded consoles such as `/admin` use `tabShouldSmoothScrollTop` instead
+ * so switching sections never snaps the card or rail in one frame.
+ */
+export function tabMayRestore(panel: HTMLElement, scroller: HTMLElement) {
+  if (panel.closest('[data-tab-window]')) return false;
+  if (panel.nextElementSibling?.hasAttribute('data-tab-follower')) return false;
+  return tabPanelTop(panel, scroller) <= TAB_SHARED_CHROME_PX;
+}
+
+/**
+ * Whether a switch on this panel should glide the page scroller smoothly back to `0` instead of
+ * snapping synchronously or leaving a shorter arriving section scrolled above the viewport:
+ * top-level panels inside a `[data-tab-window-smooth-top]` region (the admin console on both wide
+ * and narrow layouts). Nested sub-tab panels sit inside an ancestor `[data-tab-panel]` and keep
+ * the reader's current offset untouched.
+ */
+export function tabShouldSmoothScrollTop(panel: HTMLElement): boolean {
+  const bounded = panel.closest<HTMLElement>('[data-tab-window]');
+  if (!bounded || !bounded.hasAttribute?.('data-tab-window-smooth-top')) return false;
+  return !panel.parentElement?.closest?.('[data-tab-panel]');
 }
 
 export function applyInstantTabScroll(panel: HTMLElement, to: string) {
   const scroller = getAppScroller();
   if (!scroller) return;
-  if (tabPanelTop(panel, scroller) > TAB_SHARED_CHROME_PX) return;
+  if (tabShouldSmoothScrollTop(panel)) {
+    if (scroller.scrollTop > 0) scroller.scrollTop = 0;
+    return;
+  }
+  if (!tabMayRestore(panel, scroller)) return;
   /* `?? 0`, matching the animated switch's fallback (`runTabTransition`, lib/motion.ts): on a
      panel that is the page, a tab with no
      remembered offset opens at its own top. Returning early instead left the outgoing tab's

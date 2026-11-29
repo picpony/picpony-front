@@ -5,8 +5,13 @@ import { MdAutoAwesome, MdInfoOutline, MdWarningAmber } from 'react-icons/md';
 import Button from '@/components/Button';
 import Chip from '@/components/Chip';
 import SwapContent from '@/components/SwapContent';
+import NameFade from '@/components/subscriptions/NameFade';
+import { useTagNames } from '@/components/subscriptions/useTagNames';
 import { ICON } from '@/lib/icons';
+import { useMounted } from '@/lib/overlay';
 import { useScrollFade } from '@/lib/useScrollFade';
+
+const EMPTY_TAGS: string[] = [];
 
 export type SemanticLineState =
   | { kind: 'pending'; text: string; estimateMs: number }
@@ -43,20 +48,16 @@ export default function SemanticLine({ state, onSearchOriginal, onUseTags, onTog
     case 'pending':
       /* Keyed on the estimate too: a re-parse that lands a different seconds figure restarts the
          wait rather than inheriting 比预计的久. */
-      body = (
-        <PendingParse key={`${state.text}:${state.estimateMs}`} text={state.text} estimateMs={state.estimateMs} />
-      );
+      body = <PendingParse key={`${state.text}:${state.estimateMs}`} text={state.text} estimateMs={state.estimateMs} />;
       action = (
         <Button variant="text" className="shrink-0" onClick={onSearchOriginal}>
-          直接搜索原文
+          搜索原文
         </Button>
       );
-      announcement = '正在理解搜索内容';
+      announcement = '正在解析搜索内容';
       break;
     case 'converted':
-      body = (
-        <ConvertedTags tags={state.tags} included={state.included} onToggle={onToggleTag} />
-      );
+      body = <ConvertedTags tags={state.tags} included={state.included} onToggle={onToggleTag} />;
       action = (
         <Button variant="text" className="shrink-0" onClick={onSearchOriginal}>
           搜索原文
@@ -74,7 +75,7 @@ export default function SemanticLine({ state, onSearchOriginal, onUseTags, onTog
       announcement = '已按原文搜索';
       break;
     case 'failed':
-      announcement = state.timedOut ? '智能解析超时，已按原内容搜索' : '智能解析暂时不可用，已按原内容搜索';
+      announcement = state.timedOut ? '智能解析超时，已按原文搜索' : '智能解析暂时不可用，已按原文搜索';
       body = <Note icon={<MdWarningAmber size={ICON.control} className="text-warning" />}>{announcement}</Note>;
       if (state.retryable) {
         action = (
@@ -85,11 +86,11 @@ export default function SemanticLine({ state, onSearchOriginal, onUseTags, onTog
       }
       break;
     case 'untagged':
-      announcement = '未能识别出标签，已按原内容搜索';
+      announcement = '未识别到对应标签，已按原文搜索';
       body = <Note icon={<MdInfoOutline size={ICON.control} />}>{announcement}</Note>;
       break;
     case 'disabled':
-      announcement = '智能解析未开启，已按原内容搜索';
+      announcement = '智能解析未开启，已按原文搜索';
       body = <Note icon={<MdInfoOutline size={ICON.control} />}>{announcement}</Note>;
       break;
   }
@@ -148,8 +149,8 @@ function PendingParse({ text, estimateMs }: { text: string; estimateMs: number }
   return (
     <p className="flex min-w-0 flex-1 items-center gap-2 text-body-m text-on-surface-variant">
       <MdAutoAwesome size={ICON.control} className="shrink-0 text-primary-ink" aria-hidden="true" />
-      <span className="text-shimmer min-w-0 truncate">
-        {late ? `比预计的久一些，仍在理解「${text}」…` : `正在理解「${text}」，预计 ${seconds} 秒…`}
+      <span className="text-shimmer min-w-0 truncate tabular-nums">
+        {late ? `解析耗时较长，仍在处理「${text}」…` : `正在解析「${text}」，预计 ${seconds} 秒…`}
       </span>
     </p>
   );
@@ -166,6 +167,8 @@ function ConvertedTags({
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
   useScrollFade(rowRef);
+  const mounted = useMounted();
+  const tagName = useTagNames(mounted ? tags : EMPTY_TAGS);
   const kept = new Set(included.map((tag) => tag.toLowerCase()));
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -177,19 +180,24 @@ function ConvertedTags({
         ref={rowRef}
         role="group"
         aria-label="转换得到的标签"
-        className="scrollbar-hide scroll-fade-x flex min-w-0 flex-1 items-center gap-2 overflow-x-auto"
+        className="scrollbar-hide scroll-fade-x -my-1.5 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1.5"
       >
-        {tags.map((tag) => (
-          <Chip
-            key={tag}
-            variant="filter"
-            selected={kept.has(tag.toLowerCase())}
-            onClick={() => onToggle(tag)}
-            className="shrink-0"
-          >
-            {tag}
-          </Chip>
-        ))}
+        {tags.map((tag) => {
+          const cnName = mounted ? tagName(tag) : undefined;
+          const display = cnName || tag;
+          return (
+            <Chip
+              key={tag}
+              variant="filter"
+              selected={kept.has(tag.toLowerCase())}
+              onClick={() => onToggle(tag)}
+              title={cnName ? tag : undefined}
+              className="shrink-0"
+            >
+              <NameFade name={cnName === undefined ? undefined : display}>{display}</NameFade>
+            </Chip>
+          );
+        })}
       </div>
     </div>
   );

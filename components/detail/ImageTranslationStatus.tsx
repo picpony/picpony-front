@@ -12,7 +12,7 @@ function progressText({ phase, queueAhead }: Pick<ImageTranslation, 'phase' | 'q
     case 'requesting':
       return '正在提交翻译…';
     case 'queued':
-      return queueAhead > 0 ? `正在排队，前面还有 ${queueAhead} 张…` : '正在等待翻译节点领取…';
+      return queueAhead > 0 ? `正在排队，前面还有 ${queueAhead} 张…` : '正在排队等待翻译…';
     case 'translating':
       return '正在翻译…';
     case 'loading':
@@ -38,7 +38,7 @@ export default function ImageTranslationStatus({ translation }: { translation: I
   return (
     <div role="status" className="empty:hidden">
       {visible && (
-        <div className="flex min-h-10 min-w-0 items-center gap-2 text-body-m text-on-surface-variant">
+        <div className="flex min-h-10 min-w-0 items-center gap-2 pt-5 text-body-m text-on-surface-variant">
           {busy ? (
             <Spinner size="sm" />
           ) : phase === 'failed' ? (
@@ -46,13 +46,13 @@ export default function ImageTranslationStatus({ translation }: { translation: I
           ) : (
             <MdTranslate size={ICON.control} className="shrink-0 text-primary-ink" aria-hidden="true" />
           )}
-          <p className="min-w-0 flex-1">
+          <p className="min-w-0 flex-1 tabular-nums">
             {busy
               ? progressText(translation)
               : phase === 'failed'
-                ? (message ?? '翻译失败，请稍后重试')
+                ? (message ?? '翻译失败，请稍后再试')
                 : phase === 'stalled'
-                  ? '翻译耗时较长，任务仍在后台处理，请稍后再试'
+                  ? '翻译耗时较长，仍在后台处理，请稍后再试'
                   : '正在显示译图'}
           </p>
           {(phase === 'failed' || phase === 'stalled') && (

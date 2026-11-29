@@ -14,6 +14,11 @@
  * decide two things from it and nothing else: whether to offer 重试 (`isRetryable`) and whether
  * to show a not-found state instead of an error (`isNotFound`).
  *
+ * For the Rust backend (`/api/v1`) an `http` error also carries the backend's machine `code`
+ * (`error.code`, e.g. `CSRF_MISMATCH`, `ALREADY_EXISTS`) and its sentence (`error.message`) as
+ * `serverMessage`: a failure there is always a non-2xx with `{"error":{"code","message"}}`, so a
+ * 2xx is never a refusal. `readApi` in `lib/api/http.ts` is the one place that decodes it.
+ *
  * No imports and no `'use client'`: the server reads, the route handlers and the tests all reach
  * this module.
  */
@@ -23,8 +28,10 @@
  *
  * - `network`: no answer at all (offline, DNS, refused, a CORS rejection, a dropped socket).
  * - `timeout`: our own deadline fired first (see `lib/api/http.ts`).
- * - `http`: an answer with a non-2xx status.
- * - `envelope`: a 2xx whose PicPony envelope said `success: false`.
+ * - `http`: an answer with a non-2xx status (for `/api/v1`, with the backend's `code`).
+ * - `envelope`: a refusal that arrived as words rather than a status — a third-party service's
+ *   `success: false` on a 2xx (the semantic search service), or a refusal an adapter states
+ *   itself (the assistant's). The `/api/v1` backend never produces one.
  * - `invalid`: a 2xx whose body is not the shape the adapter needs (an HTML error page served
  *   as 200, a list field that is not a list).
  * - `syntax`: the upstream rejected the *query itself* — Derpibooru's 400 on a search. Retrying
@@ -36,7 +43,9 @@ export type ApiErrorKind = 'network' | 'timeout' | 'http' | 'envelope' | 'invali
 
 export interface ApiErrorInit {
   status?: number;
-  /** The backend's own words, when it sent any. PicPony's are Chinese already. */
+  /** The new backend's machine code (`error.code`), e.g. `CSRF_MISMATCH`, `ALREADY_EXISTS`. */
+  code?: string;
+  /** The backend's own words (`error.message`), when it sent any. PicPony's are Chinese already. */
   serverMessage?: string;
   /** Overrides the derived sentence — for an adapter that knows better (a named list). */
   message?: string;
@@ -51,6 +60,7 @@ export class ApiError extends Error {
   override readonly name = 'ApiError';
   readonly kind: ApiErrorKind;
   readonly status?: number;
+  readonly code?: string;
   readonly serverMessage?: string;
   /** The thing asked for does not exist — a screen shows a not-found state, never 重试. */
   readonly notFound: boolean;
@@ -61,9 +71,12 @@ export class ApiError extends Error {
     const status = init.status;
     const serverMessage = usableServerMessage(init.serverMessage);
     const notFound = init.notFound ?? (kind === 'http' && status === 404);
-    super(init.message ?? describeFailure(kind, status, serverMessage, notFound), { cause: init.cause });
+    super(init.message ?? describeFailure(kind, status, serverMessage, notFound), {
+      cause: init.cause,
+    });
     this.kind = kind;
     this.status = status;
+    this.code = init.code;
     this.serverMessage = serverMessage;
     this.notFound = notFound;
     this.retryable = init.retryable ?? defaultRetryable(kind, status, notFound);
@@ -99,7 +112,7 @@ export const FAILURE_MESSAGES = {
   unavailable: '服务暂时不可用，请稍后再试',
   notFound: '内容不存在或已被删除',
   unauthorized: '登录已过期，请重新登录',
-  forbidden: '没有权限查看此内容',
+  forbidden: '没有操作权限',
   badRequest: '请求无效',
   syntax: '搜索语法有误，请检查括号和运算符',
   invalid: '服务器返回了无法识别的数据',
@@ -107,7 +120,7 @@ export const FAILURE_MESSAGES = {
   aborted: '请求已取消',
 } as const;
 
-/** Words for an HTTP status alone — also what `readJson` synthesises for a body it cannot read. */
+/** Words for an HTTP status alone — for an answer whose body carries no usable sentence. */
 export function statusMessage(status: number | undefined): string {
   if (status === undefined) return FAILURE_MESSAGES.generic;
   if (status === 429) return FAILURE_MESSAGES.rateLimited;
@@ -127,12 +140,18 @@ function describeFailure(
   notFound: boolean,
 ): string {
   switch (kind) {
-    case 'network': return FAILURE_MESSAGES.network;
-    case 'timeout': return FAILURE_MESSAGES.timeout;
-    case 'syntax': return FAILURE_MESSAGES.syntax;
-    case 'aborted': return FAILURE_MESSAGES.aborted;
-    case 'invalid': return FAILURE_MESSAGES.invalid;
-    case 'envelope': return serverMessage ?? (notFound ? FAILURE_MESSAGES.notFound : FAILURE_MESSAGES.generic);
+    case 'network':
+      return FAILURE_MESSAGES.network;
+    case 'timeout':
+      return FAILURE_MESSAGES.timeout;
+    case 'syntax':
+      return FAILURE_MESSAGES.syntax;
+    case 'aborted':
+      return FAILURE_MESSAGES.aborted;
+    case 'invalid':
+      return FAILURE_MESSAGES.invalid;
+    case 'envelope':
+      return serverMessage ?? (notFound ? FAILURE_MESSAGES.notFound : FAILURE_MESSAGES.generic);
     case 'http':
       if (notFound) return FAILURE_MESSAGES.notFound;
       /* A rate limit and an outage are facts about the service, whatever the body says; a
@@ -156,16 +175,13 @@ export function isAborted(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
 }
 
-/** The HTTP status behind a failure, including the legacy `{ status }` shape. */
+/** The HTTP status behind an `ApiError`, or `undefined`. */
 export function apiErrorStatus(error: unknown): number | undefined {
-  if (error instanceof ApiError) return error.status;
-  const status = (error as { status?: unknown } | null)?.status;
-  return typeof status === 'number' ? status : undefined;
+  return error instanceof ApiError ? error.status : undefined;
 }
 
 export function isNotFound(error: unknown): boolean {
-  if (error instanceof ApiError) return error.notFound;
-  return apiErrorStatus(error) === 404;
+  return error instanceof ApiError && error.notFound;
 }
 
 /** False for answers a retry cannot change — the screen then offers no 重试. */
@@ -179,10 +195,9 @@ const HAN = /[㐀-鿿]/;
 /**
  * The sentence a screen prints for any thrown value — the one status→message helper.
  *
- * An `ApiError` already carries it. Anything else is legacy: a Chinese `Error` message is kept
- * (it was written for a screen), while an engine error (`TypeError: Failed to fetch`, a
- * `SyntaxError` from a JSON parse) never reaches the UI — those become the network sentence
- * or `fallback`.
+ * An `ApiError` already carries it. A local Chinese `Error` message (form/image validation) is
+ * kept, while an engine error (`TypeError: Failed to fetch`, a `SyntaxError` from a JSON parse)
+ * never reaches the UI — those become the network sentence or `fallback`.
  */
 export function apiErrorMessage(error: unknown, fallback: string = FAILURE_MESSAGES.generic): string {
   if (error instanceof ApiError) return error.message;
@@ -190,8 +205,7 @@ export function apiErrorMessage(error: unknown, fallback: string = FAILURE_MESSA
   if (error instanceof TypeError) return FAILURE_MESSAGES.network;
   if (error instanceof Error && HAN.test(error.message)) return error.message;
   if (typeof error === 'string' && HAN.test(error)) return error;
-  const status = apiErrorStatus(error);
-  return status !== undefined ? statusMessage(status) : fallback;
+  return fallback;
 }
 
 /**

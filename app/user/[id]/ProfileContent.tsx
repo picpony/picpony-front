@@ -8,10 +8,9 @@ import { userProfile } from '@/lib/resources';
 import { isNotFound, isRetryable } from '@/lib/api/errors';
 import { useNow, useSession } from '@/lib/hooks';
 import { useSyncedSetting } from '@/lib/settingsSync';
-import { defaultProfileTab, withSettings, type ProfileTab } from '@/lib/profiles';
-import ImageGridSkeleton from '@/components/ImageGridSkeleton';
+import { defaultProfileTab, withVisibility, type ProfileTab } from '@/lib/profiles';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import BadgeEquipDialog from '@/components/BadgeEquipDialog';
-import Skeleton from '@/components/Skeleton';
 import Tabs from '@/components/Tabs';
 import TabPanes, { TabPane } from '@/components/TabPanes';
 import ProfileHeader from './ProfileHeader';
@@ -24,8 +23,8 @@ import CommentsPane from './CommentsPane';
 const TABS: { value: ProfileTab; label: string }[] = [
   { value: 'uploads', label: '上传记录' },
   { value: 'faves', label: '收藏夹' },
-  { value: 'posts', label: '发布的帖子' },
-  { value: 'comments', label: '历史评论' },
+  { value: 'posts', label: '帖子' },
+  { value: 'comments', label: '评论' },
 ];
 
 /**
@@ -61,13 +60,13 @@ export default function ProfileContent({ id, profileSeed }: { id: string; profil
   /* The owner's privacy choices as this device holds them (/settings writes them here first and
      the account a moment later): on their own profile a change shows at once — 已隐藏 on the IP
      line, the note on a hidden tab — where the record, cached for minutes, would lag it. */
-  const ownerSettings = {
+  const ownerVisibility = {
     showUploads: useSyncedSetting('showUploads'),
     showFaves: useSyncedSetting('showFaves'),
     showPosts: useSyncedSetting('showPosts'),
     showComments: useSyncedSetting('showComments'),
-    hideIpLocation: useSyncedSetting('hideIpLocation'),
   };
+  const hideIpLocation = useSyncedSetting('hideIpLocation');
 
   if (profile === undefined && profileRead.error !== undefined) {
     if (isNotFound(profileRead.error) || profileRead.data === null) return <ProfileMissing />;
@@ -85,7 +84,7 @@ export default function ProfileContent({ id, profileSeed }: { id: string; profil
   const canMessage = ready && profile !== undefined && user !== null && !own;
   /* The default tab stays on public data, so the server and every viewer choose the same one. */
   const tab = pickedTab ?? (profile ? defaultProfileTab(profile) : 'uploads');
-  const shown = own && profile ? withSettings(profile, ownerSettings) : profile;
+  const shown = own && profile ? withVisibility(profile, ownerVisibility) : profile;
 
   return (
     <>
@@ -94,10 +93,11 @@ export default function ProfileContent({ id, profileSeed }: { id: string; profil
           the media form of the back affordance's room. No entrance of its own: the route
           transition already fades the page in. */}
       <div className="page-back-room-media" data-page-loading={profile ? undefined : ''}>
-        <div className="mx-auto max-w-5xl pb-8">
+        <div className="mx-auto max-w-5xl">
           <ProfileHeader
             profile={shown}
             own={own}
+            hideIpLocation={own && hideIpLocation}
             canMessage={canMessage}
             now={now}
             onManageBadges={() => setEquipOpen(true)}
@@ -107,43 +107,74 @@ export default function ProfileContent({ id, profileSeed }: { id: string; profil
                `closest()`, and a page turn lands on the tab row rather than replaying the banner.
                One anchor for all four tabs (R7-036). */
             <div data-pagination-anchor className="mt-8">
-              <Tabs<ProfileTab> tabs={TABS} value={tab} onChange={setPickedTab} label="用户资料标签页" className="mb-6" />
+              <Tabs<ProfileTab>
+                tabs={TABS}
+                value={tab}
+                onChange={setPickedTab}
+                label="用户资料标签页"
+                className="mb-6"
+              />
               {/* The layered departure. Safe here because every pane's first-load placeholder
                   carries `data-page-loading` (the lean stands down while one is on screen, so a
                   first visit slides as one plane) and no pane holds an entrance of its own. */}
               <TabPanes value={tab} lean>
                 <TabPane value="uploads">
-                  <UploadsPane profile={shown} id={id} own={own} ready={ready} active={tab === 'uploads'} token={token} now={now ?? 0} />
+                  <UploadsPane
+                    profile={shown}
+                    id={id}
+                    own={own}
+                    ready={ready}
+                    active={tab === 'uploads'}
+                    token={token}
+                    now={now ?? 0}
+                  />
                 </TabPane>
                 <TabPane value="faves">
-                  <FoldersPane profile={shown} id={id} own={own} ready={ready} active={tab === 'faves'} token={token} now={now ?? 0} />
+                  <FoldersPane
+                    profile={shown}
+                    id={id}
+                    own={own}
+                    ready={ready}
+                    active={tab === 'faves'}
+                    token={token}
+                    now={now ?? 0}
+                  />
                 </TabPane>
                 <TabPane value="posts">
-                  <PostsPane profile={shown} id={id} own={own} ready={ready} active={tab === 'posts'} token={token} now={now ?? 0} />
+                  <PostsPane
+                    profile={shown}
+                    id={id}
+                    own={own}
+                    ready={ready}
+                    active={tab === 'posts'}
+                    token={token}
+                    now={now ?? 0}
+                  />
                 </TabPane>
                 <TabPane value="comments">
-                  <CommentsPane profile={shown} id={id} own={own} ready={ready} active={tab === 'comments'} token={token} now={now ?? 0} />
+                  <CommentsPane
+                    profile={shown}
+                    id={id}
+                    own={own}
+                    ready={ready}
+                    active={tab === 'comments'}
+                    token={token}
+                    now={now ?? 0}
+                  />
                 </TabPane>
               </TabPanes>
             </div>
           ) : (
-            /* The tab row's own height, then the landing pane's grid, so nothing moves when the
-               record lands. */
-            <div className="mt-8" aria-hidden="true">
-              <Skeleton className="mb-6 h-12 w-full max-w-md" />
-              <ImageGridSkeleton count={12} entrance={false} />
+            /* Tabs depend on the profile and viewer's permissions; wait with one centred
+               indicator under the fixed profile header until the record confirms the layout. */
+            <div className="mt-8">
+              <PageLoadingIndicator size="pane" indicatorSize="lg" holdFooter label="正在加载用户内容…" />
             </div>
           )}
         </div>
       </div>
       {own && token && profile && now !== null && (
-        <BadgeEquipDialog
-          open={equipOpen}
-          onClose={() => setEquipOpen(false)}
-          token={token}
-          profileId={id}
-          now={now}
-        />
+        <BadgeEquipDialog open={equipOpen} onClose={() => setEquipOpen(false)} token={token} profileId={id} now={now} />
       )}
     </>
   );

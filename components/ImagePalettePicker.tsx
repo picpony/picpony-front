@@ -8,13 +8,14 @@ import DropZone from '@/components/DropZone';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import Modal from '@/components/Modal';
-import PaletteTileFace from '@/components/PaletteTileFace';
+import PaletteTileFace, { tileRippleStyle } from '@/components/PaletteTileFace';
 import PalettePreview from '@/components/PalettePreview';
 import Spinner from '@/components/Spinner';
 import { apiErrorMessage } from '@/lib/api/errors';
 import { useScheme, type CustomSpec, type PaletteHues } from '@/lib/appearance';
 import { ICON } from '@/lib/icons';
 import { ImageDecodeError, imageOptions, usePaletteTools, type ImageOption } from '@/lib/paletteLazy';
+import { cn } from '@/lib/utils';
 
 /**
  * A theme recommended from a picture: direction A ranks readable hue families by area,
@@ -30,7 +31,7 @@ import { ImageDecodeError, imageOptions, usePaletteTools, type ImageOption } fro
  */
 /** A file this browser cannot read, told apart from every other failure. */
 const failureMessage = (error: unknown) =>
-  error instanceof ImageDecodeError ? '无法读取此图片，换一张试试。' : apiErrorMessage(error);
+  error instanceof ImageDecodeError ? '无法读取此图片' : apiErrorMessage(error);
 
 export default function ImagePalettePicker({
   isOpen,
@@ -115,7 +116,9 @@ export default function ImagePalettePicker({
       onExited={onExited}
       footer={
         <>
-          <Button variant="text" onClick={onClose}>取消</Button>
+          <Button variant="text" onClick={onClose}>
+            取消
+          </Button>
           <Button
             variant="filled"
             disabled={!picked}
@@ -133,37 +136,35 @@ export default function ImagePalettePicker({
       <div className="flex flex-col gap-5">
         <DropZone
           accept="image/*"
+          surface="dialog"
           disabled={phase === 'reading'}
           filled={Boolean(preview)}
           onFile={(file) => void readImage(file)}
           aria-label="选择或拖拽一张图片"
         >
-          {/* One row in every state, 40px tall (the thumbnail's height), so the zone does
-              not change size when a picture is chosen. */}
-          <div className="flex min-h-10 items-center justify-center gap-3">
-            {phase === 'reading' ? (
-              <Spinner tone="inherit" />
-            ) : preview ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={preview} alt="" className="size-10 shrink-0 rounded-sm object-cover" />
-            ) : (
-              <MdImage size={ICON.control} className="text-outline" />
-            )}
-            <span className="text-body-s text-on-surface-variant">
-              {phase === 'reading'
-                ? '正在取色…'
-                : preview
-                  ? '点击或拖拽以更换图片'
-                  : '拖一张图片进来，或点击选择'}
-            </span>
-          </div>
+          {(dropState) => (
+            /* One row in every state, 40px tall (the thumbnail's height), so the zone does
+               not change size when a picture is chosen. */
+            <div className="flex min-h-10 items-center justify-center gap-3">
+              {phase === 'reading' ? (
+                <Spinner tone="inherit" />
+              ) : preview ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={preview} alt="" className="size-10 shrink-0 rounded-sm object-cover" />
+              ) : (
+                <MdImage size={ICON.control} className={cn(dropState !== 'dragging' && 'text-on-surface-variant')} />
+              )}
+              <span className={cn('text-body-s', dropState !== 'dragging' && 'text-on-surface-variant')}>
+                {phase === 'reading' ? '正在取色…' : preview ? '点击或拖拽更换图片' : '点击或拖拽选择图片'}
+              </span>
+            </div>
+          )}
         </DropZone>
 
         {phase === 'done' &&
           (options.length > 0 ? (
             <div className="flex flex-col gap-2">
               <p className="text-label-m text-on-surface-variant">{multi ? '从图片推荐的配色' : '从图片推荐的颜色'}</p>
-              <p className="text-body-s text-on-surface-variant">按色彩占比推荐，并调整明度与彩度，让颜色更适合界面。</p>
               {/* `role="radiogroup"` with a roving tab stop, because a single
                   choice among up to eight is what this is — the same argument
                   `PaletteSwatches` makes about the eleven, and the same tile: each
@@ -196,6 +197,7 @@ export default function ImagePalettePicker({
                       onClick={() => setPicked(option)}
                       onKeyDown={(event) => onKeyDown(event, index)}
                       data-ripple
+                      style={tileRippleStyle(option.tones[scheme], scheme)}
                       /* The settings tile's box: 72 × 56 at the card's corner (the grid's column,
                          a little narrower in a phone's dialog), no edge of its own, past the touch
                          floor at every density. */
@@ -213,14 +215,12 @@ export default function ImagePalettePicker({
               </div>
               {multi && picked && (
                 <p className="text-body-s text-on-surface-variant">
-                  {picked.accent === null
-                    ? '未找到合适的图中副色，已自动搭配'
-                    : '副色相也取自这张图'}
+                  {picked.accent === null ? '未找到合适的图中副色，已自动搭配' : '副色相同样取自该图片'}
                 </p>
               )}
             </div>
           ) : (
-            <EmptyState size="inline" title="没有找到可读取的颜色，换一张试试。" />
+            <EmptyState size="inline" title="未提取到可用颜色" />
           ))}
 
         {phase === 'failed' && <ErrorRetry size="inline" title={failure} />}
@@ -234,7 +234,6 @@ export default function ImagePalettePicker({
             caption={picked.seed}
           />
         )}
-
       </div>
     </Modal>
   );

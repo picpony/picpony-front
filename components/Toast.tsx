@@ -1,92 +1,30 @@
 'use client';
 
-import {
-  useState,
-  useEffect,
-  useLayoutEffect,
-  useCallback,
-  useRef,
-  useSyncExternalStore,
-} from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { MdCheckCircle, MdError, MdInfo, MdWarning } from 'react-icons/md';
-import { DURATION, EASE } from '@/lib/motionTokens';
+import { MdCheckCircle, MdError, MdInfo, MdWarning } from '@/components/icons/shell';
+import { HANDOFF_MS, TRAVEL_PX } from '@/lib/motionTokens';
+import { SPRING_MS } from '@/lib/spring';
 import { motionTier, scaledMs } from '@/lib/appearance';
+import { springTiming, surfaceArrival } from '@/lib/springTiming';
 import { ICON } from '@/lib/icons';
 import { cn } from '@/lib/utils';
+import Button from './Button';
 
-export type ToastType = 'success' | 'error' | 'info' | 'warning';
+import { subscribeToasts, type ToastListener, type ToastNotice, type ToastType } from '@/lib/toast';
 
-/** An explicit action — the only part of a toast that takes a tap (e.g. 撤销). */
-export interface ToastAction {
-  label: string;
-  onClick: () => void;
-}
+export { showToast } from '@/lib/toast';
+export type { ToastAction, ToastOptions, ToastType } from '@/lib/toast';
 
-export interface ToastOptions {
-  /** Reading time in ms. Defaults to the severity's own, lengthened for a long message. */
-  duration?: number;
-  action?: ToastAction;
-}
-
-interface ToastMessage {
-  id: number;
-  message: string;
-  type: ToastType;
-  duration: number;
-  action?: ToastAction;
+interface ToastMessage extends ToastNotice {
   /** Bumped when an identical toast is raised again: restarts its reading time. */
   version: number;
   /** Pushed out by a newer toast before its time was up. */
   leaving: boolean;
 }
 
-type ToastListener = (toast: Omit<ToastMessage, 'version' | 'leaving'>) => void;
-const listeners: ToastListener[] = [];
-/** Raised before the container subscribed (a first-commit effect anywhere in the tree). */
-const pending: Array<Omit<ToastMessage, 'version' | 'leaving'>> = [];
-
-let toastId = 0;
-
 /** At most this many on screen; a newer one sends the oldest away. */
 const MAX_VISIBLE = 3;
-/** M3's snackbar dwell runs 4–10s. A status report reads in four; a problem gets six. */
-const BASE_DWELL: Record<ToastType, number> = { success: 4000, info: 4000, warning: 6000, error: 6000 };
-/** Past twenty characters, each one buys this much more reading time, up to the cap. */
-const PER_CHARACTER_MS = 60;
-const MAX_DWELL = 10000;
-
-function dwellFor(message: string, type: ToastType) {
-  const extra = Math.max(0, Array.from(message).length - 20) * PER_CHARACTER_MS;
-  return Math.min(MAX_DWELL, BASE_DWELL[type] + extra);
-}
-
-/**
- * A transient status report. `options` may be a bare duration (the former signature).
- *
- *     showToast('已保存');
- *     showToast('邮箱地址无效', 'error');
- *     showToast('已删除', 'success', { action: { label: '撤销', onClick: undo } });
- */
-export const showToast = (
-  message: string,
-  type: ToastType = 'success',
-  options?: number | ToastOptions,
-) => {
-  const opts = typeof options === 'number' ? { duration: options } : (options ?? {});
-  const toast = {
-    id: ++toastId,
-    message,
-    type,
-    duration: opts.duration ?? dwellFor(message, type),
-    action: opts.action,
-  };
-  if (!listeners.length) {
-    pending.push(toast);
-    return;
-  }
-  listeners.forEach((listener) => listener(toast));
-};
 
 /* The four severities keep the colours this app has always used — green, red,
    blue, amber — but from the scheme-independent `*-fill` tokens rather than
@@ -153,7 +91,12 @@ export function ToastContainer() {
         if (same) {
           return prev.map((item) =>
             item === same
-              ? { ...item, action: toast.action, duration: toast.duration, version: item.version + 1 }
+              ? {
+                  ...item,
+                  action: toast.action,
+                  duration: toast.duration,
+                  version: item.version + 1,
+                }
               : item,
           );
         }
@@ -168,13 +111,7 @@ export function ToastContainer() {
         });
       });
     };
-    listeners.push(listener);
-    // Anything raised before the container existed, in order.
-    for (const toast of pending.splice(0)) listener(toast);
-    return () => {
-      const index = listeners.indexOf(listener);
-      if (index > -1) listeners.splice(index, 1);
-    };
+    return subscribeToasts(listener);
   }, [mounted]);
 
   const handleGone = useCallback((id: number) => {
@@ -214,9 +151,15 @@ export function ToastContainer() {
   );
 }
 
+/** The stack closes up this long into the card's FastEffects fade (ms at the default speed), with
+ *  the card about two thirds gone, so the gap closes behind it rather than under it. A lag
+ *  between two parts of one gesture, not a duration, so it is not a step on the scale. */
+const COLLAPSE_LAG_MS = HANDOFF_MS;
+
 function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number) => void }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const running = useRef<Animation[]>([]);
+  const clipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leaving = useRef(false);
   /** The action is hovered or focused: the reading time waits. */
   const [held, setHeld] = useState(false);
@@ -227,20 +170,34 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
      settled toast. `components/Reveal.tsx` records the same choice. */
   useLayoutEffect(() => {
     const card = wrapRef.current?.firstElementChild as HTMLElement | null;
-    const tier = motionTier();
+    const tier = motionTier('overlay');
     if (!card || tier === 'off') return;
-    /* A short drop from under the app bar, with the shared 8px travel under reduced
-       motion. Only the arrival owns these frames. */
-    const enter = card.animate(
-      [
-        { transform: `translateY(${tier === 'reduced' ? -8 : -16}px)`, opacity: 0 },
-        { transform: 'none', opacity: 1 },
-      ],
-      { duration: scaledMs(DURATION.long * 1000), easing: EASE.decelerate, fill: 'backwards' },
+    /* A short drop from under the app bar, with the shared small travel under reduced motion.
+       Only the arrival owns these frames. A toast is a small surface, so it arrives as the menu
+       does (`surfaceArrival('fast')`): the drop on the fast spatial spring, with its give, the
+       fade on fast effects — two animations, since an opacity on an under-damped spring is
+       clipped above 1. */
+    const arrival = surfaceArrival('fast', 'overlay');
+    const travel = tier === 'reduced' ? TRAVEL_PX.small : TRAVEL_PX.standard;
+    const enter = card.animate([{ transform: `translateY(${-travel}px)` }, { transform: 'none' }], {
+      ...arrival.spatial,
+      fill: 'backwards',
+    });
+    const fadeIn = card.animate([{ opacity: 0 }, { opacity: 1 }], {
+      ...arrival.effects,
+      fill: 'backwards',
+    });
+    running.current.push(fadeIn);
+    fadeIn.finished.then(
+      () => fadeIn.cancel(),
+      () => {},
     );
     running.current.push(enter);
     // The ordinary styles are the resting pose; no layer stays promoted while it is read.
-    enter.finished.then(() => enter.cancel(), () => {});
+    enter.finished.then(
+      () => enter.cancel(),
+      () => {},
+    );
     const list = running.current;
     return () => {
       for (const animation of list) animation.cancel();
@@ -252,7 +209,7 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
     const card = wrap?.firstElementChild as HTMLElement | null;
     if (leaving.current) return;
     leaving.current = true;
-    if (!wrap || !card || motionTier() === 'off') {
+    if (!wrap || !card || motionTier('overlay') === 'off') {
       onGone(toast.id);
       return;
     }
@@ -261,23 +218,43 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
     const wrapHeight = wrap.offsetHeight;
     const pose = getComputedStyle(card);
     const from = { transform: pose.transform, opacity: pose.opacity };
-    const exitMs = scaledMs(DURATION.short * 1000);
+    /* `SnackbarHost`'s `FadeInFadeOutWithScale`: the transform keeps its arrival spring
+       (FastSpatial) on the way out and only the opacity rides FastEffects — one spec per
+       property in both directions. Two animations, since an opacity on an under-damped spring is
+       clipped above 1. Both start on the frame after the dismissal. */
+    const leaveSpatial = springTiming('fastSpatial', 'overlay');
+    const leaveFade = springTiming('fastEffects', 'overlay');
     running.current.forEach((animation) => animation.cancel());
-    const exit = card.animate([from, { transform: 'translateY(-8px)', opacity: 0 }], {
-      duration: exitMs,
-      easing: EASE.accelerate,
+    const exit = card.animate([{ transform: from.transform }, { transform: `translateY(${-TRAVEL_PX.small}px)` }], {
+      ...leaveSpatial,
       fill: 'forwards',
     });
-    /* Closing the gap is the same leg as the departing card, on its clock and curve.
-       It begins 80ms into the fade so the stack closes up smoothly. */
+    const fadeOut = card.animate([{ opacity: from.opacity }, { opacity: 0 }], {
+      ...leaveFade,
+      fill: 'forwards',
+    });
+    /* Closing the gap is the toasts below re-placing, so it is the layout spring — they dock into
+       the departed card's slot. It begins a moment into the fade, with the card mostly gone, so
+       the stack closes up behind it rather than under it. Clip only once collapse starts so
+       resting elevation (`shadow-e3`) and arrival/departure travel are never sheared at the edges. */
+    const collapseDelay = scaledMs(COLLAPSE_LAG_MS, 'overlay');
+    if (collapseDelay > 0) {
+      clipTimer.current = setTimeout(() => {
+        wrap.style.overflow = 'hidden';
+      }, collapseDelay);
+    } else {
+      wrap.style.overflow = 'hidden';
+    }
     const collapse = wrap.animate([{ height: `${wrapHeight}px` }, { height: '0px' }], {
-      duration: exitMs,
-      delay: scaledMs(80),
-      easing: EASE.accelerate,
+      ...springTiming('layout', 'overlay'),
+      delay: collapseDelay,
       fill: 'forwards',
     });
-    running.current = [exit, collapse];
-    collapse.finished.then(() => onGone(toast.id), () => {});
+    running.current = [exit, fadeOut, collapse];
+    collapse.finished.then(
+      () => onGone(toast.id),
+      () => {},
+    );
   }, [onGone, toast.id]);
 
   /* Reading time is not motion, so only the entrance goes through `scaledMs`. Restarted
@@ -289,12 +266,13 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
       return;
     }
     if (held) return;
-    const timer = setTimeout(leave, scaledMs(DURATION.long * 1000) + toast.duration);
+    const timer = setTimeout(leave, scaledMs(SPRING_MS.fastSpatial, 'overlay') + toast.duration);
     return () => clearTimeout(timer);
   }, [held, leave, toast.duration, toast.leaving, toast.version]);
 
   useEffect(
     () => () => {
+      if (clipTimer.current !== null) clearTimeout(clipTimer.current);
       for (const animation of running.current) animation.cancel();
     },
     [],
@@ -303,7 +281,7 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
   const style = severityStyles[toast.type];
 
   return (
-    <div ref={wrapRef} className="max-w-full overflow-hidden">
+    <div ref={wrapRef} className="max-w-full">
       <div
         /* M3's snackbar, by its own tokens: extra-small corner (4dp), `body-medium`
            for the message, elevation level 3, and a cap so a long sentence wraps.
@@ -313,7 +291,7 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
            dark chip or a light one depending on the theme. */
         className={cn(
           style.bg,
-          'text-on-fill mb-3 flex max-w-140 min-h-12 items-center gap-3 rounded-xs py-2 pl-4 shadow-e3',
+          'text-on-fill mb-3 flex max-w-140 min-h-12 items-center gap-3 rounded-xs py-2 pl-4 shadow-e3 forced-boundary',
           toast.action ? 'pr-2' : 'pr-4',
         )}
       >
@@ -324,17 +302,11 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
           {toast.message}
         </span>
         {toast.action && (
-          /* Hand-built rather than `Button`: the action's ink is `on-fill` on a fill
-             tone, a pairing no `Button` variant carries, and a variant plus a colour
-             override emits two colour utilities. Everything else is the primitives'
-             vocabulary — state layer, ripple, and the ring drawn inward in the white
-             every fill tone carries (the media role is that same scheme-independent
-             white, and the only inward white ring the system has). */
-          <button
-            type="button"
-            data-ripple=""
+          <Button
+            size="xs"
+            variant="on-fill"
             aria-describedby={`toast-${toast.id}`}
-            className="state-layer text-label-l touch-size pointer-events-auto relative h-10 shrink-0 cursor-pointer overflow-hidden rounded-full px-3 focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-on-media"
+            className="touch-size pointer-events-auto rounded-xs"
             onPointerEnter={() => setHeld(true)}
             onPointerLeave={() => setHeld(false)}
             onFocus={() => setHeld(true)}
@@ -345,7 +317,7 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
             }}
           >
             {toast.action.label}
-          </button>
+          </Button>
         )}
       </div>
     </div>

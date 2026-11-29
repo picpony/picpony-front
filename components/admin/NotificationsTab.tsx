@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { MdDeleteOutline, MdSend } from 'react-icons/md';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
+import Collapse from '@/components/Collapse';
 import DataTable, { type Column } from '@/components/DataTable';
 import IconButton from '@/components/IconButton';
 import { Input, Textarea } from '@/components/Input';
@@ -19,29 +20,20 @@ import { readToken } from '@/lib/hooks';
 import { defineResource, SKIP, useResource } from '@/lib/resource';
 import { userProfile } from '@/lib/resources';
 import { apiErrorMessage, isNotFound, isRetryable } from '@/lib/api/errors';
-import { pageCount } from '@/lib/api/http';
 import * as adminApi from '@/lib/api/admin';
 import SectionHeader from './SectionHeader';
-import { AdminForm, AdminNote, FormActions } from './AdminForm';
-import { AdminListAnchor, AdminPager, useShownListKey } from './paging';
-import { adminList, tableError } from './queries';
+import { AdminForm, FormActions } from './AdminForm';
+import { AdminListAnchor, AdminPager, useCursorPages, useShownListKey } from './paging';
+import { tableError } from './queries';
 import { useAdminMutation } from './useAdminMutation';
 import { useSettled } from './useSettled';
 import type { AdminPanelProps } from './registry';
 
-interface NotificationItem {
-  id: number;
-  user_id: number;
-  receiver_name?: string | null;
-  title: string;
-  content: string;
-  created_at: string;
-}
+type NotificationItem = adminApi.AdminNotification;
 
 interface NotificationPage {
   rows: NotificationItem[];
-  totalPages: number;
-  total: number;
+  next: number | null;
 }
 
 type Filter = 'all' | 'broadcast' | 'personal';
@@ -50,17 +42,23 @@ type Audience = 'user' | 'all';
 /** The original console's page size for this history. */
 const PAGE_SIZE = 20;
 
-/** Paged on the server, as the original console reads it (`page`, `per_page`, `keyword`). */
-const notificationsQuery = defineResource<{ token: string; filter: Filter; page: number; keyword: string }, NotificationPage>({
+/** Paged on the server by cursor (`before` → `next_cursor`), newest first. */
+const notificationsQuery = defineResource<
+  { token: string; filter: Filter; before?: number; keyword: string },
+  NotificationPage
+>({
   name: 'admin-notifications',
-  key: ({ token, filter, page, keyword }) => `${token}:${filter}:${page}:${keyword}`,
+  key: ({ token, filter, before, keyword }) => `${token}:${filter}:${before ?? ''}:${keyword}`,
   ttl: 60_000,
   maxEntries: 12,
-  fetch: async ({ token, filter, page, keyword }, signal) => {
+  fetch: async ({ token, filter, before, keyword }, signal) => {
     if (readToken() !== token) throw new Error('登录状态已失效，请重新登录');
-    const data = await adminApi.adminGetNotifications(token, { filter, page, perPage: PAGE_SIZE, keyword }, signal);
-    const rows = adminList<NotificationItem>(data, 'notifications', '通知记录');
-    return { rows, totalPages: pageCount(data.total_pages), total: Number(data.total) || rows.length };
+    const data = await adminApi.adminGetNotifications(
+      token,
+      { scope: filter, before, limit: PAGE_SIZE, keyword },
+      signal,
+    );
+    return { rows: data.notifications, next: data.next };
   },
 });
 
@@ -96,7 +94,12 @@ export default function NotificationsTab({ token }: AdminPanelProps) {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [important, setImportant] = useState(false);
-  const [errors, setErrors] = useState<{ audience?: string; recipient?: string; title?: string; content?: string }>({});
+  const [errors, setErrors] = useState<{
+    audience?: string;
+    recipient?: string;
+    title?: string;
+    content?: string;
+  }>({});
   const sending = sendMutation.busy;
 
   const typedId = accountId(recipient);
@@ -110,7 +113,7 @@ export default function NotificationsTab({ token }: AdminPanelProps) {
     if (audience !== 'user' || !typedId) return undefined;
     if (!lookupCurrent || (lookup.data === undefined && lookup.error === undefined)) return '正在查找该用户…';
     if (recipientName) return `将发送给「${recipientName}」`;
-    if (lookup.error !== undefined && !recipientMissing) return '暂时无法确认该用户，发送时由服务器校验';
+    if (lookup.error !== undefined && !recipientMissing) return '暂时无法确认该用户';
     return undefined;
   })();
 
@@ -132,29 +135,37 @@ export default function NotificationsTab({ token }: AdminPanelProps) {
     const broadcast = audience === 'all';
     const who = broadcast
       ? '全站所有用户'
-      : recipientName ? `用户「${recipientName}」（#${typedId}）` : `ID 为 ${typedId} 的用户`;
-    const mail = important ? (broadcast ? '\n通知还会以邮件发给所有用户，耗时较长。' : '\n通知还会以邮件发给该用户。') : '';
+      : recipientName
+        ? `用户「${recipientName}」（#${typedId}）`
+        : `ID 为 ${typedId} 的用户`;
+    const mail = important
+      ? broadcast
+        ? '\n通知还会以邮件发给所有用户，耗时较长。'
+        : '\n通知还会以邮件发给该用户。'
+      : '';
     confirmThen(
       broadcast ? '确认全站广播' : '确认发送通知',
       `确定要向${who}发送此通知吗？${mail}`,
-      () => void sendMutation.run(
-        () => adminApi.adminSendNotification(token, {
-          user_id: broadcast ? 0 : (typedId as number),
-          title: title.trim(),
-          content: content.trim(),
-          is_important: important,
-        }),
-        () => {
-          showToast(broadcast ? '已发送全站广播' : '已发送通知', 'success');
-          setAudience(null);
-          setRecipient('');
-          setTitle('');
-          setContent('');
-          setImportant(false);
-        },
-        '发送失败',
-        { onCommitted: () => notificationsQuery.invalidate() },
-      ),
+      () =>
+        void sendMutation.run(
+          () =>
+            adminApi.adminSendNotification(token, {
+              recipient_id: broadcast ? null : (typedId as number),
+              title: title.trim(),
+              content: content.trim(),
+              important,
+            }),
+          () => {
+            showToast(broadcast ? '已发送全站广播' : '已发送通知', 'success');
+            setAudience(null);
+            setRecipient('');
+            setTitle('');
+            setContent('');
+            setImportant(false);
+          },
+          '发送失败',
+          { onCommitted: () => notificationsQuery.invalidate() },
+        ),
       { tone: broadcast ? 'danger' : 'filled' },
     );
   };
@@ -163,35 +174,38 @@ export default function NotificationsTab({ token }: AdminPanelProps) {
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
   const keyword = useSettled(search.trim(), search.trim() ? 400 : 0);
-  const [page, setPage] = useState({ page: 1, scope: '' });
   const scope = `${filter}:${keyword}`;
-  const currentPage = page.scope === scope ? page.page : 1;
-  const history = useResource(
-    notificationsQuery,
-    token ? { token, filter, page: currentPage, keyword } : SKIP,
-    { keepPrevious: `${token}:${scope}` },
-  );
+  const pages = useCursorPages(scope);
+  const currentPage = pages.page;
+  const history = useResource(notificationsQuery, token ? { token, filter, before: pages.cursor, keyword } : SKIP, {
+    keepPrevious: `${token}:${scope}`,
+  });
   const rows = history.data?.rows ?? [];
-  const totalPages = history.data?.totalPages ?? 1;
-  /* A page the list no longer has — its last notice deleted — moves to the last page there is, as
-     the console's other server-paged lists do (公告, 中转统计, 搜索反馈); it used to show 暂无通知记录
-     on page N of N−1 (review P6-F5). */
-  if (history.data && !history.isPrevious && !history.isLoading && !history.error && currentPage > totalPages) {
-    setPage({ page: totalPages, scope });
+  const totalPages = pages.totalPages;
+  if (history.data && !history.isPrevious && !history.error) {
+    /* A page emptied by deletions (its last notice removed) steps back to the one before it, as it
+       used to on page N of N−1 (review P6-F5). */
+    if (rows.length === 0 && currentPage > 1 && !history.isLoading) pages.setPage(currentPage - 1);
+    else pages.learn(currentPage, history.data.next);
   }
-  const listKey = useShownListKey(`${scope}
-${currentPage}`, history.isPrevious);
+  const listKey = useShownListKey(
+    `${scope}
+${currentPage}`,
+    history.isPrevious,
+  );
 
   const remove = (item: NotificationItem) => {
     confirmThen(
       '确认删除通知',
-      `确定要删除通知「${item.title}」吗？删除后接收者将无法在信箱中看到它。`,
-      () => void deleteMutation.run(
-        () => adminApi.adminDeleteNotification(token, item.id),
-        () => showToast('已删除通知', 'success'),
-        '删除失败',
-        { key: item.id, onCommitted: () => notificationsQuery.invalidate() },
-      ),
+      `确定要删除通知「${item.title}」吗？删除后接收者将无法在信箱中查看该通知。`,
+      () =>
+        void deleteMutation.run(
+          () => adminApi.adminDeleteNotification(token, item.id),
+          () => showToast('已删除通知', 'success'),
+          '删除失败',
+          { key: item.id, onCommitted: () => notificationsQuery.invalidate() },
+        ),
+      { tone: 'danger' },
     );
   };
 
@@ -214,12 +228,14 @@ ${currentPage}`, history.isPrevious);
       header: '接收者',
       width: 'auto',
       render: (item) =>
-        Number(item.user_id) === 0 ? (
-          <Badge tone="primary" size="md">全站广播</Badge>
+        item.recipient_id === null ? (
+          <Badge tone="primary" size="md">
+            {item.kind === 'announcement' ? '公告推送' : '全站广播'}
+          </Badge>
         ) : (
           <span>
-            {item.receiver_name || '用户'}
-            <span className="text-on-surface-variant">（#{item.user_id}）</span>
+            {item.username || '用户'}
+            <span className="tabular-nums text-on-surface-variant">（#{item.recipient_id}）</span>
           </span>
         ),
     },
@@ -227,6 +243,7 @@ ${currentPage}`, history.isPrevious);
       key: 'created',
       header: '时间',
       width: 'auto',
+      className: 'tabular-nums',
       render: (item) => <span className="text-on-surface-variant">{formatDateTime(item.created_at)}</span>,
     },
     {
@@ -247,18 +264,25 @@ ${currentPage}`, history.isPrevious);
   ];
 
   const historyError = history.error
-    ? tableError(history.isPrevious ? `第 ${currentPage} 页加载失败` : '通知记录加载失败', apiErrorMessage(history.error))
+    ? tableError(
+        history.isPrevious ? `通知记录第 ${currentPage} 页加载失败` : '通知记录加载失败',
+        apiErrorMessage(history.error),
+      )
     : {};
 
   return (
-    <div className="space-y-6">
+    <div className="@container space-y-6">
       <SectionHeader section="notifications" />
-      <AdminNote>系统通知出现在接收者的信箱里，并点亮信箱的红点提醒。全站广播只会生成一条推送记录。</AdminNote>
 
       <AdminForm onSubmit={send} aria-labelledby="notifications-send-heading">
-        <SectionHeading as="h3" id="notifications-send-heading">发送通知</SectionHeading>
-        <fieldset className="m-0 min-w-0 space-y-2 border-0 p-0" aria-describedby={errors.audience ? 'notifications-audience-error' : undefined}>
-          <legend className="mb-1 text-label-l text-on-surface-variant">发送对象</legend>
+        <SectionHeading as="h3" id="notifications-send-heading">
+          发送通知
+        </SectionHeading>
+        <fieldset
+          className="min-w-0 border-0 p-0"
+          aria-describedby={errors.audience ? 'notifications-audience-error' : undefined}
+        >
+          <legend className="mb-2 text-label-l text-on-surface-variant">发送对象</legend>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
             <Radio
               name="notification-audience"
@@ -267,7 +291,10 @@ ${currentPage}`, history.isPrevious);
               checked={audience === 'user'}
               tone={errors.audience ? 'error' : 'neutral'}
               disabled={sending}
-              onChange={() => { setAudience('user'); clear('audience'); }}
+              onChange={() => {
+                setAudience('user');
+                clear('audience');
+              }}
             />
             <Radio
               name="notification-audience"
@@ -276,35 +303,47 @@ ${currentPage}`, history.isPrevious);
               checked={audience === 'all'}
               tone={errors.audience ? 'error' : 'neutral'}
               disabled={sending}
-              onChange={() => { setAudience('all'); clear('audience'); clear('recipient'); }}
+              onChange={() => {
+                setAudience('all');
+                clear('audience');
+                clear('recipient');
+              }}
             />
           </div>
           {errors.audience && (
-            <p id="notifications-audience-error" role="alert" className="px-4 text-body-s text-error">
+            <p id="notifications-audience-error" role="alert" className="mt-2 text-body-s text-error">
               {errors.audience}
             </p>
           )}
+          <Collapse open={audience === 'user'}>
+            <div className="pt-4">
+              <Input
+                label="接收用户 ID"
+                inputMode="numeric"
+                autoComplete="off"
+                value={recipient}
+                readOnly={sending}
+                error={errors.recipient}
+                helper={recipientHelper}
+                fieldClassName="@sm/form:w-80"
+                onChange={(event) => {
+                  setRecipient(event.target.value);
+                  clear('recipient');
+                }}
+              />
+            </div>
+          </Collapse>
         </fieldset>
-        {audience === 'user' && (
-          <Input
-            label="接收用户 ID"
-            inputMode="numeric"
-            autoComplete="off"
-            value={recipient}
-            readOnly={sending}
-            error={errors.recipient}
-            helper={recipientHelper}
-            fieldClassName="sm:w-80"
-            onChange={(event) => { setRecipient(event.target.value); clear('recipient'); }}
-          />
-        )}
         <Input
           label="通知标题"
           value={title}
           readOnly={sending}
           error={errors.title}
-          placeholder="例如：您的稿件已被审核通过"
-          onChange={(event) => { setTitle(event.target.value); clear('title'); }}
+          placeholder="例如：你的稿件已通过审核"
+          onChange={(event) => {
+            setTitle(event.target.value);
+            clear('title');
+          }}
         />
         <Textarea
           label="通知正文"
@@ -314,7 +353,10 @@ ${currentPage}`, history.isPrevious);
           readOnly={sending}
           error={errors.content}
           placeholder="通知的详细内容…"
-          onChange={(event) => { setContent(event.target.value); clear('content'); }}
+          onChange={(event) => {
+            setContent(event.target.value);
+            clear('content');
+          }}
         />
         <ToggleSwitch
           layout="row"
@@ -322,7 +364,7 @@ ${currentPage}`, history.isPrevious);
           disabled={sending}
           onChange={setImportant}
           label="同时发送邮件"
-          description="通知内容还会以邮件发给接收者；全站广播会给所有用户发邮件，耗时较长。"
+          description="开启全站广播时将向所有用户发送邮件，耗时较长"
         />
         <FormActions>
           <Button type="submit" variant="filled" icon={<MdSend />} loading={sending}>
@@ -332,21 +374,24 @@ ${currentPage}`, history.isPrevious);
       </AdminForm>
 
       <section aria-labelledby="admin-sent-notifications-heading" className="space-y-4">
-        <SectionHeading
-          as="h3"
-          actions={
-            <Select
-              size="sm"
-              value={filter}
-              options={FILTERS}
-              aria-label="通知类型"
-              onChange={(value) => setFilter(value)}
-            />
-          }
-        >
-          <span id="admin-sent-notifications-heading">已发送的通知</span>
+        <SectionHeading as="h3" id="admin-sent-notifications-heading">
+          已发送的通知
         </SectionHeading>
-        <SearchInput value={search} onChange={setSearch} placeholder="搜索标题、正文或接收者…" />
+        <div className="flex flex-col gap-3 @md:flex-row @md:items-center">
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="搜索标题、正文或接收者…"
+            className="min-w-0 @md:flex-1"
+          />
+          <Select
+            size="sm"
+            value={filter}
+            options={FILTERS}
+            aria-label="通知类型"
+            onChange={(value) => setFilter(value)}
+          />
+        </div>
         <AdminListAnchor>
           <DataTable<NotificationItem>
             columns={columns}
@@ -354,17 +399,11 @@ ${currentPage}`, history.isPrevious);
             listKey={listKey}
             rowKey={(item) => item.id}
             loading={history.data === undefined && !history.error}
-            skeletonRows={6}
             {...historyError}
             onRetry={history.error && isRetryable(history.error) ? history.refresh : undefined}
             empty={keyword ? '没有匹配的通知' : '暂无通知记录'}
           />
-          <AdminPager
-            page={currentPage}
-            totalPages={totalPages}
-            onPageChange={(next) => setPage({ page: next, scope })}
-            summary={history.data ? `共 ${history.data.total} 条` : undefined}
-          />
+          <AdminPager page={currentPage} totalPages={totalPages} onPageChange={pages.setPage} />
         </AdminListAnchor>
       </section>
       {confirmDialog}

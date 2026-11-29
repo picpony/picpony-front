@@ -11,9 +11,9 @@ import {
   useRef,
   useState,
 } from 'react';
-import { MdTune } from 'react-icons/md';
-import { usePathname, useRouter } from 'next/navigation';
-import { getBrowsingSettings } from '@/lib/api';
+import { MdTune } from '@/components/icons/common';
+import { usePathname } from 'next/navigation';
+import { getBrowsingSettings } from '@/lib/api/client';
 import { SKIP, useResource } from '@/lib/resource';
 import { DEFAULT_BROWSING_FINGERPRINT } from '@/lib/searchQuery';
 import { searchPage } from '@/lib/searchState';
@@ -45,6 +45,7 @@ import { useBackgroundSearchParams } from '@/components/BackgroundLocation';
 import TabPanes, { TabPane, tabId } from '@/components/TabPanes';
 import Tabs from '@/components/Tabs';
 import Button from '@/components/Button';
+import ButtonLink from '@/components/ButtonLink';
 
 type HomeTab = 'gallery' | 'forum';
 
@@ -204,7 +205,11 @@ function PagedImages<T>({
   hasMore?: (data: T) => boolean;
   totalPages?: (data: T) => number;
   onPrefetchPage: (page: number) => void;
-  sequenceFor: (images: PonyImage[], dataPage: number, anchor: () => HTMLElement | null) => ReturnType<typeof createPagedSequence>;
+  sequenceFor: (
+    images: PonyImage[],
+    dataPage: number,
+    anchor: () => HTMLElement | null,
+  ) => ReturnType<typeof createPagedSequence>;
   siteComments?: (data: T) => Record<number, number> | undefined;
   notice?: (data: T) => React.ReactNode;
   empty: (data: T) => React.ReactNode;
@@ -237,7 +242,22 @@ function PagedImages<T>({
   const noData = data === undefined && !read.error;
   const [firstPaint, setFirstPaint] = useState(() => !mounted && noData);
   if (firstPaint && !noData) setFirstPaint(false);
-  const deferredSkeleton = useDeferredLoading(noData);
+  /* Clicking 重试 after an error forces a fresh network read: show the loading grid immediately
+     rather than hiding behind the 180ms warm-cache deferral (which blanked the list under the
+     reloading banner). Cleared once data lands or the user switches list/filter. */
+  const [retryState, setRetryState] = useState<{ key: string; immediate: boolean }>({
+    key: listKey,
+    immediate: false,
+  });
+  const retrying = retryState.key === listKey && retryState.immediate;
+  if (retryState.key !== listKey) {
+    setRetryState({ key: listKey, immediate: data === undefined && Boolean(read.error) });
+  } else if (data !== undefined && retryState.immediate) {
+    setRetryState({ key: listKey, immediate: false });
+  } else if (data === undefined && Boolean(read.error) && !retryState.immediate) {
+    setRetryState({ key: listKey, immediate: true });
+  }
+  const deferredSkeleton = useDeferredLoading(noData && !retrying);
 
   const images = useMemo(() => (data === undefined ? [] : pick(data)), [data, pick]);
   const sequence = useMemo(
@@ -271,10 +291,10 @@ function PagedImages<T>({
        the arriving pane at 0px, so the tab machinery clamped the page to that length and pulled
        it up — from 411 to 51 at 1440, to the very top on a phone. Hidden until the moment passes,
        so a warm answer still never flashes a skeleton; its fade starts when it is shown. */
-    const visible = firstPaint || deferredSkeleton;
+    const visible = firstPaint || retrying || deferredSkeleton;
     return (
       <div className={visible ? undefined : 'invisible'}>
-        <ImageGridSkeleton entrance={visible} />
+        <ImageGridSkeleton entrance={visible} paused={!visible} />
       </div>
     );
   }
@@ -300,16 +320,15 @@ function PagedImages<T>({
         </div>
       )}
       {notice?.(data)}
-      <div
-        ref={setRows}
-        className={`transition-opacity duration-standard ease-[var(--ease-standard)] ${
-          busy ? 'pointer-events-none opacity-50' : 'opacity-100'
-        }`}
-      >
+      <div ref={setRows} className={`transition-opacity spring-default-effects ${busy ? 'paging-dim' : 'opacity-100'}`}>
         {/* No entrance of its own: both lists live in swapping panes (全部 / 本站讨论), and a grid
             that mounts while its pane slides in — 本站讨论 warmed on intent does — would cascade
             its cards on a second clock under the pane's own. */}
-        {isEmpty ? empty(data) : <MasonryGrid images={images} sequence={sequence} siteComments={siteComments?.(data)} entrance={false} />}
+        {isEmpty ? (
+          empty(data)
+        ) : (
+          <MasonryGrid images={images} sequence={sequence} siteComments={siteComments?.(data)} entrance={false} />
+        )}
       </div>
       <Pagination
         currentPage={page}
@@ -362,11 +381,7 @@ class FailedTurnHold extends Component<{
     return { before: rows.getBoundingClientRect().top - view.top, view };
   }
 
-  componentDidUpdate(
-    _previous: unknown,
-    _state: unknown,
-    snapshot: { before: number; view: DOMRect } | null,
-  ) {
+  componentDidUpdate(_previous: unknown, _state: unknown, snapshot: { before: number; view: DOMRect } | null) {
     const rows = this.props.rows;
     const failure = this.props.failure.current;
     if (!snapshot || !rows || !failure) return;
@@ -486,11 +501,10 @@ function FeedList({
      filter change must never keep the previous answer on screen — those rows are exactly
      what the user just asked not to see. The seed carries its own key, so it applies only
      to the page it was read for. */
-  const read = useResource(
-    homeFeed,
-    enabled && (seed || preferencesReady) ? { page, sort, fp } : SKIP,
-    { keepPrevious: fp, initial: seed ?? undefined },
-  );
+  const read = useResource(homeFeed, enabled && (seed || preferencesReady) ? { page, sort, fp } : SKIP, {
+    keepPrevious: fp,
+    initial: seed ?? undefined,
+  });
 
   const readPage = useCallback((target: number) => homeFeed.read({ page: target, sort, fp }), [sort, fp]);
   const reveal = useReveal(readPage, page, onPageChange);
@@ -514,7 +528,6 @@ function FeedList({
     [sort, fp, readPage, reveal],
   );
 
-  const router = useRouter();
   return (
     <PagedImages
       listKey={`home:${sort}:${fp}`}
@@ -536,18 +549,22 @@ function FeedList({
         page > 1 ? (
           <EmptyState
             size="pane"
-            title="这一页没有图片"
-            action={<Button variant="tonal" onClick={() => onPageChange(1)}>回到第一页</Button>}
+            title="此页没有图片"
+            action={
+              <Button variant="tonal" onClick={() => onPageChange(1)}>
+                回到第一页
+              </Button>
+            }
           />
         ) : (
           <EmptyState
             size="pane"
             title="暂无图片"
-            description="当前的内容筛选设置下没有可显示的图片"
+            description="当前内容筛选设置下没有可显示的图片"
             action={
-              <Button variant="tonal" icon={<MdTune />} onClick={() => router.push('/settings', { scroll: false })}>
+              <ButtonLink href="/settings" variant="tonal" icon={<MdTune />}>
                 前往设置
-              </Button>
+              </ButtonLink>
             }
           />
         )
@@ -565,9 +582,9 @@ const discussedImagesOf = (data: { images: PonyImage[] }) => data.images;
 /** 本页有 3 张图片因当前的内容筛选设置未显示，2 张已被删除或无法访问 */
 function withheldSentence(filtered: number, missing: number): string {
   if (filtered > 0 && missing > 0) {
-    return `本页有 ${filtered} 张图片因当前的内容筛选设置未显示，${missing} 张已被删除或无法访问`;
+    return `本页有 ${filtered} 张图片因当前内容筛选设置未显示，${missing} 张已被删除或无法访问`;
   }
-  if (filtered > 0) return `本页有 ${filtered} 张图片因当前的内容筛选设置未显示`;
+  if (filtered > 0) return `本页有 ${filtered} 张图片因当前内容筛选设置未显示`;
   return `本页有 ${missing} 张图片已被删除或无法访问`;
 }
 
@@ -580,12 +597,13 @@ function DiscussedList({
   onPageChange: (page: number) => void;
   enabled: boolean;
 }) {
-  const router = useRouter();
   /* No server seed for this view, so the read waits for the device's own fingerprint rather
      than starting on the server's default during hydration and being superseded a frame later. */
   const mounted = useMounted();
   const fp = useBrowsingFingerprint();
-  const read = useResource(discussedImages, enabled && mounted ? { page, fp } : SKIP, { keepPrevious: fp });
+  const read = useResource(discussedImages, enabled && mounted ? { page, fp } : SKIP, {
+    keepPrevious: fp,
+  });
 
   const readPage = useCallback((target: number) => discussedImages.read({ page: target, fp }), [fp]);
   const reveal = useReveal(readPage, page, onPageChange);
@@ -594,13 +612,21 @@ function DiscussedList({
       createPagedSequence({
         key: `home-discussed:${fp}`,
         page: dataPage,
-        current: { ids: images.map((image) => image.id), previews: images, totalPages: read.data?.totalPages ?? null },
+        current: {
+          ids: images.map((image) => image.id),
+          previews: images,
+          totalPages: read.data?.totalPages ?? null,
+        },
         /* Pages come back short (the device's settings withhold some), so the end is known only
            from `totalPages`, which every page carries. */
         pageSize: Number.MAX_SAFE_INTEGER,
         fetchPage: async (target): Promise<SequencePage> => {
           const result = await readPage(target);
-          return { ids: result.images.map((image) => image.id), previews: result.images, totalPages: result.totalPages };
+          return {
+            ids: result.images.map((image) => image.id),
+            previews: result.images,
+            totalPages: result.totalPages,
+          };
         },
         reveal: (id, target) => reveal(id, target, anchor),
       }),
@@ -608,9 +634,9 @@ function DiscussedList({
   );
 
   const settings = (
-    <Button variant="text" size="xs" icon={<MdTune />} onClick={() => router.push('/settings', { scroll: false })}>
+    <ButtonLink href="/settings" variant="text" size="xs" icon={<MdTune />}>
       前往设置
-    </Button>
+    </ButtonLink>
   );
 
   return (
@@ -629,7 +655,7 @@ function DiscussedList({
       notice={(data) =>
         data.filtered > 0 || data.missing > 0 ? (
           /* Nothing disappears silently (C11): a page that came back short says why. */
-          <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-body-s text-on-surface-variant">
+          <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-body-s tabular-nums text-on-surface-variant">
             <span>{withheldSentence(data.filtered, data.missing)}</span>
             {data.filtered > 0 && settings}
           </div>
@@ -646,11 +672,15 @@ function DiscussedList({
         ) : page > 1 ? (
           <EmptyState
             size="pane"
-            title="这一页没有图片"
-            action={<Button variant="tonal" onClick={() => onPageChange(1)}>回到第一页</Button>}
+            title="此页没有图片"
+            action={
+              <Button variant="tonal" onClick={() => onPageChange(1)}>
+                回到第一页
+              </Button>
+            }
           />
         ) : (
-          <EmptyState size="pane" title="暂无本站用户讨论过的图片" />
+          <EmptyState size="pane" title="暂无讨论过的图片" />
         )
       }
     />
@@ -716,13 +746,7 @@ function GalleryPane({
         }}
       >
         {/* M3 secondary tabs: two views of the same destination, under its header. */}
-        <Tabs
-          tabs={VIEW_TABS}
-          value={view}
-          onChange={setView}
-          label="图库视图"
-          className="mb-4 sm:mb-6"
-        />
+        <Tabs tabs={VIEW_TABS} value={view} onChange={setView} label="图库视图" className="mb-4 sm:mb-6" />
       </div>
       <TabPanes value={view} lean>
         <TabPane value="home-feed">
@@ -764,7 +788,7 @@ function HomeContent({
   /* The pill switches tabs with a history write, which re-runs no metadata; the title follows
      the tab here (the server's `generateMetadata` gives the first document the same answer). */
   useEffect(() => {
-    document.title = tab === 'forum' ? '论坛 - PicPony' : '主页 - PicPony';
+    document.title = tab === 'forum' ? '论坛 - PicPony' : '首页 - PicPony';
   }, [tab]);
 
   /* The forum is mounted once, then kept mounted and hidden alongside the gallery —
@@ -809,7 +833,7 @@ function HomeContent({
             of an expensive pane is allowed; gating it on `active` is not. */}
         {(forumMounted || tab === 'forum') && (
           <TabPane value="forum">
-            <ForumPane seed={forumSeed} />
+            <ForumPane seed={forumSeed} active={tab === 'forum'} />
           </TabPane>
         )}
       </TabPanes>
@@ -828,14 +852,19 @@ export default function HomeContentRoot({
   forumSeed?: ForumSeed | null;
 }) {
   return (
-    /* The fallback mirrors `HomeContent`'s gallery pane — banner slot, then grid, inside
-       the same page gutters. A bare `<ImageGridSkeleton />` was missing both, so the
-       first paint put the grid at the top of the page against the viewport edge and
-       everything jumped down and inwards when the real tree arrived. */
+    /* The fallback mirrors `HomeContent`'s gallery pane — banner slot, category tabs, then grid,
+       inside the same page gutters — so first paint lands on the real layout without shifting. */
     <Suspense
       fallback={
         <div className="max-w-7xl mx-auto">
           <FeaturedBannerSkeleton />
+          <div className="mb-4 flex h-12 items-center border-b border-outline-variant sm:mb-6" aria-hidden="true">
+            {VIEW_TABS.map(({ value, label }) => (
+              <span key={value} className="inline-flex h-full items-center px-4 text-title-s text-on-surface-variant">
+                {label}
+              </span>
+            ))}
+          </div>
           <ImageGridSkeleton />
         </div>
       }

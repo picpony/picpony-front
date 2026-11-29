@@ -20,28 +20,12 @@
  *
  * ## Time zone
  *
- * **PicPony's backend writes Beijing wall-clock time with no offset** (`"2026-09-25 12:39:37"`
- * read at 13:43 CST, 05:43 UTC — as UTC it would be in the future). Parsing that as device-local
- * time showed every visitor outside UTC+8 a shifted clock, and a UTC-5 device saw everybody
- * 「在线」 for thirteen hours. So `parseBackendTime` reads an offset-less string as `+08:00`,
- * and every shape *formats* in `Asia/Shanghai` too: the server that renders a profile header
- * and the browser that hydrates it then produce the same characters whatever their own zones
- * are. Derpibooru's timestamps carry `Z` and are converted, so both sources share one clock.
- *
- * **Three columns are the exception, and are read as UTC** (`parseBackendUtcTime`): written by the
- * database's own clock rather than by PHP's, by every sign, and the original front end — which ran
- * against this backend in production — reads exactly these three as UTC and no other stamp:
- *
- *   浏览历史 `view_time` / `last_view_time`  `new Date(view_time + " UTC")`
- *       (the original front end's live `main` bundle, as served by picpony.top on 2026-10-02)
- *   词库编辑历史 `created_at`                  `formatHistoryTime` appends `Z` (picpony.top/ciku.html)
- *   维护密码 `updated_at`                      `new Date(updatedAt + 'Z')`, shown in Asia/Shanghai
- *       (the original admin console's live page, as served on 2026-10-03)
- *
- * No row of any of the three could be checked live: each needs a real staff or user session
- * (`get_dictionary_tag_history` answers 403 to anything else). They were read three different
- * ways, each appending its own `Z`; now there is one parser for them, beside the one for everything
- * else, and both readings are pinned by `scripts/testAdminConsole.mjs`.
+ * The Rust backend serialises `TIMESTAMPTZ` columns as RFC3339 with explicit `Z` (and date-only
+ * fields like `created_on` as `YYYY-MM-DD`), while one admin relay history field writes offset-less
+ * Beijing wall-clock time (`%Y-%m-%d %H:%M:%S`). So `parseBackendTime` reads a `Z` or explicit
+ * offset as written, and treats an offset-less date or timestamp as `+08:00`. Every shape *formats*
+ * in `Asia/Shanghai` so server and browser produce the same characters regardless of local zone.
+ * Derpibooru's timestamps carry `Z` and are converted onto the same clock.
  *
  * Relative times depend on "now", so text rendered on the server must not contain one — pass
  * `useNow()`'s value (`lib/hooks.ts`), which is `null` until after hydration.
@@ -57,18 +41,37 @@ const DAY_MS = 86_400_000;
 const FORMATS = {
   dateTime: new Intl.DateTimeFormat('zh-CN', {
     timeZone: BACKEND_TIME_ZONE,
-    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
   }),
   shortDateTime: new Intl.DateTimeFormat('zh-CN', {
     timeZone: BACKEND_TIME_ZONE,
-    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
   }),
   date: new Intl.DateTimeFormat('zh-CN', {
-    timeZone: BACKEND_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+    timeZone: BACKEND_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
   }),
-  monthDay: new Intl.DateTimeFormat('zh-CN', { timeZone: BACKEND_TIME_ZONE, month: '2-digit', day: '2-digit' }),
+  monthDay: new Intl.DateTimeFormat('zh-CN', {
+    timeZone: BACKEND_TIME_ZONE,
+    month: '2-digit',
+    day: '2-digit',
+  }),
   clock: new Intl.DateTimeFormat('zh-CN', {
-    timeZone: BACKEND_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    timeZone: BACKEND_TIME_ZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
   }),
 };
 
@@ -90,15 +93,6 @@ export function parseBackendTime(value: DateInput): Date | null {
   return parseIn(value, BACKEND_UTC_OFFSET);
 }
 
-/**
- * `parseBackendTime` for the three columns the backend writes in UTC (the module docstring names
- * them, with the evidence): an offset-less string is UTC, `Z` or an offset is taken as written.
- * Everything else about the reading is the same parser's.
- */
-export function parseBackendUtcTime(value: DateInput): Date | null {
-  return parseIn(value, 'Z');
-}
-
 /** The shared parse, with the zone an offset-less string is read in. */
 function parseIn(value: DateInput, offsetless: string): Date | null {
   if (value === null || value === undefined || value === '') return null;
@@ -116,9 +110,13 @@ function parseIn(value: DateInput, offsetless: string): Date | null {
   const m = TIMESTAMP.exec(text);
   if (m) {
     const [, y, mo, d, h = '00', mi = '00', s = '00', fraction = '', zone] = m;
-    const offset = !zone ? offsetless
-      : zone.toUpperCase() === 'Z' ? 'Z'
-        : zone.includes(':') ? zone : `${zone.slice(0, 3)}:${zone.slice(3)}`;
+    const offset = !zone
+      ? offsetless
+      : zone.toUpperCase() === 'Z'
+        ? 'Z'
+        : zone.includes(':')
+          ? zone
+          : `${zone.slice(0, 3)}:${zone.slice(3)}`;
     const date = new Date(`${y}-${mo}-${d}T${h}:${mi}:${s}${fraction.slice(0, 4)}${offset}`);
     return Number.isNaN(date.getTime()) ? null : date;
   }
@@ -213,7 +211,11 @@ const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '�
  * `昨天`, a weekday inside the last week, `8月20日` this year, `2024年8月20日` before. Days are
  * Beijing calendar days, like everything else here.
  */
-export function formatDayLabel(value: DateInput, now: number = Date.now(), { clock = true }: { clock?: boolean } = {}): string {
+export function formatDayLabel(
+  value: DateInput,
+  now: number = Date.now(),
+  { clock = true }: { clock?: boolean } = {},
+): string {
   const d = parseBackendTime(value);
   if (!d) return typeof value === 'string' ? value : '';
   const ms = d.getTime();

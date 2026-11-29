@@ -15,7 +15,10 @@ import { readToken } from '@/lib/hooks';
  * stays mounted once shown for its exit animation. `loading` keeps the suspension on the dialog
  * rather than the route.
  */
-const CaptchaModal = dynamic(() => import('@/components/CaptchaModal'), { ssr: false, loading: () => null });
+const CaptchaModal = dynamic(() => import('@/components/CaptchaModal'), {
+  ssr: false,
+  loading: () => null,
+});
 
 /** Queries reported in this session, so coming back to one does not offer the button again. */
 const reported = new Set<string>();
@@ -46,14 +49,15 @@ export default function SemanticFeedback({
     setCaptchaOpen(true);
   };
 
-  const send = async (cfToken: string) => {
+  /* The captcha's answer is the backend's one-use proof (`captcha_proof`). */
+  const send = async (captchaProof: string) => {
     setCaptchaOpen(false);
     setSending(true);
     try {
-      await submitSemanticFeedback({ query, tags, engines, cfToken }, readToken());
+      await submitSemanticFeedback({ query, tags, engines, captchaProof }, readToken());
       reported.add(query);
       setSentFor(query);
-      showToast('已提交反馈，感谢帮助改进中文搜索', 'success');
+      showToast('已提交反馈', 'success');
     } catch (error) {
       showToast(apiErrorMessage(error, '反馈提交失败，请稍后再试'), 'error');
     } finally {
@@ -63,21 +67,11 @@ export default function SemanticFeedback({
 
   return (
     <div className="mt-12 flex flex-col items-center gap-1 text-center">
-      <Button
-        variant="text"
-        icon={<MdOutlineFeedback />}
-        onClick={openCaptcha}
-        loading={sending}
-        disabled={sent}
-      >
+      <Button variant="text" icon={<MdOutlineFeedback />} onClick={openCaptcha} loading={sending} disabled={sent}>
         {sent ? '已反馈' : '反馈本次搜索结果'}
       </Button>
-      <p className="text-body-s text-on-surface-variant">
-        {sent ? '管理员会查看这次中文搜索的转换结果。' : '这次中文搜索的结果不准确？提交给管理员查看。'}
-      </p>
-      {captchaMounted && (
-        <CaptchaModal isOpen={captchaOpen} onClose={() => setCaptchaOpen(false)} onVerify={send} />
-      )}
+      {sent && <p className="text-body-s text-on-surface-variant">已提交给管理员核查</p>}
+      {captchaMounted && <CaptchaModal isOpen={captchaOpen} onClose={() => setCaptchaOpen(false)} onVerify={send} />}
     </div>
   );
 }

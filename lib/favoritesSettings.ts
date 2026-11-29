@@ -19,7 +19,8 @@ export function useDefaultFaveFolder(token: string | null, folders: readonly Fav
   const account = useResource(sessionUser, token ? { token } : SKIP);
   const resolved = folders ? resolveDefaultFolder(folders, stored) : { ...stored, corrected: false };
   useEffect(() => {
-    if (!token || !folders || !resolved.corrected || account.data?.kind !== 'ok' || !('settings' in account.data.user)) return;
+    if (!token || !folders || !resolved.corrected || account.data?.kind !== 'ok' || !('settings' in account.data.user))
+      return;
     if (readToken() !== token) return;
     changeSyncedSetting('defaultFaveFolder', { id: resolved.id, name: resolved.name });
   }, [token, folders, resolved.corrected, resolved.id, resolved.name, account.data]);
@@ -31,11 +32,8 @@ let seenToken: string | null = null;
 let seenPublic = '';
 
 function visibilityOf(user: ReturnType<typeof readUserInfo>) {
-  let settings: unknown = user?.settings;
-  if (typeof settings === 'string') {
-    try { settings = JSON.parse(settings); } catch { settings = null; }
-  }
-  const record = settings && typeof settings === 'object' ? settings as Record<string, unknown> : {};
+  const settings = user?.settings;
+  const record = settings && typeof settings === 'object' ? settings : {};
   return JSON.stringify([record.showFaves, record.publicFaveFolderIds]);
 }
 
@@ -54,8 +52,8 @@ function watchConfirmedVisibility() {
   window.addEventListener('user_info_updated', () => {
     const user = readUserInfo();
     const next = visibilityOf(user);
-    if (user?.token === seenToken && next !== seenPublic && typeof user.username === 'string') {
-      profileFaveFolders.expire({ username: user.username });
+    if (user?.token === seenToken && next !== seenPublic) {
+      profileFaveFolders.expire();
       sharedFaveIds.expire();
       if (user.id != null) userProfile.expire({ id: String(user.id) });
     }

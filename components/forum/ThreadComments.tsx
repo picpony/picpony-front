@@ -1,6 +1,6 @@
 'use client';
 
-import { memo } from 'react';
+import { memo, type RefCallback } from 'react';
 import { MdDeleteOutline, MdReply } from 'react-icons/md';
 import IconButton from '@/components/IconButton';
 import Pagination from '@/components/Pagination';
@@ -8,11 +8,12 @@ import SectionHeading from '@/components/SectionHeading';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import RichTextRenderer from '@/components/RichTextRenderer';
-import Skeleton, { SkeletonCircle } from '@/components/Skeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import ForumAuthor from '@/components/forum/ForumAuthor';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { formatCompactDateTime, formatDate, formatDateTime } from '@/lib/format';
 import { useNow } from '@/lib/hooks';
+import { cn } from '@/lib/utils';
 import type { ForumComment } from '@/lib/types/forum';
 
 /** The id a reply's row carries, for landing on it after it is sent. */
@@ -34,6 +35,8 @@ const ReplyRow = memo(function ReplyRow({
   now,
   canDelete,
   deleting,
+  highlighted = false,
+  rowRef,
   onReply,
   onDelete,
 }: {
@@ -42,17 +45,26 @@ const ReplyRow = memo(function ReplyRow({
   now: number | null;
   canDelete: boolean;
   deleting: boolean;
+  highlighted?: boolean;
+  rowRef?: RefCallback<HTMLElement>;
   onReply: (comment: ForumComment) => void;
   onDelete: (comment: ForumComment) => void;
 }) {
   return (
     <article
+      ref={rowRef}
       id={replyElementId(comment.id)}
-      /* Focus lands here after a reply is sent, so a keyboard user arrives where the eye does. */
+      data-forum-reply={highlighted ? comment.id : undefined}
+      /* Focus lands here after a reply is sent or linked directly, so a keyboard user arrives where the eye does. */
       tabIndex={-1}
       aria-label={`${comment.username} 的回复`}
-      /* The same grouped-list row as the image detail's comments. */
-      className="m3-row scroll-mt-20 bg-surface-container-low p-3 focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset sm:p-4"
+      /* The same grouped-list row as the image detail's comments. A deep-linked reply steps up on
+         the surface ladder and carries a primary-ink inset ring so it stays distinct without
+         changing child ink roles. */
+      className={cn(
+        'm3-row scroll-mt-20 p-3 focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset sm:p-4',
+        highlighted ? 'bg-surface-container-high inset-ring-2 inset-ring-primary-ink' : 'bg-surface-container-low',
+      )}
     >
       <ForumAuthor
         userId={comment.user_id}
@@ -95,23 +107,10 @@ const ReplyRow = memo(function ReplyRow({
   );
 });
 
-/** The replies' first-load placeholder, in the row's own geometry. */
-function RepliesSkeleton({ rows }: { rows: number }) {
+/** Placeholder while reply count and body heights are unknown. */
+function RepliesSkeleton() {
   return (
-    <div data-page-loading="" aria-hidden="true">
-      {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="m3-row flex gap-3 bg-surface-container-low p-3 sm:p-4">
-          <SkeletonCircle size={40} delay={i * 80} />
-          <div className="min-w-0 flex-1">
-            <div className="flex h-8 items-center">
-              <Skeleton className="h-4 w-28" delay={i * 80 + 40} />
-            </div>
-            <Skeleton className="h-3 w-20" delay={i * 80 + 60} />
-            <Skeleton className="mt-3 h-4 w-11/12" delay={i * 80 + 80} />
-          </div>
-        </div>
-      ))}
-    </div>
+    <PageLoadingIndicator size="inline" indicatorSize="md" holdFooter label="正在加载回复…" className="min-h-36" />
   );
 }
 
@@ -132,6 +131,9 @@ interface ThreadCommentsProps {
   onDelete: (comment: ForumComment) => void;
   /** How many rows the placeholder draws — the count the list said, capped. */
   expected: number;
+  /** Deep-linked reply id (`#reply-{id}`), highlighted and wired to the forum container transform. */
+  targetReplyId?: number | null;
+  targetReplyRef?: RefCallback<HTMLElement>;
 }
 
 /**
@@ -151,39 +153,49 @@ export default function ThreadComments({
   deletingId,
   onReply,
   onDelete,
-  expected,
+  targetReplyId = null,
+  targetReplyRef,
 }: ThreadCommentsProps) {
   const now = useNow();
   const failed = error !== undefined && error !== null;
   return (
     <section data-pagination-anchor aria-labelledby={headingId} className="mb-8 scroll-mt-20">
-      <SectionHeading id={headingId}>全部回复（{total}）</SectionHeading>
+      <SectionHeading id={headingId} aside={total}>
+        全部回复
+      </SectionHeading>
       {failed && (
-        <ErrorRetry
-          size="inline"
-          title={comments ? '这一页回复加载失败' : '回复加载失败'}
-          message={apiErrorMessage(error)}
-          onRetry={isRetryable(error) ? onRetry : undefined}
-        />
+        <div className={comments ? 'mb-4' : undefined}>
+          <ErrorRetry
+            size="inline"
+            title={comments ? `第 ${page} 页加载失败` : '回复加载失败'}
+            message={apiErrorMessage(error)}
+            onRetry={isRetryable(error) ? onRetry : undefined}
+          />
+        </div>
       )}
       {comments === undefined ? (
-        !failed && <RepliesSkeleton rows={Math.min(Math.max(expected, 1), 5)} />
+        !failed && <RepliesSkeleton />
       ) : comments.length === 0 ? (
         <EmptyState size="inline" title="暂无回复" />
       ) : (
         <div>
-          {comments.map((comment, index) => (
-            <ReplyRow
-              key={comment.id}
-              comment={comment}
-              floor={floorOf(index, page, totalPages, comments.length, total)}
-              now={now}
-              canDelete={canDelete(comment)}
-              deleting={deletingId === comment.id}
-              onReply={onReply}
-              onDelete={onDelete}
-            />
-          ))}
+          {comments.map((comment, index) => {
+            const targeted = targetReplyId !== null && comment.id === targetReplyId;
+            return (
+              <ReplyRow
+                key={comment.id}
+                comment={comment}
+                floor={floorOf(index, page, totalPages, comments.length, total)}
+                now={now}
+                canDelete={canDelete(comment)}
+                deleting={deletingId === comment.id}
+                highlighted={targeted}
+                rowRef={targeted ? targetReplyRef : undefined}
+                onReply={onReply}
+                onDelete={onDelete}
+              />
+            );
+          })}
         </div>
       )}
       {totalPages > 1 && comments !== undefined && (

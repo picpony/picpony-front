@@ -1,14 +1,15 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react';
 import Link from 'next/link';
 import { SKIP, useResource } from '@/lib/resource';
 import { featuredImage, useBrowsingFingerprint } from '@/lib/resources';
-import { MdThumbUp, MdComment, MdPerson, MdVisibilityOff, MdBrokenImage, MdRefresh } from 'react-icons/md';
+import { MdPerson, MdVisibilityOff, MdBrokenImage } from '@/components/icons/shell';
+import { MdThumbUp, MdComment, MdRefresh } from '@/components/icons/common';
 import FadeInImage from '@/components/FadeInImage';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
-import Skeleton from '@/components/Skeleton';
+import { MediaLoadingPlaceholder } from '@/components/LoadingIndicator';
 import { useHeroLink } from '@/lib/useHero';
 import { ICON } from '@/lib/icons';
 import { useSession } from '@/lib/hooks';
@@ -24,23 +25,21 @@ import { saveDataRequested } from '@/lib/imageLoader';
 import { clearImageSequence } from '@/lib/imageSequence';
 import { GALLERY_BLOCK_SIZES } from '@/lib/masonry';
 import { formatCount } from '@/lib/format';
+import { useTagNames } from '@/components/subscriptions/useTagNames';
+import { cn } from '@/lib/utils';
 import type { FeaturedSeed } from '@/lib/feed.server';
-import type { PonyImage } from '@/lib/types/image';
 
 /* The banner's scrims are drawn over photography, so they must be black in both
    schemes — but "black" should still come from the token, not from a literal,
    or a change to `scrim` silently skips these two gradients. */
-const scrim = (alpha: number) =>
-  `color-mix(in oklab, var(--md-sys-color-scrim) ${alpha * 100}%, transparent)`;
+const scrim = (alpha: number) => `rgb(var(--md-sys-color-scrim-rgb) / ${alpha})`;
 
 /**
- * The slot's height: a wide picture (over 1.5:1) takes the shorter one. The skeleton takes the
- * common case's, so the rarer wide banner *shrinks* into place rather than every banner growing
- * over the grid (R4-021).
+ * Fixed slot height shared by the placeholder, live banner and failure plate so the gallery grid
+ * beneath never shifts regardless of the featured artwork's aspect ratio (`max(220px, ...)`
+ * prevents flat strips on landscape phones).
  */
-const HEIGHT_NORMAL = 'min(55vh, 500px)';
-const HEIGHT_WIDE = 'min(45vh, 420px)';
-const heightFor = (image: PonyImage) => ((image.width || 1) / (image.height || 1) > 1.5 ? HEIGHT_WIDE : HEIGHT_NORMAL);
+const BANNER_HEIGHT = 'max(220px, min(42dvh, 460px))';
 
 /**
  * The banner's placeholder, shared with the home page's Suspense fallback.
@@ -51,11 +50,11 @@ const heightFor = (image: PonyImage) => ((image.width || 1) / (image.height || 1
  * slot missing, then grew by ~400px and pushed the whole grid down the moment
  * the real banner arrived.
  */
-export function FeaturedBannerSkeleton() {
+export function FeaturedBannerSkeleton({ paused = false }: { paused?: boolean }) {
   return (
     <div className="mb-6 sm:mb-8 overflow-hidden rounded-lg" aria-hidden="true">
-      <div className="relative w-full" style={{ paddingBottom: HEIGHT_NORMAL }}>
-        <Skeleton className="absolute inset-0 rounded-lg" />
+      <div className="relative w-full" style={{ paddingBottom: BANNER_HEIGHT }}>
+        <MediaLoadingPlaceholder variant="contained" size="md" paused={paused} className="rounded-lg" />
       </div>
     </div>
   );
@@ -90,8 +89,9 @@ export default function FeaturedBanner({
 }) {
   const heroElementRef = useRef<HTMLDivElement>(null);
   const linkRef = useRef<HTMLAnchorElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const { user, ready } = useSession();
-  const apiKey = typeof user?.api_key === 'string' && user.api_key ? user.api_key : undefined;
+  const apiKey = typeof user?.derpiApiKey === 'string' && user.derpiApiKey ? user.derpiApiKey : undefined;
 
   /* **The server's settings for the hydrating render, the device's from then on** — the same
      hand-off the feed makes with its fingerprint, so the first key agrees with the seed's and
@@ -108,13 +108,7 @@ export default function FeaturedBanner({
   /* Before the session is known, only a seeded read may start — the anonymous one the server
      already made. Without a seed the read waits for the session, so a signed-in visitor with a
      key does not pay for an anonymous read first. */
-  const args = !enabled
-    ? SKIP
-    : ready
-      ? { apiKey, contentFilter }
-      : seed
-        ? { apiKey: undefined, contentFilter }
-        : SKIP;
+  const args = !enabled ? SKIP : ready ? { apiKey, contentFilter } : seed ? { apiKey: undefined, contentFilter } : SKIP;
   const read = useResource(featuredImage, args, {
     initial: seed ? { key: seed.key, data: seed.data, generatedAt: seed.generatedAt } : undefined,
     /* A keyed re-read keeps the anonymous picture up meanwhile; a filter change does not. */
@@ -138,8 +132,11 @@ export default function FeaturedBanner({
 
   const spoilers = useSpoilerMatch(featured?.tags);
   const [revealed, setRevealed] = useState<number | null>(null);
+  const [loadedVideoUrl, setLoadedVideoUrl] = useState<string | null>(null);
+  const bannerTags = useMemo(() => (featured?.tags ?? []).slice(0, 6), [featured?.tags]);
+  const tagName = useTagNames(bannerTags);
   const covered = spoilers.length > 0 && revealed !== featured?.id;
-  const tier = useMotionTier();
+  const tier = useMotionTier('image');
   /* Decorative playback only at the standard tier and without Data Saver (R4-045). Not in the
      hydrating render: the server renders the still, like a device that asked for less. */
   const playAllowed = mounted && tier === 'standard' && !saveDataRequested();
@@ -159,15 +156,33 @@ export default function FeaturedBanner({
     featured?.representations?.thumb_small ||
     featured?.representations?.thumb ||
     fullUrl;
-  const { sourceKey: heroSourceKey, onClick: heroClick, ...heroLinkProps } = useHeroLink({
+  const {
+    sourceKey: heroSourceKey,
+    onClick: heroClick,
+    ...heroLinkProps
+  } = useHeroLink({
     image: featured,
     sourceRef: heroElementRef,
     previewSrc: isVideo ? displayVideoUrl : displayImageUrl,
     canAnimate: !covered,
     kind: 'featured',
+    onActivate: () => clearImageSequence(),
   });
 
-  if (!enabled && !featured) return <FeaturedBannerSkeleton />;
+  const videoSrc = isVideo ? (playAllowed ? displayVideoUrl : `${displayVideoUrl}#t=0.1`) : '';
+  const videoReady = isVideo && loadedVideoUrl === videoSrc;
+
+  useLayoutEffect(() => {
+    /* Cached frames may decode before React attaches listeners (or across remounts); check
+       synchronously before paint so the video never stays hidden behind its placeholder. */
+    if (!isVideo || !videoSrc) return;
+    const video = videoRef.current;
+    if (video && (video.readyState >= 2 || video.error)) {
+      setLoadedVideoUrl(videoSrc);
+    }
+  }, [isVideo, videoSrc]);
+
+  if (!enabled && !featured) return <FeaturedBannerSkeleton paused />;
   if (loading) return <FeaturedBannerSkeleton />;
   if (failed) return <FeaturedFailure onRetry={read.refresh} />;
   if (!featured) return null;
@@ -179,7 +194,12 @@ export default function FeaturedBanner({
 
   const name = describeImage(featured);
   const teaser = descriptionTeaser(featured.description);
-  const paddingBottom = heightFor(featured);
+  const markVideoReady = (event: SyntheticEvent<HTMLVideoElement>) => {
+    const video = event.currentTarget;
+    if (video === videoRef.current && video.readyState >= 2) {
+      setLoadedVideoUrl(videoSrc);
+    }
+  };
 
   /* Not a list: opening the banner walks no sequence, so a stale one from a grid is dropped. */
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -225,24 +245,46 @@ export default function FeaturedBanner({
           data-image-hero-id={featured.id}
           data-image-hero-source-key={heroSourceKey}
           className="relative w-full overflow-hidden rounded-lg bg-surface-container-high"
-          style={{ paddingBottom }}
+          style={{ paddingBottom: BANNER_HEIGHT }}
         >
           <div className="absolute inset-0">
             {isVideo ? (
-              <video
-                key={playAllowed ? 'play' : 'still'}
-                src={playAllowed ? displayVideoUrl : `${displayVideoUrl}#t=0.1`}
-                autoPlay={playAllowed}
-                loop={playAllowed}
-                muted
-                playsInline
-                disablePictureInPicture
-                aria-hidden="true"
-                tabIndex={-1}
-                /* The still costs its first frame, not the file. */
-                preload={playAllowed ? 'auto' : 'metadata'}
-                className="w-full h-full object-cover"
-              />
+              <div className="relative h-full w-full overflow-hidden">
+                {!covered && (
+                  <MediaLoadingPlaceholder
+                    variant="contained"
+                    size="md"
+                    paused={videoReady}
+                    settled={videoReady}
+                    className={cn(
+                      'rounded-lg transition-opacity spring-default-effects',
+                      videoReady ? 'pointer-events-none opacity-0' : 'opacity-100',
+                    )}
+                  />
+                )}
+                <video
+                  key={`${playAllowed ? 'play' : 'still'}:${videoSrc}`}
+                  ref={videoRef}
+                  src={videoSrc}
+                  autoPlay={playAllowed}
+                  loop={playAllowed}
+                  muted
+                  playsInline
+                  disablePictureInPicture
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  /* The still costs its first frame, not the file. */
+                  preload={playAllowed ? 'auto' : 'metadata'}
+                  onLoadedData={markVideoReady}
+                  onCanPlay={markVideoReady}
+                  onSeeked={markVideoReady}
+                  onError={() => setLoadedVideoUrl(videoSrc)}
+                  className={cn(
+                    'relative h-full w-full object-cover transition-opacity spring-default-effects',
+                    videoReady ? 'opacity-100' : 'opacity-0',
+                  )}
+                />
+              </div>
             ) : (
               <FadeInImage
                 src={displayImageUrl}
@@ -253,6 +295,9 @@ export default function FeaturedBanner({
                    renders inside a streamed boundary cannot put one in the head; the preload
                    scanner finds the eager `<img>` in the HTML anyway.) */
                 eager
+                shimmer={!covered}
+                placeholderVariant="contained"
+                placeholderSize="md"
                 fetchPriority="high"
                 width={featured.width || 1}
                 height={featured.height || 1}
@@ -268,24 +313,19 @@ export default function FeaturedBanner({
         {/* Labels stay in the original card slot and simply fade via CSS. */}
         <div
           data-image-hero-chrome
-          className="pointer-events-none absolute inset-0 z-20 rounded-lg"
+          className="pointer-events-none absolute inset-0 z-20 overflow-hidden rounded-lg"
           aria-hidden="true"
         >
           <div
             className="absolute inset-0 rounded-lg"
             style={{
               backgroundImage: [
-                `linear-gradient(to right, ${scrim(0.3)}, transparent)`,
-                `linear-gradient(to top, ${scrim(0.6)}, ${scrim(0.2)}, transparent)`,
+                `linear-gradient(to right, ${scrim(0.18)} 0%, transparent 55%)`,
+                `linear-gradient(to top, ${scrim(0.64)} 0%, ${scrim(0.28)} 42%, transparent 72%)`,
               ].join(', '),
             }}
           />
           <div className="absolute bottom-0 left-0 right-0 p-4 sm:p-6 md:p-8">
-            {/* `Badge`, not a hand-rolled pill: one shape, one owner for the
-                colour pair. The fill stays `primary`/`on-primary` rather than a
-                media role — those two are documented as not inverting between
-                schemes, so the banner's own mark reads as one constant material
-                over any photograph. */}
             <Badge
               size="md"
               colors="bg-primary text-on-primary"
@@ -301,39 +341,45 @@ export default function FeaturedBanner({
             {teaser && (
               /* A plain-text pass over the description's markup (R4-054): the first readable
                  paragraph, spoilers dropped, cut at 150 characters. */
-              <p className="text-body-m text-on-media-variant sm:text-body-l mb-2 line-clamp-2 max-w-2xl sm:mb-3">
+              <p className="text-body-m text-on-media-variant sm:text-body-l mb-2 line-clamp-1 max-w-2xl sm:mb-3 sm:line-clamp-2">
                 {teaser}
               </p>
             )}
-            {featured.tags && featured.tags.length > 0 && (
-              <div className="mb-2 flex max-w-2xl flex-wrap gap-1.5 sm:mb-3">
-                {featured.tags.slice(0, 6).map((tag) => (
-                  /* `tone="media"` — the plate/ink pair, which is what this wrote
-                     out by hand. `max-w-36` caps a long tag on the spacing scale
-                     rather than as an arbitrary value. */
-                  <Badge key={tag} tone="media" className="max-w-36">
-                    {tag}
+            {bannerTags.length > 0 && (
+              <div className="mb-2 flex max-w-2xl flex-nowrap items-center gap-1.5 overflow-hidden sm:mb-3">
+                {bannerTags.map((tag, tagIndex) => (
+                  <Badge
+                    key={tag}
+                    tone="media"
+                    className={tagIndex >= 4 ? 'max-w-36 shrink-0 max-sm:hidden' : 'max-w-36 shrink-0'}
+                  >
+                    {tagName(tag) || tag}
                   </Badge>
                 ))}
-                {featured.tags.length > 6 && (
-                  <span className="text-body-s text-on-media-variant px-2 py-0.5">
-                    +{featured.tags.length - 6}
+                {(featured.tags?.length ?? 0) > 4 && (
+                  <span className="text-body-s text-on-media-variant shrink-0 px-2 py-0.5 tabular-nums sm:hidden">
+                    +{(featured.tags?.length ?? 0) - 4}
+                  </span>
+                )}
+                {(featured.tags?.length ?? 0) > 6 && (
+                  <span className="text-body-s text-on-media-variant hidden shrink-0 px-2 py-0.5 tabular-nums sm:inline">
+                    +{(featured.tags?.length ?? 0) - 6}
                   </span>
                 )}
               </div>
             )}
-            <div className="text-body-s text-on-media-variant sm:text-body-m flex items-center gap-3 sm:gap-4">
-              <div className="flex items-center gap-1">
-                <MdThumbUp size={ICON.dense} />
+            <div className="text-body-s text-on-media-variant sm:text-body-m flex items-center gap-3 tabular-nums sm:gap-4">
+              <div className="flex shrink-0 items-center gap-1">
+                <MdThumbUp size={ICON.dense} className="shrink-0" />
                 <span>{formatCount(featured.score ?? 0)}</span>
               </div>
-              <div className="flex items-center gap-1">
-                <MdComment size={ICON.dense} />
+              <div className="flex shrink-0 items-center gap-1">
+                <MdComment size={ICON.dense} className="shrink-0" />
                 <span>{formatCount(featured.comment_count ?? 0)}</span>
               </div>
               {featured.uploader && (
                 <div className="flex min-w-0 items-center gap-1">
-                  <MdPerson size={ICON.dense} />
+                  <MdPerson size={ICON.dense} className="shrink-0" />
                   <span className="truncate">{featured.uploader}</span>
                 </div>
               )}
@@ -349,9 +395,10 @@ export default function FeaturedBanner({
         <button
           type="button"
           onClick={handleReveal}
+          data-ripple=""
           inert={!covered}
           aria-label={`显示剧透图片：${spoilers.join('、')}`}
-          className={`absolute inset-0 z-30 flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg bg-surface-container-highest px-6 text-center text-on-surface-variant select-none focus-visible:outline-hidden focus-visible:ring-2 focus-ring forced-boundary transition-opacity spring-fast-effects ${
+          className={`state-layer absolute inset-0 z-30 flex cursor-pointer touch-manipulation flex-col items-center justify-center gap-2 rounded-lg bg-surface-container-highest px-6 text-center text-on-surface-variant select-none focus-visible:outline-hidden focus-visible:ring-2 focus-ring forced-boundary transition-opacity spring-fast-effects ${
             covered ? 'opacity-100' : 'pointer-events-none opacity-0'
           }`}
         >
@@ -366,14 +413,13 @@ export default function FeaturedBanner({
 }
 
 /**
- * A failed featured read, in the banner's own geometry — so the grid under it does not move —
- * with a way to try again. Its height is the skeleton's: the picture it stands in for is not
- * known.
+ * A failed featured read, in the banner's own fixed height (`BANNER_HEIGHT`) — so the grid under
+ * it does not move — with a way to try again.
  */
 function FeaturedFailure({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="mb-6 sm:mb-8 overflow-hidden rounded-lg">
-      <div className="relative w-full" style={{ paddingBottom: HEIGHT_NORMAL }}>
+      <div className="relative w-full" style={{ paddingBottom: BANNER_HEIGHT }}>
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-surface-container-high px-6 text-center text-on-surface-variant">
           <MdBrokenImage size={ICON.large} aria-hidden="true" />
           <p className="text-title-m text-on-surface">近日推荐加载失败</p>

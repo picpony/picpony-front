@@ -9,18 +9,19 @@ import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import FadeInImage from '@/components/FadeInImage';
 import IconButton from '@/components/IconButton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import PageHeader from '@/components/PageHeader';
 import PresenceBlock from '@/components/PresenceBlock';
 import PresenceList from '@/components/PresenceList';
 import Pagination from '@/components/Pagination';
 import SignInRequired from '@/components/SignInRequired';
-import Skeleton from '@/components/Skeleton';
 import { showToast } from '@/components/Toast';
 import SectionHeading from '@/components/SectionHeading';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { clearBrowsingHistory, type HistoryEntry } from '@/lib/api/history';
-import { prefetchImageDetail } from '@/lib/detail';
+import { decodeDetailStill, detailStillPreview, prefetchImageDetail } from '@/lib/detail';
 import { findDetailOriginLink, rememberDetailOrigin } from '@/lib/detailTransit';
+import { prefetchRoutePayload } from '@/lib/routePayload';
 import { focusLanding } from '@/lib/focusLanding';
 import { openFromSequence, type ImageSequenceSource } from '@/lib/imageSequence';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
@@ -43,36 +44,39 @@ const PAGE_SIZE = 20;
 const ROW = 'm3-row group relative bg-surface-container-low';
 
 function HistorySkeleton() {
-  return (
-    <div data-page-loading aria-hidden="true">
-      <Skeleton className="mb-2 ml-1 h-5 w-12" />
-      <div>
-        {Array.from({ length: PAGE_SIZE }, (_, i) => (
-          <div key={i} className="m3-row flex items-center gap-4 bg-surface-container-low p-4">
-            <Skeleton className="size-14 shrink-0 rounded-sm" delay={Math.min(i, 8) * 70} />
-            <div className="min-w-0 flex-1 space-y-2">
-              <Skeleton className="h-4 w-24" delay={Math.min(i, 8) * 70 + 40} />
-              <Skeleton className="h-3 w-12" delay={Math.min(i, 8) * 70 + 80} />
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+  return <PageLoadingIndicator size="page" indicatorSize="lg" holdFooter label="正在加载浏览历史…" />;
 }
 
-function HistoryRow({ entry, presenceKey, sequence, onDelete }: {
+function HistoryRow({
+  entry,
+  presenceKey,
+  sequence,
+  onDelete,
+}: {
   entry: HistoryEntry;
   presenceKey: string;
   /** The list 上一张 / 下一张 walk once this row opens its picture (`useHistorySequence`). */
   sequence: ImageSequenceSource | undefined;
   onDelete: (entry: HistoryEntry) => void;
 }) {
-  /* The picture's record on the intent ladder, so the detail usually opens complete rather than
-     on its skeleton — the same ladder, and the same background priority, as a gallery card's. */
-  const intent = useIntentPrefetch(() => {
+  /* The picture's route, its record and the still it shows first, warmed ahead of the open: the
+     overlay then mounts as soon as the press lands rather than a round trip later
+     (`lib/routePayload.ts`), complete rather than on its skeleton, and with its picture painted
+     in the frame it mounts, so the row's container carries the picture from its first frame
+     instead of an empty well that the picture popped into as the container landed
+     (`lib/detailTransitPlay.ts`). The record and the still on the intent ladder — the same ladder,
+     and the same background priority, as a gallery card's — and at the click, at the overlay's
+     own priority, beside the route's round trip rather than after it. */
+  const href = `/pic/${entry.id}`;
+  const warmDetail = (priority: 'background' | 'immediate') => {
     /* A warm that fails is the detail's own read to retry; nothing here waits on it. */
-    prefetchImageDetail(entry.id, { priority: 'background' }).catch(() => {});
+    prefetchImageDetail(entry.id, { priority })
+      .then(({ image }) => decodeDetailStill(detailStillPreview(image)))
+      .catch(() => {});
+  };
+  const intent = useIntentPrefetch(() => {
+    prefetchRoutePayload(href);
+    warmDetail('background');
   });
   return (
     /* `data-detail-origin`: the row is what the picture grows out of and shrinks back into — a
@@ -85,8 +89,15 @@ function HistoryRow({ entry, presenceKey, sequence, onDelete }: {
           finger. The ring is inset: a grouped list's seams would clip an outset one. */}
       <Link
         scroll={false}
-        href={`/pic/${entry.id}`}
+        href={href}
         {...intent}
+        onPointerDown={(event) => {
+          /* The route at the press itself, under a finger as well as a mouse — a finger has no
+             hover, and the ladder waits a tap's length under one. It is the server's render of a
+             client page, and reads nothing. */
+          if (event.button === 0) prefetchRoutePayload(href);
+          intent.onPointerDown(event);
+        }}
         onClick={(event) => {
           if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
             /* The list first, then the origin — both synchronously, before the link navigates:
@@ -94,8 +105,10 @@ function HistoryRow({ entry, presenceKey, sequence, onDelete }: {
                A modified click opens a new tab and leaves this one's list alone. */
             if (sequence) openFromSequence(sequence);
             rememberDetailOrigin(entry.id);
+            warmDetail('immediate');
           }
         }}
+        data-ripple=""
         className="flex items-center gap-4 rounded-[inherit] p-4 pr-16 transition-ui state-layer focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset"
       >
         <span className="relative size-14 shrink-0 overflow-hidden rounded-sm bg-surface-container-high">
@@ -110,7 +123,7 @@ function HistoryRow({ entry, presenceKey, sequence, onDelete }: {
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="text-label-l text-on-surface">#{entry.id}</span>
+            <span className="text-label-l tabular-nums text-on-surface">#{entry.id}</span>
             {entry.uploader && (
               <span className="flex min-w-0 max-w-full items-center gap-1 text-body-s text-on-surface-variant">
                 <MdPerson size={ICON.dense} className="shrink-0" aria-hidden="true" />
@@ -154,7 +167,12 @@ function HistoryRow({ entry, presenceKey, sequence, onDelete }: {
  * button's leading edge, so the picker opens where the button is; once a day is chosen the button
  * names it as the list's day headings do, and a cross beside it clears it.
  */
-function DateFilter({ value, max, now, onChange }: {
+function DateFilter({
+  value,
+  max,
+  now,
+  onChange,
+}: {
   value: string;
   max: string | undefined;
   now: number | null;
@@ -173,10 +191,20 @@ function DateFilter({ value, max, now, onChange }: {
       field.click();
     }
   };
-  const label = value ? (now !== null ? formatDayLabel(value, now, { clock: false }) : formatDate(value)) : '按日期筛选';
+  const label = value
+    ? now !== null
+      ? formatDayLabel(value, now, { clock: false })
+      : formatDate(value)
+    : '按日期筛选';
   return (
     <div className="relative flex items-center gap-1">
-      <Button variant="surface" icon={<MdCalendarToday />} onClick={open} aria-label={value ? `按日期筛选：${label}` : undefined}>
+      <Button
+        variant="surface"
+        icon={<MdCalendarToday />}
+        onClick={open}
+        aria-label={value ? `按日期筛选：${label}` : undefined}
+        className="tabular-nums"
+      >
         {label}
       </Button>
       <input
@@ -213,7 +241,8 @@ export default function HistoryPage() {
   const rootRef = useRef<HTMLDivElement>(null);
   const emptyRef = useRef<HTMLDivElement>(null);
   const landing = useCallback(
-    () => emptyRef.current?.querySelector<HTMLElement>('h2') ?? rootRef.current?.querySelector<HTMLElement>('h1') ?? null,
+    () =>
+      emptyRef.current?.querySelector<HTMLElement>('h2') ?? rootRef.current?.querySelector<HTMLElement>('h1') ?? null,
     [],
   );
   /* 撤销 is pressed in the toast, which then leaves with the focus: the commit that brings the rows
@@ -230,7 +259,8 @@ export default function HistoryPage() {
     if (!pending) return;
     restored.current = null;
     const active = document.activeElement;
-    if (active instanceof HTMLElement && active !== document.body && active.isConnected && active !== pending.pressed) return;
+    if (active instanceof HTMLElement && active !== document.body && active.isConnected && active !== pending.pressed)
+      return;
     for (const id of pending.ids) {
       const link = findDetailOriginLink(id);
       if (link) {
@@ -261,8 +291,12 @@ export default function HistoryPage() {
     if (!clearedRef.current || !showEmpty) return;
     clearedRef.current = false;
     const active = document.activeElement;
-    const lost = !(active instanceof HTMLElement) || active === document.body || !active.isConnected ||
-      Boolean(active.closest('[inert]')) || active.matches(':disabled');
+    const lost =
+      !(active instanceof HTMLElement) ||
+      active === document.body ||
+      !active.isConnected ||
+      Boolean(active.closest('[inert]')) ||
+      active.matches(':disabled');
     const target = lost ? landing() : null;
     if (target) focusLanding(target);
   }, [showEmpty, data, landing]);
@@ -300,11 +334,14 @@ export default function HistoryPage() {
 
   const handleClear = async () => {
     if (!token || readToken() !== token || clearing) return;
-    if (!(await confirm({
-      title: '确认清空',
-      message: '确定要清空所有浏览历史吗？清空后无法恢复。',
-      tone: 'danger',
-    }))) return;
+    if (
+      !(await confirm({
+        title: '确认清空',
+        message: '确定要清空全部浏览历史吗？此操作无法恢复。',
+        tone: 'danger',
+      }))
+    )
+      return;
     if (readToken() !== token) return;
     setClearing(true);
     const cleared = await settle(clearBrowsingHistory(token));
@@ -339,9 +376,9 @@ export default function HistoryPage() {
     <PageHeader
       title="浏览历史"
       actions={
-        token ? (
+        ready && token ? (
           <>
-            {filter}
+            {!firstLoad && filter}
             <Button
               variant="danger-text"
               onClick={() => void handleClear()}
@@ -359,10 +396,12 @@ export default function HistoryPage() {
   );
 
   let body;
-  if (!ready || firstLoad) {
+  if (!ready) {
+    body = <PageLoadingIndicator size="page" holdFooter delay={160} label="正在读取登录状态…" />;
+  } else if (firstLoad) {
     body = <HistorySkeleton />;
   } else if (!token) {
-    body = <SignInRequired description="登录后即可在任意设备上查看看过的图片。" />;
+    body = <SignInRequired description="登录后即可在不同设备上查看浏览记录" />;
   } else if (!data) {
     body = (
       <ErrorRetry
@@ -379,20 +418,19 @@ export default function HistoryPage() {
       <EmptyState
         entrance={!hadRows}
         icon={<MdHistory size={ICON.display} />}
-        title="这一天没有浏览记录"
-        description="换一天，或清除日期筛选查看全部。"
-        action={<Button variant="tonal" onClick={() => changeDate('')}>清除筛选</Button>}
+        title="此日没有浏览记录"
+        description="可选择其他日期，或清除日期筛选查看全部"
+        action={
+          <Button variant="tonal" onClick={() => changeDate('')}>
+            清除筛选
+          </Button>
+        }
       />
     ) : page > 1 ? (
       /* Its rows deleted, with 撤销 still on offer: the history is not empty, and the pager stays. */
-      <EmptyState entrance={!hadRows} icon={<MdHistory size={ICON.display} />} title="这一页没有浏览记录" />
+      <EmptyState entrance={!hadRows} icon={<MdHistory size={ICON.display} />} title="此页没有浏览记录" />
     ) : (
-      <EmptyState
-        entrance={!hadRows}
-        icon={<MdHistory size={ICON.display} />}
-        title="暂无浏览记录"
-        description="看过的图片会出现在这里。"
-      />
+      <EmptyState entrance={!hadRows} icon={<MdHistory size={ICON.display} />} title="暂无浏览记录" />
     );
     body = (
       /* The anchor wraps the list *and* its pager: `Pagination` finds it with `closest()`. */
@@ -400,7 +438,8 @@ export default function HistoryPage() {
         {read.isPrevious && read.error !== undefined && (
           <ErrorRetry
             size="inline"
-            title="这一页加载失败"
+            className="mb-4"
+            title={`第 ${page} 页加载失败`}
             message={apiErrorMessage(read.error)}
             onRetry={isRetryable(read.error) ? read.refresh : undefined}
           />
@@ -417,9 +456,9 @@ export default function HistoryPage() {
               <div
                 ref={ref}
                 className={cn(
-                  'flex flex-col gap-6 transition-opacity duration-standard ease-[var(--ease-standard)]',
+                  'flex flex-col gap-6 transition-opacity spring-default-effects',
                   /* The paging dim over a list whose next page is on its way: one value, everywhere. */
-                  read.isPrevious && read.isLoading ? 'pointer-events-none opacity-50' : 'opacity-100',
+                  read.isPrevious && read.isLoading ? 'paging-dim' : 'opacity-100',
                 )}
                 aria-busy={read.isLoading || undefined}
               >
@@ -450,7 +489,9 @@ export default function HistoryPage() {
                   out, and a focus on its heading goes on to the rows that returned. */}
               <PresenceBlock
                 show={showEmpty}
-                fallbackFocus={() => rootRef.current?.querySelector<HTMLElement>('[data-detail-origin] a[href]') ?? null}
+                fallbackFocus={() =>
+                  rootRef.current?.querySelector<HTMLElement>('[data-detail-origin] a[href]') ?? null
+                }
               >
                 <div ref={emptyRef} className={cn(hadRows && 'animate-page-transition')}>
                   {empty}

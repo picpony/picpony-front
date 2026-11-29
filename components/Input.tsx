@@ -3,13 +3,17 @@
 import {
   forwardRef,
   useId,
+  useRef,
   useState,
   type InputHTMLAttributes,
   type TextareaHTMLAttributes,
   type ReactNode,
 } from 'react';
-import { MdVisibility, MdVisibilityOff } from 'react-icons/md';
+import dynamic from 'next/dynamic';
+import { MdVisibility, MdVisibilityOff } from '@/components/icons/shell';
 import IconButton from './IconButton';
+import { useOverlayScrollbar } from '@/lib/overlayScrollbar';
+import { BRAND_SEED } from '@/lib/paletteSpec';
 import { cn } from '@/lib/utils';
 
 /**
@@ -20,8 +24,8 @@ import { cn } from '@/lib/utils';
  * outline — an empty field and a filled one stop being different objects. An
  * *unlabelled* field is not a form slot (search box, admin filter, composer); its
  * placeholder is its whole identity, so it gets the filled treatment: a tone
- * step, no border, no shadow. Outlined fields take the 20dp large corner
- * (`--radius-xl`, a project divergence from the token files' text-field step);
+ * step, no border, no shadow. Outlined fields take the 12dp medium corner
+ * (`--radius-md`, matching Cards and completing cleanly at the notch tangent);
  * filled fields use 8dp, matching the default Select shape. The one exception is
  * the *search* field: /search's bar and the dense filter fields are one object at
  * two heights, so its pill corner (`shape="pill"`, implied by `size="lg"`) is a
@@ -108,8 +112,9 @@ const HAS_WIDTH = /(?:^|\s)w-\S+/;
 
 /**
  * The supporting row under a control — helper text or an error, and a counter.
- * Renders no label (the label lives inside the control now). Inset 16dp, where
- * M3 puts supporting text: flush with the field's text, not its outline.
+ * Renders no label (the label lives inside the control now). Sits flush with
+ * the control's horizontal edges now that outlined fields use the tighter 12dp
+ * corner radius.
  */
 export function Field({
   helper,
@@ -118,17 +123,20 @@ export function Field({
   className = '',
   children,
   supportId,
-}: Pick<FieldProps, 'helper' | 'error' | 'count' | 'className'> & { children: ReactNode; supportId?: string }) {
+}: Pick<FieldProps, 'helper' | 'error' | 'count' | 'className'> & {
+  children: ReactNode;
+  supportId?: string;
+}) {
   const overLimit = count ? count.value > count.max : false;
 
   return (
-    <div className={cn('flex min-w-0 flex-col gap-1.5', !HAS_WIDTH.test(className) && 'w-full', className)}>
+    <div className={cn('flex min-w-0 flex-col gap-1', !HAS_WIDTH.test(className) && 'w-full', className)}>
       {children}
 
       {(error || helper || count) && (
-        <div id={supportId} className="flex items-start justify-between gap-3 px-4">
+        <div id={supportId} className="flex items-start justify-between gap-3">
           <p
-            className={cn('text-body-s min-w-0', error ? 'text-error' : 'text-on-surface-variant')}
+            className={cn('text-body-s min-w-0 wrap-anywhere', error ? 'text-error' : 'text-on-surface-variant')}
             // Errors announce themselves; helper text is static and must not.
             role={error ? 'alert' : undefined}
           >
@@ -139,10 +147,7 @@ export function Field({
               /* `on-surface-variant`, not `outline`: a character count is supporting
                  *text*, and `outline` is the boundary role — under the 4.5:1 AA floor
                  for body text on this app's light surface. */
-              className={cn(
-                'text-body-s shrink-0 tabular-nums',
-                overLimit ? 'text-error' : 'text-on-surface-variant',
-              )}
+              className={cn('text-body-s shrink-0 tabular-nums', overLimit ? 'text-error' : 'text-on-surface-variant')}
             >
               {count.value} / {count.max}
             </span>
@@ -156,24 +161,25 @@ export function Field({
 const hasLabel = (label: ReactNode) => label != null && label !== '' && label !== false;
 
 /**
- * The visible label, and the invisible copy that cuts the notch.
+ * The visible label, and the decorative outlines whose legends cut its notch.
  *
- * Two elements hold the same words on purpose: the `<label>` is what the user
- * reads and names the control; the `<legend>` exists only to have the right
- * *width*, because a legend is the one thing in CSS that removes a section of a
+ * The `<label>` is what the user reads and names the control; each `<legend>`
+ * exists only to have the right *width*, because a legend removes a section of a
  * `<fieldset>`'s border. They stay in step (legend font-size = 0.75x label's).
- * The outline renders even without a label, but the `<legend>` is omitted
- * entirely rather than left empty — an empty legend reserves its own padding and
- * would leave a permanent nick in the top border.
+ * The 1dp resting and 2dp focused outlines share that geometry. Fading the focused
+ * one in adds the extra ink smoothly: interpolating border-width snaps between
+ * device pixels. Both remain decorative, and Select uses the same label/outline.
  */
-function FieldLabel({
+export function FieldLabel({
   label,
   required,
   htmlFor,
+  id,
 }: {
   label: ReactNode;
   required?: boolean;
   htmlFor: string;
+  id?: string;
 }) {
   const text = (
     <>
@@ -187,8 +193,15 @@ function FieldLabel({
   );
   return (
     <>
-      <label htmlFor={htmlFor}>{text}</label>
+      <label id={id} htmlFor={htmlFor}>
+        {text}
+      </label>
       <fieldset aria-hidden="true">
+        <legend>
+          <span>{text}</span>
+        </legend>
+      </fieldset>
+      <fieldset aria-hidden="true" data-field-focus="">
         <legend>
           <span>{text}</span>
         </legend>
@@ -291,7 +304,9 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
 ) {
   const autoId = useId();
   const inputId = id ?? autoId;
-  const supportId = helper || error || count ? `${autoId}-support` : undefined;
+  const supportId = helper || error ? `${autoId}-support` : undefined;
+  const countId = count ? `${autoId}-count` : undefined;
+  const localRef = useRef<HTMLInputElement>(null);
   const labelled = hasLabel(label);
   const hero = !labelled && size === 'lg';
   /* Both size branches are gated on `!labelled` rather than trusting the call site,
@@ -318,15 +333,43 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
       disabled={rest.disabled}
     />
   );
-  const trailingSlot = (trailing || revealToggle) && (
+  /* A single-line input places its character counter in the trailing slot rather than
+     spending a whole supporting row beneath the box — otherwise a counter-only field
+     opens an asymmetric vertical gap above the next form block. Multiline `Textarea`
+     keeps its counter in `Field`'s supporting row so it stays clear of the scrollbar. */
+  const hasTrailingControl = Boolean(trailing || revealToggle);
+  const countNode = count && (
+    <span
+      id={countId}
+      onPointerDown={(event) => {
+        if (rest.disabled || event.pointerType !== 'mouse') return;
+        event.preventDefault();
+        localRef.current?.focus();
+      }}
+      onClick={() => {
+        if (rest.disabled) return;
+        localRef.current?.focus();
+      }}
+      className={cn(
+        'text-body-s shrink-0 select-none tabular-nums',
+        rest.disabled ? 'cursor-not-allowed' : 'cursor-text',
+        !hasTrailingControl && (hero ? 'pe-4' : dense ? 'pe-3' : 'pe-2'),
+        count.value > count.max ? 'text-error' : 'text-on-surface-variant',
+      )}
+    >
+      {count.value} / {count.max}
+    </span>
+  );
+  const trailingSlot = (countNode || hasTrailingControl) && (
     <>
+      {countNode}
       {trailing}
       {revealToggle}
     </>
   );
 
   return (
-    <Field helper={helper} error={error} count={count} className={fieldClassName} supportId={supportId}>
+    <Field helper={helper} error={error} className={fieldClassName} supportId={supportId}>
       <div
         {...shellProps({
           labelled,
@@ -344,10 +387,14 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           </span>
         )}
         <input
-          ref={ref}
+          ref={(node) => {
+            localRef.current = node;
+            if (typeof ref === 'function') ref(node);
+            else if (ref) ref.current = node;
+          }}
           id={inputId}
           type={reveal && revealed ? 'text' : type}
-          aria-describedby={[describedBy, supportId].filter(Boolean).join(' ') || undefined}
+          aria-describedby={[describedBy, supportId, countId].filter(Boolean).join(' ') || undefined}
           aria-invalid={error ? true : undefined}
           required={required}
           /* `:placeholder-shown` is what tells the label whether the field is
@@ -407,10 +454,20 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
   const supportId = helper || error || count ? `${autoId}-support` : undefined;
   const labelled = hasLabel(label);
   const dense = !labelled && size === 'sm';
+  const shellRef = useRef<HTMLDivElement>(null);
+  const localRef = useRef<HTMLTextAreaElement>(null);
+  const refreshKey = typeof rest.value === 'string' || typeof rest.value === 'number' ? rest.value : undefined;
+
+  useOverlayScrollbar(localRef, shellRef, {
+    axis: 'y',
+    observeInput: true,
+    refreshKey,
+  });
 
   return (
     <Field helper={helper} error={error} count={count} className={fieldClassName} supportId={supportId}>
       <div
+        ref={shellRef}
         {...shellProps({
           labelled,
           invalid: Boolean(error),
@@ -420,8 +477,13 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
         })}
       >
         <textarea
-          ref={ref}
+          ref={(node) => {
+            localRef.current = node;
+            if (typeof ref === 'function') ref(node);
+            else if (ref) ref.current = node;
+          }}
           id={areaId}
+          data-os-axis="y"
           aria-describedby={[describedBy, supportId].filter(Boolean).join(' ') || undefined}
           rows={rows}
           aria-invalid={error ? true : undefined}
@@ -457,44 +519,88 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
 });
 
 /**
- * The native colour swatch, wearing the app's border, radius and focus ring.
- * `<input type="color">` opens the OS picker — no M3 component does that job, so
- * the control stays native. `p-0.5` is not decoration: the swatch paints across
- * the whole content box, so without the inset the border and swatch touch and
- * the corner radius is lost under the fill.
+ * The app's own colour dialog, fetched on the first press (or on intent): it carries the HCT
+ * tools, which no form should pay for until somebody actually picks a colour. `loading: null`
+ * keeps the suspense boundary the dialog's own rather than the route's.
  */
-type ColorSwatchProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'size'> & {
-  'aria-label': string;
-};
+const ColorPicker = dynamic(() => import('./ColorPicker'), { loading: () => null });
+const warmColorPicker = () => void import('./ColorPicker').catch(() => {});
+
+const SWATCH_HEX = /^#[\da-f]{6}$/i;
 
 /**
- * Forwards its ref, like `Input` and `Textarea`.
+ * An arbitrary colour field's swatch: a button the colour of its value, which opens the
+ * 自定义主题色 dialog of /settings (`ColorPicker`) — the hue rail, the tone × chroma board and
+ * the hex field — **without its 多色 part** (the 副色相 group): a single colour has no second hue,
+ * so the dialog is opened as under 单色 and only its seed is taken. It was a native
+ * `<input type="color">`, whose OS dialog carries none of this app's tokens and speaks RGB where
+ * the rest of the app speaks HCT.
  *
- * Watch for one trap if a call site commits on change: React's `onChange` on an
- * `<input type="color">` is the native **`input`** event, which Chrome fires
- * continuously while the pointer moves inside the OS dialog — dozens of commits
- * per drag. The native **`change`** event is the one that means "the dialog
- * closed", and reaching it needs an `addEventListener` on the element.
+ * `onChange` receives the chosen `#rrggbb` once, on 使用此颜色 — never per pointer move, the trap
+ * the native `input` event set.
  */
-export const ColorSwatch = forwardRef<HTMLInputElement, ColorSwatchProps>(function ColorSwatch(
-  { className = '', 'aria-label': ariaLabel, ...rest },
+type ColorSwatchProps = {
+  'aria-label': string;
+  /** `#rrggbb`. Anything else opens the dialog on the brand's fill and paints no colour. */
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  className?: string;
+  /** The dialog's headline; 自定义颜色 by default. */
+  dialogTitle?: string;
+};
+
+export const ColorSwatch = forwardRef<HTMLButtonElement, ColorSwatchProps>(function ColorSwatch(
+  { className = '', 'aria-label': ariaLabel, value, onChange, disabled, dialogTitle = '自定义颜色' },
   ref,
 ) {
+  /* Mounted from the first open on, and re-keyed per open so each starts on the current value. */
+  const [opens, setOpens] = useState(0);
+  const [open, setOpen] = useState(false);
+  const colour = SWATCH_HEX.test(value.trim()) ? value.trim().toLowerCase() : null;
   return (
-    <input
-      ref={ref}
-      type="color"
-      aria-label={ariaLabel}
-      className={cn(
-        /* The native colour swatch keeps its 4dp corner and the form family's
-           56dp height; the ordinary filled text field has the softer 8dp corner. */
-        'h-14 w-14 shrink-0 cursor-pointer rounded-xs border border-outline p-0.5',
-        'focus-visible:outline-hidden transition-ui focus-visible:ring-2 focus-ring',
-        'disabled:cursor-not-allowed disabled:disabled-content',
-        className,
+    <>
+      <button
+        ref={ref}
+        type="button"
+        aria-label={ariaLabel}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        disabled={disabled}
+        onPointerEnter={warmColorPicker}
+        onFocus={warmColorPicker}
+        onClick={() => {
+          setOpens((count) => count + 1);
+          setOpen(true);
+        }}
+        className={cn(
+          /* The form family's 56dp height and 12dp outlined corner; `p-0.5` insets the fill so
+             the border and concentric inner corner stay crisp around it. */
+          'h-14 w-14 shrink-0 cursor-pointer select-none touch-manipulation rounded-md border border-outline p-0.5',
+          'focus-visible:outline-hidden transition-ui hover:not-disabled:border-on-surface focus-visible:ring-2 focus-ring',
+          'disabled:cursor-not-allowed disabled:disabled-content',
+          className,
+        )}
+      >
+        <span
+          aria-hidden="true"
+          className="forced-boundary block size-full rounded-[9px]"
+          style={{ background: colour ?? 'transparent' }}
+        />
+      </button>
+      {opens > 0 && (
+        <ColorPicker
+          key={opens}
+          isOpen={open}
+          title={dialogTitle}
+          onClose={() => setOpen(false)}
+          initial={{ seed: colour ?? BRAND_SEED, accent: null }}
+          hues="mono"
+          preview={false}
+          onPick={(spec) => onChange(spec.seed.toLowerCase())}
+        />
       )}
-      {...rest}
-    />
+    </>
   );
 });
 

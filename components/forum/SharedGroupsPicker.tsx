@@ -7,7 +7,7 @@ import Badge from '@/components/Badge';
 import Checkbox from '@/components/Checkbox';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
-import Skeleton from '@/components/Skeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import type { SharedBlockGroup, SharedTagGroup, ShareableBlockGroup, ShareableTagGroup } from '@/lib/api/forum';
 import { useResource, SKIP } from '@/lib/resource';
@@ -39,7 +39,13 @@ export function optionsOf(
 ): GroupOption[] {
   const options: GroupOption[] = [];
   kept?.tagGroups.forEach((group, index) =>
-    options.push({ key: `kept-tag:${index}`, kind: 'tag', name: group.name, tags: group.tags, source: 'kept' }),
+    options.push({
+      key: `kept-tag:${index}`,
+      kind: 'tag',
+      name: group.name,
+      tags: group.tags,
+      source: 'kept',
+    }),
   );
   kept?.blockGroups.forEach((group, index) =>
     options.push({
@@ -52,7 +58,13 @@ export function optionsOf(
     }),
   );
   own?.tagGroups.forEach((group) =>
-    options.push({ key: `tag:${group.id}`, kind: 'tag', name: group.name, tags: group.tags, source: 'own' }),
+    options.push({
+      key: `tag:${group.id}`,
+      kind: 'tag',
+      name: group.name,
+      tags: group.tags,
+      source: 'own',
+    }),
   );
   own?.blockGroups.forEach((group) =>
     options.push({
@@ -69,7 +81,8 @@ export function optionsOf(
 
 /**
  * The groups a selection shares, as the copies `create_forum_post` / `update_forum_post` take in
- * `shared_groups` (the original front end's shape: a name and its tags).
+ * `shared_groups`: a tag group's name and tags, a block group's name, hidden and 打码 tags
+ * (`forum::BlockGroup`).
  */
 export function sharedGroupsOf(
   selected: readonly string[],
@@ -84,7 +97,11 @@ export function sharedGroupsOf(
   });
   kept?.blockGroups.forEach((group, index) => {
     if (chosen.has(`kept-block:${index}`)) {
-      block_groups.push({ name: group.name, hidden_tags: group.hidden_tags, spoilered_tags: group.spoilered_tags });
+      block_groups.push({
+        name: group.name,
+        hidden_tags: group.hidden_tags,
+        spoilered_tags: group.spoilered_tags,
+      });
     }
   });
   own?.tagGroups.forEach((group) => {
@@ -92,7 +109,11 @@ export function sharedGroupsOf(
   });
   own?.blockGroups.forEach((group) => {
     if (chosen.has(`block:${group.id}`)) {
-      block_groups.push({ name: group.name, hidden_tags: group.hidden_tags, spoilered_tags: group.spoilered_tags });
+      block_groups.push({
+        name: group.name,
+        hidden_tags: group.hidden_tags,
+        spoilered_tags: group.spoilered_tags,
+      });
     }
   });
   return { tag_groups, block_groups };
@@ -107,7 +128,7 @@ interface SharedGroupsPickerProps {
 }
 
 /**
- * 选择要分享的组: the writer's own tag groups and block groups (`get_my_shareable_groups`), each a
+ * 选择要分享的组: the writer's own tag groups and block groups (`GET /me/shareable-groups`), each a
  * checkbox row naming its first few tags — and, when editing, the groups the post already shares.
  * A group is shared as a copy, so a later change to it does not reach the post.
  */
@@ -139,23 +160,13 @@ const SharedGroupsPicker = forwardRef<HTMLFieldSetElement, SharedGroupsPickerPro
         <span className="text-body-s text-on-surface-variant tabular-nums">已选 {chosen.size} 个</span>
       </div>
       {read.data === undefined && !read.error && !kept ? (
-        <div aria-hidden="true">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="m3-row flex items-center gap-3 bg-surface-container-low p-3">
-              <Skeleton className="size-5 rounded-xs" delay={i * 60} />
-              <div className="min-w-0 flex-1 space-y-2">
-                <Skeleton className="h-4 w-32" delay={i * 60 + 30} />
-                <Skeleton className="h-3 w-48" delay={i * 60 + 60} />
-              </div>
-            </div>
-          ))}
-        </div>
+        <PageLoadingIndicator size="inline" indicatorSize="md" label="正在加载分组…" className="min-h-28" />
       ) : (
         <>
           {read.error !== undefined && (
             <ErrorRetry
               size="inline"
-              title="你的组加载失败"
+              title="标签组与屏蔽组加载失败"
               message={apiErrorMessage(read.error)}
               onRetry={isRetryable(read.error) ? read.refresh : undefined}
             />
@@ -163,10 +174,14 @@ const SharedGroupsPicker = forwardRef<HTMLFieldSetElement, SharedGroupsPickerPro
           {options.length === 0 && read.error === undefined ? (
             <EmptyState
               size="inline"
-              title="你还没有可分享的标签组或屏蔽组"
+              title="暂无可分享的标签组或屏蔽组"
               action={
-                <Link href="/block-groups" scroll={false} className="text-body-m text-link underline underline-offset-2">
-                  去创建屏蔽组
+                <Link
+                  href="/block-groups"
+                  scroll={false}
+                  className="prose-link text-body-m focus-visible:ring-2 focus-ring"
+                >
+                  前往创建屏蔽组
                 </Link>
               }
             />
@@ -184,7 +199,7 @@ const SharedGroupsPicker = forwardRef<HTMLFieldSetElement, SharedGroupsPickerPro
                       if ((event.target as HTMLElement).closest('label')) return;
                       toggle(option.key, !chosen.has(option.key));
                     }}
-                    className="m3-row flex cursor-pointer items-start gap-3 bg-surface-container-low p-3"
+                    className="m3-row state-layer transition-ui flex cursor-pointer items-start gap-3 bg-surface-container-low p-3"
                   >
                     <Checkbox
                       checked={chosen.has(option.key)}
@@ -197,7 +212,11 @@ const SharedGroupsPicker = forwardRef<HTMLFieldSetElement, SharedGroupsPickerPro
                         <span className="shrink-0 text-on-surface-variant [&>svg]:block" aria-hidden="true">
                           {option.kind === 'tag' ? <MdBookmarks size={ICON.dense} /> : <MdBlock size={ICON.dense} />}
                         </span>
-                        <span id={nameId} className="min-w-0 truncate text-label-l-emphasized text-on-surface" title={option.name}>
+                        <span
+                          id={nameId}
+                          className="min-w-0 truncate text-label-l-emphasized text-on-surface"
+                          title={option.name}
+                        >
                           {option.kind === 'tag' ? '标签组' : '屏蔽组'}「{option.name}」
                         </span>
                         {option.source === 'kept' && <Badge className="shrink-0">帖子中已分享</Badge>}
@@ -209,9 +228,13 @@ const SharedGroupsPicker = forwardRef<HTMLFieldSetElement, SharedGroupsPickerPro
                           </Badge>
                         ))}
                         {option.tags.length > TAG_PREVIEW && (
-                          <span className="text-body-s text-on-surface-variant">+{option.tags.length - TAG_PREVIEW}</span>
+                          <span className="text-body-s tabular-nums text-on-surface-variant">
+                            +{option.tags.length - TAG_PREVIEW}
+                          </span>
                         )}
-                        {option.tags.length === 0 && <span className="text-body-s text-on-surface-variant">没有标签</span>}
+                        {option.tags.length === 0 && (
+                          <span className="text-body-s text-on-surface-variant">暂无标签</span>
+                        )}
                       </p>
                     </div>
                   </li>
@@ -222,7 +245,7 @@ const SharedGroupsPicker = forwardRef<HTMLFieldSetElement, SharedGroupsPickerPro
         </>
       )}
       {error && (
-        <p id={errorId} role="alert" className="mt-1.5 px-4 text-body-s text-error">
+        <p id={errorId} role="alert" className="mt-1 text-body-s text-error">
           {error}
         </p>
       )}

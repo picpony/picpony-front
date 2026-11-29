@@ -4,13 +4,7 @@ import { useSyncExternalStore } from 'react';
 import { showToast } from '@/components/Toast';
 import { apiErrorMessage, isAborted } from '@/lib/api/errors';
 import { recordWeeklyUpload } from '@/lib/api/tasks';
-import {
-  DUPLICATE_COMPLAINT,
-  stageUpload,
-  submitDerpiImage,
-  type RatingTag,
-  type UploadField,
-} from '@/lib/api/upload';
+import { DUPLICATE_COMPLAINT, stageUpload, submitDerpiImage, type RatingTag, type UploadField } from '@/lib/api/upload';
 import { readToken } from '@/lib/hooks';
 import { tasks } from '@/lib/resources';
 
@@ -79,7 +73,7 @@ let screens = 0;
  * landed — and the form says that, rather than calling the person's own upload a duplicate.
  */
 let unconfirmedFile: File | null = null;
-const LANDED = 'Derpibooru 上已有这张图片——很可能是上一次未能确认的发布已经成功。请在 Derpibooru 上查看你的上传以确认';
+const LANDED = 'Derpibooru 已存在此作品，上一次未能确认的发布可能已成功，请前往查看你的上传以确认';
 
 function emit(next: State) {
   state = next;
@@ -133,8 +127,14 @@ const SERVER_SNAPSHOT: State = { owner: null, draft: EMPTY_DRAFT, job: null };
 
 /** The current session's draft and job. */
 export function useUpload(owner: string | null): { draft: UploadDraft; job: UploadJob | null } {
-  const snapshot = useSyncExternalStore(subscribe, () => state, () => SERVER_SNAPSHOT);
-  return owner !== null && snapshot.owner === owner ? { draft: snapshot.draft, job: snapshot.job } : { draft: EMPTY_DRAFT, job: null };
+  const snapshot = useSyncExternalStore(
+    subscribe,
+    () => state,
+    () => SERVER_SNAPSHOT,
+  );
+  return owner !== null && snapshot.owner === owner
+    ? { draft: snapshot.draft, job: snapshot.job }
+    : { draft: EMPTY_DRAFT, job: null };
 }
 
 /** Change the draft. A different session's leftovers are dropped first. */
@@ -246,10 +246,16 @@ export async function startUpload({ owner, apiKey, username, tagInput, navigate 
       setJob(owner, {
         phase: 'settled',
         progress: null,
-        outcome: { kind: 'rejected', fields: {}, message: apiErrorMessage(error, '作品暂存失败，请重试') },
+        outcome: {
+          kind: 'rejected',
+          fields: {},
+          message: apiErrorMessage(error, '作品暂存失败，请重试'),
+        },
       });
       if (screens === 0 && readToken() === owner) {
-        showToast('作品发布失败', 'error', { action: { label: '查看', onClick: () => navigate('/upload') } });
+        showToast('作品发布失败', 'error', {
+          action: { label: '查看', onClick: () => navigate('/upload') },
+        });
       }
       return;
     }
@@ -277,8 +283,12 @@ export async function startUpload({ owner, apiKey, username, tagInput, navigate 
   unconfirmedFile = outcome.kind === 'unconfirmed' ? file : null;
   if (outcome.kind === 'uploaded') {
     staged = null;
-    /* Counts toward the weekly task — fire-and-forget, only for an upload Derpibooru confirmed. */
-    void recordWeeklyUpload(owner).then(() => tasks.expire({ token: owner }), () => {});
+    /* Counts toward the weekly task — fire-and-forget, only for an upload Derpibooru confirmed,
+       naming the id it gave (the backend counts each image once). */
+    void recordWeeklyUpload(owner, outcome.imageId).then(
+      () => tasks.expire({ token: owner }),
+      () => {},
+    );
     emit({ owner, draft: EMPTY_DRAFT, job: { phase: 'settled', progress: 1, outcome } });
     if (screens === 0) {
       showToast(`已发布作品，图片 ID：${outcome.imageId}`, 'success', {

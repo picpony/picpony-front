@@ -1,66 +1,70 @@
 /**
- * The duration scale and the curve literals, with no engine attached. Split out of
- * `lib/motion.ts` so components that only want a duration do not pull GSAP into their chunk;
- * `lib/motion.ts` re-exports `DURATION`. Reach for this module directly for WAAPI or CSS.
+ * The motion system's *geometry* — how far, how small, how staggered — with no engine attached.
+ * The *timing* of every motion is a spring (`lib/spring.ts`); there is no duration scale and no
+ * bezier curve to pick from here any more, on purpose: a duration and a curve chosen independently
+ * at a call site is exactly how the old system drifted into 14 different clocks.
  *
- * No `'use client'`: these are constants, and marking them would make every server component
- * that transitively touched them a client boundary.
+ * No `'use client'`: these are constants, and marking them would make every server component that
+ * transitively touched them a client boundary.
  */
 
+import { SPRING_MS } from '@/lib/spring';
+
 /**
- * Durations, in **seconds** — the unit GSAP takes; multiply by 1000 for WAAPI. Every value is a
- * step on M3's own scale (50/100/150/…/500), and a duration outside it is a bug. The CSS twins
- * live in globals.css; change one and change the other.
+ * Entrance cascades (the gallery grid's first paint, `Reveal`): one step between neighbours and
+ * one ceiling on the whole spread, in seconds. Each item itself arrives on `surfaceArrival`.
  */
-export const DURATION = {
-  state: 0.15,
-  press: 0.1,
-  short: 0.2,
-  medium: 0.3,
-  long: 0.4,
-  emphasized: 0.5,
+export const STAGGER = {
+  step: 0.03,
+  max: 0.25,
 } as const;
 
 /**
- * The page fade is one enter duration, including its overlap delay. Keep this
- * split in step with the page-transition token in globals.css: adding the delay
- * to a full enter leg made client navigation take 480ms while a cold mount took
- * 400ms. Values are seconds, like DURATION.
+ * Travel, px on the 4dp grid, for anything that arrives or leaves by sliding a short way:
+ * `standard` is an entrance (a dialog, a toast, a page, a cascade), `small` is the reduced tier's
+ * weak form and every in-place swap or hide. CSS twins: `--motion-travel` / `--motion-travel-small`.
  */
-export const PAGE_FADE_TIMING = {
-  delay: 0.08,
-  duration: DURATION.long - 0.08,
+export const TRAVEL_PX = {
+  standard: 16,
+  small: 8,
 } as const;
 
 /**
- * The M3 curves as literal cubic-bezier() strings, for the Web Animations API.
- *
- * A WAAPI easing is a string the engine parses, not a CSS property — a failed var() would
- * silently fall back to `ease`, so every WAAPI call site spells the curve out. This is the
- * shared copy: keep it in step with globals.css and with `eases` in `lib/motion.ts`.
- *
- * `emphasized` is deliberately absent: it is two cubic segments with no four-number form, so
- * it needs GSAP's CustomEase and lib/motion.ts.
+ * The scale a thing grows from as it arrives (and shrinks to as it leaves): `surface` for a large
+ * surface, `surfaceReduced` its reduced-tier form, `item` for one entry joining or leaving a grid,
+ * `menu` for an anchored menu unfolding from its anchor (Compose's `DropdownMenu` grows from 0.8).
+ * CSS twin: `--motion-enter-scale`.
  */
-export const EASE = {
-  standard: 'cubic-bezier(0.2, 0, 0, 1)',
-  standardDecelerate: 'cubic-bezier(0, 0, 0, 1)',
-  standardAccelerate: 'cubic-bezier(0.3, 0, 1, 1)',
-  /** The emphasized decelerate — what call sites mean by "decelerate". */
-  decelerate: 'cubic-bezier(0.05, 0.7, 0.1, 1)',
-  /** The *emphasized* accelerate. */
-  accelerate: 'cubic-bezier(0.3, 0, 0.8, 0.15)',
-  /** Symmetric, eases at both ends; for a loop, which has no arrival. */
+export const ENTER_SCALE = {
+  surface: 0.95,
+  surfaceReduced: 0.98,
+  item: 0.92,
+  menu: 0.8,
+} as const;
+
+/**
+ * The hand-off, ms: how long a follower waits for its leader — the arriving page for the leaving
+ * one (Material's *fade through*, so the two are never both half-visible), a check mark for the
+ * box it is drawn in. Half of a fast-effects fade, the point at which that spring is ~90% of the
+ * way there, rather than a number of its own. CSS twin: `--motion-base-handoff` (generated).
+ */
+export const HANDOFF_MS = Math.round(SPRING_MS.fastEffects / 2);
+
+/**
+ * A checkbox's mark, unchecking, disappears in one step after this delay while the box empties —
+ * `Checkbox.kt`'s `snap(delayMillis = SnapAnimationDelay)`, 100ms, verbatim. A hold, not a motion,
+ * so it is not a spring; it scales with the user's speed like every delay.
+ */
+export const CHECK_SNAP_DELAY_MS = 100;
+
+/**
+ * Curves that are **not** motion to a target and so are not springs: an indeterminate loop has no
+ * arrival (symmetric, eases at both ends), and a skeleton sweep is a constant drift. These are the
+ * only cubic-béziers left in the app. CSS twins: `--ease-loop`, `--ease-sweep` (the semantic
+ * line) and `--ease-skeleton-sweep` (loading blocks).
+ */
+export const LOOP_EASE = {
   loop: 'cubic-bezier(0.4, 0, 0.6, 1)',
-} as const;
-
-/**
- * Vuetify's VMenu/VDialogTransition supplies the anchored expansion pattern;
- * its clock uses this app's existing short/state steps and standard curve family.
- * CSS arrow twins live in globals.css. Durations here are milliseconds for WAAPI.
- * https://github.com/vuetifyjs/vuetify/blob/01c9e9115898118535865197660dd7399ae1626c/packages/vuetify/src/components/transitions/dialog-transition.tsx
- */
-export const MENU_TRANSITION = {
-  enter: { duration: DURATION.short * 1000, easing: EASE.standardDecelerate },
-  exit: { duration: DURATION.state * 1000, easing: EASE.standardAccelerate },
+  sweep: 'cubic-bezier(0, 0, 0.58, 1)',
+  skeleton: 'cubic-bezier(0.35, 0, 0.25, 1)',
 } as const;

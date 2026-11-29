@@ -132,7 +132,15 @@ export class ZipWriter {
       .u16(extraLength)
       .bytes(encodedName);
     if (zip64) header.u16(0x0001).u16(16).u64(data.length).u64(data.length);
-    this.entries.push({ name: encodedName, crc, size: data.length, offset: this.offset, time, date, zip64 });
+    this.entries.push({
+      name: encodedName,
+      crc,
+      size: data.length,
+      offset: this.offset,
+      time,
+      date,
+      zip64,
+    });
     this.parts.push(header.buffer as Uint8Array<ArrayBuffer>, data as Uint8Array<ArrayBuffer>);
     this.offset += header.buffer.length + data.length;
   }
@@ -169,8 +177,7 @@ export class ZipWriter {
       directorySize += record.buffer.length;
     }
     const count = this.entries.length;
-    const end64 =
-      this.forceZip64 || count >= MAX_16 || directoryOffset >= MAX_32 || directorySize >= MAX_32;
+    const end64 = this.forceZip64 || count >= MAX_16 || directoryOffset >= MAX_32 || directorySize >= MAX_32;
     if (end64) {
       const zip64EndOffset = directoryOffset + directorySize;
       const record = new Bytes(56)
@@ -223,7 +230,12 @@ export function uniqueEntryName(url: string, fallback: string, taken: Set<string
   } catch {
     /* A malformed escape: the raw segment, made safe below. */
   }
-  const clean = (value: string) => value.replace(UNSAFE, '_').trim().slice(0, MAX_NAME).replace(/[. ]+$/, '');
+  const clean = (value: string) =>
+    value
+      .replace(UNSAFE, '_')
+      .trim()
+      .slice(0, MAX_NAME)
+      .replace(/[. ]+$/, '');
   let safe = clean(decoded) || clean(fallback) || 'picture';
   if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(safe)) safe = `_${safe}`;
   const dot = safe.lastIndexOf('.');

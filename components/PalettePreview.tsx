@@ -43,7 +43,7 @@ export default function PalettePreview({
     >
       {loading && (
         <div className="absolute inset-0">
-          <Skeleton className="h-full rounded-none" />
+          <Skeleton className="h-full rounded-none bg-surface-container-highest" />
         </div>
       )}
       <div
@@ -57,7 +57,9 @@ export default function PalettePreview({
         {/* A selected row's pill, and a favourite that is on — the two things 配色方案 changes. */}
         <span
           className="text-label-m rounded-full px-3 py-1"
-          style={light ? { background: light['secondary-container'], color: light['on-secondary-container'] } : undefined}
+          style={
+            light ? { background: light['secondary-container'], color: light['on-secondary-container'] } : undefined
+          }
         >
           选中
         </span>

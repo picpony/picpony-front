@@ -2,20 +2,28 @@
 
 import { memo, useCallback, useDeferredValue, useRef, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
-import { MdThumbUp, MdComment, MdVisibilityOff, MdBrokenImage, MdRefresh } from 'react-icons/md';
+import { MdVisibilityOff, MdBrokenImage } from '@/components/icons/shell';
+import { MdArrowUpward, MdComment, MdRefresh } from '@/components/icons/common';
 import FadeInImage from './FadeInImage';
 import ImageCardVideo from './ImageCardVideo';
 import Button from './Button';
-import Skeleton from './Skeleton';
+import { MediaLoadingPlaceholder } from './LoadingIndicator';
 import type { ImagePreview } from '@/lib/types/image';
 import { useHeroLink } from '@/lib/useHero';
 import { ICON } from '@/lib/icons';
-import { MediaBadge } from './Badge';
+import Badge, { MediaBadge } from './Badge';
 import { useSpoilerMatch } from '@/lib/spoilers';
 import { describeImage } from '@/lib/imageDescription';
 import { openFromSequence, type ImageSequenceSource } from '@/lib/imageSequence';
-import { pickRendition } from '@/lib/imageLoader';
-import { estimateCardWidth, MASONRY_CARD_SIZES } from '@/lib/masonry';
+import {
+  ANIMATED_MAX_DENSITY,
+  cardImageSource,
+  cardStillSource,
+  imageFormatOf,
+  isAnimatedImage,
+} from '@/lib/imageLoader';
+import { formatCount } from '@/lib/format';
+import { clampedCardAspect, estimateCardWidth, MASONRY_CARD_SIZES, MASONRY_MAX_RATIO } from '@/lib/masonry';
 import { useMounted } from '@/lib/overlay';
 
 interface ImageCardProps {
@@ -39,55 +47,20 @@ interface ImageCardProps {
  */
 const SERVER_PAINTED_CARDS = 8;
 
-/** A still frame at this density does not read soft in motion; past it the bytes are wasted. */
-const ANIMATED_MAX_DENSITY = 1.5;
-
-function formatOf(image: ImagePreview): string {
-  const fullUrl = image.representations?.full || image.view_url || '';
-  return (image.format || fullUrl.split(/[?#]/)[0].split('.').pop() || 'UNKNOWN').toUpperCase();
-}
-
-/**
- * An animated picture: the optimizer passes animations through unresized, so these take a
- * Derpibooru rendition sized for the card instead (R12-001). `animated` where the row carries it,
- * the GIF format where it does not.
- */
-function isAnimated(image: ImagePreview, format: string): boolean {
-  return (image as { animated?: unknown }).animated === true || format === 'GIF';
-}
-
-/** The animated rendition for this device's card width and density, or `''` for none. */
-function animatedRendition(image: ImagePreview): string {
-  return pickRendition(
-    image.representations as unknown as Record<string, string>,
-    image.width || 0,
-    image.height || 0,
-    estimateCardWidth(window.innerWidth) * Math.min(window.devicePixelRatio || 1, ANIMATED_MAX_DENSITY),
-  );
-}
-
 export default memo(function ImageCard({ image, index, sequence, siteComments }: ImageCardProps) {
   const heroElementRef = useRef<HTMLDivElement>(null);
   const linkRef = useRef<HTMLAnchorElement>(null);
   const fullUrl = image.representations?.full || image.view_url || '';
-  const thumbUrl =
-    image.representations?.medium ||
-    image.representations?.small ||
-    image.representations?.thumb ||
-    image.representations?.thumb_small ||
-    image.representations?.thumb_tiny ||
-    image.representations?.full ||
-    image.view_url ||
-    '';
+  const thumbUrl = cardStillSource(image);
   const mediaUrl =
     image.representations?.small ||
     image.representations?.thumb ||
     image.representations?.thumb_small ||
     image.representations?.thumb_tiny ||
     fullUrl;
-  const format = formatOf(image);
+  const format = imageFormatOf(image);
   const isVideo = format === 'WEBM' || format === 'MP4';
-  const animated = !isVideo && isAnimated(image, format);
+  const animated = !isVideo && isAnimatedImage(image, format);
   const name = describeImage(image);
 
   /* **Covered from the very first render when the server knew to cover it** — the cookie
@@ -117,15 +90,24 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
      React Compiler cannot lower, and it skipped the whole card for it — so every re-render of a
      card (a router update reaches all fifty through `useHeroLink`) rebuilt its whole subtree,
      about 18ms a card at 4× CPU (R12-010). */
-  const rendition = animated && hydrated ? animatedRendition(image) : '';
-  const animatedSrc = rendition || thumbUrl;
+  const animatedTargetWidth =
+    animated && hydrated
+      ? estimateCardWidth(window.innerWidth) * Math.min(window.devicePixelRatio || 1, ANIMATED_MAX_DENSITY)
+      : 0;
+  const animatedSrc =
+    animated && hydrated ? cardImageSource(image, { animated: true, targetWidth: animatedTargetWidth }) : thumbUrl;
 
-  const { sourceKey: heroSourceKey, onClick: heroClick, ...heroLinkProps } = useHeroLink({
+  const {
+    sourceKey: heroSourceKey,
+    onClick: heroClick,
+    ...heroLinkProps
+  } = useHeroLink({
     image,
     sourceRef: heroElementRef,
     previewSrc: isVideo ? mediaUrl : animatedSrc,
     canAnimate: !covered,
     kind: 'card',
+    onActivate: () => openFromSequence(sequence),
   });
 
   /* **Every activation names the list first**, synchronously and before the hero launches, so
@@ -153,15 +135,17 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
 
   const aspectW = image.width || 1;
   const aspectH = image.height || 1;
-  const intrinsicH = Math.round(300 * (aspectH / aspectW));
+  const cardRatio = clampedCardAspect(aspectW, aspectH);
+  const croppedTall = aspectH / aspectW > MASONRY_MAX_RATIO;
+  const intrinsicH = Math.round(300 * cardRatio);
   const comments = typeof image.comment_count === 'number' ? image.comment_count : null;
   const onSite = siteComments && siteComments > 0 ? siteComments : 0;
+  /* Stamp format badge only when the format changes behaviour (video, animation, vector);
+     skip stamping PNG/JPG/JPEG/WEBP on ordinary still cards to keep the artwork clean. */
+  const showFormatBadge = isVideo || animated || format === 'SVG';
 
   return (
-    <div
-      className="image-card relative w-full"
-      style={{ containIntrinsicSize: `auto ${intrinsicH}px` }}
-    >
+    <div className="image-card relative w-full" style={{ containIntrinsicSize: `auto ${intrinsicH}px` }}>
       <Link
         {...heroLinkProps}
         ref={linkRef}
@@ -182,9 +166,9 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
           data-image-hero-id={image.id}
           data-image-hero-source-key={heroSourceKey}
           className="relative w-full overflow-hidden rounded-lg"
-          style={{ aspectRatio: `${aspectW} / ${aspectH}` }}
+          style={{ aspectRatio: `1 / ${cardRatio}` }}
         >
-          {isVideo ? (
+          {covered ? null : isVideo ? (
             <ImageCardVideo key={attemptKey} src={mediaUrl} onGiveUp={markFailed} />
           ) : paintMedia ? (
             <FadeInImage
@@ -197,7 +181,7 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
               width={aspectW}
               height={aspectH}
               quality={82}
-              className="w-full h-auto"
+              className={croppedTall ? 'size-full object-cover object-top' : 'size-full object-cover'}
               draggable={false}
               sizes={MASONRY_CARD_SIZES}
               /* Below the first row the picture is not what the page is waiting for. */
@@ -209,37 +193,33 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
               onGiveUp={markFailed}
             />
           ) : (
-            /* The frame the server paints for a picture it leaves to the client: the same
-               shimmer the picture's own loading state starts with, so hydration is seamless. */
-            <Skeleton className="absolute inset-0 block rounded-none" />
+            /* The quiet frame the server paints for a picture it leaves to the client. */
+            <MediaLoadingPlaceholder quiet />
           )}
         </div>
 
         {/* Stay at the card slot; CSS fades when the sibling thumb is hero-locked. */}
-        <div
-          data-image-hero-chrome
-          className="pointer-events-none absolute inset-0 z-2 rounded-lg"
-          aria-hidden="true"
-        >
+        <div data-image-hero-chrome className="pointer-events-none absolute inset-0 z-2 rounded-lg" aria-hidden="true">
           <div className="media-hover-scrim absolute inset-0 rounded-lg" />
-          {/* Same corner marks on profile thumbnails: MediaBadge owns their
-              plate, type size, inset and the corner concentric with the tile. */}
-          <MediaBadge corner="top-right">{format}</MediaBadge>
-          {/* No `title` on either count. This whole chrome layer is
-              `pointer-events-none aria-hidden`, so a native tooltip could never be
-              hovered and the name could never be read — two dead attributes. */}
-          {typeof image.score === 'number' && (
-            <MediaBadge corner="bottom-left" icon={<MdThumbUp />}>
-              {image.score}
-            </MediaBadge>
-          )}
-          {(comments !== null || onSite > 0) && (
-            /* Derpibooru's count, then PicPony's own as `+n` — the original front end's
-               reading, and the one the detail's merged comment list adds up to. */
-            <MediaBadge corner="bottom-right" icon={<MdComment />}>
-              {comments ?? 0}
-              {onSite > 0 && `+${onSite}`}
-            </MediaBadge>
+          {showFormatBadge && <MediaBadge corner="top-right">{format}</MediaBadge>}
+          {/* Both bottom counts share one row so narrow cards (140-162px) truncate rather than
+              overlapping each other, while keeping their concentric outer 8dp corners. */}
+          {(typeof image.score === 'number' || comments !== null || onSite > 0) && (
+            <div className="absolute inset-x-2 bottom-2 flex items-center justify-between gap-1.5">
+              {typeof image.score === 'number' && (
+                <Badge tone="media" size="sm" icon={<MdArrowUpward />} className="rounded-bl-sm">
+                  {formatCount(image.score)}
+                </Badge>
+              )}
+              {(comments !== null || onSite > 0) && (
+                /* Derpibooru's count, then PicPony's own as `+n` — the original front end's
+                   reading, and the one the detail's merged comment list adds up to. */
+                <Badge tone="media" size="sm" icon={<MdComment />} className="ms-auto rounded-br-sm">
+                  {formatCount(comments ?? 0)}
+                  {onSite > 0 && `+${formatCount(onSite)}`}
+                </Badge>
+              )}
+            </div>
           )}
         </div>
       </Link>
@@ -248,27 +228,29 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
         /* The give-up plate is drawn here rather than inside the image: a 重试 control inside
            the card's link would be a button nested in an anchor. The plate itself passes the
            pointer through, so a press anywhere else still opens the picture. */
-        <div className="card-failure pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-lg bg-surface-container-high px-2 text-center text-on-surface-variant">
-          <MdBrokenImage size={ICON.standard} aria-hidden="true" />
-          <span className="card-failure-caption text-label-m">图片加载失败</span>
-          <Button
-            variant="tonal"
-            size="xs"
-            icon={<MdRefresh />}
-            onClick={retry}
-            aria-label="重新加载图片"
-            className="pointer-events-auto"
-          >
-            重试
-          </Button>
+        <div className="card-failure pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-surface-container-high px-2 text-center text-on-surface-variant">
+          <div className="card-failure-body flex flex-col items-center justify-center gap-2">
+            <MdBrokenImage size={ICON.standard} className="shrink-0" aria-hidden="true" />
+            <span className="card-failure-caption text-label-m">图片加载失败</span>
+            <Button
+              variant="tonal"
+              size="xs"
+              icon={<MdRefresh />}
+              onClick={retry}
+              aria-label="重新加载图片"
+              className="pointer-events-auto"
+            >
+              重试
+            </Button>
+          </div>
         </div>
       )}
 
       {spoilers.length > 0 && (
         /* The spoiler cover (C2): opaque, so nothing of the picture shows through it (a 55%
            tint over a two-pixel blur left every character recognisable, R4-023); it names the
-           tags that caused it; one press or Enter reveals the picture, which has been mounted
-           underneath all along, so the reveal is instant; and focus stays on the card.
+           tags that caused it; one press or Enter mounts and reveals the picture (kept unmounted
+           while covered so hidden media is never fetched early); and focus stays on the card.
 
            A sibling of the link, never a child: interactive content nested inside an `<a>` is
            invalid, and as a `<div onClick>` inside it Enter used to navigate straight to the
@@ -277,9 +259,10 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
         <button
           type="button"
           onClick={handleReveal}
+          data-ripple=""
           inert={revealed}
           aria-label={`显示剧透图片：${spoilers.join('、')}`}
-          className={`card-spoiler absolute inset-0 z-20 flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg bg-surface-container-highest px-3 text-center text-on-surface-variant select-none focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset forced-boundary transition-opacity spring-fast-effects ${
+          className={`card-spoiler state-layer absolute inset-0 z-20 flex cursor-pointer touch-manipulation flex-col items-center justify-center gap-1 rounded-lg bg-surface-container-highest px-3 text-center text-on-surface-variant select-none focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset forced-boundary transition-opacity spring-fast-effects ${
             revealed ? 'pointer-events-none opacity-0' : 'opacity-100'
           }`}
         >

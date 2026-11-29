@@ -12,7 +12,13 @@
  */
 
 const ENTITIES: Record<string, string> = {
-  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'", nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  '#39': "'",
+  nbsp: ' ',
 };
 
 function decodeEntities(text: string): string {
@@ -58,6 +64,23 @@ function stripBlock(line: string): string {
     .replace(/^\s*(?:bq|h[1-6]|p)\.\s+/i, '');
 }
 
+/**
+ * Standalone or leading archival ISO/UTC timestamps (e.g. `2013-07-12T15:16:06Z`,
+ * `2013-07-12 15:16:06 UTC`) prepended to Derpibooru descriptions by archival uploaders —
+ * metadata noise rather than teaser prose. Requires either ISO `T` or an explicit timezone
+ * (`Z`, `±HH:MM`, `UTC`, `GMT`) and only strips leading lines before prose starts so ordinary
+ * schedule dates inside text (`活动时间：\n2026-04-01 18:30:00`) stay intact.
+ */
+const RAW_TIMESTAMP_LINE =
+  /^\s*[[(]?\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:\s*(?:Z|[+-]\d{2}:?\d{2}|UTC|GMT))?|\s+\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?\s*(?:Z|[+-]\d{2}:?\d{2}|UTC|GMT))[\])]?\s*$/i;
+const LEADING_ISO_TIMESTAMP =
+  /^\s*[[(]?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})[\])]?(?:\s*[-–—|:]\s*|\s+)/i;
+
+function stripRawTimestamp(line: string): string {
+  if (RAW_TIMESTAMP_LINE.test(line)) return '';
+  return line.replace(LEADING_ISO_TIMESTAMP, '');
+}
+
 /** Drops a run of social hashtags at either end — the tail of a description copied from a post. */
 function trimHashtags(text: string): string {
   return text
@@ -74,11 +97,18 @@ export function descriptionTeaser(markup: string | null | undefined, max = 150):
   if (!markup) return '';
   const source = markup.replace(/\r\n?/g, '\n').replace(/```[\s\S]*?(?:```|$)/g, '\n');
   for (const paragraph of source.split(/\n\s*\n/)) {
+    let seenProse = false;
     const text = trimHashtags(
       decodeEntities(
         paragraph
           .split('\n')
-          .map((line) => stripInline(stripBlock(line)))
+          .map((line) => {
+            const clean = stripInline(stripBlock(line));
+            if (seenProse) return clean;
+            const stripped = stripRawTimestamp(clean);
+            if (stripped.trim()) seenProse = true;
+            return stripped;
+          })
           .join(' '),
       )
         .replace(/\s+/g, ' ')
@@ -86,7 +116,12 @@ export function descriptionTeaser(markup: string | null | undefined, max = 150):
     );
     if (!text) continue;
     const chars = Array.from(text);
-    return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : text;
+    return chars.length > max
+      ? `${chars
+          .slice(0, max - 1)
+          .join('')
+          .trimEnd()}…`
+      : text;
   }
   return '';
 }

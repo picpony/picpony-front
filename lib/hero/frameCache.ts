@@ -1,18 +1,7 @@
 'use client';
 
-import {
-  HERO_FRAME_CACHE_LIMIT,
-  HERO_FRAME_MAX_DIMENSION,
-  HERO_FRAME_MAX_DPR,
-  HERO_MAX_HEIGHT_DVH,
-} from './constants';
-import {
-  getMediaSize,
-  getVisualMedia,
-  getVisualMediaSrc,
-  isVolatileVisualMedia,
-  type VisualMedia,
-} from './dom';
+import { HERO_FRAME_CACHE_LIMIT, HERO_FRAME_MAX_DIMENSION, HERO_FRAME_MAX_DPR, HERO_MAX_HEIGHT_DVH } from './constants';
+import { getMediaPixelSize, getVisualMedia, getVisualMediaSrc, isVolatileVisualMedia, type VisualMedia } from './dom';
 import { initializeHeroInput, isHeroInteractionQuiet, subscribeHeroInteraction } from './input';
 import { clamp } from '@/lib/utils';
 
@@ -29,6 +18,8 @@ export type FrameAsset = {
   readonly height: number;
   readonly pixels: number;
   acquire: () => FrameLease;
+  /** False once the canvas behind it lost its pixels (see `lostPrimaries`). */
+  alive: () => boolean;
 };
 
 type HeroFrameCapture = {
@@ -42,6 +33,8 @@ type HeroFrameCapture = {
 };
 
 const heroFrameCache = new Map<string, FrameAsset>();
+/** Each asset's primary canvas, so a flyer canvas repainted in place can leave the cache. */
+const assetByPrimary = new WeakMap<HTMLCanvasElement, FrameAsset>();
 
 function getHeroFrameDimension(width: number, height: number) {
   const ratio = width / height;
@@ -53,7 +46,7 @@ function getHeroFrameDimension(width: number, height: number) {
 }
 
 function getHeroFrameCapture(media: VisualMedia): HeroFrameCapture | null {
-  const size = getMediaSize(media);
+  const size = getMediaPixelSize(media);
   if (!size) return null;
   const { width: sourceWidth, height: sourceHeight } = size;
   const maxDimension = getHeroFrameDimension(sourceWidth, sourceHeight);
@@ -69,16 +62,55 @@ function getHeroFrameCapture(media: VisualMedia): HeroFrameCapture | null {
 }
 
 function getHeroFrameCacheKey(capture: HeroFrameCapture) {
-  return [
-    capture.source,
-    `${capture.sourceWidth}x${capture.sourceHeight}`,
-    `${capture.width}x${capture.height}`,
-  ].join('\n');
+  return [capture.source, `${capture.sourceWidth}x${capture.sourceHeight}`, `${capture.width}x${capture.height}`].join(
+    '\n',
+  );
+}
+
+/**
+ * Primaries whose backing store was lost. **A 2D canvas loses its pixels with the GPU context**
+ * — on Android that happens on its own: memory pressure, the app going to the background, the GPU
+ * process restarting — and a restored context comes back *cleared*. A cached frame does not know:
+ * the next flight of that picture took off from a transparent canvas, so the open or the return
+ * ran with nothing on screen ("the animation vanished", intermittently, and always again for the
+ * same picture, because the cache handed out the same dead canvas). A lost primary leaves the
+ * cache, and a frame is checked before it is handed out.
+ */
+const lostPrimaries = new WeakSet<HTMLCanvasElement>();
+
+function watchContextLoss(canvas: HTMLCanvasElement) {
+  canvas.addEventListener(
+    'contextlost',
+    () => {
+      lostPrimaries.add(canvas);
+      const owner = assetByPrimary.get(canvas);
+      if (!owner) return;
+      heroFrameCache.forEach((asset, key) => {
+        if (asset === owner) heroFrameCache.delete(key);
+      });
+    },
+    { once: true },
+  );
+}
+
+function isCanvasLost(canvas: HTMLCanvasElement) {
+  if (lostPrimaries.has(canvas)) return true;
+  const context = canvas.getContext('2d') as (CanvasRenderingContext2D & { isContextLost?: () => boolean }) | null;
+  return !context || context.isContextLost?.() === true;
+}
+
+/** Whether a frame still holds its pixels — see `lostPrimaries`. */
+export function isHeroFrameAlive(asset: FrameAsset | null | undefined): asset is FrameAsset {
+  return Boolean(asset && asset.alive());
 }
 
 function getCachedHeroFrame(key: string) {
   const cached = heroFrameCache.get(key);
   if (!cached) return null;
+  if (!cached.alive()) {
+    heroFrameCache.delete(key);
+    return null;
+  }
   // LRU touch.
   heroFrameCache.delete(key);
   heroFrameCache.set(key, cached);
@@ -130,11 +162,12 @@ function copyCanvas(source: HTMLCanvasElement) {
 function createFrameAsset(source: string, primary: HTMLCanvasElement): FrameAsset {
   let primaryLeased = false;
 
-  return {
+  const asset: FrameAsset = {
     source,
     width: primary.width,
     height: primary.height,
     pixels: primary.width * primary.height,
+    alive: () => !isCanvasLost(primary),
     acquire() {
       const ownsPrimary = !primaryLeased;
       const concurrentCopy = ownsPrimary ? null : copyCanvas(primary);
@@ -156,6 +189,9 @@ function createFrameAsset(source: string, primary: HTMLCanvasElement): FrameAsse
       };
     },
   };
+  assetByPrimary.set(primary, asset);
+  watchContextLoss(primary);
+  return asset;
 }
 
 export function captureHeroFrame(media: VisualMedia | null): FrameAsset | null {
@@ -197,6 +233,60 @@ export function captureHeroFrame(media: VisualMedia | null): FrameAsset | null {
 }
 
 /**
+ * Repaint a **live flyer canvas** from a sharper decoded source of the same picture, in place.
+ * Returns whether it repainted. See `lib/hero/upgrade.ts` for why the flight needs this.
+ *
+ * - Same sizing rule as a capture (`getHeroFrameCapture`), so the result is exactly what a
+ *   capture of `media` would have been — never above the viewport × DPR cap.
+ * - Only upward: a source with no more pixels than the canvas already holds is ignored, so a final
+ *   smaller than the card's capture (a tiny original) never downgrades the flyer.
+ * - Drawn into a scratch canvas first: assigning `width` clears the live canvas, and a
+ *   `drawImage` that throws after that would leave the flyer blank. The second blit is
+ *   canvas-to-canvas, a GPU copy.
+ * - The canvas may be the primary of a cached asset (the card's capture). Its bitmap no longer
+ *   matches that asset's recorded size, so the asset leaves the cache; a later capture of the
+ *   card makes a fresh one. Anyone still holding the asset gets a sharper copy of the same
+ *   picture at the same aspect, which is harmless.
+ */
+export function repaintHeroFrame(canvas: HTMLCanvasElement, media: VisualMedia): boolean {
+  const capture = getHeroFrameCapture(media);
+  if (!capture) return false;
+  if (capture.width * capture.height <= canvas.width * canvas.height) return false;
+
+  const scratch = document.createElement('canvas');
+  scratch.width = capture.width;
+  scratch.height = capture.height;
+  const scratchContext = scratch.getContext('2d');
+  if (!scratchContext) return false;
+  scratchContext.imageSmoothingEnabled = capture.scale < 1;
+  scratchContext.imageSmoothingQuality = 'medium';
+  try {
+    scratchContext.drawImage(media, 0, 0, scratch.width, scratch.height);
+  } catch {
+    return false;
+  }
+
+  const context = canvas.getContext('2d');
+  if (!context) return false;
+  canvas.width = capture.width;
+  canvas.height = capture.height;
+  context.imageSmoothingEnabled = false;
+  try {
+    context.drawImage(scratch, 0, 0);
+  } catch {
+    return false;
+  }
+
+  const owner = assetByPrimary.get(canvas);
+  if (owner) {
+    heroFrameCache.forEach((asset, key) => {
+      if (asset === owner) heroFrameCache.delete(key);
+    });
+  }
+  return true;
+}
+
+/**
  * Captures a source's pixels into the cache before they are needed.
  *
  * `immediate` is for the press path, and it changes *when* rather than *what*. The idle
@@ -209,10 +299,7 @@ export function captureHeroFrame(media: VisualMedia | null): FrameAsset | null {
  * scroll therefore pays one `drawImage` it did not need — bounded by the viewport check
  * and the LRU, and one capture against the alternative of paying it at the worst moment.
  */
-export function warmImageHeroFrame(
-  source: HTMLElement | null,
-  { immediate = false }: { immediate?: boolean } = {},
-) {
+export function warmImageHeroFrame(source: HTMLElement | null, { immediate = false }: { immediate?: boolean } = {}) {
   if (!source || typeof window === 'undefined') return () => {};
   initializeHeroInput();
   const initialMedia = getVisualMedia(source);

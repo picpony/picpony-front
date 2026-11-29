@@ -17,10 +17,10 @@ import {
 import { useResource } from '@/lib/resource';
 import { faveFolders, faveIds, useBrowsingFingerprint } from '@/lib/resources';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
-import { FAVE_PAGE_SIZE, faveFolderHref, favoritesHref, folderLabel } from '@/lib/favorites';
+import { faveFolderHref, favoritesHref, folderLabel } from '@/lib/favorites';
 import { useSelectionMode } from '@/lib/favoritesSelection';
 import { useDefaultFaveFolder } from '@/lib/favoritesSettings';
-import { useFolderPage } from '@/lib/folderTransit';
+import { readFolderSeedCover, useFolderPage } from '@/lib/folderTransit';
 import { useBackOrParent } from '@/lib/backNavigation';
 import { useEscapeBack, useSession } from '@/lib/hooks';
 import { useSyncedSetting } from '@/lib/settingsSync';
@@ -33,6 +33,7 @@ import Button from '@/components/Button';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import ImageGridSkeleton from '@/components/ImageGridSkeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import PageBack from '@/components/PageBack';
 import PageHeader from '@/components/PageHeader';
 import SignInRequired from '@/components/SignInRequired';
@@ -48,11 +49,11 @@ import { useAddressPage } from '@/components/favorites/useAddressPage';
 function FolderSkeleton() {
   return (
     <div className="mx-auto max-w-7xl page-back-room-7xl" data-page-loading="">
-      <div className="mb-6 flex flex-col gap-2">
-        <Skeleton className="h-8 w-48" />
+      <div className="mb-6 flex flex-col gap-2" aria-hidden="true">
+        <Skeleton className="h-8 w-48 max-w-full" />
         <Skeleton className="h-4 w-24" />
       </div>
-      <ImageGridSkeleton count={FAVE_PAGE_SIZE} />
+      <ImageGridSkeleton />
     </div>
   );
 }
@@ -79,7 +80,9 @@ export default function FolderScreen({ folderId }: { folderId: number }) {
     return (
       <>
         <PageBack onClick={back} />
-        <FolderSkeleton />
+        <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col page-back-room-7xl">
+          <PageLoadingIndicator size="page" holdFooter delay={160} label="正在读取登录状态…" />
+        </div>
       </>
     );
   }
@@ -88,7 +91,7 @@ export default function FolderScreen({ folderId }: { folderId: number }) {
       <>
         <PageBack onClick={back} />
         <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col page-back-room-7xl">
-          <SignInRequired description="登录后即可查看你的收藏夹" />
+          <SignInRequired fill description="登录后即可查看你的收藏夹" />
         </div>
       </>
     );
@@ -160,10 +163,19 @@ function Folder({ folderId, token, back }: { folderId: number; token: string; ba
     },
     [forget, exit],
   );
-  const batch = usePictureBatch({ token, source: { kind: 'folder', folderId }, onSettled: settled });
+  const batch = usePictureBatch({
+    token,
+    source: { kind: 'folder', folderId },
+    onSettled: settled,
+  });
 
   const gridSelection = useMemo(
-    () => ({ active: selection.active, selected: selection.selected, onToggle: selection.toggle, onLongPress: enter }),
+    () => ({
+      active: selection.active,
+      selected: selection.selected,
+      onToggle: selection.toggle,
+      onLongPress: enter,
+    }),
     [selection.active, selection.selected, selection.toggle, enter],
   );
 
@@ -214,7 +226,9 @@ function Folder({ folderId, token, back }: { folderId: number; token: string; ba
 
   const name = folderLabel(folder);
   const count = ids?.length ?? folder.itemCount;
-  const selected = [...selection.selected].map((id) => known.get(id)).filter((image): image is PonyImage => Boolean(image));
+  const selected = [...selection.selected]
+    .map((id) => known.get(id))
+    .filter((image): image is PonyImage => Boolean(image));
   const pageIds = pageOrder;
   const allSelected = pageIds.length > 0 && pageIds.every((id) => selection.selected.has(id));
   const none = selected.length === 0 || batch.busy;
@@ -223,12 +237,25 @@ function Folder({ folderId, token, back }: { folderId: number; token: string; ba
     {
       value: 'all',
       label: allSelected ? '取消全选' : '全选',
+      maxLabel: '取消全选',
       icon: allSelected ? <MdDeselect /> : <MdSelectAll />,
       onSelect: () => selection.setMany(pageIds, !allSelected),
       disabled: pageIds.length === 0,
     },
-    { value: 'move', label: '移动到…', icon: <MdDriveFileMove />, onSelect: () => batch.openTransfer('move', selected), disabled: none },
-    { value: 'copy', label: '复制到…', icon: <MdFileCopy />, onSelect: () => batch.openTransfer('copy', selected), disabled: none },
+    {
+      value: 'move',
+      label: '移动到…',
+      icon: <MdDriveFileMove />,
+      onSelect: () => batch.openTransfer('move', selected),
+      disabled: none,
+    },
+    {
+      value: 'copy',
+      label: '复制到…',
+      icon: <MdFileCopy />,
+      onSelect: () => batch.openTransfer('copy', selected),
+      disabled: none,
+    },
     {
       value: 'remove',
       label: '移出收藏夹',
@@ -238,9 +265,23 @@ function Folder({ folderId, token, back }: { folderId: number; token: string; ba
       disabled: none,
     },
     ...(showPrivacy
-      ? [{ value: 'privacy', label: '移入隐私空间', icon: <MdLock />, onSelect: () => void batch.toPrivacy(selected), disabled: none }]
+      ? [
+          {
+            value: 'privacy',
+            label: '移入隐私空间',
+            icon: <MdLock />,
+            onSelect: () => void batch.toPrivacy(selected),
+            disabled: none,
+          },
+        ]
       : []),
-    { value: 'download', label: '下载', icon: <MdDownload />, onSelect: () => void batch.download(selected), disabled: none },
+    {
+      value: 'download',
+      label: '下载',
+      icon: <MdDownload />,
+      onSelect: () => void batch.download(selected),
+      disabled: none,
+    },
     {
       value: 'share',
       label: '分享',
@@ -256,11 +297,12 @@ function Folder({ folderId, token, back }: { folderId: number; token: string; ba
           vanished in a frame and back in a frame, and the room the page keeps for it stood empty
           over a column that must not move under the long press that started the mode. In the
           mode it is still Back — which peels the mode first (decision 1) — and says so. */}
-      <PageBack
-        onClick={selection.active ? exit : back}
-        label={selection.active ? '退出选择' : '返回我的收藏'}
-      />
-      <div ref={pageRef} data-folder-page={route} className="mx-auto flex w-full max-w-7xl flex-1 flex-col page-back-room-7xl">
+      <PageBack onClick={selection.active ? exit : back} label={selection.active ? '退出选择' : '返回我的收藏'} />
+      <div
+        ref={pageRef}
+        data-folder-page={route}
+        className="mx-auto flex w-full max-w-7xl flex-1 flex-col page-back-room-7xl"
+      >
         <PageHeader
           title={name}
           subtitle={
@@ -276,9 +318,19 @@ function Folder({ folderId, token, back }: { folderId: number; token: string; ba
             /* Out of the mode's way on the bar's own clock, never in one frame (M1-002). */
             <div
               inert={selection.active}
-              className={cn('flex items-center gap-2 transition-opacity spring-fast-effects', selection.active && 'opacity-0')}
+              className={cn(
+                'flex items-center gap-2 transition-opacity spring-fast-effects',
+                selection.active && 'opacity-0',
+              )}
             >
-              <Button ref={selectRef} variant="text" icon={<MdChecklist />} onClick={() => enter()} disabled={count === 0}>
+              <Button
+                ref={selectRef}
+                variant="text"
+                icon={<MdChecklist />}
+                onClick={() => enter()}
+                disabled={count === 0}
+                responsiveLabel
+              >
                 选择
               </Button>
               <FolderMenuButton
@@ -289,12 +341,19 @@ function Folder({ folderId, token, back }: { folderId: number; token: string; ba
             </div>
           }
         />
-        {Boolean(index.error) && ids !== undefined && <ErrorRetry size="inline" title="收藏更新失败" message={apiErrorMessage(index.error)}
-          onRetry={isRetryable(index.error) ? index.refresh : undefined} />}
+        {Boolean(index.error) && ids !== undefined && (
+          <ErrorRetry
+            size="inline"
+            className="mb-4"
+            title="收藏夹更新失败"
+            message={apiErrorMessage(index.error)}
+            onRetry={isRetryable(index.error) ? index.refresh : undefined}
+          />
+        )}
         {index.error && ids === undefined ? (
           <ErrorRetry
             size="pane"
-            title="收藏加载失败"
+            title="收藏夹加载失败"
             message={apiErrorMessage(index.error)}
             onRetry={isRetryable(index.error) ? index.refresh : undefined}
           />
@@ -306,15 +365,9 @@ function Folder({ folderId, token, back }: { folderId: number; token: string; ba
               setPage={setPage}
               listKey={listKey}
               selection={gridSelection}
-              failureTitle="收藏加载失败"
-              empty={
-                <EmptyState
-                  size="pane"
-                  icon={<MdPhotoLibrary size={ICON.display} />}
-                  title="此收藏夹还没有图片"
-                  description="在图片详情页点收藏到…，就能把图片放进来"
-                />
-              }
+              failureTitle="收藏夹加载失败"
+              seedCover={readFolderSeedCover(route, folder.latestImageId)}
+              empty={<EmptyState size="pane" icon={<MdPhotoLibrary size={ICON.display} />} title="暂无图片" />}
             />
           </div>
         )}

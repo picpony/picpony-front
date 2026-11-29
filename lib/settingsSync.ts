@@ -1,23 +1,25 @@
 'use client';
 
+import { showToast } from '@/lib/toast';
+
 /**
  * Settings cloud sync: the account's copy of this app's preferences, adopted and written from
  * every screen — not only while /settings is open.
  *
  * ## The contract, as the backend has it
  *
- * `get_user` (and the public `get_user_profile`) carry the account's settings as one object,
- * `user.settings` (a JSON string on some rows), and `update_settings { settings }` **replaces**
- * the stored object whole; it does not merge. Measured on the live backend: no account holds both
- * a key only old versions of the original front end wrote (`videoPreview`) and one only its current
- * version writes (`hideIpLocation`), and the accounts this app's earlier one-key writes reached were
- * left holding that one key. The backend reads some keys itself: `hideIpLocation` makes the profile's
- * `ip_location` answer 该用户已隐藏 to everybody, the four `show*` close profile tabs to visitors, the
- * two `emailNotif*` drive the account's email columns (`email_notif_message` / `email_notif_reply`).
+ * `GET /me` carries the account's settings as one object, `user.settings`, with its version,
+ * `user.settings_revision`. `PUT /me/preferences { expected_revision, settings }` **replaces** the
+ * stored object whole, and only if the version is still the one named (a stale one is a 409
+ * `PREFERENCES_CONFLICT`: read again, lay the changes over the new copy, send once more). The
+ * answer is what was stored — the backend can adjust a value it does not allow (a content filter
+ * the account's age or developer access does not permit becomes `safe`). The backend reads some keys
+ * itself: `hideIpLocation` makes the profile's `ip_location` answer 该用户已隐藏 to everybody, the
+ * four `show*` close profile tabs to visitors, the two `emailNotif*` drive the account's email
+ * notifications.
  *
- * So a write is always the whole object: the last cloud copy — keys this app does not manage (the
- * original front end's mascot settings, until that feature lands here) ride through untouched —
- * with this device's changes laid over it.
+ * So a write is always the whole object: the last cloud copy — including any keys this app does
+ * not manage — with this device's changes laid over it.
  *
  * ## When
  *
@@ -58,8 +60,7 @@
  * `localStorage` — and the screen that shows it reads `useSyncedSetting(id)` and writes
  * `changeSyncedSetting(id, value)`. A value its own module writes calls `noteSettingChanged(id)`
  * after writing it (the palette and 配色方案 are noticed through `lib/appearance`'s subscription instead).
- * Nothing in /settings, the shell or the resource layer changes. The original front end's keys
- * are the contract: use its names.
+ * Nothing in /settings, the shell or the resource layer changes.
  */
 
 import { useMemo, useSyncExternalStore } from 'react';
@@ -67,9 +68,9 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { COOKIE_KEYS, LS_KEYS } from './constants';
 import { mascotSettings } from './mascot/settings';
 import { readToken, readUserInfo, type StoredUserInfo } from './hooks';
+import type { MeUser } from './types/user';
 import { updateSettings } from './api/picpony';
-import { readEnvelope } from './api/http';
-import { isAborted } from './api/errors';
+import { isAborted, isApiError } from './api/errors';
 import { syncLinePrefs } from './route';
 import { parseSortField } from './searchQuery';
 import { defaultSearchSort } from './searchState';
@@ -78,6 +79,7 @@ import {
   CUSTOM_PALETTE,
   DEFAULT_PALETTE,
   PALETTES,
+  SKY_PALETTE,
   commitCustomPalette,
   commitPalette,
   commitPaletteHues,
@@ -101,7 +103,9 @@ import {
 export type SettingEffect = 'browsing' | 'lines';
 
 type CloudObject = Record<string, unknown>;
-type AccountRecord = Record<string, unknown>;
+type AccountRecord = Partial<
+  Pick<MeUser, 'id' | 'username' | 'birthday' | 'settings' | 'settings_revision' | 'developer_access'>
+>;
 
 export interface SyncedSetting<T> {
   id: string;
@@ -149,9 +153,10 @@ const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
 function mirrorCookie(name: string, value: string | null) {
   if (typeof document === 'undefined') return;
   try {
-    document.cookie = value === null
-      ? `${name}=;path=/;max-age=0;samesite=lax`
-      : `${name}=${encodeURIComponent(value)};path=/;max-age=${COOKIE_MAX_AGE};samesite=lax`;
+    document.cookie =
+      value === null
+        ? `${name}=;path=/;max-age=0;samesite=lax`
+        : `${name}=${encodeURIComponent(value)};path=/;max-age=${COOKIE_MAX_AGE};samesite=lax`;
   } catch {
     /* The live setting still governs every render after the first. */
   }
@@ -167,23 +172,17 @@ function writeStored(key: string, value: string | null) {
   }
 }
 
-/** A boolean as the backend and the original front end have written it: `true`, `1`, `"true"`. */
 function cloudBoolean(value: unknown): boolean | undefined {
-  if (typeof value === 'boolean') return value;
-  if (value === 1 || value === '1' || value === 'true') return true;
-  if (value === 0 || value === '0' || value === 'false') return false;
-  return undefined;
+  return typeof value === 'boolean' ? value : undefined;
 }
 
 function same<T>(a: T, b: T): boolean {
   return a === b;
 }
 
-interface StoredOptions<T> {
+interface StoredOptions {
   scope?: 'device' | 'account';
   effects?: readonly SettingEffect[];
-  /** Where an account whose settings object lacks the key keeps the value instead (a column). */
-  column?: (account: AccountRecord) => T | undefined;
   /**
    * A `COOKIE_KEYS` name the value is mirrored into on every install — a change, the account's copy
    * adopted, the reset on signing out — and once when the sync starts, for a device that stored it
@@ -192,12 +191,12 @@ interface StoredOptions<T> {
   cookie?: string;
 }
 
-/** A switch kept in `localStorage` as `"true"` / `"false"`, under the key the original front end used. */
+/** A switch kept in `localStorage` as `"true"` / `"false"`. */
 export function storedBoolean(
   id: string,
   storageKey: string,
   fallback: boolean,
-  { scope = 'device', effects, column, cookie }: StoredOptions<boolean> = {},
+  { scope = 'device', effects, cookie }: StoredOptions = {},
 ): SyncedSetting<boolean> {
   return {
     id,
@@ -214,11 +213,9 @@ export function storedBoolean(
       writeStored(storageKey, scope === 'account' && value === fallback ? null : String(value));
       if (cookie) mirrorCookie(cookie, value === fallback ? null : String(value));
     },
-    fromCloud: (settings, account) => {
+    fromCloud: (settings) => {
       const value = cloudBoolean(settings[id]);
       if (value !== undefined) return value;
-      const fromColumn = column?.(account);
-      if (fromColumn !== undefined) return fromColumn;
       /* An account setting the account has never stored is the backend's default, not whatever
          this device last held — which may be another account's. */
       return scope === 'account' ? fallback : undefined;
@@ -234,7 +231,7 @@ export function storedChoice(
   storageKey: string,
   fallback: string,
   parse: (raw: unknown) => string | undefined,
-  { scope = 'device', effects }: Omit<StoredOptions<string>, 'column'> = {},
+  { scope = 'device', effects }: StoredOptions = {},
 ): SyncedSetting<string> {
   return {
     id,
@@ -299,9 +296,9 @@ export function spoilersBlockedBy(account: AccountRecord | null): 'signed-out' |
 }
 
 /**
- * The filter a device may actually use: the gate the original front end applied at every load.
- * The developer filter also needs a signed-in account, so a developer flag left behind by an
- * earlier session can never let a signed-out visitor keep it.
+ * The filter a device may actually use: 中等限制 needs a saved birthday of at least
+ * `SPOILERS_MIN_AGE`, and the developer filter needs a signed-in account with active developer
+ * access, so a flag left behind by an earlier session can never let a signed-out visitor keep it.
  */
 function gatedContentFilter(value: string, account: AccountRecord | null): string {
   if (value === 'spoilers' && spoilersBlockedBy(account) !== null) return 'safe';
@@ -309,14 +306,14 @@ function gatedContentFilter(value: string, account: AccountRecord | null): strin
   return value;
 }
 
-/** A full account record — a sign-in response carries only a few fields until `get_user` lands. */
+/** A full account record — a sign-in response carries only tokens until `GET /me` lands. */
 const isFullRecord = (account: AccountRecord | null) => !account || 'birthday' in account;
 
 // ---------------------------------------------------------------------------
 // The registry
 // ---------------------------------------------------------------------------
 
-const BUILT_IN_PALETTES: readonly string[] = PALETTES.map((palette) => palette.id);
+const BUILT_IN_PALETTES: readonly string[] = [...PALETTES.map((palette) => palette.id), SKY_PALETTE];
 
 interface PaletteChoice {
   id: PaletteId;
@@ -330,14 +327,9 @@ function seedOf(value: unknown): string | null {
 }
 
 /**
- * 主题配色, as the original front end's `theme`. Its ten character themes are this app's ten
- * palettes, id for id; its `auto` (the default in light, 露娜 in dark) has no palette that changes
- * with the scheme, so it reads as the default — and is written back as `auto` while the default is
- * what is chosen, so a visit here does not rewrite a choice that still means the same. The custom
- * palette travels as `custom` plus its seed in `themeCustomSeed` and its 副色相 in
+ * 主题配色 (`theme`): built-in palette ids or `custom` plus `themeCustomSeed` and
  * `themeCustomAccent` (`null` for 自动, written out so an older choice cannot ride through a
- * change back to 自动): the original front end shows its default for a theme it does not know,
- * and keeps the values when it next writes.
+ * change back to 自动).
  *
  * 配色方案 travels beside it (`paletteHuesSetting`), as part of what "my theme" means. The other
  * four appearance preferences stay on the device: they describe the screen (its lighting, its
@@ -376,8 +368,8 @@ const paletteSetting: SyncedSetting<PaletteChoice> = {
       .then(({ resolveCustomPalette }) => resolveCustomPalette({ seed, accent: value.accent }))
       .then((install) => {
         /* The user picked something else while the recipe was on its way: theirs is newer. */
-        if (!install || version !== paletteVersion || readToken() !== token
-          || (changedAt.get('palette') ?? 0) >= asked) return;
+        if (!install || version !== paletteVersion || readToken() !== token || (changedAt.get('palette') ?? 0) >= asked)
+          return;
         adopting(() => commitCustomPalette(install));
       })
       .catch(() => {
@@ -386,7 +378,6 @@ const paletteSetting: SyncedSetting<PaletteChoice> = {
   },
   fromCloud: (settings) => {
     const theme = settings.theme;
-    if (theme === 'auto') return { id: DEFAULT_PALETTE, seed: null, accent: null };
     if (theme === CUSTOM_PALETTE) {
       const seed = seedOf(settings.themeCustomSeed);
       return seed ? { id: CUSTOM_PALETTE, seed, accent: parseAccent(settings.themeCustomAccent) ?? null } : undefined;
@@ -395,20 +386,22 @@ const paletteSetting: SyncedSetting<PaletteChoice> = {
       ? { id: theme as PaletteId, seed: null, accent: null }
       : undefined;
   },
-  toCloud: (value, base) => {
+  toCloud: (value) => {
     if (value.id === CUSTOM_PALETTE) {
-      return { theme: CUSTOM_PALETTE, themeCustomSeed: value.seed, themeCustomAccent: value.accent };
+      return {
+        theme: CUSTOM_PALETTE,
+        themeCustomSeed: value.seed,
+        themeCustomAccent: value.accent,
+      };
     }
-    if (value.id === DEFAULT_PALETTE && base.theme === 'auto') return { theme: 'auto' };
     return { theme: value.id };
   },
   equals: (a, b) => a.id === b.id && (a.id !== CUSTOM_PALETTE || (a.seed === b.seed && a.accent === b.accent)),
 };
 
 /**
- * 配色方案, as `themeHues` — this app's own key; the original front end has no such choice and
- * keeps the value when it next writes. With the palette, it is what "my theme" means, so it
- * follows the account the same way: a device value, filled into an account that has none.
+ * 配色方案 (`themeHues`): follows the account with the palette as a device value filled into an
+ * account that has none.
  */
 const paletteHuesSetting: SyncedSetting<PaletteHues> = {
   id: 'paletteHues',
@@ -423,11 +416,16 @@ const paletteHuesSetting: SyncedSetting<PaletteHues> = {
 };
 
 const contentFilterSetting: SyncedSetting<string> = {
-  ...storedChoice('contentFilter', LS_KEYS.contentFilter, 'safe', (raw) =>
-    raw === 'safe' || raw === 'spoilers' || raw === 'developer' ? raw : undefined, { effects: ['browsing'] }),
-  /* The gate the original front end applied to a restored filter: 中等限制 needs a saved birthday
-     that makes the account 16, 开发者模式 needs developer mode on this device. The account's own
-     value is left as it is — only a change made here writes the filter back. */
+  ...storedChoice(
+    'contentFilter',
+    LS_KEYS.contentFilter,
+    'safe',
+    (raw) => (raw === 'safe' || raw === 'spoilers' || raw === 'developer' ? raw : undefined),
+    { effects: ['browsing'] },
+  ),
+  /* Content-filter gate on a restored filter: 中等限制 needs a saved birthday that makes the
+     account 16, 开发者模式 needs developer mode on this device. The account's own value is left
+     as it is — only a change made here writes the filter back. */
   fromCloud: (settings, account) => {
     const raw = settings.contentFilter;
     if (raw !== 'safe' && raw !== 'spoilers' && raw !== 'developer') return undefined;
@@ -435,12 +433,9 @@ const contentFilterSetting: SyncedSetting<string> = {
   },
 };
 
-/** The account's email columns, for a settings object written before it carried the two keys. */
-const emailColumn = (name: string) => (account: AccountRecord) => cloudBoolean(account[name]);
-
 /* Favourites. Every one is the account's: the folders are the account's, and so is the privacy
    space — a device must not carry one account's default folder or privacy switches into the next
-   account's writes. Folder ids and names as the original front end wrote them. */
+   account's writes. */
 
 /** 默认收藏夹 — one entry owning both keys, so the id and the name it was shown under travel together. */
 const defaultFaveFolderSetting: SyncedSetting<DefaultFolder> = {
@@ -463,7 +458,10 @@ const defaultFaveFolderSetting: SyncedSetting<DefaultFolder> = {
     const id = Number.parseInt(String(settings.defaultFaveFolderId ?? ''), 10);
     return { id: Number.isSafeInteger(id) && id > 0 ? id : 0, name: named || MAIN_FOLDER_NAME };
   },
-  toCloud: (value) => ({ defaultFaveFolderId: value.id, defaultFaveFolderName: value.name || MAIN_FOLDER_NAME }),
+  toCloud: (value) => ({
+    defaultFaveFolderId: value.id,
+    defaultFaveFolderName: value.name || MAIN_FOLDER_NAME,
+  }),
   equals: (a, b) => a.id === b.id && a.name === b.name,
 };
 
@@ -473,7 +471,7 @@ function folderIdsOf(value: unknown): number[] | null | undefined {
   return [...new Set(value.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
 }
 
-/** 在个人主页公开 — the folders a profile lists; `null` (written out, as the original did) is every one. */
+/** 在个人主页公开 — the folders a profile lists; `null` is every one. */
 const publicFaveFoldersSetting: SyncedSetting<number[] | null> = {
   id: 'publicFaveFolderIds',
   cloudKeys: ['publicFaveFolderIds'],
@@ -492,7 +490,7 @@ const publicFaveFoldersSetting: SyncedSetting<number[] | null> = {
   equals: (a, b) => a === b || (a !== null && b !== null && a.length === b.length && a.every((id) => b.includes(id))),
 };
 
-/** 解锁时长 — how long the privacy space stays unlocked once left; the original front end's seven steps. */
+/** 解锁时长 — how long the privacy space stays unlocked once left. */
 const privacyUnlockSetting: SyncedSetting<number> = {
   id: 'privacyUnlockDurationSeconds',
   cloudKeys: ['privacyUnlockDurationSeconds'],
@@ -506,9 +504,72 @@ const privacyUnlockSetting: SyncedSetting<number> = {
   equals: same,
 };
 
+/** 图片详情页样式: `stacked` (上下布局, default) or `split` (左右分栏). */
+export type DetailLayout = 'stacked' | 'split';
+
+export function parseDetailLayout(raw: unknown): DetailLayout | undefined {
+  return raw === 'stacked' || raw === 'split' ? raw : undefined;
+}
+
+function applyDetailLayoutAttribute(value: DetailLayout) {
+  if (typeof document === 'undefined') return;
+  if (value === 'split') document.documentElement.dataset.detailLayout = 'split';
+  else delete document.documentElement.dataset.detailLayout;
+}
+
 /**
- * Every synced setting, including the mascot's device preferences and the original intro
- * preference, which uses the existing entrance-motion store and cookie.
+ * 图片详情页样式: mirrors into `COOKIE_KEYS.detailLayout` and `html[data-detail-layout]` so
+ * direct `/pic/[id]` loads, `HeroStage` and the routed overlay share the exact geometry from
+ * first paint with zero hydration mismatch.
+ */
+const detailLayoutSetting: SyncedSetting<DetailLayout> = {
+  id: 'detailLayout',
+  cloudKeys: ['detailLayout'],
+  fallback: 'stacked',
+  scope: 'device',
+  cookie: COOKIE_KEYS.detailLayout,
+  read: () => parseDetailLayout(readStored(LS_KEYS.detailLayout)) ?? 'stacked',
+  write: (value) => {
+    writeStored(LS_KEYS.detailLayout, value === 'stacked' ? null : value);
+    mirrorCookie(COOKIE_KEYS.detailLayout, value === 'stacked' ? null : value);
+    applyDetailLayoutAttribute(value);
+  },
+  fromCloud: (settings) => parseDetailLayout(settings.detailLayout),
+  toCloud: (value) => ({ detailLayout: value }),
+  equals: same,
+};
+
+function applyDetailMobileStepAttribute(enabled: boolean) {
+  if (typeof document === 'undefined') return;
+  if (!enabled) document.documentElement.dataset.detailMobileStep = 'off';
+  else delete document.documentElement.dataset.detailMobileStep;
+}
+
+/**
+ * 窄屏详情页左右切换按钮: mirrors into `COOKIE_KEYS.detailMobileStepButtons` and
+ * `html[data-detail-mobile-step='off']` so `HeroStage` and the routed overlay share the same
+ * shifted-up narrow-screen geometry from first paint with zero hydration mismatch.
+ */
+const detailMobileStepButtonsSetting: SyncedSetting<boolean> = {
+  id: 'detailMobileStepButtons',
+  cloudKeys: ['detailMobileStepButtons'],
+  fallback: true,
+  scope: 'device',
+  cookie: COOKIE_KEYS.detailMobileStepButtons,
+  read: () => readStored(LS_KEYS.detailMobileStepButtons) !== 'false',
+  write: (value) => {
+    writeStored(LS_KEYS.detailMobileStepButtons, value ? null : 'false');
+    mirrorCookie(COOKIE_KEYS.detailMobileStepButtons, value ? null : 'false');
+    applyDetailMobileStepAttribute(value);
+  },
+  fromCloud: (settings) => cloudBoolean(settings.detailMobileStepButtons),
+  toCloud: (value) => ({ detailMobileStepButtons: value }),
+  equals: same,
+};
+
+/**
+ * Every synced setting, including the mascot's device preferences and entrance motion
+ * (which uses the entrance-motion store and cookie).
  */
 export const SYNCED_SETTINGS: readonly SyncedSetting<unknown>[] = [
   ...mascotSettings,
@@ -518,10 +579,21 @@ export const SYNCED_SETTINGS: readonly SyncedSetting<unknown>[] = [
   storedBoolean('onlyPony', LS_KEYS.onlyPony, false, { effects: ['browsing'] }),
   storedBoolean('showTagCounts', LS_KEYS.showTagCounts, false),
   storedBoolean('showChineseTags', LS_KEYS.showChineseTags, true),
-  storedChoice('defaultHomeSort', LS_KEYS.homeSort, 'created_at',
-    (raw) => (typeof raw === 'string' && raw ? parseSortField(raw) : undefined), { effects: ['browsing'] }),
-  storedChoice('defaultSearchSort', LS_KEYS.searchSort, 'created_at',
-    (raw) => (typeof raw === 'string' && raw ? defaultSearchSort(raw) : undefined)),
+  storedBoolean('semanticSearch', LS_KEYS.semanticSearch, true),
+  detailLayoutSetting,
+  storedBoolean('detailMobilePullDismiss', LS_KEYS.detailMobilePullDismiss, true),
+  storedBoolean('detailMobileSwipeStep', LS_KEYS.detailMobileSwipeStep, true),
+  detailMobileStepButtonsSetting,
+  storedChoice(
+    'defaultHomeSort',
+    LS_KEYS.homeSort,
+    'created_at',
+    (raw) => (typeof raw === 'string' && raw ? parseSortField(raw) : undefined),
+    { effects: ['browsing'] },
+  ),
+  storedChoice('defaultSearchSort', LS_KEYS.searchSort, 'created_at', (raw) =>
+    typeof raw === 'string' && raw ? defaultSearchSort(raw) : undefined,
+  ),
   storedBoolean('useCdn', LS_KEYS.useCdn, false, { effects: ['lines'] }),
   storedBoolean('usePicponyProxy', LS_KEYS.usePicponyProxy, true, { effects: ['lines'] }),
   storedBoolean('useApiAccel', LS_KEYS.useApiAccel, true, { effects: ['lines'] }),
@@ -533,14 +605,16 @@ export const SYNCED_SETTINGS: readonly SyncedSetting<unknown>[] = [
   storedBoolean('showPosts', LS_KEYS.showPosts, true, { scope: 'account' }),
   storedBoolean('showComments', LS_KEYS.showComments, true, { scope: 'account' }),
   storedBoolean('hideIpLocation', LS_KEYS.hideIpLocation, false, { scope: 'account' }),
-  storedBoolean('emailNotifMessage', LS_KEYS.emailNotifMessage, true,
-    { scope: 'account', column: emailColumn('email_notif_message') }),
-  storedBoolean('emailNotifReply', LS_KEYS.emailNotifReply, true,
-    { scope: 'account', column: emailColumn('email_notif_reply') }),
+  /* The backend reads these two itself (both default to on, `preferences::save`). */
+  storedBoolean('emailNotifMessage', LS_KEYS.emailNotifMessage, true, { scope: 'account' }),
+  storedBoolean('emailNotifReply', LS_KEYS.emailNotifReply, true, { scope: 'account' }),
   storedBoolean('defaultFaveToMain', LS_KEYS.defaultFaveToMain, true, { scope: 'account' }),
   defaultFaveFolderSetting,
   publicFaveFoldersSetting,
-  storedBoolean('showPrivacyFaves', LS_KEYS.showPrivacyFaves, false, { scope: 'account', cookie: COOKIE_KEYS.showPrivacyFaves }),
+  storedBoolean('showPrivacyFaves', LS_KEYS.showPrivacyFaves, false, {
+    scope: 'account',
+    cookie: COOKIE_KEYS.showPrivacyFaves,
+  }),
   storedBoolean('autoPrivacyFaves', LS_KEYS.autoPrivacyFaves, true, { scope: 'account' }),
   privacyUnlockSetting,
 ];
@@ -553,6 +627,11 @@ export interface SyncedValues {
   onlyPony: boolean;
   showTagCounts: boolean;
   showChineseTags: boolean;
+  semanticSearch: boolean;
+  detailLayout: DetailLayout;
+  detailMobilePullDismiss: boolean;
+  detailMobileSwipeStep: boolean;
+  detailMobileStepButtons: boolean;
   defaultHomeSort: string;
   defaultSearchSort: string;
   useCdn: boolean;
@@ -608,7 +687,13 @@ let bridge: SettingsSyncBridge | null = null;
 /** The session the state below belongs to. */
 let session: { token: string; account: string } | null = null;
 /** The account's latest cloud copy: its settings, and when the read that produced it started. */
-let base: { token: string; settings: CloudObject; startedAt: number; at: number } | null = null;
+let base: {
+  token: string;
+  settings: CloudObject;
+  revision: number;
+  startedAt: number;
+  at: number;
+} | null = null;
 /** A copy from a read sent before this moment predates another tab's change: never fresh. */
 let baseStaleBefore = 0;
 /** When each setting last changed on this device, confirmed or not. */
@@ -660,9 +745,7 @@ function appearanceMaybeChanged() {
 
 type Notifier = (message: string) => void;
 let notifier: Notifier = (message) => {
-  void import('@/components/Toast')
-    .then(({ showToast }) => showToast(message, 'warning'))
-    .catch(() => {});
+  showToast(message, 'warning');
 };
 
 /** One notice per run of failures — the settings screen also shows it where the change was made. */
@@ -825,7 +908,7 @@ export function enforceContentGate(account: AccountRecord | null = readUserInfo(
   if (gateLocalContentFilter(account)) publish(['browsing']);
 }
 
-/** The backend's word on developer mode, mirrored the way the original front end did it. */
+/** The backend's word on developer mode (`developer_access.active`), mirrored locally. */
 function mirrorDeveloperState(value: unknown): boolean {
   const on = cloudBoolean(value);
   if (on === undefined || on === developerModeEnabled()) return false;
@@ -834,16 +917,17 @@ function mirrorDeveloperState(value: unknown): boolean {
   return true;
 }
 
-function parseSettingsObject(value: unknown): CloudObject {
-  let parsed = value;
-  if (typeof value === 'string') {
-    try {
-      parsed = JSON.parse(value);
-    } catch {
-      return {};
-    }
+function developerActiveOf(user: AccountRecord): boolean | undefined {
+  const access = user.developer_access;
+  if (access && typeof access === 'object' && 'active' in access) {
+    return cloudBoolean((access as { active?: unknown }).active);
   }
-  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { ...(parsed as CloudObject) } : {};
+  return undefined;
+}
+
+/** The backend guarantees an object (`users.settings` is JSONB, `{}` for an account that never stored any). */
+function parseSettingsObject(value: unknown): CloudObject {
+  return value && typeof value === 'object' && !Array.isArray(value) ? { ...(value as CloudObject) } : {};
 }
 
 // ---------------------------------------------------------------------------
@@ -856,7 +940,7 @@ function sessionChanged() {
   const next = user ? { token: user.token, account: accountOf(user) } : null;
   if (next?.token === session?.token) {
     /* The same session can change how it names its account: a sign-in response carries no
-       `id`, so the account is its username until `get_user` merges the id in. The pending
+       `id`, so the account is its username until `GET /me` merges the id in. The pending
        record is keyed by that name, and a reload — which starts from the id — used to drop every
        change still unconfirmed under the username (review P2-F2). Carry them across. */
     if (next && session && next.account !== session.account) {
@@ -887,9 +971,8 @@ function sessionChanged() {
   const effects = new Set<SettingEffect>();
   if (!next) {
     /* Developer mode is the account's, not the device's: the backend grants it per account
-       (`is_developer`), and a signed-out visitor is not a developer. The original front end kept
-       the flag through a sign-out, so the developer filter stayed on for whoever used the device
-       next. The gate below then puts the filter back to 完全安全. */
+       (`developer_access.active`), and a signed-out visitor is not a developer. The gate below
+       then puts the filter back to 完全安全. */
     mirrorDeveloperState(false);
     for (const entry of SYNCED_SETTINGS) {
       if (entry.scope !== 'account' || entry.equals(entry.read(), entry.fallback)) continue;
@@ -914,10 +997,11 @@ export function adoptCloudSettings(token: string, user: AccountRecord, startedAt
      app does not manage, so without a copy there is no base, and a write waits for one. */
   if (!('settings' in user)) return;
   const settings = parseSettingsObject(user.settings);
-  base = { token, settings, startedAt, at: startedAt < baseStaleBefore ? 0 : Date.now() };
+  const revision = typeof user.settings_revision === 'number' ? user.settings_revision : 0;
+  base = { token, settings, revision, startedAt, at: startedAt < baseStaleBefore ? 0 : Date.now() };
   paletteVersion += 1;
   const effects = new Set<SettingEffect>();
-  let changed = mirrorDeveloperState(user.is_developer);
+  let changed = mirrorDeveloperState(developerActiveOf(user));
   const unconfirmed = allPending();
   for (const entry of SYNCED_SETTINGS) {
     if (unconfirmed.has(entry.id) || (changedAt.get(entry.id) ?? 0) >= startedAt) continue;
@@ -1004,15 +1088,31 @@ async function flush() {
     /* Another tab's unconfirmed changes ride along: their values are this tab's stored values,
        and leaving them out would send the cloud's older copy over them. */
     const sent = allPending();
-    const payload = composePayload(current.settings, new Set(sent.keys()));
-    await queueSettingsUpdate(token, async () => {
-      await readEnvelope(await updateSettings(token, { settings: payload }));
-    });
+    let copy = current;
+    const send = (on: NonNullable<typeof base>) =>
+      queueSettingsUpdate(token, () =>
+        updateSettings(token, {
+          settings: composePayload(on.settings, new Set(sent.keys())),
+          expected_revision: on.revision,
+        }),
+      );
+    let stored;
+    try {
+      stored = await send(copy);
+    } catch (error) {
+      /* Another device wrote meanwhile: read its copy, lay the changes over it, and send once more. */
+      if (!isApiError(error) || error.code !== 'PREFERENCES_CONFLICT') throw error;
+      await bridge?.refreshSession(token);
+      if (readToken() !== token) return;
+      if (!base || base.token !== token || base.revision === copy.revision) throw error;
+      copy = base;
+      stored = await send(copy);
+    }
     if (readToken() !== token) return;
     for (const [id, at] of sent) if ((pending.get(id) ?? Number.POSITIVE_INFINITY) <= at) pending.delete(id);
     persistPending(sent);
-    base = { ...current, settings: payload, at: Date.now() };
-    bridge?.writeSession(token, payload);
+    base = { ...copy, settings: stored.settings, revision: stored.revision, at: Date.now() };
+    bridge?.writeSession(token, stored.settings);
     failures = 0;
     setState(pending.size ? 'saving' : 'idle');
     if (pending.size) flushAgain = true;
@@ -1022,10 +1122,13 @@ async function flush() {
     setState('failed');
     if (failures === 1) notifier(SYNC_FAILED_MESSAGE);
     clearTimer();
-    timer = setTimeout(() => {
-      timer = null;
-      void flush();
-    }, Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** (failures - 1)));
+    timer = setTimeout(
+      () => {
+        timer = null;
+        void flush();
+      },
+      Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** (failures - 1)),
+    );
   } finally {
     flushing = false;
     if (flushAgain) {
@@ -1058,6 +1161,16 @@ export function bindSettingsSync(next: SettingsSyncBridge): () => void {
   const onStorage = (event: StorageEvent) => {
     if (event.key === null || event.key === LS_KEYS.userInfo) sessionChanged();
     if (event.key === LS_KEYS.settingsSyncPending) pendingChangedElsewhere(event.oldValue, event.newValue);
+    if (event.key === null || event.key === LS_KEYS.detailLayout) {
+      const next = detailLayoutSetting.read();
+      applyDetailLayoutAttribute(next);
+      mirrorCookie(COOKIE_KEYS.detailLayout, next === 'stacked' ? null : next);
+    }
+    if (event.key === null || event.key === LS_KEYS.detailMobileStepButtons) {
+      const next = detailMobileStepButtonsSetting.read();
+      applyDetailMobileStepAttribute(next);
+      mirrorCookie(COOKIE_KEYS.detailMobileStepButtons, next ? null : 'false');
+    }
   };
   const onVisible = () => {
     if (document.visibilityState === 'visible') retrySoon();
@@ -1067,6 +1180,8 @@ export function bindSettingsSync(next: SettingsSyncBridge): () => void {
   window.addEventListener('online', retrySoon);
   document.addEventListener('visibilitychange', onVisible);
   rememberAppearance();
+  applyDetailLayoutAttribute(detailLayoutSetting.read());
+  applyDetailMobileStepAttribute(detailMobileStepButtonsSetting.read());
   /* A device that stored a mirrored setting before its cookie existed gets the cookie now. */
   for (const entry of SYNCED_SETTINGS) {
     if (!entry.cookie) continue;
@@ -1126,7 +1241,11 @@ function subscribeState(listener: () => void) {
 
 /** `failed` while a change made here has not reached the account after a failed attempt. */
 export function useSettingsSyncState(): SettingsSyncState {
-  return useSyncExternalStore(subscribeState, () => state, () => 'idle' as SettingsSyncState);
+  return useSyncExternalStore(
+    subscribeState,
+    () => state,
+    () => 'idle' as SettingsSyncState,
+  );
 }
 
 /** For tests: the engine's view, without React. */

@@ -1,10 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { MdCloudUpload, MdKey, MdStarBorder } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
-import { derpiFaves, faveFolders, sessionUser } from '@/lib/resources';
+import { derpiFaves, faveFolders } from '@/lib/resources';
 import { useScreenStateFor } from '@/lib/screenState';
 import { createPagedSequence } from '@/lib/imageSequence';
 import { useListReveal } from '@/lib/listReveal';
@@ -13,20 +12,28 @@ import { LOOKUP_LIMIT } from '@/lib/api/favorites';
 import { freshIndex, importFavourites } from '@/lib/favoritesActions';
 import { resolveDefaultFolder, settled } from '@/lib/favorites';
 import { useSyncedSetting } from '@/lib/settingsSync';
-import { readToken } from '@/lib/hooks';
+import { readToken, useSession } from '@/lib/hooks';
 import { formatCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
 import Button from '@/components/Button';
+import ButtonLink from '@/components/ButtonLink';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import FailedTurnHold from '@/components/FailedTurnHold';
 import ImageGridSkeleton from '@/components/ImageGridSkeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import MasonryGrid from '@/components/MasonryGrid';
 import Pagination from '@/components/Pagination';
+import Skeleton from '@/components/Skeleton';
 import { showToast } from '@/components/Toast';
 import { WithheldNotice, useDeviceRules } from '@/components/favorites/FaveGrid';
 import ImportDialog from '@/components/favorites/ImportDialog';
-import { completeProgress, progressLanding, runSummary, type ProgressState } from '@/components/favorites/ProgressDialog';
+import {
+  completeProgress,
+  progressLanding,
+  runSummary,
+  type ProgressState,
+} from '@/components/favorites/ProgressDialog';
 import { settingsHref } from '@/app/settings/tabs';
 
 /** Derpibooru's own page size: one search a page. */
@@ -39,8 +46,8 @@ function importSentence(
 ): [string, 'success' | 'warning' | 'error'] {
   const failed = result.failed.length;
   if (failed > 0 && result.imported.length === 0) return [apiErrorMessage(result.failed[0].error, '导入失败'), 'error'];
-  const text = `${stopped ? '已停止，' : ''}已导入 ${result.imported.length} 张${failed > 0 ? `，${failed} 张失败` : ''}`;
-  return [text, failed > 0 ? 'warning' : 'success'];
+  const summary = runSummary('已导入', result.imported.length, failed);
+  return [stopped ? `已停止：${summary}` : summary, failed > 0 ? 'warning' : 'success'];
 }
 
 /**
@@ -49,20 +56,33 @@ function importSentence(
  * it withheld. A missing key is its own state, pointing at the binding in 账户.
  *
  * 导入本页到云端 is the original front end's import: the page's pictures that are not PicPony
- * favourites yet, after a confirm with the count, into the default folder or a chosen one, one at
- * a time and spaced as it spaced them, with progress and 停止 (`importFavourites`).
+ * favourites yet, after a confirm with the count, into the default folder or a chosen one, in
+ * batches, with progress and 停止 (`importFavourites`).
  */
 export default function DerpiPane({ token, active }: { token: string; active: boolean }) {
-  const router = useRouter();
-  const session = useResource(sessionUser, { token });
-  const key = session.data?.kind === 'ok' ? session.data.user.api_key : undefined;
-  const apiKey = session.data ? (typeof key === 'string' && key ? key : null) : undefined;
+  const { user, ready } = useSession();
+  const apiKey = ready
+    ? typeof user?.derpiApiKey === 'string' && user.derpiApiKey
+      ? user.derpiApiKey
+      : null
+    : undefined;
   const [page, setPage] = useScreenStateFor('favorites:derpi', token, 1);
-  const read = useResource(derpiFaves, apiKey ? { apiKey, page } : SKIP, { keepPrevious: apiKey ?? '' });
+  const read = useResource(derpiFaves, apiKey ? { apiKey, page } : SKIP, {
+    keepPrevious: apiKey ?? '',
+  });
   const rules = useDeviceRules();
 
   const data = read.data;
-  const shown = useMemo(() => (data ? rules.withhold(data.images, data.images.map((image) => image.id)) : undefined), [data, rules]);
+  const shown = useMemo(
+    () =>
+      data
+        ? rules.withhold(
+            data.images,
+            data.images.map((image) => image.id),
+          )
+        : undefined,
+    [data, rules],
+  );
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PER_PAGE)) : 1;
 
   const [dataPage, setDataPage] = useState(page);
@@ -77,7 +97,12 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
     async (target: number) => {
       if (!apiKey) return [];
       const result = await derpiFaves.read({ apiKey, page: target });
-      return rules.withhold(result.images, result.images.map((image) => image.id)).images.map((image) => image.id);
+      return rules
+        .withhold(
+          result.images,
+          result.images.map((image) => image.id),
+        )
+        .images.map((image) => image.id);
     },
     [apiKey, rules],
   );
@@ -93,8 +118,15 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
             pageSize: PER_PAGE,
             fetchPage: async (target) => {
               const result = await derpiFaves.read({ apiKey, page: target });
-              const kept = rules.withhold(result.images, result.images.map((image) => image.id)).images;
-              return { ids: kept.map((image) => image.id), previews: kept, totalPages: Math.max(1, Math.ceil(result.total / PER_PAGE)) };
+              const kept = rules.withhold(
+                result.images,
+                result.images.map((image) => image.id),
+              ).images;
+              return {
+                ids: kept.map((image) => image.id),
+                previews: kept,
+                totalPages: Math.max(1, Math.ceil(result.total / PER_PAGE)),
+              };
             },
             reveal,
           })
@@ -110,7 +142,12 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
   const [checking, setChecking] = useState(false);
   const [progress, setProgress] = useState<ProgressState | null>(null);
   const run = useRef<AbortController | null>(null);
-  useEffect(() => () => { run.current?.abort(); }, []);
+  useEffect(
+    () => () => {
+      run.current?.abort();
+    },
+    [],
+  );
 
   const startImport = async () => {
     if (!images || checking || progress) return;
@@ -119,7 +156,7 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
     setChecking(false);
     if (readToken() !== token) return;
     if (!outcome.ok) {
-      showToast(apiErrorMessage(outcome.error, '收藏读取失败'), 'error');
+      showToast(apiErrorMessage(outcome.error, '收藏加载失败'), 'error');
       return;
     }
     const known = new Set(outcome.value.ids);
@@ -163,29 +200,19 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
   const defaultFolderId = folders.length > 0 ? resolveDefaultFolder(folders, stored).id : stored.id;
 
   if (apiKey === undefined) {
-    if (session.error) {
-      return (
-        <ErrorRetry
-          size="pane"
-          title="账号信息加载失败"
-          message={apiErrorMessage(session.error)}
-          onRetry={isRetryable(session.error) ? session.refresh : undefined}
-        />
-      );
-    }
-    return <ImageGridSkeleton count={PER_PAGE} entrance={false} />;
+    return <PageLoadingIndicator size="pane" indicatorSize="lg" holdFooter label="正在加载账号信息…" />;
   }
   if (apiKey === null) {
     return (
       <EmptyState
         size="pane"
         icon={<MdKey size={ICON.display} />}
-        title="未绑定 API Key"
-        description="绑定 Derpibooru 的 API Key 后，你在 Derpibooru 上的收藏会显示在这里"
+        title="需要绑定 API Key"
+        description="绑定后可查看你在 Derpibooru 的收藏"
         action={
-          <Button variant="tonal" onClick={() => router.push(settingsHref('account'), { scroll: false })}>
+          <ButtonLink href={settingsHref('account')} variant="tonal">
             前往设置
-          </Button>
+          </ButtonLink>
         }
       />
     );
@@ -201,7 +228,14 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
         />
       );
     }
-    return <ImageGridSkeleton count={PER_PAGE} entrance={false} />;
+    return (
+      <div data-page-loading="">
+        <div className="mb-4 flex min-h-10 items-center" aria-hidden="true">
+          <Skeleton className="h-4 w-20" />
+        </div>
+        <ImageGridSkeleton entrance={false} />
+      </div>
+    );
   }
 
   const failedTurn = read.isPrevious && Boolean(read.error);
@@ -232,19 +266,12 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
         shown.filtered > 0 ? (
           <EmptyState size="pane" title="本页没有可显示的图片" />
         ) : (
-          <EmptyState
-            size="pane"
-            icon={<MdStarBorder size={ICON.display} />}
-            title="Derpibooru 上还没有收藏"
-            description="在 Derpibooru 上收藏的图片会显示在这里"
-          />
+          <EmptyState size="pane" icon={<MdStarBorder size={ICON.display} />} title="暂无收藏" />
         )
       ) : (
         <div
           ref={setRows}
-          className={`transition-opacity duration-standard ease-[var(--ease-standard)] ${
-            turning ? 'pointer-events-none opacity-50' : 'opacity-100'
-          }`}
+          className={`transition-opacity spring-default-effects ${turning ? 'paging-dim' : 'opacity-100'}`}
         >
           <MasonryGrid images={shown.images} entrance={false} sequence={sequence} listKey={listKey} />
         </div>
@@ -256,7 +283,7 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
           onPageChange={setPage}
           onPrefetchPage={(next) => derpiFaves.prefetch({ apiKey, page: next })}
           disabled={turning}
-          className="mt-8 mb-4"
+          className="mt-8"
         />
       )}
       <FailedTurnHold failed={failedTurn} rows={rows} failure={failureRef} />

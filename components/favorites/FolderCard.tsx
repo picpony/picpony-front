@@ -8,7 +8,12 @@ import { formatCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
 import { folderLabel } from '@/lib/favorites';
 import { useFolderLongPress } from '@/lib/favoritesSelection';
-import { rememberFolderOrigin } from '@/lib/folderTransit';
+import { rememberFolderOrigin, warmFolderTransit } from '@/lib/folderTransit';
+import { ANIMATED_MAX_DENSITY, cardImageSource, imageFormatOf, isAnimatedImage } from '@/lib/imageLoader';
+import { estimateCardWidth, MASONRY_CARD_SIZES } from '@/lib/masonry';
+import { useMounted } from '@/lib/overlay';
+import { prefetchRoutePayload } from '@/lib/routePayload';
+import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import { cn } from '@/lib/utils';
 import type { PonyImage } from '@/lib/types/image';
 import type { ProfileFaveFolder } from '@/lib/types/user';
@@ -16,25 +21,30 @@ import Badge from '@/components/Badge';
 import Card from '@/components/Card';
 import CheckGlyph from '@/components/CheckGlyph';
 import FadeInImage from '@/components/FadeInImage';
-import Skeleton from '@/components/Skeleton';
+import { MediaLoadingPlaceholder, PageLoadingIndicator } from '@/components/LoadingIndicator';
 
-/* Two columns on a phone, three from `sm`, four from `lg` — the gallery's own steps and its
-   8/16px gaps, as the profile's 收藏夹 tab lays its folders out. */
-export const FOLDER_GRID = 'grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4';
-const COVER_SIZES = '(min-width: 1024px) 248px, (min-width: 640px) 33vw, 50vw';
+/* Two columns on a narrow container, three from 520px, four from 820px — matching `MasonryGrid`'s
+   container thresholds so the docked desktop drawer never squeezes cards into narrow strips. */
+export const FOLDER_GRID =
+  'grid grid-cols-2 gap-2 @[520px]/folders:grid-cols-3 @[520px]/folders:gap-4 @[820px]/folders:grid-cols-4';
 
 /**
  * A folder's cover: its newest picture, or `null` for the plain face. Nothing the viewer's
  * settings withhold arrives (the read is a search); a spoilered picture is not drawn, since a
- * cover has no reveal; a video has no still Derpibooru serves; a GIF's own small rendition is
- * its cover.
+ * cover has no reveal; a video has no still Derpibooru serves; still and animated pictures share
+ * `ImageCard`'s exact rendition selection so opening/closing a folder reuses the cached bitmap
+ * without reloading.
  */
-export function folderCoverSource(image: PonyImage | undefined, spoilered: boolean): string | null {
+export function folderCoverSource(
+  image: PonyImage | undefined,
+  spoilered: boolean,
+  targetWidth?: number,
+): string | null {
   if (!image || spoilered) return null;
-  const format = (image.format || '').toUpperCase();
+  const format = imageFormatOf(image);
   if (format === 'WEBM' || format === 'MP4') return null;
-  const representations = image.representations;
-  return (format === 'GIF' ? representations?.thumb : representations?.medium || representations?.small) || null;
+  const animated = isAnimatedImage(image, format);
+  return cardImageSource(image, { animated, targetWidth }) || null;
 }
 
 export interface FolderCardSelection {
@@ -51,8 +61,7 @@ export interface FolderCardSelection {
  * to the folder's page, so it can be middle-clicked, copied and long-pressed like any link. The
  * one folder card in the app: /favorites' grid and a profile's 收藏夹 tab both render it.
  *
- * Two controls can sit over it, both **siblings** of the link and never inside it (AGENTS: no
- * interactive element inside another): `menu`, the folder's own commands at the caption's
+ * Two controls can sit over it, both **siblings** of the link and never inside it (docs/design/primitives.md#buttons-icons-and-semantics): `menu`, the folder's own commands at the caption's
  * trailing edge, and in the folder batch mode the card's checkbox, laid over the whole card while
  * the link under it is `inert`. The card is their containing block, wherever it is rendered —
  * render it inside an `li` of `FOLDER_GRID`.
@@ -87,14 +96,32 @@ export const FolderCard = memo(function FolderCard({
   selection?: FolderCardSelection;
 }) {
   const router = useRouter();
+  const mounted = useMounted();
   const spoilers = useSpoilerMatch(cover?.tags);
-  const src = folderCoverSource(cover, spoilers.length > 0);
+  const format = cover ? imageFormatOf(cover) : '';
+  const animated = cover ? isAnimatedImage(cover, format) : false;
+  const animatedTargetWidth =
+    animated && mounted
+      ? estimateCardWidth(window.innerWidth) * Math.min(window.devicePixelRatio || 1, ANIMATED_MAX_DENSITY)
+      : undefined;
+  const waitingForAnimatedRendition = animated && !mounted && spoilers.length === 0;
+  const src = waitingForAnimatedRendition ? '' : folderCoverSource(cover, spoilers.length > 0, animatedTargetWidth);
   const name = folderLabel(folder);
   const linkRef = useRef<HTMLAnchorElement>(null);
   const checkboxRef = useRef<HTMLButtonElement>(null);
   const selecting = selection?.active ?? false;
   const selected = selection?.selected ?? false;
-  const longPress = useFolderLongPress(selection?.selectable && !selecting ? () => selection.onLongPress?.(folder.id) : undefined);
+  const intent = useIntentPrefetch(
+    selecting
+      ? null
+      : () => {
+          prefetchRoutePayload(href);
+          warmFolderTransit();
+        },
+  );
+  const longPress = useFolderLongPress(
+    selection?.selectable && !selecting ? () => selection.onLongPress?.(folder.id) : undefined,
+  );
 
   /* The face the mode leaves with; brought up to date once the fade is over, out of sight. */
   const [shownSelected, setShownSelected] = useState(selected);
@@ -107,13 +134,23 @@ export const FolderCard = memo(function FolderCard({
     setPopped(selected && selecting);
   }
 
-  /* A plain click navigates in the app, without the router's own scroll (AGENTS: one owner), and
+  /* A plain click navigates in the app, without the router's own scroll (docs/scrolling.md#scroll-ownership), and
      names the card the page grows out of. */
   const navigate = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
     event.preventDefault();
     const card = event.currentTarget.closest<HTMLElement>('[data-folder-card]');
-    if (card) rememberFolderOrigin(href, card);
+    const seed =
+      cover && src ? { id: cover.id, src, width: cover.width || 1, height: cover.height || 1, animated } : undefined;
+    if (card) rememberFolderOrigin(href, card, seed);
     router.push(href, { scroll: false });
   };
 
@@ -130,33 +167,49 @@ export const FolderCard = memo(function FolderCard({
   }, [selecting]);
 
   return (
-    <div {...longPress} data-folder-card={href} className="relative">
+    <div {...longPress} data-folder-card={href} className="relative flex h-full flex-col">
       <Card
         ref={linkRef}
         as="a"
         href={href}
+        {...intent}
+        onPointerDown={(event) => {
+          if (!selecting) intent.onPointerDown(event);
+        }}
         onClick={navigate}
         variant="filled"
         padding="none"
         interactive
-        className="overflow-hidden"
+        className="flex flex-1 flex-col overflow-hidden"
       >
-        <span className="relative block aspect-4/3 w-full bg-surface-container-high">
+        <span
+          data-folder-cover={folder.latestImageId ?? undefined}
+          className="relative block aspect-4/3 w-full bg-surface-container-high"
+        >
           {src ? (
-            <FadeInImage src={src} alt="" fill sizes={COVER_SIZES} className="object-cover" />
-          ) : coverPending ? (
-            <Skeleton className="absolute inset-0 rounded-none" />
+            <FadeInImage
+              src={src}
+              alt=""
+              fill
+              sizes={MASONRY_CARD_SIZES}
+              quality={82}
+              unoptimized={animated}
+              proxyThumb
+              className="object-cover"
+            />
+          ) : coverPending || waitingForAnimatedRendition ? (
+            <MediaLoadingPlaceholder />
           ) : (
             <span className="flex h-full items-center justify-center text-on-surface-variant" aria-hidden="true">
               {folder.isMain ? <MdFolderSpecial size={ICON.large} /> : <MdFolder size={ICON.large} />}
             </span>
           )}
         </span>
-        <span className={cn('flex flex-col gap-0.5 py-2.5 pl-3', menu ? 'pr-12' : 'pr-3')}>
+        <span className={cn('flex flex-1 flex-col gap-0.5 py-2.5 pl-3', menu ? 'pr-12' : 'pr-3')}>
           <span className="truncate text-title-s text-on-surface" title={name}>
             {name}
           </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-body-s text-on-surface-variant">
+          <span className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-body-s text-on-surface-variant">
             <span className="tabular-nums">{formatCount(folder.itemCount)} 张</span>
             {badges}
           </span>
@@ -186,7 +239,8 @@ export const FolderCard = memo(function FolderCard({
           data-ripple=""
           onClick={(event) => selection.onToggle(folder.id, event.shiftKey)}
           onTransitionEnd={(event) => {
-            if (!selecting && event.target === event.currentTarget && event.propertyName === 'opacity') setShownSelected(selected);
+            if (!selecting && event.target === event.currentTarget && event.propertyName === 'opacity')
+              setShownSelected(selected);
           }}
           className={cn(
             'group absolute inset-0 z-10 block overflow-hidden rounded-md select-none touch-manipulation',
@@ -219,7 +273,9 @@ export const FolderCard = memo(function FolderCard({
                   strokeDasharray: '10.5',
                   strokeDashoffset: ticked ? 0 : 10.5,
                   className: 'spring-fast-effects transition-[stroke-dashoffset]',
-                  style: { transitionDelay: ticked ? 'var(--transition-duration-press)' : '0ms' },
+                  style: {
+                    transitionDelay: ticked ? 'calc(var(--motion-base-handoff) * var(--motion-scale))' : '0ms',
+                  },
                 }}
               />
             )}
@@ -244,19 +300,7 @@ export function FolderBadges({ isDefault, isPublic }: { isDefault: boolean; isPu
   );
 }
 
-/** The cards' own shape while the list loads: a 4:3 cover and two lines. */
-export function FolderGridSkeleton({ count = 4 }: { count?: number }) {
-  return (
-    <ul className={FOLDER_GRID} data-page-loading="" aria-hidden="true">
-      {Array.from({ length: count }, (_, index) => (
-        <li key={index} className="overflow-hidden rounded-md bg-surface-container-highest">
-          <Skeleton className="aspect-4/3 w-full rounded-none" delay={index * 80} />
-          <div className="flex flex-col gap-1.5 px-3 py-3">
-            <Skeleton className="h-4 w-3/5" delay={index * 80 + 40} />
-            <Skeleton className="h-3.5 w-2/5" delay={index * 80 + 80} />
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
+/** Placeholder while the folder list's count and items are unknown. */
+export function FolderGridSkeleton() {
+  return <PageLoadingIndicator size="pane" indicatorSize="lg" holdFooter label="正在加载收藏夹…" />;
 }

@@ -14,5 +14,5 @@ export function useMaintenanceStatus(initial: boolean): boolean {
 
 export function useSemanticConfig(initial: SemanticSearchConfig): SemanticSearchConfig {
   const patch = useSavedStatus().semantic;
-  return useMemo(() => patch ? { ...initial, ...patch } : initial, [initial, patch]);
+  return useMemo(() => (patch ? { ...initial, ...patch } : initial), [initial, patch]);
 }

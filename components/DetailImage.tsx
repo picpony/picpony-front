@@ -13,21 +13,17 @@ import {
 } from 'react';
 import { MdFullscreen, MdRefresh } from 'react-icons/md';
 import IconButton from './IconButton';
-import Skeleton from './Skeleton';
+import { MediaLoadingPlaceholder } from './LoadingIndicator';
 import ErrorRetry from './ErrorRetry';
-import { getHeroMediaRenderedWidth, getHeroMediaResponsiveSizes } from '@/lib/hero/geometry';
+import { getHeroMediaResponsiveSizes } from '@/lib/hero/geometry';
 import { HERO_PREVIEW_FALLBACK_MS } from '@/lib/hero/constants';
-import {
-  getRawImageUrl,
-  OPTIMIZER_ACTIVE,
-  resolveNextAttempt,
-  type ImageTier,
-  type LoadAttempt,
-} from '@/lib/imageLoader';
+import { isDetailFinalOptimized, shouldBypassImageOptimization } from '@/lib/detailFinalSource';
+import { getRawImageUrl, resolveNextAttempt, type ImageTier, type LoadAttempt } from '@/lib/imageLoader';
 import { IMAGE_CDN_BASE, IMAGE_WORKER_BASE } from '@/lib/constants';
-import { DURATION } from '@/lib/motionTokens';
+import { SPRING_MS } from '@/lib/spring';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { warmImageHeroFrame } from '@/lib/hero';
+import { getDetailFinalCandidate } from '@/lib/hero/finalWarm';
 import { cn } from '@/lib/utils';
 
 type DetailMediaTargetCallback = (surfaceId: string, target: HTMLDivElement | null) => void;
@@ -74,39 +70,6 @@ type ImagePrefetchLease = {
   release: () => void;
 };
 
-/**
- * Derpibooru's own derivatives: `large`, `medium`, `small`, the thumbs. These are already
- * size-appropriate files off a CDN, which is what makes running them through `/_next/image` a pure
- * loss — see `shouldBypassImageOptimization`.
- *
- * Matched on the *raw* URL, because the image line may have wrapped it in a proxy's `?url=`.
- */
-const CDN_DERIVATIVE = /\/(?:large|medium|small|tall|thumb|thumb_small|thumb_tiny)\.[a-z0-9]+$/;
-
-/**
- * **The detail's picture is served as-is, not re-encoded — this is the fix for the
- * blur.** The source is already one of Derpibooru's CDN derivatives, sized for
- * exactly this job; running it through `/_next/image` at `q=82` measurably destroys
- * it (a real picture, at identical pixel dimensions: 373KB source → 171KB re-encoded)
- * and costs 3–4 seconds of server CPU per variant. That is why the report was
- * "production is soft, dev is completely fine": dev skips the optimizer. The bytes
- * given up are the right way round — the picture *is* the content — and gallery
- * cards keep the optimizer, where a small card from a large source is a real saving.
- */
-function shouldBypassImageOptimization(src: string) {
-  const raw = getRawImageUrl(src);
-  /* A URL the image line has wrapped is the line's to deliver, never the optimizer's:
-     `remotePatterns` admits only the raw hosts, so `/_next/image` answers it with a 400. It
-     reaches here only for a record with no `large`/`medium` rendition — the `full` / `view_url`
-     fallback, the one detail source that is not a derivative. */
-  if (raw !== src) return true;
-  const pathname = raw.split(/[?#]/, 1)[0].toLowerCase();
-  if (pathname.endsWith('.gif') || pathname.endsWith('.svg') || pathname.endsWith('.apng')) {
-    return true;
-  }
-  return CDN_DERIVATIVE.test(pathname);
-}
-
 /** The line a URL is already on: the worker's, the CDN's, or none (direct). */
 function tierOf(src: string): ImageTier {
   if (src.startsWith(IMAGE_WORKER_BASE)) return 0;
@@ -122,7 +85,7 @@ function tierOf(src: string): ImageTier {
 function firstAttempt(src: string): LoadAttempt {
   return {
     url: src,
-    optimized: OPTIMIZER_ACTIVE && !shouldBypassImageOptimization(src),
+    optimized: isDetailFinalOptimized(src),
     tier: tierOf(src),
     retries: 0,
     giveUp: false,
@@ -142,35 +105,6 @@ interface FinalLadder {
 function freshLadder(src: string, generation = 0): FinalLadder {
   const attempt = firstAttempt(src);
   return { src, attempt, shown: attempt, generation };
-}
-
-function getPrefetchCandidate(
-  srcSet: string | undefined,
-  fallback: string,
-  width: number,
-  height: number,
-) {
-  if (!srcSet || typeof window === 'undefined') return fallback;
-
-  const renderedWidth = getHeroMediaRenderedWidth(
-    { width, height },
-    { width: window.innerWidth, height: window.innerHeight },
-  );
-  const targetWidth = renderedWidth * Math.max(1, window.devicePixelRatio || 1);
-  const candidates = srcSet
-    .split(',')
-    .map((candidate) => {
-      const match = candidate.trim().match(/^(.*)\s+(\d+)w$/);
-      return match ? { url: match[1], width: Number(match[2]) } : null;
-    })
-    .filter((candidate): candidate is { url: string; width: number } => Boolean(candidate))
-    .sort((a, b) => a.width - b.width);
-
-  return (
-    candidates.find((candidate) => candidate.width >= targetWidth)?.url ??
-    candidates.at(-1)?.url ??
-    fallback
-  );
 }
 
 function createImagePrefetchLease(source: string, href: string): ImagePrefetchLease {
@@ -219,6 +153,8 @@ export default function DetailImage({
   onTranslationError,
 }: DetailImageProps) {
   const targetRef = useRef<HTMLDivElement>(null);
+  const finalImgRef = useRef<HTMLImageElement>(null);
+  const previewImgRef = useRef<HTMLImageElement>(null);
   const prefetchLeaseRef = useRef<ImagePrefetchLease | null>(null);
   const sourceRef = useRef({ previewSrc, finalSrc });
   const surfaceIdRef = useRef(surfaceId);
@@ -246,29 +182,45 @@ export default function DetailImage({
   if (ladder.src !== finalSrc) setLadder(current);
   const finalGivenUp = current.attempt.giveUp;
   /* A failure while the device is offline says nothing about the picture: the attempt is held
-     and re-issued when the connection returns, instead of walking the ladder into the plate. */
-  const [heldOffline, setHeldOffline] = useState(false);
+     and re-issued when the connection returns, instead of walking the ladder into the plate.
+     Keyed on `finalSrc` so stepping or a fresh URL never inherits a stale offline hold. */
+  const [heldOfflineSrc, setHeldOfflineSrc] = useState<string | null>(null);
+  const heldOffline = heldOfflineSrc === finalSrc;
 
-  /* Whether anything is on screen yet — the placeholder shimmers until then, and leaves one
+  /* Whether anything is on screen yet — the placeholder holds until then, and leaves one
      fade later (the wall-clock rule: a timer bounding a motion takes the slowest speed). */
   const [painted, setPainted] = useState<{ src: string; at: 'preview' | 'final' } | null>(null);
   const isPainted = painted?.src === finalSrc;
   const [placeholderGone, setPlaceholderGone] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    /* Synchronously suppress the loading placeholder before first paint when either layer is
+       already decoded in browser cache (Hero handoff, revisit, or cached step). Hero readiness
+       callbacks still wait for `decode()` + `rAF` in `markPreviewDecoded`/`markFinalDecoded`. */
+    const finalEl = finalImgRef.current;
+    const previewEl = previewImgRef.current;
+    if (finalEl && decodedIn(finalEl)) {
+      setPainted({ src: finalSrc, at: 'final' });
+      setPlaceholderGone(finalSrc);
+    } else if (previewEl && decodedIn(previewEl)) {
+      setPainted((state) => (state?.src === finalSrc ? state : { src: finalSrc, at: 'preview' }));
+      setPlaceholderGone(finalSrc);
+    }
+  }, [finalSrc, previewSrc, current.generation, current.shown.url, mountFinal]);
   useEffect(() => {
     if (!isPainted) return;
     const timer = window.setTimeout(
       () => startTransition(() => setPlaceholderGone(finalSrc)),
-      DURATION.short * 1000 * MOTION_SPEED_SCALE.slow,
+      SPRING_MS.defaultEffects * MOTION_SPEED_SCALE.slow,
     );
     return () => window.clearTimeout(timer);
   }, [finalSrc, isPainted]);
-  const showPlaceholder = placeholderGone !== finalSrc && !finalGivenUp;
+  /* While a Hero flight carries the card's preview (`heroActive && hasPreview`), the flyer and
+     cached preview own the pixels — never paint a contained disc behind a transparent vector. */
+  const showPlaceholder = placeholderGone !== finalSrc && !finalGivenUp && !(heroActive && hasPreview);
 
   /* The translation layer: decoded before it is shown, so the swap is a fade, not a load. */
   const [translationDecoded, setTranslationDecoded] = useState<string | null>(null);
-  const translationVisible = Boolean(
-    translationSrc && showTranslation && translationDecoded === translationSrc,
-  );
+  const translationVisible = Boolean(translationSrc && showTranslation && translationDecoded === translationSrc);
   /* The original stands down once the translation has faded in over it — not before, or the fade
      would dip to the empty box, and not never, or a translation with transparent parts would show
      the original through them. Going back, it is there at once, under the fade out. The timer
@@ -278,7 +230,7 @@ export default function DetailImage({
     if (!translationVisible || !translationSrc) return;
     const timer = window.setTimeout(
       () => setCoveredBy(translationSrc),
-      DURATION.short * 1000 * MOTION_SPEED_SCALE.slow,
+      SPRING_MS.defaultEffects * MOTION_SPEED_SCALE.slow,
     );
     return () => window.clearTimeout(timer);
   }, [translationSrc, translationVisible]);
@@ -293,12 +245,7 @@ export default function DetailImage({
     const readySurfaceId = surfaceIdRef.current;
     const target = targetRef.current;
     const callback = onPreviewReadyRef.current;
-    if (
-      !readySurfaceId ||
-      !target ||
-      !callback ||
-      publishedPreviewSurfaceRef.current === readySurfaceId
-    ) {
+    if (!readySurfaceId || !target || !callback || publishedPreviewSurfaceRef.current === readySurfaceId) {
       return;
     }
     publishedPreviewSurfaceRef.current = readySurfaceId;
@@ -309,12 +256,7 @@ export default function DetailImage({
     const readySurfaceId = surfaceIdRef.current;
     const target = targetRef.current;
     const callback = onFinalReadyRef.current;
-    if (
-      !readySurfaceId ||
-      !target ||
-      !callback ||
-      publishedFinalSurfaceRef.current === readySurfaceId
-    ) {
+    if (!readySurfaceId || !target || !callback || publishedFinalSurfaceRef.current === readySurfaceId) {
       return;
     }
     publishedFinalSurfaceRef.current = readySurfaceId;
@@ -339,18 +281,14 @@ export default function DetailImage({
    * *final* layer on top; then paintability is published — or, if neither layer
    * will ever paint, the terminal answer the flight waits for goes out instead.
    *
-   * **The order is the call order and nothing stronger.** `onPreviewFailed`
-   * schedules a React state update while `markPreviewReady()` publishes
-   * synchronously, so the controller can learn the preview is paintable in the
-   * same task, while the hero-active flag is still set and the final layer is
-   * still transparent. Guaranteeing the order would mean waiting for the flag to
-   * land before publishing — another round trip on the failure path. Against a
-   * 30-second hang, one possibly blank frame is the trade taken here.
+   * Switch the DOM's layer flag before publishing readiness. The parent callback updates
+   * React's matching state, but that commit may be later than the Hero's atomic handoff.
    */
   const markPreviewFailed = useCallback(() => {
     clearPreviewFallback();
     if (previewFailedRef.current) return;
     previewFailedRef.current = true;
+    targetRef.current?.setAttribute('data-image-detail-hero-active', 'false');
     const failedSurfaceId = surfaceIdRef.current;
     if (failedSurfaceId) onPreviewFailedRef.current?.(failedSurfaceId);
     if (finalReadyRef.current) markPreviewReady();
@@ -455,7 +393,28 @@ export default function DetailImage({
     if (heroActive || !finalReadyRef.current) return;
     // Capture a static final frame away from the close intent. GIF/APNG media
     // is intentionally ignored by the warmer and is captured live on return.
-    return warmImageHeroFrame(targetRef.current);
+    /* From an idle callback, not this passive effect: the warmer's first act is to pick the
+       presented layer, which reads computed style, and this effect runs in the commit that
+       makes the routed copy the detail — a forced style flush there was ~55ms at 4× CPU
+       (traced), between the landing and the user's next touch. The capture is for a close
+       that cannot start sooner than a frame or two from now anyway. */
+    const target = targetRef.current;
+    let cancelWarm: (() => void) | null = null;
+    const run = () => {
+      idle = null;
+      cancelWarm = warmImageHeroFrame(target);
+    };
+    let idle: number | null =
+      typeof requestIdleCallback === 'function'
+        ? requestIdleCallback(run, { timeout: 500 })
+        : window.setTimeout(run, 120);
+    return () => {
+      if (idle !== null) {
+        if (typeof cancelIdleCallback === 'function') cancelIdleCallback(idle);
+        else window.clearTimeout(idle);
+      }
+      cancelWarm?.();
+    };
   }, [finalSrc, heroActive]);
 
   useEffect(() => {
@@ -471,10 +430,7 @@ export default function DetailImage({
       loading: 'eager',
       unoptimized: shouldBypassImageOptimization(finalSrc),
     });
-    const lease = createImagePrefetchLease(
-      finalSrc,
-      getPrefetchCandidate(props.srcSet, props.src, width, height),
-    );
+    const lease = createImagePrefetchLease(finalSrc, getDetailFinalCandidate(props.srcSet, props.src, width, height));
     prefetchLeaseRef.current = lease;
 
     return () => {
@@ -488,7 +444,9 @@ export default function DetailImage({
     const { attempt, shown } = current;
     if (attempt === shown || attempt.giveUp) return;
     const timer = window.setTimeout(() => {
-      setLadder((state) => (state.src === finalSrc && state.attempt === attempt ? { ...state, shown: attempt } : state));
+      setLadder((state) =>
+        state.src === finalSrc && state.attempt === attempt ? { ...state, shown: attempt } : state,
+      );
     }, attempt.delayMs);
     return () => window.clearTimeout(timer);
   }, [current, finalSrc]);
@@ -502,9 +460,13 @@ export default function DetailImage({
   useEffect(() => {
     if (!heldOffline && !finalGivenUp) return;
     const onOnline = () => {
-      setHeldOffline(false);
+      setHeldOfflineSrc(null);
       finalFailedRef.current = false;
-      setLadder((state) => (state.attempt.giveUp ? freshLadder(state.src, state.generation + 1) : { ...state, generation: state.generation + 1 }));
+      setLadder((state) =>
+        state.attempt.giveUp
+          ? freshLadder(state.src, state.generation + 1)
+          : { ...state, generation: state.generation + 1 },
+      );
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
@@ -512,13 +474,17 @@ export default function DetailImage({
 
   const handleFinalError = useCallback(() => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      setHeldOffline(true);
+      setHeldOfflineSrc(finalSrc);
       return;
     }
     setLadder((state) => {
       if (state.src !== finalSrc || state.attempt !== state.shown || state.attempt.giveUp) return state;
       const next = resolveNextAttempt(getRawImageUrl(state.src), state.attempt);
-      return { ...state, attempt: next, shown: next.delayMs > 0 && !next.giveUp ? state.shown : next };
+      return {
+        ...state,
+        attempt: next,
+        shown: next.delayMs > 0 && !next.giveUp ? state.shown : next,
+      };
     });
   }, [finalSrc]);
 
@@ -538,11 +504,7 @@ export default function DetailImage({
           if (!decodedIn(element)) return;
         }
         requestAnimationFrame(() => {
-          if (
-            sourceRef.current.finalSrc !== finalSrc ||
-            !element.isConnected ||
-            element.currentSrc !== loadedSrc
-          )
+          if (sourceRef.current.finalSrc !== finalSrc || !element.isConnected || element.currentSrc !== loadedSrc)
             return;
           const lease = prefetchLeaseRef.current;
           if (lease?.source === finalSrc) {
@@ -569,11 +531,7 @@ export default function DetailImage({
           if (!decodedIn(element)) return;
         }
         requestAnimationFrame(() => {
-          if (
-            sourceRef.current.previewSrc !== previewSrc ||
-            !element.isConnected ||
-            element.currentSrc !== loadedSrc
-          )
+          if (sourceRef.current.previewSrc !== previewSrc || !element.isConnected || element.currentSrc !== loadedSrc)
             return;
           markPreviewReady();
           setPainted((state) => (state?.src === finalSrc ? state : { src: finalSrc, at: 'preview' }));
@@ -617,12 +575,23 @@ export default function DetailImage({
       onClick={failedWithNothing ? undefined : onOpen}
     >
       {showPlaceholder && (
-        /* The destination's own shape while nothing is on screen — the box is already at the
-           picture's aspect ratio — rather than a flat plate that pops into a picture. */
-        <Skeleton aria-hidden="true" className="absolute inset-0 rounded-lg" />
+        /* Contained M3E loading indicator in the detail media well while the picture decodes. */
+        <MediaLoadingPlaceholder
+          variant="contained"
+          size="md"
+          paused={isPainted || heldOffline}
+          settled={isPainted}
+          instantHide={hasPreview}
+          quiet={heldOffline}
+          className={cn(
+            'rounded-lg bg-surface-container-low transition-opacity spring-default-effects',
+            isPainted ? 'opacity-0' : 'opacity-100',
+          )}
+        />
       )}
       {finalSrc && mountFinal && !finalGivenUp && (
         <Image
+          ref={finalImgRef}
           key={`${current.generation}:${shown.url}`}
           src={shown.url}
           alt={alt}
@@ -652,6 +621,7 @@ export default function DetailImage({
       )}
       {previewSrc && (
         <Image
+          ref={previewImgRef}
           src={previewSrc}
           alt=""
           aria-hidden="true"
@@ -686,51 +656,55 @@ export default function DetailImage({
         />
       )}
       {failedWithNothing && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-hidden">
+        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-auto p-2">
           <ErrorRetry size="inline" title="图片加载失败" onRetry={retryFinal} />
         </div>
       )}
       {/* Hover veil, and nothing else — `pointer-events-none` so it never eats
           the press the media box below it is listening for. */}
       {!failedWithNothing && <div className="media-hover-scrim pointer-events-none absolute inset-0 z-20" />}
-      {finalGivenUp && isPainted && (
-        /* The full-size file failed on every line, but a softer version is on screen: say so,
-           and offer it again, without taking the picture away. */
-        <IconButton
-          variant="media"
-          icon={<MdRefresh />}
-          aria-label="原图加载失败，重新加载"
-          onClick={(event) => {
-            event.stopPropagation();
-            retryFinal();
-          }}
-          className="absolute bottom-3 left-3 z-30"
-        />
-      )}
-      {/* The zoom affordance is a real control on the media plate, in the corner
-          rather than over the picture, present on compact and touch screens and
-          hover-revealed on desktop — the same rule the gallery captions follow. The box click
-          stays as a pointer convenience; this button is what makes the action
-          reachable from a keyboard (and present on touch, where there is no
-          hover). */}
       {!failedWithNothing && (
-        <IconButton
-          variant="media"
-          icon={<MdFullscreen />}
-          aria-label="放大查看原图"
-          /* Stops the press reaching the media box's own handler underneath, which
-             would open the lightbox a second time in the same tick. */
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpen();
-          }}
-          /* Hidden for the length of a hero flight — see the rule in globals.css. On touch
-             this control stays visible, and `HeroStage`'s
-             landing target renders no children at all, so on a phone the handoff frame was
-             conjuring a 40dp button into the picture's corner out of nothing. */
-          data-image-detail-zoom
-          className="hover-reveal absolute right-3 bottom-3 z-30 cursor-zoom-in"
-        />
+        <div className="pointer-events-none absolute inset-x-3 bottom-3 z-30 flex items-center justify-between gap-2">
+          {finalGivenUp && isPainted ? (
+            /* The full-size file failed on every line, but a softer version is on screen: say so,
+               and offer it again, without taking the picture away. */
+            <IconButton
+              variant="media"
+              icon={<MdRefresh />}
+              aria-label="原图加载失败，重新加载"
+              onClick={(event) => {
+                event.stopPropagation();
+                retryFinal();
+              }}
+              className="pointer-events-auto"
+            />
+          ) : (
+            <span />
+          )}
+          {/* The zoom affordance is a real control on the media plate, in the corner
+              rather than over the picture, present on compact and touch screens and
+              hover-revealed on desktop — the same rule the gallery captions follow. The box click
+              stays as a pointer convenience; this button is what makes the action
+              reachable from a keyboard (and present on touch, where there is no
+              hover). */}
+          <IconButton
+            variant="media"
+            icon={<MdFullscreen />}
+            aria-label="放大查看原图"
+            /* Stops the press reaching the media box's own handler underneath, which
+               would open the lightbox a second time in the same tick. */
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpen();
+            }}
+            /* Hidden for the length of a hero flight — see the rule in globals.css. On touch
+               this control stays visible, and `HeroStage`'s
+               landing target renders no children at all, so on a phone the handoff frame was
+               conjuring a 40dp button into the picture's corner out of nothing. */
+            data-image-detail-zoom
+            className="hover-reveal pointer-events-auto cursor-zoom-in"
+          />
+        </div>
       )}
     </div>
   );

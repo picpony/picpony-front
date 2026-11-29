@@ -29,7 +29,10 @@ export function chineseTagNamesShown(): boolean {
  */
 export function warmTagName(tag: string): Promise<void> {
   if (!chineseTagNamesShown()) return Promise.resolve();
-  return loadTagTranslations([tag]).then(() => {}, () => {});
+  return loadTagTranslations([tag]).then(
+    () => {},
+    () => {},
+  );
 }
 
 /** What one screen knows about the names of its tags, for `tagNameOf`. */

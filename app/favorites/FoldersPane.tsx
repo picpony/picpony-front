@@ -1,8 +1,16 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { MdChecklist, MdCreateNewFolder, MdDeleteOutline, MdDeselect, MdFolder, MdMerge, MdSelectAll, MdTune } from 'react-icons/md';
+import {
+  MdChecklist,
+  MdCreateNewFolder,
+  MdDeleteOutline,
+  MdDeselect,
+  MdFolder,
+  MdMerge,
+  MdSelectAll,
+  MdTune,
+} from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
 import { faveFolders, folderCovers, useBrowsingFingerprint } from '@/lib/resources';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
@@ -17,9 +25,11 @@ import { formatCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
 import { cn } from '@/lib/utils';
 import Button from '@/components/Button';
+import ButtonLink from '@/components/ButtonLink';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import PresenceList from '@/components/PresenceList';
+import Skeleton from '@/components/Skeleton';
 import { showToast } from '@/components/Toast';
 import { useConfirm, usePrompt } from '@/components/ConfirmDialog';
 import SelectionBar, { type SelectionCommand } from '@/components/favorites/SelectionBar';
@@ -37,7 +47,6 @@ import { settingsHref } from '@/app/settings/tabs';
  * A folder page left with Back shrinks back into its card here (`useFolderReturn`).
  */
 export default function FoldersPane({ token, active }: { token: string; active: boolean }) {
-  const router = useRouter();
   const list = useResource(faveFolders, { token });
   const fp = useBrowsingFingerprint();
   const folders = list.data?.folders;
@@ -46,7 +55,9 @@ export default function FoldersPane({ token, active }: { token: string; active: 
   const coverIds = folders
     ? [...new Set(folders.map((folder) => folder.latestImageId).filter((cover): cover is number => cover !== null))]
     : [];
-  const covers = useResource(folderCovers, coverIds.length > 0 ? { ids: coverIds, fp } : SKIP, { keepPrevious: fp });
+  const covers = useResource(folderCovers, coverIds.length > 0 ? { ids: coverIds, fp } : SKIP, {
+    keepPrevious: fp,
+  });
 
   const selectRef = useRef<HTMLButtonElement>(null);
   const createRef = useRef<HTMLButtonElement>(null);
@@ -69,7 +80,10 @@ export default function FoldersPane({ token, active }: { token: string; active: 
   useFolderReturn(rootRef);
   const { prompt, promptDialog } = usePrompt();
   const order = useMemo(() => (folders ?? []).filter((folder) => !folder.isMain).map((folder) => folder.id), [folders]);
-  const selection = useSelectionMode({ order, restoreFocus: () => selectRef.current?.disabled ? createRef.current : selectRef.current });
+  const selection = useSelectionMode({
+    order,
+    restoreFocus: () => (selectRef.current?.disabled ? createRef.current : selectRef.current),
+  });
   const [creating, setCreating] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -97,7 +111,14 @@ export default function FoldersPane({ token, active }: { token: string; active: 
         />
       );
     }
-    return <FolderGridSkeleton />;
+    return (
+      <div data-page-loading="">
+        <div className="mb-4 flex min-h-10 items-center" aria-hidden="true">
+          <Skeleton className="h-4 w-48 max-w-full" />
+        </div>
+        <FolderGridSkeleton />
+      </div>
+    );
   }
 
   const chosen = folders.filter((folder) => selection.selected.has(folder.id));
@@ -107,11 +128,17 @@ export default function FoldersPane({ token, active }: { token: string; active: 
     if (chosen.length === 0 || busy) return;
     const ok = await confirm({
       title: '确认删除收藏夹',
-      message: `确定要删除选中的 ${chosen.length} 个收藏夹及其中的收藏记录吗？此操作不可撤销。`,
+      message: `确定要删除已选的 ${chosen.length} 个收藏夹吗？其中的图片将移入主收藏夹。`,
+      tone: 'danger',
     });
     if (!ok || readToken() !== token) return;
     setBusy(true);
-    const outcome = await settled(deleteFolders(token, chosen.map((folder) => folder.id)));
+    const outcome = await settled(
+      deleteFolders(
+        token,
+        chosen.map((folder) => folder.id),
+      ),
+    );
     setBusy(false);
     if (!outcome.ok) {
       showToast(apiErrorMessage(outcome.error, '删除失败'), 'error');
@@ -124,7 +151,11 @@ export default function FoldersPane({ token, active }: { token: string; active: 
   const merge = async (targetId: number) => {
     const target = folders.find((folder) => folder.id === targetId);
     if (!target) return false;
-    const ok = await confirm({ title: '确认合并收藏夹', message: `确定要将选中的 ${chosen.length} 个收藏夹合并到「${folderLabel(target)}」吗？其余 ${chosen.length - 1} 个收藏夹将被删除。` });
+    const ok = await confirm({
+      title: '确认合并收藏夹',
+      message: `确定要将已选的 ${chosen.length} 个收藏夹合并到「${folderLabel(target)}」吗？其余 ${chosen.length - 1} 个收藏夹将被删除。`,
+      tone: 'danger',
+    });
     if (!ok || readToken() !== token) return false;
     const outcome = await settled(
       mergeFolders(
@@ -145,20 +176,30 @@ export default function FoldersPane({ token, active }: { token: string; active: 
 
   const create = async () => {
     if (creating) return;
-    const name = await prompt({ title: '新建收藏夹', label: '名称', rows: 1, confirmLabel: '创建' });
+    const name = await prompt({
+      title: '新建收藏夹',
+      label: '名称',
+      rows: 1,
+      confirmLabel: '创建',
+    });
     if (!name || readToken() !== token) return;
     setCreating(true);
     const result = await settled(createFolder(token, name));
     setCreating(false);
     if (readToken() !== token) return;
     if (!result.ok) showToast(apiErrorMessage(result.error, '创建失败'), 'error');
-    else showToast(result.value ? `已创建「${name}」` : `已创建「${name}」，收藏夹列表更新失败`, result.value ? 'success' : 'warning');
+    else
+      showToast(
+        result.value ? `已创建「${name}」` : `已创建「${name}」，收藏夹列表更新失败`,
+        result.value ? 'success' : 'warning',
+      );
   };
 
   const barCommands: SelectionCommand[] = [
     {
       value: 'all',
       label: allSelected ? '取消全选' : '全选',
+      maxLabel: '取消全选',
       icon: allSelected ? <MdDeselect /> : <MdSelectAll />,
       onSelect: () => selection.setMany(order, !allSelected),
       disabled: order.length === 0,
@@ -186,14 +227,17 @@ export default function FoldersPane({ token, active }: { token: string; active: 
           column, and below `sm` the actions are their glyphs. Wrapped onto a row of their own on a
           phone, they left a blank band a button tall while the mode hid them (D1-014). */}
       <div className="mb-4 flex min-h-10 items-center gap-4">
-        <p className="min-w-0 flex-1 text-body-m text-on-surface-variant tabular-nums">
+        <p className="min-w-0 flex-1 wrap-anywhere text-body-m text-on-surface-variant tabular-nums">
           共 {formatCount(folders.length)} 个收藏夹 · 默认收藏到「{defaultFolder.name}」
         </p>
         {/* Out of the mode's way on the effects spring, on the bar's own clock — never in one
             frame beside a bar that glides (M1-002). */}
         <div
           inert={selection.active}
-          className={cn('flex shrink-0 items-center gap-2 transition-opacity spring-fast-effects', selection.active && 'opacity-0')}
+          className={cn(
+            'flex shrink-0 items-center gap-2 transition-opacity spring-fast-effects',
+            selection.active && 'opacity-0',
+          )}
         >
           <Button
             ref={createRef}
@@ -220,67 +264,71 @@ export default function FoldersPane({ token, active }: { token: string; active: 
       {!commands.showFaves && (
         <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-body-s text-on-surface-variant">
           <span>公开我的收藏已关闭，个人主页不显示任何收藏夹</span>
-          <Button variant="text" size="xs" icon={<MdTune />} onClick={() => router.push(settingsHref('account'), { scroll: false })}>
+          <ButtonLink href={settingsHref('account')} variant="text" size="xs" icon={<MdTune />}>
             前往设置
-          </Button>
+          </ButtonLink>
         </div>
       )}
-      {Boolean(list.error) && <ErrorRetry size="inline" title="收藏夹更新失败" message={apiErrorMessage(list.error)}
-        onRetry={isRetryable(list.error) ? list.refresh : undefined} />}
-      {folders.length === 0 ? (
-        <EmptyState
-          size="pane"
-          icon={<MdFolder size={ICON.display} />}
-          title="还没有收藏夹"
-          description="在图片详情页点一下收藏，就会出现在这里"
+      {Boolean(list.error) && (
+        <ErrorRetry
+          size="inline"
+          className="mb-4"
+          title="收藏夹更新失败"
+          message={apiErrorMessage(list.error)}
+          onRetry={isRetryable(list.error) ? list.refresh : undefined}
         />
+      )}
+      {folders.length === 0 ? (
+        <EmptyState size="pane" icon={<MdFolder size={ICON.display} />} title="暂无收藏夹" />
       ) : (
         /* A folder deleted or merged away fades where it was while the cards after it glide into
            their new cells, and a new one grows into its own — the grid never reflows in a frame
            (M1-006). */
-        <PresenceList
-          ref={presence}
-          items={folders}
-          getKey={(folder: FaveFolder) => folder.id}
-          variant="grid"
-          /* The main folder cannot be deleted, so a card is always left; should none be, 新建. */
-          fallbackFocus={() => createRef.current}
-        >
-          {(entries, ref) => (
-            <ul ref={ref} className={FOLDER_GRID}>
-              {entries.map(({ item: folder, key }) => (
-                <li key={key} data-presence-key={key} className="min-w-0">
-                  <FolderCard
-                    folder={folder}
-                    href={faveFolderHref(folder.id)}
-                    cover={folder.latestImageId !== null ? covers.data?.[folder.latestImageId] : undefined}
-                    coverPending={folder.latestImageId !== null && covers.data === undefined && !covers.error}
-                    badges={
-                      <FolderBadges
-                        isDefault={folder.id === defaultFolder.id}
-                        isPublic={commands.showFaves && isFolderPublic(folder.id, commands.publicIds)}
-                      />
-                    }
-                    menu={
-                      <FolderMenuButton
-                        folder={folder}
-                        items={commands.itemsFor(folder)}
-                        onSelect={(command) => void commands.run(folder, command)}
-                      />
-                    }
-                    selection={{
-                      active: selection.active,
-                      selected: selection.selected.has(folder.id),
-                      selectable: !folder.isMain,
-                      onToggle: selection.toggle,
-                      onLongPress: selection.enter,
-                    }}
-                  />
-                </li>
-              ))}
-            </ul>
-          )}
-        </PresenceList>
+        <div className="@container/folders">
+          <PresenceList
+            ref={presence}
+            items={folders}
+            getKey={(folder: FaveFolder) => folder.id}
+            variant="grid"
+            /* The main folder cannot be deleted, so a card is always left; should none be, 新建. */
+            fallbackFocus={() => createRef.current}
+          >
+            {(entries, ref) => (
+              <ul ref={ref} className={FOLDER_GRID}>
+                {entries.map(({ item: folder, key }) => (
+                  <li key={key} data-presence-key={key} className="grid min-w-0">
+                    <FolderCard
+                      folder={folder}
+                      href={faveFolderHref(folder.id)}
+                      cover={folder.latestImageId !== null ? covers.data?.[folder.latestImageId] : undefined}
+                      coverPending={folder.latestImageId !== null && covers.data === undefined && !covers.error}
+                      badges={
+                        <FolderBadges
+                          isDefault={folder.id === defaultFolder.id}
+                          isPublic={commands.showFaves && isFolderPublic(folder.id, commands.publicIds)}
+                        />
+                      }
+                      menu={
+                        <FolderMenuButton
+                          folder={folder}
+                          items={commands.itemsFor(folder)}
+                          onSelect={(command) => void commands.run(folder, command)}
+                        />
+                      }
+                      selection={{
+                        active: selection.active,
+                        selected: selection.selected.has(folder.id),
+                        selectable: !folder.isMain,
+                        onToggle: selection.toggle,
+                        onLongPress: selection.enter,
+                      }}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </PresenceList>
+        </div>
       )}
       <SelectionBar
         active={selection.active}

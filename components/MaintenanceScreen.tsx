@@ -2,14 +2,15 @@
 
 import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { MdConstruction } from 'react-icons/md';
+import { MdConstruction } from '@/components/icons/shell';
 import Button from './Button';
+import ScrollArea from './ScrollArea';
 import StatusView from './StatusView';
 import { useAuthModal } from './AuthModal';
 import { COOKIE_KEYS } from '@/lib/constants';
 import { clearUserInfo, useSession } from '@/lib/hooks';
-import { picponyRequest, readJson } from '@/lib/api/http';
-import type { SiteStatusResponse } from '@/lib/types/site';
+import { api } from '@/lib/api/http';
+import type { MaintenanceStatus } from '@/lib/types/site';
 import { ICON } from '@/lib/icons';
 
 /**
@@ -20,14 +21,15 @@ import { ICON } from '@/lib/icons';
  * and nothing behind it starts a request the backend would refuse. **Staff keep the app**, with
  * `MaintenanceNotice` in its chrome saying why nobody else can see it.
  *
- * Who is staff is the backend's answer, not a role this device remembers: the status document
- * read *with the session's token* carries `is_admin`. The server cannot send that token, so it
+ * Who is staff is the backend's answer, not a role this device remembers: the session's own
+ * `GET /me` role (`admin` / `super_admin`, the roles the backend's admin routes accept), read
+ * beside the public `GET /maintenance-status`. The server cannot send that token, so it
  * goes by `COOKIE_KEYS.maintenanceStaff`, a hint this module writes from that answer and keeps
  * honest from both sides — the screen promotes a session the backend calls staff, the notice
  * demotes one it does not.
  */
 
-const DEFAULT_MESSAGE = '服务器正在升级维护，暂时无法访问。给您带来的不便，敬请谅解。';
+const DEFAULT_MESSAGE = '服务器正在维护，暂时无法访问';
 /** How often an open maintenance screen asks whether maintenance is over. */
 const RECHECK_MS = 60_000;
 const HINT_MAX_AGE_S = 30 * 24 * 60 * 60;
@@ -37,18 +39,24 @@ interface SiteAccess {
   staff: boolean;
 }
 
-/** The status document as this session sees it. `null` when it could not be read. */
+const STAFF_ROLES = new Set(['admin', 'super_admin']);
+
+/**
+ * The status as this device sees it, `null` when it could not be read. The status itself is
+ * public (`GET /maintenance-status`, `site::public_maintenance`), so a visitor's screen can notice
+ * that maintenance is over; whether the session is staff is its own `GET /me` role, asked only
+ * when there is a session.
+ */
 async function readSiteAccess(token: string | null, signal: AbortSignal): Promise<SiteAccess | null> {
   try {
-    const res = await picponyRequest('get_maintenance_status', {
-      token: token ?? undefined,
-      query: { _t: Date.now() },
-      signal,
-    });
-    if (!res.ok) return null;
-    const body = await readJson<SiteStatusResponse>(res);
-    if (body?.success !== true) return null;
-    return { maintenance: body.maintenance_mode === true, staff: body.is_admin === true };
+    const [status, me] = await Promise.all([
+      api<MaintenanceStatus>('GET', '/maintenance-status', { signal, cache: 'no-store' }),
+      token ? api<{ user: { role: string } }>('GET', '/me', { token, signal, cache: 'no-store' }) : null,
+    ]);
+    return {
+      maintenance: status.maintenance_mode,
+      staff: me !== null && STAFF_ROLES.has(me.user.role),
+    };
   } catch {
     return null;
   }
@@ -141,8 +149,12 @@ export default function MaintenanceScreen({ message }: { message: string }) {
   };
 
   return (
-    <main
-      className="main-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
+    <ScrollArea
+      as="main"
+      axis="y"
+      defer
+      className="os-slot-maintenance flex min-h-0 flex-1"
+      viewportClassName="main-scrollbar flex min-h-0 w-full flex-1 flex-col overflow-y-auto pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
     >
       {/* The screen answers 200 under whatever URL was asked for (a layout cannot set a status),
           so a crawler visiting during maintenance must not index this text as that page's
@@ -155,9 +167,7 @@ export default function MaintenanceScreen({ message }: { message: string }) {
         description={
           <>
             {message || DEFAULT_MESSAGE}
-            <span className="text-body-s mt-2 block">
-              {refused ? '当前登录的账号在维护期间无法访问。' : '请稍后再来，或关注网站公告获取最新通知。'}
-            </span>
+            <span className="text-body-s mt-2 block">{refused ? '当前账号在维护期间无法访问' : '请稍后再试'}</span>
           </>
         }
         action={
@@ -169,7 +179,7 @@ export default function MaintenanceScreen({ message }: { message: string }) {
             {ready &&
               (token ? (
                 <Button variant="text" onClick={signOut}>
-                  退出登录
+                  登出
                 </Button>
               ) : (
                 <Button variant="text" onClick={() => openAuth('login')}>
@@ -179,7 +189,7 @@ export default function MaintenanceScreen({ message }: { message: string }) {
           </div>
         }
       />
-    </main>
+    </ScrollArea>
   );
 }
 

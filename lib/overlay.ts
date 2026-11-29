@@ -1,6 +1,16 @@
 'use client';
 
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react';
 import { getAppScroller } from '@/lib/appScroller';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { useHistoryLayer, type HistoryLayer } from '@/lib/historyLayers';
@@ -34,7 +44,8 @@ export function useMounted(): boolean {
 export function useExitAnimation(isOpen: boolean, durationMs: number): boolean {
   const [rendering, setRendering] = useState(isOpen);
   const everOpened = useRef(isOpen);
-  const hold = Math.round(durationMs * MOTION_SPEED_SCALE.slow);
+  // Add one frame of slack so a slow-speed WAAPI exit started on rAF never clips before its final frame.
+  const hold = Math.round(durationMs * MOTION_SPEED_SCALE.slow) + 24;
 
   useEffect(() => {
     if (isOpen) {
@@ -106,8 +117,8 @@ interface OverlayOptions {
   /**
    * False for a modal surface that covers the page but not the app: focus still enters it on
    * open and returns on close, but Tab may leave it and nothing pulls focus back. The image
-   * detail over a list is the one — the list beneath is `inert`, while the app bar and the
-   * drawer stay live beside it, as they are on the detail's own page.
+   * detail over a list is the one — the covered list is skipped by `skipCoveredTabStops`,
+   * while the app bar and drawer stay live beside it, as they are on the detail's own page.
    */
   containFocus?: boolean;
   /** Portalled siblings that belong to the same surface, e.g. the detail back button. */
@@ -153,8 +164,11 @@ function rootsOf(layer: OverlayLayer): HTMLElement[] {
 }
 
 function available(el: HTMLElement): boolean {
-  return !el.closest('[inert], [hidden], [aria-hidden="true"]') &&
-    el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  return (
+    !el.closest('[inert], [hidden], [aria-hidden="true"]') &&
+    el.getClientRects().length > 0 &&
+    getComputedStyle(el).visibility !== 'hidden'
+  );
 }
 
 function activeLayers(): OverlayLayer[] {
@@ -169,7 +183,11 @@ function focusScope(): { layer: OverlayLayer; roots: HTMLElement[]; contained: b
   const index = active.findLastIndex((layer) => layer.options.current.modal !== false);
   if (index < 0) return null;
   const layer = active[index];
-  return { layer, roots: active.slice(index).flatMap(rootsOf), contained: layer.options.current.containFocus !== false };
+  return {
+    layer,
+    roots: active.slice(index).flatMap(rootsOf),
+    contained: layer.options.current.containFocus !== false,
+  };
 }
 
 /** The scope Tab cycles inside and focus is held in; null where focus may leave. */
@@ -186,33 +204,95 @@ function focusPanel(layer: OverlayLayer): void {
 }
 
 function focusableItems(roots: HTMLElement[]): HTMLElement[] {
-  return Array.from(new Set(roots.flatMap((root) => [
-    ...(root.matches(FOCUSABLE) ? [root] : []),
-    ...root.querySelectorAll<HTMLElement>(FOCUSABLE),
-  ]))).filter((el) => {
+  return Array.from(
+    new Set(
+      roots.flatMap((root) => [
+        ...(root.matches(FOCUSABLE) ? [root] : []),
+        ...root.querySelectorAll<HTMLElement>(FOCUSABLE),
+      ]),
+    ),
+  ).filter((el) => {
     if (el.matches(':disabled') || !available(el)) return false;
     // Native editing hosts are tabbable without a tabindex attribute (their
     // DOM tabIndex property is nevertheless -1). Explicit -1 still opts out.
-    return el.tabIndex >= 0 || (!el.hasAttribute('tabindex') && el.isContentEditable &&
-      !el.parentElement?.isContentEditable);
+    return (
+      el.tabIndex >= 0 || (!el.hasAttribute('tabindex') && el.isContentEditable && !el.parentElement?.isContentEditable)
+    );
   });
+}
+
+/**
+ * The box a popover's rows scroll in, from any element inside the panel — `Popover` marks
+ * it, because the panel itself is the frame around it.
+ */
+export function popoverScrollerOf(within: HTMLElement): HTMLElement {
+  return within.querySelector<HTMLElement>(':scope [data-popover-scroller]') ?? within;
+}
+
+/**
+ * Keep the row a list's cursor is on visible **inside that list**, never by scrolling the
+ * page — `scrollIntoView` walks every ancestor, and on a popover that means the page behind
+ * it moves. Both lists with a cursor need it (`useCombobox`'s `aria-activedescendant` row and
+ * `Select`'s), which is why the arithmetic is here rather than twice.
+ *
+ * **Layout offsets, never rects.** A menu's panel carries a scale transform through its whole
+ * entrance and the search view's box carries a height animation; `getBoundingClientRect`
+ * reports both and `offsetTop` reports neither. Measured against the scaled box, `Select`
+ * revealed the chosen row of twenty 448px short of it. `Popover` makes the scroller the rows'
+ * offset parent; the subtraction is the fallback for a caller whose rows share an outer one.
+ *
+ * The 8dp margin is the row gap's own step, and it leaves a sliver of the next row showing at
+ * each end — what tells the reader the list continues past the cursor.
+ */
+export function revealRow(scroller: HTMLElement, row: HTMLElement, inset = 8): void {
+  const top = row.offsetParent === scroller ? row.offsetTop : row.offsetTop - scroller.offsetTop;
+  const bottom = top + row.offsetHeight;
+  if (top < scroller.scrollTop + inset) scroller.scrollTop = top - inset;
+  else if (bottom > scroller.scrollTop + scroller.clientHeight - inset) {
+    scroller.scrollTop = bottom - scroller.clientHeight + inset;
+  }
 }
 
 /** A portalled menu is last in document order. Tab leaves it relative to its
  *  trigger, not relative to that portal's DOM position. */
-export function moveFocusFrom(
-  anchor: HTMLElement | null,
-  backwards: boolean,
-  exclude?: HTMLElement | null,
-): void {
+export function moveFocusFrom(anchor: HTMLElement | null, backwards: boolean, exclude?: HTMLElement | null): void {
   if (!anchor) return;
   const scope = containingScope();
-  const items = focusableItems(scope?.roots ?? [document.body])
-    .filter((el) => !exclude?.contains(el));
+  const items = focusableItems(scope?.roots ?? [document.body]).filter((el) => !exclude?.contains(el));
   const index = items.indexOf(anchor);
   if (index < 0 || !items.length) return;
   const next = (index + (backwards ? -1 : 1) + items.length) % items.length;
   items[next].focus({ preventScroll: true });
+}
+
+/**
+ * Skip a covered page before Tab's default action can focus (and scroll) it. The detail and
+ * app chrome keep their document order; all other Tab moves, including leaving the document,
+ * remain native. Reuse the overlay's availability checks so hidden and disabled copies are
+ * never chosen. No layout is read inside the covered subtree.
+ */
+export function skipCoveredTabStops(event: KeyboardEvent, covered: HTMLElement): void {
+  if (
+    event.key !== 'Tab' ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    covered.getAttribute('aria-hidden') !== 'true'
+  )
+    return;
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || covered.contains(active)) return;
+  const direction = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+  if (!(active.compareDocumentPosition(covered) & direction)) return;
+  const candidates = focusableItems([document.body]).filter(
+    (element) => active.compareDocumentPosition(element) & direction,
+  );
+  const target = event.shiftKey ? candidates.at(-1) : candidates[0];
+  if (!target || !(covered.compareDocumentPosition(target) & direction)) return;
+  event.preventDefault();
+  target.focus({ preventScroll: true });
 }
 
 function onOverlayKeyDown(event: KeyboardEvent): void {
@@ -232,8 +312,12 @@ function onOverlayKeyDown(event: KeyboardEvent): void {
   const index = items.indexOf(document.activeElement as HTMLElement);
   // The initial focus is normally the panel (tabIndex=-1). Both Tab directions
   // must enter the cycle from there; Shift+Tab must never escape to the page.
-  if (items.length === 0 || index < 0 || (!event.shiftKey && index === items.length - 1) ||
-    (event.shiftKey && index === 0)) {
+  if (
+    items.length === 0 ||
+    index < 0 ||
+    (!event.shiftKey && index === items.length - 1) ||
+    (event.shiftKey && index === 0)
+  ) {
     event.preventDefault();
     const target = event.shiftKey ? items.at(-1) : items[0];
     if (target) target.focus({ preventScroll: true });
@@ -268,10 +352,12 @@ function isModal(layer: OverlayLayer) {
 
 function syncBackground() {
   const root = document.querySelector<HTMLElement>('[data-app-root]');
-  const covered = Boolean(root) && layers.some((layer) => {
-    const panel = layer.panelRef.current;
-    return isModal(layer) && Boolean(panel?.isConnected) && !root!.contains(panel);
-  });
+  const covered =
+    Boolean(root) &&
+    layers.some((layer) => {
+      const panel = layer.panelRef.current;
+      return isModal(layer) && Boolean(panel?.isConnected) && !root!.contains(panel);
+    });
   if (inertRoot && (inertRoot !== root || !covered)) {
     inertRoot.inert = false;
     inertRoot = null;
@@ -332,11 +418,7 @@ export function subscribeScreenQuiet(listener: () => void): () => void {
  * containment and restoration. Call with `open && mounted && rendering` for portals.
  * Focus waits for a hero's initially hidden destination to become visible.
  */
-export function useOverlayLayer(
-  isOpen: boolean,
-  panelRef: ElementRef,
-  options: OverlayOptions,
-): OverlayLayer {
+export function useOverlayLayer(isOpen: boolean, panelRef: ElementRef, options: OverlayOptions): OverlayLayer {
   const latest = useRef(options);
   const parent = useContext(OverlayLayerContext);
   const historyParent = useMemo(() => {
@@ -354,7 +436,9 @@ export function useOverlayLayer(
     () => ({ panelRef, options: latest, parent, depth: (parent?.depth ?? -1) + 1, history }),
     [panelRef, parent, history],
   );
-  useLayoutEffect(() => { latest.current = options; });
+  useLayoutEffect(() => {
+    latest.current = options;
+  });
   useEffect(() => {
     if (!isOpen) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -376,8 +460,8 @@ export function useOverlayLayer(
         frame = requestAnimationFrame(enter);
         return;
       }
-      if (focusScope()?.layer === layer &&
-        !rootsOf(layer).some((root) => root.contains(document.activeElement))) focusPanel(layer);
+      if (focusScope()?.layer === layer && !rootsOf(layer).some((root) => root.contains(document.activeElement)))
+        focusPanel(layer);
     };
     frame = requestAnimationFrame(enter);
     return () => {
@@ -408,14 +492,23 @@ export function useOverlayLayer(
         if (active instanceof HTMLElement && scope && scope.roots.some((root) => root.contains(active))) return;
         // A hero return exposes the gallery before its old route unmounts. Preserve a
         // new focus choice made there (or in a newer overlay) during that interval.
-        if (active instanceof HTMLElement && active !== document.body && available(active) &&
-          !departingRoots.some((root) => root.contains(active))) return;
+        if (
+          active instanceof HTMLElement &&
+          active !== document.body &&
+          available(active) &&
+          !departingRoots.some((root) => root.contains(active))
+        )
+          return;
         const preferred = latest.current.returnFocus?.();
         const target = preferred ?? previous;
         /* A surface that does not contain focus leaves the rest of the app live, so a control out
            there — the app bar's 登录 under the image detail — is a place focus may return to. */
-        if (target && target !== document.body && available(target) &&
-          (!scope || !scope.contained || scope.roots.some((root) => root.contains(target)))) {
+        if (
+          target &&
+          target !== document.body &&
+          available(target) &&
+          (!scope || !scope.contained || scope.roots.some((root) => root.contains(target)))
+        ) {
           target.focus({ preventScroll: true });
           /* A landing target (a page heading `focusLanding` gave a temporary tabindex) lost that
              tabindex when this dialog took the focus, so focusing it again is a silent no-op.

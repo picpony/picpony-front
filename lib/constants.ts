@@ -1,13 +1,17 @@
-/** PicPony 自有 API 基础路径 (Next.js rewrite to /api.php) */
-export const PICPONY_API_BASE = '/api.php';
-
 /**
- * The same endpoint, absolute, for server code: Node's `fetch` rejects a relative
- * URL outright (the relative form is for the browser, which goes through the route
- * handler that rewrites the backend's `Secure` session cookie). Must stay in step
- * with `UPSTREAM_ORIGIN` in that route handler.
+ * The site's own public origin: the `Origin` / `Referer` the relay allowlists and the
+ * connectivity probe's target. Not the backend's address — server code reaches the Rust backend
+ * through `upstreamOrigin()` (`lib/upstream.server.ts`), and media stays on same-origin `/api/v1/`.
  */
-export const PICPONY_API_ORIGIN = 'https://picpony.top';
+export const SITE_ORIGIN = 'https://picpony.top';
+
+/** The site's own public hosts, shared by rich-text links and message linkification. */
+export const SITE_HOSTS: ReadonlySet<string> = new Set([
+  'picpony.top',
+  'www.picpony.top',
+  'bate.picpony.top',
+  'dev.picpony.top',
+]);
 
 /** Derpibooru (Trixiebooru) API 基础路径 */
 export const DERPIBOORU_API_BASE = 'https://trixiebooru.org/api/v1/json';
@@ -24,12 +28,12 @@ export const PROXY_API_BASE = 'https://picponyapi.147052.xyz/?url=';
 /**
  * The `picpony_api` line, and the path our own handler answers on. The upstream
  * enforces an `Origin` allowlist of `picpony.top` / `www.picpony.top` and 403s
- * everything else, so the browser cannot reach it at all — `app/relay/route.ts`
- * calls it server-side with `PICPONY_API_ORIGIN` as the `Origin`, which is why the
+ * everything else, so the browser cannot reach it at all — `app/api/relay/route.ts`
+ * calls it server-side with `SITE_ORIGIN` as the `Origin`, which is why the
  * client-facing value here is a path rather than a host.
  */
 export const PICPONY_RELAY_UPSTREAM = 'https://cdn.picpony.top/relay';
-export const PICPONY_RELAY_PATH = '/relay';
+export const PICPONY_RELAY_PATH = '/api/relay';
 
 /**
  * The two non-direct image lines, shared by `lib/route.ts` (which decides which
@@ -43,8 +47,8 @@ export const IMAGE_CDN_BASE = 'https://wsrv.nl/?url=';
 /** The fixed thumbnail every image-line probe and the CDN/direct race fetches. */
 export const IMAGE_PROBE_URL = 'https://derpicdn.net/img/2017/12/27/1617129/thumb.png';
 
-/** 搜索引擎图片搜索 API (Next.js rewrite to picpony.top/search-api) */
-export const SEARCH_IMAGE_API = '/search-api/api/upload-search';
+/** 搜索引擎图片搜索 API（由 `app/api/search/[...path]/route.ts` 代理至上游 `search-api`） */
+export const SEARCH_IMAGE_API = '/api/search/api/upload-search';
 
 /**
  * 浏览器 localStorage 中使用的键
@@ -70,9 +74,13 @@ export const LS_KEYS = {
   useHongKongRelay: 'picpony_hk_relay',
   homeSort: 'picpony_default_home_sort',
   searchSort: 'picpony_default_search_sort',
-  /** /search's recent queries, newest first — the original front end's key, so its history carries over. */
+  /** /search's recent queries, newest first. */
   searchHistory: 'trixie_search_history',
   devBannerDismissed: 'picpony_dev_banner_dismissed',
+  /** The last /perf run's report (`lib/perf/report.ts`), so the page shows it again. */
+  perfReport: 'picpony_perf_report',
+  /** /perf's 设备备注 (CPU model etc.), kept between runs. */
+  perfNote: 'picpony_perf_note',
   darkMode: 'darkMode',
   followSystemScheme: 'followSystemPrefersColorScheme',
   sidebarCollapsed: 'sidebar_collapsed',
@@ -82,18 +90,27 @@ export const LS_KEYS = {
   itemsPerPage: 'picpony_items_per_page',
   showTagCounts: 'trixie_show_tag_counts',
   showChineseTags: 'picpony_show_chinese_tags',
+  /** 智能搜索: `false` disables natural-language parsing on /search; absent or `true` enables it when the site offers it. */
+  semanticSearch: 'picpony_semantic_search',
+  /** 图片详情页样式: `split` for 左右分栏; anything else, or nothing, is `stacked` (上下布局). */
+  detailLayout: 'picpony_detail_layout',
+  /** 详情页触控下拉关闭手势: `false` disables pull-to-dismiss; absent or `true` enables it. */
+  detailMobilePullDismiss: 'picpony_detail_mobile_pull_dismiss',
+  /** 详情页触控左右滑动切图手势: `false` disables horizontal swipe stepping; absent or `true` enables it. */
+  detailMobileSwipeStep: 'picpony_detail_mobile_swipe_step',
+  /** 窄屏详情页顶部左右切换按钮: `false` hides narrow-screen step arrows and shifts the detail up; absent or `true` shows them. */
+  detailMobileStepButtons: 'picpony_detail_mobile_step_buttons',
   showUploads: 'picpony_show_uploads',
   showFaves: 'picpony_show_faves',
   showPosts: 'picpony_show_posts',
   showComments: 'picpony_show_comments',
-  /** 隐藏 IP 属地 — the original front end's key. The backend reads it from the synced settings. */
+  /** 隐藏 IP 属地. The backend reads it from the synced settings. */
   hideIpLocation: 'picpony_hide_ip_location',
   emailNotifMessage: 'picpony_email_notif_message',
   emailNotifReply: 'picpony_email_notif_reply',
   /* Favourites (`lib/settingsSync.ts` syncs them as the account's): a tap on 收藏 fills the default
      folder, or opens 收藏到…; the folders shown on the profile (absent: every one); the privacy
-     space — shown, auto-privacy, and how long it stays unlocked after leaving it. The original
-     front end's keys. */
+     space — shown, auto-privacy, and how long it stays unlocked after leaving it. */
   defaultFaveToMain: 'picpony_default_fave_main',
   defaultFaveFolderId: 'picpony_default_fave_folder_id',
   defaultFaveFolderName: 'picpony_default_fave_folder_name',
@@ -110,56 +127,41 @@ export const LS_KEYS = {
   activeHiddenTags: 'trixie_active_hidden_tags',
   /** The tag list whose pictures wear a cover. */
   activeSpoileredTags: 'trixie_active_spoilered_tags',
-  /**
-   * 待定标签库: tags set aside to add to a group later — the original front end's key, so a
-   * library collected there carries over. Device-local (`lib/pendingTags.ts`).
-   */
+  /** 待定标签库: tags set aside to add to a group later. Device-local (`lib/pendingTags.ts`). */
   pendingTags: 'pending_tags',
   palette: 'picpony_palette',
   /**
    * The custom palette as a spec — its seed hex and, unless 自动, its 副色相 (`#e06c9f`,
    * `#e06c9f/triadic`, `#e06c9f/272`; `lib/paletteSpec.ts`) — when `palette` is `custom`. A spec
    * rather than the resolved declarations: the recipe is shared (`lib/paletteRule.ts`) and a
-   * stored *output* would go stale the moment the rule moves. A bare seed is what earlier builds
-   * wrote, and still reads.
+   * stored *output* would go stale the moment the rule moves.
    */
   paletteCustom: 'picpony_palette_custom',
   /** 配色方案: `mono` for 单色; anything else, or nothing, is 多色. */
   paletteHues: 'picpony_palette_hues',
   motion: 'picpony_motion',
   motionSpeed: 'picpony_motion_speed',
-  /** 入场动画: `blocking`, `non-blocking` or `off` (`EntranceMode`); `on`, what builds before the
-   *  three modes wrote, reads as `non-blocking`. */
+  motionCustom: 'picpony_motion_custom',
+  motionEffects: 'picpony_motion_effects',
+  /** 入场动画: `blocking`, `non-blocking` or `off` (`EntranceMode`). */
   entranceMotion: 'picpony_entrance_motion',
   mascotVisible: 'picpony_show_mascot',
   mascotId: 'picpony_mascot_id',
   mascotSizeDesktop: 'picpony_mascot_size_desktop',
   mascotSizeMobile: 'picpony_mascot_size_mobile',
   mascotCollapsed: 'picpony_mascot_collapsed',
-  legacyIntroAnimation: 'picpony_intro_animation_enabled',
-  legacyMascotId: 'picpony_selected_mascot_id',
-  legacyMascotSize: 'picpony_mascot_size',
   assistantStoragePrefix: 'picpony_assistant',
   adminImportPrefix: 'picpony_admin_import',
-  /**
-   * A forum post being written: the prefix of one key per account and per post
-   * (`lib/forumDraft.ts`). The bare key is the original front end's single draft, adopted
-   * once by the first account that opens the composer.
-   */
+  /** A forum post being written: the prefix of one key per account and per post (`lib/forumDraft.ts`). */
   forumDraft: 'forum_post_draft',
   /**
-   * 金币商店的购物车，每账号一份：`{ [account]: [{ id, quantity, name }] }`. The original front
-   * end kept the cart in memory only, so it emptied on reload and — because `handleLogout` did not
-   * clear it — carried one account's items into the next. Stored per account instead, so a reload
-   * keeps your cart and a sign-out cannot hand it to somebody else. Ids, quantities and each
-   * line's name (`components/shop/cartStore.ts`): a price or a stock is the shop's answer, never
-   * ours to remember.
+   * 金币商店的购物车，每账号一份：`{ [account]: [{ id, quantity, name }] }`. Stored per account so
+   * a reload keeps your cart and a sign-out cannot hand it to somebody else. Ids, quantities and
+   * each line's name (`components/shop/cartStore.ts`): a price or a stock is the shop's answer,
+   * never ours to remember.
    */
   shopCart: 'picpony_shop_cart',
-  /**
-   * 访客标识 — the original front end's key, so an id already stored by it is kept. An anonymous
-   * random id (`lib/visitor.ts`), read only by `track_visitor`.
-   */
+  /** 访客标识: an anonymous random id (`lib/visitor.ts`), read only by `POST /api/v1/site-visits`. */
   visitorId: 'picpony_visitor_id',
 } as const;
 
@@ -183,6 +185,8 @@ export const COOKIE_KEYS = {
   spoilerTags: 'spoilerTags',
   sidebarCollapsed: 'sidebarCollapsed',
   palette: 'palette',
+  /** Active time-of-day phase (`SkyPhaseId`) while `palette` is `sky`, for SSR first paint. */
+  skyPhase: 'skyPhase',
   /**
    * The custom palette's spec (seed and 副色相, the storage key's format), so the server can
    * derive its declarations and put them in `<head>` before the first paint instead of
@@ -191,6 +195,10 @@ export const COOKIE_KEYS = {
   paletteCustom: 'paletteCustom',
   /** 配色方案 (`multi` / `mono`), so the server can put `data-palette-hues` on `<html>`. */
   paletteHues: 'paletteHues',
+  /** 图片详情页样式 (`stacked` / `split`), so the server can put `data-detail-layout` on `<html>`. */
+  detailLayout: 'detailLayout',
+  /** 窄屏详情页左右切换按钮 (`false` when hidden), so the server can put `data-detail-mobile-step="off"` on `<html>`. */
+  detailMobileStepButtons: 'detailMobileStepButtons',
   /**
    * 显示隐私空间, so the server draws /favorites' placeholder tab row with the tabs the screen will
    * have: read through `useSyncedSetting`, whose server value is the fallback, it drew two and the
@@ -199,6 +207,8 @@ export const COOKIE_KEYS = {
   showPrivacyFaves: 'showPrivacyFaves',
   motion: 'motion',
   motionSpeed: 'motionSpeed',
+  motionCustom: 'motionCustom',
+  motionEffects: 'motionEffects',
   /** 入场动画, for the server: anything but `off` renders the splash into the first byte. */
   entranceMotion: 'entranceMotion',
   /**

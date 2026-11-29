@@ -15,15 +15,17 @@ export function loadLottiePlayer() {
 }
 
 export function loadSearchArtwork(): Promise<unknown> {
-  search ??= import('@/lib/lottie/search.json').then((module) => module.default).catch((error) => {
-    search = null;
-    throw error;
-  });
+  search ??= import('@/lib/lottie/search.json')
+    .then((module) => module.default)
+    .catch((error) => {
+      search = null;
+      throw error;
+    });
   return search;
 }
 
 /** A search gesture prepares the illustration before its route mounts. No eager player. */
 export function warmSearchArtwork() {
-  if (motionTier() !== 'standard') return;
+  if (motionTier('ambient') !== 'standard') return;
   void Promise.all([loadLottiePlayer(), loadSearchArtwork()]).catch(() => {});
 }

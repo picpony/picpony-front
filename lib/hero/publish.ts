@@ -24,10 +24,7 @@ export type PublishOptions = {
  * signal and from visibility changes rather than polling, and publishes on the
  * first frame after the transition settles.
  */
-export function publishWhenHeroSettled(
-  callback: () => void,
-  { idle = true, canPublish }: PublishOptions = {},
-) {
+export function publishWhenHeroSettled(callback: () => void, { idle = true, canPublish }: PublishOptions = {}) {
   const gate = canPublish ?? (() => imageHeroController.isPublicationQuiet());
   const blocked = () => document.visibilityState !== 'visible' || !gate();
 
@@ -73,7 +70,14 @@ export function publishWhenHeroSettled(
     });
   }
 
-  const releaseRuntime = imageHeroController.subscribeRuntime(schedule);
+  const stopRuntime = imageHeroController.subscribeRuntime(schedule);
+  /* A route shown early (the open's adoption) is not a runtime change, and it is exactly what a
+     gate asking `isImageHeroDetailSurfaceLive` waits for. */
+  const stopSurface = imageHeroController.subscribeSurface(schedule);
+  const releaseRuntime = () => {
+    stopRuntime();
+    stopSurface();
+  };
   document.addEventListener('visibilitychange', schedule);
   schedule();
 

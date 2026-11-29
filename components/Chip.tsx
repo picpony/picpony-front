@@ -1,7 +1,7 @@
 'use client';
 
 import { forwardRef, type ReactNode, type ButtonHTMLAttributes, type HTMLAttributes } from 'react';
-import { MdClose } from 'react-icons/md';
+import { MdClose } from '@/components/icons/shell';
 import { cn } from '@/lib/utils';
 import { ICON } from '@/lib/icons';
 import CheckGlyph from './CheckGlyph';
@@ -102,8 +102,8 @@ const CHIP_HEIGHT = 'h-8 pointer-coarse:my-1';
 
 /** 16dp with nothing before the label, 8dp with a glyph there. M3's own pair. */
 const LEAD = { bare: 'pl-4', withGlyph: 'gap-2 pl-2' } as const;
-/** Trailing edge: 16dp to the label; beside a cross, the cross's own box is the space. */
-const TRAIL = { bare: 'pr-4', toCross: 'pr-0.5' } as const;
+/** Trailing edge: 16dp to the label; beside a cross, leave 6dp before the cross button. */
+const TRAIL = { bare: 'pr-4', toCross: 'pr-1.5' } as const;
 
 const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
   {
@@ -129,6 +129,19 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
   const showsCheck = variant === 'filter' && selected;
   const hasGlyph = showsCheck || Boolean(icon);
   const crossLabel = removeLabel ?? (typeof children === 'string' ? `移除 ${children}` : '移除');
+  /* Categorical chips keep `currentColor` (`on-accent-*`, already saturated in the category hue).
+     Tone-driven chips (selected, filled or filter) use high-chroma role ink (`primary-ink` /
+     `error` / `success` / `warning`) so active/selected containers also ripple visibly in colour
+     rather than low-chroma Tone-10/90 text ink; plain neutral `assist`/`input` chips stay grey. */
+  const rippleTone = colors
+    ? false
+    : tone === 'error'
+      ? 'ripple-error'
+      : tone === 'success'
+        ? 'ripple-success'
+        : tone === 'warning'
+          ? 'ripple-warning'
+          : (variant === 'filter' || isFilled) && 'ripple-primary';
 
   const inside = (
     <>
@@ -150,9 +163,11 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
   /* The label: padding, not the span, so the target, state layer and ripple cover the
      chip instead of hugging its text; `self-stretch` for the height. Its own radius,
      matching the box: the ripple host takes it, so a square one would paint into the
-     chip's rounded corner. */
+     chip's rounded corner. Split interactive chips tighten the inner seam so focus rings
+     stay clear of the dismiss button. */
   const labelClasses = cn(
-    'inline-flex min-w-0 items-center self-stretch rounded-sm',
+    'inline-flex min-w-0 items-center self-stretch',
+    isInteractive && onRemove ? 'rounded-l-sm rounded-r-xs' : 'rounded-sm',
     hasGlyph ? LEAD.withGlyph : LEAD.bare,
     onRemove ? TRAIL.toCross : TRAIL.bare,
   );
@@ -166,8 +181,9 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
            the chip's height; `sm` was `label-m`, one step down, so a tag row and
            a filter row set the same words at 12px and 14px. */
         'text-label-l select-none',
-        // The only padding the span keeps: the few px between the cross and the edge.
-        onRemove && 'pr-0.5',
+        // The only padding the span keeps: the few px between the cross and the edge,
+        // plus a 2dp seam when the label itself is also a button.
+        onRemove && (isInteractive ? 'gap-0.5 pr-0.5' : 'pr-0.5'),
         /* Unselected is a *tone step*, not an outline — deliberate, do not restore
          * the keyline. M3 draws an unselected filter chip with a 1dp outline, but
          * a row of them beside a filled button reads as buttons someone forgot to
@@ -176,13 +192,9 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
          * container pair, so the states differ by hue, not by whether an edge
          * exists. Under forced colors that step is gone, so the system edge
          * stands in for it (a selected filter chip also keeps its check). */
-        colors
-          ? colors
-          : isFilled
-            ? TONE_SELECTED[tone]
-            : cn('bg-surface-container-high', TONE_TEXT[tone]),
+        colors ? colors : isFilled ? TONE_SELECTED[tone] : cn('bg-surface-container-high', TONE_TEXT[tone]),
         'forced-boundary',
-        disabled && 'pointer-events-none disabled-content',
+        disabled && 'cursor-not-allowed disabled-content',
         className,
       )}
     >
@@ -198,11 +210,13 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
           data-ripple="inner"
           className={cn(
             labelClasses,
-            'cursor-pointer touch-manipulation',
+            disabled ? 'cursor-not-allowed' : 'cursor-pointer',
+            'touch-manipulation',
             onRemove ? 'touch-target-block' : 'touch-target',
             /* The state layer. A filter chip is a control and it was the only one in
                the app with no hover feedback at all. */
             'state-layer focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
+            rippleTone,
           )}
           {...rest}
         >
@@ -214,7 +228,10 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
            exposed as a button, reachable by a click, and announced as a control that
            does nothing. No state layer either — lighting up under the pointer would
            promise a press. */
-        <span {...(rest as HTMLAttributes<HTMLSpanElement>)} className={cn(labelClasses, 'cursor-default')}>
+        <span
+          {...(rest as HTMLAttributes<HTMLSpanElement>)}
+          className={cn(labelClasses, disabled ? 'cursor-not-allowed' : 'cursor-default')}
+        >
           {inside}
         </span>
       )}
@@ -225,13 +242,17 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
           onClick={onRemove}
           aria-label={crossLabel}
           disabled={disabled}
-          /* A 32dp box — the chip's full height — around the 18dp cross (M3's chip icon
-             size), growing to the touch floor on the block axis only: extended sideways
-             it would cover the end of the label, and a tap on a tag's last glyph would
-             remove it. Inherit the chip's on-container ink, including semantic and
-             categorical fills; its state layer follows the same colour. */
-          className="touch-target-block state-layer focus-ring spring-fast-effects transition-[color,box-shadow] inline-flex size-8 shrink-0 cursor-pointer touch-manipulation items-center justify-center rounded-full focus-visible:outline-hidden focus-visible:ring-2"
+          data-ripple="inner"
+          /* A 28dp box inset inside the 32dp chip with a concentric 4dp corner (`rounded-xs`),
+             growing to the touch floor on the block axis only so its hover layer and focus ring
+             stay cleanly within the chip's 8dp corner. */
+          className={cn(
+            'touch-target-block state-layer focus-ring spring-fast-effects transition-[color,box-shadow] inline-flex size-7 shrink-0 touch-manipulation items-center justify-center rounded-xs focus-visible:outline-hidden focus-visible:ring-2',
+            disabled ? 'cursor-not-allowed' : 'cursor-pointer',
+            rippleTone,
+          )}
         >
+          <span data-ripple-host="" aria-hidden="true" />
           <MdClose size={ICON.dense} />
         </button>
       )}

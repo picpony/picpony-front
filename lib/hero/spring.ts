@@ -21,9 +21,8 @@ import { clamp, clamp01 } from '@/lib/utils';
  *
  * **Why a spring at all, given a from-rest leg flies a curve:** a spring is the only model
  * that can be *solved* for a launch slope, so every leg leaving at a speed something is
- * already travelling at (reversal, mid-flight rebuild, drag release) is one. ζ0.9 overshoots
- * ≈ 0.15% — on a 600px flight, under a pixel: a settle rather than a stop, not a miss. That
- * is the whole reason the spatial tier is ζ0.9 and not ζ0.8.
+ * already travelling at (reversal, mid-flight rebuild, drag release) is one. The flight runs
+ * critically damped (the layout spring, `lib/hero/constants.ts`), so it cannot pass its target.
  */
 
 export type SpringResponse = {
@@ -42,9 +41,15 @@ export type SpringResponse = {
  * flyer stopped dead for a frame or two and restarted from rest (R10-007). At −3 the dip is
  * ≈10% of the return travel, the most that still reads as the picture being caught and thrown
  * back rather than as a second flight.
+ *
+ * The ceiling is a rebuild's: a leg rebuilt mid-flight (the address bar moving) carries the
+ * flyer's speed over the time the old leg had left, which around the flight's crest takes up to
+ * ~5 in these units on the layout spring. A critically damped response cannot pass its target
+ * below a launch of its own `rate` (≈8.5 for the layout spring, `springRate`), so the ceiling sits
+ * a unit under that: every rebuild keeps its speed and none overshoots.
  */
 const MIN_VELOCITY = -3;
-const MAX_VELOCITY = 2.5;
+const MAX_VELOCITY = 7.5;
 
 export function clampSpringVelocity(velocity: number) {
   if (!Number.isFinite(velocity)) return 0;
@@ -62,11 +67,7 @@ function rawResponse(time: number, response: SpringResponse) {
   const wd = damped(response);
   if (wd <= 0) return 1 - (1 + (rate - velocity) * time) * Math.exp(-rate * time);
   const a = (response.damping ?? 1) * rate;
-  return (
-    1 -
-    Math.exp(-a * time) *
-      (Math.cos(wd * time) + ((a - velocity) / wd) * Math.sin(wd * time))
-  );
+  return 1 - Math.exp(-a * time) * (Math.cos(wd * time) + ((a - velocity) / wd) * Math.sin(wd * time));
 }
 
 /** Normalized progress: exactly 0 at t=0 and exactly 1 at t=1. */
@@ -91,8 +92,7 @@ export function springVelocity(time: number, response: SpringResponse) {
   if (Math.abs(end) < 1e-9) return 1;
   const wd = damped(response);
   if (wd <= 0) {
-    const slope =
-      Math.exp(-rate * clamped) * (rate * (1 + (rate - velocity) * clamped) - (rate - velocity));
+    const slope = Math.exp(-rate * clamped) * (rate * (1 + (rate - velocity) * clamped) - (rate - velocity));
     return slope / end;
   }
   /* raw'(t) = e^(-a t) · [v · cos(ω_d t) + (a·C + ω_d) · sin(ω_d t)],  C = (a - v)/ω_d.
@@ -100,9 +100,7 @@ export function springVelocity(time: number, response: SpringResponse) {
      below depends on. */
   const a = (response.damping ?? 1) * rate;
   const c = (a - velocity) / wd;
-  const slope =
-    Math.exp(-a * clamped) *
-    (velocity * Math.cos(wd * clamped) + (a * c + wd) * Math.sin(wd * clamped));
+  const slope = Math.exp(-a * clamped) * (velocity * Math.cos(wd * clamped) + (a * c + wd) * Math.sin(wd * clamped));
   return slope / end;
 }
 
@@ -156,12 +154,7 @@ export function solveSpringVelocity(target: number, response: SpringResponse) {
  * @param distance total px the new motion covers
  * @param duration new motion duration in ms
  */
-export function springVelocityFromSpeed(
-  speed: number,
-  distance: number,
-  duration: number,
-  response: SpringResponse,
-) {
+export function springVelocityFromSpeed(speed: number, distance: number, duration: number, response: SpringResponse) {
   if (!Number.isFinite(speed) || distance <= 0.5 || duration <= 0) return 0;
   // px/ms → progress per normalized time unit.
   return solveSpringVelocity((speed * duration) / distance, response);

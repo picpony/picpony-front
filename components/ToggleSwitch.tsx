@@ -1,7 +1,7 @@
 'use client';
 
 import { type ReactNode, useId, useRef, useState } from 'react';
-import { spawnRipple, trackPress, type RippleHandle } from '@/lib/ripple';
+import { startCenteredRipple } from '@/lib/ripple';
 import { cn } from '@/lib/utils';
 
 import CheckGlyph from './CheckGlyph';
@@ -33,22 +33,19 @@ interface ToggleSwitchProps {
    bracket shapes are matched now, so the handle stops resizing under the
    preference while its colours keep changing. */
 
-/** Handle geometry: `FastSpatial`, per `Switch.kt`. Colour is not geometry, so it
- *  keeps its own short clock. */
+/** Handle geometry: `FastSpatial` — the travel, the press swell and the release all on this one
+ *  spring, so they always land together. **A deliberate divergence on the press**: `Switch.kt`
+ *  snaps the thumb to its pressed size (`if (isPressed) SnapSpec else animationSpec`), and on a
+ *  mouse press that read as abrupt (owner, 2026-10-21), so the swell springs too. Colour is not
+ *  geometry, so it keeps its own short clock. */
 const HANDLE_TRANSITION =
-  '[transition:width_var(--duration-spring-fast-spatial)_var(--ease-spring-standard-spatial),height_var(--duration-spring-fast-spatial)_var(--ease-spring-standard-spatial),background-color_var(--duration-spring-fast-effects)_var(--ease-spring-effects)]';
-/** Press is contact, so it is the scale's shortest step and linear — a curve on a
- *  100ms squash is a shape nobody can see. Applied only while the press is held; the
- *  release falls back to the base spring above, which is the same `FastSpatial` the
- *  travel runs on, so the two land together. */
-const PRESSED_HANDLE_TRANSITION =
-  '[transition:width_var(--transition-duration-press)_linear,height_var(--transition-duration-press)_linear,background-color_var(--duration-spring-fast-effects)_var(--ease-spring-effects)]';
+  '[transition:width_var(--duration-spring-fast-spatial)_var(--ease-spring-fast-spatial),height_var(--duration-spring-fast-spatial)_var(--ease-spring-fast-spatial),background-color_var(--duration-spring-fast-effects)_var(--ease-spring-effects)]';
 /** The check crosses while the handle is still travelling, so it takes the fastest
- *  *effects* spring (ζ1.0 k3800, 108ms) rather than a hand-counted 33ms. */
+ *  *effects* spring (ζ1 k3800) rather than a hand-counted 33ms. */
 const ICON_TRANSITION = '[transition:opacity_var(--duration-spring-fast-effects)_var(--ease-spring-effects)]';
 /** Track and outline recolour together with the handle, on the same short step. */
 const TRACK_TRANSITION =
-  '[transition:background-color_var(--duration-spring-fast-effects)_var(--ease-spring-effects),border-color_var(--duration-spring-fast-effects)_var(--ease-spring-effects)]';
+  '[transition:background-color_var(--duration-spring-fast-effects)_var(--ease-spring-effects),border-color_var(--duration-spring-fast-effects)_var(--ease-spring-effects),box-shadow_var(--duration-spring-fast-effects)_var(--ease-spring-effects)]';
 
 /**
  * Material 3 switch, at the spec's own numbers (material-web `md-switch`,
@@ -75,7 +72,8 @@ const TRACK_TRANSITION =
  * centred in a flex track the two are equivalent, and translate does not relayout).
  *
  * Travel and release use the same FastSpatial spring, so the handle reaches
- * its resting size as it reaches its position. Reduced motion substitutes the
+ * its resting size as it reaches its position; the press swell springs on it too (a
+ * deliberate divergence from `Switch.kt`'s snap — see `HANDLE_TRANSITION`). Reduced motion substitutes the
  * critically damped response through the shared spring tokens.
  *
  * And two palette notes. The spec paints the selected icon `on-primary-container`,
@@ -97,6 +95,7 @@ export default function ToggleSwitch({
   layout = 'inline',
   'aria-label': ariaLabel,
 }: ToggleSwitchProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
   const stateLayerRef = useRef<HTMLSpanElement>(null);
   const isRow = layout === 'row';
   const labelId = useId();
@@ -109,30 +108,35 @@ export default function ToggleSwitch({
    * was the handle still at its 28dp pressed width *after* it had finished
    * travelling — the grip cue outliving the grip. Off a real `pointerup` the shrink
    * and the travel start in the same frame and, both being the same spring, land
-   * together. `pointercancel` and `pointerleave` are part of it, or a press that
-   * turns into a scroll leaves the handle swollen.
-   *
-   * Under a finger the press itself waits for the tap timeout (`trackPress`): a touch
-   * that is the start of a scroll through the settings list must not swell the handle
-   * or pulse a wave. A quick tap still gets its wave, at release.
+   * together. `startCenteredRipple` tracks `pointerup`, `pointercancel`, `blur` and
+   * touch scroll slop on `window`, matching `Checkbox` and `Radio` across the whole label.
    */
   const [pressed, setPressed] = useState(false);
   const isPressed = pressed && !disabled;
-  const release = () => setPressed(false);
 
   return (
     <label
+      data-ripple-own=""
+      onPointerDown={(event) => {
+        if (disabled) return;
+        startCenteredRipple(
+          event.nativeEvent,
+          stateLayerRef.current,
+          () => Boolean(inputRef.current?.matches(':disabled')),
+          setPressed,
+        );
+      }}
       /* Reversed flex order, not reordered DOM: the switch stays the first
          focusable node in the label so a click on the text still lands on the
          input it labels, while the eye reads label-then-control like every
          other row in the list. */
       className={cn(
-        'group flex select-none',
+        'group/switch flex select-none touch-manipulation',
         isRow ? 'w-full flex-row-reverse items-center justify-between gap-4' : 'items-center gap-3',
         disabled ? 'cursor-not-allowed disabled-content' : 'cursor-pointer',
       )}
     >
-      <span className="group/switch relative inline-flex shrink-0 items-center">
+      <span className="relative inline-flex shrink-0 items-center">
         {/* The hit target, per the spec: the input itself, stretched over the
             whole control at the 48dp touch size and made transparent.
             Absolutely positioned, so it buys the target without adding row
@@ -141,6 +145,7 @@ export default function ToggleSwitch({
             input over everything, no press ever lands inside the circle that
             owns the wave. */}
         <input
+          ref={inputRef}
           type="checkbox"
           /* `role="switch"`, which a bare checkbox lacks: a screen reader announces
              "on / off" rather than "checked / not checked" — and the difference is
@@ -161,42 +166,14 @@ export default function ToggleSwitch({
           aria-labelledby={!ariaLabel && label ? labelId : undefined}
           aria-describedby={description ? descriptionId : undefined}
           onChange={(e) => onChange(e.target.checked)}
-          onPointerUp={release}
-          onPointerCancel={release}
-          onPointerLeave={release}
-          onPointerDown={(e) => {
-            // A fieldset can disable this input without setting the component prop.
-            // Match the native state, as the delegated RippleLayer does.
-            if (e.currentTarget.matches(':disabled') || e.button !== 0) return;
-            const host = stateLayerRef.current;
-            let wave: RippleHandle | null = null;
-            // Always from the middle of the circle: the wave reads as the handle
-            // pulsing, wherever along the track you pressed.
-            const pulse = () => {
-              if (!host?.isConnected) return;
-              const rect = host.getBoundingClientRect();
-              wave = spawnRipple(host, rect.width / 2, rect.height / 2);
-            };
-            trackPress(e, {
-              press: () => {
-                setPressed(true);
-                pulse();
-              },
-              tap: pulse,
-              cancel: () => {
-                setPressed(false);
-                wave?.cancel();
-              },
-            });
-          }}
         />
         {/* Track */}
         {/* Under forced colors the track, handle and check are all painted marks the
             mode would flatten; the selected track takes the system highlight and the
-            parts on it the highlight's own ink. Focus there is the input's outline. */}
+            parts on it the highlight's own ink. Focus draws around the visible 32×52 track. */}
         <span
           aria-hidden="true"
-          className={`flex h-8 w-13 items-center justify-center rounded-full border-2 peer-focus-visible:ring-2 peer-focus-visible:focus-ring ${TRACK_TRANSITION} ${
+          className={`flex h-8 w-13 items-center justify-center rounded-full border-2 peer-focus-visible:ring-2 peer-focus-visible:focus-ring forced-colors:peer-focus-visible:outline-solid forced-colors:peer-focus-visible:outline-2 forced-colors:peer-focus-visible:outline-offset-2 forced-colors:peer-focus-visible:outline-[color:Highlight] ${TRACK_TRANSITION} ${
             checked
               ? 'border-primary-ink bg-primary forced-mark forced-colors:border-[color:Highlight]'
               : 'border-outline bg-surface-container-highest'
@@ -210,12 +187,11 @@ export default function ToggleSwitch({
               checked ? 'translate-x-2.5' : '-translate-x-2.5'
             }`}
           >
-            {/* State layer: the 40dp circle that clips the wave. `data-ripple`
-                gives it `position: relative` + `overflow: hidden`. */}
+            {/* State layer: the 40dp circle that clips the centred wave (matching `Checkbox` and
+                `Radio`, pointer-events-none so the 4px overhang never fires a delegated ripple). */}
             <span
               ref={stateLayerRef}
-              data-ripple=""
-              className={`grid h-10 w-10 place-items-center rounded-full ${
+              className={`ripple-primary pointer-events-none relative isolate grid h-10 w-10 place-items-center overflow-hidden rounded-full ${
                 checked ? 'text-primary-ink' : 'text-on-surface'
               }`}
             >
@@ -228,10 +204,10 @@ export default function ToggleSwitch({
                   itself on `:disabled` by hand, or a disabled switch keeps
                   lighting its hover layer. */}
               <span
-                className={`absolute inset-0 rounded-full bg-current opacity-0 transition-opacity duration-state ease-[var(--ease-standard)] ${
+                className={`absolute inset-0 rounded-full bg-current opacity-0 transition-opacity spring-fast-effects ${
                   disabled
                     ? ''
-                    : 'group-hover/switch:opacity-[var(--md-sys-state-hover-opacity)] group-has-[:focus-visible]/switch:opacity-[var(--md-sys-state-focus-opacity)] group-active/switch:opacity-[var(--md-sys-state-pressed-opacity)]'
+                    : 'group-hover/switch:opacity-[var(--md-sys-state-hover-opacity)] group-has-[:focus-visible]/switch:opacity-[var(--md-sys-state-focus-opacity)] no-motion:group-active/switch:opacity-[var(--md-sys-state-pressed-opacity)]'
                 }`}
               />
 
@@ -244,12 +220,8 @@ export default function ToggleSwitch({
               <span
                 className={cn(
                   'relative z-10 grid place-items-center rounded-full',
-                  isPressed ? PRESSED_HANDLE_TRANSITION : HANDLE_TRANSITION,
-                  isPressed
-                    ? 'size-7'
-                    : checked
-                      ? 'size-6'
-                      : 'size-4',
+                  HANDLE_TRANSITION,
+                  isPressed ? 'size-7' : checked ? 'size-6' : 'size-4',
                   checked ? 'bg-on-primary' : 'bg-outline',
                   !checked && !disabled && 'group-hover/switch:bg-on-surface-variant',
                   'forced-color-adjust-none',
@@ -268,7 +240,7 @@ export default function ToggleSwitch({
         </span>
       </span>
       {label && (
-        <div className={isRow ? 'min-w-0 flex-1' : undefined}>
+        <div className={cn('min-w-0', isRow && 'flex-1')}>
           {/* No ink prop: if a label ever needs a semantic it takes a `tone`
               union like `Radio` does, not an arbitrary string. A block, so the line box
               is the label role's own: inline, it sat in the div's inherited body line,

@@ -5,7 +5,6 @@ import { cookies, headers } from 'next/headers';
 import AppLayout from '@/components/AppLayout';
 import MaintenanceScreen from '@/components/MaintenanceScreen';
 import { AuthProvider } from '@/components/AuthModal';
-import NextTopLoader from 'nextjs-toploader';
 import { ToastContainer } from '@/components/Toast';
 import RippleLayer from '@/components/RippleLayer';
 import SplashScreen from '@/components/SplashScreen';
@@ -14,20 +13,31 @@ import ServiceWorker from '@/components/ServiceWorker';
 import SettingsSync from '@/components/SettingsSync';
 import TagSubscriptionSync from '@/components/subscriptions/TagSubscriptionSync';
 import VisitorTracker from '@/components/VisitorTracker';
-import LegacySharedSearch from '@/app/search/LegacySharedSearch';
 import { COOKIE_KEYS } from '@/lib/constants';
-import { CUSTOM_PALETTE, PALETTES } from '@/lib/generated/themeColors';
+import { parseSidebarMode } from '@/lib/sidebarMode';
+import {
+  MOTION_SPEEDS,
+  formatMotionCustom,
+  motionCustomBootScript,
+  motionCustomStyle,
+  parseMotionCustom,
+  formatMotionEffects,
+  motionEffectsAttributes,
+  motionEffectsStyle,
+  parseMotionEffects,
+} from '@/lib/motionPreferences';
+import { CUSTOM_PALETTE, PALETTES, SKY_PALETTE, isSkyPhaseId } from '@/lib/generated/themeColors';
+import { skyPhaseAtBeijing, skyPhaseEntry, skyPrePaintSchedule } from '@/lib/skyPalette';
 import { deriveCustomThemeCached, paletteBlocksCss, paletteTones } from '@/lib/paletteRule';
 import { packTones, parseCustomSpec } from '@/lib/paletteSpec';
 import { inlineRoutePolicyScript } from '@/lib/route.server';
-import { readRoutePolicyOnce, ssrImageLine } from '@/lib/imageLine.server';
-import { readMaintenance } from '@/lib/maintenance.server';
+import { ssrImageLine } from '@/lib/imageLine.server';
+import { readSiteBootstrapOnce } from '@/lib/bootstrap.server';
 
 /* Validation lists for the cookie reads below. Spelled out, not imported from
    `lib/appearance` — that module is client-only (it holds hooks), this is a server
    component. The types live there; these three strings are the whole overlap. */
-const MOTION_TIERS: readonly string[] = ['off', 'reduced', 'standard'];
-const MOTION_SPEEDS: readonly string[] = ['fast', 'default', 'slow'];
+const MOTION_TIERS: readonly string[] = ['off', 'reduced', 'standard', 'custom'];
 
 const geistSans = Geist({
   variable: '--font-geist-sans',
@@ -89,8 +99,11 @@ export const viewport: Viewport = {
   // `<meta name="theme-color">` the browser reads before any stylesheet exists, where
   // `var()` resolves to nothing. A static array cannot express eleven palettes, and
   // mutating Next's own tag does not survive a client navigation — so the tag is
-  // rendered by hand below, from the cookie, using values `scripts/palette.mjs` generates.
-  colorScheme: 'light dark',
+  // rendered by hand below, from the cookie, using values `scripts/gen/palette.mjs` generates.
+  // `colorScheme` deliberately absent too: Next re-renders its viewport tags on client
+  // navigations, and every re-inserted `<meta name="color-scheme">` is a color-scheme change to
+  // Blink — a whole-document style recalc (traced: 708 elements / 123ms at 4x CPU in the commit
+  // that mounts a hero open's detail route). Rendered by hand below, once, like theme-color.
   /* Paints the shell under the notch and the home indicator; the shell pays the insets back
      on every edge that has one — the top chrome, both sides of the app bar, the drawer and
      the content, the home pill's bottom. */
@@ -102,9 +115,7 @@ export const viewport: Viewport = {
 };
 
 /** `{ id: [lightPrimary, darkPrimary] }`, for the pre-paint script to index. */
-const BUILT_IN_BAR_COLORS = Object.fromEntries(
-  PALETTES.map((p) => [p.id, [p.light.primary, p.dark.primary]]),
-);
+const BUILT_IN_BAR_COLORS = Object.fromEntries(PALETTES.map((p) => [p.id, [p.light.primary, p.dark.primary]]));
 
 /**
  * The eleventh palette, resolved from the spec in the cookie — its seed and its 副色相 (a bare
@@ -155,23 +166,33 @@ function customPalette(specCookie: string | undefined) {
    Keys are spelled out because this is a string, not a module — it cannot import
    `LS_KEYS`; they must stay in step with `lib/constants.ts`. */
 const prePaint = (barColors: Record<string, readonly string[]>) => `(function(){
-var d=document.documentElement,C=${JSON.stringify(barColors)};
+var d=document.documentElement,C=${JSON.stringify(barColors)},S=${JSON.stringify(skyPrePaintSchedule())};
 var get=function(k){try{return localStorage.getItem(k)}catch(e){return null}};
 var q=function(m){try{return matchMedia(m).matches}catch(e){return false}};
+var p=get('picpony_palette'),k,bc;
+if(p==='${SKY_PALETTE}'){
+var h=new Date().getHours(),sp=S[0];
+for(var i=0;i<S.length;i++){if(h>=S[i][0])sp=S[i];}
+k=!!sp[2];d.classList.toggle('dark',k);d.dataset.palette=p;d.dataset.skyPhase=sp[1];bc=sp[3];
+}else{
+if(!C[p])p='default';
 var f=get('followSystemPrefersColorScheme');
-var k=(f===null||f==='true')?q('(prefers-color-scheme:dark)'):get('darkMode')==='true';
-d.classList.toggle('dark',k);
-var p=get('picpony_palette');if(!C[p])p='default';d.dataset.palette=p;
+k=(f===null||f==='true')?q('(prefers-color-scheme:dark)'):get('darkMode')==='true';
+d.classList.toggle('dark',k);d.dataset.palette=p;delete d.dataset.skyPhase;bc=C[p][k?1:0];
+}
 if(get('picpony_palette_hues')==='mono')d.dataset.paletteHues='mono';else delete d.dataset.paletteHues;
+if(get('picpony_detail_layout')==='split')d.dataset.detailLayout='split';else delete d.dataset.detailLayout;
+if(get('picpony_detail_mobile_step_buttons')==='false')d.dataset.detailMobileStep='off';else delete d.dataset.detailMobileStep;
 var m=get('picpony_motion');
-if(m!=='off'&&m!=='reduced'&&m!=='standard')m=q('(prefers-reduced-motion:reduce)')?'reduced':'standard';
+if(m!=='off'&&m!=='reduced'&&m!=='standard'&&m!=='custom')m=q('(prefers-reduced-motion:reduce)')?'reduced':'standard';
 d.dataset.motion=m;
-var v=get('picpony_motion_speed');d.dataset.motionSpeed=(v==='fast'||v==='slow')?v:'default';
+var v=get('picpony_motion_speed');d.dataset.motionSpeed=(v==='fast'||v==='slow'||v==='custom')?v:'default';
+${motionCustomBootScript}
 var e=get('picpony_entrance_motion');if(e==='off'||e==='blocking')d.dataset.entrance=e;else delete d.dataset.entrance;
 var P=(navigator.userAgentData&&navigator.userAgentData.platform)||navigator.userAgent||'';
 if(/Windows/i.test(P))d.dataset.os='windows';else delete d.dataset.os;
 try{var t=document.querySelector('meta[name="theme-color"]');
-if(t){t.removeAttribute('media');t.setAttribute('content',C[p][k?1:0]);}}catch(e){}
+if(t){t.removeAttribute('media');t.setAttribute('content',bc);}}catch(e){}
 })();`;
 
 export default async function RootLayout({
@@ -181,15 +202,12 @@ export default async function RootLayout({
   children: React.ReactNode;
   imageDetail: React.ReactNode;
 }>) {
-  /* Awaited together: the two status reads are timeout-bounded and cached across visitors
-     (one document, one Data Cache entry), and `cookies()` already makes this route dynamic,
-     so overlapping costs nothing while serialising puts the latencies end to end. */
-  const [cookieStore, headerStore, routePolicy, maintenance] = await Promise.all([
-    cookies(),
-    headers(),
-    readRoutePolicyOnce(),
-    readMaintenance(),
-  ]);
+  /* Awaited together: the consolidated public bootstrap read is timeout-bounded and cached across
+     visitors (one Data Cache entry tagged with status, filter and blacklist tags), and `cookies()`
+     already makes this route dynamic, so overlapping costs nothing while serialising puts the
+     latencies end to end. */
+  const [cookieStore, headerStore, bootstrap] = await Promise.all([cookies(), headers(), readSiteBootstrapOnce()]);
+  const { routePolicy, maintenance } = bootstrap;
   /* Windows takes a different Chinese face (see the note above `--font-han` in globals.css),
      so the first byte has to know. Chromium states the platform in a default client hint;
      other engines only in the User-Agent. The pre-paint script repeats the test in the
@@ -202,9 +220,8 @@ export default async function RootLayout({
      from a visitor (the session's token lives in the browser), so it goes by the hint the
      client writes from the backend's own answer — see `components/MaintenanceScreen.tsx`,
      which also corrects the hint when it is wrong in either direction. */
-  const maintenanceLocked =
-    maintenance.active && cookieStore.get(COOKIE_KEYS.maintenanceStaff)?.value !== '1';
-  const sidebarCollapsed = cookieStore.get(COOKIE_KEYS.sidebarCollapsed)?.value === 'true';
+  const maintenanceLocked = maintenance.active && cookieStore.get(COOKIE_KEYS.maintenanceStaff)?.value !== '1';
+  const sidebarMode = parseSidebarMode(cookieStore.get(COOKIE_KEYS.sidebarCollapsed)?.value);
   const darkMode = cookieStore.get(COOKIE_KEYS.darkMode)?.value === 'true';
   /* Only an explicit dismissal hides the banner, so a missing or corrupt cookie shows it —
      the notice is the default state. */
@@ -219,11 +236,13 @@ export default async function RootLayout({
      plain module, so the server can run it and put all sixty declarations in `<head>`. */
   const custom = customPalette(cookieStore.get(COOKIE_KEYS.paletteCustom)?.value);
   const builtIn = PALETTES.find((p) => p.id === paletteCookie) ?? PALETTES[0];
-  const onCustom = paletteCookie === CUSTOM_PALETTE ? custom : null;
-  const paletteId = onCustom ? CUSTOM_PALETTE : builtIn.id;
-  const barColors = custom
-    ? { ...BUILT_IN_BAR_COLORS, [CUSTOM_PALETTE]: custom.bar }
-    : BUILT_IN_BAR_COLORS;
+  const onSky = paletteCookie === SKY_PALETTE;
+  const skyPhaseCookie = cookieStore.get(COOKIE_KEYS.skyPhase)?.value;
+  const skyPhase = onSky ? (isSkyPhaseId(skyPhaseCookie) ? skyPhaseEntry(skyPhaseCookie) : skyPhaseAtBeijing()) : null;
+  const onCustom = !onSky && paletteCookie === CUSTOM_PALETTE ? custom : null;
+  const paletteId = onSky ? SKY_PALETTE : onCustom ? CUSTOM_PALETTE : builtIn.id;
+  const effectiveDarkMode = skyPhase ? skyPhase.scheme === 'dark' : darkMode;
+  const barColors = custom ? { ...BUILT_IN_BAR_COLORS, [CUSTOM_PALETTE]: custom.bar } : BUILT_IN_BAR_COLORS;
   const motionCookie = cookieStore.get(COOKIE_KEYS.motion)?.value;
   /* The spoiler tags, so the gallery's covers are in the server's own HTML, not appearing
      after hydration. Bounded and split rather than trusted: it is a cookie reaching a
@@ -248,7 +267,12 @@ export default async function RootLayout({
   const imageLine = ssrImageLine(routePolicy, cookieStore.get(COOKIE_KEYS.imageLine)?.value);
   const motion = MOTION_TIERS.includes(motionCookie ?? '') ? motionCookie! : 'standard';
   const speedCookie = cookieStore.get(COOKIE_KEYS.motionSpeed)?.value;
-  const motionSpeed = MOTION_SPEEDS.includes(speedCookie ?? '') ? speedCookie! : 'default';
+  const motionSpeed = MOTION_SPEEDS.find((speed) => speed === speedCookie) ?? 'default';
+  const motionCustomCookie = cookieStore.get(COOKIE_KEYS.motionCustom)?.value;
+  const motionCustom = parseMotionCustom(motionCustomCookie);
+  const motionEffectsCookie = cookieStore.get(COOKIE_KEYS.motionEffects)?.value;
+  const motionEffects = parseMotionEffects(motionEffectsCookie);
+  const entranceTier = motion === 'custom' ? motionEffects.entrance : motion;
   /* 入场动画: only `off` and `blocking` are anything but the default, so a corrupt cookie means
      不阻塞 — the direction a default should fail in for something whose absence is the normal
      state, and the one that holds the page back least. */
@@ -257,26 +281,42 @@ export default async function RootLayout({
   /* 单色 only on an explicit `mono`: a corrupt cookie means 多色, the default and the CSS's own
      attribute-free state. */
   const mono = cookieStore.get(COOKIE_KEYS.paletteHues)?.value === 'mono';
+  /* 左右分栏 only on an explicit `split`: a corrupt cookie means 上下布局, the default and the
+     CSS's own attribute-free state. */
+  const splitDetailLayout = cookieStore.get(COOKIE_KEYS.detailLayout)?.value === 'split';
+  /* 窄屏详情页左右切换按钮: hidden only on an explicit `false`, so a missing or corrupt cookie
+     keeps the default shown state. */
+  const hideMobileDetailStep = cookieStore.get(COOKIE_KEYS.detailMobileStepButtons)?.value === 'false';
 
   return (
     <html
       /* Simplified Chinese, not bare `zh`: it is what picks the Simplified glyph forms and the
          per-script system face (see the font note above), the hyphenation and the voice. */
       lang="zh-CN"
-      className={`${geistSans.variable} ${geistMono.variable} ${notoSansSC.variable} h-full antialiased ${darkMode ? 'dark' : ''}`}
+      className={`${geistSans.variable} ${geistMono.variable} ${notoSansSC.variable} h-full antialiased ${effectiveDarkMode ? 'dark' : ''}`}
       data-palette={paletteId}
+      data-sky-phase={skyPhase?.id}
       data-palette-seed={custom?.seed}
       data-palette-accent={custom?.accent}
       data-palette-tones={custom?.tones}
       data-palette-hues={mono ? 'mono' : undefined}
+      data-detail-layout={splitDetailLayout ? 'split' : undefined}
+      data-detail-mobile-step={hideMobileDetailStep ? 'off' : undefined}
       data-motion={motion}
       data-motion-speed={motionSpeed}
+      data-motion-custom={motionCustomCookie ? formatMotionCustom(motionCustom) : undefined}
+      data-motion-effects={motionEffectsCookie ? formatMotionEffects(motionEffects) : undefined}
+      {...motionEffectsAttributes(motionEffects)}
+      style={{ ...motionCustomStyle(motionCustom), ...motionEffectsStyle(motionEffects) }}
       data-entrance={entrance}
       data-os={isWindows ? 'windows' : undefined}
+      /* First-paint chrome rows, for `--app-chrome-bottom` in globals.css (see there). */
+      data-chrome-dev-banner={!maintenanceLocked && devBannerVisible ? '' : undefined}
+      data-chrome-maintenance={!maintenanceLocked && maintenance.active ? '' : undefined}
       suppressHydrationWarning
     >
       <head>
-        {/* The eleventh palette's rules, same shape as `app/theme-palettes.css` and the same
+        {/* The custom palette's rules, same shape as `app/theme-palettes.css` and the same
             `paletteBlocksCss`, so the two cannot diverge. A `<style>`, not inline properties on
             `<html>`: an inline style beats every selector including
             `html.dark[data-palette='custom']`, which would leave the dark scheme painting the
@@ -284,11 +324,18 @@ export default async function RootLayout({
         {custom && <style id="palette-custom">{custom.css}</style>}
         {/* No `media`: this reports the scheme the *app* is in, which can differ from the OS's.
             Next's media-keyed tags meant that forcing dark mode on a light desktop left the
-            browser chrome painted the light colour. */}
+            browser chrome painted the light colour. `darkreader-lock` opts out of Dark Reader
+            and compatible extensions that otherwise re-invert the app's own M3 palettes. */}
+        <meta name="color-scheme" content="light dark" />
+        <meta name="darkreader-lock" />
         <meta
           name="theme-color"
           content={
-            onCustom ? onCustom.bar[darkMode ? 1 : 0] : builtIn[darkMode ? 'dark' : 'light'].primary
+            skyPhase
+              ? skyPhase.primary
+              : onCustom
+                ? onCustom.bar[effectiveDarkMode ? 1 : 0]
+                : builtIn[effectiveDarkMode ? 'dark' : 'light'].primary
           }
         />
         {/* The three image hosts, warmed while the HTML parses — `lib/imageLoader.ts`'s ladder
@@ -329,10 +376,7 @@ export default async function RootLayout({
             read fails it still carries the public filter rules and blacklist, with an empty
             `api` that makes the browser load the policy itself — holding no request more than
             2s for it (see `lib/route.server.ts` and `ensureRoutePolicy`). */}
-        <script
-          type="text/javascript"
-          dangerouslySetInnerHTML={{ __html: inlineRoutePolicyScript(routePolicy) }}
-        />
+        <script type="text/javascript" dangerouslySetInnerHTML={{ __html: inlineRoutePolicyScript(routePolicy) }} />
       </head>
 
       {/* **The splash is first in the byte stream** unless 入场动画 is 关闭: its mark writes itself
@@ -342,31 +386,7 @@ export default async function RootLayout({
           scripting off (`SplashScreen`). Not over the maintenance screen: there is no app behind
           it to enter. */}
       <body className="h-full flex flex-col overflow-hidden">
-        {entrance !== 'off' && motion === 'standard' && !maintenanceLocked && <SplashScreen />}
-        <NextTopLoader
-          /* Rides the chrome's bottom edge (`--app-chrome-bottom`, set in globals.css), where
-             M3 puts a top app bar's linear indicator — and so below the dev banner and the
-             offline banner too, which is where it has to be seen while a navigation waits
-             for the network. On the surface under the bar, not on the bar, so it takes the
-             brand's *ink* tone, which is the one tuned to read on that surface; it was the
-             bar's own ink drawn at the top of the window, invisible over the dev banner. */
-          color="var(--md-sys-color-primary-ink)"
-          initialPosition={0.08}
-          crawlSpeed={200}
-          /* 4dp — M3's linear progress indicator height. It was 3. */
-          height={4}
-          crawl={true}
-          showSpinner={false}
-          /* M3's indicator has no glow. */
-          shadow={false}
-          /* `--ease-standard` spelled out: `easing` lands in a Web Animations easing
-             string, where a failed `var()` silently falls back to `ease` rather than
-             erroring — same reason the hero flight and `Popover` spell theirs out. The
-             value IS the token's; keep them in step. (`color` can take a `var()`
-             because it lands in a style declaration, not an animation string.) */
-          easing="cubic-bezier(0.2, 0, 0, 1)"
-          speed={200}
-        />
+        {entrance !== 'off' && entranceTier === 'standard' && !maintenanceLocked && <SplashScreen />}
         <ImageLineProvider value={imageLine}>
           <SpoilerTagsProvider value={spoilerTags}>
             <AuthProvider>
@@ -376,8 +396,9 @@ export default async function RootLayout({
                 <MaintenanceScreen message={maintenance.message} />
               ) : (
                 <AppLayout
-                  initialCollapsed={sidebarCollapsed}
-                  initialScheme={darkMode ? 'dark' : 'light'}
+                  initialSidebarMode={sidebarMode}
+                  initialScheme={effectiveDarkMode ? 'dark' : 'light'}
+                  initialPalette={paletteId}
                   devBannerVisible={devBannerVisible}
                   maintenance={maintenance.active}
                   overlay={imageDetail}
@@ -394,8 +415,6 @@ export default async function RootLayout({
             load, never this one. `buildId` versions the worker's caches — a file in `public/`
             cannot read a build-time variable, so it arrives in the registration URL. */}
         <ServiceWorker version={process.env.NEXT_PUBLIC_BUILD_ID ?? 'dev'} />
-        {/* Renders nothing: an original-front-end shared-search link, sent on to /search. */}
-        <LegacySharedSearch />
         {/* Renders nothing: the settings sync, which writes to the account — not under maintenance. */}
         {!maintenanceLocked && <SettingsSync />}
         {/* Renders nothing: the tag-subscription sync, which writes to the account too. */}

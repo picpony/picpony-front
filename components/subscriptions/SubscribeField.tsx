@@ -1,15 +1,16 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { MdClose, MdNotificationAdd } from 'react-icons/md';
+import { MdClose, MdNotificationAdd, MdSearch } from 'react-icons/md';
 import Button from '@/components/Button';
 import IconButton from '@/components/IconButton';
 import { Input } from '@/components/Input';
-import Popover, { estimateMenuHeight } from '@/components/Popover';
+import Popover, { estimateMenuHeight, suggestionRow } from '@/components/Popover';
 import { showToast } from '@/components/Toast';
 import type { TagSuggestion } from '@/lib/api/semantic';
 import { formatCount } from '@/lib/format';
 import { readToken } from '@/lib/hooks';
+import { ICON } from '@/lib/icons';
 import { SKIP, useResource } from '@/lib/resource';
 import { tagSuggestions } from '@/lib/resources';
 import { hasCjk } from '@/lib/searchQuery';
@@ -26,8 +27,12 @@ function keywordOf(text: string): string {
 
 const LOOKUP_DEBOUNCE_MS = 300;
 
-/** 56dp rows, 8dp inside the panel, 8dp corners — the ordinary autocomplete row. */
-const ROW = 'flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-sm px-2 py-1 text-left select-none';
+/**
+ * The field is a 56dp search bar (`Input size="lg"`), the app's other one beside /search's,
+ * so its list is the search *view*: the bar's 28dp silhouette, highest container tone and
+ * 56dp rows, rather than a menu panel under a pill.
+ */
+const ROW = suggestionRow({ variant: 'search' });
 
 /**
  * 订阅标签: type a tag (or pick one the dictionary suggests — a Chinese name finds its English tag)
@@ -43,7 +48,13 @@ const ROW = 'flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-sm p
  * fragments never trigger a lookup. While the live count is read and the subscription written
  * the submit is busy; the field clears once it has landed.
  */
-export default function SubscribeField({ token, onSubscribed }: { token: string; onSubscribed?: (tag: string) => void }) {
+export default function SubscribeField({
+  token,
+  onSubscribed,
+}: {
+  token: string;
+  onSubscribed?: (tag: string) => void;
+}) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState('');
@@ -53,8 +64,10 @@ export default function SubscribeField({ token, onSubscribed }: { token: string;
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const read = useResource(tagSuggestions, keyword ? { keyword } : SKIP, { keepPrevious: 'subscribe-field' });
-  const options = useMemo<TagSuggestion[]>(() => (keyword ? read.data ?? [] : []), [keyword, read.data]);
+  const read = useResource(tagSuggestions, keyword ? { keyword } : SKIP, {
+    keepPrevious: 'subscribe-field',
+  });
+  const options = useMemo<TagSuggestion[]>(() => (keyword ? (read.data ?? []) : []), [keyword, read.data]);
 
   const lookUp = (text: string) => {
     clearTimeout(timer.current);
@@ -118,10 +131,12 @@ export default function SubscribeField({ token, onSubscribed }: { token: string;
         <Input
           ref={inputRef}
           type="text"
+          size="lg"
           shape="pill"
+          icon={<MdSearch size={ICON.standard} />}
           value={value}
           onChange={handleChange}
-          placeholder="输入标签订阅，例如 rainbow dash"
+          placeholder="输入标签以订阅，例如 暮光闪闪 / rainbow dash"
           aria-label="要订阅的标签"
           autoComplete="off"
           autoCorrect="off"
@@ -159,15 +174,19 @@ export default function SubscribeField({ token, onSubscribed }: { token: string;
         open={box.isOpen}
         onClose={() => setListOpen(false)}
         anchorRef={wrapRef}
+        variant="search"
         {...box.listboxProps}
         aria-label="标签建议"
-        className="p-2"
-        estimatedHeight={estimateMenuHeight(options.length, 56)}
+        estimatedHeight={estimateMenuHeight(options.length, ROW.height)}
       >
         {options.map((option, index) => {
           const category = tagCategory(option.category);
           return (
-            <div key={option.en} {...box.getOptionProps(index)} className={cn(ROW, box.optionClassName(index))}>
+            <div
+              key={option.en}
+              {...box.getOptionProps(index)}
+              className={cn(ROW.className, box.optionClassName(index))}
+            >
               <span className="grid size-6 shrink-0 place-items-center" aria-hidden="true">
                 <span className={cn('size-2.5 rounded-full', tagCategoryDot(option.category))} />
               </span>
@@ -178,7 +197,10 @@ export default function SubscribeField({ token, onSubscribed }: { token: string;
                 </span>
               </span>
               {option.count > 0 && (
-                <span className="shrink-0 text-label-m text-on-surface-variant tabular-nums">{formatCount(option.count)}</span>
+                <span className="shrink-0 text-label-m text-on-surface-variant tabular-nums">
+                  {formatCount(option.count)}
+                  <span className="sr-only"> 张</span>
+                </span>
               )}
             </div>
           );

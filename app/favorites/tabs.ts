@@ -11,7 +11,11 @@ import { isHistoryLayerState } from '@/lib/historyLayers';
 import { hasModalLayer, subscribeScreenQuiet } from '@/lib/overlay';
 import { favoritesHref, type FavoritesTab } from '@/lib/favorites';
 
-const LABELS: Record<FavoritesTab, string> = { folders: '收藏夹', derpibooru: 'Derpibooru', privacy: '隐私空间' };
+const LABELS: Record<FavoritesTab, string> = {
+  folders: '收藏夹',
+  derpibooru: 'Derpibooru',
+  privacy: '隐私空间',
+};
 
 /** The row, in its order. */
 export function favoritesTabs(showPrivacy: boolean): { value: FavoritesTab; label: string }[] {
