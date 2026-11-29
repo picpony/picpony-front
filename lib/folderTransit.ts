@@ -48,6 +48,19 @@ export interface FolderSeedCover {
   animated?: boolean;
 }
 
+/**
+ * Decoded cover bitmap metadata captured directly from the live DOM right before navigation
+ * unmounts it, so the shared flyer never drops out if the cross-fade clone's `<img>` has not
+ * re-reported `complete` yet on Frame 1.
+ */
+export interface LiveFolderCover {
+  id: string;
+  src: string;
+  ratio: number;
+  anchorY: number;
+  background?: string;
+}
+
 /** How long a press stays the reason for the next open: the navigation, with room (the forum's). */
 const ORIGIN_TTL_MS = 3000;
 
@@ -57,8 +70,101 @@ let returning: FolderOrigin | null = null;
 const openedFrom = new Map<string, string>();
 /** The latest cover picture carried from a pressed folder card, keyed by folder href. */
 const seedCovers = new Map<string, FolderSeedCover>();
+/** Live decoded cover metadata captured from the card or folder page before unmount. */
+const liveCovers = new Map<string, LiveFolderCover>();
 /** The folder page last left, on every tier: its card takes the focus back (`useFolderReturn`). */
 let left: FolderOrigin | null = null;
+
+function setLru<T>(map: Map<string, T>, key: string, value: T) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > 64) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
+
+/** Reads a decoded, visible `<img>` inside `container`, or null when nothing is painted yet. */
+export function readLiveImg(container: HTMLElement | null): { src: string; ratio: number; anchorY: number } | null {
+  if (!container || typeof container.querySelector !== 'function') return null;
+  const img = container.querySelector<HTMLImageElement>('img');
+  if (!img || !img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return null;
+  if (typeof getComputedStyle === 'function') {
+    const style = getComputedStyle(img);
+    if (style.visibility === 'hidden' || parseFloat(style.opacity) <= 0.5) return null;
+  }
+  const src = img.currentSrc || img.src;
+  if (!src) return null;
+  return {
+    src,
+    ratio: img.naturalWidth / img.naturalHeight,
+    anchorY: img.classList?.contains('object-top') ? 0 : 0.5,
+  };
+}
+
+export function readWellBackground(el: HTMLElement | null): string | undefined {
+  if (!el || typeof getComputedStyle !== 'function') return undefined;
+  const bg = getComputedStyle(el).backgroundColor;
+  return bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)' ? bg : undefined;
+}
+
+function escapeAttr(value: string): string {
+  return typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(value) : value;
+}
+
+/** Finds a folder page's matching masonry card thumbnail or seeded cover slot for `coverId`. */
+export function findPageCoverSlot(
+  page: HTMLElement,
+  coverId: string,
+): { boxEl: HTMLElement; bgEl: HTMLElement; selector: string } | null {
+  if (typeof page.querySelector !== 'function') return null;
+  const escaped = escapeAttr(coverId);
+  const cardSelector = `[data-masonry-id="${escaped}"]`;
+  const slot = page.querySelector<HTMLElement>(cardSelector);
+  if (slot && !slot.querySelector?.('.card-spoiler:not([inert])')) {
+    const link = slot.querySelector<HTMLElement>('.image-hero-card-link');
+    const thumb = (link?.firstElementChild as HTMLElement | null) ?? link;
+    if (thumb) return { boxEl: thumb, bgEl: link ?? thumb, selector: cardSelector };
+  }
+  const seedSelector = `[data-folder-seed-cover="${escaped}"]`;
+  const seed = page.querySelector<HTMLElement>(seedSelector);
+  if (seed) return { boxEl: seed, bgEl: seed, selector: seedSelector };
+  return null;
+}
+
+function captureCardLiveCover(href: string, card: HTMLElement, seedCover?: FolderSeedCover) {
+  if (typeof card.querySelector !== 'function') return;
+  const coverEl = card.querySelector<HTMLElement>('[data-folder-cover]');
+  const id = coverEl?.dataset?.folderCover || (seedCover ? String(seedCover.id) : '');
+  const media = readLiveImg(coverEl);
+  if (id && media) {
+    setLru(liveCovers, href, {
+      id,
+      ...media,
+      background: readWellBackground(coverEl),
+    });
+  } else {
+    liveCovers.delete(href);
+  }
+}
+
+function capturePageLiveCover(href: string, page: HTMLElement) {
+  if (typeof page.querySelector !== 'function') return;
+  const knownId = liveCovers.get(href)?.id ?? (seedCovers.get(href) ? String(seedCovers.get(href)!.id) : null);
+  const tryId = (id: string | undefined | null): boolean => {
+    if (!id) return false;
+    const hit = findPageCoverSlot(page, id);
+    if (!hit) return false;
+    const media = readLiveImg(hit.boxEl);
+    if (!media) return false;
+    setLru(liveCovers, href, { id, ...media, background: readWellBackground(hit.bgEl) });
+    return true;
+  };
+  if (tryId(knownId)) return;
+  if (tryId(page.querySelector<HTMLElement>('[data-masonry-id]')?.dataset?.masonryId)) return;
+  if (tryId(page.querySelector<HTMLElement>('[data-folder-seed-cover]')?.dataset?.folderSeedCover)) return;
+  liveCovers.delete(href);
+}
 
 function fresh(origin: FolderOrigin | null, key: string): FolderOrigin | null {
   if (!origin || origin.key !== key) return null;
@@ -76,15 +182,11 @@ function fresh(origin: FolderOrigin | null, key: string): FolderOrigin | null {
  */
 export function rememberFolderOrigin(href: string, card: HTMLElement, seedCover?: FolderSeedCover) {
   if (seedCover) {
-    seedCovers.delete(href);
-    seedCovers.set(href, seedCover);
-    if (seedCovers.size > 64) {
-      const oldest = seedCovers.keys().next().value;
-      if (oldest !== undefined) seedCovers.delete(oldest);
-    }
+    setLru(seedCovers, href, seedCover);
   } else {
     seedCovers.delete(href);
   }
+  captureCardLiveCover(href, card, seedCover);
   if (motionTier('page') !== 'standard') return;
   const rect = card.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return;
@@ -105,12 +207,26 @@ export function readFolderSeedCover(href: string, latestImageId?: number | null)
   return cover;
 }
 
+/** Live decoded cover metadata captured right before navigation left `href`, when matching `coverId`. */
+export function readLiveFolderCover(href: string, coverId?: string | null): LiveFolderCover | null {
+  const cover = liveCovers.get(href);
+  if (!cover) return null;
+  if (coverId && cover.id !== coverId) return null;
+  return cover;
+}
+
+/** Pre-loads the folder container-transform playback chunk on hover/focus/press intent. */
+export function warmFolderTransit(): void {
+  if (motionTier('page') === 'standard') ensurePlay();
+}
+
 /**
  * The page being left with its column on screen, for its card to take it back. Recorded from the
  * column's ref as it detaches, while it is still laid out.
  */
 export function rememberFolderReturn(href: string, page: HTMLElement) {
   left = { key: href, at: performance.now() };
+  capturePageLiveCover(href, page);
   if (motionTier('page') !== 'standard') return;
   const rect = page.getBoundingClientRect();
   if (rect.top >= window.innerHeight || rect.bottom <= 0) return;
@@ -161,13 +277,13 @@ export function playFolderOpen(page: HTMLElement, href: string): () => void {
     if (origin) ensurePlay();
     return () => {};
   }
-  return play.playFolderOpen(page, href, origin !== null);
+  return play.playFolderOpen(page, href, origin !== null, readLiveFolderCover(href));
 }
 
 /** The list's card for the page just left, a frame after the list is laid out. Returns a cleanup. */
 export function playFolderReturn(card: HTMLElement, origin: FolderOrigin): () => void {
   if (!play) return () => {};
-  return play.playFolderReturn(card, origin.key);
+  return play.playFolderReturn(card, origin.key, readLiveFolderCover(origin.key));
 }
 
 /**

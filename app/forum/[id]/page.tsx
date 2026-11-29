@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
   MdDeleteOutline,
@@ -30,9 +30,10 @@ import { CategoryBadge, PinnedBadge } from '@/components/forum/ForumBadges';
 import ReplyComposer, { type ReplyTarget } from '@/components/forum/ReplyComposer';
 import ThreadComments, { replyElementId } from '@/components/forum/ThreadComments';
 import { copyPostLink, removeComment, removePost, sendLike, sharePostNatively } from '@/components/forum/threadActions';
-import { FORUM_STAFF_ROLES } from '@/lib/api/forum';
+import { findForumReplyPage, FORUM_STAFF_ROLES } from '@/lib/api/forum';
 import { apiErrorMessage, isNotFound, isRetryable } from '@/lib/api/errors';
 import { useBackOrParent } from '@/lib/backNavigation';
+import { focusLanding } from '@/lib/focusLanding';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import { useIconToss } from '@/lib/useIconToss';
 import { patchListedPost, patchThreadPage } from '@/lib/forumCache';
@@ -44,7 +45,7 @@ import {
   rememberForumReturn,
 } from '@/lib/forumTransition';
 import { formatCount, formatDateTime } from '@/lib/format';
-import { readToken, useEscapeBack, useSession } from '@/lib/hooks';
+import { readToken, useEscapeBack, useHashEntityId, useSession } from '@/lib/hooks';
 import { useResource, SKIP } from '@/lib/resource';
 import { forumThread } from '@/lib/resources';
 import { useScreenStateFor } from '@/lib/screenState';
@@ -55,13 +56,20 @@ import type { ForumComment, ForumPost, ForumPostDetailResponse } from '@/lib/typ
 
 /** Writes the page of replies into the address — a replace: a page turn is not a place Back
  *  steps through (coordinator call C1), and a reload or a shared link keeps it. */
-function replacePage(id: string, page: number) {
+function replacePage(id: string, page: number, { keepHash = false }: { keepHash?: boolean } = {}) {
+  if (window.location.pathname !== `/forum/${id}`) return;
   const params = new URLSearchParams(window.location.search);
   if (page > 1) params.set('page', String(page));
   else params.delete('page');
   const query = params.toString();
-  const href = `/forum/${id}${query ? `?${query}` : ''}`;
-  if (href !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(null, '', href);
+  const hash = keepHash ? window.location.hash : '';
+  const href = `/forum/${id}${query ? `?${query}` : ''}${hash}`;
+  const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (href !== current) {
+    const hashChanged = hash !== window.location.hash;
+    window.history.replaceState(null, '', href);
+    if (hashChanged) window.dispatchEvent(new Event('hashchange'));
+  }
 }
 
 /** Shared cold-open placeholder for both the Suspense boundary and the client thread read. */
@@ -143,25 +151,51 @@ function ForumThreadContent() {
 
   useDocumentTitle(post?.title ? `${post.title} - PicPony` : null);
 
+  const targetReplyId = useHashEntityId('reply-');
+  const targetReplyNodeRef = useRef<{ id: number; node: HTMLElement } | null>(null);
+
   /* ----- the container transform ----------------------------------------------------------- */
 
-  /* A ref callback, not an effect: it runs in the commit, before paint, so the card is held
-     out before a frame of it can show, while the row it was pressed in grows into it. It flies
-     only when the card opens complete — from a list row's preview; a press elsewhere (a
-     profile's posts) hands no copy of the post, and growing into a loading card would land on
-     the wrong height. Its detach records that the card was left on screen, for the card to
-     shrink back into its row (the return). */
+  /* A ref callback, not an effect: it runs in the commit, before paint, so the card (or target
+     reply when opened from a profile comment) is held out before a frame of it can show, while
+     the row it was pressed in grows into it. It flies only when complete — from a cached or
+     press-warmed preview. Only `cardRef`'s unmount records the return origin so paginating,
+     clearing the hash or deleting a reply while staying on this route never pollutes `returning`. */
   const cardRef = useCallback(
     (card: HTMLElement | null) => {
       if (!card) return;
       const origin = preview ? readForumOrigin(id) : null;
-      const stop = origin ? playForumContainerTransform(card, origin) : null;
+      const stop = origin && origin.replyId === undefined ? playForumContainerTransform(card, origin) : null;
       return () => {
+        const reply = targetReplyNodeRef.current;
+        if (reply && reply.node.isConnected) {
+          const rect = reply.node.getBoundingClientRect();
+          if (rect.top < window.innerHeight && rect.bottom > 0) {
+            rememberForumReturn(id, reply.node, { replyId: reply.id });
+            stop?.();
+            return;
+          }
+        }
         rememberForumReturn(id, card);
         stop?.();
       };
     },
     [id, preview],
+  );
+
+  const targetReplyRef = useCallback(
+    (row: HTMLElement | null) => {
+      if (!row || targetReplyId === null) return;
+      const current = { id: targetReplyId, node: row };
+      targetReplyNodeRef.current = current;
+      const origin = preview ? readForumOrigin(id) : null;
+      const stop = origin && origin.replyId === targetReplyId ? playForumContainerTransform(row, origin) : null;
+      return () => {
+        if (targetReplyNodeRef.current === current) targetReplyNodeRef.current = null;
+        stop?.();
+      };
+    },
+    [id, preview, targetReplyId],
   );
 
   /* ----- like ------------------------------------------------------------------------------ */
@@ -357,6 +391,63 @@ function ForumThreadContent() {
     },
     [changePage, id, read, user?.id],
   );
+
+  const landedReplyRef = useRef<string | null>(null);
+  const searchedReplyRef = useRef<string | null>(null);
+  const dataRef = useRef(data);
+
+  useLayoutEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  useLayoutEffect(() => {
+    if (targetReplyId === null) {
+      landedReplyRef.current = null;
+      return;
+    }
+    if (!data) return;
+    const key = `${id}:${targetReplyId}`;
+    if (landedReplyRef.current === key) return;
+    const row = document.getElementById(replyElementId(targetReplyId));
+    if (!row) return;
+    landedReplyRef.current = key;
+    scrollAppToElement(row, { smooth: false, align: 'comfortable' });
+    focusLanding(row);
+  }, [data, id, targetReplyId]);
+
+  const dataPage = data?.page ?? 0;
+  const dataTotalPages = data?.total_pages ?? 0;
+  const hasTargetOnPage = Boolean(data && targetReplyId !== null && data.comments.some((c) => c.id === targetReplyId));
+
+  useEffect(() => {
+    if (targetReplyId === null || dataPage === 0 || dataTotalPages <= 1 || hasTargetOnPage) return;
+    const key = `${id}:${targetReplyId}`;
+    if (searchedReplyRef.current === key) return;
+    const snapshot = dataRef.current;
+    if (!snapshot) return;
+    const controller = new AbortController();
+    void findForumReplyPage(id, targetReplyId, snapshot, controller.signal)
+      .then((found) => {
+        if (controller.signal.aborted) return;
+        searchedReplyRef.current = key;
+        if (!found) return;
+        const latest = dataRef.current ?? snapshot;
+        forumThread.write(
+          { id, page: found.page, token },
+          {
+            post: { ...latest.post, reply_count: found.total },
+            comments: found.comments,
+            total_comments: found.total,
+            total_pages: found.totalPages,
+            page: found.page,
+          },
+          { fresh: true },
+        );
+        replacePage(id, found.page, { keepHash: true });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [dataPage, dataTotalPages, hasTargetOnPage, id, targetReplyId, token]);
 
   useEffect(() => {
     const target = pendingFocus.current;
@@ -578,6 +669,8 @@ function ForumThreadContent() {
           onReply={onReply}
           onDelete={deleteReply}
           expected={post.reply_count}
+          targetReplyId={targetReplyId}
+          targetReplyRef={targetReplyRef}
         />
 
         {(data !== undefined || failed) && (

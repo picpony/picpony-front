@@ -72,6 +72,8 @@ export interface Flight {
   /** The live element it lands on, hidden for the run. */
   target: HTMLElement;
   readonly handle: ContainerHandle;
+  /** Optional extra handoff gate evaluated after `data-route-transit` clears (updated on turn). */
+  holdHandoff?: () => boolean;
   /** Its page has gone and nothing has claimed it yet. */
   orphaned: boolean;
   /** The frame an orphan waits on. */
@@ -114,6 +116,8 @@ export function flyOnRoute(
     leg: Leg;
     target: HTMLElement;
     handoffFade?: boolean;
+    /** Optional extra handoff gate evaluated after `data-route-transit` clears (must be self-bounded). */
+    holdHandoff?: () => boolean;
   },
 ): Flight | null {
   const crossFade = crossFadeLayer();
@@ -136,7 +140,8 @@ export function flyOnRoute(
     },
     zIndex: 'var(--z-route-crossfade)',
     scroller,
-    holdHandoff: () => scroller.hasAttribute('data-route-transit'),
+    holdHandoff: () =>
+      scroller.hasAttribute('data-route-transit') || Boolean((flight?.holdHandoff ?? how.holdHandoff)?.()),
     boundMs: BOUND_MS,
     handoffFade: how.handoffFade,
     onDone: () => {
@@ -150,12 +155,16 @@ export function flyOnRoute(
 
 /** Keeps a running leg as a flight — `flyOnRoute` does for every leg it starts; the registry's
     own test (`scripts/testFolderTransit.mjs`) does with a stand-in. */
-export function trackFlight(handle: ContainerHandle, how: { key: string; leg: Leg; target: HTMLElement }): Flight {
+export function trackFlight(
+  handle: ContainerHandle,
+  how: { key: string; leg: Leg; target: HTMLElement; holdHandoff?: () => boolean },
+): Flight {
   const flight: Flight = {
     key: how.key,
     leg: how.leg,
     target: how.target,
     handle,
+    holdHandoff: how.holdHandoff,
     orphaned: false,
     wait: 0,
   };
@@ -216,7 +225,13 @@ export function claimable(key: string, leg: Leg): Flight | null {
 }
 
 /** Turns `flight` onto `target`, now going `leg`; when it cannot be turned it fades where it is. */
-export function turnFlight(flight: Flight, leg: Leg, target: HTMLElement, turn: ContainerTurn): boolean {
+export function turnFlight(
+  flight: Flight,
+  leg: Leg,
+  target: HTMLElement,
+  turn: ContainerTurn,
+  holdHandoff?: () => boolean,
+): boolean {
   cancelAnimationFrame(flight.wait);
   flight.wait = 0;
   flight.orphaned = false;
@@ -226,6 +241,7 @@ export function turnFlight(flight: Flight, leg: Leg, target: HTMLElement, turn: 
   }
   flight.leg = leg;
   flight.target = target;
+  flight.holdHandoff = holdHandoff;
   return true;
 }
 

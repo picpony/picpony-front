@@ -8,7 +8,7 @@ import {
   clearAssistantHistory,
   decideAssistantAction,
   deleteAssistantMessage,
-  getAssistantConfig,
+  getAssistantRuntime,
   getAssistantPending,
   getAssistantState,
   getAssistantPermission,
@@ -19,7 +19,7 @@ import {
 } from '@/lib/api/assistant';
 import { ApiError, apiErrorMessage, isAborted } from '@/lib/api/errors';
 import { tasks as taskResource, coinTransactions, sessionUser } from '@/lib/resources';
-import { assistantQuota, assistantPermission } from './queries';
+import { assistantPermission, assistantQuota, assistantRuntime } from './queries';
 import { assistantPageContext, dispatchAssistantAction } from './siteActions';
 import { ActionRejected, actionLabel, actionSupported } from './actions';
 import { approvalFor, parseApprovals, taskRejected, type TaskApproval } from './approval';
@@ -862,20 +862,19 @@ export function createAssistantSession(
             draft: (readJournalText(accountId, 'draft') ?? '').slice(0, MAX_MESSAGE),
             pending: parsePendingChat(readJournalText(accountId, 'pending-chat')),
           });
-          const config = await getAssistantConfig(token, controller.signal);
+          const runtime = await getAssistantRuntime(token, controller.signal);
           assertCurrent();
-          if (!config.enabled) {
+          assistantRuntime.write({ token }, runtime, { fresh: true });
+          assistantQuota.write({ token }, runtime.quota, { fresh: true });
+          if (!runtime.enabled) {
             publish({
               ready: true,
               available: false,
-              status: config.message || '彩彩 AI 暂未开放',
+              status: runtime.message || '彩彩 AI 暂未开放',
             });
             return;
           }
-          const [state] = await Promise.all([
-            getAssistantState(token, controller.signal),
-            assistantQuota.read({ token }),
-          ]);
+          const state = await getAssistantState(token, controller.signal);
           assertCurrent();
           /* Active tasks come newest first. */
           const activeTask = state.tasks.find((task) => ACTIVE_STATES.includes(task.status));

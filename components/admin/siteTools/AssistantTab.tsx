@@ -27,7 +27,7 @@ import {
   type Values,
 } from '@/lib/adminSiteTools/model';
 import * as api from '@/lib/api/adminSiteTools';
-import { assistantQuota } from '@/lib/assistant/queries';
+import { assistantQuota, assistantRuntime } from '@/lib/assistant/queries';
 import { AdminForm, AdminNote, FormActions } from '../AdminForm';
 import SectionHeader from '../SectionHeader';
 import { useAdminQuery } from '../queries';
@@ -121,6 +121,7 @@ function ProviderEditor({
             onCommitted: (d) => {
               assistantQuery.write(token, d.config);
               assistantQuota.invalidate({ token });
+              assistantRuntime.invalidate({ token });
             },
           },
         ),
@@ -502,6 +503,7 @@ function Providers({ token, read }: { token: string; read: ReturnType<typeof use
                                 onCommitted: (d) => {
                                   assistantQuery.write(token, d);
                                   assistantQuota.invalidate({ token });
+                                  assistantRuntime.invalidate({ token });
                                 },
                               },
                             ),
@@ -600,6 +602,7 @@ function AssistantTab({ token }: AdminPanelProps) {
                 refresh={() => {
                   quotaQuery.invalidate();
                   assistantQuota.invalidate({ token });
+                  assistantRuntime.invalidate({ token });
                 }}
                 confirmation={() => '确定要修改全站彩彩 AI 额度规则吗？每日赠送与金币兑换比例将使用新规则。'}
               >

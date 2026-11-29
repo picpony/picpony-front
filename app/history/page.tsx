@@ -19,7 +19,7 @@ import { showToast } from '@/components/Toast';
 import SectionHeading from '@/components/SectionHeading';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { clearBrowsingHistory, type HistoryEntry } from '@/lib/api/history';
-import { detailStillPreview, prefetchImageDetail } from '@/lib/detail';
+import { decodeDetailStill, detailStillPreview, prefetchImageDetail } from '@/lib/detail';
 import { findDetailOriginLink, rememberDetailOrigin } from '@/lib/detailTransit';
 import { prefetchRoutePayload } from '@/lib/routePayload';
 import { focusLanding } from '@/lib/focusLanding';
@@ -40,30 +40,6 @@ import { useHistorySequence } from './useHistorySequence';
 
 /** The backend's page, so the placeholder is the list's own length. */
 const PAGE_SIZE = 20;
-
-/**
- * Stills decoded ahead of an open, newest last. Held, not only fetched: a decoded image nothing
- * refers to may lose its bitmap, and the overlay's `<img>` would then paint a frame late — after
- * the container's copy of it was taken. A thumbnail is small; six is a run along the list.
- */
-const decodedStills: HTMLImageElement[] = [];
-const MAX_DECODED_STILLS = 6;
-
-function decodeStill(url: string | undefined) {
-  if (!url || decodedStills.some((still) => still.src === url)) return;
-  const still = new Image();
-  still.decoding = 'async';
-  still.src = url;
-  void still.decode().then(
-    () => {
-      decodedStills.push(still);
-      if (decodedStills.length > MAX_DECODED_STILLS) decodedStills.shift();
-    },
-    () => {
-      /* A dead line or a 404: the overlay asks for it again, and shows its placeholder meanwhile. */
-    },
-  );
-}
 
 const ROW = 'm3-row group relative bg-surface-container-low';
 
@@ -95,7 +71,7 @@ function HistoryRow({
   const warmDetail = (priority: 'background' | 'immediate') => {
     /* A warm that fails is the detail's own read to retry; nothing here waits on it. */
     prefetchImageDetail(entry.id, { priority })
-      .then(({ image }) => decodeStill(detailStillPreview(image)))
+      .then(({ image }) => decodeDetailStill(detailStillPreview(image)))
       .catch(() => {});
   };
   const intent = useIntentPrefetch(() => {

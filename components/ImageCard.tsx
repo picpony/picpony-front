@@ -15,7 +15,13 @@ import Badge, { MediaBadge } from './Badge';
 import { useSpoilerMatch } from '@/lib/spoilers';
 import { describeImage } from '@/lib/imageDescription';
 import { openFromSequence, type ImageSequenceSource } from '@/lib/imageSequence';
-import { pickRendition } from '@/lib/imageLoader';
+import {
+  ANIMATED_MAX_DENSITY,
+  cardImageSource,
+  cardStillSource,
+  imageFormatOf,
+  isAnimatedImage,
+} from '@/lib/imageLoader';
 import { formatCount } from '@/lib/format';
 import { clampedCardAspect, estimateCardWidth, MASONRY_CARD_SIZES, MASONRY_MAX_RATIO } from '@/lib/masonry';
 import { useMounted } from '@/lib/overlay';
@@ -41,55 +47,20 @@ interface ImageCardProps {
  */
 const SERVER_PAINTED_CARDS = 8;
 
-/** A still frame at this density does not read soft in motion; past it the bytes are wasted. */
-const ANIMATED_MAX_DENSITY = 1.5;
-
-function formatOf(image: ImagePreview): string {
-  const fullUrl = image.representations?.full || image.view_url || '';
-  return (image.format || fullUrl.split(/[?#]/)[0].split('.').pop() || 'UNKNOWN').toUpperCase();
-}
-
-/**
- * An animated picture: the optimizer passes animations through unresized, so these take a
- * Derpibooru rendition sized for the card instead (R12-001). `animated` where the row carries it,
- * the GIF format where it does not.
- */
-function isAnimated(image: ImagePreview, format: string): boolean {
-  return (image as { animated?: unknown }).animated === true || format === 'GIF';
-}
-
-/** The animated rendition for this device's card width and density, or `''` for none. */
-function animatedRendition(image: ImagePreview): string {
-  return pickRendition(
-    image.representations as unknown as Record<string, string>,
-    image.width || 0,
-    image.height || 0,
-    estimateCardWidth(window.innerWidth) * Math.min(window.devicePixelRatio || 1, ANIMATED_MAX_DENSITY),
-  );
-}
-
 export default memo(function ImageCard({ image, index, sequence, siteComments }: ImageCardProps) {
   const heroElementRef = useRef<HTMLDivElement>(null);
   const linkRef = useRef<HTMLAnchorElement>(null);
   const fullUrl = image.representations?.full || image.view_url || '';
-  const thumbUrl =
-    image.representations?.medium ||
-    image.representations?.small ||
-    image.representations?.thumb ||
-    image.representations?.thumb_small ||
-    image.representations?.thumb_tiny ||
-    image.representations?.full ||
-    image.view_url ||
-    '';
+  const thumbUrl = cardStillSource(image);
   const mediaUrl =
     image.representations?.small ||
     image.representations?.thumb ||
     image.representations?.thumb_small ||
     image.representations?.thumb_tiny ||
     fullUrl;
-  const format = formatOf(image);
+  const format = imageFormatOf(image);
   const isVideo = format === 'WEBM' || format === 'MP4';
-  const animated = !isVideo && isAnimated(image, format);
+  const animated = !isVideo && isAnimatedImage(image, format);
   const name = describeImage(image);
 
   /* **Covered from the very first render when the server knew to cover it** — the cookie
@@ -119,8 +90,12 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
      React Compiler cannot lower, and it skipped the whole card for it — so every re-render of a
      card (a router update reaches all fifty through `useHeroLink`) rebuilt its whole subtree,
      about 18ms a card at 4× CPU (R12-010). */
-  const rendition = animated && hydrated ? animatedRendition(image) : '';
-  const animatedSrc = rendition || thumbUrl;
+  const animatedTargetWidth =
+    animated && hydrated
+      ? estimateCardWidth(window.innerWidth) * Math.min(window.devicePixelRatio || 1, ANIMATED_MAX_DENSITY)
+      : 0;
+  const animatedSrc =
+    animated && hydrated ? cardImageSource(image, { animated: true, targetWidth: animatedTargetWidth }) : thumbUrl;
 
   const {
     sourceKey: heroSourceKey,

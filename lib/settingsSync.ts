@@ -590,6 +590,7 @@ export const SYNCED_SETTINGS: readonly SyncedSetting<unknown>[] = [
   storedBoolean('onlyPony', LS_KEYS.onlyPony, false, { effects: ['browsing'] }),
   storedBoolean('showTagCounts', LS_KEYS.showTagCounts, false),
   storedBoolean('showChineseTags', LS_KEYS.showChineseTags, true),
+  storedBoolean('semanticSearch', LS_KEYS.semanticSearch, true),
   detailLayoutSetting,
   storedBoolean('detailMobilePullDismiss', LS_KEYS.detailMobilePullDismiss, true),
   storedBoolean('detailMobileSwipeStep', LS_KEYS.detailMobileSwipeStep, true),
@@ -637,6 +638,7 @@ export interface SyncedValues {
   onlyPony: boolean;
   showTagCounts: boolean;
   showChineseTags: boolean;
+  semanticSearch: boolean;
   detailLayout: DetailLayout;
   detailMobilePullDismiss: boolean;
   detailMobileSwipeStep: boolean;

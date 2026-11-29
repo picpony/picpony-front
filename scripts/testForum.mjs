@@ -1323,3 +1323,311 @@ test('rememberForumOrigin ignores summary list previews and never arms container
     'summary click never downgrades a cached full preview',
   );
 });
+
+test('forum container transforms return to the originating pathname and per-comment rowKey', () => {
+  const expected = [];
+  let now = 1000;
+  const location = { pathname: '/user/7' };
+  const fakeWindow = { innerHeight: 900, location };
+  const makeRow = (rowKey) => ({
+    getAttribute: (name) => (name === 'data-forum-row' ? rowKey : null),
+    getBoundingClientRect: () => ({ left: 10, top: 20, width: 600, height: 100 }),
+  });
+  const card = { getBoundingClientRect: () => ({ left: 10, top: 80, width: 600, height: 400 }) };
+  const transition = load(
+    'lib/forumTransition.ts',
+    {
+      '@/lib/appScroller': { heroOwnsScreen: () => false },
+      '@/lib/appearance': { motionTier: () => 'standard' },
+      '@/lib/pageTransit': { expectRouteContainer: (pathname) => expected.push(pathname) },
+      '@/lib/forumTransitionPlay': { forumReturnInFlight: () => false },
+    },
+    { performance: { now: () => now }, window: fakeWindow },
+  );
+  const fullPost = model.postOf(
+    wirePost({
+      id: 42,
+      content_summary: false,
+      content: { type: 'discussion', html: '[p]正文[/p]' },
+    }),
+  );
+
+  // Profile comment row keys by comment id so multiple comments on one post never collide.
+  transition.rememberForumOrigin(42, makeRow('comment:101'), fullPost);
+  assert.deepEqual(expected, ['/forum/42']);
+  const origin = transition.readForumOrigin(42);
+  assert.equal(origin?.rowKey, 'comment:101');
+  assert.equal(origin?.fromPath, '/user/7');
+
+  // Leaving the thread arms return to /user/7 with the exact pressed comment rowKey.
+  expected.length = 0;
+  location.pathname = '/forum/42';
+  transition.rememberForumReturn(42, card);
+  assert.deepEqual(expected, ['/user/7']);
+  const ret = transition.readForumReturn();
+  assert.equal(ret?.rowKey, 'comment:101');
+  assert.equal(ret?.fromPath, '/user/7');
+
+  // Return focus only applies on the originating pathname, not an unrelated destination.
+  location.pathname = '/';
+  assert.equal(transition.readForumLeft(), null);
+  location.pathname = '/user/7';
+  assert.equal(transition.readForumLeft(), 'comment:101');
+
+  // Direct visit with no recorded press still defaults return to the home forum list.
+  expected.length = 0;
+  location.pathname = '/forum/99';
+  transition.rememberForumReturn(99, card);
+  assert.deepEqual(expected, ['/']);
+  assert.equal(transition.readForumReturn()?.rowKey, '99');
+  location.pathname = '/';
+  assert.equal(transition.readForumLeft(), '99');
+
+  // Profile post row also records /user/7 and its post id.
+  expected.length = 0;
+  location.pathname = '/user/7';
+  transition.rememberForumOrigin(55, makeRow('55'), undefined);
+  assert.deepEqual(expected, [], 'cold profile post press does not arm opening container');
+  location.pathname = '/forum/55';
+  transition.rememberForumReturn(55, card);
+  assert.deepEqual(expected, ['/user/7'], 'cold open still returns with container transform to /user/7');
+  assert.equal(transition.readForumReturn()?.rowKey, '55');
+  location.pathname = '/user/7';
+  assert.equal(transition.readForumLeft(), '55');
+
+  // Stale entries expire after TTL.
+  now += 4000;
+  assert.equal(transition.readForumLeft(), null);
+  assert.equal(transition.readForumReturn(), null);
+});
+
+test('detailTransit disambiguates duplicate image-comment rows and focuses the row link over rich-text links', () => {
+  const makeLink = (label) => ({ label });
+  const makeRow = (id, ownLink, nestedLink, activePane = true) => ({
+    id,
+    isConnected: true,
+    getClientRects: () => [{ width: 600, height: 100 }],
+    closest: (selector) =>
+      selector === '[data-tab-pane]'
+        ? { hasAttribute: (attr) => attr === 'data-tab-pane-active' && activePane, parentElement: null }
+        : null,
+    matches: () => false,
+    querySelector: (selector) => {
+      if (selector === ':scope > a[href]') return ownLink;
+      if (selector === 'a[href]') return nestedLink;
+      return null;
+    },
+  });
+  const firstOwn = makeLink('first-own');
+  const secondOwn = makeLink('second-own');
+  const richTextLink = makeLink('rich-text');
+  const row1 = makeRow('777', firstOwn, richTextLink, true);
+  const row2 = makeRow('777', secondOwn, richTextLink, true);
+
+  const transit = load(
+    'lib/detailTransit.ts',
+    {
+      '@/lib/appearance': { motionTier: () => 'standard', MOTION_SPEED_SCALE: { slow: 1.4 } },
+      '@/lib/hero/runtime': {
+        getImageHeroRuntime: () => ({ phase: 'gallery-idle' }),
+        isImageHeroTransitionRunning: () => false,
+      },
+      '@/lib/motionTokens': { TRAVEL_PX: { small: 8, standard: 16 } },
+      '@/lib/spring': { SPRING_MS: { defaultEffects: 200 } },
+      '@/lib/springTiming': { springTiming: () => ({}), surfaceArrival: () => ({}) },
+      '@/lib/pageSnapshot': { captureVisualClone: () => null, restoreSnapshotScroll: () => {} },
+    },
+    {
+      CSS: { escape: (value) => String(value) },
+      performance: { now: () => 1000 },
+      document: {
+        querySelectorAll: () => [row1, row2],
+      },
+    },
+  );
+
+  // Pressing the second comment on image 777 pins row2 over row1 and resolves its own link.
+  transit.rememberDetailOrigin(777, row2);
+  assert.equal(transit.findDetailOriginRow(777), row2);
+  assert.equal(transit.findDetailOriginLink(777), secondOwn);
+
+  // Once row2 disconnects, lookup falls back to the remaining connected visible row.
+  row2.isConnected = false;
+  assert.equal(transit.findDetailOriginRow(777), row1);
+  assert.equal(transit.findDetailOriginLink(777), firstOwn);
+});
+
+test('forumTransition carries replyId for direct comment opens/returns and honors allowFly: false', () => {
+  const expected = [];
+  let now = 2000;
+  const location = { pathname: '/user/7' };
+  const transition = load(
+    'lib/forumTransition.ts',
+    {
+      react: { useLayoutEffect: () => {} },
+      '@/lib/appScroller': { heroOwnsScreen: () => false },
+      '@/lib/appearance': { motionTier: () => 'standard' },
+      '@/lib/pageTransit': { expectRouteContainer: (path) => expected.push(path) },
+    },
+    {
+      performance: { now: () => now },
+      window: { innerHeight: 900, location },
+    },
+  );
+  const makeRow = (marker) => ({
+    getAttribute: (name) => (name === 'data-forum-row' ? marker : null),
+    getBoundingClientRect: () => ({ left: 20, top: 200, width: 700, height: 96 }),
+  });
+  const onScreen = { getBoundingClientRect: () => ({ left: 20, top: 120, width: 700, height: 140 }) };
+  const offScreen = { getBoundingClientRect: () => ({ left: 20, top: -400, width: 700, height: 140 }) };
+
+  // Warm page-1 reply open records replyId and arms the container transform.
+  transition.rememberForumOrigin(42, makeRow('comment:102'), { id: 42, summary: false }, { replyId: 102 });
+  assert.deepEqual(expected, ['/forum/42']);
+  assert.equal(transition.readForumOrigin(42)?.replyId, 102);
+
+  // Detach order: post card fallback runs first, then visible reply overwrites returning with replyId.
+  expected.length = 0;
+  location.pathname = '/forum/42';
+  transition.rememberForumReturn(42, onScreen);
+  transition.rememberForumReturn(42, onScreen, { replyId: 102 });
+  assert.equal(transition.readForumReturn()?.replyId, 102);
+  assert.equal(transition.readForumReturn()?.rowKey, 'comment:102');
+
+  // If the reader scrolled back up to the post card and the reply is off-screen, post card fallback stays.
+  transition.clearForumReturn();
+  transition.rememberForumReturn(42, onScreen);
+  transition.rememberForumReturn(42, offScreen, { replyId: 102 });
+  assert.equal(transition.readForumReturn()?.replyId, undefined);
+  assert.equal(transition.readForumReturn()?.rowKey, 'comment:102');
+
+  // Multi-page reply not on page 1: allowFly: false skips opening transform even with cached post preview,
+  // while still recording openedFrom so returning from the located page flies back to comment:305.
+  expected.length = 0;
+  location.pathname = '/user/7';
+  transition.rememberForumOrigin(42, makeRow('comment:305'), undefined, { replyId: 305, allowFly: false });
+  assert.deepEqual(expected, []);
+  assert.equal(transition.readForumOrigin(42), null);
+  location.pathname = '/forum/42';
+  transition.rememberForumReturn(42, onScreen, { replyId: 305 });
+  assert.deepEqual(expected, ['/user/7']);
+  assert.equal(transition.readForumReturn()?.replyId, 305);
+  assert.equal(transition.readForumReturn()?.rowKey, 'comment:305');
+});
+
+test('findForumReplyPage binary-searches comment pages without re-reading the post', async () => {
+  const forumApi = await import('../lib/api/forum.ts');
+  const pages = new Map([
+    [1, [10, 12, 14]],
+    [2, [20, 22, 24]],
+    [3, [30, 32, 34]],
+    [4, [40, 42, 44]],
+    [5, [50, 52, 54]],
+    [6, [60, 62, 64]],
+    [7, [70, 72, 74]],
+  ]);
+  const calls = [];
+  const readPage = async (_postId, page) => {
+    calls.push(page);
+    return {
+      comments: (pages.get(page) ?? []).map((id) => ({ id })),
+      total: 21,
+      totalPages: 7,
+      page,
+    };
+  };
+
+  // Locates id 52 on page 5 via binary search (<= 3 reads, never re-reading page 1).
+  const found = await forumApi.findForumReplyPage(
+    '42',
+    52,
+    { page: 1, total_pages: 7, comments: pages.get(1).map((id) => ({ id })) },
+    undefined,
+    readPage,
+  );
+  assert.equal(found?.page, 5);
+  assert.ok(calls.length <= 3, `expected O(log n) reads, got ${calls.join(',')}`);
+  assert.ok(!calls.includes(1), 'never re-reads the already loaded page');
+
+  // Deleted id inside page 1's range stops immediately with 0 reads.
+  calls.length = 0;
+  const missingLocal = await forumApi.findForumReplyPage(
+    '42',
+    11,
+    { page: 1, total_pages: 7, comments: pages.get(1).map((id) => ({ id })) },
+    undefined,
+    readPage,
+  );
+  assert.equal(missingLocal, null);
+  assert.deepEqual(calls, []);
+
+  // Deleted id inside another page's range stops cleanly once that page is checked.
+  calls.length = 0;
+  const missingRemote = await forumApi.findForumReplyPage(
+    '42',
+    41,
+    { page: 1, total_pages: 7, comments: pages.get(1).map((id) => ({ id })) },
+    undefined,
+    readPage,
+  );
+  assert.equal(missingRemote, null);
+  assert.ok(calls.length <= 3);
+
+  // Empty current page (e.g. mid page emptied) does not break prematurely when mid hits current.page.
+  calls.length = 0;
+  const fromEmptyMid = await forumApi.findForumReplyPage(
+    '42',
+    32,
+    { page: 2, total_pages: 3, comments: [] },
+    undefined,
+    async (_postId, page) => {
+      calls.push(page);
+      return { comments: (pages.get(page) ?? []).map((id) => ({ id })), total: 9, totalPages: 3, page };
+    },
+  );
+  assert.equal(fromEmptyMid?.page, 3, 'nudges past an empty checked midpoint instead of stopping early');
+
+  // Single-comment descending last page still locates earlier pages without misclassifying order.
+  const descPages = new Map([
+    [1, [74, 72, 70]],
+    [2, [54, 52, 50]],
+    [3, [10]],
+  ]);
+  const fromSingleDesc = await forumApi.findForumReplyPage(
+    '42',
+    72,
+    { page: 3, total_pages: 3, comments: [{ id: 10 }] },
+    undefined,
+    async (_postId, page) => ({
+      comments: (descPages.get(page) ?? []).map((id) => ({ id })),
+      total: 7,
+      totalPages: 3,
+      page,
+    }),
+  );
+  assert.equal(fromSingleDesc?.page, 1, 'infers descending order across a 1-comment page');
+
+  // Growing total_pages expands the upper search bound when new replies pushed the target further.
+  const grown = await forumApi.findForumReplyPage(
+    '42',
+    72,
+    { page: 1, total_pages: 5, comments: pages.get(1).map((id) => ({ id })) },
+    undefined,
+    readPage,
+  );
+  assert.equal(grown?.page, 7, 'expands upper bound when totalPages grows beyond cached page 1');
+
+  // Respects an already-aborted signal.
+  const controller = new AbortController();
+  controller.abort();
+  calls.length = 0;
+  const aborted = await forumApi.findForumReplyPage(
+    '42',
+    72,
+    { page: 1, total_pages: 7, comments: pages.get(1).map((id) => ({ id })) },
+    controller.signal,
+    readPage,
+  );
+  assert.equal(aborted, null);
+  assert.deepEqual(calls, []);
+});

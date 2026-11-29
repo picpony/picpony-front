@@ -1,7 +1,8 @@
 'use client';
 
 import { getAppScroller } from '@/lib/appScroller';
-import { captureVisualClone } from '@/lib/pageSnapshot';
+import { captureVisualClone, revealCloneImage } from '@/lib/pageSnapshot';
+import { findPageCoverSlot, readLiveImg, readWellBackground, type LiveFolderCover } from '@/lib/folderTransit';
 import { FORUM_FADE, visibleBox, type Box, type Radii } from '@/lib/forumContainer';
 import {
   hide,
@@ -45,6 +46,22 @@ const SQUARE: Radii = [0, 0, 0, 0];
 
 /** The cover picture last seen on a folder's card, for mid-flight turns and scrolled returns. */
 const lastCover = new Map<string, { id: string; src: string }>();
+const MAX_LAST_COVERS = 64;
+
+function rememberLastCover(href: string, id: string, src: string) {
+  lastCover.delete(href);
+  lastCover.set(href, { id, src });
+  if (lastCover.size > MAX_LAST_COVERS) {
+    const oldest = lastCover.keys().next().value;
+    if (oldest !== undefined) lastCover.delete(oldest);
+  }
+}
+
+function hasArmedImg(container: HTMLElement): boolean {
+  const img = container.querySelector<HTMLImageElement>('img');
+  if (!img || img.style.visibility === 'hidden') return false;
+  return img.hasAttribute('src') || img.hasAttribute('srcset');
+}
 
 const keyOf = (href: string) => `folder:${href}`;
 const cardIn = (root: ParentNode, href: string) =>
@@ -71,6 +88,9 @@ function cardSurface(card: HTMLElement, box: Box): Surface {
 /** The cover's top corners come from the card's `overflow-hidden` face; its bottom edge is flat. */
 const coverTopRadii = (cardRadii: Radii): Radii => [cardRadii[0], cardRadii[1], 0, 0];
 
+/** Maximum time handoff waits past landing for the live destination cover `<img>` to finish painting. */
+const HANDOFF_COVER_WAIT_MS = 250;
+
 /** Hides a cloned slot via opacity so descendant `visibility: visible` image reveals cannot bleed through. */
 function hideCloneSlot(el: HTMLElement | null) {
   if (!el) return;
@@ -85,18 +105,47 @@ function hideCloneCardBadges(root: HTMLElement) {
   }
 }
 
-/** Reads a decoded, visible `<img>` inside `container`, or null when nothing is painted yet. */
-function readVisibleImg(container: HTMLElement | null): { src: string; ratio: number; anchorY: number } | null {
+/** Forces visible copied images inside a bounded container-transform clone to decode synchronously on Frame 1. */
+function syncDecodeImages(root: HTMLElement) {
+  for (const img of root.querySelectorAll<HTMLImageElement>('img')) {
+    if (img.style.visibility === 'hidden') continue;
+    if (!img.hasAttribute('src') && !img.hasAttribute('srcset')) continue;
+    img.loading = 'eager';
+    img.decoding = 'sync';
+  }
+}
+
+/** Promotes the live destination cover `<img>` so it loads/decodes immediately even while hidden under the flight. */
+function promoteLiveImg(container: HTMLElement | null) {
   const img = container?.querySelector<HTMLImageElement>('img') ?? null;
-  if (!img || !img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return null;
-  const style = getComputedStyle(img);
-  if (style.visibility === 'hidden' || parseFloat(style.opacity) <= 0.5) return null;
-  const src = img.currentSrc || img.src;
-  if (!src) return null;
-  return {
-    src,
-    ratio: img.naturalWidth / img.naturalHeight,
-    anchorY: img.classList.contains('object-top') ? 0 : 0.5,
+  if (!img) return;
+  if (img.loading === 'lazy') img.loading = 'eager';
+  img.decoding = 'sync';
+}
+
+/** Finds the live cover `<img>` on a folder page (matching masonry card or seeded cover slot). */
+function livePageCoverImg(page: HTMLElement, coverId: string | null): HTMLImageElement | null {
+  if (!coverId) return null;
+  return findPageCoverSlot(page, coverId)?.boxEl.querySelector<HTMLImageElement>('img') ?? null;
+}
+
+/**
+ * Bounded handoff gate: 0ms delay when the live destination cover is already decoded and opaque
+ * (or absent/broken), otherwise holds the landed layer briefly so `handoffFade` never reveals a
+ * grey loading placeholder underneath the cover.
+ */
+function holdForLiveCover(findImg: () => HTMLImageElement | null): () => boolean {
+  let started = 0;
+  return () => {
+    const img = findImg();
+    if (!img || !img.isConnected) return false;
+    if (img.complete) {
+      if (img.naturalWidth <= 0) return false;
+      if (parseFloat(getComputedStyle(img).opacity) >= 0.95) return false;
+    }
+    const now = performance.now();
+    if (started === 0) started = now;
+    return now - started < HANDOFF_COVER_WAIT_MS;
   };
 }
 
@@ -122,34 +171,17 @@ function pageCoverTarget(
   page: HTMLElement,
   coverId: string | null,
   view: Box,
-): { end: SharedMediaEnd; hideInClone: (clone: HTMLElement) => void } | null {
-  if (coverId) {
-    const selector = `[data-masonry-id="${CSS.escape(coverId)}"]`;
-    const slot = page.querySelector<HTMLElement>(selector);
-    const spoilered = slot?.querySelector('.card-spoiler:not([inert])') !== null;
-    const link = !spoilered ? (slot?.querySelector<HTMLElement>('.image-hero-card-link') ?? null) : null;
-    const thumb = link?.firstElementChild instanceof HTMLElement ? link.firstElementChild : null;
-    if (thumb) {
-      const box = rectOf(thumb);
-      if (visibleBox(box, view)) {
-        const anchorY = thumb.querySelector('img')?.classList.contains('object-top') ? 0 : 0.5;
-        return {
-          end: { box, radii: radiiOf(getComputedStyle(thumb)), anchorY },
-          hideInClone: (clone) => hideCloneSlot(clone.querySelector<HTMLElement>(selector)),
-        };
-      }
-    }
-    const seedSelector = `[data-folder-seed-cover="${CSS.escape(coverId)}"]`;
-    const seed = page.querySelector<HTMLElement>(seedSelector);
-    if (seed) {
-      const box = rectOf(seed);
-      if (visibleBox(box, view)) {
-        const anchorY = seed.querySelector('img')?.classList.contains('object-top') ? 0 : 0.5;
-        return {
-          end: { box, radii: radiiOf(getComputedStyle(seed)), anchorY },
-          hideInClone: (clone) => hideCloneSlot(clone.querySelector<HTMLElement>(seedSelector)),
-        };
-      }
+): { end: SharedMediaEnd; liveEl: HTMLElement | null; hideInClone: (clone: HTMLElement) => void } | null {
+  const hit = coverId ? findPageCoverSlot(page, coverId) : null;
+  if (hit) {
+    const box = rectOf(hit.boxEl);
+    if (visibleBox(box, view)) {
+      const anchorY = hit.boxEl.querySelector('img')?.classList.contains('object-top') ? 0 : 0.5;
+      return {
+        end: { box, radii: radiiOf(getComputedStyle(hit.boxEl)), anchorY },
+        liveEl: hit.boxEl,
+        hideInClone: (clone) => hideCloneSlot(clone.querySelector<HTMLElement>(hit.selector)),
+      };
     }
   }
   const placeholder = page.querySelector<HTMLElement>('[data-grid-placeholder]');
@@ -158,6 +190,7 @@ function pageCoverTarget(
     if (visibleBox(box, view)) {
       return {
         end: { box, radii: radiiOf(getComputedStyle(placeholder)), anchorY: 0.5 },
+        liveEl: null,
         hideInClone: (clone) => hideCloneSlot(clone.querySelector<HTMLElement>('[data-grid-placeholder]')),
       };
     }
@@ -170,68 +203,43 @@ function pageCoverSource(
   pageCopy: HTMLElement,
   coverId: string | null,
   view: Box,
-): { src: string; ratio: number; end: SharedMediaEnd; selector: string } | null {
+  fallback?: LiveFolderCover | null,
+): { src: string; ratio: number; background?: string; end: SharedMediaEnd; selector: string } | null {
   if (!coverId) return null;
-  const selector = `[data-masonry-id="${CSS.escape(coverId)}"]`;
-  const slot = pageCopy.querySelector<HTMLElement>(selector);
-  if (slot && slot.querySelector('.card-spoiler:not([inert])') === null) {
-    const link = slot.querySelector<HTMLElement>('.image-hero-card-link');
-    const thumb = link?.firstElementChild instanceof HTMLElement ? link.firstElementChild : null;
-    if (thumb) {
-      const box = rectOf(thumb);
-      if (visibleBox(box, view)) {
-        const media = readVisibleImg(thumb);
-        if (media) {
-          return {
-            src: media.src,
-            ratio: media.ratio,
-            end: { box, radii: radiiOf(getComputedStyle(thumb)), anchorY: media.anchorY },
-            selector,
-          };
-        }
-      }
-    }
-  }
-  const seedSelector = `[data-folder-seed-cover="${CSS.escape(coverId)}"]`;
-  const seed = pageCopy.querySelector<HTMLElement>(seedSelector);
-  if (seed) {
-    const box = rectOf(seed);
-    if (visibleBox(box, view)) {
-      const media = readVisibleImg(seed);
-      if (media) {
-        return {
-          src: media.src,
-          ratio: media.ratio,
-          end: { box, radii: radiiOf(getComputedStyle(seed)), anchorY: media.anchorY },
-          selector: seedSelector,
-        };
-      }
-    }
-  }
-  return null;
+  const hit = findPageCoverSlot(pageCopy, coverId);
+  if (!hit) return null;
+  const box = rectOf(hit.boxEl);
+  if (!visibleBox(box, view)) return null;
+  const matchingFallback = fallback && fallback.id === coverId ? fallback : null;
+  const media = readLiveImg(hit.boxEl) ?? (matchingFallback && hasArmedImg(hit.boxEl) ? matchingFallback : null);
+  if (!media) return null;
+  return {
+    src: media.src,
+    ratio: media.ratio,
+    background: readWellBackground(hit.bgEl) ?? matchingFallback?.background,
+    end: { box, radii: radiiOf(getComputedStyle(hit.boxEl)), anchorY: media.anchorY },
+    selector: hit.selector,
+  };
 }
 
 /** Points a freshly cloned card cover at its cached `currentSrc` when no shared cover flies to it. */
-function warmCardCoverClone(clone: HTMLElement, coverId: string | null, href: string) {
-  const cached = lastCover.get(href);
+function warmCardCoverClone(
+  clone: HTMLElement,
+  coverId: string | null,
+  href: string,
+  liveCover?: LiveFolderCover | null,
+) {
+  const cached = lastCover.get(href) ?? (liveCover && coverId && liveCover.id === coverId ? liveCover : undefined);
   if (!cached || !coverId || cached.id !== coverId) return;
   const img = clone.querySelector<HTMLImageElement>('[data-folder-cover] img');
   if (!img || (img.complete && img.naturalWidth > 0)) return;
   const revealImg = () => {
-    if (img.naturalWidth <= 0) return;
-    img.style.transition = 'none';
-    img.style.opacity = '1';
-    img.style.visibility = 'visible';
-    const shimmer = img.previousElementSibling;
-    if (shimmer instanceof HTMLElement && shimmer.getAttribute('aria-hidden') === 'true') {
-      shimmer.style.transition = 'none';
-      shimmer.style.opacity = '0';
-    }
+    if (img.naturalWidth > 0) revealCloneImage(img);
   };
   img.removeAttribute('srcset');
   img.removeAttribute('sizes');
   img.setAttribute('loading', 'eager');
-  img.setAttribute('decoding', 'async');
+  img.setAttribute('decoding', 'sync');
   img.setAttribute('src', cached.src);
   if (img.complete && img.naturalWidth > 0) revealImg();
   else img.addEventListener('load', revealImg, { once: true });
@@ -243,7 +251,12 @@ function warmCardCoverClone(clone: HTMLElement, coverId: string | null, href: st
  * the page's offset has landed, still before anything is painted. With `fresh` false it only
  * turns a card that was closing back into this page (Forward). Returns a cleanup.
  */
-export function playFolderOpen(page: HTMLElement, href: string, fresh: boolean): () => void {
+export function playFolderOpen(
+  page: HTMLElement,
+  href: string,
+  fresh: boolean,
+  liveCover: LiveFolderCover | null = null,
+): () => void {
   const adopted = flightOn(page);
   if (adopted) return () => release(adopted);
   const key = keyOf(href);
@@ -264,10 +277,15 @@ export function playFolderOpen(page: HTMLElement, href: string, fresh: boolean):
       if (cardCopy) hide(cardCopy, 'visibility', hidden);
       const coverId =
         cardCopy?.querySelector<HTMLElement>('[data-folder-cover]')?.dataset.folderCover ||
+        liveCover?.id ||
         lastCover.get(href)?.id ||
         null;
-      const sharedTo = view ? (pageCoverTarget(page, coverId, view)?.end ?? null) : null;
-      if (toBox && turnFlight(closing, 'open', page, { to: pageSurface(toBox), sharedTo, hidden })) flight = closing;
+      const target = view ? pageCoverTarget(page, coverId, view) : null;
+      if (target) promoteLiveImg(target.liveEl);
+      const sharedTo = target?.end ?? null;
+      const holdHandoff = coverId ? holdForLiveCover(() => livePageCoverImg(page, coverId)) : undefined;
+      if (toBox && turnFlight(closing, 'open', page, { to: pageSurface(toBox), sharedTo, hidden }, holdHandoff))
+        flight = closing;
       else {
         if (!toBox) dismissFlight(closing);
         reveal(hidden);
@@ -289,20 +307,28 @@ export function playFolderOpen(page: HTMLElement, href: string, fresh: boolean):
     const listFrame = crossFade.firstElementChild;
     const leaving = listFrame ? parseFloat(getComputedStyle(listFrame).opacity) > 0.9 : false;
     const outgoing = leaving ? { el: cardCopy.cloneNode(true) as HTMLElement, box: cardBox } : null;
+    if (outgoing) syncDecodeImages(outgoing.el);
     let shared: SharedMedia | null = null;
     const fromCover = cardCoverEnd(cardCopy, fromSurface.radii, view);
-    const coverMedia = fromCover ? readVisibleImg(fromCover.el) : null;
-    if (fromCover?.id && coverMedia) lastCover.set(href, { id: fromCover.id, src: coverMedia.src });
+    const matchingLiveCover = liveCover && fromCover?.id && liveCover.id === fromCover.id ? liveCover : null;
+    const coverMedia = fromCover
+      ? (readLiveImg(fromCover.el) ?? (matchingLiveCover && hasArmedImg(fromCover.el) ? matchingLiveCover : null))
+      : null;
+    if (fromCover?.id && coverMedia) rememberLastCover(href, fromCover.id, coverMedia.src);
     hideCloneCardBadges(incoming.node);
+    let sharedCoverId: string | null = null;
     if (outgoing && fromCover && coverMedia) {
       const target = pageCoverTarget(page, fromCover.id, view);
       if (target) {
         shared = {
           src: coverMedia.src,
           ratio: coverMedia.ratio,
+          background: readWellBackground(fromCover.el) ?? matchingLiveCover?.background,
           from: fromCover.end,
           to: target.end,
         };
+        sharedCoverId = fromCover.id;
+        promoteLiveImg(target.liveEl);
         hideCloneSlot(outgoing.el.querySelector<HTMLElement>('[data-folder-cover]'));
         target.hideInClone(incoming.node);
       }
@@ -319,7 +345,14 @@ export function playFolderOpen(page: HTMLElement, href: string, fresh: boolean):
         fade: FORUM_FADE.open,
         hidden,
       },
-      { kind: 'folder', key, leg: 'open', target: page, handoffFade: true },
+      {
+        kind: 'folder',
+        key,
+        leg: 'open',
+        target: page,
+        handoffFade: true,
+        holdHandoff: sharedCoverId ? holdForLiveCover(() => livePageCoverImg(page, sharedCoverId)) : undefined,
+      },
     );
   });
   return () => {
@@ -335,7 +368,11 @@ export function playFolderOpen(page: HTMLElement, href: string, fresh: boolean):
  * screen, and only its visible part is the container's first shape — or, when the page was still
  * opening as it was left, the opening container itself turns.
  */
-export function playFolderReturn(card: HTMLElement, href: string): () => void {
+export function playFolderReturn(
+  card: HTMLElement,
+  href: string,
+  liveCover: LiveFolderCover | null = null,
+): () => void {
   const adopted = flightOn(card);
   if (adopted) return () => release(adopted);
   if (!routePlayable(card) || !inShownPanes(card)) return () => {};
@@ -355,10 +392,14 @@ export function playFolderReturn(card: HTMLElement, href: string): () => void {
       dismissFlight(opening);
       return () => {};
     }
+    if (cardCover) promoteLiveImg(cardCover.el);
     const hidden: Hidden[] = [];
     hide(card, 'visibility', hidden);
     if (pageCopy) hide(pageCopy, 'visibility', hidden);
-    if (!turnFlight(opening, 'back', card, { to: cardSurf, sharedTo: cardCover?.end ?? null, hidden })) {
+    const holdHandoff = cardCover
+      ? holdForLiveCover(() => card.querySelector<HTMLImageElement>('[data-folder-cover] img'))
+      : undefined;
+    if (!turnFlight(opening, 'back', card, { to: cardSurf, sharedTo: cardCover?.end ?? null, hidden }, holdHandoff)) {
       reveal(hidden);
       return () => {};
     }
@@ -369,24 +410,27 @@ export function playFolderReturn(card: HTMLElement, href: string): () => void {
   const fromBox = visibleBox(pageBox, view);
   /* A card the restored offset leaves off screen has nowhere to be flown to: the route's fade. */
   if (!fromBox || !cardShown) return () => {};
+  if (cardCover) promoteLiveImg(cardCover.el);
   const incoming = captureVisualClone(card, crossFade, { keepImages: true });
   if (!incoming) return () => {};
   const hidden: Hidden[] = [];
   const outgoing = pageCopy.cloneNode(true) as HTMLElement;
+  syncDecodeImages(outgoing);
   let shared: SharedMedia | null = null;
   if (cardCover) {
-    const source = pageCoverSource(pageCopy, cardCover.id, view);
+    const source = pageCoverSource(pageCopy, cardCover.id, view, liveCover);
     if (source) {
       shared = {
         src: source.src,
         ratio: source.ratio,
+        background: source.background ?? readWellBackground(cardCover.el),
         from: source.end,
         to: cardCover.end,
       };
       hideCloneSlot(outgoing.querySelector<HTMLElement>(source.selector));
       hideCloneSlot(incoming.node.querySelector<HTMLElement>('[data-folder-cover]'));
     } else {
-      warmCardCoverClone(incoming.node, cardCover.id, href);
+      warmCardCoverClone(incoming.node, cardCover.id, href, liveCover);
     }
   }
   hide(pageCopy, 'visibility', hidden);
@@ -402,7 +446,16 @@ export function playFolderReturn(card: HTMLElement, href: string): () => void {
       fade: FORUM_FADE.back,
       hidden,
     },
-    { kind: 'folder', key, leg: 'back', target: card, handoffFade: true },
+    {
+      kind: 'folder',
+      key,
+      leg: 'back',
+      target: card,
+      handoffFade: true,
+      holdHandoff: cardCover
+        ? holdForLiveCover(() => card.querySelector<HTMLImageElement>('[data-folder-cover] img'))
+        : undefined,
+    },
   );
   return () => {
     if (flight) release(flight);

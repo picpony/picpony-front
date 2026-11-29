@@ -128,22 +128,32 @@ export function hasCachedImageComments(imageId: number) {
   );
 }
 
-export function useImageComments(imageId: number, enabled: boolean): ImageComments {
+export function useImageComments(
+  imageId: number,
+  enabled: boolean,
+  { prioritizeSite = false }: { prioritizeSite?: boolean } = {},
+): ImageComments {
   const site = useResource(siteComments, enabled ? { imageId } : SKIP);
   const first = useResource(derpiComments, enabled ? { imageId, page: 1 } : SKIP);
 
   const siteSettled = site.data !== undefined || site.error !== undefined;
   const derpiSettled = first.data !== undefined || first.error !== undefined;
 
-  /* The grace: once one source is in, the other gets `JOIN_GRACE_MS` before the thread shows. */
+  /* The grace: once one source is in, the other gets `JOIN_GRACE_MS` before the thread shows.
+     When opening directly onto a PicPony comment (`#comment-{id}`), reveal as soon as `siteComments`
+     settles rather than holding the targeted comment behind Derpibooru's relay. */
   const [graceOver, setGraceOver] = useState<number | null>(null);
-  const waiting = enabled && siteSettled !== derpiSettled;
+  const waiting = enabled && !prioritizeSite && siteSettled !== derpiSettled;
   useEffect(() => {
     if (!waiting) return;
     const timer = window.setTimeout(() => setGraceOver(imageId), JOIN_GRACE_MS);
     return () => window.clearTimeout(timer);
   }, [imageId, waiting]);
-  const shown = enabled && ((siteSettled && derpiSettled) || (graceOver === imageId && (siteSettled || derpiSettled)));
+  const shown =
+    enabled &&
+    ((siteSettled && derpiSettled) ||
+      (prioritizeSite && siteSettled) ||
+      (graceOver === imageId && (siteSettled || derpiSettled)));
 
   const [extra, setExtra] = useState<ExtraPages>({
     imageId,

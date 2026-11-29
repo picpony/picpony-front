@@ -24,7 +24,11 @@ import { derpiCommentTarget, derpiMarkdown, plainTextOf } from '@/lib/derpiMarku
 import { formatCompactDateTime, formatCount, formatDate, formatDateTime } from '@/lib/format';
 import { hasCachedImageComments, useImageComments } from '@/lib/imageComments';
 import { useTextTranslation } from '@/lib/translation';
+import { focusLanding } from '@/lib/focusLanding';
 import { readToken, useNow, useSession } from '@/lib/hooks';
+import { MOTION_SPEED_SCALE } from '@/lib/appearance';
+import { FORUM_TRANSFORM_MS } from '@/lib/forumContainer';
+import { SPRING_MS } from '@/lib/spring';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import { ICON } from '@/lib/icons';
 import { cn } from '@/lib/utils';
@@ -43,6 +47,10 @@ interface CommentSectionProps {
   composerRef: React.RefObject<HTMLDivElement | null>;
   /** The scroller the detail lives in (the overlay's own); `null` is the app's. */
   scrollerRef?: React.RefObject<HTMLElement | null> | null;
+  /** Deep-linked PicPony comment id (`#comment-{id}`), loaded immediately, highlighted and scrolled into view. */
+  targetCommentId?: number | null;
+  /** Jump without gliding on direct page loads; keep the glide inside an arriving overlay. */
+  instantScrollTarget?: boolean;
 }
 
 const STAFF_ROLES = new Set(['admin', 'super_admin', 'superadmin']);
@@ -85,6 +93,7 @@ function CommentRow({
   comment,
   canDelete,
   deleting,
+  highlighted = false,
   now,
   onReply,
   onDelete,
@@ -92,6 +101,7 @@ function CommentRow({
   comment: Comment;
   canDelete: boolean;
   deleting: boolean;
+  highlighted?: boolean;
   now: number | null;
   onReply: (comment: Comment) => void;
   onDelete: (comment: Comment) => void;
@@ -104,13 +114,17 @@ function CommentRow({
 
   return (
     <article
+      id={!fromDerpibooru ? `comment-${comment.id}` : undefined}
       data-comment-key={rowKey(comment)}
-      /* A reply's `@name` link lands focus here, so a keyboard user arrives where the eye does. */
+      /* A reply's `@name` link or `#comment-{id}` lands focus here, so a keyboard user arrives where the eye does. */
       tabIndex={-1}
       aria-label={`${comment.username} 的评论`}
       /* A grouped list: `m3-row` is the app's shape for a run of related rows — large outer
          corners, the small step at every cut, a 2px seam between. */
-      className="group m3-row bg-surface-container-low flex gap-3 p-3 focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset sm:gap-4 sm:p-4"
+      className={cn(
+        'group m3-row scroll-mt-20 flex gap-3 p-3 focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset sm:gap-4 sm:p-4',
+        highlighted ? 'bg-surface-container-high inset-ring-2 inset-ring-primary-ink' : 'bg-surface-container-low',
+      )}
     >
       <CommentAvatar comment={comment} />
       <div className="min-w-0 flex-1">
@@ -202,6 +216,8 @@ export default function CommentSection({
   onCancelReply,
   composerRef,
   scrollerRef = null,
+  targetCommentId = null,
+  instantScrollTarget = false,
 }: CommentSectionProps) {
   const headingId = useId();
   const session = useSession();
@@ -209,6 +225,7 @@ export default function CommentSection({
   const { confirm, confirmDialog } = useConfirm();
   const now = useNow();
   const listRef = useRef<HTMLDivElement>(null);
+  const landedTargetRef = useRef<string | null>(null);
 
   /* Within reach, per picture: a step to the next picture keeps this section mounted. */
   const [reachedFor, setReachedFor] = useState<number | null>(null);
@@ -228,10 +245,73 @@ export default function CommentSection({
     },
     [imageId],
   );
-  /* A thread already in the cache (a reopen, a prefetch the detail started on landing) is shown
-     at once rather than after the observer's first callback, which painted a skeleton first. */
-  const enabled = reachedFor === imageId || hasCachedImageComments(imageId);
-  const thread = useImageComments(imageId, enabled);
+  /* A thread already in the cache (a reopen, a prefetch the detail started on landing) or opened
+     directly for a targeted comment (`#comment-{id}`) loads at once rather than waiting for scroll. */
+  const enabled = targetCommentId !== null || reachedFor === imageId || hasCachedImageComments(imageId);
+  const thread = useImageComments(imageId, enabled, { prioritizeSite: targetCommentId !== null });
+
+  const userScrolledRef = useRef(false);
+  const wasDerpiLoadingRef = useRef(false);
+  /* Land directly on `#comment-{id}` once mounted — waiting for an in-flight detail container
+     transform to hand off first so scrolling the overlay does not cancel the opening morph.
+     If Derpibooru comments settle later and insert newer rows above an older PicPony comment,
+     re-align once as long as the reader has not scrolled away manually. */
+  useEffect(() => {
+    const derpiLoading = thread.derpi.loading;
+    const derpiJustSettled = wasDerpiLoadingRef.current && !derpiLoading;
+    wasDerpiLoadingRef.current = derpiLoading;
+    if (targetCommentId === null) {
+      userScrolledRef.current = false;
+      return;
+    }
+    const key = `${imageId}:${targetCommentId}`;
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-comment-key="picpony-${targetCommentId}"]`);
+    if (!row) return;
+    if (landedTargetRef.current === key) {
+      if (derpiJustSettled && !userScrolledRef.current) {
+        scrollAppToElement(row, {
+          scroller: scrollerRef?.current ?? undefined,
+          align: 'comfortable',
+          smooth: false,
+        });
+      }
+      return;
+    }
+    userScrolledRef.current = false;
+    const deadline = performance.now() + (FORUM_TRANSFORM_MS + SPRING_MS.fastEffects) * MOTION_SPEED_SCALE.slow + 300;
+    let frame = 0;
+    const land = () => {
+      if (document.querySelector('[data-detail-transform]') && performance.now() < deadline) {
+        frame = requestAnimationFrame(land);
+        return;
+      }
+      if (!row.isConnected) return;
+      landedTargetRef.current = key;
+      scrollAppToElement(row, {
+        scroller: scrollerRef?.current ?? undefined,
+        align: 'comfortable',
+        smooth: !instantScrollTarget,
+      });
+      focusLanding(row);
+    };
+    frame = requestAnimationFrame(land);
+    return () => cancelAnimationFrame(frame);
+  }, [imageId, instantScrollTarget, scrollerRef, targetCommentId, thread.comments, thread.derpi.loading]);
+
+  useEffect(() => {
+    if (targetCommentId === null || !thread.derpi.loading) return;
+    const onInput = () => {
+      userScrolledRef.current = true;
+    };
+    window.addEventListener('wheel', onInput, { passive: true, capture: true });
+    window.addEventListener('touchstart', onInput, { passive: true, capture: true });
+    window.addEventListener('keydown', onInput, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('wheel', onInput, true);
+      window.removeEventListener('touchstart', onInput, true);
+      window.removeEventListener('keydown', onInput, true);
+    };
+  }, [targetCommentId, thread.derpi.loading]);
 
   /* Back online: a source that failed for want of a network tries again by itself. */
   const siteRetry = thread.site.retry;
@@ -374,6 +454,7 @@ export default function CommentSection({
                     (isStaff || (Number.isFinite(myId) && comment.user_id === myId))
                   }
                   deleting={deletingId === comment.id}
+                  highlighted={comment.source !== 'trixiebooru' && targetCommentId === comment.id}
                   now={now}
                   onReply={handleReply}
                   onDelete={handleDelete}

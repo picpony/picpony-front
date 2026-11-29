@@ -1024,3 +1024,290 @@ test('syncScrollbarGeometry respects fractional-DPR tolerance and skips hidden v
   assert.equal(syncScrollbarGeometry(makeFakeViewport({ clientH: 668, scrollH: 3000 }), sleeping, 'y'), false);
   assert.equal(updates, 0);
 });
+
+test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-flow margins and .m3-row seams', () => {
+  const DEFAULT_STYLE = {
+    display: 'block',
+    position: 'static',
+    float: 'none',
+    clear: 'none',
+    overflowX: 'visible',
+    overflowY: 'visible',
+    contain: 'none',
+    contentVisibility: 'visible',
+    opacity: '1',
+    containerType: 'normal',
+    containerName: 'none',
+    marginTop: '0px',
+    marginRight: '0px',
+    marginBottom: '0px',
+    marginLeft: '0px',
+    paddingTop: '0px',
+    paddingBottom: '0px',
+    borderTopWidth: '0px',
+    borderBottomWidth: '0px',
+    verticalAlign: 'baseline',
+    gridColumn: 'auto',
+    gridRow: 'auto',
+    alignSelf: 'auto',
+    justifySelf: 'auto',
+  };
+
+  function makeEl(tag, { rect = { left: 0, top: 0, width: 100, height: 40 }, style = {}, attrs = {}, cls = '' } = {}) {
+    const classSet = new Set(cls ? cls.split(/\s+/).filter(Boolean) : []);
+    const attrMap = new Map(Object.entries(attrs));
+    let rectReads = 0;
+    const el = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      style: {},
+      scrollTop: 0,
+      scrollLeft: 0,
+      parentElement: null,
+      children: [],
+      childNodes: [],
+      get firstChild() {
+        return this.childNodes[0] ?? null;
+      },
+      get lastChild() {
+        return this.childNodes.at(-1) ?? null;
+      },
+      get firstElementChild() {
+        return this.children[0] ?? null;
+      },
+      get lastElementChild() {
+        return this.children.at(-1) ?? null;
+      },
+      get nextSibling() {
+        const list = this.parentElement?.childNodes ?? [];
+        return list[list.indexOf(this) + 1] ?? null;
+      },
+      get previousSibling() {
+        const list = this.parentElement?.childNodes ?? [];
+        return list[list.indexOf(this) - 1] ?? null;
+      },
+      get nextElementSibling() {
+        const list = this.parentElement?.children ?? [];
+        return list[list.indexOf(this) + 1] ?? null;
+      },
+      get previousElementSibling() {
+        const list = this.parentElement?.children ?? [];
+        return list[list.indexOf(this) - 1] ?? null;
+      },
+      get className() {
+        return [...classSet].join(' ');
+      },
+      set className(value) {
+        classSet.clear();
+        for (const token of String(value).split(/\s+/).filter(Boolean)) classSet.add(token);
+      },
+      classList: {
+        contains: (name) => classSet.has(name),
+        add: (name) => classSet.add(name),
+        remove: (name) => classSet.delete(name),
+      },
+      get attributes() {
+        return [...attrMap.entries()].map(([name, value]) => ({ name, value }));
+      },
+      getAttribute: (name) => (attrMap.has(name) ? attrMap.get(name) : null),
+      hasAttribute: (name) => attrMap.has(name),
+      setAttribute: (name, value) => attrMap.set(name, String(value)),
+      removeAttribute: (name) => attrMap.delete(name),
+      append(...nodes) {
+        for (const child of nodes) {
+          child.parentElement = this;
+          this.childNodes.push(child);
+          if (child.nodeType === 1) this.children.push(child);
+        }
+        return this;
+      },
+      replaceWith(next) {
+        const parent = this.parentElement;
+        if (!parent) return;
+        next.parentElement = parent;
+        const ci = parent.children.indexOf(this);
+        if (ci >= 0) parent.children.splice(ci, 1, next);
+        const ni = parent.childNodes.indexOf(this);
+        if (ni >= 0) parent.childNodes.splice(ni, 1, next);
+        this.parentElement = null;
+      },
+      contains(target) {
+        let cur = target;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      },
+      getBoundingClientRect() {
+        rectReads += 1;
+        return {
+          left: rect.left,
+          top: rect.top,
+          width: rect.width,
+          height: rect.height,
+          right: rect.left + rect.width,
+          bottom: rect.top + rect.height,
+        };
+      },
+      get rectReads() {
+        return rectReads;
+      },
+      _computed: { ...DEFAULT_STYLE, ...style },
+      getElementsByTagName(selector) {
+        const out = [];
+        const walk = (node) => {
+          for (const child of node.children) {
+            if (selector === '*' || child.tagName === selector.toUpperCase()) out.push(child);
+            walk(child);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      querySelectorAll(selector) {
+        if (selector === '[data-tab-panel]') {
+          return this.getElementsByTagName('*').filter((node) => node.hasAttribute('data-tab-panel'));
+        }
+        if (selector === ':scope > [data-tab-pane]') {
+          return this.children.filter((node) => node.hasAttribute('data-tab-pane'));
+        }
+        if (selector === '.ripple, .os-scrollbar') return [];
+        return [];
+      },
+      cloneNode(deep) {
+        const copy = makeEl(this.tagName, {
+          rect,
+          style: this._computed,
+          attrs: Object.fromEntries(attrMap),
+          cls: this.className,
+        });
+        copy.style = { ...this.style };
+        if (deep) {
+          for (const child of this.children) copy.append(child.cloneNode(true));
+        }
+        return copy;
+      },
+    };
+    return el;
+  }
+
+  const host = makeEl('div', { rect: { left: 0, top: 76, width: 1000, height: 800 } });
+  const source = makeEl('div', { rect: { left: 0, top: -600, width: 1000, height: 2000 } });
+  const header = makeEl('div', { rect: { left: 0, top: -500, width: 1000, height: 600 } });
+  // Out-of-flow hero avatar above viewTop (host.top - 200 = -124)
+  const avatar = makeEl('div', {
+    rect: { left: 16, top: -300, width: 128, height: 128 },
+    style: { position: 'absolute' },
+  });
+  // Off-screen block wrapper whose first/last child margin collapses out
+  const collapsedWrap = makeEl('div', { rect: { left: 0, top: -400, width: 800, height: 40 } });
+  const collapsedInner = makeEl('p', {
+    rect: { left: 0, top: -400, width: 800, height: 40 },
+    style: { marginTop: '16px', marginBottom: '20px' },
+  });
+  collapsedWrap.append(collapsedInner);
+  // Off-screen Tabs bar carrying mb-6
+  const tabs = makeEl('div', {
+    rect: { left: 0, top: -260, width: 800, height: 48 },
+    style: { marginBottom: '24px' },
+  });
+  header.append(avatar, collapsedWrap, tabs);
+
+  // Tab panel with one concealed pane and one visible comments pane
+  const panel = makeEl('div', {
+    rect: { left: 0, top: -200, width: 800, height: 1200 },
+    attrs: { 'data-tab-panel': '' },
+  });
+  const hiddenPane = makeEl('div', {
+    rect: { left: 0, top: 0, width: 800, height: 999 },
+    style: { contentVisibility: 'hidden' },
+    attrs: { 'data-tab-pane': 'uploads' },
+  });
+  const activePane = makeEl('div', {
+    rect: { left: 0, top: -200, width: 800, height: 1200 },
+    attrs: { 'data-tab-pane': 'comments', 'data-tab-pane-active': '' },
+  });
+  const offscreenRow = makeEl('article', {
+    rect: { left: 0, top: -240, width: 800, height: 80 },
+    style: { marginTop: '2px' },
+    cls: 'm3-row',
+    attrs: { 'data-forum-row': 'comment:100' },
+  });
+  const visibleRow = makeEl('article', {
+    rect: { left: 0, top: 200, width: 800, height: 80 },
+    style: { marginTop: '2px' },
+    cls: 'm3-row',
+    attrs: { 'data-forum-row': 'comment:101' },
+  });
+  activePane.append(offscreenRow, visibleRow);
+  panel.append(hiddenPane, activePane);
+  source.append(header, panel);
+
+  const fakeDocument = {
+    createElement: (tag) => makeEl(tag),
+    createTreeWalker(root) {
+      const nodes = [root, ...root.getElementsByTagName('*')];
+      let index = 0;
+      return {
+        get currentNode() {
+          return nodes[index] ?? null;
+        },
+        nextNode() {
+          index += 1;
+          return nodes[index] ?? null;
+        },
+      };
+    },
+  };
+  const { captureVisualClone } = load(
+    'lib/pageSnapshot.ts',
+    {},
+    {
+      document: fakeDocument,
+      NodeFilter: { SHOW_ELEMENT: 1 },
+      getComputedStyle: (el) => el._computed,
+      HTMLElement: Object,
+    },
+  );
+
+  const snapshot = captureVisualClone(source, host);
+  assert.ok(snapshot);
+  const [cloneHeader, clonePanel] = snapshot.node.children;
+  const [avatarSpacer, collapsedSpacer, tabsSpacer] = cloneHeader.children;
+  assert.equal(avatarSpacer.style.display, 'none', 'off-screen absolute element must not inject flow height');
+  assert.equal(collapsedSpacer.style.height, '40px');
+  assert.equal(collapsedSpacer.style.marginTop, '16px', 'collapsed block top margin survives pruning');
+  assert.equal(collapsedSpacer.style.marginBottom, '20px', 'collapsed block bottom margin survives pruning');
+  assert.equal(tabsSpacer.style.height, '48px');
+  assert.equal(tabsSpacer.style.marginBottom, '24px', 'off-screen Tabs mb-6 survives pruning');
+
+  const [hiddenPaneSpacer, cloneActivePane] = clonePanel.children;
+  assert.equal(hiddenPaneSpacer.style.display, 'none', 'concealed tab pane is replaced by a hidden placeholder');
+  assert.equal(hiddenPane.rectReads, 0, 'concealed tab pane never has getBoundingClientRect called');
+
+  const [rowSpacer, survivingRow] = cloneActivePane.children;
+  assert.equal(rowSpacer.classList.contains('m3-row'), true, 'pruned .m3-row keeps m3-row for sibling seams/corners');
+  assert.equal(rowSpacer.style.marginTop, '2px');
+  assert.equal(rowSpacer.style.height, '80px');
+  assert.equal(survivingRow.getAttribute('data-forum-row'), 'comment:101');
+});
+
+test('comfortableAnchorOffset places short rows around the upper third, centers tall rows and clamps at minOffset', () => {
+  const { comfortableAnchorOffset } = load('lib/scrollTo.ts', {
+    '@/lib/appScroller': { getAppScroller: () => null },
+    '@/lib/appearance': { motionTier: () => 'standard', scaledMs: (ms) => ms },
+    '@/lib/tabStrip': { stripProgress: () => (t) => t, STRIP_LAUNCH: 0.5 },
+    '@/lib/utils': { clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)) },
+  });
+  // Short row on desktop viewport (~760px): lands around 34% down (~258px), showing context above.
+  assert.equal(comfortableAnchorOffset(96, 760), 258);
+  // Medium-tall row (~320px): centered vertically (220px) so the full row stays in view.
+  assert.equal(comfortableAnchorOffset(320, 760), 220);
+  // Very tall row (~700px): never pushed above minOffset (88px) so reading starts cleanly below top chrome.
+  assert.equal(comfortableAnchorOffset(700, 760), 88);
+  // Mobile viewport (~640px), short row (~110px): upper third (~218px).
+  assert.equal(comfortableAnchorOffset(110, 640), 218);
+  // Degenerate zero viewport falls back cleanly to minOffset.
+  assert.equal(comfortableAnchorOffset(100, 0), 88);
+});

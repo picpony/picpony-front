@@ -8,6 +8,8 @@ Runtime rules for the mascot and desktop ponies. Source and licensing details be
 
 `CompanionRuntime` reads the account's selection; `PoniesRuntime`, its frame, stylesheet and catalogue wait for a non-empty selection. Latch loading per account so clearing the selection can fade out and undo can reuse the frame.
 
+In `/settings`, `MascotSettings`, `PoniesSettings` and `AssistantSettings` render only once the backend reports the corresponding feature enabled (`GET /mascots` `enabled`, `GET /ponies` `enabled`, and `GET /me/assistant/runtime` `model_configured && quota.enabled`). When disabled in the admin console, each section stays hidden rather than showing a placeholder or unavailable banner.
+
 `useCompanionPresence` owns visibility:
 
 - `present`: the document is visible.
@@ -15,7 +17,7 @@ Runtime rules for the mascot and desktop ponies. Source and licensing details be
 - Ordinary navigation and Hero flight are not reasons to recreate the companions.
 - Away pauses ponies in place and fades the mascot. `isScreenQuiet` is for interruptions such as announcements, not companion chrome.
 
-Shared bottom chrome (`TabNavBar` when not suppressed by the expanded desktop drawer, `CartBar` and `SelectionBar`) publishes `--app-bottom-chrome` and `data-bottom-chrome` through the ref-counted `lib/bottomChrome.ts` registry. The mascot follows bottom-chrome arrival with the layout spring after the page handoff, and leaves on FastEffects; it uses the page clock gated by the ambient setting. The pony layer ends above that band.
+Shared bottom chrome (`TabNavBar` when not suppressed by the expanded desktop drawer, `CartBar` and `SelectionBar`) publishes `--app-bottom-chrome` and `data-bottom-chrome` through the ref-counted `lib/bottomChrome.ts` registry. The mascot follows bottom-chrome arrival with the layout spring after the page handoff, and leaves on FastEffects; it uses the page clock gated by the ambient setting. While docked sidebar resize holds `<main>` at `max(before, after)` (`useSidebarResize`), `[data-mascot-dock]` counter-translates on the drawer's exact clock so the mascot stays anchored to the visible right edge rather than sliding past it. The pony layer ends above that band.
 
 ## Mascot geometry and input
 

@@ -1,4 +1,4 @@
-import type { ForumCategory, ForumPostDetailResponse, ForumPostsResponse } from '@/lib/types/forum';
+import type { ForumCategory, ForumComment, ForumPostDetailResponse, ForumPostsResponse } from '@/lib/types/forum';
 import { api, seg } from './http';
 import { uploadMedia } from './upload';
 import {
@@ -64,6 +64,130 @@ export async function markForumRead(token: string, upTo: string): Promise<void> 
 
 /** Replies to a page (the backend's default). */
 export const FORUM_REPLY_PAGE = 20;
+
+export interface ForumCommentsPage {
+  comments: ForumComment[];
+  total: number;
+  totalPages: number;
+  page: number;
+}
+
+/**
+ * Reads a single page of replies for a thread without touching `GET /forum/posts/{id}` (so
+ * locating a deep-linked comment across pages never inflates the post's view count).
+ */
+export async function getForumPostCommentsPage(
+  id: string,
+  page: number,
+  signal?: AbortSignal,
+): Promise<ForumCommentsPage> {
+  const wanted = Math.max(1, Math.floor(page));
+  const data = await api<{ comments: WireComment[]; total: number; total_pages: number }>(
+    'GET',
+    `/forum/posts/${seg(id)}/comments`,
+    {
+      query: { page: wanted, limit: FORUM_REPLY_PAGE },
+      cache: 'no-store',
+      signal,
+      notFoundStatuses: [400],
+    },
+  );
+  const totalPages = Math.max(1, data.total_pages);
+  return {
+    comments: data.comments.map(commentOf),
+    total: data.total,
+    totalPages,
+    page: wanted,
+  };
+}
+
+function detectAscending(comments: readonly ForumComment[]): boolean | null {
+  if (comments.length < 2) return null;
+  const firstId = comments[0].id;
+  const lastId = comments[comments.length - 1].id;
+  if (firstId === lastId) return null;
+  return firstId < lastId;
+}
+
+/**
+ * Locates the page containing `replyId` when the currently loaded page of a multi-page thread does
+ * not hold it. Forum replies are ordered monotonically by id, so binary search finds the page in
+ * O(log totalPages) comment-only reads and stops immediately if the reply lies in a deleted gap.
+ */
+export async function findForumReplyPage(
+  id: string,
+  replyId: number,
+  current: { page: number; total_pages: number; comments: readonly ForumComment[] },
+  signal?: AbortSignal,
+  readPage: (
+    postId: string,
+    page: number,
+    abort?: AbortSignal,
+  ) => Promise<ForumCommentsPage> = getForumPostCommentsPage,
+): Promise<ForumCommentsPage | null> {
+  if (current.comments.some((comment) => comment.id === replyId)) return null;
+  let maxSeenTotal = Math.max(1, current.total_pages);
+  if (maxSeenTotal <= 1) return null;
+  let lo = 1;
+  let hi = maxSeenTotal;
+  let order = detectAscending(current.comments);
+  let anchor: { page: number; id: number } | null =
+    current.comments.length > 0 ? { page: current.page, id: current.comments[0].id } : null;
+
+  const narrow = (pageNum: number, comments: readonly ForumComment[]): boolean => {
+    if (comments.length === 0) return true;
+    if (order === null) {
+      order = detectAscending(comments);
+      if (order === null && anchor && anchor.page !== pageNum && anchor.id !== comments[0].id) {
+        order = pageNum > anchor.page ? comments[0].id > anchor.id : comments[0].id < anchor.id;
+      }
+      if (!anchor) anchor = { page: pageNum, id: comments[0].id };
+    }
+    if (order === null) return true;
+    const firstId = comments[0].id;
+    const lastId = comments[comments.length - 1].id;
+    if (order) {
+      if (replyId < firstId) hi = Math.min(hi, pageNum - 1);
+      else if (replyId > lastId) lo = Math.max(lo, pageNum + 1);
+      else return false;
+    } else if (replyId > firstId) {
+      hi = Math.min(hi, pageNum - 1);
+    } else if (replyId < lastId) {
+      lo = Math.max(lo, pageNum + 1);
+    } else {
+      return false;
+    }
+    return true;
+  };
+
+  if (!narrow(current.page, current.comments)) return null;
+
+  const checked = new Set<number>([current.page]);
+  while (lo <= hi) {
+    if (signal?.aborted) return null;
+    let mid = Math.floor((lo + hi) / 2);
+    if (checked.has(mid)) {
+      if (mid - 1 >= lo && !checked.has(mid - 1)) mid -= 1;
+      else if (mid + 1 <= hi && !checked.has(mid + 1)) mid += 1;
+      else break;
+    }
+    checked.add(mid);
+    const found = await readPage(id, mid, signal);
+    if (signal?.aborted) return null;
+    if (found.comments.some((comment) => comment.id === replyId)) return found;
+    if (found.totalPages < hi) hi = found.totalPages;
+    else if (found.totalPages > maxSeenTotal && hi === maxSeenTotal) {
+      hi = found.totalPages;
+      maxSeenTotal = found.totalPages;
+    }
+    if (found.comments.length === 0) {
+      hi = Math.min(hi, mid - 1);
+      continue;
+    }
+    if (!narrow(mid, found.comments)) return null;
+  }
+  return null;
+}
 
 /**
  * One thread and one page of its replies — two reads, the post and its replies. A malformed id

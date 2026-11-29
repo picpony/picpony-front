@@ -69,16 +69,172 @@ export function restoreSnapshotScroll(snapshot: RouteSnapshot) {
   }
 }
 
-function spacer(rect: { width: number; height: number }) {
+type SpacerSpec =
+  | { hidden: true; m3Row?: boolean }
+  | {
+      hidden: false;
+      width: number;
+      height: number;
+      marginTop: string;
+      marginRight: string;
+      marginBottom: string;
+      marginLeft: string;
+      display?: string;
+      verticalAlign?: string;
+      float?: string;
+      clear?: string;
+      gridColumn?: string;
+      gridRow?: string;
+      alignSelf?: string;
+      justifySelf?: string;
+      m3Row?: boolean;
+      tableHeader?: boolean;
+    };
+
+function mergeCollapsedMargin(a: number, b: number): number {
+  if (a >= 0 && b >= 0) return Math.max(a, b);
+  if (a <= 0 && b <= 0) return Math.min(a, b);
+  return a + b;
+}
+
+function isNonBfcBlock(style: CSSStyleDeclaration): boolean {
+  if (style.display !== 'block' && style.display !== 'list-item') return false;
+  if (style.position === 'absolute' || style.position === 'fixed') return false;
+  if (style.float !== 'none') return false;
+  if (style.overflowY !== 'visible' && style.overflowY !== 'clip') return false;
+  if (style.overflowX !== 'visible' && style.overflowX !== 'clip') return false;
+  const contain = style.contain;
+  if (contain && /\b(?:layout|paint|content|strict)\b/.test(contain)) return false;
+  if (style.containerType && style.containerType !== 'normal') return false;
+  return true;
+}
+
+function hasEdgeText(el: Element, side: 'top' | 'bottom'): boolean {
+  let node = side === 'top' ? el.firstChild : el.lastChild;
+  while (node) {
+    if (node.nodeType === 1) return false;
+    if (node.nodeType === 3 && /\S/.test(node.textContent ?? '')) return true;
+    node = side === 'top' ? node.nextSibling : node.previousSibling;
+  }
+  return false;
+}
+
+/**
+ * Resolves the effective outer margin of a block container on `side`, including margins of
+ * first/last in-flow block descendants that collapse through a borderless, paddingless edge.
+ */
+function collapsedBlockMargin(el: Element, side: 'top' | 'bottom', style: CSSStyleDeclaration): string {
+  const prop = side === 'top' ? 'marginTop' : 'marginBottom';
+  if (!isNonBfcBlock(style)) return style[prop];
+  let best = parseFloat(style[prop]) || 0;
+  let cur: Element = el;
+  let curStyle = style;
+  for (let depth = 0; depth < 6; depth += 1) {
+    const pad = parseFloat(side === 'top' ? curStyle.paddingTop : curStyle.paddingBottom) || 0;
+    const border = parseFloat(side === 'top' ? curStyle.borderTopWidth : curStyle.borderBottomWidth) || 0;
+    if (pad !== 0 || border !== 0 || hasEdgeText(cur, side)) break;
+    let edge: Element | null = side === 'top' ? cur.firstElementChild : cur.lastElementChild;
+    let edgeStyle: CSSStyleDeclaration | null = null;
+    while (edge) {
+      const candidate = getComputedStyle(edge);
+      if (candidate.display !== 'none' && candidate.position !== 'absolute' && candidate.position !== 'fixed') {
+        edgeStyle = candidate;
+        break;
+      }
+      edge = side === 'top' ? edge.nextElementSibling : edge.previousElementSibling;
+    }
+    if (!edge || !edgeStyle || edgeStyle.float !== 'none') break;
+    if (edgeStyle.display !== 'block' && edgeStyle.display !== 'list-item') break;
+    best = mergeCollapsedMargin(best, parseFloat(edgeStyle[prop]) || 0);
+    if (!isNonBfcBlock(edgeStyle)) break;
+    cur = edge;
+    curStyle = edgeStyle;
+  }
+  return `${best}px`;
+}
+
+/**
+ * Measures how an element contributes to its parent's flow so a pruned spacer keeps every surviving
+ * visible sibling at its exact pixel position.
+ *
+ * Out-of-flow (`position: absolute` / `fixed`) and unrendered (`display: none`) elements take no
+ * space in normal, flex or grid flow — turning an off-screen absolute profile avatar or masonry
+ * card into a static sized box would inject its height into its parent and shift the visible page
+ * on the frame the clone mounts. In-flow elements keep their resolved border-box size, margins
+ * (including collapsed block-edge margins), flex/grid placement and `.m3-row` run membership so
+ * adjacent visible rows keep their 2px seams and corner radii.
+ */
+function measureSpacer(el: Element | null): SpacerSpec {
+  if (!el) return { hidden: true };
+  const m3Row = el.classList.contains('m3-row');
+  const style = getComputedStyle(el);
+  if (style.display === 'none' || style.position === 'absolute' || style.position === 'fixed') {
+    return { hidden: true, m3Row };
+  }
+  const rect = el.getBoundingClientRect();
+  const parentStyle = el.parentElement ? getComputedStyle(el.parentElement) : null;
+  const parentDisplay = parentStyle?.display ?? '';
+  const inFlexOrGrid = parentDisplay.includes('flex') || parentDisplay.includes('grid');
+  const inGrid = parentDisplay.includes('grid');
+  const spec: SpacerSpec = {
+    hidden: false,
+    width: rect.width,
+    height: rect.height,
+    marginTop: inFlexOrGrid ? style.marginTop : collapsedBlockMargin(el, 'top', style),
+    marginRight: style.marginRight,
+    marginBottom: inFlexOrGrid ? style.marginBottom : collapsedBlockMargin(el, 'bottom', style),
+    marginLeft: style.marginLeft,
+    m3Row,
+    tableHeader: el.hasAttribute('data-table-header'),
+  };
+  if (style.display.startsWith('inline')) {
+    spec.display = 'inline-block';
+    spec.verticalAlign = style.verticalAlign;
+  }
+  if (style.float !== 'none') {
+    spec.float = style.float;
+    spec.clear = style.clear;
+  }
+  if (inGrid) {
+    if (style.gridColumn && style.gridColumn !== 'auto') spec.gridColumn = style.gridColumn;
+    if (style.gridRow && style.gridRow !== 'auto') spec.gridRow = style.gridRow;
+    if (style.alignSelf && style.alignSelf !== 'auto') spec.alignSelf = style.alignSelf;
+    if (style.justifySelf && style.justifySelf !== 'auto') spec.justifySelf = style.justifySelf;
+  }
+  return spec;
+}
+
+function spacer(spec: SpacerSpec) {
   const box = document.createElement('div');
-  box.style.width = `${rect.width}px`;
-  box.style.height = `${rect.height}px`;
+  if (spec.m3Row) box.className = 'm3-row';
   box.setAttribute('aria-hidden', 'true');
+  if (spec.hidden) {
+    box.style.display = 'none';
+    return box;
+  }
+  if (spec.tableHeader) box.setAttribute('data-table-header', '');
+  box.style.boxSizing = 'border-box';
+  box.style.width = `${spec.width}px`;
+  box.style.height = `${spec.height}px`;
+  box.style.marginTop = spec.marginTop;
+  box.style.marginRight = spec.marginRight;
+  box.style.marginBottom = spec.marginBottom;
+  box.style.marginLeft = spec.marginLeft;
+  box.style.flex = 'none';
+  if (spec.m3Row) box.style.outline = 'none';
+  if (spec.display) box.style.display = spec.display;
+  if (spec.verticalAlign) box.style.verticalAlign = spec.verticalAlign;
+  if (spec.float) box.style.float = spec.float;
+  if (spec.clear) box.style.clear = spec.clear;
+  if (spec.gridColumn) box.style.gridColumn = spec.gridColumn;
+  if (spec.gridRow) box.style.gridRow = spec.gridRow;
+  if (spec.alignSelf) box.style.alignSelf = spec.alignSelf;
+  if (spec.justifySelf) box.style.justifySelf = spec.justifySelf;
   return box;
 }
 
 /** Shows a decoded image inside a `FadeInImage` clone and hides its sibling shimmer immediately. */
-function revealCloneImage(img: HTMLImageElement) {
+export function revealCloneImage(img: HTMLImageElement) {
   img.style.transition = 'none';
   img.style.opacity = '1';
   img.style.visibility = 'visible';
@@ -222,16 +378,20 @@ export function captureVisualClone(
     new Set(hiddenPanes),
   );
   /* Appended to the same list, so both kinds of removal go through one pass and a concealed
-     pane inside an already-pruned ancestor resolves to null, which is correct. */
+     pane inside an already-pruned ancestor resolves to null, which is correct. Concealed panes
+     are always replaced with a hidden placeholder without reading their rect, so the engine keeps
+     their layout skipped. */
+  const hiddenPanePaths = new Set<number[]>();
   for (const pane of hiddenPanes) {
     const path = pathTo(source, pane);
-    if (path) prune.push(path);
+    if (path) {
+      prune.push(path);
+      hiddenPanePaths.add(path);
+    }
   }
-  const pruneSizes = prune.map((path) => {
-    const node = nodeAt(source, path) as HTMLElement | null;
-    const rect = node?.getBoundingClientRect();
-    return { width: rect?.width ?? 0, height: rect?.height ?? 0 };
-  });
+  const pruneSpecs = prune.map((path) =>
+    hiddenPanePaths.has(path) ? ({ hidden: true } as const) : measureSpacer(nodeAt(source, path)),
+  );
   const sourceStyle = getComputedStyle(source);
   const sourceOpacity = sourceStyle.opacity;
   /* The page column is a size container by an attribute the strip below removes, and what is
@@ -253,7 +413,7 @@ export function captureVisualClone(
   const sourceAll = source.getElementsByTagName('*');
   const imgSrcByIndex = new Map<number, string | null>();
   const loadingImgIndices: number[] = [];
-  const mediaSizeByIndex = new Map<number, { width: number; height: number }>();
+  const mediaSpecByIndex = new Map<number, SpacerSpec>();
   const scrolledByIndex = new Map<number, { top: number; left: number }>();
   for (let i = 0; i < sourceAll.length; i += 1) {
     const element = sourceAll[i];
@@ -262,12 +422,13 @@ export function captureVisualClone(
       scrolledByIndex.set(i, { top: element.scrollTop, left: element.scrollLeft });
     }
     if (REPLACE_TAGS.has(element.tagName)) {
-      const rect = element.getBoundingClientRect();
-      mediaSizeByIndex.set(i, { width: rect.width, height: rect.height });
+      const inHiddenPane = hiddenPanes.length > 0 && hiddenPanes.some((pane) => pane.contains(element));
+      mediaSpecByIndex.set(i, inHiddenPane ? { hidden: true } : measureSpacer(element));
     } else if (element.tagName === 'IMG') {
       const img = element as HTMLImageElement;
-      if (img.complete && img.naturalWidth > 0) imgSrcByIndex.set(i, img.currentSrc);
-      else if (keepImages && (img.hasAttribute('src') || img.hasAttribute('srcset'))) loadingImgIndices.push(i);
+      if (img.complete && img.naturalWidth > 0) imgSrcByIndex.set(i, img.currentSrc || img.src || null);
+      else if (keepImages && !img.complete && (img.hasAttribute('src') || img.hasAttribute('srcset')))
+        loadingImgIndices.push(i);
       else if (keepLoading && !img.complete && img.loading !== 'lazy') loadingImgIndices.push(i);
       else imgSrcByIndex.set(i, null);
     }
@@ -282,7 +443,7 @@ export function captureVisualClone(
   // Paths still align: nothing has been replaced yet.
   prune.forEach((path, i) => {
     const node = nodeAt(clone, path);
-    node?.replaceWith(spacer(pruneSizes[i]));
+    node?.replaceWith(spacer(pruneSpecs[i]));
   });
 
   /* A loading picture kept for the copy is kept only where the copy shows it: a pruned one is
@@ -314,14 +475,14 @@ export function captureVisualClone(
     img.style.visibility = 'hidden';
   }
 
-  for (const [i, size] of mediaSizeByIndex) {
+  for (const [i, spec] of mediaSpecByIndex) {
     const media = cloneAll[i];
     // A copied video with a source runs its own load; take the sources before discarding it.
     media.removeAttribute('src');
     media.removeAttribute('poster');
     media.replaceChildren();
     // Cloned and then reloaded / blank / autoplaying — a sized box instead.
-    if (clone.contains(media)) media.replaceWith(spacer(size));
+    if (clone.contains(media)) media.replaceWith(spacer(spec));
   }
 
   for (const [i, src] of imgSrcByIndex) {
@@ -329,23 +490,17 @@ export function captureVisualClone(
     const img = cloneAll[i] as HTMLImageElement;
     // Inside a pruned subtree: nothing left to point.
     if (!clone.contains(img)) continue;
-    // Point at the exact resource the browser already decoded, so the clone
-    // paints from cache instead of re-running srcset selection at a slightly
-    // different layout width.
-    img.setAttribute('src', src);
+    // Point at the exact resource the browser already decoded, stripping srcset/sizes first
+    // so the clone paints from cache instead of re-running srcset selection.
     img.removeAttribute('srcset');
     img.removeAttribute('sizes');
+    img.setAttribute('src', src);
     img.setAttribute('loading', 'eager');
-    /* `async`, not `sync`. This runs inside `RouteCrossFade`'s `componentDidUpdate`, i.e.
-       the same commit as the incoming page's first paint, and `sync` made every surviving
-       thumbnail decode on that frame — a 50-card gallery's worth of blocking decodes at
-       the one moment the main thread has none to spare. The bitmap is already in the
-       decode cache at the width the clone asks for, because `src` is the source's own
-       `currentSrc` with `srcset` stripped and the clone is laid out at the source's width,
-       so what `sync` was buying was a guarantee the cache already provides. The outgoing
-       leg is a 100ms opacity fade; a first frame that is one image short of complete is
-       cheaper than a long task. */
-    img.setAttribute('decoding', 'async');
+    /* `async` for full-page route cross-fades (a 50-card gallery's `componentDidUpdate` must
+       not block on fifty decodes), `sync` for bounded container-transform clones (`keepImages`)
+       and folder card covers so the first animated frame never flashes blank. */
+    const syncDecode = keepImages || img.closest('[data-folder-cover]') !== null;
+    img.setAttribute('decoding', syncDecode ? 'sync' : 'async');
     if (keepImages) revealCloneImage(img);
   }
 
@@ -354,7 +509,7 @@ export function captureVisualClone(
       const img = cloneAll[i] as HTMLImageElement;
       if (!clone.contains(img)) continue;
       img.setAttribute('loading', 'eager');
-      img.setAttribute('decoding', 'async');
+      if (img.getAttribute('decoding') !== 'sync') img.setAttribute('decoding', 'async');
       if (img.complete && img.naturalWidth > 0) {
         revealCloneImage(img);
       } else {

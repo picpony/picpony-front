@@ -83,6 +83,8 @@ export const LS_KEYS = {
   itemsPerPage: 'picpony_items_per_page',
   showTagCounts: 'trixie_show_tag_counts',
   showChineseTags: 'picpony_show_chinese_tags',
+  /** 智能搜索: `false` disables natural-language parsing on /search; absent or `true` enables it when the site offers it. */
+  semanticSearch: 'picpony_semantic_search',
   /** 图片详情页样式: `split` for 左右分栏; anything else, or nothing, is `stacked` (上下布局). */
   detailLayout: 'picpony_detail_layout',
   /** 详情页触控下拉关闭手势: `false` disables pull-to-dismiss; absent or `true` enables it. */

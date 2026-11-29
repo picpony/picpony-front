@@ -8,8 +8,12 @@ import { formatCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
 import { folderLabel } from '@/lib/favorites';
 import { useFolderLongPress } from '@/lib/favoritesSelection';
-import { rememberFolderOrigin } from '@/lib/folderTransit';
-import { MASONRY_CARD_SIZES } from '@/lib/masonry';
+import { rememberFolderOrigin, warmFolderTransit } from '@/lib/folderTransit';
+import { ANIMATED_MAX_DENSITY, cardImageSource, imageFormatOf, isAnimatedImage } from '@/lib/imageLoader';
+import { estimateCardWidth, MASONRY_CARD_SIZES } from '@/lib/masonry';
+import { useMounted } from '@/lib/overlay';
+import { prefetchRoutePayload } from '@/lib/routePayload';
+import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import { cn } from '@/lib/utils';
 import type { PonyImage } from '@/lib/types/image';
 import type { ProfileFaveFolder } from '@/lib/types/user';
@@ -27,15 +31,20 @@ export const FOLDER_GRID =
 /**
  * A folder's cover: its newest picture, or `null` for the plain face. Nothing the viewer's
  * settings withhold arrives (the read is a search); a spoilered picture is not drawn, since a
- * cover has no reveal; a video has no still Derpibooru serves; a GIF's own small rendition is
- * its cover.
+ * cover has no reveal; a video has no still Derpibooru serves; still and animated pictures share
+ * `ImageCard`'s exact rendition selection so opening/closing a folder reuses the cached bitmap
+ * without reloading.
  */
-export function folderCoverSource(image: PonyImage | undefined, spoilered: boolean): string | null {
+export function folderCoverSource(
+  image: PonyImage | undefined,
+  spoilered: boolean,
+  targetWidth?: number,
+): string | null {
   if (!image || spoilered) return null;
-  const format = (image.format || '').toUpperCase();
+  const format = imageFormatOf(image);
   if (format === 'WEBM' || format === 'MP4') return null;
-  const representations = image.representations;
-  return (format === 'GIF' ? representations?.thumb : representations?.medium || representations?.small) || null;
+  const animated = isAnimatedImage(image, format);
+  return cardImageSource(image, { animated, targetWidth }) || null;
 }
 
 export interface FolderCardSelection {
@@ -87,16 +96,29 @@ export const FolderCard = memo(function FolderCard({
   selection?: FolderCardSelection;
 }) {
   const router = useRouter();
+  const mounted = useMounted();
   const spoilers = useSpoilerMatch(cover?.tags);
-  const src = folderCoverSource(cover, spoilers.length > 0);
-  const animated =
-    Boolean(cover) &&
-    ((cover as { animated?: unknown }).animated === true || (cover?.format || '').toUpperCase() === 'GIF');
+  const format = cover ? imageFormatOf(cover) : '';
+  const animated = cover ? isAnimatedImage(cover, format) : false;
+  const animatedTargetWidth =
+    animated && mounted
+      ? estimateCardWidth(window.innerWidth) * Math.min(window.devicePixelRatio || 1, ANIMATED_MAX_DENSITY)
+      : undefined;
+  const waitingForAnimatedRendition = animated && !mounted && spoilers.length === 0;
+  const src = waitingForAnimatedRendition ? '' : folderCoverSource(cover, spoilers.length > 0, animatedTargetWidth);
   const name = folderLabel(folder);
   const linkRef = useRef<HTMLAnchorElement>(null);
   const checkboxRef = useRef<HTMLButtonElement>(null);
   const selecting = selection?.active ?? false;
   const selected = selection?.selected ?? false;
+  const intent = useIntentPrefetch(
+    selecting
+      ? null
+      : () => {
+          prefetchRoutePayload(href);
+          warmFolderTransit();
+        },
+  );
   const longPress = useFolderLongPress(
     selection?.selectable && !selecting ? () => selection.onLongPress?.(folder.id) : undefined,
   );
@@ -150,6 +172,10 @@ export const FolderCard = memo(function FolderCard({
         ref={linkRef}
         as="a"
         href={href}
+        {...intent}
+        onPointerDown={(event) => {
+          if (!selecting) intent.onPointerDown(event);
+        }}
         onClick={navigate}
         variant="filled"
         padding="none"
@@ -171,7 +197,7 @@ export const FolderCard = memo(function FolderCard({
               proxyThumb
               className="object-cover"
             />
-          ) : coverPending ? (
+          ) : coverPending || waitingForAnimatedRendition ? (
             <MediaLoadingPlaceholder />
           ) : (
             <span className="flex h-full items-center justify-center text-on-surface-variant" aria-hidden="true">

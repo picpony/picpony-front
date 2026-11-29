@@ -28,7 +28,7 @@ import {
   samePonySelection,
 } from '@/lib/desktopPonies/chooser';
 import { useResource, SKIP } from '@/lib/resource';
-import { MAX_PONIES, saveMyPonies, type PonyChoice } from '@/lib/api/desktopPonies';
+import { MAX_PONIES, saveMyPonies, type PonyCatalog, type PonyChoice } from '@/lib/api/desktopPonies';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { ICON } from '@/lib/icons';
 import { clamp, cn } from '@/lib/utils';
@@ -40,7 +40,21 @@ const SAVE_AFTER_MS = 700;
 
 export default function PoniesSettings() {
   const { token, ready } = useSession();
-  return <PonySelection key={token ?? 'guest'} token={token} ready={ready} />;
+  /* Public catalogue read decides whether desktop ponies are enabled site-wide for both signed-in
+     and signed-out visitors; hides the section until confirmed enabled so disabled sites never
+     flash a sign-in prompt or placeholder. */
+  const catalog = useResource(ponyCatalog, {});
+  if (catalog.data?.enabled !== true) return null;
+  return (
+    <PonySelection
+      key={token ?? 'guest'}
+      token={token}
+      ready={ready}
+      catalog={catalog.data}
+      catalogLoading={catalog.isLoading}
+      refreshCatalog={catalog.refresh}
+    />
+  );
 }
 
 type SaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
@@ -58,9 +72,20 @@ type SaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
  * offers 重试; it is never rolled back behind the user's back. Clearing the whole selection — the
  * one change a single tap cannot undo — is offered back through the toast's 撤销.
  */
-function PonySelection({ token, ready }: { token: string | null; ready: boolean }) {
-  /* Signed out the section is a sign-in prompt, and reads nothing. */
-  const catalog = useResource(ponyCatalog, token ? {} : SKIP);
+function PonySelection({
+  token,
+  ready,
+  catalog,
+  catalogLoading,
+  refreshCatalog,
+}: {
+  token: string | null;
+  ready: boolean;
+  catalog: PonyCatalog;
+  catalogLoading: boolean;
+  refreshCatalog: () => void;
+}) {
+  /* Signed out the section is a sign-in prompt, and reads no account selection. */
   const selection = useResource(myPonies, token ? { token } : SKIP);
   const [draft, setDraft] = useState<string[] | null>(null);
   const [query, setQuery] = useState('');
@@ -79,14 +104,14 @@ function PonySelection({ token, ready }: { token: string | null; ready: boolean 
      lineup reverted and replayed its motion 0.7s after the choice (M1-040). */
   if (draft && saveState === 'saved' && selection.data && samePonySelection(selection.data, draft)) setDraft(null);
   const chosen = draft ?? saved;
-  const canEdit = !!token && selection.data !== undefined && catalog.data?.enabled === true;
-  const ponies = catalog.data?.ponies ?? [];
+  const canEdit = !!token && selection.data !== undefined;
+  const ponies = catalog.ponies;
   const matches = filterPonies(ponies, query, onlySelected, chosen);
   const pages = Math.max(1, Math.ceil(matches.length / PONY_PAGE_SIZE));
   const currentPage = clamp(page, 1, pages);
   const pageChoices = matches.slice((currentPage - 1) * PONY_PAGE_SIZE, currentPage * PONY_PAGE_SIZE);
   const atLimit = chosen.length >= MAX_PONIES;
-  const offline = catalog.data ? chosen.filter((name) => !ponies.some((pony) => pony.name === name)) : [];
+  const offline = chosen.filter((name) => !ponies.some((pony) => pony.name === name));
 
   async function flush() {
     window.clearTimeout(timer.current);
@@ -180,14 +205,12 @@ function PonySelection({ token, ready }: { token: string | null; ready: boolean 
 
   /* A failed read blocks the section only while there is nothing to show; a refresh that fails
      under a shown selection leaves it in place, as every read in the app does. */
-  const problem =
-    (catalog.data === undefined ? catalog.error : undefined) ??
-    (selection.data === undefined ? selection.error : undefined);
+  const problem = selection.data === undefined ? selection.error : undefined;
   const refresh = () => {
-    catalog.refresh();
+    refreshCatalog();
     selection.refresh();
   };
-  const loading = catalog.data === undefined || selection.data === undefined;
+  const loading = selection.data === undefined;
   const status =
     saveState === 'pending' || saveState === 'saving'
       ? '正在保存…'
@@ -223,7 +246,7 @@ function PonySelection({ token, ready }: { token: string | null; ready: boolean 
       </Button>
     ) : undefined;
 
-  const refreshing = catalog.isLoading || selection.isLoading;
+  const refreshing = catalogLoading || selection.isLoading;
   return (
     <SettingsSection
       title="桌面小马"
@@ -246,8 +269,6 @@ function PonySelection({ token, ready }: { token: string | null; ready: boolean 
     >
       {ready && !token ? (
         <SignInRequired size="inline" description="登录后即可选择并保存桌面小马" />
-      ) : catalog.data && !catalog.data.enabled ? (
-        <EmptyState title="桌面小马暂未开放" size="inline" />
       ) : loading && problem === undefined ? (
         <ChooserSkeleton />
       ) : problem !== undefined ? null : !ponies.length ? (

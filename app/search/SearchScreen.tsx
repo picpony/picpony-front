@@ -47,6 +47,7 @@ import {
   type SearchLocation,
 } from '@/lib/searchState';
 import { scrollAppToElement } from '@/lib/scrollTo';
+import { useSyncedSetting } from '@/lib/settingsSync';
 import { readImageSearch, saveImageSearch } from './imageSearchStore';
 import ImageSearchResults from './ImageSearchResults';
 import QuickTags from './QuickTags';
@@ -173,6 +174,8 @@ function unionTags(first: readonly string[], second: readonly string[]): string[
  */
 export default function SearchScreen({ semantic: initialSemantic }: { semantic: SemanticSearchConfig }) {
   const semantic = useSemanticConfig(initialSemantic);
+  const semanticSearchEnabled = useSyncedSetting('semanticSearch');
+  const semanticHintActive = semantic.availability === 'on' && semanticSearchEnabled;
   const pathname = usePathname();
   const params = useBackgroundSearchParams();
   const search = params.toString();
@@ -211,7 +214,8 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
   /* ----- what the query means ----- */
   const { terms: baseTerms, filters } = useMemo(() => parseSearchFilters(location.query), [location.query]);
   const baseText = baseTerms.join(', ');
-  const semanticCandidate = !location.image && semantic.availability !== 'off' && isSemanticText(baseText);
+  const semanticCandidate =
+    !location.image && semantic.availability !== 'off' && semanticSearchEnabled && isSemanticText(baseText);
   const parse = useResource(
     semanticQuery,
     semanticCandidate && !location.literal ? { text: baseText, timeoutMs: semantic.timeoutMs } : SKIP,
@@ -240,6 +244,15 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
     } else if (!parse.data.enabled) interpretation = { kind: 'disabled' };
     else if (parsed.length === 0) interpretation = { kind: 'untagged' };
     else interpretation = { kind: 'converted', included: parsed, tags: parsed, fromParse: true };
+  } else if (!location.image && !location.literal && location.tags) {
+    /* Shared semantic links (`?tags=...`) still honour their explicit tags when the viewer
+       turned off automatic semantic parsing, without calling `/semantic-searches`. */
+    interpretation = {
+      kind: 'converted',
+      included: location.tags,
+      tags: location.tags,
+      fromParse: false,
+    };
   }
   const effectiveQuery =
     interpretation.kind === 'pending'
@@ -720,8 +733,6 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
       <SemanticFeedback query={baseText} tags={parse.data.tags} engines={parse.data.engines} />
     ) : null;
 
-  const placeholder = semantic.availability === 'off' ? '搜索图片…' : '搜索图片或输入中文描述…';
-
   return (
     <div className="mx-auto max-w-7xl">
       <h1 className="sr-only">搜索图片</h1>
@@ -735,7 +746,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
           onRecentPick={runQuery}
           onImageSearch={openImageSearch}
           safeMode={settings.contentFilter === 'safe'}
-          placeholder={placeholder}
+          placeholder="搜索图片…"
           inputRef={inputRef}
         />
         {location.sharedBy && !location.image && (
@@ -805,9 +816,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
                 />
               }
               title="输入关键词搜索图片"
-              description={
-                semantic.availability === 'off' ? '支持标签或英文原名搜索' : '支持中文描述、标签或英文原名搜索'
-              }
+              description={semanticHintActive ? '支持中英文标签或自然语言' : '支持中英文标签'}
             />
           </div>
         ) : (

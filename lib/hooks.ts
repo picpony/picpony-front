@@ -413,6 +413,35 @@ export function escapeMeansBack(
  * `onBack` is held in a ref written from an effect: pages rebuild their handler
  * every render, and a render React discards must not mutate it.
  */
+function subscribeHashChange(onChange: () => void) {
+  window.addEventListener('hashchange', onChange);
+  window.addEventListener('popstate', onChange);
+  return () => {
+    window.removeEventListener('hashchange', onChange);
+    window.removeEventListener('popstate', onChange);
+  };
+}
+
+const noHashEntityId = () => null;
+
+/** Reads a positive integer entity id from `window.location.hash` (`#${prefix}${id}`). */
+export function useHashEntityId(prefix: string): number | null {
+  return useSyncExternalStore(
+    subscribeHashChange,
+    () => {
+      if (typeof window === 'undefined') return null;
+      const hash = window.location.hash;
+      const head = `#${prefix}`;
+      if (!hash.startsWith(head)) return null;
+      const digits = hash.slice(head.length);
+      if (!/^\d+$/.test(digits)) return null;
+      const value = Number(digits);
+      return Number.isSafeInteger(value) && value > 0 ? value : null;
+    },
+    noHashEntityId,
+  );
+}
+
 export function useEscapeBack(onBack: () => void, enabled = true) {
   const latest = useRef(onBack);
 

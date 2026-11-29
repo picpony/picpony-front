@@ -37,7 +37,7 @@ Thumb and hover-rail ink derive from the owned `--md-sys-color-on-surface-rgb` c
 
 The route owner depends on pathname, not query changes. Search traversal is detected from the rendered entry rather than a racing `popstate` listener.
 
-An overlay closes onto the background node's current offset, including deliberate sequence repositioning. A remounted page still restores its entry offset.
+An overlay closes onto the background node's current offset, including deliberate sequence repositioning. A remounted page still restores its entry offset. When Back/Forward lands on a dynamic server route through `[data-route-fallback]` or `[data-page-loading]`, `RouteScrollMemory` suppresses saving the fallback's clamped zero offset and finishes restoring the saved offset as soon as the real content replaces the fallback (cancelling immediately on any user input). Direct comment/reply hash landings (`#reply-*`, `#comment-*`) align comfortably around the upper third of the viewport (`align: 'comfortable'`) rather than pinning to the top edge unless constrained by available scroll room.
 
 Offsets use `window.navigation.currentEntry.key`, with the documented URL fallback. Do not merge private scroll keys into App Router's `history.state`. Next may retain an earlier scroll target even after a later `scroll: false`; its handler is not the app's restoration owner.
 

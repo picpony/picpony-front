@@ -541,3 +541,29 @@ test('mobile detail gestures and step buttons sync to storage, cookie, html data
   assert.match(document.cookie, /detailMobileStepButtons=;.*max-age=0/);
   signOut();
 });
+
+test('semanticSearch defaults to enabled, persists locally, and syncs across cloud adoption', () => {
+  signOut();
+  values.delete(LS_KEYS.semanticSearch);
+  const entry = sync.SYNCED_SETTINGS.find((item) => item.id === 'semanticSearch');
+  assert.ok(entry, 'semanticSearch is registered in SYNCED_SETTINGS');
+  assert.equal(entry.read(), true, 'enabled by default when unset');
+
+  sync.changeSyncedSetting('semanticSearch', false);
+  assert.equal(values.get(LS_KEYS.semanticSearch), 'false');
+  assert.equal(entry.read(), false);
+
+  const account = {
+    ...ACCOUNT,
+    id: 94,
+    token: 'token-semantic',
+    settings_revision: 1,
+    settings: { semanticSearch: true },
+  };
+  signIn(account);
+  serverUser = account;
+  sync.adoptCloudSettings(account.token, structuredClone(account), Date.now() + 1);
+  assert.equal(entry.read(), true);
+  assert.equal(values.get(LS_KEYS.semanticSearch), 'true');
+  signOut();
+});

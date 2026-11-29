@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import { MdRefresh } from '@/components/icons/common';
 import { MdAutoAwesome } from '@/components/icons/settings';
 import { SettingsSection, SettingsRow, SwitchRow, ROW_CLASS, ROW_STACK_CLASS } from '@/app/settings/SettingsRow';
@@ -13,8 +13,8 @@ import ProgressBar from '@/components/ProgressBar';
 import { showToast } from '@/components/Toast';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { useSession, readToken, updateUserInfo } from '@/lib/hooks';
-import { useResource } from '@/lib/resource';
-import { assistantPermission, assistantQuota } from '@/lib/assistant/queries';
+import { SKIP, useResource } from '@/lib/resource';
+import { assistantPermission, assistantQuota, assistantRuntime } from '@/lib/assistant/queries';
 import { useJournalText } from '@/lib/assistant/useJournal';
 import { newRequestId, parseExchange, writeJournalText } from '@/lib/assistant/journal';
 import {
@@ -34,12 +34,60 @@ import QuotaExchangeDialog from './QuotaExchangeDialog';
 export default function AssistantSettings() {
   const { token, user } = useSession();
   if (!token || !user?.id) return null;
-  return <AccountAssistantSettings key={token} token={token} accountId={String(user.id)} />;
+  return <AssistantSettingsGate key={token} token={token} accountId={String(user.id)} />;
 }
 
-function AccountAssistantSettings({ token, accountId }: { token: string; accountId: string }) {
-  const quota = useResource(assistantQuota, { token });
-  const permission = useResource(assistantPermission, { token });
+/**
+ * Only mounts the assistant settings rows once the backend confirms 彩彩 AI is open and has an
+ * enabled model (`GET /me/assistant/runtime`). Keeps the whole section hidden while disabled in
+ * the admin console without flashing a placeholder or issuing an extra permissions request.
+ */
+function AssistantSettingsGate({ token, accountId }: { token: string; accountId: string }) {
+  const runtime = useResource(assistantRuntime, { token });
+  if (runtime.data?.enabled !== true) return null;
+  return (
+    <AccountAssistantSettings
+      token={token}
+      accountId={accountId}
+      runtimeQuota={runtime.data.quota}
+      runtimeLoading={runtime.isLoading}
+      runtimeError={runtime.error}
+      refreshRuntime={runtime.refresh}
+    />
+  );
+}
+
+function AccountAssistantSettings({
+  token,
+  accountId,
+  runtimeQuota,
+  runtimeLoading,
+  runtimeError,
+  refreshRuntime,
+}: {
+  token: string;
+  accountId: string;
+  runtimeQuota: AssistantQuota;
+  runtimeLoading: boolean;
+  runtimeError: unknown;
+  refreshRuntime: () => void;
+}) {
+  /* Subscribe passively to `assistantQuota` rather than mounting a second fetching `useResource`:
+     `AssistantSettingsGate` already owns the `/me/assistant/runtime` fetch (which seeds
+     `assistantQuota`), so this stays live when the chat panel or mutations update quota without
+     firing a duplicate `/me/assistant/quota` request on remount or tab focus. */
+  const quotaKey = assistantQuota.keyOf({ token });
+  const subscribeQuota = useCallback(
+    (listener: () => void) => assistantQuota.subscribeKey(quotaKey, listener),
+    [quotaKey],
+  );
+  const quotaSnapshot = useSyncExternalStore(
+    subscribeQuota,
+    () => assistantQuota.peekKey(quotaKey),
+    () => assistantQuota.peekKey(quotaKey),
+  );
+  const activeQuota = quotaSnapshot.data ?? runtimeQuota;
+  const permission = useResource(assistantPermission, activeQuota.enabled ? { token } : SKIP);
   const exchange = parseExchange(useJournalText(accountId, 'exchange'));
   const [coins, setCoins] = useState('1');
   const [exchangeOpen, setExchangeOpen] = useState(false);
@@ -61,7 +109,20 @@ function AccountAssistantSettings({ token, accountId }: { token: string; account
   };
   function applyQuota(value: AssistantQuota) {
     if (!current()) return;
-    assistantQuota.write({ token }, value);
+    assistantQuota.write({ token }, value, { fresh: true });
+    assistantRuntime.write(
+      { token },
+      (previous) =>
+        previous
+          ? { ...previous, enabled: previous.modelConfigured && value.enabled, quota: value }
+          : {
+              enabled: value.enabled,
+              modelConfigured: true,
+              message: value.enabled ? '' : '彩彩 AI 已暂停',
+              quota: value,
+            },
+      { fresh: true },
+    );
     updateUserInfo(token, { coins: value.coins });
   }
   /* No `try` in this component: the React Compiler lowers neither a `try` with a `finally` nor a
@@ -138,16 +199,16 @@ function AccountAssistantSettings({ token, accountId }: { token: string; account
     const amount = exchange?.coins ?? Number(coins);
     /* The dialog already refuses these on its field and disables 确认兑换, so reaching here with one
        is a race rather than a user error — there is nothing to announce. */
-    if (busy || !quota.data || !Number.isSafeInteger(amount) || amount < 1 || amount > 100000) return;
-    if (!exchange && amount > quota.data.coins) return;
+    if (busy || !Number.isSafeInteger(amount) || amount < 1 || amount > 100000) return;
+    if (!exchange && amount > activeQuota.coins) return;
     if (!current()) return;
     await mutate(async () => {
       const pending = exchange ?? {
         coins: amount,
         requestId: newRequestId(),
-        revision: quota.data!.revision,
-        configRevision: quota.data!.config_revision,
-        pointsPerCoin: quota.data!.points_per_coin,
+        revision: activeQuota.revision,
+        configRevision: activeQuota.config_revision,
+        pointsPerCoin: activeQuota.points_per_coin,
       };
       writeJournalText(accountId, 'exchange', JSON.stringify(pending));
       const outcome = await settle(exchangeAssistantQuota(token, pending));
@@ -166,13 +227,14 @@ function AccountAssistantSettings({ token, accountId }: { token: string; account
       setExchangeOpen(false);
     });
   }
-  const problem = quota.error ?? permission.error;
-  const refreshing = quota.isLoading || permission.isLoading;
+  const problem = runtimeError ?? permission.error;
+  const refreshing = runtimeLoading || permission.isLoading;
   const refresh = () => {
-    void quota.refresh();
+    refreshRuntime();
     void permission.refresh();
   };
-  const hasRows = Boolean(quota.data && permission.data);
+  if (!activeQuota.enabled) return null;
+  const hasRows = Boolean(permission.data);
   const statusNotice =
     problem !== undefined || (error !== undefined && !exchangeOpen) ? (
       <div className={hasRows ? 'mb-4 space-y-2' : 'space-y-2'}>
@@ -201,15 +263,15 @@ function AccountAssistantSettings({ token, accountId }: { token: string; account
         }
         status={statusNotice}
       >
-        {!quota.data || !permission.data ? (
+        {!permission.data ? (
           !problem && <AssistantSettingsSkeleton />
         ) : (
           <>
             <SwitchRow
               label="启用彩彩 AI"
-              checked={enabledShown ?? quota.data.user_enabled}
+              checked={enabledShown ?? activeQuota.user_enabled}
               onChange={(enabled) => void changeEnabled(enabled)}
-              description={!quota.data.enabled ? '功能暂未开放，你的设置会保留' : '开启后可长按吉祥物打开对话'}
+              description="开启后可长按吉祥物打开对话"
             />
             <SettingsRow
               label="权限规则"
@@ -229,7 +291,7 @@ function AccountAssistantSettings({ token, accountId }: { token: string; account
                 />
               }
             />
-            <QuotaRow quota={quota.data} />
+            <QuotaRow quota={activeQuota} />
             <SettingsRow
               label="兑换额度"
               supporting={
@@ -237,8 +299,8 @@ function AccountAssistantSettings({ token, accountId }: { token: string; account
                   '上次兑换结果尚未确认，可点击核对'
                 ) : (
                   <>
-                    现有 <span className="tabular-nums">{formatExactCount(quota.data.coins)}</span> 金币 ·{' '}
-                    <span className="tabular-nums">1 金币兑换 {quota.data.points_per_coin} 点</span>
+                    现有 <span className="tabular-nums">{formatExactCount(activeQuota.coins)}</span> 金币 ·{' '}
+                    <span className="tabular-nums">1 金币兑换 {activeQuota.points_per_coin} 点</span>
                   </>
                 )
               }
@@ -259,21 +321,19 @@ function AccountAssistantSettings({ token, accountId }: { token: string; account
           </>
         )}
       </SettingsSection>
-      {quota.data && (
-        <QuotaExchangeDialog
-          isOpen={exchangeOpen}
-          onClose={() => {
-            if (!lock.current) setExchangeOpen(false);
-          }}
-          quota={quota.data}
-          pending={exchange}
-          coins={coins}
-          onCoinsChange={setCoins}
-          busy={busy}
-          error={error}
-          onSubmit={() => void exchangeCoins()}
-        />
-      )}
+      <QuotaExchangeDialog
+        isOpen={exchangeOpen}
+        onClose={() => {
+          if (!lock.current) setExchangeOpen(false);
+        }}
+        quota={activeQuota}
+        pending={exchange}
+        coins={coins}
+        onCoinsChange={setCoins}
+        busy={busy}
+        error={error}
+        onSubmit={() => void exchangeCoins()}
+      />
       {confirmDialog}
     </>
   );

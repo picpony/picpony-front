@@ -118,7 +118,7 @@ import { hasModalLayer, skipCoveredTabStops, useOverlayLayer, useScrollLock } fr
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import { prefetchRoute } from '@/lib/prefetchRoute';
 import { setRoutePayloadPrefetch } from '@/lib/routePayload';
-import { scrollAppToElement } from '@/lib/scrollTo';
+import { findHashAnchor, scrollAppToElement } from '@/lib/scrollTo';
 import { focusLanding } from '@/lib/focusLanding';
 import { useMaintenanceStatus } from '@/lib/useSiteStatus';
 import { coverGallery, uncoverGallery } from '@/lib/galleryCover';
@@ -798,10 +798,10 @@ export default function AppLayout({
   );
 
   /* **`--app-chrome-bottom`**: the viewport y of the chrome's bottom edge — the dev banner,
-     the app bar, the offline banner and the top safe-area inset — which toasts hang below and
-     the navigation progress line rides. The CSS default is right for the server's first
-     paint; this keeps it exact and live (a dismissed banner, the offline row opening, a
-     rotation changing the inset all resize the chrome). */
+     the app bar, the offline banner and the top safe-area inset — which toasts hang below.
+     The CSS default is right for the server's first paint; this keeps it exact and live (a
+     dismissed banner, the offline row opening, a rotation changing the inset all resize the
+     chrome). */
   useLayoutEffect(() => {
     const chrome = chromeRef.current;
     if (!chrome) return;
@@ -1015,7 +1015,7 @@ export default function AppLayout({
 
      **Back to a list lands on what was opened from it.** A list marks the card or row of the page
      the reader has just left (`data-return-focus`: a folder card, `lib/folderTransit.ts`; a forum
-     row, `components/ForumPostList.tsx`) — only for a moment after leaving it — and the landing
+     or profile post/comment row, `lib/forumTransition.ts`) — only for a moment after leaving it — and the landing
      takes that before the heading, as closing a picture returns the focus to its card. It is a
      control, so it is focused as itself (a keyboard sees its ring), never scrolled to: the
      restored offset owns the position, and a card it left off screen is still where the reader
@@ -1060,7 +1060,8 @@ export default function AppLayout({
           return;
         }
       }
-      const heading = main.querySelector<HTMLElement>('[data-page-content] h1');
+      const pageContent = main.querySelector<HTMLElement>('[data-page-content]');
+      const heading = findHashAnchor(pageContent) ?? pageContent?.querySelector<HTMLElement>('h1') ?? null;
       if (focusLanding(heading ?? main)) return;
       if (performance.now() < giveUpAt) frame = requestAnimationFrame(land);
       else if (heading) focusLanding(main);
@@ -1493,7 +1494,7 @@ export default function AppLayout({
               {/* The sibling immediately above `RouteCrossFade`, so the ordering is stated
                   rather than incidental: within one commit phase React runs siblings in
                   render order. See `lib/scrollMemory.ts`. */}
-              <RouteScrollMemory />
+              <RouteScrollMemory search={liveSearch} />
               <RouteCrossFade pathname={backgroundPathname} enabled={crossFadeEnabled} />
               {/* Renders nothing; it exists so the swipe's hook can be mounted only once the
                   engine has arrived. Above 768px the drawer is docked and this never loads. */}

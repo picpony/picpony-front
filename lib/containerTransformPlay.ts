@@ -95,6 +95,7 @@ const CORNER_PROPS = [
 const COPY_MARKERS = [
   'data-forum-row',
   'data-forum-card',
+  'data-forum-reply',
   'data-detail-origin',
   'data-folder-card',
   'data-folder-page',
@@ -169,6 +170,8 @@ export interface SharedMedia {
   src: string;
   /** Natural aspect ratio (`naturalWidth / naturalHeight`). */
   ratio: number;
+  /** Optional well colour behind transparent artwork (computed from the source slot). */
+  background?: string;
   from: SharedMediaEnd;
   to: SharedMediaEnd;
 }
@@ -395,9 +398,10 @@ export function playContainerRun(run: ContainerRun, stage: ContainerStage): Cont
     sharedChain.elements[0].setAttribute('data-container-shared', '');
     sharedChain.elements[0].style.zIndex = '1';
     const img = document.createElement('img');
+    img.loading = 'eager';
+    img.decoding = 'sync';
     img.src = run.shared.src;
     img.alt = '';
-    img.decoding = 'async';
     Object.assign(img.style, {
       position: 'absolute',
       left: '0px',
@@ -406,6 +410,7 @@ export function playContainerRun(run: ContainerRun, stage: ContainerStage): Cont
       height: `${baseH}px`,
       maxWidth: 'none',
       maxHeight: 'none',
+      backgroundColor: run.shared.background ?? '',
       transformOrigin: '0 0',
       willChange: 'transform',
     });

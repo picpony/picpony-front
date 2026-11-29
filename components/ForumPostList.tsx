@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useLayoutEffect, useRef, type MouseEvent } from 'react';
+import { memo, type MouseEvent } from 'react';
 import Link from 'next/link';
 import { MdVisibility } from '@/components/icons/shell';
 import { MdComment, MdThumbUp } from '@/components/icons/common';
@@ -10,7 +10,7 @@ import Pagination from '@/components/Pagination';
 import Avatar from '@/components/Avatar';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { CategoryBadge, PinnedBadge } from '@/components/forum/ForumBadges';
-import { readForumLeft, rememberForumOrigin } from '@/lib/forumTransition';
+import { rememberForumOrigin, warmForumTransition } from '@/lib/forumTransition';
 import { forumThread } from '@/lib/resources';
 import { prefetchRoutePayload } from '@/lib/routePayload';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
@@ -59,7 +59,10 @@ function ForumRow({ post, token, now }: { post: ForumPost; token: string | null;
      the press commits the thread in one piece and the row grows into its card at once
      (`lib/routePayload.ts`). */
   const href = `/forum/${post.id}`;
-  const page = useIntentPrefetch(() => prefetchRoutePayload(href));
+  const page = useIntentPrefetch(() => {
+    warmForumTransition();
+    prefetchRoutePayload(href);
+  });
   const teaser = forumTeaser(post);
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     /* A modified click — a new tab, a new window — is the browser's; only a plain one flies. */
@@ -81,8 +84,8 @@ function ForumRow({ post, token, now }: { post: ForumPost; token: string | null;
       onBlur={page.onBlur}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
+        page.onPointerDown(event);
         intent.onPointerDown(event);
-        prefetchRoutePayload(href);
       }}
       onPointerCancel={() => {
         intent.onPointerCancel();
@@ -185,29 +188,12 @@ export default function ForumPostList({
 }: ForumPostListProps) {
   const now = useNow();
 
-  /* The row of the thread the reader has just left takes the focus back: marked for the shell's
-     route landing, which prefers it to the page's heading when the navigation left the focus
-     nowhere (`components/AppLayout.tsx`) — Back from a thread lands on its row, as closing a
-     picture lands on its card. Never scrolled to; the restored offset owns the position. */
-  const rowsRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const id = readForumLeft();
-    const row =
-      id === null ? null : rowsRef.current?.querySelector<HTMLElement>(`[data-forum-row="${CSS.escape(id)}"]`);
-    if (!row) return;
-    row.setAttribute('data-return-focus', '');
-    return () => row.removeAttribute('data-return-focus');
-  }, [posts]);
-
   return (
     /* The pager's landing edge: a turn lands on the first row, not the top of the page. */
     <div data-pagination-anchor className={className} aria-busy={busy || undefined}>
       {/* The rows are siblings, and must stay so: the grouped list's outer corners find the
           first and last row among their siblings, and the tab lean takes each row as a block. */}
-      <div
-        ref={rowsRef}
-        className={cn('mb-8 transition-opacity spring-default-effects', busy ? 'paging-dim' : 'opacity-100')}
-      >
+      <div className={cn('mb-8 transition-opacity spring-default-effects', busy ? 'paging-dim' : 'opacity-100')}>
         {posts.map((post) => (
           <MemoRow key={post.id} post={post} token={token} now={now} />
         ))}

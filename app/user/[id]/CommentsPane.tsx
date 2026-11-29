@@ -1,12 +1,18 @@
 'use client';
 
+import { memo, useRef, type MouseEvent } from 'react';
 import Link from 'next/link';
 import { MdChatBubbleOutline, MdForum, MdImage } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
-import { userComments } from '@/lib/resources';
+import { forumThread, siteComments, userComments } from '@/lib/resources';
 import { useScreenStateFor } from '@/lib/screenState';
 import { hiddenFromVisitors, tabVisible } from '@/lib/profiles';
-import { rememberForumOrigin } from '@/lib/forumTransition';
+import { rememberForumOrigin, useForumReturn, warmForumTransition } from '@/lib/forumTransition';
+import { decodeDetailStill, detailStillPreview, prefetchImageDetail } from '@/lib/detail';
+import { rememberDetailOrigin, warmDetailTransit } from '@/lib/detailTransit';
+import { prefetchRoutePayload } from '@/lib/routePayload';
+import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
+import { isPlainActivation } from '@/lib/richTextLinks';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { formatCompactDateTime } from '@/lib/format';
 import { cn, getAssetUrl } from '@/lib/utils';
@@ -27,11 +33,134 @@ import {
   type ProfilePaneProps,
 } from './ProfilePaneStates';
 
-function target(comment: UserComment): { href: string; label: string; icon: React.ReactNode } {
+function target(comment: UserComment): { href: string; routeHref: string; label: string; icon: React.ReactNode } {
   return comment.type === 'post'
-    ? { href: `/forum/${comment.target_id}`, label: '论坛帖子', icon: <MdForum /> }
-    : { href: `/pic/${comment.target_id}`, label: '图片', icon: <MdImage /> };
+    ? {
+        href: `/forum/${comment.target_id}#reply-${comment.id}`,
+        routeHref: `/forum/${comment.target_id}`,
+        label: '论坛帖子',
+        icon: <MdForum />,
+      }
+    : {
+        href: `/pic/${comment.target_id}#comment-${comment.id}`,
+        routeHref: `/pic/${comment.target_id}`,
+        label: '图片',
+        icon: <MdImage />,
+      };
 }
+
+function CommentRow({ comment, token, now }: { comment: UserComment; token: string | null; now: number }) {
+  const where = target(comment);
+  const when = formatCompactDateTime(comment.created_at, now);
+  const isPost = comment.type === 'post';
+
+  const warmImage = (priority: 'background' | 'immediate') => {
+    prefetchImageDetail(comment.target_id, { priority })
+      .then(({ image }) => decodeDetailStill(detailStillPreview(image)))
+      .catch(() => {});
+  };
+
+  /* Post reads count a view, so only warm `forumThread` on press (`ForumPostList`); image records,
+     comments and route payloads warm on hover/focus/press intent (`app/history/page.tsx`). */
+  const pressIntent = useIntentPrefetch(
+    isPost ? () => forumThread.prefetch({ id: String(comment.target_id), page: 1, token }) : null,
+  );
+  const hoverIntent = useIntentPrefetch(() => {
+    if (isPost) {
+      warmForumTransition();
+      prefetchRoutePayload(where.routeHref);
+    } else {
+      warmDetailTransit();
+      prefetchRoutePayload(where.routeHref);
+      warmImage('background');
+      siteComments.prefetch({ imageId: comment.target_id }, { priority: 'background' });
+    }
+  });
+
+  const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!isPlainActivation(event)) return;
+    const row = event.currentTarget.parentElement;
+    if (isPost) {
+      if (!row) return;
+      const warmed = forumThread.peek({ id: String(comment.target_id), page: 1, token }).data;
+      const hasReplyOnFirstPage = Boolean(warmed?.comments.some((reply) => reply.id === comment.id));
+      /* Fly straight into `#reply-{id}` when page 1 already holds it; if it sits on a later page,
+         skip the opening transform onto page 1 while still recording the source row so Back
+         shrinks `#reply-{id}` into this comment row once located. */
+      const canFlyReply = Boolean(warmed?.post && hasReplyOnFirstPage);
+      const canFlyPostFallback = Boolean(warmed?.post && warmed.total_pages <= 1 && !hasReplyOnFirstPage);
+      const options = canFlyReply
+        ? { replyId: comment.id }
+        : canFlyPostFallback
+          ? undefined
+          : { replyId: comment.id, allowFly: false };
+      rememberForumOrigin(
+        comment.target_id,
+        row,
+        canFlyReply || canFlyPostFallback ? warmed?.post : undefined,
+        options,
+      );
+    } else {
+      rememberDetailOrigin(comment.target_id, row);
+      warmImage('immediate');
+      siteComments.prefetch({ imageId: comment.target_id }, { priority: 'immediate' });
+    }
+  };
+
+  return (
+    <article
+      /* Per-comment key disambiguates multiple comments on the same post. */
+      data-forum-row={isPost ? `comment:${comment.id}` : undefined}
+      data-detail-origin={!isPost ? comment.target_id : undefined}
+      className="m3-row relative bg-surface-container-low p-4"
+    >
+      <Link
+        scroll={false}
+        href={where.href}
+        aria-label={`查看原${where.label}评论：${when}`}
+        onClick={onClick}
+        onPointerEnter={hoverIntent.onPointerEnter}
+        onPointerLeave={hoverIntent.onPointerLeave}
+        onFocus={hoverIntent.onFocus}
+        onBlur={hoverIntent.onBlur}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          hoverIntent.onPointerDown(event);
+          if (isPost) pressIntent.onPointerDown(event);
+        }}
+        onPointerCancel={() => {
+          pressIntent.onPointerCancel();
+          hoverIntent.onPointerCancel();
+        }}
+        data-ripple=""
+        /* Under the content, the row's whole box: its corner is the row's own (the
+           grouped list's), so the state layer and the ripple follow it. Inset ring: the
+           run of rows sits flush, and an outset one would lie on the neighbours. */
+        className="absolute inset-0 rounded-[inherit] state-layer transition-ui focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset"
+      />
+      <div className="pointer-events-none relative flex items-start gap-3 [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
+        {comment.cover_image ? (
+          <div className="relative size-14 shrink-0 overflow-hidden rounded-sm bg-surface-container-highest">
+            <FadeInImage src={getAssetUrl(comment.cover_image)} alt="" fill sizes="56px" className="object-cover" />
+          </div>
+        ) : null}
+        <div className="min-w-0 flex-1">
+          <div className="mb-1.5 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
+            <Badge tone="primary" icon={where.icon}>
+              {where.label}
+            </Badge>
+            <span className="text-body-s tabular-nums text-on-surface-variant">{when}</span>
+          </div>
+          <div className="line-clamp-3 text-body-m text-on-surface wrap-anywhere">
+            <RichTextRenderer content={comment.body} format="bbcode" />
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+const MemoCommentRow = memo(CommentRow);
 
 /**
  * 历史评论 — each row is the comment and a link to where it was written, and **the whole row is
@@ -39,7 +168,9 @@ function target(comment: UserComment): { href: string; label: string; icon: Reac
  * the comment is rich text, whose own links would then be nested inside it, which is invalid and
  * fails invisibly (docs/design/primitives.md#buttons-icons-and-semantics). So the link
  * is a sibling laid under the row's content — the `DropZone` arrangement: the content lets the
- * pointer through to it, except on a link of the comment's own.
+ * pointer through to it, except on a link of the comment's own. Forum comments share the forum
+ * container transform (`useForumReturn`) and image comments share the history row container
+ * transform (`detailTransit`).
  */
 export default function CommentsPane({ profile, id, own, ready, active, token, now }: ProfilePaneProps) {
   const visited = useVisited(active);
@@ -48,6 +179,8 @@ export default function CommentsPane({ profile, id, own, ready, active, token, n
   const read = useResource(userComments, ready && visited && visible ? { id, page, token } : SKIP, {
     keepPrevious: id,
   });
+  const rootRef = useRef<HTMLDivElement>(null);
+  useForumReturn(rootRef, { active, deps: read.data?.comments });
 
   if (!ready) return <ListRowsSkeleton />;
   if (!visible) return <PaneHidden />;
@@ -65,7 +198,7 @@ export default function CommentsPane({ profile, id, own, ready, active, token, n
 
   const failedTurn = read.isPrevious && Boolean(read.error);
   return (
-    <div className="mx-auto max-w-4xl" aria-busy={read.isLoading || undefined}>
+    <div ref={rootRef} className="mx-auto max-w-4xl" aria-busy={read.isLoading || undefined}>
       {own && hiddenFromVisitors(profile, 'comments') && <OwnerHiddenNote tab="comments" />}
       {failedTurn && (
         <div className="mb-4">
@@ -78,57 +211,9 @@ export default function CommentsPane({ profile, id, own, ready, active, token, n
         </div>
       )}
       <div className={cn('transition-opacity spring-default-effects', read.isLoading ? 'paging-dim' : 'opacity-100')}>
-        {data.comments.map((comment, index) => {
-          const where = target(comment);
-          const when = formatCompactDateTime(comment.created_at, now);
-          return (
-            <article
-              key={`${comment.type}-${comment.id}-${index}`}
-              className="m3-row relative bg-surface-container-low p-4"
-            >
-              <Link
-                scroll={false}
-                href={where.href}
-                aria-label={`查看原${where.label}：${when}`}
-                onClick={(event) => {
-                  if (comment.type === 'post') {
-                    const row = event.currentTarget.parentElement;
-                    if (row) rememberForumOrigin(comment.target_id, row);
-                  }
-                }}
-                data-ripple
-                /* Under the content, the row's whole box: its corner is the row's own (the
-                   grouped list's), so the state layer and the ripple follow it. Inset ring: the
-                   run of rows sits flush, and an outset one would lie on the neighbours. */
-                className="absolute inset-0 rounded-[inherit] state-layer transition-ui focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset"
-              />
-              <div className="pointer-events-none relative flex items-start gap-3 [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
-                {comment.cover_image ? (
-                  <div className="relative size-14 shrink-0 overflow-hidden rounded-sm bg-surface-container-highest">
-                    <FadeInImage
-                      src={getAssetUrl(comment.cover_image)}
-                      alt=""
-                      fill
-                      sizes="56px"
-                      className="object-cover"
-                    />
-                  </div>
-                ) : null}
-                <div className="min-w-0 flex-1">
-                  <div className="mb-1.5 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
-                    <Badge tone="primary" icon={where.icon}>
-                      {where.label}
-                    </Badge>
-                    <span className="text-body-s tabular-nums text-on-surface-variant">{when}</span>
-                  </div>
-                  <div className="line-clamp-3 text-body-m text-on-surface wrap-anywhere">
-                    <RichTextRenderer content={comment.body} format="bbcode" />
-                  </div>
-                </div>
-              </div>
-            </article>
-          );
-        })}
+        {data.comments.map((comment, index) => (
+          <MemoCommentRow key={`${comment.type}-${comment.id}-${index}`} comment={comment} token={token} now={now} />
+        ))}
       </div>
       {data.totalPages > 1 && (
         <Pagination

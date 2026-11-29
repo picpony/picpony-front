@@ -230,6 +230,7 @@ const apiErrors = load('lib/api/errors.ts');
 const searchHooks = harness();
 const reads = {};
 let semanticAnswer = { data: undefined, error: undefined };
+let semanticSearchSetting = true;
 let storageReads = 0;
 let browsingFp = 'safe|-|d|-|';
 const remembered = [];
@@ -244,6 +245,9 @@ const { default: SearchScreen } = load(
     ...searchHooks.dependencies,
     // This suite isolates URL and request handlers; saved-status propagation has its own suite.
     '@/lib/useSiteStatus': { useSemanticConfig: (initial) => initial },
+    '@/lib/settingsSync': {
+      useSyncedSetting: (id) => (id === 'semanticSearch' ? semanticSearchSetting : undefined),
+    },
     '@/lib/searchState': searchState,
     '@/lib/searchQuery': searchQuery,
     '@/lib/blockFilters': blockFilters,
@@ -409,6 +413,25 @@ assert.equal(
   JSON.stringify(byType(tree, './SemanticLine:default').props.state),
   JSON.stringify({ kind: 'failed', text: '雨天', timedOut: true, retryable: true }),
 );
+semanticSearchSetting = false;
+url = new URL(`https://example.test/search?q=${encodeURIComponent('在下雨天撑伞的小蝶')}&sort=created_at&dir=desc`);
+tree = renderSearch();
+assert.equal(reads.semantic, 'SKIP', 'turning off semanticSearch skips the semantic parse');
+assert.equal(reads.feed.query, '在下雨天撑伞的小蝶', 'queries run directly without semantic parsing when disabled');
+assert.equal(byType(tree, './SearchField:default').props.placeholder, '搜索图片…');
+url = new URL(
+  `https://example.test/search?q=${encodeURIComponent('在下雨天撑伞的小蝶')}&tags=${encodeURIComponent('rain,umbrella')}&from=Alice`,
+);
+tree = renderSearch();
+assert.equal(reads.semantic, 'SKIP', 'shared ?tags links honour explicit tags without calling semanticQuery when off');
+assert.equal(reads.feed.query, 'rain, umbrella');
+url = new URL('https://example.test/search');
+tree = renderSearch();
+assert.equal(byType(tree, '@/components/EmptyState:default').props.description, '支持中英文标签');
+semanticSearchSetting = true;
+tree = renderSearch();
+assert.equal(byType(tree, '@/components/EmptyState:default').props.description, '支持中英文标签或自然语言');
+assert.equal(byType(tree, './SearchField:default').props.placeholder, '搜索图片…');
 searchHooks.dispose();
 
 /* The field: lookups wait for a word, never run on pinyin, and never reopen a cleared list. */

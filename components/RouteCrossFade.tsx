@@ -3,6 +3,7 @@
 import { Component, createRef } from 'react';
 import { cancelRouteCrossFade, captureRouteSnapshot, playRouteCrossFade } from '@/lib/routeCrossFade';
 import type { RouteSnapshot } from '@/lib/pageSnapshot';
+import { saveCurrentRouteScroll } from '@/lib/scrollMemory';
 
 interface Props {
   /** The value whose change means "the page underneath was replaced". */
@@ -26,7 +27,9 @@ export default class RouteCrossFade extends Component<Props> {
   private layerRef = createRef<HTMLDivElement>();
 
   getSnapshotBeforeUpdate(prev: Props): RouteSnapshot | null {
-    if (prev.pathname === this.props.pathname || !this.props.enabled) return null;
+    if (prev.pathname === this.props.pathname) return null;
+    saveCurrentRouteScroll();
+    if (!this.props.enabled) return null;
     return captureRouteSnapshot(this.layerRef.current);
   }
 

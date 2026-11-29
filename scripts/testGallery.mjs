@@ -201,6 +201,46 @@ test('a description teaser is plain text: markup removed, spoilers dropped, cut 
   assert.ok(long.endsWith('…'));
 });
 
+test('a description teaser drops raw machine ISO timestamps while keeping human dates and prose', () => {
+  assert.equal(
+    descriptionTeaser(
+      '2013-07-12T15:16:06Z\r\nThe Pink Aisle is published on YouTube 10 years ago today.\r\n[deviantART](https://www.deviantart.com/x) ([Flash download](https://example.com))\r\n',
+    ),
+    'The Pink Aisle is published on YouTube 10 years ago today. deviantART (Flash download)',
+  );
+  assert.equal(
+    descriptionTeaser('2023-07-12T15:16:06.123+00:00\n\nReal second paragraph'),
+    'Real second paragraph',
+    'a standalone timestamp paragraph is skipped',
+  );
+  assert.equal(
+    descriptionTeaser('> **2023-07-12 15:16:06 UTC**\nCaption line'),
+    'Caption line',
+    'quoted or styled UTC timestamps are stripped too',
+  );
+  assert.equal(
+    descriptionTeaser('2013-07-12T15:16:06Z - The Pink Aisle'),
+    'The Pink Aisle',
+    'a leading ISO timestamp before prose is stripped',
+  );
+  assert.equal(descriptionTeaser('2013-07-12T15:16:06Z'), '', 'a timestamp-only description produces no teaser');
+  assert.equal(
+    descriptionTeaser('2013-07-12 Happy anniversary!\nPublished on 2013-07-12'),
+    '2013-07-12 Happy anniversary! Published on 2013-07-12',
+    'plain calendar dates remain intact',
+  );
+  assert.equal(
+    descriptionTeaser('活动时间：\n2026-04-01 18:30:00'),
+    '活动时间： 2026-04-01 18:30:00',
+    'non-leading and local schedule timestamps stay intact',
+  );
+  assert.equal(
+    descriptionTeaser('活动时间：\n2026-04-01T18:30:00Z'),
+    '活动时间： 2026-04-01T18:30:00Z',
+    'mid-paragraph ISO timestamps after prose stay intact',
+  );
+});
+
 test('the banner is judged by the feed’s own rules (R4-025)', () => {
   const settings = {
     contentFilter: 'safe',

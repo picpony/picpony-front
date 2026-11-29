@@ -50,8 +50,7 @@ function useSettledOffline(): boolean {
  * bottom of the window, and there it covered the home tab pill, the chat composer and the
  * image detail's actions, with no safe-area inset. In the chrome it covers nothing: the
  * content below moves down by one row while it is up, and because it is inside the element
- * `--app-chrome-bottom` measures, toasts hang below it and the navigation progress line —
- * which keeps crawling while a navigation waits for the network — rides its bottom edge.
+ * `--app-chrome-bottom` measures, toasts hang below it.
  * That move is why it follows a settled answer (`useSettledOffline`), not every flip.
  *
  * Collapse owns its layout spring and list-category timing.

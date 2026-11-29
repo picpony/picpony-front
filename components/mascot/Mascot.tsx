@@ -629,7 +629,7 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
   if (!src || failed === src) return null;
 
   return (
-    <div className={cn(styles.dock, 'z-page-chrome')}>
+    <div data-mascot-dock="" className={cn(styles.dock, 'z-page-chrome')}>
       <div className={styles.lift}>
         <div
           ref={stage}

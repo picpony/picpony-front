@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { MdForum } from '@/components/icons/shell';
 import { MdEdit, MdSearchOff } from '@/components/icons/common';
@@ -27,7 +27,7 @@ import {
   type ForumCategoryFilter,
   type ForumSort,
 } from '@/lib/forumModel';
-import { clearForumReturn, playForumReturn, readForumReturn } from '@/lib/forumTransition';
+import { useForumReturn } from '@/lib/forumTransition';
 import { rememberForumList } from '@/lib/forumCache';
 import { getAppScroller } from '@/lib/appScroller';
 import { scrollAppToElement } from '@/lib/scrollTo';
@@ -193,24 +193,9 @@ export default function ForumPane({ seed, active = true }: { seed?: ForumSeed | 
     router.push('/forum/create', { scroll: false });
   };
 
-  /* **The way back.** A thread that was left with its card on screen recorded which post it
-     was; the card shrinks back into the row it opened from — a frame after the list is laid
-     out, when the restored scroll offset has landed and the incoming page is still transparent.
-     Read, not consumed, from an effect React may run twice; consumed when it plays. */
-  useLayoutEffect(() => {
-    const origin = readForumReturn();
-    if (!origin) return;
-    let stop: (() => void) | null = null;
-    const frame = requestAnimationFrame(() => {
-      const row = rootRef.current?.querySelector<HTMLElement>(`[data-forum-row="${CSS.escape(origin.id)}"]`);
-      clearForumReturn();
-      if (row) stop = playForumReturn(row, origin);
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-      stop?.();
-    };
-  }, []);
+  /* **The way back.** Returns focus to the pressed row on every tier and shrinks the thread card
+     back into that row under standard motion (`lib/forumTransition.ts`). */
+  useForumReturn(rootRef, { active, deps: data?.posts });
 
   const filtered = category !== 'all' || search !== '';
   let body: React.ReactNode;

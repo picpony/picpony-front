@@ -1509,3 +1509,60 @@ test('session handles confirmed interact_page, confirmed server write, transient
     globalThis.fetch = originalFetch;
   }
 });
+
+test('getAssistantRuntime requires both model_configured and quota.enabled and seeds assistantQuota', async () => {
+  const { writeUserInfo } = await import('../lib/hooks.ts');
+  const { getAssistantRuntime } = await import('../lib/api/assistant.ts');
+  const { assistantRuntime, assistantQuota } = await import('../lib/assistant/queries.ts');
+  writeUserInfo({ token: 'tok-rt', csrfToken: 'csrf-rt' });
+
+  const baseQuota = {
+    enabled: true,
+    user_enabled: true,
+    revision: 3,
+    config_revision: 1,
+    daily_points: 10,
+    points_per_coin: 5,
+    daily_remaining: 8,
+    purchased_remaining: 2,
+    remaining: 10,
+    reserved: 0,
+    coins: 42,
+  };
+  let nextResponse = { model_configured: false, quota: baseQuota };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const path = new URL(url, 'http://localhost').pathname;
+    if (path === '/api/v1/me/assistant/runtime') return Response.json(nextResponse);
+    throw new Error(`Unexpected fetch in assistantRuntime test: ${path}`);
+  };
+  try {
+    const noModel = await getAssistantRuntime('tok-rt');
+    assert.equal(noModel.enabled, false, 'disabled when no assistant model is configured');
+    assert.equal(noModel.modelConfigured, false);
+
+    nextResponse = { model_configured: true, quota: { ...baseQuota, enabled: false } };
+    const siteOff = await getAssistantRuntime('tok-rt');
+    assert.equal(siteOff.enabled, false, 'disabled when site quota switch is off');
+
+    nextResponse = { model_configured: true, quota: baseQuota };
+    assistantRuntime.invalidate({ token: 'tok-rt' });
+    assistantQuota.invalidate({ token: 'tok-rt' });
+    const ready = await assistantRuntime.read({ token: 'tok-rt' });
+    assert.equal(ready.enabled, true);
+    assert.equal(ready.quota.coins, 42);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(
+      assistantQuota.peek({ token: 'tok-rt' }).data?.coins,
+      42,
+      'reading assistantRuntime populates assistantQuota cache without a second fetch',
+    );
+    const cachedQuota = await assistantQuota.read({ token: 'tok-rt' });
+    assert.equal(cachedQuota.coins, 42, 'subsequent assistantQuota.read uses the fresh entry without hitting /quota');
+  } finally {
+    globalThis.fetch = originalFetch;
+    assistantRuntime.invalidate({ token: 'tok-rt' });
+    assistantQuota.invalidate({ token: 'tok-rt' });
+  }
+});

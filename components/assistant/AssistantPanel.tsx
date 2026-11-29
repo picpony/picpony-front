@@ -896,16 +896,7 @@ function Conversation({
   const thread = isThreadLoading ? (
     <PageLoadingIndicator size="inline" indicatorSize="md" paused={!isOpen} delay={120} label="正在加载对话…" />
   ) : isUnavailable ? (
-    <EmptyState
-      title={state.status || '彩彩 AI 暂不可用'}
-      description="可在设置的账户页签中查看开关与额度"
-      size="inline"
-      action={
-        <Button variant="tonal" onClick={openAssistantSettings}>
-          前往设置
-        </Button>
-      }
-    />
+    <EmptyState title={state.status || '彩彩 AI 暂不可用'} size="inline" />
   ) : isWelcome ? (
     <div className="mx-auto flex w-full max-w-sm flex-col items-center px-1 py-4">
       <div
@@ -1165,12 +1156,14 @@ function Conversation({
               onClick={() => void handleClearHistory()}
             />
           )}
-          <IconButton
-            size="md"
-            aria-label="彩彩 AI 设置"
-            icon={<MdOutlineSettings />}
-            onClick={openAssistantSettings}
-          />
+          {state.available && (
+            <IconButton
+              size="md"
+              aria-label="彩彩 AI 设置"
+              icon={<MdOutlineSettings />}
+              onClick={openAssistantSettings}
+            />
+          )}
           <IconButton size="md" dismiss aria-label="关闭" icon={<MdClose />} onClick={close} />
         </div>
       </header>

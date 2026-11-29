@@ -55,7 +55,7 @@ export default function ImageGridSkeleton({
 
   if (seedCover && seedRatio !== null && seedLayout) {
     return (
-      <div data-page-loading="" data-grid-loading="" className={cn('space-y-6', entrance && 'animate-fade-in')}>
+      <div data-page-loading="" data-grid-loading="" className="space-y-6">
         <div className="masonry" aria-hidden="true">
           <div className="masonry-grid" style={seedLayout.grid as CSSProperties}>
             <div className="masonry-item" style={seedLayout.items[0] as CSSProperties}>
@@ -81,7 +81,13 @@ export default function ImageGridSkeleton({
             </div>
           </div>
         </div>
-        <PageLoadingIndicator size="inline" indicatorSize="lg" paused={paused} label="正在加载图片…" />
+        <PageLoadingIndicator
+          size="inline"
+          indicatorSize="lg"
+          paused={paused}
+          label="正在加载图片…"
+          className={cn(entrance && 'animate-fade-in')}
+        />
       </div>
     );
   }

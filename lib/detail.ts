@@ -465,6 +465,30 @@ export function mediaFacts(image: ImagePreview) {
 }
 
 /**
+ * Stills decoded ahead of an open, newest last. Held, not only fetched: a decoded image nothing
+ * refers to may lose its bitmap, and the overlay's `<img>` would then paint a frame late — after
+ * the container's copy of it was taken. A thumbnail is small; six is a run along a list.
+ */
+const decodedStills: HTMLImageElement[] = [];
+const MAX_DECODED_STILLS = 6;
+
+export function decodeDetailStill(url: string | undefined) {
+  if (!url || typeof Image === 'undefined' || decodedStills.some((still) => still.src === url)) return;
+  const still = new Image();
+  still.decoding = 'async';
+  still.src = url;
+  void still.decode().then(
+    () => {
+      decodedStills.push(still);
+      if (decodedStills.length > MAX_DECODED_STILLS) decodedStills.shift();
+    },
+    () => {
+      /* A dead line or a 404: the overlay asks for it again, and shows its placeholder meanwhile. */
+    },
+  );
+}
+
+/**
  * The still the detail shows first when no card lent it a bitmap: the record's thumbnail, already
  * on the visitor's image line — never for a video, a GIF or an animated picture, whose thumbnail
  * would restart the motion. One rule for `PicDetail` and for a row that opens the picture, which

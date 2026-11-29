@@ -108,15 +108,25 @@ export function parseQuota(raw: QuotaWire): AssistantQuota {
   };
 }
 
-/** `GET /me/assistant/runtime` — whether a model is configured, and the site switch in `quota.enabled`. */
-export async function getAssistantConfig(token: string, signal?: AbortSignal) {
+export interface AssistantRuntime {
+  enabled: boolean;
+  modelConfigured: boolean;
+  message: string;
+  quota: AssistantQuota;
+}
+
+/** `GET /me/assistant/runtime` — whether a model is configured, the site switch, and the account's quota. */
+export async function getAssistantRuntime(token: string, signal?: AbortSignal): Promise<AssistantRuntime> {
   const raw = await call<{ model_configured: boolean; quota: QuotaWire }>('GET', '/me/assistant/runtime', token, {
     signal,
   });
-  const enabled = raw.model_configured && raw.quota.enabled;
+  const quota = parseQuota(raw.quota);
+  const enabled = raw.model_configured && quota.enabled;
   return {
     enabled,
-    message: !raw.quota.enabled ? '彩彩 AI 已暂停' : raw.model_configured ? '' : '彩彩 AI 暂未开放',
+    modelConfigured: raw.model_configured,
+    message: !quota.enabled ? '彩彩 AI 已暂停' : raw.model_configured ? '' : '彩彩 AI 暂未开放',
+    quota,
   };
 }
 

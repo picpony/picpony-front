@@ -110,7 +110,7 @@ import {
   updateImageHeroRouteTarget,
 } from '@/lib/hero';
 import { heroProbeMark } from '@/lib/hero/probe';
-import { readToken, useEscapeBack, useSession, useStoredBoolean } from '@/lib/hooks';
+import { readToken, useEscapeBack, useHashEntityId, useSession, useStoredBoolean } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
 import { useOverlayLayer } from '@/lib/overlay';
 import { SKIP, useResource } from '@/lib/resource';
@@ -463,6 +463,9 @@ export function DetailPageFallback() {
 
 export default function PicDetail({ presentation = 'page', seed = null }: PicDetailProps) {
   const params = useParams();
+  const routeImageId = Number(params.id);
+  const targetCommentId = useHashEntityId('comment-');
+  const [steppedForRoute, setSteppedForRoute] = useState<number | null>(null);
   const router = useRouter();
   const { openAuth } = useAuthModal();
   const session = useSession();
@@ -489,6 +492,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     isBlocked: () => stepBlockedRef.current(),
     onError: (error) => showToast(apiErrorMessage(error), 'error'),
   });
+  if (imageId !== routeImageId && steppedForRoute !== routeImageId) setSteppedForRoute(routeImageId);
   /* The session id alone: every other runtime field changes several times per flight and on
      every step, and this is the largest tree on screen — subscribed to the whole runtime, it
      re-rendered at the press of every 上一张 / 下一张, in the frame the step starts. */
@@ -1678,6 +1682,10 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                         onCancelReply={() => setReplyTo(null)}
                         composerRef={composerRef}
                         scrollerRef={presentation === 'overlay' ? overlayScrollerRef : null}
+                        targetCommentId={
+                          imageId === routeImageId && steppedForRoute !== routeImageId ? targetCommentId : null
+                        }
+                        instantScrollTarget={presentation === 'page'}
                       />
                     </div>
                   </Activity>

@@ -12,6 +12,7 @@ import {
   resolveNextAttempt,
   type LoadAttempt,
 } from '@/lib/imageLoader';
+import { forgetLoadedImageSrc, getLoadedImageSrc, loadedImageKey, rememberLoadedImageSrc } from '@/lib/loadedImages';
 import {
   MediaLoadingPlaceholder,
   type LoadingIndicatorSize,
@@ -21,7 +22,7 @@ import { SPRING_MS } from '@/lib/spring';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { useSsrImageLine } from '@/components/ImageLineProvider';
 import { useMounted } from '@/lib/overlay';
-import type { ImageLine } from '@/lib/route';
+import { isImageForced, resolveImageLine, type ImageLine } from '@/lib/route';
 import { ICON } from '@/lib/icons';
 import { cn } from '@/lib/utils';
 
@@ -166,7 +167,6 @@ function FadeInImageInner({
   unoptimized,
   ...props
 }: FadeInImageProps & { useLayers: boolean }) {
-  const [isLoaded, setIsLoaded] = useState(eager);
   /* **A picture the server rendered is shown as it decodes, not after hydration.** The fade
      keys on `isLoaded`, which only JS can set, so every server-rendered `<img>` sat at zero
      opacity until the page had hydrated — seconds on a slow phone, with fifty blank cards
@@ -177,18 +177,26 @@ function FadeInImageInner({
      replaced attempt goes back to the ordinary fade, so a broken image is never shown. */
   const mounted = useMounted();
   const [serverFrame, setServerFrame] = useState(!mounted);
-  /**
-   * Whether the placeholder may leave the tree — one fade after `isLoaded`, not with it.
-   *
-   * `MOTION_SPEED_SCALE.slow` rather than the live speed, per the wall-clock rule: every CSS
-   * duration stretches by up to 1.4, and a timer written against the unscaled figure fires
-   * inside the motion it is meant to outlast. Holding an already-invisible node 40% longer
-   * costs nothing; releasing it early is the blank frame this exists to remove.
-   */
-  const [placeholderGone, setPlaceholderGone] = useState(eager);
   const imgRef = useRef<HTMLImageElement>(null);
   const src = typeof props.src === 'string' ? props.src : '';
   const isStatic = typeof props.src !== 'string';
+  const rawUrl = useLayers ? getRawImageUrl(src) : src;
+  const forcedLine = useLayers && isImageForced() ? resolveImageLine() : undefined;
+  const cacheKey = isStatic
+    ? ''
+    : loadedImageKey(rawUrl, !unoptimized, {
+        quality: props.quality,
+        sizes: props.sizes,
+        width: props.width,
+        proxyThumb: useLayers && proxyThumb,
+        forcedLine,
+      });
+  /* Client-mounted instances of an image already decoded in this session render the exact
+     `img.currentSrc` directly (`unoptimized`, no `srcset`), hitting the browser memory cache
+     synchronously on Frame 1 while SSR/hydration keeps its exact server markup (`mounted`). */
+  const [cachedSrc, setCachedSrc] = useState<string | undefined>(() =>
+    mounted && cacheKey ? getLoadedImageSrc(cacheKey) : undefined,
+  );
   /* The line the *server* used, when there is one. Without it this component resolves the
      line itself on both sides of hydration and every server-rendered `<img>` mismatches for
      anyone who changed the setting — and React leaves a mismatched attribute alone, so the
@@ -199,10 +207,28 @@ function FadeInImageInner({
   const rawUrlRef = useRef(getRawImageUrl(src));
   const timerRef = useRef(0);
   const { attempt, shown, generation } = load;
-  const displaySrc = isStatic ? props.src : shown.url;
-  const displayKey = `${generation}:${shown.optimized ? 'o' : 'd'}:${shown.url}`;
+  const displaySrc = isStatic ? props.src : (cachedSrc ?? shown.url);
+  const displayUnoptimized = Boolean(unoptimized || cachedSrc || !shown.optimized);
+  const sameAsInitial = Boolean(cachedSrc && cachedSrc === shown.url && (unoptimized || !shown.optimized));
+  const displayKey =
+    cachedSrc && !sameAsInitial ? `c:${cachedSrc}` : `${generation}:${shown.optimized ? 'o' : 'd'}:${shown.url}`;
+  const [isLoaded, setIsLoaded] = useState(() => Boolean(eager || cachedSrc));
+  /**
+   * Whether the placeholder may leave the tree — one fade after `isLoaded`, not with it.
+   *
+   * `MOTION_SPEED_SCALE.slow` rather than the live speed, per the wall-clock rule: every CSS
+   * duration stretches by up to 1.4, and a timer written against the unscaled figure fires
+   * inside the motion it is meant to outlast. Holding an already-invisible node 40% longer
+   * costs nothing; releasing it early is the blank frame this exists to remove.
+   */
+  const [placeholderGone, setPlaceholderGone] = useState(() => Boolean(eager || cachedSrc));
   const [serverKey] = useState(displayKey);
+  const [heldOffline, setHeldOffline] = useState(false);
+  const isFirstAttempt = displayKey === serverKey && attempt === shown && !heldOffline;
   const paintAsServed = serverFrame && displayKey === serverKey;
+  /* An eager initial attempt (LCP banner, seeded folder cover) paints as it decodes rather than
+     starting transparent, dropping back to opacity-0 if the attempt fails. */
+  const paintImmediate = eager && isFirstAttempt;
   const givenUp = attempt.giveUp;
 
   /** Decide the next attempt after the shown one failed. */
@@ -227,12 +253,20 @@ function FadeInImageInner({
 
   /* A failure while the device is offline says nothing about the image: hold the attempt and
      re-issue it when the connection returns, instead of walking the ladder into the plate. */
-  const [heldOffline, setHeldOffline] = useState(false);
   const fail = () => {
     window.clearTimeout(timerRef.current);
+    if (cacheKey) forgetLoadedImageSrc(cacheKey);
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setCachedSrc(undefined);
       setServerFrame(false);
+      setIsLoaded(false);
+      setPlaceholderGone(false);
       setHeldOffline(true);
+      return;
+    }
+    if (cachedSrc) {
+      setCachedSrc(undefined);
+      if (sameAsInitial) advance();
       return;
     }
     advance();
@@ -243,7 +277,7 @@ function FadeInImageInner({
      15 seconds and walk it down the ladder while nobody could see it — a gallery left open at
      its top for two minutes came back to give-up plates. So the timer arms once the image is
      within reach of the viewport (well inside any engine's lazy-load distance) and stays armed. */
-  const [armed, setArmed] = useState(eager || props.loading === 'eager');
+  const [armed, setArmed] = useState(() => Boolean(eager || cachedSrc || props.loading === 'eager'));
   useEffect(() => {
     if (armed || givenUp) return;
     const img = imgRef.current;
@@ -271,7 +305,7 @@ function FadeInImageInner({
     if (isStatic || givenUp || attempt !== shown || heldOffline || !armed) return;
     timerRef.current = window.setTimeout(() => onLoadTimeout(), LOAD_TIMEOUT_MS);
     return () => window.clearTimeout(timerRef.current);
-  }, [attempt, shown, generation, givenUp, heldOffline, isStatic, armed]);
+  }, [attempt, shown, generation, cachedSrc, givenUp, heldOffline, isStatic, armed]);
 
   /* The backoff: the next attempt is shown once its wait has passed. */
   useEffect(() => {
@@ -331,14 +365,19 @@ function FadeInImageInner({
        **And it must reset.** The shown attempt changes every time the ladder steps
        down, and this only ever set `true` — so a card that had loaded anything never
        shimmered again. Assigning the predicate rather than only raising it is the
-       whole fix. */
+       whole fix; a cached `currentSrc` (`cachedSrc`) renders directly without `srcset`
+       so remounted grids and folder cards stay opaque with no loading indicator flash. */
     const img = imgRef.current;
-    const loaded = Boolean(img?.complete && img.naturalWidth > 0);
+    const complete = Boolean(img?.complete && img.naturalWidth > 0);
+    if (complete && img && cacheKey) {
+      rememberLoadedImageSrc(cacheKey, img.currentSrc || img.src, img.naturalWidth, img.naturalHeight);
+    }
+    const loaded = complete || Boolean(cachedSrc);
     setIsLoaded(loaded);
     /* Mirror `loaded` directly: a cached picture skips mounting the placeholder altogether
        instead of holding a hidden one for a full fade, while a new attempt restores it. */
     setPlaceholderGone(loaded);
-  }, [displayKey]);
+  }, [displayKey, cacheKey, cachedSrc]);
 
   /* **The cosmetic updates are transitions** — a picture's fade starting, its placeholder leaving,
      its timeout arming. They arrive from outside any user event (a `load`, a timer, an observer),
@@ -349,6 +388,10 @@ function FadeInImageInner({
      or two later, which nobody can see. */
   const handleLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     window.clearTimeout(timerRef.current);
+    const img = e.currentTarget;
+    if (cacheKey && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      rememberLoadedImageSrc(cacheKey, img.currentSrc || img.src, img.naturalWidth, img.naturalHeight);
+    }
     startTransition(() => setIsLoaded(true));
     onLoad?.(e);
   };
@@ -374,7 +417,7 @@ function FadeInImageInner({
           size={placeholderSize}
           paused={isLoaded || heldOffline}
           settled={isLoaded}
-          instantHide={paintAsServed}
+          instantHide={paintAsServed || paintImmediate}
           quiet={heldOffline}
           className={`transition-opacity spring-default-effects ${isLoaded ? 'opacity-0' : 'opacity-100'}`}
         />
@@ -383,14 +426,14 @@ function FadeInImageInner({
         {...props}
         key={displayKey}
         src={displaySrc}
-        unoptimized={unoptimized || !shown.optimized}
+        unoptimized={displayUnoptimized}
         alt={props.alt || ''}
         ref={imgRef}
-        className={`${className || ''} ${isLoaded || paintAsServed ? 'opacity-100' : 'opacity-0'} relative transition-opacity spring-default-effects`}
+        className={`${className || ''} ${isLoaded || paintAsServed || paintImmediate ? 'opacity-100' : 'opacity-0'} relative${cachedSrc ? '' : ' transition-opacity spring-default-effects'}`}
         onLoad={handleLoad}
         onError={fail}
-        loading={props.loading ?? (eager ? 'eager' : 'lazy')}
-        decoding={props.decoding ?? 'async'}
+        loading={props.loading ?? (eager || cachedSrc ? 'eager' : 'lazy')}
+        decoding={props.decoding ?? (cachedSrc ? 'sync' : 'async')}
       />
     </div>
   );

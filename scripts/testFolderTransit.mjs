@@ -36,6 +36,9 @@ globalThis.window = { innerHeight: 900 };
 
 const route = await import('../lib/routeContainerPlay.ts');
 const transit = await import('../lib/folderTransit.ts');
+const loadedImages = await import('../lib/loadedImages.ts');
+const imageLoader = await import('../lib/imageLoader.ts');
+const { MASONRY_CARD_SIZES } = await import('../lib/masonry.ts');
 const { setHeroBusyCheck } = await import('../lib/appScroller.ts');
 const pageTransit = await import('../lib/pageTransit.ts');
 
@@ -300,6 +303,196 @@ test('a press on a card, and the page left for its list, tell that one route cha
       'a coverless press clears any old seed',
     );
   } finally {
+    delete window.location;
+    transit.clearFolderReturn();
+  }
+});
+
+test('loadedImages maps canonical requests to the winning currentSrc, scopes forced lines and evicts on error', () => {
+  loadedImages.clearLoadedImages();
+  const raw = 'https://derpicdn.net/img/2026/1/1/4001/medium.png';
+  const prodKey = loadedImages.loadedImageKey(raw, true, { quality: 82, sizes: MASONRY_CARD_SIZES });
+  const sameProdKey = loadedImages.loadedImageKey(raw, true, { quality: 82, sizes: MASONRY_CARD_SIZES });
+  const diffQualityKey = loadedImages.loadedImageKey(raw, true, { quality: 88, sizes: MASONRY_CARD_SIZES });
+  const forcedKey = loadedImages.loadedImageKey(raw, true, {
+    quality: 82,
+    sizes: MASONRY_CARD_SIZES,
+    forcedLine: 'cdn',
+  });
+  const directKey = loadedImages.loadedImageKey(raw, false, { quality: 82, sizes: MASONRY_CARD_SIZES });
+  const directNoSizesKey = loadedImages.loadedImageKey(raw, false);
+  const directThumbKey = loadedImages.loadedImageKey(raw, false, { proxyThumb: true });
+
+  assert.equal(prodKey, sameProdKey, 'identical optimized params share one cache key');
+  assert.notEqual(prodKey, diffQualityKey, 'different optimizer quality gets its own key');
+  assert.notEqual(prodKey, forcedKey, 'forced image line gets its own scoped key');
+  assert.equal(directKey, directNoSizesKey, 'direct/unoptimized keys depend on the raw URL alone');
+  assert.notEqual(directKey, directThumbKey, 'proxyThumb gets its own key');
+  assert.equal(loadedImages.loadedImageKey('data:image/png;base64,AAA', false), '');
+  assert.equal(loadedImages.loadedImageKey('blob:https://example.test/1', false), '');
+  assert.equal(loadedImages.getLoadedImageSrc(prodKey), undefined);
+
+  // Whether the optimizer or a fallback rung won, the canonical key records that exact currentSrc.
+  loadedImages.rememberLoadedImageSrc(prodKey, '/_next/image?url=x&w=640&q=82', 640, 480);
+  assert.equal(loadedImages.getLoadedImageSrc(prodKey), '/_next/image?url=x&w=640&q=82');
+
+  const fallbackUrl = `https://wsrv.nl/?url=${encodeURIComponent(raw)}`;
+  loadedImages.rememberLoadedImageSrc(prodKey, fallbackUrl, 800, 600);
+  assert.equal(loadedImages.getLoadedImageSrc(prodKey), fallbackUrl);
+
+  // Zero-dimension or empty records are ignored.
+  const emptyKey = loadedImages.loadedImageKey('https://derpicdn.net/empty.png', false);
+  loadedImages.rememberLoadedImageSrc(emptyKey, 'https://derpicdn.net/empty.png', 0, 100);
+  assert.equal(loadedImages.getLoadedImageSrc(emptyKey), undefined);
+
+  // An error evicts the entry immediately so the normal retry ladder takes over.
+  loadedImages.forgetLoadedImageSrc(prodKey);
+  assert.equal(loadedImages.getLoadedImageSrc(prodKey), undefined);
+  loadedImages.clearLoadedImages();
+});
+
+test('cardImageSource selects identical still and animated renditions for FolderCard and ImageCard', () => {
+  const gif = {
+    format: 'gif',
+    animated: true,
+    width: 800,
+    height: 600,
+    representations: {
+      thumb_small: 'https://derpicdn.net/gif/thumb_small.gif',
+      thumb: 'https://derpicdn.net/gif/thumb.gif',
+      small: 'https://derpicdn.net/gif/small.gif',
+      medium: 'https://derpicdn.net/gif/medium.gif',
+    },
+  };
+  assert.equal(imageLoader.isAnimatedImage(gif), true);
+  assert.equal(
+    imageLoader.cardImageSource(gif, { animated: true, targetWidth: 300 }),
+    gif.representations.small,
+    'animated GIF picks the same card-sized rendition on both FolderCard and ImageCard',
+  );
+  assert.equal(
+    imageLoader.cardImageSource(gif, { animated: true, targetWidth: 500 }),
+    gif.representations.medium,
+    'high-density animated GIF upgrades to medium consistently',
+  );
+
+  const animatedWebp = {
+    format: 'webp',
+    animated: true,
+    width: 800,
+    height: 600,
+    representations: {
+      thumb: 'https://derpicdn.net/anim/thumb.webp',
+      small: 'https://derpicdn.net/anim/small.webp',
+      medium: 'https://derpicdn.net/anim/medium.webp',
+    },
+  };
+  assert.equal(imageLoader.isAnimatedImage(animatedWebp), true);
+  assert.equal(
+    imageLoader.cardImageSource(animatedWebp, { animated: true, targetWidth: 300 }),
+    animatedWebp.representations.small,
+  );
+
+  const stillPng = {
+    format: 'png',
+    width: 1200,
+    height: 900,
+    representations: {
+      small: 'https://derpicdn.net/still/small.png',
+      medium: 'https://derpicdn.net/still/medium.png',
+    },
+  };
+  assert.equal(imageLoader.isAnimatedImage(stillPng), false);
+  assert.equal(
+    imageLoader.cardImageSource(stillPng, { animated: false, targetWidth: 300 }),
+    stillPng.representations.medium,
+  );
+
+  const video = { format: 'webm', animated: true, representations: { medium: 'https://derpicdn.net/v.webm' } };
+  assert.equal(imageLoader.isAnimatedImage(video), false);
+});
+
+test('rememberFolderOrigin and rememberFolderReturn capture live decoded cover metadata before unmount', () => {
+  window.location = { origin: 'https://app.invalid', pathname: '/favorites' };
+  const realGetComputedStyle = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = (el) =>
+    el._style ?? { visibility: 'visible', opacity: '1', backgroundColor: 'rgb(246, 229, 221)' };
+  try {
+    const liveImg = {
+      complete: true,
+      naturalWidth: 640,
+      naturalHeight: 480,
+      currentSrc: '/_next/image?url=cover-77&w=640&q=82',
+      src: '/_next/image?url=cover-77&w=3840&q=82',
+      classList: { contains: () => false },
+    };
+    const coverEl = {
+      dataset: { folderCover: '77' },
+      querySelector: (selector) => (selector === 'img' ? liveImg : null),
+    };
+    const card = {
+      getBoundingClientRect: () => ({ width: 240, height: 220 }),
+      querySelector: (selector) => (selector === '[data-folder-cover]' ? coverEl : null),
+    };
+    transit.rememberFolderOrigin('/favorites/folder/77', card, {
+      id: 77,
+      src: 'https://derpicdn.net/77/medium.png',
+      width: 640,
+      height: 480,
+    });
+    assert.deepEqual(transit.readLiveFolderCover('/favorites/folder/77', '77'), {
+      id: '77',
+      src: '/_next/image?url=cover-77&w=640&q=82',
+      ratio: 640 / 480,
+      anchorY: 0.5,
+      background: 'rgb(246, 229, 221)',
+    });
+    assert.equal(transit.readLiveFolderCover('/favorites/folder/77', '999'), null, 'mismatched coverId returns null');
+
+    // Return capture picks up top-aligned tall card metadata from the live folder page before detach.
+    const tallImg = {
+      complete: true,
+      naturalWidth: 400,
+      naturalHeight: 1200,
+      currentSrc: '/_next/image?url=cover-77&w=640&q=82',
+      src: '/_next/image?url=cover-77&w=3840&q=82',
+      classList: { contains: (name) => name === 'object-top' },
+    };
+    const linkEl = {
+      querySelector: (selector) => (selector === 'img' ? tallImg : null),
+      firstElementChild: null,
+    };
+    const slotEl = {
+      dataset: { masonryId: '77' },
+      querySelector: (selector) => {
+        if (selector === '.card-spoiler:not([inert])') return null;
+        if (selector === '.image-hero-card-link') return linkEl;
+        return null;
+      },
+    };
+    const page = {
+      getBoundingClientRect: () => ({ top: 100, bottom: 900 }),
+      querySelector: (selector) => (selector === '[data-masonry-id="77"]' ? slotEl : null),
+    };
+    transit.rememberFolderReturn('/favorites/folder/77', page);
+    assert.deepEqual(transit.readLiveFolderCover('/favorites/folder/77', '77'), {
+      id: '77',
+      src: '/_next/image?url=cover-77&w=640&q=82',
+      ratio: 400 / 1200,
+      anchorY: 0,
+      background: 'rgb(246, 229, 221)',
+    });
+
+    // Pressing a coverless card clears any previous live cover entry.
+    const emptyCard = {
+      getBoundingClientRect: () => ({ width: 240, height: 220 }),
+      querySelector: () => null,
+    };
+    transit.rememberFolderOrigin('/favorites/folder/77', emptyCard);
+    assert.equal(transit.readLiveFolderCover('/favorites/folder/77', '77'), null);
+  } finally {
+    if (realGetComputedStyle === undefined) delete globalThis.getComputedStyle;
+    else globalThis.getComputedStyle = realGetComputedStyle;
     delete window.location;
     transit.clearFolderReturn();
   }

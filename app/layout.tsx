@@ -5,7 +5,6 @@ import { cookies, headers } from 'next/headers';
 import AppLayout from '@/components/AppLayout';
 import MaintenanceScreen from '@/components/MaintenanceScreen';
 import { AuthProvider } from '@/components/AuthModal';
-import NextTopLoader from 'nextjs-toploader';
 import { ToastContainer } from '@/components/Toast';
 import RippleLayer from '@/components/RippleLayer';
 import SplashScreen from '@/components/SplashScreen';
@@ -16,7 +15,6 @@ import TagSubscriptionSync from '@/components/subscriptions/TagSubscriptionSync'
 import VisitorTracker from '@/components/VisitorTracker';
 import LegacySharedSearch from '@/app/search/LegacySharedSearch';
 import { COOKIE_KEYS } from '@/lib/constants';
-import { SPRING_MS } from '@/lib/spring';
 import { parseSidebarMode } from '@/lib/sidebarMode';
 import {
   MOTION_SPEEDS,
@@ -388,26 +386,6 @@ export default async function RootLayout({
           it to enter. */}
       <body className="h-full flex flex-col overflow-hidden">
         {entrance !== 'off' && entranceTier === 'standard' && !maintenanceLocked && <SplashScreen />}
-        <NextTopLoader
-          /* Rides the chrome's bottom edge (`--app-chrome-bottom`, set in globals.css), where
-             M3 puts a top app bar's linear indicator — and so below the dev banner and the
-             offline banner too, which is where it has to be seen while a navigation waits
-             for the network. On the surface under the bar, not on the bar, so it takes the
-             brand's *ink* tone, which is the one tuned to read on that surface; it was the
-             bar's own ink drawn at the top of the window, invisible over the dev banner. */
-          color="var(--md-sys-color-primary-ink)"
-          initialPosition={0.08}
-          crawlSpeed={200}
-          /* 4dp — M3's linear progress indicator height. It was 3. */
-          height={4}
-          crawl={true}
-          showSpinner={false}
-          /* M3's indicator has no glow. */
-          shadow={false}
-          /* NProgress writes a CSS transition, so the shared token also supplies its Chrome 109 fit. */
-          easing="var(--ease-spring-effects)"
-          speed={SPRING_MS.layout}
-        />
         <ImageLineProvider value={imageLine}>
           <SpoilerTagsProvider value={spoilerTags}>
             <AuthProvider>

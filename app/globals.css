@@ -2747,23 +2747,6 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
   }
 }
 
-/* The navigation progress line (nextjs-toploader), on the chrome's bottom edge — the dev
- * banner, the app bar and the offline banner are all above it — rather than across the top of
- * the window, where it ran over the banner in the bar's ink and could not be seen. In the
- * stacking scale, not at the library's own 1600. No peg: M3's indicator has no glow. */
-html #nprogress .bar {
-  top: var(--app-chrome-bottom);
-  z-index: var(--z-top-loader);
-}
-
-html:is([data-motion='off'], [data-motion='custom'][data-motion-page='off']) #nprogress .bar {
-  transition-duration: 0ms !important;
-}
-
-html #nprogress .peg {
-  display: none;
-}
-
 /* React's own active flag decides normally. The motion layer's two flags
    override it for the length of a switch, so the leaving pane keeps its box
    past the route commit and the entering pane gets one before it.
@@ -3739,11 +3722,6 @@ html[data-image-hero-state^='opening'] .image-detail-header-route {
 
 [data-image-detail-hero-active='false'][data-image-detail-final-ready='true'] > .image-detail-preview-native {
   opacity: 0;
-}
-
-html[data-image-hero-transition] #nprogress {
-  opacity: 0 !important;
-  transition: none !important;
 }
 
 /* The zoom affordance stands down for the length of a flight: the stage's landing target
@@ -5797,10 +5775,6 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
      step below the panel rather than tying with it, so the order is stated, not DOM order. */
   --z-drawer-scrim: 60;
   --z-drawer: 70;
-  /* The navigation progress line, riding the chrome's bottom edge: above the chrome it hangs
-     from (a navigation started from the drawer is visible as the drawer closes), below any
-     dialog. The library ships its own 1600; pulled into the scale for the reason the viewer is. */
-  --z-top-loader: 80;
   /* The skip link is the first stop in the tab order and must be visible over the chrome it
      skips when it takes focus. A dialog makes the whole shell inert, so nothing above that
      step can ever hold focus at the same time. */

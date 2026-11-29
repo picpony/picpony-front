@@ -45,7 +45,13 @@ const SORT_OPTIONS = [
  * signed in, all of it follows the account (`lib/settingsSync`). Defaults later features add — the
  * favourites' default folder among them — go here as sections of their own.
  */
-export default function PreferencesPane({ onOpenAccount }: { onOpenAccount: () => void }) {
+export default function PreferencesPane({
+  onOpenAccount,
+  semanticAvailable = false,
+}: {
+  onOpenAccount: () => void;
+  semanticAvailable?: boolean;
+}) {
   const { user } = useSession();
   const developer = useStoredBoolean(LS_KEYS.developer);
   const filter = useSyncedSetting('contentFilter');
@@ -54,6 +60,7 @@ export default function PreferencesPane({ onOpenAccount }: { onOpenAccount: () =
   const onlyPony = useSyncedSetting('onlyPony');
   const showTagCounts = useSyncedSetting('showTagCounts');
   const showChineseTags = useSyncedSetting('showChineseTags');
+  const semanticSearch = useSyncedSetting('semanticSearch');
   const homeSort = useSyncedSetting('defaultHomeSort');
   const searchSort = useSyncedSetting('defaultSearchSort');
   const notifyMessage = useSyncedSetting('emailNotifMessage');
@@ -164,6 +171,14 @@ export default function PreferencesPane({ onOpenAccount }: { onOpenAccount: () =
             />
           }
         />
+        {semanticAvailable && (
+          <SwitchRow
+            label="智能搜索"
+            description="允许在搜索页输入自然语言描述匹配标签"
+            checked={semanticSearch}
+            onChange={(on) => changeSyncedSetting('semanticSearch', on)}
+          />
+        )}
       </SettingsSection>
 
       <LinesSection />

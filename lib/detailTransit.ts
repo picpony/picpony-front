@@ -30,6 +30,8 @@ import { captureVisualClone, restoreSnapshotScroll, type RouteSnapshot } from '@
 /** How long a press on a row stays the reason for the next open: the navigation, with room. */
 const ORIGIN_TTL_MS = 3000;
 let origin: { id: string; at: number } | null = null;
+/** Exact pressed row for disambiguating multiple rows targeting one image (e.g. profile comments). */
+let originRow: { id: string; ref: WeakRef<HTMLElement> } | null = null;
 
 /**
  * The entrance running on each overlay, so a second mount of the same overlay adopts it instead of
@@ -66,14 +68,24 @@ function heroIdle(): boolean {
   return (phase === 'gallery-idle' || phase === 'detail-idle') && !isImageHeroTransitionRunning();
 }
 
-/**
- * Call on the press of a row marked `data-detail-origin={id}`, before the link navigates. Under
- * 减弱 and 关闭 nothing is recorded: the container transform is the standard tier's.
- */
-export function rememberDetailOrigin(id: number | string) {
+/** Pulls the container-transform playback chunk on gesture intent so a warm first open never misses it. */
+export function warmDetailTransit() {
   if (motionTier('image') !== 'standard') return;
   ensurePlay();
-  origin = { id: String(id), at: performance.now() };
+}
+
+/**
+ * Call on the press of a row marked `data-detail-origin={id}`, before the link navigates. Passing
+ * `row` pins the exact pressed row when several rows on the page target the same picture (such as
+ * multiple comments on one picture). Under 减弱 and 关闭 nothing animates, though `row` is still
+ * remembered so closing returns focus to the pressed row.
+ */
+export function rememberDetailOrigin(id: number | string, row?: HTMLElement | null) {
+  const imageId = String(id);
+  originRow = row ? { id: imageId, ref: new WeakRef(row) } : null;
+  if (motionTier('image') !== 'standard') return;
+  ensurePlay();
+  origin = { id: imageId, at: performance.now() };
 }
 
 /**
@@ -94,19 +106,35 @@ export function opensFromDetailOrigin(id: number | string): boolean {
   );
 }
 
+function isVisibleOriginRow(row: HTMLElement | null): row is HTMLElement {
+  if (!row?.isConnected || row.getClientRects().length === 0) return false;
+  for (let pane = row.closest('[data-tab-pane]'); pane; pane = pane.parentElement?.closest('[data-tab-pane]') ?? null) {
+    if (!pane.hasAttribute('data-tab-pane-active')) return false;
+  }
+  return true;
+}
+
 /** The row a picture was opened from, while it is in the list on screen. */
 export function findDetailOriginRow(id: number | string): HTMLElement | null {
-  const row = document.querySelector<HTMLElement>(`[data-detail-origin="${CSS.escape(String(id))}"]`);
-  if (!row?.isConnected || row.getClientRects().length === 0) return null;
-  for (let pane = row.closest('[data-tab-pane]'); pane; pane = pane.parentElement?.closest('[data-tab-pane]') ?? null) {
-    if (!pane.hasAttribute('data-tab-pane-active')) return null;
+  const targetId = String(id);
+  if (originRow) {
+    const el = originRow.ref.deref() ?? null;
+    if (!el || !el.isConnected) originRow = null;
+    else if (originRow.id === targetId && isVisibleOriginRow(el)) return el;
   }
-  return row;
+  for (const candidate of document.querySelectorAll<HTMLElement>(`[data-detail-origin="${CSS.escape(targetId)}"]`)) {
+    if (isVisibleOriginRow(candidate)) return candidate;
+  }
+  return null;
 }
 
 /** The control inside that row — where focus returns when the picture closes. */
 export function findDetailOriginLink(id: number | string): HTMLElement | null {
-  return findDetailOriginRow(id)?.querySelector<HTMLElement>('a[href]') ?? null;
+  const row = findDetailOriginRow(id);
+  if (!row) return null;
+  return row.matches('a[href]')
+    ? row
+    : (row.querySelector<HTMLElement>(':scope > a[href]') ?? row.querySelector<HTMLElement>('a[href]'));
 }
 
 function travel(): number {
