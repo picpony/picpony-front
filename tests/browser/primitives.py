@@ -7,7 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 from runtime import launch_browser
 
 
-def run(origin, png_data_url):
+def run(origin, avatar_url):
     checks = []
 
     def ok(name):
@@ -165,8 +165,11 @@ def run(origin, png_data_url):
             # 13. avatar: a failed URL does not poison the next one
             page.locator('#avatar').scroll_into_view_if_needed()
             page.wait_for_function('!document.querySelector("#avatar img")')
-            page.evaluate('(src)=>window.fx.setAvatar(src)', png_data_url)
+            page.evaluate('(src)=>window.fx.setAvatar(src)', avatar_url)
             expect(page.locator('#avatar img')).to_have_count(1)
+            page.wait_for_function(
+                '()=>{const i=document.querySelector("#avatar img");return Boolean(i&&i.complete&&i.naturalWidth>0);}'
+            )
             ok('avatar-retry-per-url')
 
             # 14. sign-in state opens nothing by itself, and opens the dialog on demand

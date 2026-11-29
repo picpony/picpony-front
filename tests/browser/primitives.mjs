@@ -10,8 +10,11 @@
 import path from 'node:path';
 import { runComponentBrowserTest } from './lib/harness.mjs';
 
-const PNG =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const AVATAR_URL = '/api/v1/media/avatar.png';
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
 
 const virtual = {
   'next/dynamic': `module.exports=()=>()=>null;`,
@@ -139,7 +142,10 @@ await runComponentBrowserTest({
   virtual,
   packages: { overlayscrollbars: 'overlayscrollbars/overlayscrollbars.cjs.js' },
   html,
+  routes: {
+    [AVATAR_URL]: { contentType: 'image/png', body: PNG },
+  },
   pyScript: path.join(import.meta.dirname, 'primitives.py'),
-  pyArgs: [PNG],
+  pyArgs: [AVATAR_URL],
   filename: 'primitives-bundle',
 });
