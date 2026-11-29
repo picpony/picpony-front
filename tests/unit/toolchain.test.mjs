@@ -1,9 +1,11 @@
 /** Toolchain, build plugin, generator CLI and CI workflow invariants. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import legacyDefault, { minimatch, Minimatch } from 'minimatch';
 import { REPO_ROOT, resolveRepoPath } from '../../scripts/lib/tsResolve.mjs';
 
@@ -89,6 +91,19 @@ test('postcssChrome109 guards uninitialized --tw-* @property rules while leaving
   const passthrough = '@property --tw-scale-x { syntax: "*"; inherits: false; initial-value: 1; }';
   const unchanged = (await postcss([chrome109()]).process(passthrough, { from: undefined })).css;
   assert.doesNotMatch(unchanged, /@supports/);
+});
+
+test('postcss.config.mjs resolves postcssChrome109.cjs without import.meta.dirname (Turbopack-safe)', async () => {
+  const source = readRepo('postcss.config.mjs');
+  const code = source.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  assert.doesNotMatch(code, /\bimport\.meta\.(?:dirname|filename)\b/);
+  assert.match(code, /scripts\/build\/postcssChrome109\.cjs/);
+
+  const { default: postcssConfig } = await import(pathToFileURL(resolveRepoPath('postcss.config.mjs')).href);
+  const pluginKeys = Object.keys(postcssConfig.plugins ?? {});
+  const expected = path.resolve(REPO_ROOT, 'scripts/build/postcssChrome109.cjs');
+  assert.ok(pluginKeys.includes(expected), `expected ${expected} in ${JSON.stringify(pluginKeys)}`);
+  assert.ok(existsSync(expected), `${expected} must exist`);
 });
 
 test('generator scripts reject unknown options and conflicting --check/--write flags', () => {
