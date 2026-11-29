@@ -8,6 +8,7 @@ import SectionHeading from '@/components/SectionHeading';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { useBackOrParent } from '@/lib/backNavigation';
 import { useEscapeBack } from '@/lib/hooks';
+import AboutQrSection from './AboutQrSection';
 
 /**
  * /about's frame — everything on the page that does not wait for anything: the back affordance,
@@ -53,6 +54,8 @@ export default function AboutFrame({ plate, team }: { plate?: ReactNode; team: R
             其中 114514 行代码由 AK 生成
           </p>
         </Card>
+
+        <AboutQrSection />
 
         {team}
       </div>

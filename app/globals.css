@@ -6106,3 +6106,64 @@ html:is([data-motion='reduced'], [data-motion='custom'][data-motion-feedback='re
     padding-top: 0;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * /about QR keepsake diptych — theme-following dark-on-light QR colour roles.
+ *
+ * QR scanners require dark modules on a light quiet zone in both schemes. Light
+ * mode pairs `surface-container-lowest` (Tone 100) with Tone-10/35/45 theme inks;
+ * dark mode pairs `inverse-surface` (Tone 90 tinted paper, avoiding a harsh pure
+ * white slab on dark pages) with Tone-20/30 theme inks, keeping every theme and
+ * custom seed above 5.3:1 dark-on-light contrast without call-site `dark:` rules.
+ * --------------------------------------------------------------------------- */
+.about-qr-scope[data-qr-tone='community'] {
+  --qr-paper: var(--md-sys-color-surface-container-lowest);
+  --qr-ink: var(--md-sys-color-link-hover);
+  --qr-eye-ring: var(--md-sys-color-on-primary-container);
+  --qr-eye-core: var(--md-sys-color-link-hover);
+  --qr-badge-bg: var(--md-sys-color-link-hover);
+  --qr-badge-fg: var(--md-sys-color-surface-container-lowest);
+}
+
+.about-qr-scope[data-qr-tone='patron'] {
+  --qr-paper: var(--md-sys-color-surface-container-lowest);
+  --qr-ink: var(--md-sys-color-secondary-ink);
+  --qr-eye-ring: var(--md-sys-color-on-tertiary-container);
+  --qr-eye-core: var(--md-sys-color-secondary-ink);
+  --qr-badge-bg: var(--md-sys-color-secondary-ink);
+  --qr-badge-fg: var(--md-sys-color-surface-container-lowest);
+}
+
+.dark .about-qr-scope[data-qr-tone='community'] {
+  --qr-paper: var(--md-sys-color-inverse-surface);
+  --qr-ink: var(--md-sys-color-primary-container);
+  --qr-eye-ring: var(--md-sys-color-inverse-on-surface);
+  --qr-eye-core: var(--md-sys-color-primary-container);
+  --qr-badge-bg: var(--md-sys-color-primary-container);
+  --qr-badge-fg: var(--md-sys-color-on-primary-container);
+}
+
+.dark .about-qr-scope[data-qr-tone='patron'] {
+  --qr-paper: var(--md-sys-color-inverse-surface);
+  --qr-ink: var(--md-sys-color-tertiary-container);
+  --qr-eye-ring: var(--md-sys-color-on-tertiary);
+  --qr-eye-core: var(--md-sys-color-tertiary-container);
+  --qr-badge-bg: var(--md-sys-color-tertiary-container);
+  --qr-badge-fg: var(--md-sys-color-on-tertiary-container);
+}
+
+.about-qr-paper {
+  background-color: var(--qr-paper);
+}
+
+@media (forced-colors: active) {
+  .about-qr-scope {
+    forced-color-adjust: none;
+    --qr-paper: Canvas;
+    --qr-ink: CanvasText;
+    --qr-eye-ring: CanvasText;
+    --qr-eye-core: CanvasText;
+    --qr-badge-bg: CanvasText;
+    --qr-badge-fg: Canvas;
+  }
+}
