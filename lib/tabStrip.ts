@@ -5,7 +5,7 @@
  *
  * p = 0 is the departing pane; p = 1 is the arriving pane.
  * Contract: docs/transitions.md#priming-and-interruption.
- * Verification: scripts/testShell.mjs.
+ * Verification: tests/unit/shell.test.mjs.
  */
 import { PAGER_SPRING, springDurationMs, springRate } from '@/lib/spring';
 import { clamp01 } from '@/lib/utils';

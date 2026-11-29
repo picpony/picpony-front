@@ -1,6 +1,6 @@
 /**
  * The arithmetic of a performance run: what a list of frame timestamps, long animation frames and
- * input times says about smoothness. Pure — no DOM — so `scripts/testPerf.mjs` checks it in Node,
+ * input times says about smoothness. Pure — no DOM — so `tests/unit/perf.test.mjs` checks it in Node,
  * and the runner (`lib/perf/runner.ts`) only collects the numbers.
  *
  * **What a frame is here.** Every number below is read off `requestAnimationFrame`, i.e. the

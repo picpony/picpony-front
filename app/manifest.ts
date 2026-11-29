@@ -22,7 +22,7 @@ export default function manifest(): MetadataRoute.Manifest {
     lang: 'zh-CN',
     dir: 'ltr',
     orientation: 'any',
-    // Generated from the existing square mark by scripts/pwaIcons.mjs.
+    // Generated from the existing square mark by scripts/gen/pwaIcons.mjs.
     // The maskable variant keeps the whole mark inside the circular safe area.
     icons: [
       {

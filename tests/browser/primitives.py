@@ -1,0 +1,302 @@
+"""Playwright assertions for `tests/browser/primitives.mjs`."""
+import json
+import sys
+
+from playwright.sync_api import expect, sync_playwright
+
+from runtime import launch_browser
+
+
+def run(origin, png_data_url):
+    checks = []
+
+    def ok(name):
+        checks.append(name)
+
+    with sync_playwright() as playwright:
+        with launch_browser(playwright) as browser:
+            page = browser.new_page()
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.goto(origin, wait_until='networkidle')
+            log = lambda: page.evaluate('window.log')
+
+            # 1. busy keeps focus and blocks activation, including implicit submission
+            page.locator('#field').focus()
+            page.keyboard.press('Tab')
+            busy = page.locator('#busy')
+            expect(busy).to_be_focused()
+            page.evaluate('window.fx.setBusy(true)')
+            expect(busy).to_be_focused()
+            expect(busy).to_have_attribute('aria-busy', 'true')
+            expect(busy).to_have_attribute('aria-disabled', 'true')
+            assert busy.evaluate('b=>!b.disabled')
+            page.keyboard.press('Enter')
+            page.locator('#field').focus()
+            page.keyboard.press('Enter')
+            assert 'submit' not in log() and 'busy-click' not in log(), log()
+            expect(page.locator('#more button')).to_have_attribute('aria-busy', 'true')
+            assert page.locator('#more button').evaluate('b=>!b.disabled')
+            page.evaluate('window.fx.setBusy(false)')
+            busy.focus()
+            page.keyboard.press('Enter')
+            assert log()[-2:] == ['busy-click', 'submit'], log()
+            ok('busy-keeps-focus-and-blocks')
+
+            # 2. toggle semantics
+            expect(page.locator('#fave')).to_have_attribute('aria-pressed', 'false')
+            page.locator('#fave').click()
+            expect(page.locator('#fave')).to_have_attribute('aria-pressed', 'true')
+            assert page.locator('#plain').get_attribute('aria-pressed') is None
+            ok('icon-toggle-semantics')
+
+            # 3. chips
+            assert page.get_by_role('button', name='just a tag').count() == 0
+            page.get_by_role('button', name='移除 twilight', exact=True).click()
+            assert log()[-1] == 'removed'
+            ok('chip-label-and-remove-name')
+
+            # 4. labelled select
+            combo = page.get_by_role('combobox', name='性别', exact=True)
+            expect(combo).to_be_visible()
+            combo.click()
+            listbox = page.get_by_role('listbox', name='性别', exact=True)
+            expect(listbox).to_be_visible()
+            page.keyboard.press('ArrowDown')
+            page.keyboard.press('Enter')
+            expect(combo).to_contain_text('女')
+            assert combo.evaluate('b=>b.parentElement.hasAttribute("data-filled")')
+            ok('labelled-select')
+
+            # 5. menu returns focus itself
+            page.locator('#menu-anchor').click()
+            first = page.get_by_role('menuitem', name='复制链接')
+            expect(first).to_be_focused()
+            page.keyboard.press('Escape')
+            expect(page.locator('#menu-anchor')).to_be_focused()
+            page.locator('#menu-anchor').click()
+            expect(first).to_be_focused()
+            page.keyboard.press('Enter')
+            expect(page.locator('#menu-anchor')).to_be_focused()
+            assert log()[-1] == 'menu:copy', log()
+            ok('menu-focus-return')
+
+            # 6. tabs: automatic selects on arrow, manual only moves focus
+            one = page.get_by_role('tab', name='一', exact=True)
+            one.focus()
+            page.keyboard.press('ArrowRight')
+            two = page.get_by_role('tab', name='二', exact=True)
+            expect(two).to_be_focused()
+            expect(two).to_have_attribute('aria-selected', 'true')
+            expect(page.get_by_role('tabpanel', name='二', exact=True)).to_be_visible()
+            expect(page.get_by_role('tab', name='三 2 条未读', exact=True)).to_have_count(1)
+            tab_a = page.get_by_role('tab', name='甲', exact=True)
+            tab_a.focus()
+            page.keyboard.press('ArrowRight')
+            tab_b = page.get_by_role('tab', name='乙', exact=True)
+            expect(tab_b).to_be_focused()
+            expect(tab_b).to_have_attribute('aria-selected', 'false')
+            assert not any(x.startswith('manual:') for x in log())
+            page.keyboard.press('Enter')
+            expect(tab_b).to_have_attribute('aria-selected', 'true')
+            assert log()[-1] == 'manual:m2'
+            ok('tabs-activation')
+
+            # 7. one-time code: a whole code in one box, and no typing past the first empty box
+            boxes = page.locator('#code1 input')
+            boxes.nth(0).focus()
+            page.keyboard.insert_text('123456')
+            values = [boxes.nth(i).input_value() for i in range(6)]
+            assert values == list('123456'), values
+            boxes2 = page.locator('#code2 input')
+            boxes2.nth(4).click()
+            expect(boxes2.nth(2)).to_be_focused()
+            ok('code-input-autofill-and-focus')
+
+            # 8. drop zone: its target is a layer, content controls are their own, drops are checked
+            zone = page.get_by_role('button', name='拖放区', exact=True)
+            inner = page.get_by_role('button', name='内部', exact=True)
+            assert not zone.evaluate('(z)=>z.contains(document.getElementById("inner-btn"))')
+            inner.click()
+            assert log()[-1] == 'inner'
+            page.evaluate(
+                """()=>{
+                  const target=document.getElementById('inner-btn').closest('[data-dropzone-content]').parentElement;
+                  for (const [name,type] of [['a.txt','text/plain'],['b.png','image/png']]) {
+                    const dt=new DataTransfer(); dt.items.add(new File(['x'],name,{type}));
+                    target.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));
+                  }
+                }"""
+            )
+            assert log()[-2:] == ['reject:a.txt', 'file:b.png'], log()
+            ok('drop-zone-structure-and-accept')
+
+            # 9. count badge and checkbox: no entrance on mount, one on arrival
+            cls = lambda sel: page.locator(sel).evaluate('e=>e.className')
+            assert 'animate-control-pop' not in cls('#count > span')
+            expect(page.locator('#count .sr-only')).to_have_text('3 条未读')
+            page.evaluate('window.fx.setCount(0)')
+            page.evaluate('window.fx.setCount(5)')
+            assert 'animate-control-pop' in cls('#count > span')
+            box = page.locator('#checkbox label > span > span').nth(1)
+            assert 'animate-control-pop' not in box.evaluate('e=>e.className')
+            page.evaluate('window.fx.setChecked(false)')
+            page.evaluate('window.fx.setChecked(true)')
+            assert 'animate-control-pop' in box.evaluate('e=>e.className')
+            ok('entrance-only-on-change')
+
+            # 10. cursor pager offers only pages that exist
+            pages = lambda sel: page.locator(sel + ' button[aria-label^="第 "]').evaluate_all(
+                'bs=>bs.map(b=>b.getAttribute("aria-label"))'
+            )
+            assert pages('#pager-a') == ['第 1 页'], pages('#pager-a')
+            assert pages('#pager-b') == ['第 1 页', '第 2 页', '第 3 页', '第 4 页'], pages('#pager-b')
+            ok('cursor-pager-window')
+
+            # 11. switch: the label names it, the supporting line describes it
+            sw = page.get_by_role('switch', name='开关', exact=True)
+            expect(sw).to_have_accessible_description('说明文字')
+            ok('switch-name-and-description')
+
+            # 12. a fill status is the page heading
+            expect(page.locator('#fill h1')).to_have_text('页面不存在')
+            ok('fill-title-is-h1')
+
+            # 13. avatar: a failed URL does not poison the next one
+            page.locator('#avatar').scroll_into_view_if_needed()
+            page.wait_for_function('!document.querySelector("#avatar img")')
+            page.evaluate('(src)=>window.fx.setAvatar(src)', png_data_url)
+            expect(page.locator('#avatar img')).to_have_count(1)
+            ok('avatar-retry-per-url')
+
+            # 14. sign-in state opens nothing by itself, and opens the dialog on demand
+            assert not any(x.startswith('auth:') for x in log())
+            expect(page.locator('#signin')).to_contain_text('需要登录')
+            page.locator('#signin').get_by_role('button', name='登录', exact=True).click()
+            assert log()[-1] == 'auth:login'
+            ok('sign-in-required')
+
+            # 15. clearable search keeps the caret in the field
+            search = page.get_by_role('searchbox', name='筛选')
+            search.fill('abc')
+            page.get_by_role('button', name='清除', exact=True).click()
+            expect(search).to_have_value('')
+            expect(search).to_be_focused()
+            ok('search-clear')
+
+            # 16. password toggle, and the field keeps focus
+            pwd = page.get_by_label('密码', exact=True)
+            pwd.fill('secret')
+            pwd.focus()
+            page.get_by_role('button', name='显示密码', exact=True).click()
+            expect(pwd).to_have_attribute('type', 'text')
+            expect(pwd).to_be_focused()
+            expect(page.get_by_role('button', name='隐藏密码', exact=True)).to_have_count(1)
+            ok('password-toggle')
+
+            # 17. combobox: nothing active until arrowed into; Enter submits text; Tab picks and moves on
+            combo_input = page.locator('#combo')
+            combo_input.focus()
+            page.keyboard.type('ap')
+            expect(page.get_by_role('listbox', name='建议')).to_be_visible()
+            assert combo_input.get_attribute('aria-activedescendant') is None
+            page.keyboard.press('Enter')
+            assert log()[-1] == 'enter:ap' and not any(x.startswith('pick:') for x in log()), log()
+            combo_input.fill('')
+            page.keyboard.type('ap')
+            page.keyboard.press('ArrowDown')
+            active = combo_input.get_attribute('aria-activedescendant')
+            assert active and page.locator(f'[id="{active}"]').inner_text() == 'apple'
+            page.keyboard.press('Enter')
+            assert log()[-1] == 'pick:apple', log()
+            combo_input.fill('')
+            page.keyboard.type('ap')
+            page.keyboard.press('ArrowDown')
+            page.keyboard.press('ArrowDown')
+            page.keyboard.press('Tab')
+            assert log()[-1] == 'pick:apricot', log()
+            expect(page.locator('#after-combo')).to_be_focused()
+            combo_input.focus()
+            combo_input.fill('')
+            page.keyboard.type('b')
+            expect(page.get_by_role('listbox', name='建议')).to_be_visible()
+            page.keyboard.press('Escape')
+            expect(page.get_by_role('listbox', name='建议')).to_have_count(0)
+            ok('combobox-contract')
+
+            # Navigation actions keep native link semantics, accessible labels and their caller's event.
+            action = page.get_by_role('link', name='查看目标', exact=True)
+            expect(action).to_have_attribute('href', '/destination')
+            expect(action).to_have_attribute('target', '_blank')
+            expect(action).to_have_attribute('rel', 'noopener noreferrer')
+            expect(action).to_have_attribute('data-scroll', 'false')
+            assert action.locator('button').count() == 0
+            action.focus()
+            page.keyboard.press('Enter')
+            assert log()[-1] == 'action-link:false'
+            action.click(modifiers=['Control'])
+            assert log()[-1] == 'action-link:true'
+            ok('navigation-actions-preserve-link-semantics')
+
+            # Collapsing always removes interaction; an open panel still honors an enclosing lock.
+            fold = page.locator('#fold')
+            assert fold.evaluate('e=>e.inert')
+            expect(fold).to_have_attribute('aria-hidden', 'true')
+            page.evaluate('window.fx.setFold(true)')
+            assert not fold.evaluate('e=>e.inert')
+            page.locator('#fold-action').focus()
+            expect(page.locator('#fold-action')).to_be_focused()
+            page.evaluate('window.fx.setFold(true,true)')
+            assert fold.evaluate('e=>e.inert')
+            page.evaluate('window.fx.setFold(false)')
+            assert fold.evaluate('e=>e.inert')
+            ok('collapse-preserves-interaction-gates')
+
+            # Floating panels follow only their anchor's scroll chain. Scrolling their own
+            # options or an unrelated list must not measure the anchor or undo its edge clamp.
+            page.evaluate('window.fx.positioning()')
+            panel = page.get_by_role('listbox', name='定位选项')
+            expect(panel).to_be_visible()
+            tip = page.get_by_role('tooltip', name='定位提示')
+            expect(tip).to_be_visible()
+            page.wait_for_timeout(100)
+            page.evaluate(
+                """()=>{
+                  const a=document.getElementById('position-anchor');
+                  const rect=a.getBoundingClientRect.bind(a);
+                  window.anchorReads=0;
+                  a.getBoundingClientRect=()=>{window.anchorReads++;return rect();};
+                }"""
+            )
+            before = panel.bounding_box()
+            assert before['x'] + before['width'] <= page.viewport_size['width'] - 11
+            panel.evaluate('e=>{e.scrollTop=80;}')
+            page.locator('#unrelated-scroll').evaluate('e=>{e.scrollTop=80;}')
+            page.wait_for_timeout(100)
+            assert page.evaluate('window.anchorReads') == 0, page.evaluate('window.anchorReads')
+            assert panel.bounding_box() == before
+            tip_before = tip.bounding_box()
+            page.locator('#anchor-scroll').evaluate('e=>{e.scrollTop=20;}')
+            page.wait_for_function('window.anchorReads>0')
+            page.wait_for_timeout(100)
+            assert abs(panel.bounding_box()['y'] - (before['y'] - 20)) < 1
+            assert abs(tip.bounding_box()['y'] - (tip_before['y'] - 20)) < 1
+            page.locator('#anchor-scroll').evaluate('e=>{e.style.top="480px";window.dispatchEvent(new Event("resize"));}')
+            page.wait_for_timeout(100)
+            anchor_top = page.locator('#position-anchor').bounding_box()['y']
+            upper = panel.bounding_box()
+            assert abs(upper['y'] + upper['height'] - (anchor_top - 8)) < 1
+            page.set_viewport_size({'width': 1280, 'height': 740})
+            page.wait_for_timeout(100)
+            resized = panel.bounding_box()
+            assert abs(resized['y'] + resized['height'] - (anchor_top - 8)) < 1, (upper, resized)
+            page.locator('#anchor-scroll').evaluate('e=>{e.scrollTop=200;}')
+            expect(panel).to_have_count(0)
+            ok('floating-panels-ignore-unrelated-scroll-and-follow-anchor')
+
+            assert not errors, errors
+            print(json.dumps({'ok': True, 'checks': checks}, ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    run(sys.argv[1], sys.argv[2])

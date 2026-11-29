@@ -1,0 +1,143 @@
+"""Playwright assertions for `tests/browser/drawerSwipe.mjs`."""
+import sys
+
+from playwright.sync_api import sync_playwright
+
+from runtime import launch_browser
+
+STATE = """() => {
+  const d = document.querySelector('.drawer'), s = document.querySelector('.scrim');
+  return {
+    open: window.state().open,
+    right: Math.round(d.getBoundingClientRect().right),
+    scrim: Math.round(parseFloat(getComputedStyle(s).opacity) * 100) / 100,
+    inline: (d.getAttribute('style') || '') + '|' + (s.getAttribute('style') || ''),
+    changes: window.changes.slice(),
+  };
+}"""
+
+DRAG = """([x0, dx, steps]) => {
+  const point = (x) => new Touch({identifier: 1, target: document.body, clientX: x, clientY: 420});
+  document.body.dispatchEvent(new TouchEvent('touchstart', {bubbles: true, cancelable: true, touches: [point(x0)], changedTouches: [point(x0)]}));
+  for (let i = 1; i <= steps; i++) {
+    const t = point(x0 + dx * i / steps);
+    document.dispatchEvent(new TouchEvent('touchmove', {bubbles: true, cancelable: true, touches: [t], changedTouches: [t]}));
+  }
+}"""
+
+END = """(kind) => {
+  const t = new Touch({identifier: 1, target: document.body, clientX: 0, clientY: 420});
+  document.dispatchEvent(new TouchEvent(kind, {bubbles: true, cancelable: true, touches: [], changedTouches: [t]}));
+}"""
+
+
+def run(origin):
+    with sync_playwright() as playwright:
+        with launch_browser(playwright) as browser:
+            page = browser.new_page(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True)
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.goto(origin, wait_until='networkidle')
+            page.wait_for_function('typeof window.setOpen === "function"')
+
+            def start(tier='standard'):
+                page.evaluate('t => { window.__tier = t; window.setEnabled(true); window.setOpen(true); }', tier)
+                page.wait_for_timeout(250)
+                page.evaluate('() => { window.changes = []; }')
+
+            def drag(x0, dx, steps=8):
+                page.evaluate(DRAG, [x0, dx, steps])
+                page.wait_for_timeout(30)
+
+            def end(kind):
+                page.evaluate(END, kind)
+
+            def check(label, expected_open):
+                page.wait_for_timeout(600)
+                st = page.evaluate(STATE)
+                assert st['inline'] == '|', (label, 'inline styles left', st)
+                assert st['open'] == expected_open, (label, 'open', st)
+                assert (st['right'] > 0) == expected_open, (label, 'panel on screen', st)
+                assert (st['scrim'] > 0) == expected_open, (label, 'scrim', st)
+                return st
+
+            # A release shut, and one that springs back open: both handed back, React told once.
+            start()
+            drag(240, -200)
+            end('touchend')
+            assert check('release shut', False)['changes'] == [False]
+            start()
+            drag(240, -40)
+            end('touchend')
+            assert check('release open', True)['changes'] == [True]
+
+            # Back while the edge gesture's finger is on the open drawer, then the system cancels the touch.
+            start()
+            drag(4, 80)
+            page.evaluate('window.setOpen(false)')
+            page.wait_for_timeout(200)
+            end('touchcancel')
+            st = check('closed during the edge drag', False)
+            assert True not in st['changes'], ('reopened by its own release', st)
+
+            # The same with a finger that never ends.
+            start()
+            drag(240, -120)
+            page.evaluate('window.setOpen(false)')
+            check('closed, finger never ends', False)
+            end('touchend')
+            check('the late lift finds nothing to do', False)
+
+            # Closed while a release springs it open: turned round, not reopened.
+            start()
+            drag(240, -40)
+            end('touchend')
+            page.wait_for_timeout(30)
+            page.evaluate('window.setOpen(false)')
+            st = check('closed during the release', False)
+            assert st['changes'] == [], ('the release told React after the close', st)
+
+            # A route change that disables the swipe mid-drag (a picture's route) and closes the drawer.
+            start()
+            drag(240, -100)
+            page.evaluate('() => { window.setOpen(false); window.setEnabled(false); }')
+            end('touchcancel')
+            check('disabled and closed mid-drag', False)
+
+            # Disabled mid-drag with the drawer left open (the docked breakpoint): as React has it.
+            start()
+            drag(240, -100)
+            page.evaluate('window.setEnabled(false)')
+            end('touchcancel')
+            check('disabled mid-drag, still open', True)
+
+            # Disabled while a release springs it shut: the shut still lands.
+            start()
+            drag(240, -200)
+            end('touchend')
+            page.wait_for_timeout(20)
+            page.evaluate('window.setEnabled(false)')
+            check('disabled during a closing release', False)
+
+            # 关闭: the release lands at once, and a close from elsewhere still stands.
+            start('off')
+            drag(240, -200)
+            end('touchend')
+            check('off: release shut', False)
+            start('off')
+            drag(4, 80)
+            page.evaluate('window.setOpen(false)')
+            end('touchcancel')
+            st = check('off: closed during the drag', False)
+            assert True not in st['changes'], st
+
+            assert not errors, errors
+            print(
+                'PASS: drawer swipe - release shut and open, a close during the drag (cancelled, lifted late, '
+                'never lifted), a close during a release, disabled mid-drag (closed and open), disabled during '
+                'a release, off tier'
+            )
+
+
+if __name__ == '__main__':
+    run(sys.argv[1])

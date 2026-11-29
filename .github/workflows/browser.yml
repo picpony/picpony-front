@@ -1,10 +1,9 @@
-# The production browser suites: a real `next build`, then each suite starting its own `next start`
-# against stubbed upstreams and driving Microsoft Edge (Python Playwright's `msedge` channel, and
-# CDP for the request ledger and the probes). They are written for Windows — the Edge paths the
-# CDP scripts look in are Windows paths — so they run on `windows-latest`, which has Edge
-# installed. Runs for pull requests and dev/master pushes that touch the app (review P1-F14:
-# documentation-only changes do not spend two hours of a Windows runner), nightly, and on demand.
-# A draft pull request waits until it is marked ready.
+# The production browser suites: build-free component suites run first, then a real `next build`,
+# followed by each full-route suite starting its own `next start` against stubbed upstreams and
+# driving Microsoft Edge (Python Playwright's `msedge` channel, and CDP for the request ledger and
+# probes). Runs on `windows-latest` (which ships Edge) for pull requests and dev/master pushes that
+# touch code (review P1-F14: documentation-only changes skip Windows runners), nightly, and on
+# demand. Draft pull requests wait until marked ready.
 name: Browser suites
 
 on:
@@ -35,6 +34,7 @@ concurrency:
 env:
   NEXT_TELEMETRY_DISABLED: '1'
   PYTHONUTF8: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
   NODE_OPTIONS: '--unhandled-rejections=strict'
 
 jobs:
@@ -49,100 +49,90 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
+      - uses: ./.github/actions/setup
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: 'tests/browser/requirements.txt'
 
       - name: Python syntax
-        run: python -m compileall -q scripts
+        run: python -B -c "import ast, pathlib; [ast.parse(p.read_text('utf-8'), str(p)) for root in ('scripts', 'tests') for p in sorted(pathlib.Path(root).rglob('*.py'))]"
 
       # Playwright drives the installed Edge (`channel='msedge'`), so no browser download. Pillow
       # draws the fixture pictures; OpenCV (headless, with numpy) encodes the hero suite's VP8 clip.
       - name: Python packages
-        run: python -m pip install --disable-pip-version-check playwright pillow opencv-python-headless numpy
+        run: python -m pip install --disable-pip-version-check -r tests/browser/requirements.txt
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
-
-      - name: Cache bun downloads
-        uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-
-      - name: Install
-        run: bun install --frozen-lockfile
-
-      # Needs no app build: bundles `lib/motion.ts` itself and serves it to Edge.
+      # Build-free component suites bundle their own modules and serve them directly to Edge.
       - name: Drawer swipe
-        run: npm run test:drawer
+        if: ${{ !cancelled() }}
+        run: bun run test:drawer
+      - name: Primitives
+        if: ${{ !cancelled() }}
+        run: bun run test:primitives
+      - name: Removal focus and the roving tab stop
+        if: ${{ !cancelled() }}
+        run: bun run test:presence
+      - name: Overlays and Back
+        if: ${{ !cancelled() }}
+        run: bun run test:overlays
+      - name: Security
+        if: ${{ !cancelled() }}
+        run: bun run test:security
+      - name: HTML sanitization
+        if: ${{ !cancelled() }}
+        run: bun run test:sanitize
+      - name: UI review
+        if: ${{ !cancelled() }}
+        run: bun run test:ui
 
       - name: Production build
         id: build
         if: ${{ !cancelled() }}
-        run: npm run build
+        run: bun run build
 
       # Each suite is its own step and every one runs after the build, so one failure does not
       # hide the others; the job fails if any did.
-      - name: Primitives
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run test:primitives
       - name: Deferred authentication
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run test:auth-loading
-      - name: Removal focus and the roving tab stop
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run test:presence
+        run: bun run test:auth-loading
       - name: Request ledger
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run net:audit
+        run: bun run net:audit
       - name: Page turn without an empty frame
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run net:scroll
+        run: bun run net:scroll
       - name: Tab heights and offsets
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run net:tabs
+        run: bun run net:tabs
       - name: Home tabs and history
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run net:tabnav
-      - name: Overlays and Back
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run test:overlays
-      - name: Security
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run test:security
+        run: bun run net:tabnav
       - name: Favourites
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run test:favorites
-      - name: UI review
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run test:ui
+        run: bun run test:favorites
       - name: Routes and profiles
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run test:browser
+        run: bun run test:browser
       # Review P6-O12: its own cases (the profile gallery's grid, paging and empty states) only ran
       # as a module the hero suite imports.
       - name: Profile gallery
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run test:profile-gallery
+        run: bun run test:profile-gallery
       - name: Video card recovery
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bun run test:browser --card-video
+        run: bun run test:card-video
       - name: Hero interactions
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run test:hero
+        run: bun run test:hero
       - name: Page turn cards
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run perf:pageturn
+        run: bun run perf:pageturn
       - name: Press ripple
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run perf:ripple
+        run: bun run perf:ripple
 
       - name: Failure evidence
         if: ${{ failure() }}

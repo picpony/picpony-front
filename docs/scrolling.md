@@ -111,7 +111,7 @@ The flight paints the card's decoded bitmap into a canvas. The underlying detail
 | `bun run net:tabnav` | Tab → detail → Back |
 | `bun run perf:pageturn` | No blank in-view card or late hiding of painted cards |
 | `bun run perf:sharpness:assert` | Controlled-CDN flyer upgrade before landing |
-| `bun run test:browser --card-video` | Video frame readiness, media retries, offline recovery and hover playback |
+| `bun run test:card-video` | Video frame readiness, media retries, offline recovery and hover playback |
 
 Measure image work at DPR 2. The sharpness probe must sample `.image-hero-flyer-image`, not the underlying detail layer.
 

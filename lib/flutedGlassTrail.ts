@@ -18,7 +18,7 @@ import { clamp, clamp01 } from '@/lib/utils';
  *   depositing, `step` does no work and reports that the texture is unchanged, so the plate
  *   neither simulates nor uploads an empty field every frame (R7-033).
  *
- * Touches no DOM, so `scripts/probeFlutedGlass.mjs` drives the same class.
+ * Touches no DOM, so `scripts/probes/probeFlutedGlass.mjs` drives the same class.
  */
 
 const N = TRAIL_SIZE;

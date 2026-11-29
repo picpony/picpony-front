@@ -100,7 +100,7 @@ export const viewport: Viewport = {
   // `<meta name="theme-color">` the browser reads before any stylesheet exists, where
   // `var()` resolves to nothing. A static array cannot express eleven palettes, and
   // mutating Next's own tag does not survive a client navigation — so the tag is
-  // rendered by hand below, from the cookie, using values `scripts/palette.mjs` generates.
+  // rendered by hand below, from the cookie, using values `scripts/gen/palette.mjs` generates.
   // `colorScheme` deliberately absent too: Next re-renders its viewport tags on client
   // navigations, and every re-inserted `<meta name="color-scheme">` is a color-scheme change to
   // Blink — a whole-document style recalc (traced: 708 elements / 123ms at 4x CPU in the commit

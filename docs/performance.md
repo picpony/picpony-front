@@ -6,7 +6,7 @@ React Compiler constraints and the repository's measurement tools. Dependency up
 
 Chrome 109 is the minimum Chrome target. `package.json` retains Next's other browser targets. Next's Lightning CSS pass handles nesting, static colour fallbacks and prefixes using that Browserslist; Tailwind's separate optimizer is disabled so it cannot lower CSS against a different target first.
 
-`scripts/postcssChrome109.cjs` guards Tailwind's registrations that omit an initial value. Chrome 109 otherwise invalidates empty `var()` fallbacks, breaking rings and filters. On that browser the same properties are reset in Tailwind's lowest layer to preserve their non-inheriting behaviour. Modern browsers keep the registrations.
+`scripts/build/postcssChrome109.cjs` guards Tailwind's registrations that omit an initial value. Chrome 109 otherwise invalidates empty `var()` fallbacks, breaking rings and filters. On that browser the same properties are reset in Tailwind's lowest layer to preserve their non-inheriting behaviour. Modern browsers keep the registrations.
 
 Runtime alpha colours use the [owned RGB channels](design/colour.md#alpha-and-disabled-content). Dynamic animation and mask values follow [Motion system](motion-system.md#browser-compatibility) and [CSS verification](css-traps.md#inline-masks). View Transitions retain the existing immediate theme-change fallback when the API is absent; scroll-following retains its event-driven fallback.
 
@@ -35,23 +35,27 @@ Most probes drive Edge over CDP. Browser setup and CI entry points are described
 
 | Command | Measures |
 | --- | --- |
-| `bun run perf:weight` | Document script URLs, raw bytes and Brotli bytes |
+| `bun run perf:weight` | Document script URLs, raw bytes and Brotli bytes (defaults to `/`, `/about`, `/user/1`, or pass explicit routes) |
 | `bun run perf:metrics` | Cold-load and tab-switch `Performance.getMetrics` deltas |
-| `bun run perf:hydration` | Server-rendered content and hydration warnings |
+| `bun run perf:hydration` | Server-rendered content and hydration warnings (defaults to `/`, `/about`, `/user/1`, or pass explicit routes) |
 | `bun run perf:motion` | Lazy motion warmup, indicator and route clone |
 | `bun run perf:hero` | Hero performance scenarios |
 | `bun run perf:hero-pending` | Input and scrolling while a Hero leg is pending |
 | `bun run perf:hero-gestures` | Hero gesture scenarios |
+| `bun run perf:hero-open` | Opening scroll smoothness and body reveal timing |
+| `bun run perf:hero-scroll` | Compositor vs main-thread scroll verdict during Hero opening |
+| `bun run perf:hero-cost` | Main-thread task breakdown (>40 ms) during Hero open/close |
 | `bun run perf:sw` | Worker control, caches and dead-origin navigation |
 | `bun run perf:ripple` | Per-frame ripple opacity; peak matches `--md-sys-ripple-opacity` |
 | `bun run perf:pageturn` | Scroll and visible-card content during page turns |
 | `bun run perf:tab-latency` | Release-to-first-frame tab latency and travel |
 | `bun run perf:sharpness` | Flight bitmap resolution against painted bounds |
 | `bun run perf:sharpness:assert` | Controlled-CDN sharpness assertions |
-| `bun run perf:glass` | CPU-rendered inspection of the about-page glass |
+| `bun run perf:glass` | CPU-rendered inspection of the about-page glass (writes under `.workbuddy/fluted-glass/` unless `--out` is passed) |
 | `bun run net:tabnav` | Tab → detail → Back state and offset |
+| `bun run net:shot` | Fixture-backed PNG screenshot of a route (`[route] [outPath] [--auth]`) |
 
-Do not treat every probe as an assertion suite. `perf:pageturn` asserts that visible cards are not blank and painted cold-load cards are not hidden. Sharpness assertions require the controlled CDN mode; ordinary real-network samples only report what they measured.
+Do not treat every probe as an assertion suite. `perf:pageturn` (no blank in-view cards or late hiding of painted cold-load cards), `perf:ripple` (peak opacity matches `--md-sys-ripple-opacity`), `net:tabnav` (tab → thread → Back restoration) and `perf:sharpness:assert` (controlled-CDN flyer upgrade) assert and exit non-zero on failure; ordinary real-network sharpness samples and the remaining probes only report what they measured.
 
 ## Measurement rules
 

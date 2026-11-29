@@ -10,7 +10,7 @@
  * from the equipped set (`getValidEquippedBadges`) and made it unselectable in the equip list;
  * the wall still lists it, marked 已过期. The backend drops expired badges from a worn set itself.
  *
- * Plain module: the profile header renders on the server, and `scripts/testProfiles.mjs` tests it.
+ * Plain module: the profile header renders on the server, and `tests/unit/profiles.test.mjs` tests it.
  */
 
 import { formatDate, parseBackendTime } from '@/lib/format';

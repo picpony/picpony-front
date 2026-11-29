@@ -1,6 +1,6 @@
 /**
  * What a PicPony profile shows, decided once — the profile screen, its tab reads in
- * `lib/resources.ts` and `scripts/testProfiles.mjs` all read these.
+ * `lib/resources.ts` and `tests/unit/profiles.test.mjs` all read these.
  *
  * The rules are the original front end's (`openPicPonyProfile`), which the backend still assumes:
  *

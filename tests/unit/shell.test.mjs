@@ -1,0 +1,1284 @@
+/** The shell's pure contracts: masonry placement, the home pill's history model, the tab strip's motion, the maintenance read. */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { flush, plain } from '../helpers/env.mjs';
+import { createTsLoader, loadTsModule } from '../helpers/vmLoader.mjs';
+
+const load = (file, overrides = {}, globals = {}) => loadTsModule(file, { overrides, globals, resolveImports: false });
+
+// A picture opened without a hero flight still remembers its original list after visiting
+// another route. The shell must not reinterpret the route just left as the picture's source.
+test('plain detail origins follow history entries across a visit to another page', () => {
+  const window = {
+    location: { pathname: '/pic/7', search: '' },
+    history: { state: { tree: ['search', 'q=pony'] } },
+    navigation: { currentEntry: { key: 'picture-a' } },
+  };
+  const memory = load(
+    'lib/detailBackground.ts',
+    { '@/lib/historyLayers': { isHistoryLayerState: (s) => Boolean(s?.layer) } },
+    { window },
+  );
+  memory.rememberDetailBackground('/pic/7', { pathname: '/search', search: 'q=pony&page=3' });
+  window.location.pathname = '/admin';
+  window.navigation.currentEntry.key = 'admin';
+  memory.rememberDetailBackground('/pic/7', { pathname: '/admin', search: '' });
+  assert.equal(memory.readDetailBackground('/pic/7'), null, 'a pending old render cannot name a new entry');
+  window.location.pathname = '/pic/7';
+  window.navigation.currentEntry.key = 'picture-a';
+  window.history.state = { tree: ['search', 'q=pony'], replaced: true };
+  assert.equal(memory.readDetailBackground('/pic/7').pathname, '/search');
+  assert.equal(memory.readDetailBackground('/pic/7').search, 'q=pony&page=3');
+  window.navigation.currentEntry.key = 'picture-b';
+  window.history.state = { tree: ['favorites', '12'] };
+  memory.rememberDetailBackground('/pic/7', { pathname: '/favorites/folder/12', search: 'page=2' });
+  assert.equal(memory.readDetailBackground('/pic/7').pathname, '/favorites/folder/12');
+  window.navigation.currentEntry.key = 'picture-a';
+  assert.equal(memory.readDetailBackground('/pic/7').pathname, '/search');
+});
+
+test('without Navigation API, opaque restored state separates one picture opened from two queries', () => {
+  const window = {
+    location: { pathname: '/pic/7', search: '' },
+    history: { state: { tree: ['search', { q: 'first' }] } },
+  };
+  const memory = load(
+    'lib/detailBackground.ts',
+    { '@/lib/historyLayers': { isHistoryLayerState: (s) => Boolean(s?.layer) } },
+    { window },
+  );
+  memory.rememberDetailBackground('/pic/7', { pathname: '/search', search: 'q=first' });
+  window.history.state = { tree: ['search', { q: 'second' }] };
+  memory.rememberDetailBackground('/pic/7', { pathname: '/search', search: 'q=second' });
+  assert.equal(memory.readDetailBackground('/pic/7').search, 'q=second');
+  window.history.state = JSON.parse('{"tree":["search",{"q":"first"}]}');
+  assert.equal(memory.readDetailBackground('/pic/7').search, 'q=first');
+  window.history.state = { layer: true, tree: ['search', { q: 'first' }] };
+  memory.rememberDetailBackground('/pic/7', { pathname: '/admin', search: '' });
+  assert.equal(memory.readDetailBackground('/pic/7'), null, 'modal entries have no origin of their own');
+  window.history.state = { tree: ['search', { q: 'first' }] };
+  assert.equal(memory.readDetailBackground('/pic/7').search, 'q=first');
+});
+
+test('server rendering never reads or records another browser document’s detail origin', () => {
+  const memory = load('lib/detailBackground.ts', {
+    '@/lib/historyLayers': { isHistoryLayerState: () => false },
+  });
+  memory.rememberDetailBackground('/pic/7', { pathname: '/search', search: 'q=private' });
+  assert.equal(memory.readDetailBackground('/pic/7'), null);
+});
+
+test('Next restored-tree refresh hints cannot change a no-Navigation-API detail origin', () => {
+  const state = (query, restored = false) => ({
+    __NA: true,
+    __PRIVATE_NEXTJS_INTERNALS_TREE: {
+      tree: [
+        '',
+        {
+          children: [
+            'search',
+            {
+              children: [
+                `__PAGE__?${JSON.stringify({ q: query })}`,
+                {},
+                restored ? [`/search?q=${query}`, `?q=${query}`] : null,
+                null,
+                4096,
+              ],
+            },
+            null,
+            null,
+            4096,
+          ],
+          imageDetail: [
+            '(__SLOT__)',
+            {
+              children: [
+                '(.)pic',
+                {
+                  children: [['id', '7', 'd', []], { children: ['__PAGE__', {}, null, null, 4096] }, null, null, 4096],
+                },
+                null,
+                null,
+                4096,
+              ],
+            },
+            null,
+            null,
+            4096,
+          ],
+        },
+        null,
+        null,
+        restored ? 4116 : 4096,
+      ],
+      renderedSearch: '',
+    },
+  });
+  const window = {
+    location: { pathname: '/pic/7', search: '' },
+    history: { state: state('first') },
+  };
+  const memory = load(
+    'lib/detailBackground.ts',
+    { '@/lib/historyLayers': { isHistoryLayerState: () => false } },
+    { window },
+  );
+  memory.rememberDetailBackground('/pic/7', { pathname: '/search', search: 'q=first' });
+  window.history.state = state('second');
+  memory.rememberDetailBackground('/pic/7', { pathname: '/search', search: 'q=second' });
+  window.history.state = state('first', true);
+  assert.equal(memory.readDetailBackground('/pic/7').search, 'q=first');
+  window.history.state = state('second', true);
+  assert.equal(memory.readDetailBackground('/pic/7').search, 'q=second');
+});
+
+// --- lib/masonry.ts -----------------------------------------------------------------------
+
+test('masonry places every card for all three column counts, shortest column first', () => {
+  const { masonryLayout, MASONRY_COLUMN_COUNTS } = load('lib/masonry.ts', {
+    '@/lib/utils': { clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, v)) },
+  });
+  assert.deepEqual(plain(MASONRY_COLUMN_COUNTS), [2, 3, 4]);
+  // Aspect ratios (height / width): 1, 2, 0.5, 1, 1.5
+  const items = [
+    { width: 100, height: 100 },
+    { width: 100, height: 200 },
+    { width: 200, height: 100 },
+    { width: 50, height: 50 },
+    { width: 100, height: 150 },
+  ];
+  const { grid, items: placed } = masonryLayout(items);
+  assert.equal(placed.length, items.length);
+
+  // Two columns: 0→c0, 1→c1, 2→c0 (1 < 2), 3→c0 (1.5 < 2), 4→c1 (2 < 2.5).
+  assert.deepEqual(
+    placed.map((p) => p['--mc2']),
+    ['0', '1', '0', '0', '1'],
+  );
+  assert.deepEqual(
+    placed.map((p) => p['--ma2']),
+    ['0', '0', '1', '1.5', '2'],
+  );
+  assert.deepEqual(
+    placed.map((p) => p['--mk2']),
+    ['0', '0', '1', '2', '1'],
+  );
+  assert.equal(
+    grid['--mh2'],
+    'max(calc(2.5 * var(--masonry-w) + 2 * var(--masonry-gap)), calc(3.5 * var(--masonry-w) + 1 * var(--masonry-gap)))',
+  );
+
+  // Four columns: the first four take one column each (ties go left), the fifth the shortest.
+  assert.deepEqual(
+    placed.map((p) => p['--mc4']),
+    ['0', '1', '2', '3', '2'],
+  );
+  assert.equal(placed[4]['--ma4'], '0.5');
+  assert.equal(placed[4]['--mk4'], '1');
+
+  // The server and the client must serialise the identical strings.
+  assert.equal(JSON.stringify(masonryLayout(items)), JSON.stringify({ grid, items: placed }));
+});
+
+test('masonry treats a card without dimensions as square and an empty grid as zero height', () => {
+  const { masonryLayout } = load('lib/masonry.ts', {
+    '@/lib/utils': { clamp: (v, lo, hi) => Math.min(hi, Math.max(lo, v)) },
+  });
+  const { grid, items } = masonryLayout([{}, { width: 0, height: 0 }]);
+  assert.deepEqual(
+    items.map((p) => p['--mc2']),
+    ['0', '1'],
+  );
+  assert.equal(
+    grid['--mh3'],
+    'max(calc(1 * var(--masonry-w) + 0 * var(--masonry-gap)), calc(1 * var(--masonry-w) + 0 * var(--masonry-gap)))',
+  );
+  assert.equal(masonryLayout([]).grid['--mh2'], '0px');
+  const one = masonryLayout([{ width: 100, height: 50 }]);
+  assert.equal(one.grid['--mh4'], 'calc(0.5 * var(--masonry-w) + 0 * var(--masonry-gap))');
+});
+
+// --- lib/homeTabs.ts ----------------------------------------------------------------------
+
+function fakeBrowser(entries, index) {
+  const list = entries.map((url) => ({ url }));
+  const calls = [];
+  const listeners = new Map();
+  const origin = 'http://app.test';
+  const location = {
+    origin,
+    get pathname() {
+      return new URL(list[index].url, origin).pathname;
+    },
+    get search() {
+      return new URL(list[index].url, origin).search;
+    },
+  };
+  const history = {
+    get length() {
+      return list.length;
+    },
+    pushState(_state, _title, url) {
+      calls.push(['push', url]);
+      list.splice(index + 1, Infinity, { url });
+      index += 1;
+    },
+    replaceState(_state, _title, url) {
+      calls.push(['replace', url]);
+      list[index] = { url };
+    },
+    back() {
+      calls.push(['back']);
+      index -= 1;
+      setImmediate(() => (listeners.get('popstate') ?? []).forEach((fn) => fn()));
+    },
+  };
+  const window = {
+    location,
+    history,
+    navigation: {
+      get currentEntry() {
+        return { url: new URL(list[index].url, origin).href, index };
+      },
+      entries: () => list.map((entry, i) => ({ url: new URL(entry.url, origin).href, index: i })),
+    },
+    addEventListener(type, fn) {
+      listeners.set(type, [...(listeners.get(type) ?? []), fn]);
+    },
+    removeEventListener(type, fn) {
+      listeners.set(
+        type,
+        (listeners.get(type) ?? []).filter((f) => f !== fn),
+      );
+    },
+    /* A frame and a task, each one turn of the event loop here — the write waits for both. */
+    requestAnimationFrame: (fn) => setImmediate(fn),
+    cancelAnimationFrame: (handle) => clearImmediate(handle),
+    setTimeout: (fn) => setImmediate(fn),
+    clearTimeout: (handle) => clearImmediate(handle),
+  };
+  const dispatch = (type) => (listeners.get(type) ?? []).forEach((fn) => fn());
+  return { window, calls, dispatch, url: () => list[index].url, index: () => index };
+}
+
+/* Long enough for the settled overlay check, the frame and the task behind it. */
+const settle = async () => {
+  for (let i = 0; i < 6; i += 1) await flush();
+};
+
+function loadHomeTabs(browser) {
+  return createTsLoader({
+    overrides: {
+      '@/lib/historyLayers': { settleHistoryLayers: () => Promise.resolve() },
+    },
+    globals: { window: browser.window },
+    jsx: false,
+  })('lib/homeTabs.ts');
+}
+
+test('the home pill pushes 论坛 once and goes back to 图库, never accumulating entries', async () => {
+  const browser = fakeBrowser(['/settings', '/'], 1);
+  const tabs = loadHomeTabs(browser);
+  tabs.writeHomeTab('forum');
+  await settle();
+  assert.deepEqual(browser.calls, [['push', '/?tab=forum']]);
+  tabs.writeHomeTab('gallery');
+  await settle();
+  assert.deepEqual(browser.calls.at(-1), ['back']);
+  assert.equal(browser.url(), '/');
+  tabs.writeHomeTab('forum');
+  await settle();
+  assert.deepEqual(browser.calls.at(-1), ['push', '/?tab=forum']);
+  assert.equal(browser.window.history.length, 3, 'the forward entry is replaced, not stacked');
+});
+
+test('论坛 reached from another screen goes to 图库 by replacing, so Back still leaves', async () => {
+  const browser = fakeBrowser(['/about', '/?tab=forum'], 1);
+  const tabs = loadHomeTabs(browser);
+  tabs.writeHomeTab('gallery');
+  await settle();
+  assert.deepEqual(browser.calls, [['replace', '/']]);
+});
+
+test('a burst of taps settles on the last one', async () => {
+  const browser = fakeBrowser(['/'], 0);
+  const tabs = loadHomeTabs(browser);
+  tabs.writeHomeTab('forum');
+  tabs.writeHomeTab('gallery');
+  await settle();
+  assert.deepEqual(browser.calls, [], 'the last request is the tab already shown');
+});
+
+test('the write waits for the first frame of the tap, not for its own task', async () => {
+  const browser = fakeBrowser(['/'], 0);
+  const tabs = loadHomeTabs(browser);
+  tabs.writeHomeTab('forum');
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(browser.calls, [], 'nothing written inside the tap');
+  await settle();
+  assert.deepEqual(browser.calls, [['push', '/?tab=forum']]);
+});
+
+test('the next input writes a waiting URL at once, before its own handlers run', async () => {
+  const browser = fakeBrowser(['/'], 0);
+  const tabs = loadHomeTabs(browser);
+  tabs.writeHomeTab('forum');
+  await Promise.resolve();
+  await Promise.resolve();
+  browser.dispatch('pointerdown');
+  assert.deepEqual(browser.calls, [['push', '/?tab=forum']], 'written synchronously by the pointerdown');
+  await settle();
+  assert.equal(browser.calls.length, 1, 'and only once');
+});
+
+test('a traversal before the frame cancels the waiting write', async () => {
+  const browser = fakeBrowser(['/'], 0);
+  const tabs = loadHomeTabs(browser);
+  tabs.writeHomeTab('forum');
+  await Promise.resolve();
+  await Promise.resolve();
+  browser.dispatch('popstate');
+  await settle();
+  assert.deepEqual(browser.calls, [], 'the entry it was meant for is gone');
+  tabs.writeHomeTab('forum');
+  await settle();
+  assert.deepEqual(browser.calls, [['push', '/?tab=forum']], 'and the next request writes normally');
+});
+
+test('a cold entry at /?tab=forum gets the gallery put beneath it, once', async () => {
+  const browser = fakeBrowser(['/?tab=forum&sort=score'], 0);
+  const tabs = loadHomeTabs(browser);
+  tabs.ensureHomeBackStack();
+  await flush();
+  assert.deepEqual(browser.calls, [
+    ['replace', '/?sort=score'],
+    ['push', '/?tab=forum&sort=score'],
+  ]);
+  tabs.ensureHomeBackStack();
+  await flush();
+  assert.equal(browser.calls.length, 2, 'idempotent: the forum entry is no longer the first');
+
+  const later = fakeBrowser(['/about', '/?tab=forum'], 1);
+  loadHomeTabs(later).ensureHomeBackStack();
+  await flush();
+  assert.deepEqual(later.calls, [], 'an entry with the app behind it is left alone');
+});
+
+test('home tab URLs keep every other parameter', () => {
+  const browser = fakeBrowser(['/'], 0);
+  const tabs = loadHomeTabs(browser);
+  assert.equal(tabs.homeTabHref('forum', '?sort=score'), '/?sort=score&tab=forum');
+  assert.equal(tabs.homeTabHref('gallery', '?tab=forum&sort=score'), '/?sort=score');
+  assert.equal(tabs.homeTabHref('gallery', ''), '/');
+  assert.equal(tabs.homeTabOf('?tab=forum'), 'forum');
+  assert.equal(tabs.homeTabOf('?tab=nonsense'), 'gallery');
+});
+
+// --- lib/tabStrip.ts ---------------------------------------------------------------------
+
+function loadStrip() {
+  return createTsLoader({
+    overrides: {
+      '@/lib/utils': { clamp01: (v) => Math.min(1, Math.max(0, v)) },
+    },
+    jsx: false,
+  })('lib/tabStrip.ts');
+}
+
+const FRAME_MS = 1000 / 60;
+
+/** Per-frame travel of a leg at 60 Hz, as fractions of the window, toward its own target. */
+function framesOf(strip, leg, count) {
+  const out = [];
+  let previous = strip.stripPose(leg, 0).p;
+  for (let k = 1; k <= count; k += 1) {
+    const { p } = strip.stripPose(leg, k * FRAME_MS);
+    out.push((p - previous) * Math.sign(leg.to - leg.from));
+    previous = p;
+  }
+  return out;
+}
+
+test('the tab strip leaves at its fastest without lunging, and only slows from there', () => {
+  const strip = loadStrip();
+  const full = strip.STRIP_DURATION_MS;
+  const leg = strip.freshStripLeg(full);
+  const frames = framesOf(strip, leg, Math.ceil(full / FRAME_MS));
+  /* `emphasized` over 500ms moved 0.9% of the window in its first frame and 23.6% in its sixth:
+     nothing, then a lurch. The launch-2 strip after it moved 9.5% in its first frame and gained
+     speed for 34ms: an even glide that was halfway only after 82ms, which read on a phone as the
+     page dragging behind the finger. Thrown at 4.5 over 300ms it moved 22.7% in its first frame and
+     was 90% there by 133ms: a lunge. Between the two, and never gaining speed. */
+  assert.ok(frames[0] >= 0.13 && frames[0] <= 0.18, `first frame ${(frames[0] * 100).toFixed(1)}% of the window`);
+  for (let k = 1; k < frames.length; k += 1) {
+    assert.ok(
+      frames[k] <= frames[k - 1] + 1e-12,
+      `frame ${k + 1} carries no more than frame ${k}: ${frames
+        .slice(0, 8)
+        .map((v) => (v * 100).toFixed(1))
+        .join(' ')}%`,
+    );
+  }
+  let half = null;
+  let most = null;
+  let previous = 0;
+  for (let ms = 0; ms <= full; ms += 0.5) {
+    const { p } = strip.stripPose(leg, ms);
+    assert.ok(p >= previous - 1e-12 && p <= 1 + 1e-12, `monotone and never past its end, at ${ms}ms`);
+    if (half === null && p >= 0.5) half = ms;
+    if (most === null && p >= 0.9) most = ms;
+    previous = p;
+  }
+  assert.ok(half !== null && half >= 50 && half <= 70, `halfway at ${half}ms`);
+  assert.ok(most !== null && most >= 150 && most <= 190, `90% of the way at ${most}ms`);
+  assert.equal(strip.stripPose(leg, full).p, 1);
+});
+
+test('no launch the strip can take overshoots its side', () => {
+  const strip = loadStrip();
+  for (let launch = 0; launch <= strip.STRIP_MAX_LAUNCH + 1e-9; launch += 0.25) {
+    const progress = strip.stripProgress(launch);
+    let previous = 0;
+    for (let i = 0; i <= 1000; i += 1) {
+      const value = progress(i / 1000);
+      assert.ok(value <= 1 + 1e-12 && value >= previous - 1e-12, `launch ${launch} at ${i / 1000}`);
+      previous = value;
+    }
+  }
+  assert.ok(strip.stripLaunchFor(1e9) <= strip.STRIP_MAX_LAUNCH);
+  assert.equal(strip.stripLaunchFor(0), 0);
+});
+
+test('a second tap turns the strip from where it is, the other way at once', () => {
+  const strip = loadStrip();
+  const full = strip.STRIP_DURATION_MS;
+  const leg = strip.freshStripLeg(full);
+  const fresh = strip.STRIP_LAUNCH / full;
+  for (const elapsed of [0, 10, 30, 60, 120, 200, 300, 399, 450]) {
+    const before = strip.stripPose(leg, elapsed);
+    const next = strip.turnStrip(leg, elapsed, full);
+    assert.ok(Math.abs(next.from - before.p) < 1e-12, `continuous at ${elapsed}ms`);
+    assert.equal(next.to, 0);
+    for (let ms = 0; ms <= next.duration; ms += 2) {
+      assert.ok(strip.stripPose(next, ms).p <= before.p + 1e-12, `never the old way, ${elapsed}ms in`);
+    }
+    if (before.p >= 0.3) {
+      const start = strip.stripPose(next, 0).speed;
+      /* Or as fast as a leg of that length can leave without overshooting the side it returns to:
+         a tap's launch over a short way back would pass the critically damped ceiling. */
+      const ceiling = strip.stripPose({ ...next, launch: strip.STRIP_MAX_LAUNCH }, 0).speed;
+      assert.ok(start >= Math.min(fresh, ceiling) * 0.99, `leaves at a fresh tap's speed or more, ${elapsed}ms in`);
+      assert.ok(start >= before.speed * 0.95, `and no slower than it was going, ${elapsed}ms in`);
+      /* `Animation.reverse` played a late tap back through the tail: 1–1.6% per frame. */
+      assert.ok(framesOf(strip, next, 1)[0] >= 0.05, `moves in its first frame, ${elapsed}ms in`);
+    }
+  }
+});
+
+test('rapid alternation starts every leg moving', () => {
+  const strip = loadStrip();
+  const full = strip.STRIP_DURATION_MS;
+  let leg = strip.freshStripLeg(full);
+  for (const gap of [250, 250, 250, 120, 120, 60]) {
+    leg = strip.turnStrip(leg, gap, full);
+    const [first] = framesOf(strip, leg, 1);
+    const remaining = Math.abs(leg.to - leg.from);
+    assert.ok(
+      first >= Math.min(0.05, remaining * 0.2),
+      `first frame ${(first * 100).toFixed(1)}% of ${(remaining * 100).toFixed(0)}% to go`,
+    );
+  }
+});
+
+test('on a wide screen the strip slides past the column and a faded margin, out of sight at both ends', () => {
+  const strip = loadStrip();
+  const inner = (width) => ({ left: 0, right: width });
+  const centred = (width, column) => ({ left: (width - column) / 2, right: (width + column) / 2 });
+  /* A list column on a 1920 desktop, the drawer docked: the full fade, the window well inside. */
+  const wide = strip.columnWindow(centred(1588, 896), inner(1588));
+  assert.deepEqual(plain(wide), { width: 896 + 2 * 120, reach: 120, fade: 96 });
+  /* The same column at 1440: the fade takes what room there is and ends at the scroller's edge. */
+  const laptop = strip.columnWindow(centred(1116, 896), inner(1116));
+  assert.equal(laptop.fade, 86);
+  assert.equal(laptop.width, 1116);
+  /* A phone's column is the scroller less its gutter: the scroller stays the window. */
+  assert.equal(strip.columnWindow(centred(390, 358), inner(390)), null);
+  assert.equal(strip.columnWindow(centred(1012, 964), inner(1012)), null);
+  /* Each side is out of sight at its end of the run: the arriving pane starts its own reach past
+     the window, the leaving one ends there — however wide the column, a gutter's bleed included. */
+  for (const [scroller, column] of [
+    [1588, 896],
+    [1588, 1280],
+    [2248, 896],
+    [1116, 896],
+    [1012, 896],
+  ]) {
+    const at = centred(scroller, column);
+    const window = strip.columnWindow(at, inner(scroller));
+    if (!window) continue;
+    const bleed = strip.STRIP_EDGE_CLEAR;
+    assert.ok(
+      at.left + window.width - bleed >= at.right + window.reach,
+      `${column} in ${scroller}: arrives from out of sight`,
+    );
+    assert.ok(
+      at.right - window.width + bleed <= at.left - window.reach,
+      `${column} in ${scroller}: leaves out of sight`,
+    );
+    assert.ok(
+      at.left - window.reach >= 0 && at.right + window.reach <= scroller,
+      `${column} in ${scroller}: inside the scroller`,
+    );
+  }
+});
+
+test('a block leans by a small continuous function of its height, top first', () => {
+  const strip = loadStrip();
+  const view = { top: 64, height: 836 };
+  assert.equal(strip.leanDepth(64, view.top, view.height), 0);
+  assert.equal(strip.leanDepth(64 + 20, view.top, view.height), 0, 'the top band rides its pane');
+  assert.equal(strip.leanDepth(64 + 2000, view.top, view.height), 1, 'capped below the fold');
+  let previous = -1;
+  for (let top = 0; top <= 1200; top += 8) {
+    const depth = strip.leanDepth(top, view.top, view.height);
+    assert.ok(depth >= previous, `each depth leans further than the one above (${top}px)`);
+    previous = depth;
+  }
+  /* Tops within a band — masonry cards that read as one row — move together. */
+  assert.equal(strip.leanDepth(64 + 640, view.top, view.height), strip.leanDepth(64 + 660, view.top, view.height));
+});
+
+/** A block's lag, linear between its samples. */
+const lagOf = (samples, t) => {
+  if (t <= samples[0][0]) return samples[0][1];
+  for (let i = 1; i < samples.length; i += 1) {
+    const [t0, v0] = samples[i - 1];
+    const [t1, v1] = samples[i];
+    if (t <= t1) return v0 + ((v1 - v0) * (t - t0)) / (t1 - t0);
+  }
+  return samples.at(-1)[1];
+};
+
+test('a leaning block eases after its pane: it moves at once, leans, and lands from behind', () => {
+  const strip = loadStrip();
+  const full = strip.STRIP_DURATION_MS;
+  const history = [{ leg: strip.freshStripLeg(full), start: 0 }];
+  const lag = strip.lagSampler(history, 0);
+  const px = 1 / 1204;
+  const fine = lag(1, 0.05 * px);
+  const samples = lag(1, 1.5 * px);
+  assert.equal(samples[0][0], 0);
+  assert.equal(samples[0][1], 0, 'no lag before the strip moves');
+  assert.equal(samples.at(-1)[1], 0, 'it lands on its pane');
+  const end = samples.at(-1)[0];
+  assert.ok(end > full - 20 && end < full + 40, `and lands with the strip, at ${end.toFixed(0)}ms`);
+  /* The delay it replaced held the bottom of the view still for the first frame and then jumped to
+     full speed; smoothing moves it from the first frame. */
+  const frame = 1000 / 60;
+  const moved = strip.stripAt(history, frame) - lagOf(samples, frame);
+  assert.ok(
+    moved > 0.25 * strip.stripAt(history, frame),
+    `the bottom of the view moves in the first frame: ${(moved * 100).toFixed(1)}%`,
+  );
+  let behind = 0;
+  let ahead = 0;
+  for (const [, value] of samples) {
+    behind = Math.max(behind, value);
+    ahead = Math.min(ahead, value);
+  }
+  /* About an eighth of the window: a lean that reads without looking exaggerated (the old 31%).
+     And never past its pane: the spring it replaced carried the lower rows 2.3% past and back, a
+     wobble while the top was already still. */
+  assert.ok(behind > 0.1 && behind < 0.14, `peak lean ${(behind * 100).toFixed(1)}% of the window`);
+  assert.ok(ahead > -1e-9, `never ahead of its pane (${(ahead * 100).toFixed(3)}%)`);
+  /* Straight lines between the samples stay within the run's pixel and a half of the lag itself. */
+  for (let t = 0; t <= end; t += 0.5) {
+    assert.ok(Math.abs(lagOf(samples, t) - lagOf(fine, t)) / px < 1.6, `within tolerance at ${t}ms`);
+  }
+  /* Lower down, further behind: each depth leans further, and the lowest lands last. */
+  let previous = { behind: 0, end: 0 };
+  for (const depth of [0.25, 0.5, 0.75, 1]) {
+    const own = lag(depth, 1.5 * px);
+    const peak = Math.max(...own.map(([, value]) => value));
+    assert.ok(peak > previous.behind, `leans further at ${depth}`);
+    previous = { behind: peak, end: own.at(-1)[0] };
+  }
+  assert.ok(previous.end >= lag(0.25, 1.5 * px).at(-1)[0], 'the lowest lands last');
+});
+
+test('sampled lean stays monotonic top-to-bottom at every frame on phone widths too', () => {
+  const strip = loadStrip();
+  const full = strip.STRIP_DURATION_MS;
+  const history = [{ leg: strip.freshStripLeg(full), start: 0 }];
+  for (const distance of [450, 486, 1136]) {
+    const lag = strip.lagSampler(history, 0);
+    const tolerance = 1.5 / distance;
+    const depths = [0.08, 0.16, 0.25, 0.33, 0.41, 0.57, 0.74, 1];
+    const curves = depths.map((depth) => lag(depth, tolerance));
+    const end = Math.max(...curves.map((samples) => samples.at(-1)[0]));
+    for (let t = 0; t <= end; t += 2) {
+      let previous = -Infinity;
+      for (let i = 0; i < curves.length; i += 1) {
+        const value = lagOf(curves[i], t);
+        assert.ok(
+          value + 1e-12 >= previous,
+          `depth ${depths[i]} fell ahead of ${depths[i - 1]} at t=${t}ms (dist=${distance}): ${(value * distance).toFixed(2)}px < ${(previous * distance).toFixed(2)}px`,
+        );
+        previous = value;
+      }
+    }
+  }
+});
+
+test('a turn carries every leaning block on from where it is, top first', () => {
+  const strip = loadStrip();
+  const full = strip.STRIP_DURATION_MS;
+  const fresh = strip.freshStripLeg(full);
+  const px = 1 / 1204;
+  for (const at of [40, 100, 200, 330]) {
+    const turned = strip.turnStrip(fresh, at, full);
+    const before = strip.lagSampler([{ leg: fresh, start: 0 }], 0);
+    const history = [
+      { leg: fresh, start: 0 },
+      { leg: turned, start: at },
+    ];
+    const after = strip.lagSampler(history, at);
+    for (const depth of [0.25, 0.5, 1]) {
+      const was = lagOf(before(depth, 0.02 * px), at);
+      const samples = after(depth, 0.5 * px);
+      /* The block's own position is continuous through the tap. */
+      assert.ok(Math.abs(samples[0][1] - was) < 2 * px, `no jump at the turn (${at}ms, depth ${depth})`);
+      assert.equal(samples.at(-1)[1], 0, 'landing on its pane');
+      if (at <= 100 && depth === 1) {
+        /* Mid-flight, the lowest block is still behind its pane, so it goes on the old way until
+           the pane comes back past it: the lean reverses top first. */
+        const position = (t) => strip.stripAt(history, t) - lagOf(samples, t);
+        assert.ok(position(at + 4) >= position(at) - 1e-9, `still leaving just after the tap (${at}ms)`);
+        assert.ok(position(at + 120) < position(at + 4), `and on its way back after (${at}ms)`);
+      }
+    }
+  }
+});
+
+test('leanPlan ignores zero-height sticky slots while still descending through display:contents', () => {
+  const strip = loadStrip();
+  class FakeElement {
+    constructor(name, rect, style = {}, children = []) {
+      this.name = name;
+      this.rect = rect;
+      this.style = {
+        backgroundColor: 'rgba(0, 0, 0, 0)',
+        backgroundImage: 'none',
+        boxShadow: 'none',
+        borderTopWidth: '0px',
+        borderRightWidth: '0px',
+        borderBottomWidth: '0px',
+        borderLeftWidth: '0px',
+        overflowX: 'visible',
+        overflowY: 'visible',
+        contain: 'none',
+        position: 'static',
+        zIndex: 'auto',
+        opacity: '1',
+        transform: 'none',
+        filter: 'none',
+        isolation: 'auto',
+        mixBlendMode: 'normal',
+        display: 'block',
+        ...style,
+      };
+      this.children = children;
+    }
+    hasAttribute() {
+      return false;
+    }
+    getBoundingClientRect() {
+      return this.rect;
+    }
+  }
+  const rect = (top, height, width = 358) => ({
+    left: 16,
+    right: 16 + width,
+    top,
+    bottom: top + height,
+    width,
+    height,
+  });
+  const surface = { backgroundColor: 'rgb(245, 240, 240)' };
+  const row1 = new FakeElement('row1', rect(200, 120), surface);
+  const row2 = new FakeElement('row2', rect(330, 120), surface);
+  const row3 = new FakeElement('row3', rect(460, 120), surface);
+  const contentsWrap = new FakeElement('contents', rect(0, 0, 0), { display: 'contents' }, [row2, row3]);
+  const grid = new FakeElement('grid', rect(200, 900), {}, [row1, contentsWrap]);
+  const stickySlot = new FakeElement('sticky-slot', rect(700, 0), {
+    position: 'sticky',
+    zIndex: '20',
+  });
+  const header = new FakeElement('header', rect(120, 40), surface);
+  const root = new FakeElement('root', rect(120, 1000), {}, [header, grid, stickySlot]);
+  const pane = new FakeElement('pane', rect(120, 1000), {}, [root]);
+
+  const { leanPlan } = load(
+    'lib/motion/tabGeometry.ts',
+    { '@/lib/tabStrip': strip },
+    { HTMLElement: FakeElement, getComputedStyle: (el) => el.style },
+  );
+  const plan = leanPlan(pane, 64, 844, 0, 120);
+  assert.deepEqual(
+    Array.from(plan.blocks, (block) => block.el.name),
+    ['row1', 'row2', 'row3'],
+  );
+  assert.ok(plan.blocks[0].depth < plan.blocks[1].depth && plan.blocks[1].depth < plan.blocks[2].depth);
+});
+
+// --- lib/maintenance.server.ts ------------------------------------------------------------
+
+function loadMaintenance({ respond, env = {}, cookie } = {}) {
+  const requests = [];
+  const fetch = async (url, init) => {
+    requests.push({ url, revalidate: init?.next?.revalidate, hasSignal: Boolean(init?.signal) });
+    return respond();
+  };
+  const mod = load(
+    'lib/maintenance.server.ts',
+    {
+      react: { cache: (fn) => fn },
+      'next/headers': {
+        cookies: async () => ({
+          get: (name) => (name === 'devMaintenancePreview' && cookie !== undefined ? { value: cookie } : undefined),
+        }),
+      },
+      '@/lib/constants': { SITE_STATUS_CACHE_TAG: 'site-status' },
+      '@/lib/serverMemo': { cacheSeconds: (s) => s },
+      '@/lib/upstream.server': { upstreamOrigin: () => 'https://picpony.top' },
+    },
+    { fetch, process: { env: { NODE_ENV: 'production', ...env } } },
+  );
+  return { readMaintenance: mod.readMaintenance, requests };
+}
+
+const json = (body, ok = true) => ({ ok, json: async () => body });
+
+test('the maintenance read reports the switch and the trimmed message', async () => {
+  const { readMaintenance, requests } = loadMaintenance({
+    respond: () => json({ maintenance_mode: true, maintenance_message: '  正在维护……  ' }),
+  });
+  assert.deepEqual(plain(await readMaintenance()), { active: true, message: '正在维护……' });
+  assert.equal(
+    requests[0].url,
+    'https://picpony.top/api/v1/maintenance-status',
+    'the public status (`site::public_maintenance`): the server has no session',
+  );
+  assert.equal(requests[0].revalidate, 30);
+  assert.ok(requests[0].hasSignal, 'bounded by a timeout');
+});
+
+test('the maintenance read fails open', async () => {
+  const cases = [
+    () => json({ maintenance_mode: false, maintenance_message: '' }),
+    () => json({ error: { code: 'DATABASE_UNAVAILABLE', message: '数据库暂时不可用' } }, false),
+    () => json({}, false),
+    () => {
+      throw new Error('offline');
+    },
+    () => ({
+      ok: true,
+      json: async () => {
+        throw new SyntaxError('html');
+      },
+    }),
+  ];
+  for (const respond of cases) {
+    const { readMaintenance } = loadMaintenance({ respond });
+    assert.deepEqual(plain(await readMaintenance()), { active: false, message: '' });
+  }
+});
+
+test('the development preview cookie is honoured in development only', async () => {
+  const dev = loadMaintenance({
+    env: { NODE_ENV: 'development' },
+    cookie: encodeURIComponent('预计 30 分钟'),
+    respond: () => json({}),
+  });
+  assert.deepEqual(plain(await dev.readMaintenance()), { active: true, message: '预计 30 分钟' });
+  assert.equal(dev.requests.length, 0);
+  const malformed = loadMaintenance({
+    env: { NODE_ENV: 'development' },
+    cookie: '%E4%',
+    respond: () => json({}),
+  });
+  assert.equal((await malformed.readMaintenance()).message, '%E4%');
+  const prod = loadMaintenance({
+    cookie: '1',
+    respond: () => json({ maintenance_mode: false, maintenance_message: '' }),
+  });
+  assert.equal((await prod.readMaintenance()).active, false);
+});
+
+// --- lib/overlayScrollbar.ts --------------------------------------------------------------
+
+function loadOverlayScrollbar({ dpr = 1 } = {}) {
+  return load(
+    'lib/overlayScrollbar.ts',
+    {
+      react: { useEffect() {}, useRef: (v) => ({ current: v }) },
+      '@/lib/appearance': { motionTier: () => 'standard', scaledMs: (ms) => ms },
+      '@/lib/constants': { MEDIA: { pointerCoarse: '(pointer: coarse)' } },
+      '@/lib/utils': { runWhenIdle: () => () => {} },
+    },
+    { window: { devicePixelRatio: dpr, matchMedia: () => ({ matches: false }) } },
+  );
+}
+
+function makeFakeBar(classes = []) {
+  const set = new Set(classes);
+  return {
+    classes: set,
+    classList: {
+      contains: (c) => set.has(c),
+      toggle: (c, force) => {
+        if (force) set.add(c);
+        else set.delete(c);
+      },
+    },
+  };
+}
+
+function makeFakeViewport({ clientW = 1280, clientH = 668, scrollW = 1280, scrollH = 3409, isConnected = true } = {}) {
+  const attrs = new Map();
+  return {
+    isConnected,
+    clientWidth: clientW,
+    clientHeight: clientH,
+    scrollWidth: scrollW,
+    scrollHeight: scrollH,
+    attrs,
+    getAttribute: (k) => attrs.get(k) ?? null,
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    removeAttribute: (k) => attrs.delete(k),
+  };
+}
+
+test('buildScrollbarOptions exposes the unstyled geometry-sync attribute alongside ignoreMutation', () => {
+  const { buildScrollbarOptions } = loadOverlayScrollbar();
+  const opts = buildScrollbarOptions('y', 'auto', true);
+  assert.deepEqual(plain(opts.update.attributes), ['data-os-sync']);
+  assert.equal(typeof opts.update.ignoreMutation, 'function');
+  assert.equal(opts.update.ignoreMutation(), true);
+});
+
+test('syncScrollbarGeometry nudges native update without force when total height changes', () => {
+  const { syncScrollbarGeometry } = loadOverlayScrollbar();
+  const viewport = makeFakeViewport({ clientH: 668, scrollH: 1134 });
+  const hBar = makeFakeBar(['os-scrollbar-auto-hide']);
+  const vBar = makeFakeBar(['os-scrollbar-auto-hide']);
+  const state = {
+    destroyed: false,
+    overflowEdge: { x: 1280, y: 668 },
+    overflowAmount: { x: 0, y: 2741 },
+    hasOverflow: { x: false, y: true },
+  };
+  const calls = [];
+  const instance = {
+    state: () => state,
+    elements: () => ({
+      scrollbarHorizontal: { scrollbar: hBar },
+      scrollbarVertical: { scrollbar: vBar },
+    }),
+    update: (force) => {
+      calls.push(Boolean(force));
+      // Simulate OverlayScrollbars' content MutationObserver reading the sync attribute
+      // and updating overflowAmount to match the shorter route.
+      state.overflowEdge.y = viewport.clientHeight;
+      state.overflowAmount.y = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      state.hasOverflow.y = state.overflowAmount.y > 0;
+      return true;
+    },
+  };
+
+  assert.equal(syncScrollbarGeometry(viewport, instance, 'y'), true);
+  assert.deepEqual(calls, [false], 'uses non-forced native update path');
+  assert.equal(viewport.getAttribute('data-os-sync'), '1');
+  assert.equal(state.overflowAmount.y, 466);
+
+  // Subsequent sync with unchanged dimensions is a cheap no-op.
+  assert.equal(syncScrollbarGeometry(viewport, instance, 'y'), false);
+  assert.deepEqual(calls, [false]);
+
+  // Shrinking to non-overflowing clears hasOverflow; off-axis x overflow is ignored on axis="y".
+  viewport.scrollHeight = 668;
+  viewport.scrollWidth = 1600;
+  assert.equal(syncScrollbarGeometry(viewport, instance, 'y'), true);
+  assert.equal(viewport.getAttribute('data-os-sync'), '0');
+  assert.equal(state.hasOverflow.y, false);
+  assert.equal(syncScrollbarGeometry(viewport, instance, 'y'), false, 'off-axis overflow does not loop');
+});
+
+test('syncScrollbarGeometry preserves auto-hide classes when falling back to forced refresh', () => {
+  const { syncScrollbarGeometry } = loadOverlayScrollbar();
+  const viewport = makeFakeViewport({ clientH: 668, scrollH: 3409 });
+  const hBar = makeFakeBar(['os-scrollbar-auto-hide', 'os-scrollbar-auto-hide-hidden']);
+  const vBar = makeFakeBar(['os-scrollbar-auto-hide']);
+  const state = {
+    destroyed: false,
+    overflowEdge: { x: 1280, y: 668 },
+    overflowAmount: { x: 0, y: 2232 },
+    hasOverflow: { x: false, y: true },
+  };
+  const calls = [];
+  const instance = {
+    state: () => state,
+    elements: () => ({
+      scrollbarHorizontal: { scrollbar: hBar },
+      scrollbarVertical: { scrollbar: vBar },
+    }),
+    update: (force) => {
+      calls.push(Boolean(force));
+      if (force) {
+        // Mirror OverlayScrollbars' update(true) side effects on auto-hide classes.
+        hBar.classes.delete('os-scrollbar-auto-hide');
+        vBar.classes.delete('os-scrollbar-auto-hide');
+        vBar.classes.add('os-scrollbar-auto-hide-hidden');
+        state.overflowAmount.y = viewport.scrollHeight - viewport.clientHeight;
+      }
+      return Boolean(force);
+    },
+  };
+
+  assert.equal(syncScrollbarGeometry(viewport, instance, 'y'), true);
+  assert.deepEqual(calls, [false, true]);
+  assert.equal(vBar.classes.has('os-scrollbar-auto-hide'), true, 'keeps auto-hide active');
+  assert.equal(vBar.classes.has('os-scrollbar-auto-hide-hidden'), false, 'does not hide active bar');
+  assert.equal(hBar.classes.has('os-scrollbar-auto-hide'), true);
+  assert.equal(hBar.classes.has('os-scrollbar-auto-hide-hidden'), true);
+});
+
+test('syncScrollbarGeometry respects fractional-DPR tolerance and skips hidden viewports', () => {
+  const { syncScrollbarGeometry } = loadOverlayScrollbar({ dpr: 1.25 });
+  const viewport = makeFakeViewport({ clientH: 668, scrollH: 669 });
+  let updates = 0;
+  const instance = {
+    state: () => ({
+      destroyed: false,
+      overflowEdge: { x: 1280, y: 668.4 },
+      overflowAmount: { x: 0, y: 0 },
+      hasOverflow: { x: false, y: false },
+    }),
+    elements: () => ({
+      scrollbarHorizontal: { scrollbar: makeFakeBar() },
+      scrollbarVertical: { scrollbar: makeFakeBar() },
+    }),
+    update: () => {
+      updates += 1;
+      return true;
+    },
+  };
+  assert.equal(syncScrollbarGeometry(viewport, instance, 'y'), false);
+  assert.equal(updates, 0);
+
+  const hidden = makeFakeViewport({ clientW: 0, clientH: 0, scrollH: 2000 });
+  assert.equal(syncScrollbarGeometry(hidden, instance, 'y'), false);
+  assert.equal(updates, 0);
+
+  const sleeping = {
+    ...instance,
+    state: () => ({
+      destroyed: false,
+      sleeping: true,
+      overflowEdge: { x: 1280, y: 668 },
+      overflowAmount: { x: 0, y: 0 },
+      hasOverflow: { x: false, y: false },
+    }),
+  };
+  assert.equal(syncScrollbarGeometry(makeFakeViewport({ clientH: 668, scrollH: 3000 }), sleeping, 'y'), false);
+  assert.equal(updates, 0);
+});
+
+test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-flow margins and .m3-row seams', () => {
+  const DEFAULT_STYLE = {
+    display: 'block',
+    position: 'static',
+    float: 'none',
+    clear: 'none',
+    overflowX: 'visible',
+    overflowY: 'visible',
+    contain: 'none',
+    contentVisibility: 'visible',
+    opacity: '1',
+    containerType: 'normal',
+    containerName: 'none',
+    marginTop: '0px',
+    marginRight: '0px',
+    marginBottom: '0px',
+    marginLeft: '0px',
+    paddingTop: '0px',
+    paddingBottom: '0px',
+    borderTopWidth: '0px',
+    borderBottomWidth: '0px',
+    verticalAlign: 'baseline',
+    gridColumn: 'auto',
+    gridRow: 'auto',
+    alignSelf: 'auto',
+    justifySelf: 'auto',
+  };
+
+  function makeEl(tag, { rect = { left: 0, top: 0, width: 100, height: 40 }, style = {}, attrs = {}, cls = '' } = {}) {
+    const classSet = new Set(cls ? cls.split(/\s+/).filter(Boolean) : []);
+    const attrMap = new Map(Object.entries(attrs));
+    let rectReads = 0;
+    const el = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      style: {},
+      scrollTop: 0,
+      scrollLeft: 0,
+      parentElement: null,
+      children: [],
+      childNodes: [],
+      get firstChild() {
+        return this.childNodes[0] ?? null;
+      },
+      get lastChild() {
+        return this.childNodes.at(-1) ?? null;
+      },
+      get firstElementChild() {
+        return this.children[0] ?? null;
+      },
+      get lastElementChild() {
+        return this.children.at(-1) ?? null;
+      },
+      get nextSibling() {
+        const list = this.parentElement?.childNodes ?? [];
+        return list[list.indexOf(this) + 1] ?? null;
+      },
+      get previousSibling() {
+        const list = this.parentElement?.childNodes ?? [];
+        return list[list.indexOf(this) - 1] ?? null;
+      },
+      get nextElementSibling() {
+        const list = this.parentElement?.children ?? [];
+        return list[list.indexOf(this) + 1] ?? null;
+      },
+      get previousElementSibling() {
+        const list = this.parentElement?.children ?? [];
+        return list[list.indexOf(this) - 1] ?? null;
+      },
+      get className() {
+        return [...classSet].join(' ');
+      },
+      set className(value) {
+        classSet.clear();
+        for (const token of String(value).split(/\s+/).filter(Boolean)) classSet.add(token);
+      },
+      classList: {
+        contains: (name) => classSet.has(name),
+        add: (name) => classSet.add(name),
+        remove: (name) => classSet.delete(name),
+      },
+      get attributes() {
+        return [...attrMap.entries()].map(([name, value]) => ({ name, value }));
+      },
+      getAttribute: (name) => (attrMap.has(name) ? attrMap.get(name) : null),
+      hasAttribute: (name) => attrMap.has(name),
+      setAttribute: (name, value) => attrMap.set(name, String(value)),
+      removeAttribute: (name) => attrMap.delete(name),
+      append(...nodes) {
+        for (const child of nodes) {
+          child.parentElement = this;
+          this.childNodes.push(child);
+          if (child.nodeType === 1) this.children.push(child);
+        }
+        return this;
+      },
+      replaceWith(next) {
+        const parent = this.parentElement;
+        if (!parent) return;
+        next.parentElement = parent;
+        const ci = parent.children.indexOf(this);
+        if (ci >= 0) parent.children.splice(ci, 1, next);
+        const ni = parent.childNodes.indexOf(this);
+        if (ni >= 0) parent.childNodes.splice(ni, 1, next);
+        this.parentElement = null;
+      },
+      contains(target) {
+        let cur = target;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      },
+      getBoundingClientRect() {
+        rectReads += 1;
+        return {
+          left: rect.left,
+          top: rect.top,
+          width: rect.width,
+          height: rect.height,
+          right: rect.left + rect.width,
+          bottom: rect.top + rect.height,
+        };
+      },
+      get rectReads() {
+        return rectReads;
+      },
+      _computed: { ...DEFAULT_STYLE, ...style },
+      getElementsByTagName(selector) {
+        const out = [];
+        const walk = (node) => {
+          for (const child of node.children) {
+            if (selector === '*' || child.tagName === selector.toUpperCase()) out.push(child);
+            walk(child);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      querySelectorAll(selector) {
+        if (selector === '[data-tab-panel]') {
+          return this.getElementsByTagName('*').filter((node) => node.hasAttribute('data-tab-panel'));
+        }
+        if (selector === ':scope > [data-tab-pane]') {
+          return this.children.filter((node) => node.hasAttribute('data-tab-pane'));
+        }
+        if (selector === '.ripple, .os-scrollbar') return [];
+        return [];
+      },
+      cloneNode(deep) {
+        const copy = makeEl(this.tagName, {
+          rect,
+          style: this._computed,
+          attrs: Object.fromEntries(attrMap),
+          cls: this.className,
+        });
+        copy.style = { ...this.style };
+        if (deep) {
+          for (const child of this.children) copy.append(child.cloneNode(true));
+        }
+        return copy;
+      },
+    };
+    return el;
+  }
+
+  const host = makeEl('div', { rect: { left: 0, top: 76, width: 1000, height: 800 } });
+  const source = makeEl('div', { rect: { left: 0, top: -600, width: 1000, height: 2000 } });
+  const header = makeEl('div', { rect: { left: 0, top: -500, width: 1000, height: 600 } });
+  // Out-of-flow hero avatar above viewTop (host.top - 200 = -124)
+  const avatar = makeEl('div', {
+    rect: { left: 16, top: -300, width: 128, height: 128 },
+    style: { position: 'absolute' },
+  });
+  // Off-screen block wrapper whose first/last child margin collapses out
+  const collapsedWrap = makeEl('div', { rect: { left: 0, top: -400, width: 800, height: 40 } });
+  const collapsedInner = makeEl('p', {
+    rect: { left: 0, top: -400, width: 800, height: 40 },
+    style: { marginTop: '16px', marginBottom: '20px' },
+  });
+  collapsedWrap.append(collapsedInner);
+  // Off-screen Tabs bar carrying mb-6
+  const tabs = makeEl('div', {
+    rect: { left: 0, top: -260, width: 800, height: 48 },
+    style: { marginBottom: '24px' },
+  });
+  header.append(avatar, collapsedWrap, tabs);
+
+  // Tab panel with one concealed pane and one visible comments pane
+  const panel = makeEl('div', {
+    rect: { left: 0, top: -200, width: 800, height: 1200 },
+    attrs: { 'data-tab-panel': '' },
+  });
+  const hiddenPane = makeEl('div', {
+    rect: { left: 0, top: 0, width: 800, height: 999 },
+    style: { contentVisibility: 'hidden' },
+    attrs: { 'data-tab-pane': 'uploads' },
+  });
+  const activePane = makeEl('div', {
+    rect: { left: 0, top: -200, width: 800, height: 1200 },
+    attrs: { 'data-tab-pane': 'comments', 'data-tab-pane-active': '' },
+  });
+  const offscreenRow = makeEl('article', {
+    rect: { left: 0, top: -240, width: 800, height: 80 },
+    style: { marginTop: '2px' },
+    cls: 'm3-row',
+    attrs: { 'data-forum-row': 'comment:100' },
+  });
+  const visibleRow = makeEl('article', {
+    rect: { left: 0, top: 200, width: 800, height: 80 },
+    style: { marginTop: '2px' },
+    cls: 'm3-row',
+    attrs: { 'data-forum-row': 'comment:101' },
+  });
+  activePane.append(offscreenRow, visibleRow);
+  panel.append(hiddenPane, activePane);
+  source.append(header, panel);
+
+  const fakeDocument = {
+    createElement: (tag) => makeEl(tag),
+    createTreeWalker(root) {
+      const nodes = [root, ...root.getElementsByTagName('*')];
+      let index = 0;
+      return {
+        get currentNode() {
+          return nodes[index] ?? null;
+        },
+        nextNode() {
+          index += 1;
+          return nodes[index] ?? null;
+        },
+      };
+    },
+  };
+  const { captureVisualClone } = load(
+    'lib/pageSnapshot.ts',
+    {},
+    {
+      document: fakeDocument,
+      NodeFilter: { SHOW_ELEMENT: 1 },
+      getComputedStyle: (el) => el._computed,
+      HTMLElement: Object,
+    },
+  );
+
+  const snapshot = captureVisualClone(source, host);
+  assert.ok(snapshot);
+  const [cloneHeader, clonePanel] = snapshot.node.children;
+  const [avatarSpacer, collapsedSpacer, tabsSpacer] = cloneHeader.children;
+  assert.equal(avatarSpacer.style.display, 'none', 'off-screen absolute element must not inject flow height');
+  assert.equal(collapsedSpacer.style.height, '40px');
+  assert.equal(collapsedSpacer.style.marginTop, '16px', 'collapsed block top margin survives pruning');
+  assert.equal(collapsedSpacer.style.marginBottom, '20px', 'collapsed block bottom margin survives pruning');
+  assert.equal(tabsSpacer.style.height, '48px');
+  assert.equal(tabsSpacer.style.marginBottom, '24px', 'off-screen Tabs mb-6 survives pruning');
+
+  const [hiddenPaneSpacer, cloneActivePane] = clonePanel.children;
+  assert.equal(hiddenPaneSpacer.style.display, 'none', 'concealed tab pane is replaced by a hidden placeholder');
+  assert.equal(hiddenPane.rectReads, 0, 'concealed tab pane never has getBoundingClientRect called');
+
+  const [rowSpacer, survivingRow] = cloneActivePane.children;
+  assert.equal(rowSpacer.classList.contains('m3-row'), true, 'pruned .m3-row keeps m3-row for sibling seams/corners');
+  assert.equal(rowSpacer.style.marginTop, '2px');
+  assert.equal(rowSpacer.style.height, '80px');
+  assert.equal(survivingRow.getAttribute('data-forum-row'), 'comment:101');
+});
+
+test('comfortableAnchorOffset places short rows around the upper third, centers tall rows and clamps at minOffset', () => {
+  const { comfortableAnchorOffset } = load('lib/scrollTo.ts', {
+    '@/lib/appScroller': { getAppScroller: () => null },
+    '@/lib/appearance': { motionTier: () => 'standard', scaledMs: (ms) => ms },
+    '@/lib/tabStrip': { stripProgress: () => (t) => t, STRIP_LAUNCH: 0.5 },
+    '@/lib/utils': { clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)) },
+  });
+  // Short row on desktop viewport (~760px): lands around 34% down (~258px), showing context above.
+  assert.equal(comfortableAnchorOffset(96, 760), 258);
+  // Medium-tall row (~320px): centered vertically (220px) so the full row stays in view.
+  assert.equal(comfortableAnchorOffset(320, 760), 220);
+  // Very tall row (~700px): never pushed above minOffset (88px) so reading starts cleanly below top chrome.
+  assert.equal(comfortableAnchorOffset(700, 760), 88);
+  // Mobile viewport (~640px), short row (~110px): upper third (~218px).
+  assert.equal(comfortableAnchorOffset(110, 640), 218);
+  // Degenerate zero viewport falls back cleanly to minOffset.
+  assert.equal(comfortableAnchorOffset(100, 0), 88);
+});

@@ -1,5 +1,5 @@
 /**
- * Acceptance-probe marks (`scripts/acceptHeroMatrix.py`). Off unless the page sets
+ * Acceptance-probe marks (`tests/browser/heroMatrix.py`). Off unless the page sets
  * `globalThis.__HERO_PROBE__`, so production pays one property read per call site.
  * A mark names the moment a visual response is *written*; the probe pairs it with the
  * compositor frame that presents it to measure input → photons on the trace.

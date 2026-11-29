@@ -74,6 +74,6 @@ Settings debounce a sequence of selection edits and keep the local draft until t
 
 ## Verification
 
-Run `bun run check`. Focused coverage includes `scripts/testMascotPreferences.mjs`, `scripts/testMascotShape.mjs`, `scripts/testPoniesStage.mjs` and `scripts/testPonyChooser.mjs`.
+Run `bun run check`. Focused coverage includes `tests/unit/mascotPreferences.test.mjs`, `tests/unit/mascotShape.test.mjs`, `tests/unit/poniesStage.test.mjs` and `tests/unit/ponyChooser.test.mjs`.
 
 Verify the changed interaction in all relevant motion tiers, with mouse and touch input. Use the [motion system](motion-system.md) for spring roles and watchdogs.

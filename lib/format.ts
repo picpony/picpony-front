@@ -41,7 +41,7 @@
  * No row of any of the three could be checked live: each needs a real staff or user session
  * (`get_dictionary_tag_history` answers 403 to anything else). They were read three different
  * ways, each appending its own `Z`; now there is one parser for them, beside the one for everything
- * else, and both readings are pinned by `scripts/testAdminConsole.mjs`.
+ * else, and both readings are pinned by `tests/unit/adminConsole.test.mjs`.
  *
  * Relative times depend on "now", so text rendered on the server must not contain one — pass
  * `useNow()`'s value (`lib/hooks.ts`), which is `null` until after hydration.

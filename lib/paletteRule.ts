@@ -4,13 +4,13 @@
  * Contracts: docs/design/colour.md#built-in-themes-and-harmony.
  *
  * A PLAIN MODULE: no `'use client'`, no framework imports. Three consumers agree
- * by construction — `scripts/palette.mjs` (builds the ten built-in themes, writes
+ * by construction — `scripts/gen/palette.mjs` (builds the ten built-in themes, writes
  * the CSS), `app/layout.tsx` (derives the custom theme at SSR, so its declarations
  * are in the first byte), `lib/paletteLazy.ts` (re-derives in the browser on a new
  * hex). The basis is **HCT**, the space M3 quotes its numbers in.
  *
  * `primary` is not derived here. A built-in theme's two fills are decided in
- * `scripts/palette.mjs` — the colour guide's hue, at a tone and a share of the
+ * `scripts/gen/palette.mjs` — the colour guide's hue, at a tone and a share of the
  * gamut chosen for the largest area on screen — and the custom palette's light
  * fill is the user's own hex, verbatim. What this module solves from them is the
  * rest: the ramp, `on-primary`, the two inks, and the dark fill where there is no
@@ -93,7 +93,7 @@ export const BRAND_CHROMA = brandSeed.chroma;
 /**
  * The chroma at which a fill is taken to assert a hue, in three places. For a
  * **built-in** theme it is a hard bar — a fill must define a hue (ASSERTION 4,
- * `scripts/palette.mjs`; it is why two characters take a feature other than
+ * `scripts/gen/palette.mjs`; it is why two characters take a feature other than
  * their coat). For the **user's** colour it is no bar — it is where
  * `rampChroma`'s taper saturates: a person choosing grey is not making a
  * mistake, and what a grey becomes is a near-monochrome scheme, a real M3 variant.
@@ -199,14 +199,14 @@ export const LIGHT_INK = 2.9; // the default's own 2.94, floored
 /**
  * A mark on the dark page — tone 6 — needs WCAG 1.4.11's 3:1. Governs
  * `primary-ink` in dark and the custom palette's derived dark fill; deliberately
- * not a built-in theme's dark fill, which `scripts/palette.mjs` decides (and which
+ * not a built-in theme's dark fill, which `scripts/gen/palette.mjs` decides (and which
  * the refined fills all keep above 1.67:1 on this page).
  */
 export const DARK_SEPARATION = 3;
 
 /**
  * The dark fill's step: the same hue, seven tones deeper — the brand's own pair
- * (tone 61 over 54). The built-in themes take it through `scripts/palette.mjs`;
+ * (tone 61 over 54). The built-in themes take it through `scripts/gen/palette.mjs`;
  * the custom palette takes it here, where there is no second hex to read.
  */
 export const DARK_SHIFT = 7;
@@ -356,7 +356,7 @@ function inkTones(
 
 /**
  * A theme's two extra hues. The ten built-ins name theirs from the character's own
- * art (`scripts/palette.mjs`); the custom palette's come from `customAccents`.
+ * art (`scripts/gen/palette.mjs`); the custom palette's come from `customAccents`.
  */
 export interface Accents {
   /**
@@ -399,7 +399,7 @@ export const SPARK_TONE = 50;
  * spanning its role's hue and its fill's (error 22 / 18.8, warning 75.8 / 65.9,
  * success 152 / 155.3) with room either side, and the olive shoulder of
  * `DislikeAnalyzer`'s band (hue 90–111), where every accent tone reads as mud.
- * Inclusive. `scripts/palette.mjs` asserts that each severity still sits inside its
+ * Inclusive. `scripts/gen/palette.mjs` asserts that each severity still sits inside its
  * band, so a retuned severity cannot slip out from under its guard.
  */
 export const HUE_GUARDS = [
@@ -461,7 +461,7 @@ export const SECOND_AREA_CAP = 24;
 /**
  * A built-in second colour's chroma in the dark scheme: its declared tint chroma, or the clear
  * shade its hue allows at the container tone, whichever is more. Read the block above before
- * changing either constant; `scripts/palette.mjs`'s ASSERTION 17 is this same bar, measured on the
+ * changing either constant; `scripts/gen/palette.mjs`'s ASSERTION 17 is this same bar, measured on the
  * emitted hex.
  */
 export function deepSecondChroma(hue: number, chroma: number): number {
@@ -1034,7 +1034,7 @@ export const deriveCustomTheme = (spec: CustomSpec) =>
  * different colours on every read — and `Score`'s arithmetic ranks them as
  * theme sources (`scoreClusters` / `monetPicks`, a port so the chroma floor is
  * ours to set; the arithmetic is quoted below and held to the library's answers
- * in `scripts/testPalette.mjs`):
+ * in `tests/unit/palette.test.mjs`):
  *
  *   - proportion contributes `proportion × 100 × WEIGHT_PROPORTION` (0.7),
  *     where the proportion is a 30° hue-neighbourhood share — a colour is
@@ -1110,7 +1110,7 @@ export const MONET_SEEDS = 4;
 
 /* `Score`'s own arithmetic (`score.js`; its constants are private statics there), ported so the
    chroma floor is ours to set: a colour is credited for its 30° hue neighbourhood's share of the
-   picture and for chroma past the A1 target. `scripts/testPalette.mjs` holds the port to the
+   picture and for chroma past the A1 target. `tests/unit/palette.test.mjs` holds the port to the
    library's answers at Monet's own floor. */
 const TARGET_CHROMA = 48;
 const WEIGHT_PROPORTION = 0.7;

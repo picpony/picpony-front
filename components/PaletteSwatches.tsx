@@ -130,7 +130,7 @@ const labelClass = (selected: boolean) => cn('truncate px-1', selected ? 'text-l
  * **The tiles cannot read the tokens.** Every colour token is the *active* theme's, and
  * eleven of the twelve tiles have to show a theme that is not active — so the hexes come
  * from `lib/generated/themeColors.ts` (the bar) and `lib/generated/themeFaces.ts` (the
- * rest), which `scripts/palette.mjs` writes from the same run that writes the CSS. The
+ * rest), which `scripts/gen/palette.mjs` writes from the same run that writes the CSS. The
  * custom tile reads the fourteen hexes `applyCustomPalette` parks on `<html>` — the same
  * rule, not an exception to it.
  *

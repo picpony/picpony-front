@@ -78,7 +78,7 @@ Do not use bold paragraphs as substitute headings, duplicate local tables of con
 1. Check changed paths, fields, commands and behaviour against source or tests.
 2. Update the owning document, index and source references.
 3. Check English prose, links, anchors, heading levels, tables and code fences.
-4. Run `bun run format:check` and `git diff --check`; include new files in whitespace checks.
+4. Run `bun run format:check` (which checks changed-line whitespace and Prettier); include new files in whitespace checks.
 5. Verify diagrams after changing their text.
 6. Run `bun run check` before a commit. Documentation-only changes do not require an application build or browser regression.
 

@@ -32,11 +32,12 @@ Exact versions and script definitions are in [package.json](package.json).
 | `bun run format` | Format source, styles and config with Prettier (ignores generated/vendored/Markdown) |
 | `bun run check` | Before every commit: whitespace, Prettier, lint, types, unit suites and generated-output checks |
 | `bun run architecture:check` | After changing import directions between `lib/`, `components/` and `app/` |
-| `bun run colors:write`, `bun run motion:write`, `bun run emoji:write` | Regenerate owned output; never hand-edit it |
+| `bun run colors:write`, `bun run motion:write`, `bun run emoji:write`, `bun run icons:write` | Regenerate owned output; never hand-edit it (`colors`, `motion`, `emoji`, `icons` run read-only checks) |
 | `bun run test:hero`, `bun run test:overlays` | After changing image detail, Hero or overlays |
 | `bun run net:audit` | After changing screen reads or prefetch |
-| `bun run test:browser` | Browser regressions |
-| `bun run perf:weight` and relevant probes | Bundle or interaction measurement |
+| `bun run test:browser`, `bun run test:profile-gallery`, `bun run test:card-video` | Production route, profile-gallery and video-card browser regressions |
+| `bun run test:favorites`, `bun run test:security`, `bun run test:sanitize` | Favourites, BBCode/HTML security and sanitizer browser checks |
+| `bun run perf:weight` and relevant probes | Bundle (`/` `/about` `/user/1` by default, or explicit routes) or interaction measurement |
 
 `bun run format:check` runs both `format:whitespace` (rejects trailing whitespace on changed lines, including Markdown) and `format:prettier`.
 
@@ -52,6 +53,8 @@ Exact versions and script definitions are in [package.json](package.json).
 | `lib/hero/` | Image-detail shared-element engine |
 | `lib/route.ts` | Request-line policy and maintenance state |
 | `lib/generated/` | Generated output |
+| `scripts/` | Build (`build/`), generators (`gen/`), audits (`audit/`), probes (`probes/`) and shared tooling (`lib/`) |
+| `tests/` | Node unit/contract suites (`unit/`), browser suites (`browser/`) and shared test helpers (`helpers/`) |
 
 ## Global rules
 

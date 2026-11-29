@@ -732,7 +732,7 @@ export class HeroMotion {
     const to = screenRectToPlaneAt(options.to, this.flight.plane, planeScroll);
     const radii = getFlightRadii(this.flight, direction);
     /* The animation speed reaches the flight here rather than in `constants.ts`, and it must:
-       `scripts/heroPath.mjs` imports that file directly and cannot resolve `lib/appearance`
+       `scripts/gen/heroPath.mjs` imports that file directly and cannot resolve `lib/appearance`
        (it needs `matchMedia`). The scale also has to be applied at all, because the gallery
        card's chrome fade is asserted to stay inside the flight's clock. Sample count stays
        safe across the range (308ms at 缓慢 / 47 intervals = 6.55ms), and the reverse floor is

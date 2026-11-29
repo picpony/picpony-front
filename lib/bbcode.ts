@@ -62,7 +62,7 @@ export function safeColor(raw: string): string | null {
 /**
  * The editor's HTML as BBCode.
  *
- * **Self-contained on purpose**: `scripts/repairSecurityTest.mjs` runs this function's source
+ * **Self-contained on purpose**: `tests/browser/security.mjs` runs this function's source
  * inside a browser page next to the real editor, so every helper lives inside it.
  *
  * Styles are read through the CSSOM, never matched as text: a regex for `color:` also matched

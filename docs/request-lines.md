@@ -83,4 +83,4 @@ Short links are created through `POST /api/v1/share-links`. Visiting `/share.php
 
 ## Verification
 
-Run `bun run check`; routing changes are covered by `scripts/testRouteFallback.mjs`, `scripts/testSiteStatus.mjs`, `scripts/testApiTransport.mjs` and `scripts/testProxyPacing.mjs`. Changes to screen reads also require `bun run net:audit`.
+Run `bun run check`; routing changes are covered by `tests/unit/routeFallback.test.mjs`, `tests/unit/siteStatus.test.mjs`, `tests/unit/apiTransport.test.mjs` and `tests/unit/proxyPacing.test.mjs`. Changes to screen reads also require `bun run net:audit`.

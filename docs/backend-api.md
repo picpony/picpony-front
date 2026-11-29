@@ -44,4 +44,4 @@ Server readers and route handlers use `upstreamOrigin()` from [lib/upstream.serv
 
 ## Verification
 
-Run `bun run check` after transport or adapter changes. The focused suites are `scripts/testApiTransport.mjs`, `scripts/testApiErrors.mjs` and `scripts/testSessionAndTags.mjs`. If reads change, also run `bun run net:audit`.
+Run `bun run check` after transport or adapter changes. The focused suites are `tests/unit/apiTransport.test.mjs`, `tests/unit/apiErrors.test.mjs` and `tests/unit/sessionAndTags.test.mjs`. If reads change, also run `bun run net:audit`.

@@ -35,7 +35,7 @@ import { cn } from '@/lib/utils';
  *
  * **A grey is a legitimate answer.** `rampChroma` tapers its floor as the fill
  * runs out of hue, so a grey lands on a near-monochrome scheme; the hard chroma
- * bar survives only for the ten built-in fills, where `scripts/palette.mjs`
+ * bar survives only for the ten built-in fills, where `scripts/gen/palette.mjs`
  * asserts it.
  *
  * **This dialog names one colour and, under 多色, its 副色相 — one hue the second

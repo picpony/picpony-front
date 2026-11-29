@@ -26,7 +26,7 @@ Filled-button labels, selection discs, badges and previews retain `on-primary`; 
 
 ## Source of truth
 
-[scripts/palette.mjs](../../scripts/palette.mjs) generates default declarations in `app/globals.css`, character palettes in `app/theme-palettes.css` and generated theme data in `lib/generated/`.
+[scripts/gen/palette.mjs](../../scripts/gen/palette.mjs) generates default declarations in `app/globals.css`, character palettes in `app/theme-palettes.css` and generated theme data in `lib/generated/`.
 
 Use HCT for M3 tonal palettes. The categorical `accent-*` scale remains in OKLCH. Role-to-tone mappings follow the referenced M3 token sources; project refinements are explicit below.
 
@@ -40,7 +40,7 @@ Built-in source hues and guide citations live beside `THEMES`. Use the character
 
 ### Dynamic sky palette
 
-`sky` (`天空`) adapts across eight contiguous local-time phases covering 00:00–24:00 (`SKY_PHASES` in [scripts/palette.mjs](../../scripts/palette.mjs); scheduling in `lib/skyPalette.ts`):
+`sky` (`天空`) adapts across eight contiguous local-time phases covering 00:00–24:00 (`SKY_PHASES` in [scripts/gen/palette.mjs](../../scripts/gen/palette.mjs); scheduling in `lib/skyPalette.ts`):
 
 | Phase | Label | Hours | Scheme |
 | --- | --- | --- | --- |
@@ -183,7 +183,7 @@ Use container tones or add an owned token instead of adding alpha to a colour.
 - Element opacity is for motion, `paging-dim` or `disabled-content`, not secondary text weight.
 - Disabled content uses `disabled-content` at 38%; busy controls retain active material.
 
-Owned alpha colours use `rgb(var(--md-sys-color-*-rgb) / alpha)` so Chrome 109 keeps the same opacity. Scrim and on-media channels are scheme-independent. `scripts/palette.mjs` and `paletteBlocksCss` generate on-surface channels beside the source colour for both built-in and custom palettes, including SSR. Keep channel use inside existing tokens and primitives; it does not permit call-site alpha.
+Owned alpha colours use `rgb(var(--md-sys-color-*-rgb) / alpha)` so Chrome 109 keeps the same opacity. Scrim and on-media channels are scheme-independent. `scripts/gen/palette.mjs` and `paletteBlocksCss` generate on-surface channels beside the source colour for both built-in and custom palettes, including SSR. Keep channel use inside existing tokens and primitives; it does not permit call-site alpha.
 
 Filled-field hover composites the on-surface state layer in `fieldset::before`; `::after` remains the focus ring. This preserves the sRGB mix and its opacity transition without a runtime `color-mix()` requirement. Static OKLCH accents retain their source values and receive build-time fallbacks.
 
@@ -227,4 +227,4 @@ The primary family is not subject to the accent's semantic-distance guard. Sever
 4. Add a new role in both root scheme blocks once; subsequent generation maintains it.
 5. Run `bun run check` and inspect both harmony modes, light/dark, custom values and forced colours.
 
-Palette checks cover derivation, contrast, reference harmony, separation and generated output. `scripts/testImageRecommendations.mjs` covers recommendation and quantizer regressions. Moving HCT imports also requires `bun run perf:weight` to confirm that the engine remains outside initial route documents.
+Palette checks cover derivation, contrast, reference harmony, separation and generated output. `tests/unit/imageRecommendations.test.mjs` covers recommendation and quantizer regressions. Moving HCT imports also requires `bun run perf:weight` to confirm that the engine remains outside initial route documents.

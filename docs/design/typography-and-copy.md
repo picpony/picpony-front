@@ -107,7 +107,7 @@ Do not duplicate a completed batch's toast in a second live region. Use `useConf
 
 ## Verification
 
-Run `bun run check`. Rich-text changes use `scripts/testRichText.mjs` and `scripts/testSanitizeHtml.mjs`;
-editor menus, dialogs, selection and motion also use `bun run test:editor`. Renderer geometry
+Run `bun run check`. Rich-text changes use `tests/unit/richText.test.mjs`, `tests/unit/sanitizeHtml.test.mjs` and `tests/unit/bbcodeSecurity.test.mjs`;
+browser sanitization, security and editor menus, dialogs, selection and motion also use `bun run test:sanitize`, `bun run test:security` and `bun run test:editor`. Renderer geometry
 and font changes need browser inspection in both schemes. Follow
 [CSS verification](../css-traps.md) for stylesheet changes.

@@ -23,7 +23,7 @@ import { firstFrameAfter, frameStats, longFrameStats, refreshInterval, round, ty
  * gallery and the image detail the way a hand would, and comes back to /perf with a report.
  *
  * It drives the real code paths with synthetic input — the same events the hero's own browser
- * tests send (`scripts/testHeroInteractions.py`): a press and release on a card (touch on a
+ * tests send (`tests/browser/heroInteractions.py`): a press and release on a card (touch on a
  * touch screen, so the release opens; mouse plus click elsewhere), Escape on the window,
  * `history.back()`, a pointer pull on the detail and a horizontal swipe on its picture. Nothing
  * here reaches into the hero engine; it watches `data-image-hero-state` on `<html>` like the

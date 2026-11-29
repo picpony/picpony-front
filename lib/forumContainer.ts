@@ -2,7 +2,7 @@
  * The container transform, the pure half: its clock, its geometry and the shape of the clip that
  * carries it (`lib/containerTransformPlay.ts` builds the DOM and plays it, for a forum post, a
  * folder and a picture opened from a history row). A module of its own so the numbers are a test
- * (`scripts/testForum.mjs`) rather than a comment.
+ * (`tests/unit/forum.test.mjs`) rather than a comment.
  *
  * **What moves.** One rounded container travels from the list row's rectangle to the post card's
  * (and back); the two contents ride inside it, **anchored at its top left and never scaled** —

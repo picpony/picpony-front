@@ -22,7 +22,7 @@
  * every term is linear, and the encode happens once per pass. The reference carries P3
  * coordinates with mismatched encoding; this deliberately stays in sRGB.
  *
- * `scripts/probeFlutedGlass.mjs` re-renders the same formulas on the CPU to a PNG — a design
+ * `scripts/probes/probeFlutedGlass.mjs` re-renders the same formulas on the CPU to a PNG — a design
  * instrument, not a shader test: it never compiles the GLSL, so a shader change can only be
  * verified in a browser.
  */

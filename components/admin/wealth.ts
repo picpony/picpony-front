@@ -1,5 +1,5 @@
 /**
- * The wealth dialog's rules as plain functions (`scripts/testAdminConsole.mjs`).
+ * The wealth dialog's rules as plain functions (`tests/unit/adminConsole.test.mjs`).
  */
 
 import type { WealthAdjustment } from '@/lib/api/admin';

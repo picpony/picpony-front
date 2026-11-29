@@ -167,7 +167,7 @@ export const FLIGHT_SPRING = { damping: 1, stiffness: 1000 } as const satisfies 
 export const PROGRESS_SPRING = { damping: 1, stiffness: 50 } as const satisfies SpringSpec;
 
 /** The named component springs, each a Compose constant or an owner-tuned docking spring. CSS
- * tokens `--motion-base-spring-<name>` are generated from these (`scripts/motionTokens.mjs`). */
+ * tokens `--motion-base-spring-<name>` are generated from these (`scripts/gen/motionTokens.mjs`). */
 export const COMPONENT_SPRINGS = {
   flight: FLIGHT_SPRING,
   pager: PAGER_SPRING,

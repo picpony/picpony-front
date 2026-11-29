@@ -269,7 +269,7 @@ MasonryGrid owns aspect ratios (clamped to `[0.45, 2.2]` via `clampedCardAspect`
 - Keep one image-ID-keyed flat list across responsive column counts.
 - In a swapping tab, disable grid/skeleton entrance and retain the read key after first selection.
 - `ImageGridSkeleton` renders one centred large `PageLoadingIndicator` (keeping only slot #0's known `seedCover` on a cold folder open) rather than guessed masonry tiles.
-- `PagedImages` reserves placeholder layout before its delayed visibility (pausing hidden tile indicators while deferred) and skips the deferral after an error so pressing 重试 gives immediate feedback.
+- `PagedImages` reserves placeholder layout before its delayed visibility (pausing hidden tile indicators while deferred) and skips the deferral after an error so pressing `重试` gives immediate feedback.
 - A geometry-only record uses `ImagePreview`; do not invent vote counts.
 - Name image cards by `describeImage`, not upload filenames.
 - The grid reads `siteCommentCounts` once per page without delaying cards; pass `siteComments` when already available.

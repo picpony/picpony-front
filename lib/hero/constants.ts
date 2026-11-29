@@ -325,7 +325,7 @@ export const FLIGHT_RETIRE_MS = SPRING_MS.fastEffects;
  * would otherwise re-aim the box over too short a span to sample, reading as a jump rather
  * than a correction. 80ms is under a third of the flight's own clock, so the rebuild still
  * reads as continuing. A base value scaled at the point of use — this file is imported
- * directly by `scripts/heroPath.mjs` and cannot reach `lib/appearance` without pulling
+ * directly by `scripts/gen/heroPath.mjs` and cannot reach `lib/appearance` without pulling
  * `matchMedia` into a Node script.
  */
 export const FLIGHT_REBUILD_MIN_MS = 80;

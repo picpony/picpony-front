@@ -33,7 +33,7 @@ ESLint 9 and several plugins expect a callable `require('minimatch')` or a defau
 - Regenerate with `bun patch` and `bun patch --commit node_modules/minimatch` when changing the pinned version.
 - Do not rely on hand edits in `node_modules`.
 - Remove wrappers after consumers migrate to the named API.
-- `scripts/testToolchain.mjs` verifies entry points, matching, input limits and a glob-driven React lint rule.
+- `tests/unit/toolchain.test.mjs` verifies entry points, matching, input limits and a glob-driven React lint rule.
 
 ## Verification
 

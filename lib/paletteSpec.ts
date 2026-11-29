@@ -14,7 +14,7 @@
  * the documented way of moving the brand (G0-015).
  *
  * **It is no longer a given.** Like the nine characters' fills, the brand's two are decided under
- * direction A (`THEMES` in `scripts/palette.mjs`: the mascot's mane hue, stepped 9.7° toward coral
+ * direction A (`THEMES` in `scripts/gen/palette.mjs`: the mascot's mane hue, stepped 9.7° toward coral
  * to stay clear of 碧琪; the light register; a tone chosen for the largest area on screen) and
  * `npm run colors` asserts that these two literals are exactly what that decision renders — a
  * literal here that drifts from the rule is a failure, not a second opinion.

@@ -1,7 +1,7 @@
 # Generated outputs verified by exact-match scripts (colors / emoji / net:audit)
 lib/generated/
 app/theme-palettes.css
-scripts/netAudit.baseline.json
+scripts/audit/netAudit.baseline.json
 
 # Vendored, minified, provenance and lock/patch artifacts
 public/companions/browserponies.js

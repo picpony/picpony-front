@@ -72,7 +72,7 @@ bun run dev
 
 ## 验证
 
-提交前运行 `bun run check`。浏览器回归使用 `bun run test:browser`；Windows 需要 Edge 与 Python Playwright。
+提交前运行 `bun run check`。浏览器回归使用 `bun run test:browser`；Windows 需要 Edge 与 Python 依赖（见 [tests/browser/requirements.txt](tests/browser/requirements.txt)）。
 
 图片详情和弹层改动还需 `bun run test:hero` 与 `bun run test:overlays`。其他专项检查见 [AGENTS.md](AGENTS.md#stack-and-commands) 和[性能文档](docs/performance.md)。
 

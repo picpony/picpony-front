@@ -43,7 +43,7 @@ Next's `experimental.useOffline` keeps soft navigation, prefetch, RSC fetches an
 
 - `app/manifest.ts` omits `theme_color`; `app/layout.tsx` supplies it from the selected palette cookie.
 - `background_color` controls the installed application's splash.
-- `bun run icons` generates 192 px, 512 px and maskable 512 px icons from the existing mark.
+- `bun run icons:write` generates 192 px, 512 px and maskable 512 px icons from the existing mark; `bun run icons` checks them.
 - Maskable artwork stays inside the 80%-diameter safe circle. Update the mark and generator together.
 
 ## Verification

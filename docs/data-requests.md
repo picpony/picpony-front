@@ -124,7 +124,7 @@ Image detail stays in `lib/detail.ts` because publication is gated by `isDetailD
 - Chrome reads remain counted but are outside the content-round chain. Maintenance and public-blacklist server reads are excluded from `srv`.
 - Visitor tracking is excluded on both layers and disabled in development, automation/headless browsers and signed-in sessions.
 
-`scripts/netAuditActivity.mjs` owns the quiet-window boundary. CDP only observes browser requests, so the fixture server must also tally SSR requests.
+`scripts/lib/netAuditActivity.mjs` owns the quiet-window boundary. CDP only observes browser requests, so the fixture server must also tally SSR requests.
 
 ## Settings synchronization
 
@@ -149,4 +149,4 @@ Add a setting through one registry entry. Mirror SSR-visible values into cookies
 
 Run `bun run check`. Read or prefetch changes also need `bun run net:audit`; paging changes need `bun run net:scroll`.
 
-Focused tests include `scripts/testResources.mjs`, `scripts/testNetAuditActivity.mjs`, `scripts/testSettingsSync.mjs` and `scripts/testPalette.mjs`.
+Focused tests include `tests/unit/resources.test.mjs`, `tests/unit/netAuditActivity.test.mjs`, `tests/unit/settingsSync.test.mjs` and `tests/unit/palette.test.mjs`.

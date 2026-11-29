@@ -154,7 +154,7 @@ export function flyOnRoute(
 }
 
 /** Keeps a running leg as a flight — `flyOnRoute` does for every leg it starts; the registry's
-    own test (`scripts/testFolderTransit.mjs`) does with a stand-in. */
+    own test (`tests/unit/folderTransit.test.mjs`) does with a stand-in. */
 export function trackFlight(
   handle: ContainerHandle,
   how: { key: string; leg: Leg; target: HTMLElement; holdHandoff?: () => boolean },

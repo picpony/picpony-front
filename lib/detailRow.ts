@@ -1,7 +1,7 @@
 import type { ImagePreview, PonyImage } from '@/lib/types/image';
 
 /* Dependency-free on purpose: the shell's `HeroStage` reads it, and `lib/detail.ts` pulls the hero
-   controller in with it (`scripts/testArchitecture.mjs`). */
+   controller in with it (`tests/unit/architecture.test.mjs`). */
 
 /**
  * A list row that already carries everything the detail renders — Derpibooru's search answers

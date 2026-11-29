@@ -154,17 +154,18 @@ Useful scenarios:
 - Missing media, terminal errors, failed preview and late final decode.
 - Keyboard focus, scrollbar continuity and transparency.
 - Stepping by button, key and swipe, including pending pages and video controls.
-- `node scripts/reviewBrowser.mjs --hero-stress` for burst recovery.
+- `bun run test:hero-stress` for burst recovery, `bun run test:hero-visuals` for motion contact sheets, and `bun run test:hero-matrix` for the acceptance matrix (`tests/browser/heroMatrix.py`).
+- `bun run perf:hero-cost`, `bun run perf:hero-open` and `bun run perf:hero-scroll` for targeted Hero main-thread, opening-scroll and compositor-scroll probes.
 
-For a custom probe in PowerShell:
+For a custom probe in PowerShell (or pass `--script=<path>` to `bun run test:browser`):
 
 ```powershell
-$env:HERO_SCRIPT = 'scripts/probeHeroCost.py'
-node scripts/reviewBrowser.mjs --mobile --pull
+$env:HERO_SCRIPT = 'scripts/probes/probeHeroCost.py'
+bun run test:browser --mobile --pull
 $env:HERO_SCRIPT = $null
 ```
 
-`scripts/acceptHeroMatrix.py` is the acceptance harness selected with the same `HERO_SCRIPT` variable. `HERO_BROWSER_CHANNEL=chromium` selects bundled Chromium; `PYTHON` overrides the interpreter.
+All Python hero suites and probes share `tests/browser/lib/runtime.py`: `PICPONY_BROWSER` sets an explicit executable, `HERO_BROWSER_CHANNEL=chromium` selects bundled Chromium (default `msedge`), and `PYTHON` overrides the interpreter.
 
 Use input timestamps and renderer draw/presented-frame evidence. Main-thread rAF gaps alone do not measure compositor smoothness; see [Performance](performance.md#measurement-rules).
 

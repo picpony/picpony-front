@@ -56,11 +56,12 @@ Choose checks for the affected area; run `bun run check` before every commit.
 | Production build and lazy loading | `bun run build`, `bun run perf:weight` |
 | Drawer gestures | `bun run test:drawer` |
 | Tabs, scroll and Back | `bun run net:tabs`, `bun run net:tabnav` |
-| Controls and screen interaction | `bun run test:ui`, `bun run test:browser` |
+| Controls and screen interaction | `bun run test:ui`, `bun run test:browser`, `bun run test:profile-gallery`, `bun run test:card-video` |
+| Favourites and security | `bun run test:favorites`, `bun run test:security`, `bun run test:sanitize` |
 | Image detail, Hero and overlays | `bun run test:hero`, `bun run test:overlays` |
 | Reads and prefetch | `bun run net:audit` |
 
-Windows browser tests require Edge and Python Playwright. CI uses [.github/workflows/browser.yml](../.github/workflows/browser.yml). A dependency graph check does not measure production script weight.
+Windows browser tests require Edge and the Python packages in [tests/browser/requirements.txt](../tests/browser/requirements.txt). CI uses [.github/workflows/browser.yml](../.github/workflows/browser.yml). A dependency graph check does not measure production script weight.
 
 ## Deployment
 
