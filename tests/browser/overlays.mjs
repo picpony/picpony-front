@@ -1,0 +1,100 @@
+/* Real browser regression checks for overlay keyboard contracts and captcha input.
+ * Uses the installed Python Playwright and system Edge; no Next build or real API.
+ * Modal, Select, Popover, Menu, CaptchaModal, SliderCaptcha, overlay hooks and track encoding are real. */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { REPO_ROOT, runComponentBrowserTest } from './lib/harness.mjs';
+
+const virtual = {
+  'next/dynamic': `module.exports=()=>()=>null;`,
+  './ColorPicker': `module.exports=()=>null;`,
+  '@/lib/appearance': `exports.MOTION_SPEED_SCALE={slow:1};exports.motionTier=(category='feedback')=>category==='feedback'?(window.feedbackTier||'off'):'off';exports.scaledMs=x=>x;`,
+  '@/lib/motion': `exports.spring=()=>({});exports.gsap={to:(_,options)=>{const run={killed:false,complete:()=>options.onComplete?.()};window.resetRuns.push(run);return {kill(){run.killed=true;}};}};`,
+  '@/lib/api/picpony': `exports.captchaGet=()=>window.captchaGet();exports.captchaVerify=(id,x,trace)=>window.captchaVerify(id,x,trace);`,
+  'react-icons/md': `const React=require('react');module.exports=new Proxy({}, {get:()=>props=>React.createElement('svg',props)});`,
+  './IconButton': `const React=require('react');module.exports=({icon,dismiss,variant,tooltip,...props})=>React.createElement('button',{type:'button',...props},icon);`,
+  './Button': `const React=require('react');module.exports=({children,variant,icon,...props})=>React.createElement('button',{type:'button',...props},children);`,
+  './Spinner': `const React=require('react');module.exports=()=>React.createElement('span',{'role':'status'},'Loading');`,
+  './LoadingIndicator': `const React=require('react');const stub=({variant,size,tone,label,decorative,paused,settled,instantHide,quiet,delay,autoPause,responsive,holdFooter,indicatorSize,...rest})=>React.createElement('div',rest);module.exports=Object.assign(stub,{default:stub,MediaLoadingPlaceholder:stub,PageLoadingIndicator:stub});`,
+  './Skeleton': `const React=require('react');module.exports=props=>React.createElement('div',props);`,
+  './ErrorRetry': `const React=require('react');module.exports=({title,onRetry,retryLabel})=>React.createElement('div',null,title,React.createElement('button',{onClick:onRetry},retryLabel));`,
+};
+
+const entry = `
+import React, {useRef,useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {flushSync} from 'react-dom';
+import Modal from '@/components/Modal';
+import Select from '@/components/Select';
+import Menu from '@/components/Menu';
+import CaptchaModal from '@/components/CaptchaModal';
+import {useOverlayLayer} from '@/lib/overlay';
+window.calls=[]; window.getCalls=0; window.failGet=true; window.verifySuccess=true; window.resetRuns=[];
+window.captchaGet=async()=>{
+  window.getCalls++;
+  if(window.failGet) throw new Error('offline');
+  return {id:'fixture-challenge-'+window.getCalls,kind:'slider',background:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="310" height="155"/>',piece:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"/>',y:30,width:310,height:155,piece_width:50,piece_height:50,expires_in:300};
+};
+window.captchaVerify=async(id,x,trace)=>{
+  window.calls.push({id,x,trace});
+  if(window.pendingVerify) await new Promise(resolve=>window.resolveVerify=resolve);
+  if(!window.verifySuccess) throw Object.assign(new Error('校验未通过'),{status:403,code:'CAPTCHA_MISMATCH'});
+  return {proof:'fixture-token',expires_in:120};
+};
+function App(){
+  const [outer,setOuter]=useState(false),[inner,setInner]=useState(false),[menu,setMenu]=useState(false);
+  const [captcha,setCaptcha]=useState(false),[value,setValue]=useState('a'),[rerenders,setRerenders]=useState(0);
+  const [drawer,setDrawer]=useState(false),[detail,setDetail]=useState(false),[allowEscape,setAllowEscape]=useState(true);
+  const [loose,setLoose]=useState(false),[login,setLogin]=useState(false);
+  const menuAnchor=useRef(null), drawerRef=useRef(null),detailRef=useRef(null),backRef=useRef(null),looseRef=useRef(null);
+  useOverlayLayer(drawer,drawerRef,{onClose:()=>setDrawer(false)});
+  useOverlayLayer(detail,detailRef,{onClose:()=>setDetail(false),additionalRefs:[backRef]});
+  useOverlayLayer(loose,looseRef,{onClose:()=>setLoose(false),containFocus:false});
+  window.rerender=()=>flushSync(()=>setRerenders(n=>n+1));
+  window.setInnerEscape=value=>flushSync(()=>setAllowEscape(value));
+  window.openBoth=()=>flushSync(()=>{setOuter(true);setInner(true)});
+  return <>
+    <header><button onClick={()=>setLogin(true)}>Chrome login</button></header>
+    <main inert={drawer||detail||loose}>
+      <button onClick={()=>setOuter(true)}>Open modal</button>
+      <button onClick={()=>setCaptcha(true)}>Open captcha</button>
+      <button onClick={()=>setDrawer(true)}>Open drawer</button>
+      <button onClick={()=>setDetail(true)}>Open detail</button>
+      <button onClick={()=>setLoose(true)}>Open loose</button>
+      <button id="outside">Outside</button>
+    </main>
+    {loose&&<section ref={looseRef} tabIndex={-1} role="dialog" aria-label="Loose"><button>Loose first</button><button onClick={()=>setLoose(false)}>Loose close</button></section>}
+    <Modal isOpen={login} onClose={()=>setLogin(false)} title="Login" hideCloseButton><button>Login action</button></Modal>
+    {drawer&&<aside ref={drawerRef} tabIndex={-1} role="dialog" aria-label="Drawer"><button>Drawer first</button><button onClick={()=>setDrawer(false)}>Drawer close</button></aside>}
+    {detail&&<><section ref={detailRef} tabIndex={-1} role="dialog" aria-label="Detail"><button>Detail first</button></section><button ref={backRef} onClick={()=>setDetail(false)}>Detail back</button></>}
+    <Modal isOpen={outer} onClose={()=>setOuter(false)} title="Outer" hideCloseButton>
+      <button>First</button><button tabIndex={-1}>Not tabbable</button><button disabled>Disabled</button>
+      <Select value={value} onChange={setValue} options={[{value:'a',label:'Alpha'},{value:'b',label:'Beta'}]} aria-label="Choice" />
+      <button ref={menuAnchor} onClick={()=>setMenu(true)}>Menu</button>
+      <Menu open={menu} onClose={refocus=>{setMenu(false);if(refocus)menuAnchor.current?.focus()}} anchorRef={menuAnchor} aria-label="Actions" items={[{value:'item',label:'Menu action'}]} onSelect={()=>setMenu(false)}/>
+      <button onClick={()=>setInner(true)}>Open inner</button><div id="real-editor"/><button>Last</button><span>{rerenders}</span>
+      <Modal isOpen={inner} onClose={()=>setInner(false)} title="Inner" hideCloseButton closeOnEscape={allowEscape}><button>Inner action</button></Modal>
+    </Modal>
+    <CaptchaModal isOpen={captcha} onClose={()=>setCaptcha(false)} onVerify={token=>{window.verified=token;setCaptcha(false)}}/>
+  </>;
+}
+createRoot(document.getElementById('root')).render(<App/>);`;
+
+const html = `<!doctype html><html><body><style>
+  :root{--z-dialog:100;--z-popover:200}body{font-family:sans-serif}button{padding:10px;margin:3px}.fixed{position:fixed}.inset-0{inset:0}.z-dialog{z-index:100}.z-popover{z-index:200}.bg-scrim-veil{background:#8888}[role=dialog]{background:white;padding:20px;max-width:500px;margin:20px}.cursor-grab,.cursor-grabbing{width:50px;height:40px;border:1px solid;position:relative}.max-w-78{width:310px}img{width:310px;height:155px}.relative{position:relative}
+</style><div id="root"></div><script src="/app.js"></script></body></html>`;
+
+const editorBundle = readFileSync(path.join(REPO_ROOT, 'node_modules/@wangeditor/editor/dist/index.js'));
+
+await runComponentBrowserTest({
+  entry,
+  virtual,
+  packages: { overlayscrollbars: 'overlayscrollbars/overlayscrollbars.cjs.js' },
+  ignoreCssAndJson: false,
+  html,
+  routes: {
+    '/editor.js': { contentType: 'text/javascript; charset=utf-8', body: editorBundle },
+  },
+  pyScript: path.join(import.meta.dirname, 'overlays.py'),
+  filename: 'overlays-bundle',
+});

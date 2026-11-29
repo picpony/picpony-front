@@ -49,7 +49,9 @@ export default function BadgeEditDialog({
   return (
     <Modal
       isOpen={open}
-      onClose={() => { if (!saving) onClose(); }}
+      onClose={() => {
+        if (!saving) onClose();
+      }}
       closeOnEscape={!saving}
       title="编辑徽章"
       maxWidth="md"

@@ -78,7 +78,9 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
 
   useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }), []);
 
-  const read = useResource(tagSuggestions, keyword ? { keyword } : SKIP, { keepPrevious: 'group-tag-field' });
+  const read = useResource(tagSuggestions, keyword ? { keyword } : SKIP, {
+    keepPrevious: 'group-tag-field',
+  });
   const options = useMemo<TagSuggestion[]>(
     () => (keyword ? (read.data ?? []) : []).filter((tag) => !chosen.has(tag.en.toLowerCase())).slice(0, 10),
     [keyword, read.data, chosen],
@@ -121,7 +123,9 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
     onSelect: (tag) => {
       /* Typed tags before the one being looked up go in with the pick: 「pony, flutt」 then a
          pick of fluttershy adds both. */
-      const earlier = splitTags(text).slice(0, -1).filter((typed) => !HAN.test(typed));
+      const earlier = splitTags(text)
+        .slice(0, -1)
+        .filter((typed) => !HAN.test(typed));
       onAdd([...earlier, tag.en.toLowerCase()]);
       reset();
       setHint(null);

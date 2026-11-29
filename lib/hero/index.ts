@@ -14,6 +14,7 @@ import type {
   HeroNavigation,
   HeroOpenIntent,
   HeroRouteRegistration,
+  ImageHeroSnapshot,
 } from './types';
 
 export type {
@@ -46,16 +47,20 @@ export {
 } from './runtime';
 export { findImageHeroCardLink } from './dom';
 export { warmImageHeroFrame } from './frameCache';
-export { isScrollLikelyActive } from './input';
+export { isScrollLikelyActive, isScrollMoving } from './input';
 export { publishWhenHeroSettled } from './publish';
-export {
-  canAnimateImageHero,
-  prepareImageHero,
-  warmImageHero,
-  warmImageHeroSource,
-} from './media';
+export { canAnimateImageHero, prepareImageHero, warmImageHero, warmImageHeroSource } from './media';
 
 // --- Intents -------------------------------------------------------------
+
+/** A press on a card: pre-mount its Stage for the click that may follow (`armOpen`). */
+export function armImageHeroOpen(snapshot: ImageHeroSnapshot, source: HTMLElement, pointerType?: string) {
+  return imageHeroController.armOpen(snapshot, source, pointerType);
+}
+
+export function disarmImageHeroOpen() {
+  imageHeroController.disarmOpen();
+}
 
 export function requestImageHeroOpen(intent: HeroOpenIntent) {
   return imageHeroController.requestOpen(intent);
@@ -99,11 +104,7 @@ export function markImageHeroRouteResolvedWithoutMedia(surfaceId: string) {
   imageHeroController.markRouteResolvedWithoutMedia(surfaceId);
 }
 
-export function bindImageHeroDismissGesture(
-  surfaceId: string,
-  canStart: () => boolean,
-  navigation: HeroNavigation,
-) {
+export function bindImageHeroDismissGesture(surfaceId: string, canStart: () => boolean, navigation: HeroNavigation) {
   return imageHeroController.bindRouteDismiss(surfaceId, canStart, navigation);
 }
 
@@ -116,6 +117,11 @@ export function getImageHeroOrigin(imageId: number) {
 /** True once no transition is holding back detail content. */
 export function isImageHeroPublicationQuiet() {
   return imageHeroController.isPublicationQuiet();
+}
+
+/** The detail's body may mount now — see `HeroController.isDetailBodyPublishable`. */
+export function isImageHeroDetailBodyPublishable() {
+  return imageHeroController.isDetailBodyPublishable();
 }
 
 /** True when this image's detail data may be shown without disturbing a flight. */

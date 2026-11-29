@@ -1,16 +1,17 @@
 'use client';
 
 import { type ReactNode, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { DURATION, EASE } from '@/lib/motionTokens';
+import { STAGGER, TRAVEL_PX } from '@/lib/motionTokens';
+import { surfaceArrival } from '@/lib/springTiming';
 import { entranceMotion, motionTier, scaledMs } from '@/lib/appearance';
 import { routeTransitActive } from '@/lib/pageTransit';
 
 interface RevealProps {
   children: ReactNode;
   className?: string;
-  /** Seconds between each direct child (default 0.06). */
+  /** Seconds between each direct child (default `STAGGER.step`, the gallery cascade's). */
   stagger?: number;
-  /** Initial vertical offset in px (default 16). */
+  /** Initial vertical offset in px (default `TRAVEL_PX.standard`). */
   distance?: number;
   /** Delay in seconds before the sequence starts. */
   delay?: number;
@@ -46,8 +47,8 @@ const onServer = () => false;
 export default function Reveal({
   children,
   className,
-  stagger = 0.06,
-  distance = 16,
+  stagger = STAGGER.step,
+  distance = TRAVEL_PX.standard,
   delay = 0,
 }: RevealProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -70,29 +71,38 @@ export default function Reveal({
     if (tier === 'off') return;
 
     /* Reduced tier: half the rise (the same 8px the other entrances take), no
-       stagger — the cascade is the performance. */
+       stagger — the cascade is the performance. The spread is capped as the gallery's is
+       (`STAGGER.max`), so a long block never trails in. */
     const reduced = tier === 'reduced';
     const rise = reduced ? distance / 2 : distance;
     const step = reduced ? 0 : stagger;
-    /* `long`, the enters-the-screen duration. */
-    const duration = scaledMs(DURATION.long * 1000, 'entrance');
+    /* Each child arrives as a surface does (`surfaceArrival`): the rise on the default spatial
+       spring, the fade on the default effects one — two animations, since an opacity on an
+       under-damped spring is clipped above 1. Both start together, after the child's turn. */
+    const { spatial, effects } = surfaceArrival('default', 'entrance');
 
-    const running = [...root.children].map((child, index) =>
-      (child as HTMLElement).animate(
-        [
-          { opacity: 0, visibility: 'hidden', transform: `translateY(${rise}px)` },
-          { opacity: 1, visibility: 'visible', transform: 'none' },
-        ],
-        {
-          duration,
-          delay: scaledMs((delay + index * step) * 1000, 'entrance'),
-          easing: EASE.decelerate,
-          /* `backwards`, so the start state holds through the delay — without
-             it a staggered child sits at rest until its turn, then jumps. */
-          fill: 'backwards',
-        },
-      ),
-    );
+    const running = [...root.children].flatMap((child, index) => {
+      const el = child as HTMLElement;
+      /* `backwards`, so the start state holds through the delay — without it a staggered child
+         sits at rest until its turn, then jumps. */
+      const at = {
+        delay: scaledMs((delay + Math.min(index * step, STAGGER.max)) * 1000, 'entrance'),
+        fill: 'backwards' as const,
+      };
+      return [
+        el.animate(
+          [
+            { opacity: 0, visibility: 'hidden' },
+            { opacity: 1, visibility: 'visible' },
+          ],
+          { ...effects, ...at },
+        ),
+        el.animate([{ transform: `translateY(${rise}px)` }, { transform: 'none' }], {
+          ...spatial,
+          ...at,
+        }),
+      ];
+    });
 
     return () => {
       for (const animation of running) animation.cancel();

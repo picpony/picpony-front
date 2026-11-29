@@ -1,20 +1,15 @@
 'use client';
 
-import {
-  useState,
-  useEffect,
-  useLayoutEffect,
-  useCallback,
-  useRef,
-  useSyncExternalStore,
-} from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { MdCheckCircle, MdError, MdInfo, MdWarning } from 'react-icons/md';
-import { DURATION, EASE } from '@/lib/motionTokens';
+import { MdCheckCircle, MdError, MdInfo, MdWarning } from '@/components/icons/shell';
+import { HANDOFF_MS, TRAVEL_PX } from '@/lib/motionTokens';
+import { SPRING_MS } from '@/lib/spring';
 import { motionTier, scaledMs } from '@/lib/appearance';
-import { springTiming } from '@/lib/springTiming';
+import { springTiming, surfaceArrival } from '@/lib/springTiming';
 import { ICON } from '@/lib/icons';
 import { cn } from '@/lib/utils';
+import Button from './Button';
 
 import { subscribeToasts, type ToastListener, type ToastNotice, type ToastType } from '@/lib/toast';
 
@@ -96,7 +91,12 @@ export function ToastContainer() {
         if (same) {
           return prev.map((item) =>
             item === same
-              ? { ...item, action: toast.action, duration: toast.duration, version: item.version + 1 }
+              ? {
+                  ...item,
+                  action: toast.action,
+                  duration: toast.duration,
+                  version: item.version + 1,
+                }
               : item,
           );
         }
@@ -151,9 +151,15 @@ export function ToastContainer() {
   );
 }
 
+/** The stack closes up this long into the card's FastEffects fade (ms at the default speed), with
+ *  the card about two thirds gone, so the gap closes behind it rather than under it. A lag
+ *  between two parts of one gesture, not a duration, so it is not a step on the scale. */
+const COLLAPSE_LAG_MS = HANDOFF_MS;
+
 function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number) => void }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const running = useRef<Animation[]>([]);
+  const clipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leaving = useRef(false);
   /** The action is hovered or focused: the reading time waits. */
   const [held, setHeld] = useState(false);
@@ -166,18 +172,32 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
     const card = wrapRef.current?.firstElementChild as HTMLElement | null;
     const tier = motionTier('overlay');
     if (!card || tier === 'off') return;
-    /* A short drop from under the app bar, with the shared 8px travel under reduced
-       motion. Only the arrival owns these frames. */
-    const enter = card.animate(
-      [
-        { transform: `translateY(${tier === 'reduced' ? -8 : -16}px)`, opacity: 0 },
-        { transform: 'none', opacity: 1 },
-      ],
-      { duration: scaledMs(DURATION.long * 1000, 'overlay'), easing: EASE.decelerate, fill: 'backwards' },
+    /* A short drop from under the app bar, with the shared small travel under reduced motion.
+       Only the arrival owns these frames. A toast is a small surface, so it arrives as the menu
+       does (`surfaceArrival('fast')`): the drop on the fast spatial spring, with its give, the
+       fade on fast effects — two animations, since an opacity on an under-damped spring is
+       clipped above 1. */
+    const arrival = surfaceArrival('fast', 'overlay');
+    const travel = tier === 'reduced' ? TRAVEL_PX.small : TRAVEL_PX.standard;
+    const enter = card.animate([{ transform: `translateY(${-travel}px)` }, { transform: 'none' }], {
+      ...arrival.spatial,
+      fill: 'backwards',
+    });
+    const fadeIn = card.animate([{ opacity: 0 }, { opacity: 1 }], {
+      ...arrival.effects,
+      fill: 'backwards',
+    });
+    running.current.push(fadeIn);
+    fadeIn.finished.then(
+      () => fadeIn.cancel(),
+      () => {},
     );
     running.current.push(enter);
     // The ordinary styles are the resting pose; no layer stays promoted while it is read.
-    enter.finished.then(() => enter.cancel(), () => {});
+    enter.finished.then(
+      () => enter.cancel(),
+      () => {},
+    );
     const list = running.current;
     return () => {
       for (const animation of list) animation.cancel();
@@ -198,24 +218,43 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
     const wrapHeight = wrap.offsetHeight;
     const pose = getComputedStyle(card);
     const from = { transform: pose.transform, opacity: pose.opacity };
-    /* FastEffects, as every small surface leaves (the menu, the tooltip, the drawer closing): it
-       starts on the frame after the dismissal. The emphasized accelerate it left on held still for
-       its first 80ms. */
-    const leaveTiming = springTiming('fastEffects', 'overlay');
+    /* `SnackbarHost`'s `FadeInFadeOutWithScale`: the transform keeps its arrival spring
+       (FastSpatial) on the way out and only the opacity rides FastEffects — one spec per
+       property in both directions. Two animations, since an opacity on an under-damped spring is
+       clipped above 1. Both start on the frame after the dismissal. */
+    const leaveSpatial = springTiming('fastSpatial', 'overlay');
+    const leaveFade = springTiming('fastEffects', 'overlay');
     running.current.forEach((animation) => animation.cancel());
-    const exit = card.animate([from, { transform: 'translateY(-8px)', opacity: 0 }], {
-      ...leaveTiming,
+    const exit = card.animate([{ transform: from.transform }, { transform: `translateY(${-TRAVEL_PX.small}px)` }], {
+      ...leaveSpatial,
       fill: 'forwards',
     });
-    /* Closing the gap is the same response as the departing card. It begins 40ms into the fade,
-       with the card two thirds gone, so the stack closes up behind it rather than under it. */
+    const fadeOut = card.animate([{ opacity: from.opacity }, { opacity: 0 }], {
+      ...leaveFade,
+      fill: 'forwards',
+    });
+    /* Closing the gap is the toasts below re-placing, so it is the layout spring — they dock into
+       the departed card's slot. It begins a moment into the fade, with the card mostly gone, so
+       the stack closes up behind it rather than under it. Clip only once collapse starts so
+       resting elevation (`shadow-e3`) and arrival/departure travel are never sheared at the edges. */
+    const collapseDelay = scaledMs(COLLAPSE_LAG_MS, 'overlay');
+    if (collapseDelay > 0) {
+      clipTimer.current = setTimeout(() => {
+        wrap.style.overflow = 'hidden';
+      }, collapseDelay);
+    } else {
+      wrap.style.overflow = 'hidden';
+    }
     const collapse = wrap.animate([{ height: `${wrapHeight}px` }, { height: '0px' }], {
-      ...leaveTiming,
-      delay: scaledMs(40, 'overlay'),
+      ...springTiming('layout', 'overlay'),
+      delay: collapseDelay,
       fill: 'forwards',
     });
-    running.current = [exit, collapse];
-    collapse.finished.then(() => onGone(toast.id), () => {});
+    running.current = [exit, fadeOut, collapse];
+    collapse.finished.then(
+      () => onGone(toast.id),
+      () => {},
+    );
   }, [onGone, toast.id]);
 
   /* Reading time is not motion, so only the entrance goes through `scaledMs`. Restarted
@@ -227,12 +266,13 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
       return;
     }
     if (held) return;
-    const timer = setTimeout(leave, scaledMs(DURATION.long * 1000, 'overlay') + toast.duration);
+    const timer = setTimeout(leave, scaledMs(SPRING_MS.fastSpatial, 'overlay') + toast.duration);
     return () => clearTimeout(timer);
   }, [held, leave, toast.duration, toast.leaving, toast.version]);
 
   useEffect(
     () => () => {
+      if (clipTimer.current !== null) clearTimeout(clipTimer.current);
       for (const animation of running.current) animation.cancel();
     },
     [],
@@ -241,7 +281,7 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
   const style = severityStyles[toast.type];
 
   return (
-    <div ref={wrapRef} className="max-w-full overflow-hidden">
+    <div ref={wrapRef} className="max-w-full">
       <div
         /* M3's snackbar, by its own tokens: extra-small corner (4dp), `body-medium`
            for the message, elevation level 3, and a cap so a long sentence wraps.
@@ -251,7 +291,7 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
            dark chip or a light one depending on the theme. */
         className={cn(
           style.bg,
-          'text-on-fill mb-3 flex max-w-140 min-h-12 items-center gap-3 rounded-xs py-2 pl-4 shadow-e3',
+          'text-on-fill mb-3 flex max-w-140 min-h-12 items-center gap-3 rounded-xs py-2 pl-4 shadow-e3 forced-boundary',
           toast.action ? 'pr-2' : 'pr-4',
         )}
       >
@@ -262,17 +302,11 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
           {toast.message}
         </span>
         {toast.action && (
-          /* Hand-built rather than `Button`: the action's ink is `on-fill` on a fill
-             tone, a pairing no `Button` variant carries, and a variant plus a colour
-             override emits two colour utilities. Everything else is the primitives'
-             vocabulary — state layer, ripple, and the ring drawn inward in the white
-             every fill tone carries (the media role is that same scheme-independent
-             white, and the only inward white ring the system has). */
-          <button
-            type="button"
-            data-ripple=""
+          <Button
+            size="xs"
+            variant="on-fill"
             aria-describedby={`toast-${toast.id}`}
-            className="state-layer text-label-l touch-size pointer-events-auto relative h-10 shrink-0 cursor-pointer overflow-hidden rounded-full px-3 focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-on-media"
+            className="touch-size pointer-events-auto rounded-xs"
             onPointerEnter={() => setHeld(true)}
             onPointerLeave={() => setHeld(false)}
             onFocus={() => setHeld(true)}
@@ -283,7 +317,7 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
             }}
           >
             {toast.action.label}
-          </button>
+          </Button>
         )}
       </div>
     </div>

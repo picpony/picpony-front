@@ -56,7 +56,11 @@ export default function SubscribeButton({
   const listed = Boolean(subscription);
 
   /* What a finished press established, for this session, until the list says the same. */
-  const [settled, setSettled] = useState<{ token: string; subscribed: boolean; tagName: string } | null>(null);
+  const [settled, setSettled] = useState<{
+    token: string;
+    subscribed: boolean;
+    tagName: string;
+  } | null>(null);
   if (settled && (settled.token !== token || settled.subscribed === listed)) setSettled(null);
   const subscribed = settled ? settled.subscribed : listed;
   const tagName = subscription?.tagName ?? settled?.tagName ?? tag;
@@ -92,7 +96,7 @@ export default function SubscribeButton({
     const name = tagName;
     const confirmed = await confirm({
       title: '确认取消订阅',
-      message: `确定要取消订阅标签「${name}」吗？取消后不再追踪它的新图片。`,
+      message: `确定要取消订阅标签「${name}」吗？`,
     });
     if (!confirmed) return;
     setBusy(true);
@@ -132,11 +136,17 @@ export default function SubscribeButton({
         loading={busy || (!subscribed && (waiting || !ready))}
         onClick={() => void (subscribed ? unsubscribe() : subscribe())}
       >
-        <span className="grid">
-          <span aria-hidden={!subscribed || undefined} className={cn('col-start-1 row-start-1', !subscribed && 'invisible')}>
+        <span className="grid place-items-center">
+          <span
+            aria-hidden={!subscribed || undefined}
+            className={cn('col-start-1 row-start-1', !subscribed && 'invisible')}
+          >
             已订阅
           </span>
-          <span aria-hidden={subscribed || undefined} className={cn('col-start-1 row-start-1', subscribed && 'invisible')}>
+          <span
+            aria-hidden={subscribed || undefined}
+            className={cn('col-start-1 row-start-1', subscribed && 'invisible')}
+          >
             订阅
           </span>
         </span>

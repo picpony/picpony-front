@@ -1,11 +1,10 @@
 'use client';
 
 import { useState } from 'react';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import PageHeader from '@/components/PageHeader';
-import Skeleton from '@/components/Skeleton';
 import { useSession } from '@/lib/hooks';
 import MessagesScreen from './MessagesScreen';
-import { ListRowsSkeleton } from './Skeletons';
 
 /**
  * /messages. The screen is split by what it holds — `MessagesScreen` (tabs, the choice of tab,
@@ -25,14 +24,16 @@ export default function MessagesPage() {
   const { token, ready } = useSession();
   const [account, setAccount] = useState({ token, generation: 0 });
   if (account.token !== token) {
-    setAccount({ token, generation: account.token === null ? account.generation : account.generation + 1 });
+    setAccount({
+      token,
+      generation: account.token === null ? account.generation : account.generation + 1,
+    });
   }
   if (!ready) {
     return (
       <div className="mx-auto max-w-4xl">
         <PageHeader title="消息" />
-        <Skeleton aria-hidden="true" className="mb-3 h-12 w-full rounded-sm" />
-        <ListRowsSkeleton />
+        <PageLoadingIndicator size="page" holdFooter delay={160} label="正在读取登录状态…" />
       </div>
     );
   }

@@ -12,53 +12,49 @@ import SectionHeading from '@/components/SectionHeading';
 import Skeleton from '@/components/Skeleton';
 import { showToast } from '@/components/Toast';
 import { useConfirm, usePrompt } from '@/components/ConfirmDialog';
-import { formatDateTime, parseBackendUtcTime } from '@/lib/format';
+import { formatDateTime, parseBackendTime } from '@/lib/format';
 import { copyText } from '@/lib/utils';
 import * as adminApi from '@/lib/api/admin';
-import * as siteApi from '@/lib/api/adminSiteTools';
 import DeveloperSiteTools from './siteTools/DeveloperSiteTools';
 import SectionHeader from './SectionHeader';
 import { AdminForm, AdminNote } from './AdminForm';
 import { AdminListAnchor, AdminPager, usePagedRows } from './paging';
-import { adminData, adminList, defineAdminQuery, retryError, tableError, useAdminQuery } from './queries';
+import { defineAdminQuery, retryError, tableError, useAdminQuery } from './queries';
 import { useAdminMutation } from './useAdminMutation';
 import type { AdminPanelProps } from './registry';
 
-interface DeveloperUser {
-  id: number;
-  username: string;
-  email?: string | null;
-  api_key?: string | null;
-  derpi_username?: string | null;
-  created_at?: string | null;
-  is_developer?: number | boolean | null;
-  is_developer_banned?: number | boolean | null;
-  role?: string;
-}
+type DeveloperUser = adminApi.DeveloperUser;
 
-const on = (value: unknown) => value === true || Number(value) === 1;
-
-const passwordQuery = defineAdminQuery<{ password: string; updatedAt: string }>('developer-password', async (token, signal) => {
+/* Revealing the password is a POST the backend audits; this panel is where an administrator asks
+   for it, so opening the panel is the request. */
+const passwordQuery = defineAdminQuery<{
+  password: string;
+  updatedAt: string;
+  expiresAt: string;
+  generation: number;
+}>('developer-password', async (token, signal) => {
   const data = await adminApi.adminGetDeveloperPassword(token, signal);
-  adminData(data, undefined, '维护密码');
-  if (typeof data.password !== 'string') throw new Error('维护密码加载失败');
-  return { password: data.password, updatedAt: typeof data.updated_at === 'string' ? data.updated_at : '' };
+  return {
+    password: data.password,
+    updatedAt: data.updated_at ?? '',
+    expiresAt: data.expires_at ?? '',
+    generation: data.generation,
+  };
 });
 
-const usersQuery = defineAdminQuery<DeveloperUser[]>('developer-users', async (token, signal) => {
-  const data = await adminApi.adminGetDeveloperUsers(token, signal);
-  return adminList<DeveloperUser>(data, 'users', '开发者列表');
-});
+const usersQuery = defineAdminQuery<DeveloperUser[]>('developer-users', (token, signal) =>
+  adminApi.adminGetDeveloperUsers(token, signal),
+);
 
-/**
- * The password's `updated_at` is written in UTC — the original console appends `Z` before
- * converting (`loadDeveloperSettings`) — unlike the Beijing time the backend writes elsewhere: one
- * of the three UTC columns `lib/format.ts` reads with `parseBackendUtcTime`.
- */
+/** The developer-access revision a change to a listed account names (the list's own row). */
+const accessRevision = (token: string, userId: number) =>
+  usersQuery.peek(token).data?.find((row) => row.id === userId)?.developer_access.revision ?? 0;
+
+/** A stamp with its offset, printed in Beijing time. */
 function utcTime(value: string): string {
   const text = value.trim();
   if (!text) return '';
-  const date = parseBackendUtcTime(text);
+  const date = parseBackendTime(text);
   return date ? formatDateTime(date) : text;
 }
 
@@ -91,24 +87,38 @@ export default function DeveloperTab({ token, viewerId, role, openTab }: AdminPa
       showToast('已复制维护密码', 'success');
       return;
     }
-    void prompt({ title: '复制维护密码', label: '维护密码', defaultValue: value, message: '无法自动复制，请手动复制。', confirmLabel: '完成', allowEmpty: true, rows: 1 });
+    void prompt({
+      title: '复制维护密码',
+      label: '维护密码',
+      defaultValue: value,
+      message: '无法自动复制，请手动复制。',
+      confirmLabel: '完成',
+      allowEmpty: true,
+      rows: 1,
+    });
   };
 
   const rotate = () =>
     confirmThen(
       '确认更新维护密码',
-      '确定要立即更新维护密码吗？当前密码会马上失效，已告知他人的旧密码将无法再开启开发者模式。',
+      '确定要立即更新维护密码吗？当前密码将立即失效，原密码无法再开启开发者模式。',
       () =>
         void rotateMutation.run(
-          () => adminApi.adminRefreshDeveloperPassword(token),
+          async () => {
+            const generation = passwordQuery.peek(token).data?.generation;
+            return generation === undefined ? null : adminApi.adminRefreshDeveloperPassword(token, generation);
+          },
           () => showToast('已更新维护密码', 'success'),
           '更新失败',
           {
             onCommitted: (data) => {
-              if (typeof data.password === 'string') {
-                passwordQuery.write(token, { password: data.password, updatedAt: new Date().toISOString() });
-              }
-              password.refresh();
+              const next = data as unknown as adminApi.MaintenancePassword;
+              passwordQuery.write(token, {
+                password: next.password,
+                updatedAt: next.updated_at ?? '',
+                expiresAt: next.expires_at ?? '',
+                generation: next.generation,
+              });
             },
           },
         ),
@@ -123,10 +133,14 @@ export default function DeveloperTab({ token, viewerId, role, openTab }: AdminPa
       return;
     }
     void enableMutation.run(
-      () => adminApi.adminEnableDeveloper(token, id),
-      (data) => {
-        const message = typeof data.message === 'string' && /[一-鿿]/.test(data.message) ? data.message : `已为 #${id} 开启开发者模式`;
-        showToast(message, 'success');
+      /* The account is usually not in the list (it has no grant yet), and one that had a grant
+         before is not at revision 0: its own state is read first, so the grant names its revision. */
+      async () => {
+        const account = await adminApi.adminGetDeveloperAccess(token, id);
+        return adminApi.adminEnableDeveloper(token, id, account.developer_access.revision);
+      },
+      () => {
+        showToast(`已为 #${id} 开启开发者模式`, 'success');
         setTarget('');
       },
       '开启失败',
@@ -135,58 +149,93 @@ export default function DeveloperTab({ token, viewerId, role, openTab }: AdminPa
   };
 
   const revoke = (user: DeveloperUser) =>
-    confirmThen('确认关闭开发者模式', `确定要关闭用户${named(user)}的开发者模式吗？`, () =>
-      void revokeMutation.run(
-        () => adminApi.adminRevokeDeveloper(token, user.id),
-        () => showToast(`已关闭${named(user)}的开发者模式`, 'success'),
-        '关闭开发者模式失败',
-        {
-          key: user.id,
-          onCommitted: () => {
-            usersQuery.write(token, (previous) => previous?.map((row) => (row.id === user.id ? { ...row, is_developer: 0 } : row)) ?? []);
-            users.refresh();
+    confirmThen(
+      '确认关闭开发者模式',
+      `确定要关闭用户${named(user)}的开发者模式吗？`,
+      () =>
+        void revokeMutation.run(
+          () => adminApi.adminRevokeDeveloper(token, user.id, accessRevision(token, user.id)),
+          () => showToast(`已关闭${named(user)}的开发者模式`, 'success'),
+          '关闭开发者模式失败',
+          {
+            key: user.id,
+            onCommitted: (data) => {
+              const access = data as unknown as adminApi.DeveloperAccess;
+              usersQuery.write(
+                token,
+                (previous) =>
+                  previous?.map((row) =>
+                    row.id === user.id ? { ...row, developer_access: { ...row.developer_access, ...access } } : row,
+                  ) ?? [],
+              );
+              users.refresh();
+            },
           },
-        },
-      ));
+        ),
+    );
 
   const columns: Column<DeveloperUser>[] = [
     {
       key: 'name',
       header: '用户名',
       primary: true,
+      width: 'minmax(0, 1.2fr)',
       render: (user) => <span className="text-body-m-emphasized text-on-surface">{user.username}</span>,
     },
-    { key: 'id', header: 'ID', width: 'auto', render: (user) => `#${user.id}` },
+    {
+      key: 'id',
+      header: 'ID',
+      width: 'auto',
+      className: 'tabular-nums',
+      render: (user) => `#${user.id}`,
+    },
     {
       key: 'email',
       header: '邮箱',
+      width: 'minmax(0, 1.6fr)',
       className: 'wrap-anywhere',
       render: (user) => <span className="text-on-surface-variant">{user.email || '未绑定'}</span>,
     },
     {
       key: 'derpi',
       header: 'Derpibooru 身份',
+      width: 'minmax(0, 1.8fr)',
+      className: 'wrap-anywhere',
       render: (user) => (
         <span className="text-on-surface-variant">
-          {[user.derpi_username || '未核验', user.api_key ? 'API Key 已绑定' : 'API Key 未绑定'].join(' · ')}
+          {[
+            user.upstream_identity?.name || '未核验',
+            user.key_hint ? `API Key 已绑定（${user.key_hint}）` : 'API Key 未绑定',
+          ].join(' · ')}
         </span>
       ),
     },
     {
       key: 'created',
       header: '注册时间',
-      width: 'auto',
-      render: (user) => <span className="text-on-surface-variant">{user.created_at ? formatDateTime(user.created_at) : '—'}</span>,
+      width: 'minmax(0, 1.1fr)',
+      className: 'tabular-nums',
+      render: (user) => (
+        <span className="text-on-surface-variant">{user.created_at ? formatDateTime(user.created_at) : '—'}</span>
+      ),
     },
     {
       key: 'state',
       header: '状态',
       width: 'auto',
       render: (user) =>
-        on(user.is_developer_banned) ? (
-          <Badge tone="error" size="md">已封禁</Badge>
-        ) : on(user.is_developer) ? (
-          <Badge tone="success" size="md">已开启</Badge>
+        user.developer_access.banned ? (
+          <Badge tone="error" size="md">
+            已封禁
+          </Badge>
+        ) : user.developer_access.active ? (
+          <Badge tone="success" size="md">
+            已开启
+          </Badge>
+        ) : user.developer_access.enabled ? (
+          <Badge tone="warning" size="md">
+            已开启（未生效）
+          </Badge>
         ) : (
           <Badge size="md">未开启</Badge>
         ),
@@ -195,39 +244,60 @@ export default function DeveloperTab({ token, viewerId, role, openTab }: AdminPa
       key: 'actions',
       header: '操作',
       actions: true,
-      render: (user) =>
+      render: (user) => (
         <>
-        {on(user.is_developer) && !on(user.is_developer_banned) && (
+          {user.developer_access.enabled && !user.developer_access.banned && (
+            <IconButton
+              size="sm"
+              variant="danger-text"
+              icon={<MdRemoveCircle />}
+              aria-label={`关闭 ${user.username} 的开发者模式`}
+              loading={revokeMutation.pendingKeys.has(user.id)}
+              disabled={user.id === viewerId || banMutation.pendingKeys.has(user.id)}
+              onClick={() => revoke(user)}
+            />
+          )}
           <IconButton
             size="sm"
-            variant="danger-text"
-            icon={<MdRemoveCircle />}
-            aria-label={`关闭 ${user.username} 的开发者模式`}
-            loading={revokeMutation.pendingKeys.has(user.id)}
-            disabled={user.id === viewerId || banMutation.pendingKeys.has(user.id)}
-            onClick={() => revoke(user)}
+            variant={user.developer_access.banned ? 'standard' : 'danger-text'}
+            icon={user.developer_access.banned ? <MdLockOpen /> : <MdBlock />}
+            aria-label={`${user.developer_access.banned ? '解封' : '封禁'} ${user.username} 的开发者权限`}
+            disabled={
+              user.id === viewerId ||
+              ((user.id === 1 || user.role === 'super_admin') && role !== 'super_admin') ||
+              revokeMutation.pendingKeys.has(user.id)
+            }
+            loading={banMutation.pendingKeys.has(user.id)}
+            onClick={() => {
+              if (user.id === viewerId || ((user.id === 1 || user.role === 'super_admin') && role !== 'super_admin'))
+                return;
+              const banned = user.developer_access.banned;
+              confirmThen(
+                banned ? '确认解封开发者权限' : '确认封禁开发者权限',
+                `确定要${banned ? '解封' : '封禁'}用户${named(user)}的开发者权限吗？${banned ? '' : '封禁后，该用户将无法自行开启开发者模式。'}`,
+                () =>
+                  void banMutation.run(
+                    () =>
+                      banned
+                        ? adminApi.adminUnbanDeveloper(token, user.id, accessRevision(token, user.id))
+                        : adminApi.adminBanDeveloper(token, user.id, accessRevision(token, user.id)),
+                    () => showToast(banned ? '已解封开发者权限' : '已封禁开发者权限', 'success'),
+                    banned ? '开发者权限解封失败' : '开发者权限封禁失败',
+                    { key: user.id, onCommitted: () => usersQuery.invalidate() },
+                  ),
+                { tone: banned ? 'filled' : 'danger' },
+              );
+            }}
           />
-        )}
-        <IconButton size="sm" variant={on(user.is_developer_banned) ? 'standard' : 'danger-text'}
-          icon={on(user.is_developer_banned) ? <MdLockOpen /> : <MdBlock />}
-          aria-label={`${on(user.is_developer_banned) ? '解封' : '封禁'} ${user.username} 的开发者权限`}
-          disabled={user.id === viewerId || ((user.id === 1 || user.role === 'super_admin') && role !== 'super_admin') || revokeMutation.pendingKeys.has(user.id)} loading={banMutation.pendingKeys.has(user.id)}
-          onClick={() => {
-            if (user.id === viewerId || ((user.id === 1 || user.role === 'super_admin') && role !== 'super_admin')) return;
-            const banned = on(user.is_developer_banned);
-            confirmThen(banned ? '确认解封开发者权限' : '确认封禁开发者权限', `确定要${banned ? '解封' : '封禁'}用户${named(user)}的开发者权限吗？${banned ? '' : '封禁后，该用户将无法自主开启开发者模式。'}`, () => void banMutation.run(
-              () => banned ? siteApi.unbanDeveloper(token, user.id) : siteApi.banDeveloper(token, user.id),
-              () => showToast(banned ? '已解封开发者权限' : '已封禁开发者权限', 'success'),
-              banned ? '开发者权限解封失败' : '开发者权限封禁失败', { key: user.id, onCommitted: () => usersQuery.invalidate() },
-            ));
-          }} />
-        </>,
+        </>
+      ),
     },
   ];
 
   return (
     <div className="space-y-6">
-      <SectionHeader section="developer"
+      <SectionHeader
+        section="developer"
         onRefresh={() => {
           password.refresh();
           users.refresh();
@@ -235,20 +305,26 @@ export default function DeveloperTab({ token, viewerId, role, openTab }: AdminPa
         isLoading={password.refreshing || users.refreshing}
       />
 
-      <section aria-labelledby="admin-maintenance-password-heading" className="space-y-4">
-        <SectionHeading as="h3" id="admin-maintenance-password-heading">维护密码</SectionHeading>
+      <section aria-labelledby="admin-maintenance-password-heading" className="@container space-y-4">
+        <SectionHeading as="h3" id="admin-maintenance-password-heading">
+          维护密码
+        </SectionHeading>
         <AdminNote>
           系统随机生成的 8 位数字，每 3 天（北京时间早上 8 点）自动更新一次。用户开启开发者模式时需要输入此密码。
         </AdminNote>
         {password.error && !password.data ? (
-          <ErrorRetry size="inline" {...retryError('维护密码加载失败', password.error)} onRetry={password.retryable ? password.refresh : undefined} />
+          <ErrorRetry
+            size="inline"
+            {...retryError('维护密码加载失败', password.error)}
+            onRetry={password.retryable ? password.refresh : undefined}
+          />
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-body-m text-on-surface-variant">当前密码</span>
             {password.data ? (
               <>
                 {/* Code is 4dp in the Shape table, inline or displayed (G4-032), as /policy's is. */}
-                <code className="rounded-xs bg-surface-container-highest px-4 py-2 font-mono text-title-l tracking-widest text-on-surface">
+                <code className="rounded-xs bg-surface-container-highest px-4 py-2 font-mono text-title-l tracking-widest tabular-nums text-on-surface">
                   {password.data.password}
                 </code>
                 <IconButton
@@ -258,13 +334,16 @@ export default function DeveloperTab({ token, viewerId, role, openTab }: AdminPa
                 />
               </>
             ) : (
-              <Skeleton className="h-11 w-44 rounded-xs" />
+              <>
+                <Skeleton className="h-11 w-44 rounded-xs" />
+                <Skeleton className="size-10 shrink-0 rounded-full" delay={40} />
+              </>
             )}
             <Button
               type="button"
               variant="tonal"
               icon={<MdRefresh />}
-              className="sm:ml-auto"
+              className="@md:ml-auto"
               disabled={!password.data}
               loading={rotateMutation.busy}
               onClick={rotate}
@@ -273,15 +352,24 @@ export default function DeveloperTab({ token, viewerId, role, openTab }: AdminPa
             </Button>
           </div>
         )}
-        {password.data && (
-          <p className="text-body-s text-on-surface-variant">
-            {password.data.updatedAt ? `上次更新：${utcTime(password.data.updatedAt)}` : '上次更新：首次生成'}
+        {password.data ? (
+          <p className="text-body-s tabular-nums text-on-surface-variant">
+            {[
+              password.data.updatedAt ? `上次更新：${utcTime(password.data.updatedAt)}` : '上次更新：首次生成',
+              password.data.expiresAt ? `到期：${utcTime(password.data.expiresAt)}` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </p>
-        )}
+        ) : !password.error ? (
+          <Skeleton className="h-4.5 w-64 max-w-full" delay={80} />
+        ) : null}
       </section>
 
       <section aria-labelledby="admin-developer-users-heading" className="space-y-4">
-        <SectionHeading as="h3" id="admin-developer-users-heading">开发者用户</SectionHeading>
+        <SectionHeading as="h3" id="admin-developer-users-heading">
+          开发者用户
+        </SectionHeading>
         <AdminForm onSubmit={enable} aria-label="为用户开启开发者模式">
           {/* The button is the field's height (56dp) and shares its top edge: a 40dp button at
               the bottom of a row of labelled fields sat 8px off their line (R9-025). */}
@@ -293,8 +381,8 @@ export default function DeveloperTab({ token, viewerId, role, openTab }: AdminPa
               value={target}
               readOnly={enableMutation.busy}
               error={targetError ?? undefined}
-              helper="不检查前置条件，直接为该用户开启开发者模式"
-              fieldClassName="sm:w-80"
+              helper="直接为该用户开启开发者模式"
+              fieldClassName="@lg/form:w-80"
               onChange={(event) => {
                 setTarget(event.target.value);
                 setTargetError(null);
@@ -312,10 +400,9 @@ export default function DeveloperTab({ token, viewerId, role, openTab }: AdminPa
             listKey={paged.listKey}
             rowKey={(user) => user.id}
             loading={users.loading}
-            skeletonRows={5}
             {...tableError('开发者列表加载失败', users.error)}
             onRetry={users.retryable ? users.refresh : undefined}
-            empty="还没有开启开发者模式的用户"
+            empty="暂无开发者用户"
           />
           <AdminPager
             page={paged.page}

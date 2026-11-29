@@ -66,8 +66,9 @@ export default function UserSearchField({
       .map((person): Option => ({ kind: 'user', person }));
     const list = [...matches, ...people];
     if (searching) list.push({ kind: 'status', text: '正在搜索用户…', busy: true });
-    else if (error !== undefined) list.push({ kind: 'status', text: `用户搜索失败：${apiErrorMessage(error)}`, busy: false });
-    else if (list.length === 0) list.push({ kind: 'status', text: '没有找到用户', busy: false });
+    else if (error !== undefined)
+      list.push({ kind: 'status', text: `用户搜索失败：${apiErrorMessage(error)}`, busy: false });
+    else if (list.length === 0) list.push({ kind: 'status', text: '未找到用户', busy: false });
     return list;
   }, [keyword, contacts, users, myId, searching, error]);
 
@@ -88,6 +89,10 @@ export default function UserSearchField({
     isOptionDisabled: (option) => option.kind === 'status',
     resetKey: keyword,
   });
+
+  const hasGroupHeader = options.some(
+    (option, i) => i > 0 && options[i - 1].kind !== option.kind && option.kind !== 'status',
+  );
 
   return (
     <>
@@ -118,7 +123,7 @@ export default function UserSearchField({
         anchorRef={wrapRef}
         {...box.listboxProps}
         aria-label="搜索结果"
-        estimatedHeight={estimateMenuHeight(options.length, ROW.height)}
+        estimatedHeight={estimateMenuHeight(options.length, ROW.height) + (hasGroupHeader ? 30 : 0)}
       >
         {options.map((option, index) => {
           const kindChanged = index > 0 && options[index - 1].kind !== option.kind && option.kind !== 'status';
@@ -140,9 +145,11 @@ export default function UserSearchField({
               >
                 {option.kind === 'status' ? (
                   <>
-                    <span className="grid size-10 shrink-0 place-items-center" aria-hidden="true">
-                      {option.busy && <Spinner size="sm" />}
-                    </span>
+                    {option.busy && (
+                      <span className="grid size-10 shrink-0 place-items-center" aria-hidden="true">
+                        <Spinner size="sm" />
+                      </span>
+                    )}
                     <span className="min-w-0 flex-1 wrap-anywhere">{option.text}</span>
                   </>
                 ) : (
@@ -151,7 +158,7 @@ export default function UserSearchField({
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-label-l-emphasized text-on-surface">{option.person.username}</span>
                       <span className="truncate text-body-s text-on-surface-variant">
-                        {option.kind === 'contact' ? '联系人' : '发起私信'}
+                        {option.kind === 'contact' ? '联系人' : '新对话'}
                       </span>
                     </span>
                   </>

@@ -14,21 +14,21 @@ import * as adminApi from '@/lib/api/admin';
 import SectionHeader from './SectionHeader';
 import { AdminForm } from './AdminForm';
 import { AdminListAnchor, AdminPager, usePagedRows } from './paging';
-import { adminList, defineAdminQuery, tableError, useAdminQuery } from './queries';
+import { defineAdminQuery, tableError, useAdminQuery } from './queries';
 import { useAdminMutation } from './useAdminMutation';
 import type { AdminPanelProps } from './registry';
 
-interface BlacklistItem {
-  image_id: number;
-  reason: string;
-  created_at: string;
-}
+type BlacklistItem = adminApi.AdminBlock;
 
 const EMPTY: BlacklistItem[] = [];
-const blacklistQuery = defineAdminQuery<BlacklistItem[]>('blacklist', async (token, signal) => {
-  const data = await adminApi.adminGetBlacklist(token, signal);
-  return adminList<BlacklistItem>(data, 'blacklist', '屏蔽库');
-});
+/* The list and the policy revision every add or removal names (`expected_revision`). */
+const blacklistQuery = defineAdminQuery<adminApi.AdminBlocklist>('blacklist', (token, signal) =>
+  adminApi.adminGetBlacklist(token, signal),
+);
+
+/** The revision a write answered, for the next write from the same cache. */
+const nextRevision = (data: Record<string, unknown>, fallback: number) =>
+  typeof data.current_revision === 'number' ? data.current_revision : fallback;
 
 /**
  * 图片屏蔽库 — pictures hidden from every feed, search and profile on the site.
@@ -40,7 +40,8 @@ const blacklistQuery = defineAdminQuery<BlacklistItem[]>('blacklist', async (tok
  */
 export default function BlacklistTab({ token }: AdminPanelProps) {
   const read = useAdminQuery(blacklistQuery, token);
-  const items = read.data ?? EMPTY;
+  const items = read.data?.items ?? EMPTY;
+  const revision = read.data?.revision;
   const addMutation = useAdminMutation(token);
   const removeMutation = useAdminMutation(token);
   const { confirmThen, confirmDialog } = useConfirm();
@@ -57,7 +58,7 @@ export default function BlacklistTab({ token }: AdminPanelProps) {
   const paged = usePagedRows(filtered, search.trim());
 
   const add = () => {
-    if (addMutation.isPending()) return;
+    if (addMutation.isPending() || revision === undefined) return;
     const text = imageId.trim();
     const id = Number(text);
     if (!/^\d+$/.test(text) || !Number.isSafeInteger(id) || id < 1) {
@@ -70,42 +71,65 @@ export default function BlacklistTab({ token }: AdminPanelProps) {
     }
     confirmThen(
       '确认屏蔽图片',
-      `确定要屏蔽图片 #${id} 吗？屏蔽后全站的图库、搜索和个人主页都不会再显示这张图片。`,
+      `确定要屏蔽图片 #${id} 吗？屏蔽后全站的图库、搜索和个人主页都不会再显示该图片。`,
       () =>
         void addMutation.run(
-          () => adminApi.adminAddBlacklist(token, id, reason.trim()),
+          () =>
+            adminApi.adminAddBlacklist(token, blacklistQuery.peek(token).data?.revision ?? revision, id, reason.trim()),
           () => {
             showToast(`已屏蔽图片 #${id}`, 'success');
             setImageId('');
             setReason('');
           },
           '屏蔽失败',
-          { onCommitted: read.refresh },
+          {
+            onCommitted: (data) => {
+              blacklistQuery.write(token, (previous) => ({
+                revision: nextRevision(data, previous?.revision ?? revision),
+                items: previous?.items ?? [],
+              }));
+              read.refresh();
+            },
+          },
         ),
+      { tone: 'danger' },
     );
   };
 
   const remove = (id: number) =>
-    confirmThen('确认解除屏蔽', `确定要解除对图片 #${id} 的屏蔽吗？`, () =>
-      void removeMutation.run(
-        () => adminApi.adminRemoveBlacklist(token, id),
-        () => showToast(`已解除对图片 #${id} 的屏蔽`, 'success'),
-        '解除失败',
-        {
-          key: id,
-          onCommitted: () => {
-            blacklistQuery.write(token, (previous) => previous?.filter((item) => item.image_id !== id) ?? []);
-            read.refresh();
+    confirmThen(
+      '确认解除屏蔽',
+      `确定要解除对图片 #${id} 的屏蔽吗？`,
+      () =>
+        void removeMutation.run(
+          async () => {
+            /* The revision as it is when the confirmation is answered, not when it opened. */
+            const current = blacklistQuery.peek(token).data?.revision;
+            return current === undefined ? null : adminApi.adminRemoveBlacklist(token, current, id);
           },
-        },
-      ),
-      { tone: 'filled' });
+          () => showToast(`已解除对图片 #${id} 的屏蔽`, 'success'),
+          '解除失败',
+          {
+            key: id,
+            onCommitted: (data) => {
+              blacklistQuery.write(token, (previous) => ({
+                revision: nextRevision(data, previous?.revision ?? 0),
+                items: previous?.items.filter((item) => item.image_id !== id) ?? [],
+              }));
+              read.refresh();
+            },
+          },
+        ),
+      { tone: 'filled' },
+    );
 
   const columns: Column<BlacklistItem>[] = [
     {
       key: 'image',
       header: '图片',
       primary: true,
+      width: 'auto',
+      className: 'tabular-nums',
       render: (item) => (
         <a
           href={`/pic/${item.image_id}`}
@@ -121,7 +145,7 @@ export default function BlacklistTab({ token }: AdminPanelProps) {
     {
       key: 'reason',
       header: '屏蔽原因',
-      width: 'minmax(0, 2fr)',
+      width: 'minmax(0, 3fr)',
       className: 'whitespace-pre-wrap wrap-anywhere',
       render: (item) => <span className="text-on-surface-variant">{item.reason || '未填写'}</span>,
     },
@@ -129,6 +153,7 @@ export default function BlacklistTab({ token }: AdminPanelProps) {
       key: 'created',
       header: '时间',
       width: 'auto',
+      className: 'tabular-nums',
       render: (item) => <span className="text-on-surface-variant">{formatDateTime(item.created_at)}</span>,
     },
     {
@@ -154,7 +179,7 @@ export default function BlacklistTab({ token }: AdminPanelProps) {
     <div className="space-y-6">
       <SectionHeader section="blacklist" onRefresh={read.refresh} isLoading={read.refreshing} />
       <AdminForm onSubmit={add} aria-label="屏蔽图片">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+        <div className="flex flex-col gap-3 @lg/form:flex-row @lg/form:items-start">
           <Input
             label="图片 ID"
             inputMode="numeric"
@@ -163,7 +188,7 @@ export default function BlacklistTab({ token }: AdminPanelProps) {
             value={imageId}
             readOnly={addMutation.busy}
             error={idError ?? undefined}
-            fieldClassName="sm:w-48"
+            fieldClassName="@lg/form:w-48"
             onChange={(event) => {
               setImageId(event.target.value);
               setIdError(null);
@@ -176,7 +201,7 @@ export default function BlacklistTab({ token }: AdminPanelProps) {
             helper="仅后台可见"
             value={reason}
             readOnly={addMutation.busy}
-            fieldClassName="min-w-0 sm:flex-1"
+            fieldClassName="min-w-0 @lg/form:flex-1"
             onChange={(event) => setReason(event.target.value)}
           />
           <Button type="submit" size="lg" variant="danger" icon={<MdBlock />} loading={addMutation.busy}>
@@ -192,10 +217,9 @@ export default function BlacklistTab({ token }: AdminPanelProps) {
           listKey={paged.listKey}
           rowKey={(item) => item.image_id}
           loading={read.loading}
-          skeletonRows={6}
           {...tableError('屏蔽库加载失败', read.error)}
           onRetry={read.retryable ? read.refresh : undefined}
-          empty={keyword ? '没有匹配的屏蔽记录' : '屏蔽库是空的'}
+          empty={keyword ? '没有匹配的屏蔽记录' : '暂无屏蔽记录'}
         />
         <AdminPager
           page={paged.page}

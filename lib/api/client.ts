@@ -16,9 +16,6 @@ import {
   stepApiFailover,
 } from '@/lib/route';
 
-// Compatibility for existing callers; the decoder itself has no route-policy dependencies.
-export { readJson } from './http';
-
 /**
  * What the user asked to *see*. The four line preferences are not here — `lib/route.ts`
  * owns those; which host answers is a different question from what the answer contains.
@@ -68,9 +65,8 @@ export function getBrowsingSettings(): BrowsingSettings {
 export function applyImageLine<T extends PonyImage>(image: T): T {
   /* Tolerant of a partial row: a merged duplicate can arrive with no representations or a
      null URL, and one such row must not take the whole page down with it. */
-  const representations = image.representations && typeof image.representations === 'object'
-    ? image.representations
-    : {};
+  const representations =
+    image.representations && typeof image.representations === 'object' ? image.representations : {};
   return {
     ...image,
     representations: Object.fromEntries(
@@ -194,13 +190,16 @@ function waitForRoutePolicy(signal?: AbortSignal | null): Promise<void> {
       return;
     }
     signal.addEventListener('abort', cancel, { once: true });
-    ready.then(() => {
-      signal.removeEventListener('abort', cancel);
-      resolve();
-    }, (error) => {
-      signal.removeEventListener('abort', cancel);
-      reject(error);
-    });
+    ready.then(
+      () => {
+        signal.removeEventListener('abort', cancel);
+        resolve();
+      },
+      (error) => {
+        signal.removeEventListener('abort', cancel);
+        reject(error);
+      },
+    );
   });
 }
 
@@ -225,11 +224,7 @@ function waitForRoutePolicy(signal?: AbortSignal | null): Promise<void> {
  * status, including when the ladder runs out — so a screen can tell a rate limit from an outage
  * from a missing record. The caller's own abort is rethrown as it came.
  */
-export async function proxyFetch(
-  url: string,
-  options?: RequestInit,
-  contentFilter?: string,
-): Promise<Response> {
+export async function proxyFetch(url: string, options?: RequestInit, contentFilter?: string): Promise<Response> {
   const callerSignal = options?.signal;
   callerSignal?.throwIfAborted();
   await waitForRoutePolicy(callerSignal);
@@ -270,10 +265,7 @@ export async function proxyFetch(
     const line = resolveApiLine();
     const forced = isApiForced();
     const target = buildApiLineUrl(url, line);
-    const deadline = deadlineSignal(
-      callerSignal,
-      Math.min(DERPI_ATTEMPT_DEADLINE_MS, Math.max(remaining(), 1_000)),
-    );
+    const deadline = deadlineSignal(callerSignal, Math.min(DERPI_ATTEMPT_DEADLINE_MS, Math.max(remaining(), 1_000)));
 
     let status: number | undefined;
     try {

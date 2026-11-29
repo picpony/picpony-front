@@ -9,7 +9,8 @@ import Select from '@/components/Select';
 import ToggleSwitch from '@/components/ToggleSwitch';
 import { Input } from '@/components/Input';
 import { showToast } from '@/components/Toast';
-import { apiErrorMessage, isApiError } from '@/lib/api/errors';
+import { apiErrorMessage } from '@/lib/api/errors';
+import { isRefusal } from '@/lib/api/favorites';
 import { PRIVACY_UNLOCK_SECONDS, parseUnlockSeconds, settled, unlockLabel } from '@/lib/favorites';
 import { changePrivacyPassword, createPrivacyPassword, resetPrivacy, unlockPrivacy } from '@/lib/favoritesPrivacy';
 import { ICON } from '@/lib/icons';
@@ -49,7 +50,7 @@ export function GateCard({
 }: {
   icon: ReactNode;
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -59,7 +60,7 @@ export function GateCard({
           {icon}
         </span>
         <h2 className="text-title-l text-on-surface">{title}</h2>
-        <p className="text-body-m text-on-surface-variant">{description}</p>
+        {description && <p className="text-body-m text-on-surface-variant">{description}</p>}
       </div>
       {children}
     </Card>
@@ -87,7 +88,7 @@ export function PrivacyCreateForm({ token, username }: { token: string; username
       setPassword('');
       setConfirm('');
       showToast('已创建隐私空间');
-    } else if (isApiError(outcome.error) && outcome.error.kind === 'envelope') {
+    } else if (isRefusal(outcome.error)) {
       form.set('password', apiErrorMessage(outcome.error, '创建失败'));
     } else {
       showToast(apiErrorMessage(outcome.error, '创建失败'), 'error');
@@ -98,7 +99,7 @@ export function PrivacyCreateForm({ token, username }: { token: string; username
     <GateCard
       icon={<MdLock size={ICON.display} />}
       title="创建隐私空间"
-      description="隐私空间里的图片需要密码才能查看。隐私密码无法找回，忘记时只能清空隐私空间。"
+      description="隐私密码无法找回，忘记后只能清空隐私空间"
     >
       <form onSubmit={submit} noValidate className="flex flex-col gap-4">
         <SpaceIdentity username={username} />
@@ -162,16 +163,12 @@ export function PrivacyUnlockForm({
     setBusy(false);
     setPassword('');
     if (outcome.ok || readToken() !== token) return;
-    if (isApiError(outcome.error) && outcome.error.kind === 'envelope') form.set('password', apiErrorMessage(outcome.error, '密码错误'));
+    if (isRefusal(outcome.error)) form.set('password', apiErrorMessage(outcome.error, '密码错误'));
     else showToast(apiErrorMessage(outcome.error, '解锁失败'), 'error');
   };
 
   return (
-    <GateCard
-      icon={<MdLock size={ICON.display} />}
-      title={autoLocked ? '隐私空间已自动锁定' : '隐私空间已锁定'}
-      description="输入隐私密码以查看其中的图片"
-    >
+    <GateCard icon={<MdLock size={ICON.display} />} title={autoLocked ? '隐私空间已自动锁定' : '隐私空间已锁定'}>
       <form onSubmit={submit} noValidate className="flex flex-col gap-4">
         <SpaceIdentity username={username} />
         <Input
@@ -240,12 +237,12 @@ export function PrivacyResetDialog({
     setBusy(false);
     if (readToken() !== token) return;
     if (outcome.ok) {
-      showToast('已清空隐私空间，请重新设置隐私密码');
+      showToast('已清空隐私空间');
       onClose();
       return;
     }
     const verifying = (outcome.error as { step?: string }).step === 'verify';
-    if (isApiError(outcome.error) && outcome.error.kind === 'envelope') {
+    if (isRefusal(outcome.error)) {
       form.set('password', apiErrorMessage(outcome.error, verifying ? '账号密码错误' : '重置失败'));
     } else {
       showToast(apiErrorMessage(outcome.error, '重置失败'), 'error');
@@ -259,6 +256,7 @@ export function PrivacyResetDialog({
       onExited={clear}
       title="重置隐私空间"
       maxWidth="sm"
+      danger
       closeOnEscape={!busy}
       closeOnOverlayClick={!busy}
       footer={
@@ -267,14 +265,14 @@ export function PrivacyResetDialog({
             取消
           </Button>
           <Button variant="danger" type="submit" form={formId} loading={busy}>
-            清空并重置
+            确认重置
           </Button>
         </>
       }
     >
       <form id={formId} onSubmit={submit} noValidate className="flex flex-col gap-4">
         <p className="text-body-m text-on-surface-variant">
-          隐私密码无法找回。重置将清空隐私空间中的所有图片并清除隐私密码，此操作不可撤销。请输入账号密码以确认。
+          重置将清空隐私空间中的所有图片并清除隐私密码，请输入账号密码确认
         </p>
         {/* The account's own credential: its username, its current password. */}
         <input type="text" name="username" autoComplete="username" value={username} readOnly hidden />
@@ -342,18 +340,20 @@ export function PrivacyPasswordDialog({
     if (outcome.ok) {
       showToast('已修改隐私密码');
       onClose();
-    } else if (isApiError(outcome.error) && outcome.error.kind === 'envelope') {
+    } else if (isRefusal(outcome.error)) {
       /* The backend's refusal here is about the current password (原密码错误). */
-      form.set('current', apiErrorMessage(outcome.error, '原密码错误'));
+      form.set('current', apiErrorMessage(outcome.error, '当前隐私密码错误'));
     } else {
       showToast(apiErrorMessage(outcome.error, '修改失败'), 'error');
     }
   };
 
-  const edit = (field: 'current' | 'next' | 'confirm', set: (value: string) => void) => (event: React.ChangeEvent<HTMLInputElement>) => {
-    set(event.target.value);
-    form.clear(field);
-  };
+  const edit =
+    (field: 'current' | 'next' | 'confirm', set: (value: string) => void) =>
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      set(event.target.value);
+      form.clear(field);
+    };
 
   return (
     <Modal
@@ -370,7 +370,7 @@ export function PrivacyPasswordDialog({
             取消
           </Button>
           <Button variant="filled" type="submit" form={formId} loading={busy}>
-            修改
+            保存
           </Button>
         </>
       }
@@ -447,7 +447,10 @@ export function PrivacySettingsDialog({ open, onClose }: { open: boolean; onClos
           label="离开后保持解锁"
           value={String(value)}
           onChange={(next) => changeSyncedSetting('privacyUnlockDurationSeconds', Number(next))}
-          options={PRIVACY_UNLOCK_SECONDS.map((option) => ({ value: String(option), label: unlockLabel(option) }))}
+          options={PRIVACY_UNLOCK_SECONDS.map((option) => ({
+            value: String(option),
+            label: unlockLabel(option),
+          }))}
         />
       </div>
     </Modal>

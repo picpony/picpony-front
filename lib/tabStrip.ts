@@ -1,45 +1,20 @@
 /**
- * The tab strip's motion: the pure half of `playSharedAxis` (`lib/motion.ts`), a module of its
- * own so the numbers it is argued by are a test (`scripts/testShell.mjs`) rather than a comment.
+ * Pure tab-strip geometry for playSharedAxis. PAGER_SPRING is critically damped so adjacent
+ * panes never overshoot into a gap. Launch at half its normalized rate for a continuous start;
+ * reversals retain the displayed pose and use the shared remaining-distance rule.
  *
- * **The strip is thrown by the tap and caught by a critically damped spring**, not eased along
- * `emphasized` — a stated divergence from MaterialSharedAxis's easing (AGENTS.md, "Transitions
- * between screens"). Per 60 Hz frame, as a percentage of the window:
- *
- *     emphasized, 500ms       0.9  2.9  5.6 10.0 20.7 23.6 …   50% at  89ms  90% at 189ms
- *     launch 2, 400ms         9.5 10.8 10.9 10.3  9.4  8.3 …   50% at  82ms  90% at 210ms
- *     launch 4.5, 300ms      22.7 18.2 14.4 11.2  8.6  6.5 …   50% at  44ms  90% at 133ms
- *     this, 350ms            15.5 14.5 12.9 11.1  9.3  7.7 …   50% at  60ms  90% at 170ms
- *
- * `emphasized` hangs back for its first 50ms and then lurches. The launch-2 strip that replaced it
- * left at twice a switch's average speed and *gained* speed for its first 34ms: an even, unhurried
- * glide that took 82ms to reach halfway and 210ms to look arrived, which on a phone read as the
- * page dragging behind the finger. Thrown at 4.5 over 300ms instead, it covered nearly a quarter
- * of the way in its first frame and was all but over in 130ms — a lunge, then a crawl. Most of what had read as dragging was
- * the time before the first frame, which the press now pays for (`primeTabTransition`), so the
- * curve need not lunge to keep up with the finger.
- *
- * **Launched at half the family's rate, which is the one launch with no jerk:** a critically
- * damped response launched below it gains speed after it leaves (the glide), above it starts
- * shedding speed at once (the throw), and at it holds its launch speed for the first instant and
- * only then slows — the smoothest start a launched spring has. Over M3's `medium3` it is halfway
- * in 60ms, 90% in 170ms and settled by 312ms, each frame carrying a little less than the one
- * before. Critically damped — the effects family, whose normalised rate is the same at every
- * stiffness — because the two sides are adjacent and an overshoot would open a sliver of bare
- * panel past the strip's end: the case the family rule gives to the effects springs. Below a
- * launch of `rate` a critically damped response cannot overshoot, and every launch here stays
- * under it.
- *
- * `p` is the strip's position: 0 rests on the pane being left, 1 on the one arriving.
+ * p = 0 is the departing pane; p = 1 is the arriving pane.
+ * Contract: docs/transitions.md#priming-and-interruption.
+ * Verification: tests/unit/shell.test.mjs.
  */
-import { SPRINGS, SPRING_DURATION } from '@/lib/spring';
+import { PAGER_SPRING, springDurationMs, springRate } from '@/lib/spring';
 import { clamp01 } from '@/lib/utils';
 
-/** ω in a leg's own normalised time — the effects family's, 6.65 at every stiffness. */
-export const STRIP_RATE = Math.sqrt(SPRINGS.defaultEffects.stiffness) * SPRING_DURATION.defaultEffects;
-/** A full switch at the default speed, ms (M3's `medium3`). Scaled by the motion speed like every
- *  duration. */
-export const STRIP_DURATION_MS = 350;
+/** ω in a leg's own normalised time — the layout spring's. */
+export const STRIP_RATE = springRate(PAGER_SPRING);
+/** A full switch at the default speed, ms: the layout spring's settle time. Scaled by the motion
+ *  speed like every duration. */
+export const STRIP_DURATION_MS = springDurationMs(PAGER_SPRING);
 /** The tap's launch, in a full switch's normalised units: progress per unit of its duration. Half
  *  of `STRIP_RATE`, where the response leaves at its top speed with no jerk. */
 export const STRIP_LAUNCH = STRIP_RATE / 2;
@@ -51,8 +26,7 @@ export const STRIP_MIN_LEG = 0.6;
 /** One leg: `p` from `from` to `to` over `duration` ms, launched at `launch` (normalised). */
 export type StripLeg = { from: number; to: number; duration: number; launch: number };
 
-const raw = (launch: number, t: number) =>
-  1 - (1 + (STRIP_RATE - launch) * t) * Math.exp(-STRIP_RATE * t);
+const raw = (launch: number, t: number) => 1 - (1 + (STRIP_RATE - launch) * t) * Math.exp(-STRIP_RATE * t);
 
 /** A leg's progress on `t ∈ [0, 1]`, normalised so it ends exactly at 1. */
 export function stripProgress(launch: number): (t: number) => number {
@@ -200,6 +174,11 @@ export function stripAt(history: readonly StripSegment[], t: number): number {
 /** The step the strip is sampled at, ms. Smoothing is solved exactly over each step, the strip
  *  taken as straight between samples, so the step is only how finely the strip is read. */
 const LEAN_STEP_MS = 1;
+/** Reference depths that choose the shared knot schedule: 0.1 captures the fast initial rise of
+ *  shallow blocks, 0.35 the mid-screen knee, and 1 the full peak and settle tail. */
+const LEAN_KNOT_DEPTHS = [0.1, 0.35, 1] as const;
+
+type LagTrace = { lags: Float64Array; n: number };
 
 /**
  * **How far behind its pane a block at each depth is**, in windows, from `from` until it has
@@ -209,6 +188,14 @@ const LEAN_STEP_MS = 1;
  * it meets from where it is, so a lean that reverses does so top first, as a wave. `scale` is the
  * motion speed's, which stretches the smoothing with every other duration. The strip is sampled
  * once for every depth.
+ *
+ * **All depths in `(0, 1]` share one knot schedule per `tolerance`.** Simplifying each depth
+ * independently let a shallower block keep one coarse chord across the convex landing tail while
+ * the deeper block directly below it crossed `tolerance` and split — placing the upper block's
+ * lag chord above the lower block's curve by up to `tolerance` (so it trailed behind the block
+ * below it by several physical pixels on a phone) for the entire last third of the switch.
+ * Sampling every depth on the same knots makes linear interpolation preserve the exact
+ * top-to-bottom ordering at every instant.
  */
 export function lagSampler(
   history: readonly StripSegment[],
@@ -226,13 +213,11 @@ export function lagSampler(
   for (let i = 0; i <= count; i += 1) place[i] = stripAt(history, start + i * LEAN_STEP_MS);
   const rest = place[count];
 
-  return (depth, tolerance) => {
-    if (!(depth > 0)) return [[from, 0]];
+  const trace = (depth: number, landed: number): LagTrace => {
     const lagMs = LEAN_LAG_MS * depth * Math.max(scale, 1e-3);
     const decay = Math.exp(-LEAN_STEP_MS / lagMs);
-    /* Landed at a third of the tolerance: half a pixel, for the pixel and a half the run samples at. */
-    const landed = tolerance / 3;
-    const limit = count + Math.ceil((lagMs * Math.log(1 / landed)) / LEAN_STEP_MS);
+    const tail = landed < 1 ? Math.ceil((lagMs * Math.log(1 / landed)) / LEAN_STEP_MS) : 0;
+    const limit = count + Math.max(0, tail);
     const lags = new Float64Array(limit - before + 1);
     let n = 0;
     let position = place[0];
@@ -250,14 +235,47 @@ export function lagSampler(
       position = next - behind + (position - here + behind) * decay;
     }
     lags[n - 1] = 0;
-    return simplify(lags, n, tolerance).map((i) => [from + i * LEAN_STEP_MS, lags[i]] as [number, number]);
+    return { lags, n };
+  };
+
+  const knotCache = new Map<number, number[]>();
+  const sharedKnots = (tolerance: number): number[] => {
+    const cached = knotCache.get(tolerance);
+    if (cached) return cached;
+    /* Landed at a third of the tolerance: half a pixel, for the pixel and a half the run samples at. */
+    const landed = tolerance / 3;
+    const knots = simplifyJoint(
+      LEAN_KNOT_DEPTHS.map((ref) => trace(ref, landed)),
+      tolerance,
+    );
+    knotCache.set(tolerance, knots);
+    return knots;
+  };
+
+  return (depth, tolerance) => {
+    if (!(depth > 0)) return [[from, 0]];
+    const landed = tolerance / 3;
+    const own = trace(depth, landed);
+    const knots = depth <= 1 ? sharedKnots(tolerance) : simplifyJoint([own], tolerance);
+    const out: Array<[number, number]> = [];
+    for (const i of knots) {
+      if (i >= own.n - 1) {
+        out.push([from + i * LEAN_STEP_MS, 0]);
+        break;
+      }
+      out.push([from + i * LEAN_STEP_MS, own.lags[i]]);
+    }
+    if (out[out.length - 1][1] !== 0) out.push([from + (own.n - 1) * LEAN_STEP_MS, 0]);
+    return out;
   };
 }
 
-/** The fewest of `n` evenly spaced points whose straight segments stay within `tolerance` of the
- *  rest (Ramer–Douglas–Peucker, vertical distance), as indices. */
-function simplify(values: Float64Array, n: number, tolerance: number): number[] {
+/** The fewest evenly spaced indices whose straight segments stay within `tolerance` across every
+ *  trace simultaneously (joint Ramer–Douglas–Peucker, vertical distance). */
+function simplifyJoint(traces: readonly LagTrace[], tolerance: number): number[] {
+  const n = Math.max(...traces.map((trace) => trace.n));
   if (n <= 2) return n === 2 ? [0, 1] : [0];
+  const at = (trace: LagTrace, i: number) => (i < trace.n - 1 ? trace.lags[i] : 0);
   const keep = new Uint8Array(n);
   keep[0] = 1;
   keep[n - 1] = 1;
@@ -265,14 +283,17 @@ function simplify(values: Float64Array, n: number, tolerance: number): number[] 
   while (stack.length > 0) {
     const b = stack.pop()!;
     const a = stack.pop()!;
-    const slope = (values[b] - values[a]) / (b - a);
     let worst = -1;
     let far = tolerance;
-    for (let i = a + 1; i < b; i += 1) {
-      const off = Math.abs(values[i] - (values[a] + slope * (i - a)));
-      if (off > far) {
-        far = off;
-        worst = i;
+    for (const trace of traces) {
+      const va = at(trace, a);
+      const slope = (at(trace, b) - va) / (b - a);
+      for (let i = a + 1; i < b; i += 1) {
+        const off = Math.abs(at(trace, i) - (va + slope * (i - a)));
+        if (off > far) {
+          far = off;
+          worst = i;
+        }
       }
     }
     if (worst >= 0) {

@@ -5,6 +5,7 @@ import { MdArrowDownward, MdExpandMore } from 'react-icons/md';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import Chip from '@/components/Chip';
+import Collapse from '@/components/Collapse';
 import { Input } from '@/components/Input';
 import Select from '@/components/Select';
 import {
@@ -47,8 +48,8 @@ export const ASPECT_LABELS: Record<AspectFilter, { option: string; chip: string 
   ultrawide: { option: '超宽屏壁纸', chip: '超宽屏壁纸' },
 };
 export const MEDIA_LABELS: Record<MediaFilter, { option: string; chip: string }> = {
-  animated: { option: '动态内容 (GIF/视频)', chip: '动态内容' },
-  still: { option: '静态图片 (PNG/JPG)', chip: '静态图片' },
+  animated: { option: '动态内容（GIF/视频）', chip: '动态内容' },
+  still: { option: '静态图片（PNG/JPG）', chip: '静态图片' },
   video: { option: '仅限视频', chip: '仅限视频' },
 };
 export const SINCE_LABELS: Record<SinceFilter, string> = {
@@ -62,7 +63,11 @@ export const SINCE_LABELS: Record<SinceFilter, string> = {
 export function filterChipLabels(filters: SearchFilters): { key: keyof SearchFilters; label: string }[] {
   const out: { key: keyof SearchFilters; label: string }[] = [];
   const sign = (op: FilterComparison) => (op === 'gte' ? '≥' : '<');
-  if (filters.upvotes) out.push({ key: 'upvotes', label: `点赞数 ${sign(filters.upvotes.op)} ${filters.upvotes.value}` });
+  if (filters.upvotes)
+    out.push({
+      key: 'upvotes',
+      label: `点赞数 ${sign(filters.upvotes.op)} ${filters.upvotes.value}`,
+    });
   if (filters.score) out.push({ key: 'score', label: `净得分 ${sign(filters.score.op)} ${filters.score.value}` });
   if (filters.aspect) out.push({ key: 'aspect', label: ASPECT_LABELS[filters.aspect].chip });
   if (filters.media) out.push({ key: 'media', label: MEDIA_LABELS[filters.media].chip });
@@ -94,8 +99,7 @@ function draftOf(filters: SearchFilters): Draft {
 }
 
 function filtersOf(draft: Draft): SearchFilters {
-  const count = (text: string, op: FilterComparison) =>
-    /^-?\d{1,9}$/.test(text) ? { op, value: Number(text) } : null;
+  const count = (text: string, op: FilterComparison) => (/^-?\d{1,9}$/.test(text) ? { op, value: Number(text) } : null);
   return {
     upvotes: count(draft.upvotes, draft.upvotesOp),
     score: count(draft.score, draft.scoreOp),
@@ -171,14 +175,7 @@ export default function SearchToolbar({
     <div className="@container">
       <div className="flex flex-wrap items-center justify-center gap-2">
         <div className="flex min-w-0 max-w-full items-center gap-2">
-          <Select
-            value={sortBy}
-            onChange={onSort}
-            size="sm"
-            shape="pill"
-            aria-label="排序方式"
-            options={sortOptions}
-          />
+          <Select value={sortBy} onChange={onSort} size="sm" shape="pill" aria-label="排序方式" options={sortOptions} />
           {sortBy !== 'random' && (
             <Button
               variant="surface"
@@ -203,7 +200,7 @@ export default function SearchToolbar({
             aria-controls={advancedId}
             trailingIcon={
               <MdExpandMore
-                className={`transition-transform ${showAdvanced ? 'spring-default-spatial rotate-180' : 'spring-fast-effects rotate-0'}`}
+                className={`transition-transform spring-fast-spatial ${showAdvanced ? 'rotate-180' : 'rotate-0'}`}
               />
             }
           >
@@ -224,14 +221,15 @@ export default function SearchToolbar({
           ref={chipRowRef}
           role="list"
           aria-label="已应用的筛选条件"
-          className="scrollbar-hide scroll-fade-x mt-3 flex items-center gap-2 overflow-x-auto"
+          className="scrollbar-hide scroll-fade-x mt-1.5 -mb-1.5 flex items-center gap-2 overflow-x-auto py-1.5"
         >
           {chips.map((chip) => (
             <span role="listitem" key={chip.key} className="shrink-0">
               <Chip
                 variant="input"
+                className="tabular-nums"
                 onRemove={() => onApplyFilters({ ...filters, [chip.key]: null }, 'chip')}
-                removeLabel={`移除条件：${chip.label}`}
+                removeLabel={`移除 ${chip.label}`}
               >
                 {chip.label}
               </Chip>
@@ -240,102 +238,96 @@ export default function SearchToolbar({
         </div>
       )}
 
-      {/* The form expands from the toolbar's own surface. */}
-      <div
-        id={advancedId}
-        role="region"
-        aria-label="高级筛选条件"
-        inert={!showAdvanced}
-        /* The drawer's springs, per direction — `DefaultSpatial` opening, `FastEffects`
-           closing, per `NavigationDrawer.kt`. `grid-template-rows` stays as the mechanism: the
-           inner track carries the whole subtree with its overflow clipped, so the contents
-           are clipped rather than left behind by a resizing box. */
-        className={`grid transition-[grid-template-rows,opacity] ${
-          showAdvanced
-            ? 'spring-default-spatial grid-rows-[1fr] opacity-100'
-            : 'spring-fast-effects grid-rows-[0fr] opacity-0'
-        }`}
-      >
-        <div className="min-h-0 overflow-hidden">
-          <Card variant="elevated" className="mt-4">
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                onApplyFilters(pending, 'panel');
-              }}
-            >
-              <div className="grid grid-cols-1 gap-4 @md:grid-cols-2">
-                <CountCondition
-                  label="点赞数"
-                  op={draft.upvotesOp}
-                  value={draft.upvotes}
-                  allowNegative={false}
-                  placeholder="例如 100"
-                  onOp={(upvotesOp) => edit({ upvotesOp })}
-                  onValue={(upvotes) => edit({ upvotes })}
-                />
-                <CountCondition
-                  label="净得分"
-                  op={draft.scoreOp}
-                  value={draft.score}
-                  allowNegative
-                  placeholder="例如 50"
-                  onOp={(scoreOp) => edit({ scoreOp })}
-                  onValue={(score) => edit({ score })}
-                />
+      {/* The form expands from the toolbar's own surface; everything under it re-places to
+          follow its edge on the layout spring (`Collapse`). */}
+      <Collapse id={advancedId} role="region" aria-label="高级筛选条件" open={showAdvanced}>
+        <Card variant="elevated" className="mt-4">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              onApplyFilters(pending, 'panel');
+            }}
+          >
+            <div className="grid grid-cols-1 gap-4 @md:grid-cols-2">
+              <CountCondition
+                label="点赞数"
+                op={draft.upvotesOp}
+                value={draft.upvotes}
+                allowNegative={false}
+                placeholder="例如 100"
+                onOp={(upvotesOp) => edit({ upvotesOp })}
+                onValue={(upvotes) => edit({ upvotes })}
+              />
+              <CountCondition
+                label="净得分"
+                op={draft.scoreOp}
+                value={draft.score}
+                allowNegative
+                placeholder="例如 50"
+                onOp={(scoreOp) => edit({ scoreOp })}
+                onValue={(score) => edit({ score })}
+              />
+            </div>
+            <div className="mt-4 grid grid-cols-1 gap-4 @md:grid-cols-2">
+              <ChoiceCondition
+                label="宽高比"
+                value={draft.aspect}
+                onChange={(aspect) => edit({ aspect: aspect as Draft['aspect'] })}
+                options={[
+                  { value: '', label: '不限比例' },
+                  ...(Object.keys(ASPECT_LABELS) as AspectFilter[]).map((value) => ({
+                    value,
+                    label: ASPECT_LABELS[value].option,
+                  })),
+                ]}
+              />
+              <ChoiceCondition
+                label="媒体类型"
+                value={draft.media}
+                onChange={(media) => edit({ media: media as Draft['media'] })}
+                options={[
+                  { value: '', label: '所有类型' },
+                  ...(Object.keys(MEDIA_LABELS) as MediaFilter[]).map((value) => ({
+                    value,
+                    label: MEDIA_LABELS[value].option,
+                  })),
+                ]}
+              />
+              <ChoiceCondition
+                label="上传时间"
+                value={draft.since}
+                className="@md:col-span-2"
+                onChange={(since) => edit({ since: since as Draft['since'] })}
+                options={[
+                  { value: '', label: '不限时间' },
+                  ...(Object.keys(SINCE_LABELS) as SinceFilter[]).map((value) => ({
+                    value,
+                    label: SINCE_LABELS[value],
+                  })),
+                ]}
+              />
+            </div>
+            <div className="mt-6 flex flex-wrap items-center justify-end gap-3">
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="surface"
+                  disabled={draftEmpty && countSearchFilters(filters) === 0}
+                  onClick={() => {
+                    setDraft(draftOf(NO_SEARCH_FILTERS));
+                    if (countSearchFilters(filters) > 0) onApplyFilters(NO_SEARCH_FILTERS, 'chip');
+                  }}
+                >
+                  清除筛选
+                </Button>
+                <Button type="submit" variant="filled" disabled={!draftChanged}>
+                  应用并搜索
+                </Button>
               </div>
-              <div className="mt-4 grid grid-cols-1 gap-4 @xl:grid-cols-3">
-                <ChoiceCondition
-                  label="宽高比"
-                  value={draft.aspect}
-                  onChange={(aspect) => edit({ aspect: aspect as Draft['aspect'] })}
-                  options={[
-                    { value: '', label: '不限比例' },
-                    ...(Object.keys(ASPECT_LABELS) as AspectFilter[]).map((value) => ({ value, label: ASPECT_LABELS[value].option })),
-                  ]}
-                />
-                <ChoiceCondition
-                  label="媒体类型"
-                  value={draft.media}
-                  onChange={(media) => edit({ media: media as Draft['media'] })}
-                  options={[
-                    { value: '', label: '所有类型' },
-                    ...(Object.keys(MEDIA_LABELS) as MediaFilter[]).map((value) => ({ value, label: MEDIA_LABELS[value].option })),
-                  ]}
-                />
-                <ChoiceCondition
-                  label="上传时间"
-                  value={draft.since}
-                  onChange={(since) => edit({ since: since as Draft['since'] })}
-                  options={[
-                    { value: '', label: '不限时间' },
-                    ...(Object.keys(SINCE_LABELS) as SinceFilter[]).map((value) => ({ value, label: SINCE_LABELS[value] })),
-                  ]}
-                />
-              </div>
-              <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-                <span className="text-body-s text-on-surface-variant">组合条件，进一步缩小搜索范围。</span>
-                <div className="ml-auto flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    variant="surface"
-                    disabled={draftEmpty && countSearchFilters(filters) === 0}
-                    onClick={() => {
-                      setDraft(draftOf(NO_SEARCH_FILTERS));
-                      if (countSearchFilters(filters) > 0) onApplyFilters(NO_SEARCH_FILTERS, 'chip');
-                    }}
-                  >
-                    清除筛选
-                  </Button>
-                  <Button type="submit" variant="filled" disabled={!draftChanged}>
-                    应用并搜索
-                  </Button>
-                </div>
-              </div>
-            </form>
-          </Card>
-        </div>
-      </div>
+            </div>
+          </form>
+        </Card>
+      </Collapse>
     </div>
   );
 }
@@ -403,15 +395,17 @@ function ChoiceCondition({
   value,
   onChange,
   options,
+  className,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   options: { value: string; label: string }[];
+  className?: string;
 }) {
   const captionId = useId();
   return (
-    <div>
+    <div role="group" aria-labelledby={captionId} className={className}>
       <ConditionCaption id={captionId}>{label}</ConditionCaption>
       <Select value={value} onChange={onChange} size="sm" className="w-full" aria-label={label} options={options} />
     </div>

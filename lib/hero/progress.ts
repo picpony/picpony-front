@@ -1,12 +1,7 @@
 'use client';
 
 import { clamp01 } from '@/lib/utils';
-import {
-  springProgress,
-  springVelocity,
-  springVelocityFromSpeed,
-  type SpringResponse,
-} from './spring';
+import { springProgress, springVelocity, springVelocityFromSpeed, type SpringResponse } from './spring';
 
 /**
  * A leg's progress function, in one of two kinds — the shape is independent of the leg's
@@ -127,15 +122,11 @@ export function curveVelocity(curve: ProgressCurve, time: number) {
 }
 
 export function progressAt(model: HeroProgressModel, time: number) {
-  return model.kind === 'curve'
-    ? curveProgress(model.curve, time)
-    : springProgress(time, model.response);
+  return model.kind === 'curve' ? curveProgress(model.curve, time) : springProgress(time, model.response);
 }
 
 export function velocityAt(model: HeroProgressModel, time: number) {
-  return model.kind === 'curve'
-    ? curveVelocity(model.curve, time)
-    : springVelocity(time, model.response);
+  return model.kind === 'curve' ? curveVelocity(model.curve, time) : springVelocity(time, model.response);
 }
 
 /** Material's `ProgressThresholds`: a sub-timeline inside the leg's own progress. */
@@ -151,12 +142,7 @@ export function intervalProgress(progress: number, start: number, end: number) {
  * 1, which had shipped once. A spread that must not be forgotten is a hazard; a function
  * that owns the spread is not.
  */
-export function relaunch(
-  base: SpringResponse,
-  speed: number,
-  distance: number,
-  duration: number,
-): HeroProgressModel {
+export function relaunch(base: SpringResponse, speed: number, distance: number, duration: number): HeroProgressModel {
   return {
     kind: 'spring',
     response: {
@@ -256,10 +242,7 @@ function sampleOffsets(model: HeroProgressModel, samples: number): number[] {
  * 0.021% / 0.034%, a tenth of the 0.4% `hero:path` tolerance; what sizes the count is the
  * container's anisotropy, not the progress. See `HERO_PROGRESS_SAMPLES`.
  */
-export function sampleProgress(
-  model: HeroProgressModel,
-  count: number,
-): readonly ProgressFrame[] {
+export function sampleProgress(model: HeroProgressModel, count: number): readonly ProgressFrame[] {
   const samples = Math.max(2, Math.round(count));
   const quantized = quantize(model);
   const key = progressKey(quantized, samples);
@@ -272,7 +255,10 @@ export function sampleProgress(
   }
 
   const offsets = sampleOffsets(quantized, samples);
-  const frames: ProgressFrame[] = offsets.map((offset) => ({ offset, progress: progressAt(quantized, offset) }));
+  const frames: ProgressFrame[] = offsets.map((offset) => ({
+    offset,
+    progress: progressAt(quantized, offset),
+  }));
   const table = frames as readonly ProgressFrame[];
   frameCache.set(key, table);
   while (frameCache.size > MAX_CACHED_TABLES) {

@@ -2,12 +2,12 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { parseShare } from '@/lib/api/messages';
 import { messageTokens, notificationTokens, type MessageToken } from './messageText';
 import ShareCard from './ShareCard';
 
-/** A run of tokens as inline content: text, links, emoji pictures, a legacy message's pictures. */
+/** A run of tokens as inline content: text, links and emoji pictures. */
 export function MessageTokens({ tokens }: { tokens: readonly MessageToken[] }) {
   return tokens.map((token, index) => {
     switch (token.type) {
@@ -42,47 +42,8 @@ export function MessageTokens({ tokens }: { tokens: readonly MessageToken[] }) {
             {token.text}
           </a>
         );
-      case 'image':
-        return <LegacyImage key={index} src={token.src} />;
     }
   });
-}
-
-/**
- * A picture the original front end's editor embedded (`[img]`): from anywhere, of any shape,
- * so a plain `<img>` at its own aspect, capped in height. A picture that does not load says so
- * in words and stays a link to where it was — rather than the engine's broken-image glyph.
- */
-function LegacyImage({ src }: { src: string }) {
-  const [failed, setFailed] = useState(false);
-  return (
-    <a
-      href={src}
-      target="_blank"
-      rel="noopener noreferrer nofollow ugc"
-      aria-label={failed ? undefined : '打开图片'}
-      className={
-        failed
-          ? 'prose-link focus-visible:ring-2 focus-ring'
-          : 'my-1 block w-fit max-w-full rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-ring'
-      }
-    >
-      {failed ? (
-        '[图片无法显示]'
-      ) : (
-        /* eslint-disable-next-line @next/next/no-img-element -- a picture from anywhere, in a message the original front end sent */
-        <img
-          src={src}
-          alt="消息中的图片"
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
-          className="block max-h-60 max-w-full rounded-md object-contain"
-        />
-      )}
-    </a>
-  );
 }
 
 /** Up to this many emoji, and nothing else, draw large and without a bubble — as messengers do. */
@@ -98,7 +59,9 @@ export function renderMessageBody(content: string, own: boolean): { attachment: 
   const origin = typeof window === 'undefined' ? undefined : window.location.origin;
   const tokens = messageTokens(content, origin);
   const emoji = tokens.filter((token) => token.type === 'emoji');
-  const onlyEmoji = emoji.length > 0 && emoji.length <= JUMBO_LIMIT &&
+  const onlyEmoji =
+    emoji.length > 0 &&
+    emoji.length <= JUMBO_LIMIT &&
     tokens.every((token) => token.type === 'emoji' || (token.type === 'text' && token.text.trim() === ''));
   if (onlyEmoji) {
     return {
@@ -126,7 +89,7 @@ export function renderMessageBody(content: string, own: boolean): { attachment: 
   return { attachment: false, node: <MessageTokens tokens={tokens} /> };
 }
 
-/** A notification's body: its link markers as links, its URLs clickable, its line breaks kept. */
+/** A notification's body: its URLs and canonical in-app paths clickable, its line breaks kept. */
 export function NotificationBody({ content }: { content: string }) {
   const origin = typeof window === 'undefined' ? undefined : window.location.origin;
   return <MessageTokens tokens={notificationTokens(content, origin)} />;

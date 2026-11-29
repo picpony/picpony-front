@@ -1,20 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type RefObject,
-} from 'react';
-import { MdArrowBack, MdOutlineEmojiEmotions, MdRefresh, MdSend } from 'react-icons/md';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { MdArrowBack, MdRefresh } from '@/components/icons/common';
+import { MdOutlineEmojiEmotions, MdSend } from '@/components/icons/messages';
 import Avatar from '@/components/Avatar';
 import IconButton from '@/components/IconButton';
 import Popover from '@/components/Popover';
+import ScrollArea from '@/components/ScrollArea';
 import { MEDIA } from '@/lib/constants';
 import { useHistoryLayer, type HistoryLayer } from '@/lib/historyLayers';
 import { useMediaQuery } from '@/lib/hooks';
@@ -72,7 +65,7 @@ function outgoingMessage(item: OutboxItem, me: { name: string; avatar: string | 
     sender_id: 0,
     receiver_id: item.contactId,
     content: item.content,
-    is_read: 0,
+    read_at: null,
     created_at: item.createdAt,
     sender_name: me.name,
     sender_avatar: me.avatar,
@@ -110,13 +103,19 @@ export interface ConversationProps {
  * **Reading it marks it read**: the row's count and the app bar's badge go down the moment the
  * conversation is read (and again when a new message from them arrives while it is open).
  */
-export default function Conversation({ token, contact, me, layout, onBack, historyParent = null, active = true }: ConversationProps) {
+export default function Conversation({
+  token,
+  contact,
+  me,
+  layout,
+  onBack,
+  historyParent = null,
+  active = true,
+}: ConversationProps) {
   const contactId = contact.id;
-  const first = useResource(
-    conversationPage,
-    active ? { token, withUserId: contactId, page: 1 } : SKIP,
-    { refetchInterval: active ? CONVERSATION_POLL_MS : undefined },
-  );
+  const first = useResource(conversationPage, active ? { token, withUserId: contactId, page: 1 } : SKIP, {
+    refetchInterval: active ? CONVERSATION_POLL_MS : undefined,
+  });
   const [thread, setThread] = useState<ThreadState>(() =>
     first.data ? foldFirstPage(EMPTY_THREAD, first.data) : EMPTY_THREAD,
   );
@@ -175,7 +174,11 @@ export default function Conversation({ token, contact, me, layout, onBack, histo
   const entries = useMemo<ThreadEntry[]>(
     () => [
       ...thread.messages.map((message) => ({ key: `m${message.id}`, message })),
-      ...pending.map((item) => ({ key: `o${item.localId}`, message: outgoingMessage(item, me), outgoing: item })),
+      ...pending.map((item) => ({
+        key: `o${item.localId}`,
+        message: outgoingMessage(item, me),
+        outgoing: item,
+      })),
     ],
     [thread.messages, pending, me],
   );
@@ -190,7 +193,7 @@ export default function Conversation({ token, contact, me, layout, onBack, histo
     for (const message of data.messages) {
       if (message.sender_id !== contactId) continue;
       newest = Math.max(newest, message.id);
-      if (!message.is_read) unreadSeen += 1;
+      if (message.read_at === null) unreadSeen += 1;
     }
     if (markedUpTo.current !== null && newest <= markedUpTo.current) return;
     markedUpTo.current = newest;
@@ -310,13 +313,13 @@ export default function Conversation({ token, contact, me, layout, onBack, histo
         label={`与 ${contact.username} 的聊天记录`}
       />
 
-      {/* 8dp around three 48dp targets: the dense composer row (AGENTS: the chat composer). The
+      {/* 8dp around three 48dp targets: the dense composer row (docs/design/layout.md#dense-rows-and-chat-composer). The
           two controls stay outside the field and at its bottom as it grows. The safe-area inset
           keeps them above the home indicator — or goes to the emoji panel when it is below. */}
       <div
         className={cn(
-          'flex shrink-0 items-end gap-2 bg-surface-container p-2 [--touch-floor:48px]',
-          !(docked && emojiOpen) && 'pb-[max(0.5rem,env(safe-area-inset-bottom))]',
+          'flex shrink-0 items-end gap-2 bg-surface-container px-2 pt-2 [--touch-floor:48px]',
+          layout === 'screen' && !(docked && emojiOpen) ? 'pb-[max(0.5rem,env(safe-area-inset-bottom))]' : 'pb-2',
         )}
       >
         <IconButton
@@ -348,7 +351,7 @@ export default function Conversation({ token, contact, me, layout, onBack, histo
             /* Not a list of rows: the picker's own grid supplies the padding, and
                nothing sits at its foot, so it stands the panel's inset down. */
             inset={false}
-            className="w-84 max-w-[calc(100vw-2rem)] px-2 pt-2"
+            className="w-81 max-w-[calc(100vw-2rem)] px-2 pt-2"
           >
             {picker}
           </Popover>
@@ -390,14 +393,18 @@ export default function Conversation({ token, contact, me, layout, onBack, histo
       </div>
 
       {docked && emojiOpen && (
-        <div
-          id={panelId}
-          role="dialog"
-          aria-label="表情"
-          className="popover-scrollbar h-72 max-h-[45dvh] shrink-0 overflow-y-auto overscroll-contain bg-surface-container px-3 pt-1"
+        <ScrollArea
+          axis="y"
+          className="flex h-72 max-h-[45dvh] shrink-0 flex-col bg-surface-container"
+          viewportClassName="popover-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-1"
+          viewportProps={{
+            id: panelId,
+            role: 'dialog',
+            'aria-label': '表情',
+          }}
         >
           {picker}
-        </div>
+        </ScrollArea>
       )}
     </div>
   );

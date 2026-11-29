@@ -5,12 +5,16 @@ import dynamic from 'next/dynamic';
 import { getImageProps } from 'next/image';
 import { useRouter } from 'next/navigation';
 import { bbcodeToSafeHtml, type RichImageAttributes } from '@/lib/bbcode';
+import { useRichTextScrollbars } from '@/lib/overlayScrollbar';
 import { inAppHref, isInternalHref, isPlainActivation } from '@/lib/richTextLinks';
 import { cn } from '@/lib/utils';
 import type { PicLightboxSlide } from '@/components/PicLightbox';
 
 /* The viewer, whole, behind its own boundary: only a press on a picture fetches it. */
-const PicLightbox = dynamic(() => import('@/components/PicLightbox'), { ssr: false, loading: () => null });
+const PicLightbox = dynamic(() => import('@/components/PicLightbox'), {
+  ssr: false,
+  loading: () => null,
+});
 
 interface BBCodeRendererProps {
   content: string;
@@ -21,11 +25,11 @@ interface BBCodeRendererProps {
 const RICH_IMAGE_SIZES = '(max-width: 960px) 100vw, 900px';
 
 /**
- * A picture through the optimizer when the optimizer may fetch it — PicPony's own uploads and a
- * Derpibooru image path with no query (`next.config.ts` `remotePatterns`, which is the security
- * of the optimizer and must not be widened for this) — so a 2527px upload is not what a 789px
- * column downloads. A GIF keeps its own URL: the optimizer passes animations through unresized.
- * Anything else is its own URL. In development the optimizer is off and this is the same URL.
+ * A picture through the optimizer when the optimizer may fetch it — a Derpibooru image path with
+ * no query (`next.config.ts` `remotePatterns`, which is the security of the optimizer and must
+ * not be widened for this) — so a 2527px upload is not what a 789px column downloads. A GIF keeps
+ * its own URL: the optimizer passes animations through unresized. Anything else is its own URL.
+ * In development the optimizer is off and this is the same URL.
  */
 function richImage(src: string): RichImageAttributes {
   let url: URL;
@@ -34,10 +38,15 @@ function richImage(src: string): RichImageAttributes {
   } catch {
     return { src };
   }
-  const own = url.hostname === 'picpony.top';
   const derpi = url.hostname === 'derpicdn.net' && url.pathname.startsWith('/img/') && !url.search;
-  if (url.protocol !== 'https:' || !(own || derpi) || /\.gif$/i.test(url.pathname)) return { src };
-  const { props } = getImageProps({ src, alt: '', fill: true, sizes: RICH_IMAGE_SIZES, quality: 75 });
+  if (url.protocol !== 'https:' || !derpi || /\.gif$/i.test(url.pathname)) return { src };
+  const { props } = getImageProps({
+    src,
+    alt: '',
+    fill: true,
+    sizes: RICH_IMAGE_SIZES,
+    quality: 75,
+  });
   return { src: props.src, srcSet: props.srcSet, sizes: props.sizes };
 }
 
@@ -51,7 +60,7 @@ function originalOf(img: HTMLImageElement): string {
 /**
  * The picture has arrived, or has definitely not: a failed optimizer read falls back to the
  * picture's own URL once, and a failed own URL says so in place — `complete` alone is true for a
- * failed picture too, so the test is `naturalWidth` (AGENTS "Complete is not loaded").
+ * failed picture too, so the test is `naturalWidth` (docs/design/primitives.md#loading-and-failure).
  */
 function settleImage(img: HTMLImageElement, failed: boolean) {
   if (!failed) {
@@ -84,8 +93,13 @@ export default function BBCodeRenderer({ content, className }: BBCodeRendererPro
     [content],
   );
   const ref = useRef<HTMLDivElement>(null);
+  useRichTextScrollbars(ref, html);
   const router = useRouter();
-  const [viewer, setViewer] = useState<{ slides: PicLightboxSlide[]; index: number; open: boolean } | null>(null);
+  const [viewer, setViewer] = useState<{
+    slides: PicLightboxSlide[];
+    index: number;
+    open: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const root = ref.current;
@@ -135,17 +149,12 @@ export default function BBCodeRenderer({ content, className }: BBCodeRendererPro
           picture buttons inside it, each a real element with its own role and keyboard path. */}
       <div
         ref={ref}
-        className={cn('bbcode-content break-words', className)}
+        className={cn('bbcode-content wrap-anywhere', className)}
         onClick={onClick}
         dangerouslySetInnerHTML={{ __html: html }}
       />
       {viewer && (
-        <PicLightbox
-          open={viewer.open}
-          index={viewer.index}
-          slides={viewer.slides}
-          close={() => setViewer(null)}
-        />
+        <PicLightbox open={viewer.open} index={viewer.index} slides={viewer.slides} close={() => setViewer(null)} />
       )}
     </>
   );

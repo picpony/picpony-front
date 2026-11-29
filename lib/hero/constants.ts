@@ -1,8 +1,7 @@
 'use client';
 
-import { SPRING_MS } from '@/lib/spring';
-import { DURATION, EASE } from '@/lib/motionTokens';
-import type { HeroProgressModel, ProgressCurve } from './progress';
+import { FLIGHT_SPRING, SPRINGS, SPRING_MS, springDurationMs, springLinear, springRate } from '@/lib/spring';
+import type { HeroProgressModel } from './progress';
 import type { SpringResponse } from './spring';
 import type { HeroDirection } from './types';
 
@@ -30,7 +29,6 @@ export const HERO_CONTENT_SELECTOR = '[data-image-detail-crossfade]';
 export const HERO_GALLERY_ANCHOR_SELECTOR = '[data-image-hero-gallery-anchor]';
 
 export const HERO_REVEAL_SELECTOR = '[data-image-detail-reveal]';
-export const HERO_SURFACE_SELECTOR = '[data-image-detail-surface]';
 /** Pinned controls inside the routed dialog besides the back affordance (the step arrows). */
 export const HERO_CHROME_SELECTOR = '[data-image-detail-chrome]';
 
@@ -48,13 +46,14 @@ export const HERO_ROUTE_TIMEOUT_MS = 4000;
  * of wedging the controller.
  */
 export const HERO_DETAIL_ROUTE_TIMEOUT_MS = 30000;
+/** How long a press's pre-mounted Stage waits for its click (`HeroController.armOpen`). */
+export const HERO_ARM_TTL_MS = 1200;
 export const SNAPSHOT_TTL = 2 * 60 * 1000;
 /**
- * Browsers may keep a wheel/touch stream latched to its original scroller after the last
- * dispatched event. Keep the outgoing receiver alive until the stream has been quiet long
- * enough to make the next input a new native hit.
+ * A browser can keep a wheel stream latched through a brief pause. This quiet window gates
+ * opening handoff and retirement of a return-input relay, independently of its old route DOM.
  */
-export const HERO_INPUT_TRANSFER_QUIET_MS = 320;
+export { HERO_INPUT_TRANSFER_QUIET_MS } from './input';
 
 /**
  * Overall ceiling on the input handover, after which it proceeds anyway. A trackpad's
@@ -67,13 +66,29 @@ export const HERO_INPUT_TRANSFER_QUIET_MS = 320;
 export const HERO_INPUT_TRANSFER_MAX_MS = 2000;
 
 /**
+ * Opening prefers to leave a running stream on the Stage, with the route following on the
+ * compositor when supported. Without a scroll timeline the Stage stays visible until takeover.
+ * This quiet interval allows the visible scroller to take over. The input lease still respects
+ * HERO_INPUT_TRANSFER_QUIET_MS: a pause does not prove the browser has unlatched its wheel
+ * receiver. The hold never exceeds the ceiling, so a long fling cannot withhold detail data.
+ */
+export const HERO_HANDOFF_SCROLL_QUIET_MS = 120;
+export const HERO_HANDOFF_SCROLL_DEFER_MAX_MS = 600;
+/**
+ * The same hold where the route follows the Stage's scroll on the compositor
+ * (`lib/hero/follow.ts`). Waiting there costs no smoothness — the route the reader sees moves in
+ * the Stage's own frames — only the moment its controls start taking taps, so the stream gets to
+ * finish (a long fling runs ~1.5s) and the swap of input lands in a pause rather than mid-fling.
+ */
+export const HERO_HANDOFF_FOLLOW_MAX_MS = 1500;
+
+/**
  * Grace after the final media decodes before a still-silent preview is declared failed. The
  * preview is the visual authority while `heroActive`, so a decoded final image cannot stand
- * in for it — and a request that neither loads nor errors has no other terminal answer. One
- * step on M3's duration scale, and longer than the 250ms leg plus a frame, so it can never
- * fire while the flight is the thing being waited on.
+ * in for it — and a request that neither loads nor errors has no other terminal answer. The
+ * flight plus a fade, so it can never fire while the flight is the thing being waited on.
  */
-export const HERO_PREVIEW_FALLBACK_MS = 320;
+export const HERO_PREVIEW_FALLBACK_MS = springDurationMs(FLIGHT_SPRING) + SPRING_MS.fastEffects;
 
 // ---------------------------------------------------------------------------
 // Media box geometry — the Stage landing target and the routed detail media
@@ -113,93 +128,60 @@ export const HERO_MEDIA_DESKTOP_HORIZONTAL_PADDING_PX = 80;
  */
 export const HERO_MEDIA_MAX_WIDTH_PX = 944;
 
-
 // ---------------------------------------------------------------------------
 // Flight motion
 // ---------------------------------------------------------------------------
 
 /**
- * **220ms, mirrored — and the flight is over before the next thing you do.**
+ * **The flight is Compose's shared-element spring: the layout spring, mirrored.**
  *
- * Keeping up with the hand — the flight is over before the next thing the user does — is what sets
- * the length: 90% of the way by 124ms and landed by 200. The curve decides how it gets there.
- * 250ms on the curve before read slow; 350ms on the tab strip's response, which crept on until
- * 325ms, slower still; and 200ms on a flatter curve, quick enough, lost its life. Earlier, 194ms
- * on a spring read snatched, 296ms slack and 500ms too slow. An interrupted leg becomes a ζ0.9 spatial
- * spring settling in the time it has left (`HERO_FLIGHT_RESPONSE`).
+ * A gallery card opening into its picture is a shared element changing bounds, and Compose's
+ * `SharedTransitionLayout` animates exactly that on `DefaultBoundsTransform` —
+ * a critically damped spring; ours is `FLIGHT_SPRING` (ζ1 k1000,
+ * `lib/spring.ts`) — a critically damped tail crawled on a full-screen flight. So the flight's clock is that spring's settle time and its shape is that
+ * spring, from rest, both ways: it answers the press on the next frame (a spring's acceleration
+ * is greatest at release), is halfway at ~53ms and 90% of the way by ~123ms, then takes the long,
+ * soft settle the old 200ms curve cut off — which is what read as the flight slamming into place.
+ * Critically damped, so every edge of the box travels one way and the picture never swings past
+ * its slot.
  *
- * The duration and the shape mirror; the *path* does not — `createHeroPointArc` mirrors the
- * arc rather than retracing it — and the rest of the direction asymmetry lives in the
- * thresholds (`HERO_CONTAINER_FADE` / `HERO_CONTAINER_SHAPE`), where Material keeps it.
+ * Every leg is a spring now — from rest and interrupted alike — so a reversal, a rebuild or a drag
+ * release continues the same physics at the speed it was travelling (`relaunch`, `progress.ts`).
  *
- * When a transition reads wrong, check what it is doing before changing how long it takes —
- * a duration is the cheapest knob and the least likely to be the fault.
+ * The duration and the shape mirror; the *path* does not — `createHeroPointArc` mirrors the arc
+ * rather than retracing it — and the rest of the direction asymmetry lives in the thresholds
+ * (`HERO_CONTAINER_FADE` / `HERO_CONTAINER_SHAPE`), where Material keeps it.
  *
- * Couplings: 48 samples → 47 segments, 4.68ms on average; the gallery card's FastEffects fade
- * (108ms) must finish inside the leg; the reveal windows are progress fractions, so they cannot
- * outlive it. The swipe-down dismiss is deliberately not here — see `PULL_RELEASE_DURATION_MS`.
+ * Couplings: the reveal windows are progress fractions, so they cannot outlive the leg; the
+ * gallery card's FastEffects fade must finish inside it.
  */
 export const HERO_DURATIONS: Record<HeroDirection, number> = {
-  forward: 220,
-  back: 220,
+  forward: springDurationMs(FLIGHT_SPRING),
+  back: springDurationMs(FLIGHT_SPRING),
 };
 
-/**
- * **The flight answers the press on the next frame, swoops through a crest in the air and lands
- * at rest.** Per 60Hz frame of its 220ms, as a share of the way: 8.5, 13.8, 19.4, 18.4, 13.0,
- * 8.8, 6.1, 4.3, 3.1, 2.1, 1.4, 0.8, 0.3 — halfway at 57ms, 90% at 124ms, within 0.3% of its
- * landing at 200ms, and still there (`y'(1) = 0`). It cannot overshoot, so every edge of the box
- * travels one way.
- *
- * What makes it read alive is contrast: it leaves at under a third of its crest (`y1 / x1` = 7/8
- * of its mean speed) and builds over two frames to a crest of 2.70× its mean speed 22% of the way
- * in, the two fastest frames in the air, then lets go over a soft 76ms settle. Four shapes shipped
- * before it, each right in one way (`npm run hero:path` tables the first two beside it):
- * - Flutter's `Curves.fastOutSlowIn` (0.4, 0, 0.2, 1) over 250ms, until 2026-10: the same crest,
- *   2.73× at 75ms — the whoosh — after a hang-back of 1.1% in the first frame, which read as the
- *   one press in the app that did not answer at once.
- * - The tab strip's launched response over 350ms: it went on the press (15.7% in the first frame),
- *   but its fastest frame was its first, spent while the box was card-sized, and its last tenth
- *   crept on for 160ms — it went on the press, but read slower and with less life in it, for
- *   all that it read more elegant.
- * - `cubic-bezier(0.2, 0.15, 0.25, 1)` over 250ms: moving at once (8.1%), cresting at 2.31×, landing
- *   at 231ms — still read slow.
- * - `cubic-bezier(0.3, 0.35, 0.4, 1)` over 200ms: landed at 186ms, but a crest of only 1.83× left
- *   its first five frames all at 11–15% — an even slide, with little life in it.
- * Spelled as an object with a `css` twin rather than only a string: sampled tracks need the
- * coefficients, two-keyframe tracks need the string, and deriving one from the other is what stops
- * them drifting.
- */
-export const HERO_FLIGHT_CURVE: ProgressCurve = {
-  x1: 0.32,
-  y1: 0.28,
-  x2: 0.16,
-  y2: 1,
-  css: 'cubic-bezier(0.32, 0.28, 0.16, 1)',
+/** The flight spring as a hero response (normalised rate, from rest). */
+const LAYOUT_RESPONSE: SpringResponse = {
+  rate: springRate(FLIGHT_SPRING),
+  velocity: 0,
+  damping: FLIGHT_SPRING.damping,
 };
 
 /** The shape a leg gets when it leaves from rest, which is every leg the user starts. */
 export const HERO_FLIGHT_PROGRESS: Record<HeroDirection, HeroProgressModel> = {
-  forward: { kind: 'curve', curve: HERO_FLIGHT_CURVE },
-  back: { kind: 'curve', curve: HERO_FLIGHT_CURVE },
+  forward: { kind: 'spring', response: LAYOUT_RESPONSE },
+  back: { kind: 'spring', response: LAYOUT_RESPONSE },
 };
 
 /**
- * The interruption spring, and only that: every leg that has to leave at a speed something is
- * *already* travelling at (a reversal, a mid-flight rebuild, a drag release) gets this
- * instead of the curve — a Bézier's launch slope is fixed by its own shape, while
- * `solveSpringVelocity` is exact in both damping regimes. ζ0.9 because a container transform
- * moves *and* resizes → the spatial family by the app's own rule.
- *
- * `rate` is ω in *normalised* time, so the shape is independent of the leg's length and a
- * reversal can pick its own duration without picking a different curve. `velocity: 0` is only
- * the from-rest default; `relaunch()` in `progress.ts` — the single place a launch velocity is
- * solved — overwrites it on every interrupted leg, which may then overshoot: a reversal dips
- * before it recovers.
+ * The interruption response: every leg that has to leave at a speed something is *already*
+ * travelling at (a reversal, a mid-flight rebuild, a drag release) — the same layout spring,
+ * relaunched. `velocity: 0` is only the from-rest default; `relaunch()` in `progress.ts` — the
+ * single place a launch velocity is solved — overwrites it on every interrupted leg.
  */
 export const HERO_FLIGHT_RESPONSE: Record<HeroDirection, SpringResponse> = {
-  forward: { rate: 5.13, velocity: 0, damping: 0.9 },
-  back: { rate: 5.13, velocity: 0, damping: 0.9 },
+  forward: LAYOUT_RESPONSE,
+  back: LAYOUT_RESPONSE,
 };
 
 /**
@@ -224,6 +206,9 @@ export const HERO_CONTENT_FADE: Record<HeroDirection, { start: number; end: numb
   back: { start: 0, end: 0.6 },
 };
 
+/** Detail content leaves before the returning picture; the window's surface stays opaque. */
+export const HERO_RETURN_FADE: { start: number; end: number } = { start: 0, end: 0.3 };
+
 /*
  * The forward row is a second deliberate divergence from Material's enter thresholds, and it
  * is the answer to "the flight looks stiff": at 0 → 0.25 every track finished within the
@@ -242,7 +227,7 @@ export const HERO_CONTAINER_SHAPE: Record<HeroDirection, { start: number; end: n
 };
 /**
  * One sample count for every track on a leg — the flyer's three, the mask, the fit, both
- * fades, the reveal staircase and the background sink. WAAPI interpolates between these
+ * fades and the background sink. WAAPI interpolates between these
  * offsets at the display's refresh rate, so this is a fidelity constant, never scaled by
  * device class.
  *
@@ -252,7 +237,7 @@ export const HERO_CONTAINER_SHAPE: Record<HeroDirection, { start: number; end: n
  * where a tall card's window is narrowest, so the samples are spaced on travel and bend as well
  * as time (`sampleOffsets`): 0.332% on the real geometry matrix, against 0.499% evenly spaced
  * (`fastOutSlowIn`, which left from rest, held 0.441% at 48; a flatter curve leaving at 7/6 of its
- * mean speed needed 64). 220/47 is 4.68ms per segment on average, inside a frame at 144Hz.
+ * mean speed needed 64). 200/47 is 4.26ms per segment on average, inside a frame at 144Hz.
  */
 export const HERO_PROGRESS_SAMPLES = 48;
 
@@ -305,100 +290,50 @@ export const HERO_TARGET_RADIUS_PX = 16;
 
 /**
  * Reverse duration scales with how much of the trip is left to undo. The 90ms floor is for a
- * reversal with almost nothing left to undo: at 220ms the ratio bottoms out at 0.35 (77ms), so a
- * reverse with under 0.8% of its way left clamps to 90 — scaled with the leg, so at every speed.
+ * reversal with almost nothing left to undo — scaled with the leg, so at every speed.
  */
 export const HERO_REVERSE_MIN_DURATION_MS = 90;
 export const HERO_REVERSE_BASE_RATIO = 0.35;
 export const HERO_REVERSE_TRAVEL_RATIO = 0.65;
 
-/**
- * Depth cue on the gallery behind the detail surface: it **recedes** to 0.95, it does not
- * translate — a translate slid the grid down the screen and pushed the top row out of the
- * fold. The number is cited rather than picked: the captcha dialog over AuthModal recedes its
- * panel to 0.95. The timing is the other half — see `HERO_BACKGROUND_SINK_WINDOW`.
- */
-export const HERO_BACKGROUND_SINK_SCALE = 0.95;
-
-/**
- * When the sink happens, as a window on the leg's own travel: the depth cue must finish while
- * there is still gallery on screen to read it against (the window covers about half the host
- * by p 0.5), so 0 → 0.6 forward. The back row is mirrored, not shared: on the way home the
- * gallery is *revealed* rather than covered, so the cue must run late or it arrives before
- * there is anything to see it in.
- */
-export const HERO_BACKGROUND_SINK_WINDOW: Record<
-  HeroDirection,
-  { start: number; end: number }
-> = {
-  forward: { start: 0, end: 0.6 },
-  back: { start: 0.4, end: 1 },
-};
+/** Subtle gallery depth over the full flight spring; see docs/hero.md#window-content-and-interruption. */
+export const HERO_BACKGROUND_SINK_SCALE = 0.97;
 
 // ---------------------------------------------------------------------------
-// Content reveal cascade — chrome, then header, then body. The surface is driven
-// by the flight's own clock now; see the note on `buildOverlayAnimations`.
+// The detail's own content — a dissolve in place, and the flight's chrome. No
+// element inside the window travels: see `buildOverlayAnimations`.
 // ---------------------------------------------------------------------------
-
-/**
- * The reveal staircase as windows on the flight's own progress, not milliseconds: each step
- * starts and stops with the flyer and cannot drift when `HERO_DURATIONS` moves. (Absolute
- * delays overran the leg and left a residual transform on the node at the exact frame the
- * handoff swaps the Stage's copy for the route's.)
- *
- * `chrome` is unreachable, kept for symmetry: the cascade is a descendant query on the overlay
- * and both back buttons render as its *siblings* — their entrance is the `floatingBack`
- * branch of `buildOverlayAnimations`, which legitimately keeps its own clock.
- */
-export const HERO_REVEAL_WINDOW: Record<
-  'chrome' | 'header' | 'body' | 'default',
-  { start: number; end: number }
-> = {
-  chrome: { start: 0, end: 0.926 },
-  header: { start: 0.088, end: 0.986 },
-  body: { start: 0.469, end: 1 },
-  default: { start: 0.088, end: 0.986 },
-};
 
 /**
  * The one entrance still measured in milliseconds, and the one that should be: `floatingBack`
- * renders *outside* the overlay, so the container's parameters make no claim on it. 200ms on
- * `standard-decelerate` — the motion table's "small thing entering" row.
- *
- * The duration follows the shared motion token; the WAAPI curve below is likewise resolved
- * to a literal because `easing: var(...)` silently falls back to `ease`.
+ * renders *outside* the overlay, so the container's parameters make no claim on it. A small
+ * control dissolving on the default effects spring — opacity only, like everything else inside
+ * the transform (see `buildOverlayAnimations`).
  */
-export const REVEAL_CONTENT_DURATION_MS = DURATION.short * 1000;
+export const REVEAL_CONTENT_DURATION_MS = SPRING_MS.defaultEffects;
+/** Departure fade for floating detail chrome: fast effects, matching `HIDE_EASING`. */
+export const HIDE_CONTENT_DURATION_MS = SPRING_MS.fastEffects;
 
 /**
- * How long a superseded flyer takes to fade out: a leave, not a transition — the motion
- * table's "leaves the screen" row, 200ms. A base value: `lib/hero/motion.ts` applies
- * `motionScale()` at the point of use, so it still honours the speed tiers.
+ * How long a superseded flyer takes to fade out: a leave, so the fast effects spring. A base
+ * value: `lib/hero/motion.ts` applies `motionScale()` at the point of use.
  */
-export const FLIGHT_RETIRE_MS = DURATION.short * 1000;
+export const FLIGHT_RETIRE_MS = SPRING_MS.fastEffects;
 
 /**
  * Floor on the leg a mid-flight rebuild produces: a viewport change in the last few frames
  * would otherwise re-aim the box over too short a span to sample, reading as a jump rather
  * than a correction. 80ms is under a third of the flight's own clock, so the rebuild still
  * reads as continuing. A base value scaled at the point of use — this file is imported
- * directly by `scripts/heroPath.mjs` and cannot reach `lib/appearance` without pulling
+ * directly by `scripts/gen/heroPath.mjs` and cannot reach `lib/appearance` without pulling
  * `matchMedia` into a Node script.
  */
 export const FLIGHT_REBUILD_MIN_MS = 80;
-/** On the 4dp grid. header/body rise 24/40 so the motion is visible at these durations —
- *  under the 48px M3 uses for a full-screen enter; the reveal windows keep them from
- *  arriving together. */
-export const REVEAL_DISTANCE_PX = {
-  chrome: 8,
-  header: 24,
-  body: 40,
-  default: 24,
-} as const;
-/* Resolved shared motion tokens for WAAPI. Keep the source of truth in `lib/motionTokens.ts`. */
-export const REVEAL_EASING = EASE.standardDecelerate;
-export const HIDE_EASING = EASE.accelerate;
-export const HIDE_DISTANCE_PX = 8;
+/* Browser-compatible easings from the spring module. Arriving on the default effects shape;
+   leaving on the effects shape, as every exit in the app does, over whatever leg the caller gives
+   it: it answers on the next frame. */
+export const REVEAL_EASING = springLinear('defaultEffects');
+export const HIDE_EASING = springLinear('fastEffects');
 
 // ---------------------------------------------------------------------------
 // Pull-to-dismiss gesture
@@ -410,30 +345,27 @@ export const DISMISS_DISTANCE_PX = 120;
 export const DISMISS_MIN_FLING_DISTANCE_PX = 48;
 export const DISMISS_VELOCITY_PX_PER_MS = 0.5;
 export const DRAG_RESISTANCE_PX = 360;
+/** Upward finger speed at release that takes a pull back regardless of its distance. */
+export const DISMISS_RETREAT_VELOCITY_PX_PER_MS = 0.25;
 export const BACKGROUND_REVEAL_DISTANCE_PX = 260;
 export const SURFACE_FADE_DISTANCE_PX = 140;
-export const RELEASE_SAMPLE_WINDOW_MS = 120;
 
 /**
- * The swipe-down dismiss: no motion shape of its own. Both exits are the same container
- * transform running backwards, so both are ζ0.9 spatial (`HERO_FLIGHT_RESPONSE`); what
- * separates them is the clock and the launch velocity — a tap-close runs `HERO_DURATIONS.back`
- * from rest, while a release slides down the spatial ladder with the travel left
- * (`slowSpatial` at a full drag, floored at `fastSpatial` for a flick from near the top) and
- * starts at the speed the finger left.
- *
- * A spring settle time is the right unit here, unlike the flight's own clock: a release
- * genuinely *is* a spring — it continues a speed the hand put on the surface. Because `rate`
- * is normalised, the shape is identical at every duration in that band. `velocity: 0` is only
- * the from-rest default; `pull.ts` overwrites it with the measured fling speed on every
- * release, which is why a fast flick snaps home and a slow one sinks.
+ * The swipe-down dismiss: no motion shape of its own. Both exits are the same shared-element
+ * spring running backwards (`HERO_FLIGHT_RESPONSE`); what separates them is the clock and the
+ * launch velocity — a tap-close runs `HERO_DURATIONS.back` from rest, while a release takes a
+ * share of the layout spring's settle time by the travel left (the full time at a full drag,
+ * floored at a fast fade's for a flick from near the top) and starts at the speed the finger
+ * left. Because `rate` is normalised, the shape is identical at every duration in that band;
+ * `pull.ts` overwrites `velocity` with the measured fling speed on every release, which is why
+ * a fast flick snaps home and a slow one sinks.
  */
-export const PULL_RELEASE_DURATION_MS = SPRING_MS.slowSpatial;
-export const PULL_RELEASE_MIN_DURATION_MS = SPRING_MS.fastSpatial;
+export const PULL_RELEASE_DURATION_MS = SPRING_MS.layout;
+export const PULL_RELEASE_MIN_DURATION_MS = SPRING_MS.fastEffects;
 export const PULL_RELEASE_RESPONSE: SpringResponse = {
-  rate: 5.13,
+  rate: springRate(SPRINGS.layout),
   velocity: 0,
-  damping: 0.9,
+  damping: 1,
 };
 
 // ---------------------------------------------------------------------------

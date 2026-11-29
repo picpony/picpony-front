@@ -5,7 +5,7 @@ import { MdMoreVert } from 'react-icons/md';
 import Badge from '@/components/Badge';
 import IconButton from '@/components/IconButton';
 import Menu, { type MenuAction } from '@/components/Menu';
-import Skeleton, { SkeletonCircle } from '@/components/Skeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { cn } from '@/lib/utils';
 
 /**
@@ -59,7 +59,9 @@ export function GroupRow({
       className={cn(
         'm3-row p-4',
         STATE_TRANSITION,
-        active ? 'bg-secondary-container text-on-secondary-container' : 'bg-surface-container-low text-on-surface',
+        active
+          ? 'bg-secondary-container text-on-secondary-container forced-selected'
+          : 'bg-surface-container-low text-on-surface',
       )}
       aria-busy={busy || undefined}
       data-presence-key={presenceKey}
@@ -70,7 +72,9 @@ export function GroupRow({
           <h2 className="line-clamp-2 text-title-m wrap-anywhere" title={name}>
             {name}
           </h2>
-          <p className={cn('text-body-s', STATE_TRANSITION, !active && 'text-on-surface-variant')}>{summary}</p>
+          <p className={cn('text-body-s tabular-nums', STATE_TRANSITION, !active && 'text-on-surface-variant')}>
+            {summary}
+          </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {control}
@@ -90,12 +94,15 @@ export function GroupRow({
 export function GroupMenu({
   label,
   items,
+  active = false,
   busy = false,
   onSelect,
 }: {
   /** Names the button and the menu: 「name」的更多操作. */
   label: string;
   items: MenuAction[];
+  /** Inherits the active row's `on-secondary-container` ink when the group is enabled. */
+  active?: boolean;
   busy?: boolean;
   onSelect: (value: string) => void;
 }) {
@@ -105,6 +112,8 @@ export function GroupMenu({
     <>
       <IconButton
         ref={anchorRef}
+        variant={active ? 'on-container' : 'standard'}
+        className={active ? 'ripple-secondary' : undefined}
         icon={<MdMoreVert />}
         aria-label={label}
         tooltip="更多操作"
@@ -113,7 +122,14 @@ export function GroupMenu({
         loading={busy}
         onClick={() => setOpen((value) => !value)}
       />
-      <Menu open={open} onClose={() => setOpen(false)} anchorRef={anchorRef} aria-label={label} items={items} onSelect={onSelect} />
+      <Menu
+        open={open}
+        onClose={() => setOpen(false)}
+        anchorRef={anchorRef}
+        aria-label={label}
+        items={items}
+        onSelect={onSelect}
+      />
     </>
   );
 }
@@ -142,47 +158,34 @@ export function TagMarks({
   return (
     <div className="flex min-w-0 items-start gap-2">
       {icon && (
-        <span className={cn('flex h-5 shrink-0 items-center [&>svg]:block', STATE_TRANSITION, !active && 'text-on-surface-variant')} aria-hidden="true">
+        <span
+          className={cn(
+            'flex h-5 shrink-0 items-center [&>svg]:block',
+            STATE_TRANSITION,
+            !active && 'text-on-surface-variant',
+          )}
+          aria-hidden="true"
+        >
           {icon}
         </span>
       )}
       <ul className="flex min-w-0 flex-wrap items-center gap-1.5" aria-label={label}>
         {tags.slice(0, preview).map((tag) => (
-          <li key={tag} className="max-w-full">
+          <li key={tag} className="flex max-w-full">
             <Badge title={tag}>{tag}</Badge>
           </li>
         ))}
         {rest > 0 && (
-          <li className={cn('text-body-s', STATE_TRANSITION, !active && 'text-on-surface-variant')}>+{rest}</li>
+          <li className={cn('text-body-s tabular-nums', STATE_TRANSITION, !active && 'text-on-surface-variant')}>
+            +{rest}
+          </li>
         )}
       </ul>
     </div>
   );
 }
 
-/** The list while it is read, row for row in the loaded list's geometry. */
-export function GroupRowsSkeleton({ control }: { control: 'switch' | 'button' }) {
-  return (
-    <div data-page-loading aria-hidden="true">
-      {[0, 1, 2].map((i) => (
-        <div key={i} className="m3-row bg-surface-container-low p-4">
-          <div className="flex items-center gap-3">
-            <div className="min-w-0 flex-1 space-y-1.5 py-0.5">
-              <Skeleton className="h-5 w-36 max-w-full" delay={i * 90} />
-              <Skeleton className="h-4 w-24 max-w-full" delay={i * 90 + 40} />
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <Skeleton className={cn('rounded-full', control === 'switch' ? 'h-8 w-13' : 'h-10 w-10 sm:w-24')} delay={i * 90 + 60} />
-              <SkeletonCircle size={40} delay={i * 90 + 80} />
-            </div>
-          </div>
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {['w-16', 'w-12', 'w-20', 'w-10'].map((width, j) => (
-              <Skeleton key={width} className={cn('h-5 rounded-xs', width)} delay={i * 90 + 100 + j * 30} />
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
+/** Placeholder while the group list's row count and tag chip wrapping are unknown. */
+export function GroupRowsSkeleton() {
+  return <PageLoadingIndicator size="pane" indicatorSize="lg" holdFooter label="正在加载列表…" />;
 }

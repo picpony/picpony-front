@@ -2,13 +2,13 @@
 
 import { MOTION_SPEED_SCALE, motionTier } from '@/lib/appearance';
 import { getAppScroller } from '@/lib/appScroller';
-import { PAGE_FADE_TIMING } from '@/lib/motionTokens';
+import { HANDOFF_MS } from '@/lib/motionTokens';
+import { SPRING_MS } from '@/lib/spring';
 import { routeTransitActive } from '@/lib/pageTransit';
 import { FORUM_TRANSFORM_MS } from '@/lib/forumContainer';
 import {
   playContainerRun,
   reveal,
-  supportsLinearEasing,
   type ContainerHandle,
   type ContainerRun,
   type ContainerTurn,
@@ -56,11 +56,11 @@ export function inShownPanes(el: HTMLElement): boolean {
 
 /** Whether a transform may ride this route change at all. */
 export function routePlayable(el: HTMLElement): boolean {
-  return motionTier('page') === 'standard' && routeTransitActive(el) && supportsLinearEasing();
+  return motionTier('page') === 'standard' && routeTransitActive(el);
 }
 
 /** By the wall-clock rule: the slowest speed, the transform or the page fade, whichever ends later. */
-const BOUND_MS = Math.max(FORUM_TRANSFORM_MS, (PAGE_FADE_TIMING.delay + PAGE_FADE_TIMING.duration) * 1000) * MOTION_SPEED_SCALE.slow;
+const BOUND_MS = Math.max(FORUM_TRANSFORM_MS, HANDOFF_MS + SPRING_MS.slowEffects) * MOTION_SPEED_SCALE.slow;
 
 /** Which way a flight goes along its pair: into the larger thing, or back into the list. */
 export type Leg = 'open' | 'back';
@@ -72,6 +72,8 @@ export interface Flight {
   /** The live element it lands on, hidden for the run. */
   target: HTMLElement;
   readonly handle: ContainerHandle;
+  /** Optional extra handoff gate evaluated after `data-route-transit` clears (updated on turn). */
+  holdHandoff?: () => boolean;
   /** Its page has gone and nothing has claimed it yet. */
   orphaned: boolean;
   /** The frame an orphan waits on. */
@@ -80,10 +82,43 @@ export interface Flight {
 
 const flights = new Set<Flight>();
 
+/**
+ * Keeps `@container page (...)` queries inside a route container's visual clones answering as
+ * they do on the live page (`docs/transitions.md#route-ownership`). The layer sits outside
+ * `[data-page-content]` as a sibling of `[data-route-crossfade-layer]`, so without this a cloned
+ * `.page-back-room-7xl` folder column loses the `page` container and reverts from `0` to `3rem`
+ * top padding on wide viewports, landing its header 48px low. Matching the live page's content-box
+ * inline-size with `padding-right` leaves the layer's padding box (the containing block for its
+ * absolutely positioned shutters) identical to `inset: 0`.
+ */
+function mirrorPageContainer(layer: HTMLElement, crossFade: HTMLElement) {
+  const page =
+    document.querySelector<HTMLElement>('[data-page-content]') ??
+    (crossFade.firstElementChild instanceof HTMLElement ? crossFade.firstElementChild : null);
+  if (!page) return;
+  const style = getComputedStyle(page);
+  if (!style.containerType || style.containerType === 'normal') return;
+  const contentWidth =
+    page.getBoundingClientRect().width - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+  const padRight = Math.max(0, layer.getBoundingClientRect().width - contentWidth);
+  layer.style.boxSizing = 'border-box';
+  layer.style.paddingRight = `${padRight}px`;
+  layer.style.containerType = style.containerType;
+  if (style.containerName && style.containerName !== 'none') layer.style.containerName = style.containerName;
+}
+
 /** Plays a leg above the route cross-fade. Null when it cannot start. */
 export function flyOnRoute(
   run: ContainerRun,
-  how: { kind: 'forum' | 'folder'; key: string; leg: Leg; target: HTMLElement; handoffFade?: boolean },
+  how: {
+    kind: 'forum' | 'folder';
+    key: string;
+    leg: Leg;
+    target: HTMLElement;
+    handoffFade?: boolean;
+    /** Optional extra handoff gate evaluated after `data-route-transit` clears (must be self-bounded). */
+    holdHandoff?: () => boolean;
+  },
 ): Flight | null {
   const crossFade = crossFadeLayer();
   const scroller = getAppScroller();
@@ -100,11 +135,13 @@ export function flyOnRoute(
       let anchor: Element = crossFade;
       while (anchor.nextElementSibling?.hasAttribute('data-container-transform')) anchor = anchor.nextElementSibling;
       anchor.after(layer);
+      mirrorPageContainer(layer, crossFade);
       return true;
     },
     zIndex: 'var(--z-route-crossfade)',
     scroller,
-    holdHandoff: () => scroller.hasAttribute('data-route-transit'),
+    holdHandoff: () =>
+      scroller.hasAttribute('data-route-transit') || Boolean((flight?.holdHandoff ?? how.holdHandoff)?.()),
     boundMs: BOUND_MS,
     handoffFade: how.handoffFade,
     onDone: () => {
@@ -117,9 +154,20 @@ export function flyOnRoute(
 }
 
 /** Keeps a running leg as a flight — `flyOnRoute` does for every leg it starts; the registry's
-    own test (`scripts/testFolderTransit.mjs`) does with a stand-in. */
-export function trackFlight(handle: ContainerHandle, how: { key: string; leg: Leg; target: HTMLElement }): Flight {
-  const flight: Flight = { key: how.key, leg: how.leg, target: how.target, handle, orphaned: false, wait: 0 };
+    own test (`tests/unit/folderTransit.test.mjs`) does with a stand-in. */
+export function trackFlight(
+  handle: ContainerHandle,
+  how: { key: string; leg: Leg; target: HTMLElement; holdHandoff?: () => boolean },
+): Flight {
+  const flight: Flight = {
+    key: how.key,
+    leg: how.leg,
+    target: how.target,
+    handle,
+    holdHandoff: how.holdHandoff,
+    orphaned: false,
+    wait: 0,
+  };
   flights.add(flight);
   return flight;
 }
@@ -177,7 +225,13 @@ export function claimable(key: string, leg: Leg): Flight | null {
 }
 
 /** Turns `flight` onto `target`, now going `leg`; when it cannot be turned it fades where it is. */
-export function turnFlight(flight: Flight, leg: Leg, target: HTMLElement, turn: ContainerTurn): boolean {
+export function turnFlight(
+  flight: Flight,
+  leg: Leg,
+  target: HTMLElement,
+  turn: ContainerTurn,
+  holdHandoff?: () => boolean,
+): boolean {
   cancelAnimationFrame(flight.wait);
   flight.wait = 0;
   flight.orphaned = false;
@@ -187,6 +241,7 @@ export function turnFlight(flight: Flight, leg: Leg, target: HTMLElement, turn: 
   }
   flight.leg = leg;
   flight.target = target;
+  flight.holdHandoff = holdHandoff;
   return true;
 }
 

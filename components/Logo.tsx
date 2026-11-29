@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef } from 'react';
-import { cn, runWhenIdle } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { motionScale, motionTier, useMotionScale, useMotionTier } from '@/lib/appearance';
 import { loadLottiePlayer } from '@/lib/lottieAssets';
 
@@ -54,13 +54,14 @@ const dataPromises: Partial<Record<TraceKind, Promise<unknown>>> = {};
  * being written rather than filled in.
  */
 function loadTrace(kind: TraceKind) {
-  dataPromises[kind] ??=
-    (kind === 'intro'
+  dataPromises[kind] ??= (
+    kind === 'intro'
       ? import('@/lib/lottie/logoNonParallel.json').then((m) => m.default)
-      : import('@/lib/lottie/logoTrace.json').then((m) => m.default)).catch((error) => {
-      delete dataPromises[kind];
-      throw error;
-    });
+      : import('@/lib/lottie/logoTrace.json').then((m) => m.default)
+  ).catch((error) => {
+    delete dataPromises[kind];
+    throw error;
+  });
   return Promise.all([loadLottiePlayer(), dataPromises[kind]!] as const);
 }
 
@@ -90,19 +91,13 @@ export function sinceFirstByte(): number {
 }
 
 /**
- * Fetch the player and the boot cut ahead of the mark that plays them — the splash's, while the
- * rest of the app's script is still evaluating and hydrating — so the trace can start the moment
- * the splash takes over. Chunks only; the player is built by the mark.
+ * Fetch the player and the boot cut ahead of the mark that plays them — called by `SplashScreen`
+ * only once takeover confirms the splash will render the Lottie trace. Chunks only; the player is
+ * built by the mark.
  */
 export function warmIntro() {
   void loadTrace('intro').catch(() => {});
 }
-
-/** A pointer that can hover — the only device on which a hover trace can ever be seen. */
-const canHover = () =>
-  typeof window !== 'undefined' &&
-  typeof window.matchMedia === 'function' &&
-  window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
 /**
  * The wordmark.
@@ -113,10 +108,9 @@ const canHover = () =>
  * in which the logo is missing and no fade gap on the way out.
  *
  * The trace is a Lottie: six layers with nine trim paths, 140 frames at 60fps, exactly the
- * file the mark was drawn in. Player and artwork are a dynamic import so neither is in the
- * first-load bundle. Only a device that can hover warms them (on an idle callback, so the
- * first hover is not the one that pays) — a phone never can, so it never paid for a trace it
- * could not show — and the player is instantiated on the first hover, not while warming.
+ * file the mark was drawn in. Player and artwork are dynamically imported on first hover/focus
+ * intent (never preloaded on idle, so visitors who never hover the brand mark pay zero bytes for
+ * `lottie_light` and `logoTrace.json`).
  *
  * The boot cut writes the mark on once per cold load, and only on the splash's mark (`intro`).
  *
@@ -152,27 +146,35 @@ export default function Logo({
   }, []);
 
   /** The player for `kind`, created on demand; null when the tier or the node says no. */
-  const ensure = useCallback(async (kind: TraceKind) => {
-    if (motionTier(kind === 'intro' ? 'entrance' : 'ambient') !== 'standard' || !hostRef.current) return null;
-    if (animationRef.current?.kind === kind) return animationRef.current.animation;
-    const generation = generationRef.current;
-    const [player, data] = await loadTrace(kind);
-    const host = hostRef.current;
-    // A second request may have resolved first, or the node may have gone.
-    if (!host || generation !== generationRef.current || motionTier(kind === 'intro' ? 'entrance' : 'ambient') !== 'standard') return null;
-    if (animationRef.current?.kind === kind) return animationRef.current.animation;
-    destroy();
-    const animation = player.default.loadAnimation({
-      container: host,
-      renderer: 'svg',
-      loop: false,
-      autoplay: false,
-      animationData: data as object,
-    }) as unknown as TraceAnimation;
-    animation.setSpeed((kind === 'intro' ? INTRO_SPEED : 1) / motionScale(kind === 'intro' ? 'entrance' : 'ambient'));
-    animationRef.current = { kind, animation };
-    return animation;
-  }, [destroy]);
+  const ensure = useCallback(
+    async (kind: TraceKind) => {
+      if (motionTier(kind === 'intro' ? 'entrance' : 'ambient') !== 'standard' || !hostRef.current) return null;
+      if (animationRef.current?.kind === kind) return animationRef.current.animation;
+      const generation = generationRef.current;
+      const [player, data] = await loadTrace(kind);
+      const host = hostRef.current;
+      // A second request may have resolved first, or the node may have gone.
+      if (
+        !host ||
+        generation !== generationRef.current ||
+        motionTier(kind === 'intro' ? 'entrance' : 'ambient') !== 'standard'
+      )
+        return null;
+      if (animationRef.current?.kind === kind) return animationRef.current.animation;
+      destroy();
+      const animation = player.default.loadAnimation({
+        container: host,
+        renderer: 'svg',
+        loop: false,
+        autoplay: false,
+        animationData: data as object,
+      }) as unknown as TraceAnimation;
+      animation.setSpeed((kind === 'intro' ? INTRO_SPEED : 1) / motionScale(kind === 'intro' ? 'entrance' : 'ambient'));
+      animationRef.current = { kind, animation };
+      return animation;
+    },
+    [destroy],
+  );
 
   /* Whatever cut is loaded goes with a tier change or unmount; the generation also
      invalidates an import that resolves afterwards. */
@@ -192,7 +194,9 @@ export default function Logo({
   useEffect(() => {
     const loaded = animationRef.current;
     if (loaded && motionTier(loaded.kind === 'intro' ? 'entrance' : 'ambient') === 'standard') {
-      loaded.animation.setSpeed((loaded.kind === 'intro' ? INTRO_SPEED : 1) / motionScale(loaded.kind === 'intro' ? 'entrance' : 'ambient'));
+      loaded.animation.setSpeed(
+        (loaded.kind === 'intro' ? INTRO_SPEED : 1) / motionScale(loaded.kind === 'intro' ? 'entrance' : 'ambient'),
+      );
     }
   }, [speed, tier]);
 
@@ -216,59 +220,79 @@ export default function Logo({
       return;
     }
     const late = window.setTimeout(() => answer(false), remaining);
-    void ensure('intro').then((animation) => {
-      window.clearTimeout(late);
-      if (answered) return;
-      if (!animation) return answer(false);
-      hostRef.current?.setAttribute('data-shown', '');
-      /* The base steps aside once the mark is written (`.logo-intro` in globals.css says why),
+    void ensure('intro')
+      .then((animation) => {
+        window.clearTimeout(late);
+        if (answered) return;
+        if (!animation) return answer(false);
+        hostRef.current?.setAttribute('data-shown', '');
+        /* The base steps aside once the mark is written (`.logo-intro` in globals.css says why),
          and the splash leaves on the same signal — the player's own completion, not a second
          copy of the duration, which a chunk arriving late would run ahead of. */
-      animation.addEventListener('complete', () => {
-        rootRef.current?.setAttribute('data-settled', '');
-        answer(true);
+        animation.addEventListener('complete', () => {
+          rootRef.current?.setAttribute('data-settled', '');
+          answer(true);
+        });
+        animation.goToAndPlay(0, true);
+      })
+      .catch(() => {
+        window.clearTimeout(late);
+        answer(false);
       });
-      animation.goToAndPlay(0, true);
-    }).catch(() => {
-      window.clearTimeout(late);
-      answer(false);
-    });
     return () => {
       answered = true;
       window.clearTimeout(late);
     };
   }, [ensure, intro]);
 
-  /* Warm the hover cut on idle — only where a hover can happen. The player is a 60KB chunk and
-     the first hover would otherwise wait on the network for it: the one moment the animation
-     has to be instant, because the pointer is already there. Chunks only; the player is built
-     on the first hover. */
-  useEffect(() => {
-    if (!interactive || motionTier('ambient') !== 'standard' || !canHover()) return;
-    return runWhenIdle(() => void loadTrace('hover').catch(() => {}));
-  }, [interactive, tier]);
-
   const onEnter = useCallback(() => {
-    /* Standard only. The trace needs a 60KB player and six layers of trim paths rasterised
-       per frame — exactly what the reduced tier's rule names. */
+    /* Standard only. The trace needs a ~40KB Brotli player and 27KB artwork with six layers of
+       trim paths rasterised per frame — loaded strictly on hover/focus intent. */
     if (!interactive || motionTier('ambient') !== 'standard') return;
     wantedRef.current = true;
-    hostRef.current?.setAttribute('data-shown', '');
-    void ensure('hover').then((animation) => {
-      // The pointer may have left while the chunk was in flight.
-      if (
-        animation && animationRef.current?.animation === animation && wantedRef.current &&
-        motionTier('ambient') === 'standard'
-      ) animation.goToAndPlay(0, true);
-    }).catch(() => {
-      hostRef.current?.removeAttribute('data-shown');
-    });
+    const loaded = animationRef.current;
+    if (loaded?.kind === 'hover') {
+      hostRef.current?.setAttribute('data-shown', '');
+      loaded.animation.goToAndPlay(0, true);
+      return;
+    }
+    void ensure('hover')
+      .then((animation) => {
+        // The pointer may have left while the chunk was in flight.
+        if (
+          animation &&
+          animationRef.current?.animation === animation &&
+          wantedRef.current &&
+          motionTier('ambient') === 'standard'
+        ) {
+          hostRef.current?.setAttribute('data-shown', '');
+          animation.goToAndPlay(0, true);
+        }
+      })
+      .catch(() => {
+        hostRef.current?.removeAttribute('data-shown');
+      });
   }, [ensure, interactive]);
 
   const onLeave = useCallback(() => {
     wantedRef.current = false;
     hostRef.current?.removeAttribute('data-shown');
   }, []);
+
+  /* The wordmark itself is a non-focusable `<span>` nested inside a `<Link>` (or button); listen
+     on the nearest enclosing focusable ancestor so keyboard focus triggers the trace too. */
+  useEffect(() => {
+    if (!interactive) return;
+    const root = rootRef.current;
+    const host = root?.closest('a,button,[tabindex]');
+    if (!host || host === root) return;
+    host.addEventListener('focus', onEnter);
+    host.addEventListener('blur', onLeave);
+    return () => {
+      host.removeEventListener('focus', onEnter);
+      host.removeEventListener('blur', onLeave);
+    };
+  }, [interactive, onEnter, onLeave]);
 
   return (
     <span
@@ -280,13 +304,7 @@ export default function Logo({
       onBlur={interactive ? onLeave : undefined}
     >
       <span role="img" aria-label="PicPony" className={cn('logo-mask', className)} />
-      {traced && (
-        <span
-          ref={hostRef}
-          aria-hidden="true"
-          className={cn('logo-trace', keyline && 'logo-keyline')}
-        />
-      )}
+      {traced && <span ref={hostRef} aria-hidden="true" className={cn('logo-trace', keyline && 'logo-keyline')} />}
     </span>
   );
 }

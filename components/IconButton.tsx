@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 
 export type IconButtonVariant =
   | 'standard'
+  | 'on-container'
   | 'filled'
   | 'tonal'
   | 'quiet'
@@ -88,10 +89,13 @@ export type IconButtonSelectedTone = 'secondary' | 'tertiary';
  */
 const VARIANTS: Record<IconButtonVariant, string> = {
   standard: 'bg-transparent text-on-surface-variant focus-ring',
+  // Unfilled actions inside a tinted container (`warning-container`, `secondary-container`, …)
+  // inherit the container's paired `on-*-container` ink for glyph, state layer and press wave.
+  'on-container': 'bg-transparent text-current focus-ring',
   /* `forced-boundary` wherever there is a container to lose: forced colors flattens it
      to the canvas (the outlined variant's border survives on its own). */
   filled: 'bg-primary text-on-primary focus-ring forced-boundary',
-  tonal: 'bg-secondary-container text-on-secondary-container focus-ring forced-boundary',
+  tonal: 'bg-secondary-container text-on-secondary-container ripple-secondary focus-ring forced-boundary',
   /* A leading action on a plain page surface keeps its distance until it is reached for. At rest
      it wears the neutral container `Button variant="surface"` wears — one material for a neutral
      surface control across both primitives, round because a circle is what the page's own
@@ -99,16 +103,10 @@ const VARIANTS: Record<IconButtonVariant, string> = {
      leading navigation action over content: the tonal container, in the *square* shape, since
      the button is pinned just inside the content section's 12dp corner, where a pill reads as
      something stuck on the frame. This is `DetailBack`, the back affordance.
-
-     `rounded-md` is `SHAPES.square`'s step, spelled out here because a *state* cannot come from
-     the shape axis — that axis describes the resting box — and emitted here rather than from
-     the call site's `className`, where the `HAS_RADIUS` guard would read it as the call site
-     naming its own corner and suppress the disc. It wins on specificity, and both radii are in
-     `transition-icon-button`'s list, so the disc turns into the tile as it fills. */
-  quiet:
-    'bg-surface-container-highest text-on-surface focus-ring forced-boundary enabled:hover:rounded-md enabled:hover:bg-secondary-container enabled:hover:text-on-secondary-container',
-  outlined:
-    'border border-outline bg-transparent text-on-surface-variant enabled:hover:border-primary-ink focus-ring',
+     Shape is resolved with the other corners below so press state and caller-owned corners
+     take precedence over hover; see docs/design/primitives.md#buttons-icons-and-semantics. */
+  quiet: 'bg-surface-container-highest text-on-surface focus-ring forced-boundary',
+  outlined: 'border border-outline bg-transparent text-on-surface-variant focus-ring',
   /* A destructive icon-only action, and the only reason it is a variant rather
      than a `className` at the call site is that `cn` is a plain join: the upload
      page's remove badge was passing `bg-error-fill text-on-fill shadow-e3`, so
@@ -119,15 +117,15 @@ const VARIANTS: Record<IconButtonVariant, string> = {
   danger: 'bg-error-fill text-on-fill focus-ring forced-boundary',
   /* An unfilled destructive action keeps a secondary control's hierarchy.
      A caller's `text-error` would compete with standard's neutral ink because
-     `cn` joins utilities without resolving them. */
+     `cn` joins utilities without resolving them; its press wave follows `error`. */
   'danger-text': 'bg-transparent text-error focus-ring',
   /* The same action repeated down a list, one per row (/history's delete), whose ink waits for
      intent: neutral at rest, the error ink while its row is hovered — the moment `hover-reveal`
      shows it, so a pointer sees what it always saw — or while it has the keyboard's focus. Under
      a finger nothing hovers, and a page of rows was a column of red bins; a removal that 撤销
-     takes back is a trailing action, not a warning (OD-5). */
-  'danger-quiet':
-    'bg-transparent text-on-surface-variant enabled:hover:text-error enabled:group-hover:text-error focus-visible:text-error focus-ring',
+     takes back is a trailing action, not a warning (OD-5). The press wave carries `error` so
+     hovered and touch presses alike match its destructive intent. */
+  'danger-quiet': 'bg-transparent text-on-surface-variant ripple-error focus-visible:text-error focus-ring',
   /* `state-layer` paints from the element's own `color`, so `on-media` gives the
      hover and press their tint without a second hand-picked value.
      The ring is `focus-ring-on-media`, painted inward: `focus-ring` is
@@ -139,14 +137,24 @@ const VARIANTS: Record<IconButtonVariant, string> = {
      carries legibility, the blur was never in the measurement, and one treatment per plate
      beats two. */
   media: 'bg-media-plate text-on-media focus-ring-on-media forced-boundary',
-  'on-primary': 'bg-transparent text-on-primary-variant focus-ring-on-primary',
+  'on-primary': 'bg-transparent text-on-primary-variant ripple-on-primary focus-ring-on-primary',
+};
+
+/* Interactive hover styles kept separate from `VARIANTS` so `loading` buttons
+   (which stay natively `:enabled` to hold focus) never recolour on hover. */
+const VARIANT_HOVER: Partial<Record<IconButtonVariant, string>> = {
+  quiet:
+    'enabled:hover:bg-secondary-container enabled:hover:text-on-secondary-container enabled:hover:ripple-secondary',
+  outlined: 'enabled:hover:border-primary-ink',
+  'danger-quiet': 'enabled:hover:text-error enabled:group-hover:text-error',
 };
 
 /* The selected state's container pair. Spelled per tone rather than composed, for the reason
-   `SHAPES` is: `cn` is a plain join. */
+   `SHAPES` is: `cn` is a plain join. High-chroma ripple roles keep the press wave visibly
+   tinted on top of the selected container rather than near-black/white Tone-10/90 text ink. */
 const SELECTED: Record<IconButtonSelectedTone, string> = {
-  secondary: 'bg-secondary-container text-on-secondary-container',
-  tertiary: 'bg-tertiary-container text-on-tertiary-container',
+  secondary: 'bg-secondary-container text-on-secondary-container ripple-secondary',
+  tertiary: 'bg-tertiary-container text-on-tertiary-container ripple-tertiary',
 };
 
 /* The M3 icon-button steps, verbatim: `XSmallIconButtonTokens.ContainerHeight` 32,
@@ -156,11 +164,18 @@ const SELECTED: Record<IconButtonSelectedTone, string> = {
    And `lg` was 48dp, which *looks* like a step and is not one: 48 is M3's
    touch-target minimum, a floor on the hit area, and no icon-button token is 48.
    The medium icon button is 56, the same as a text field and a large button. */
-const SIZES: Record<IconButtonSize, string> = {
-  sm: 'h-8 w-8',
-  md: 'h-10 w-10',
-  lg: 'h-14 w-14',
+const HEIGHTS: Record<IconButtonSize, string> = {
+  sm: 'h-8',
+  md: 'h-10',
+  lg: 'h-14',
 };
+const WIDTHS: Record<IconButtonSize, string> = {
+  sm: 'w-8',
+  md: 'w-10',
+  lg: 'w-14',
+};
+const HAS_HEIGHT = /(?:^|\s)(?:h|size)-\S+/;
+const HAS_WIDTH = /(?:^|\s)(?:w|size)-\S+/;
 
 /* The glyph size belongs to the button, not to the call site. `IconSize` is 20 at
    extra-small and 24 at both small and medium, and leaving it to the caller is how
@@ -202,7 +217,7 @@ const SHAPES: Record<IconButtonShape, string> = {
    field takes the 4dp step while the outer end takes 16dp, which is `.m3-row`'s own
    rule for a run. That cannot come from a `shape` union without inventing a value per
    position. */
-const HAS_RADIUS = /(?:^|\s)(?:\S+:)?rounded(?:-\S+)?/;
+const HAS_RADIUS = /(?:^|\s)rounded(?:-\S+)?/;
 
 interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
   /** The glyph. Sized by `size` via `ICON_SIZES`, not by the caller. */
@@ -271,6 +286,7 @@ export interface IconButtonClassOptions {
   shape?: IconButtonShape;
   selected?: boolean;
   selectedTone?: IconButtonSelectedTone;
+  toggle?: boolean;
   disabled?: boolean;
   /** Busy controls keep their ink and container while blocking interaction. */
   loading?: boolean;
@@ -291,13 +307,16 @@ export function iconButtonClasses({
   variant = 'standard',
   size = 'md',
   shape = 'round',
-  selected = false,
+  selected,
   selectedTone = 'secondary',
+  toggle = false,
   disabled = false,
   loading = false,
   dismiss = false,
   className = '',
 }: IconButtonClassOptions = {}): string {
+  const isSelected = Boolean(selected);
+  const canSelect = toggle || selected !== undefined;
   const isDisabled = disabled || loading;
   return cn(
     'inline-flex shrink-0 items-center justify-center focus-visible:outline-hidden',
@@ -310,24 +329,29 @@ export function iconButtonClasses({
     'transition-icon-button',
     /* One indicator, and the width has to agree with the colour: `media` sets
        `--tw-inset-ring-color`, so pairing it with the outset `ring-2` would leave
-       that ring at `currentcolor` and draw two. `selected` replaces the variant
-       string with the ordinary outset ring, so it follows the same branch. */
-    variant === 'media' && !selected
-      ? 'focus-visible:inset-ring-2'
-      : 'focus-visible:ring-2',
+       that ring at `currentcolor` and draw two. */
+    variant === 'media' ? 'focus-visible:inset-ring-2' : 'focus-visible:ring-2',
     !isDisabled && 'state-layer',
     disabled && !loading && 'disabled-content',
-    dismiss && !isDisabled && 'hover:rotate-90 no-motion:hover:rotate-0',
-    /* A selected toggle takes the container/on-container pair rather than a
-       tinted border plus a third text colour, which is how the favourite
-       button ended up with a 40%-alpha warning border — an alpha on a token, so
-       it had to be eyeballed once per scheme.
-       The focus ring is spelled again inside this branch: it used to replace the
-       whole variant string, and every variant carries its own `focus-ring`, so a
-       *selected* icon button lost the ring's colour entirely — `ring-2` then fell
-       back to `currentcolor`, i.e. whatever ink happened to surround it. That is
-       the exact failure the `focus-ring` utility was added to end. */
-    selected ? cn(SELECTED[selectedTone], 'focus-ring forced-selected') : VARIANTS[variant],
+    /* Rotate only the glyph on dismiss (via `group/dismiss`) rather than the whole button, so
+       active press ripples and squircle press corners never spin 90° under the pointer. */
+    dismiss && !isDisabled && 'group/dismiss',
+    isSelected
+      ? cn(
+          SELECTED[selectedTone],
+          variant === 'on-primary' ? 'focus-ring-on-primary' : variant === 'media' ? 'focus-ring-inset' : 'focus-ring',
+          'forced-selected',
+        )
+      : cn(
+          VARIANTS[variant],
+          !isDisabled && VARIANT_HOVER[variant],
+          /* Unselected selectable toggles anticipate their destination container hue (`tertiary`
+             for favourites/likes, `secondary-ink` for secondary-container toggles); plain neutral
+             standard/outlined actions have no coloured state and keep the default grey wave. */
+          (variant === 'standard' || variant === 'outlined') &&
+            canSelect &&
+            (selectedTone === 'tertiary' ? 'ripple-tertiary' : 'ripple-secondary'),
+        ),
     /* A *selected* icon button is a rounded square, not a circle:
        `SelectedContainerShapeRound` is `CornerMedium` at the small step and
        `CornerLarge` at the medium one. That is M3's shape-as-state, and it is the
@@ -336,11 +360,21 @@ export function iconButtonClasses({
        its own corner outranks all three; see `HAS_RADIUS`. */
     !HAS_RADIUS.test(className) &&
       cn(
-        shape === 'round' && selected && (size === 'lg' ? 'rounded-lg' : 'rounded-md'),
-        shape === 'round' && !selected && SHAPES.round,
+        shape === 'round' && isSelected && (size === 'lg' ? 'rounded-lg' : 'rounded-md'),
+        shape === 'round' && !isSelected && SHAPES.round,
         shape === 'square' && SHAPES.square,
+        variant === 'quiet' &&
+          shape === 'round' &&
+          !isSelected &&
+          !isDisabled &&
+          (size === 'lg' ? 'enabled:hover:not-data-pressed:rounded-lg' : 'enabled:hover:not-data-pressed:rounded-md'),
+        /* The M3 Expressive press morph (`IconButtonDefaults`' pressed shape): under the finger
+           the container draws its corners in, on the default effects spring like the selected
+           corner (`transition-icon-button`; `IconButton.kt` — no bounce in a shape morph). `data-pressed` comes from `RippleLayer`. */
+        !isDisabled && (size === 'lg' ? 'data-pressed:rounded-md' : 'data-pressed:rounded-sm'),
       ),
-    SIZES[size],
+    !HAS_HEIGHT.test(className) && HEIGHTS[size],
+    !HAS_WIDTH.test(className) && WIDTHS[size],
     ICON_SIZES[size],
     className,
   );
@@ -365,7 +399,7 @@ const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconB
     size = 'md',
     shape = 'round',
     loading = false,
-    selected = false,
+    selected,
     selectedTone = 'secondary',
     toggle = false,
     dismiss = false,
@@ -431,6 +465,7 @@ const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconB
           shape,
           selected,
           selectedTone,
+          toggle,
           disabled: isDisabled,
           loading,
           dismiss,
@@ -447,17 +482,29 @@ const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconB
         onBlur={combineHandlers(onBlur, anchorProps.onBlur)}
         onContextMenu={combineHandlers(onContextMenu, anchorProps.onContextMenu)}
         onClick={loading ? blockActivation : onClick}
-        aria-pressed={rest['aria-pressed'] ?? (toggle ? selected : undefined)}
+        aria-pressed={rest['aria-pressed'] ?? (toggle ? Boolean(selected) : undefined)}
         aria-disabled={loading || rest['aria-disabled'] || undefined}
         aria-describedby={[describedBy, anchorProps['aria-describedby']].filter(Boolean).join(' ') || undefined}
         aria-busy={loading || rest['aria-busy'] || undefined}
       >
         <span data-ripple-host="" aria-hidden="true" />
         {loading ? (
-          <span aria-hidden="true">
+          <span aria-hidden="true" className="inline-flex items-center justify-center">
             <Spinner size={size === 'sm' ? 'sm' : 'md'} tone="inherit" />
           </span>
-        ) : icon}
+        ) : dismiss ? (
+          <span
+            aria-hidden="true"
+            className={cn(
+              'grid place-items-center transition-[rotate] spring-fast-spatial group-hover/dismiss:rotate-90 no-motion:group-hover/dismiss:rotate-0 [&>svg]:block',
+              ICON_SIZES[size],
+            )}
+          >
+            {icon}
+          </span>
+        ) : (
+          icon
+        )}
       </button>
       {bubble}
     </>

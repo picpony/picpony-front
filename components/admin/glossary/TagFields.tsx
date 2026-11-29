@@ -43,17 +43,26 @@ export default function TagFields({
             error={errors.en}
             readOnly={busy}
             onChange={(en) => onChange({ en })}
-            onPick={(tag: DerpiTagRow) => onChange({ en: tag.name, cat: tag.category || 'general', count: tag.images || 0 })}
+            onPick={(tag: DerpiTagRow) =>
+              onChange({ en: tag.name, category: tag.category || 'general', search_count: tag.images || 0 })
+            }
           />
         ) : (
-          <Input id={`${prefix}-en`} label="英文标签" value={form.en} readOnly className="font-mono" helper="英文标签不可修改" />
+          <Input
+            id={`${prefix}-en`}
+            label="英文标签"
+            value={form.en}
+            readOnly
+            className="font-mono"
+            helper="英文标签不可修改"
+          />
         )}
         <Select
           label="分类"
-          value={form.cat}
+          value={form.category}
           options={TAG_CATEGORIES}
           disabled={busy}
-          onChange={(cat) => onChange({ cat })}
+          onChange={(category) => onChange({ category })}
         />
       </FormGrid>
       <Input
@@ -61,7 +70,7 @@ export default function TagFields({
         label="中文翻译"
         value={form.translations}
         readOnly={busy}
-        placeholder="例如：紫悦, 暮光闪闪, ts"
+        placeholder="例如：紫悦，暮光闪闪，ts"
         helper="第一个是主译名，其余为别名，用逗号分隔"
         onChange={(event) => onChange({ translations: event.target.value })}
       />
@@ -75,26 +84,15 @@ export default function TagFields({
         placeholder="例如：该角色首次登场于第一季…"
         onChange={(event) => onChange({ description: event.target.value })}
       />
-      {/* The original editor's three marks, in its words (ciku.html; review P6-O6) — they used to be
-          carried through only. Its automatic 限制级 suggestion is not reproduced. */}
+      {/* 限制级 (review P6-O6) — the one mark the backend's dictionary row keeps (`restricted`). */}
       {form.flags && (
-        <div className="flex flex-col">
-          {([
-            ['restricted', '限制级标签', '是否是限制级标签'],
-            ['originalTranslation', '原创翻译', '适用于作品名、OC、艺术家'],
-            ['sensitive', '敏感标签', '已标记为敏感的标签会在主站显示为感叹号'],
-          ] as const).map(([key, label, description]) => (
-            <ToggleSwitch
-              key={key}
-              layout="row"
-              label={label}
-              description={description}
-              checked={form.flags![key]}
-              disabled={busy}
-              onChange={(checked) => onChange({ flags: { ...form.flags!, [key]: checked } })}
-            />
-          ))}
-        </div>
+        <ToggleSwitch
+          layout="row"
+          label="限制级标签"
+          checked={form.flags.restricted}
+          disabled={busy}
+          onChange={(restricted) => onChange({ flags: { restricted } })}
+        />
       )}
     </>
   );
@@ -105,10 +103,12 @@ export function WorkOrderNote({ workOrder, onUse }: { workOrder: Feedback; onUse
   return (
     <Card variant="filled" padding="sm" className="flex flex-wrap items-start gap-3">
       <div className="min-w-0 flex-1">
-        <p className="text-label-l text-on-surface">
-          {`正在处理反馈 #${workOrder.id} · ${workOrder.username || '游客'}`}
+        <p className="text-label-l tabular-nums text-on-surface">
+          {`正在处理反馈 #${workOrder.id} · ${workOrder.username || '访客'}`}
         </p>
-        <p className="mt-0.5 whitespace-pre-wrap wrap-anywhere text-body-m text-on-surface-variant">{workOrder.content}</p>
+        <p className="mt-0.5 whitespace-pre-wrap wrap-anywhere text-body-m text-on-surface-variant">
+          {workOrder.content}
+        </p>
       </div>
       <Button type="button" variant="tonal" size="xs" icon={<MdArrowDownward />} onClick={onUse}>
         填入中文翻译

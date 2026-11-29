@@ -34,7 +34,13 @@ export type PaneClip = { top: number; bottom: number };
  * is (`playSharedAxis`). `shiftY` is where the pane will sit for the run relative to where it is
  * measured (a scroll restore moves the arriving pane). Reads only.
  */
-export function paneClip(pane: HTMLElement, viewTop: number, viewBottom: number, shiftY: number, margin: number): PaneClip | null {
+export function paneClip(
+  pane: HTMLElement,
+  viewTop: number,
+  viewBottom: number,
+  shiftY: number,
+  margin: number,
+): PaneClip | null {
   const rect = pane.getBoundingClientRect();
   const top = Math.max(0, Math.floor(viewTop - margin - (rect.top + shiftY)));
   const bottom = Math.max(0, Math.floor(rect.bottom + shiftY - (viewBottom + margin)));
@@ -87,10 +93,12 @@ function boxChildren(node: Element, inView: (rect: DOMRect) => boolean): { kids:
   for (const child of node.children) {
     if (!(child instanceof HTMLElement) || isConcealedPane(child)) continue;
     const rect = child.getBoundingClientRect();
-    if (rect.width > 0 || rect.height > 0) {
+    /* Skip zero-area nodes (collapsed spacers, zero-height sticky bar slots) so an empty box
+       neither takes a compositor layer nor makes `anyOverlap` block a tall sibling grid. */
+    if (rect.width > 0 && rect.height > 0) {
       boxes += 1;
       if (inView(rect)) kids.push({ el: child, rect, style: getComputedStyle(child) });
-    } else if (getComputedStyle(child).display === 'contents') {
+    } else if (rect.width === 0 && rect.height === 0 && getComputedStyle(child).display === 'contents') {
       const inner = boxChildren(child, inView);
       kids.push(...inner.kids);
       boxes += inner.boxes;
@@ -156,7 +164,13 @@ function anyOverlap(kids: BoxChild[]): boolean {
  * 12ms late as a whole: a slow start rather than a lean. The slope stays one view height to the
  * longest lag, so a panel with less of itself on screen leans less rather than more steeply.
  */
-export function leanPlan(pane: HTMLElement, viewTop: number, viewBottom: number, shiftY: number, leadTop: number): LeanPlan {
+export function leanPlan(
+  pane: HTMLElement,
+  viewTop: number,
+  viewBottom: number,
+  shiftY: number,
+  leadTop: number,
+): LeanPlan {
   const height = viewBottom - viewTop;
   const blocks: LeanBlock[] = [];
   const lift: LeanPlan['lift'] = [];
@@ -169,7 +183,11 @@ export function leanPlan(pane: HTMLElement, viewTop: number, viewBottom: number,
            context (a masonry slot, which contains its layout): then it is the unit its parent
            stacks, and the one that has to paint last (`LeanPlan`). */
         const single = boxes === 1 && !(kid.style.position !== 'static' && isStackingContext(kid.style));
-        if (inner.length > 0 && blocks.length + inner.length <= LEAN_BLOCK_CAP && (single || (boxes > 1 && !anyOverlap(inner)))) {
+        if (
+          inner.length > 0 &&
+          blocks.length + inner.length <= LEAN_BLOCK_CAP &&
+          (single || (boxes > 1 && !anyOverlap(inner)))
+        ) {
           visit(inner, depth + 1);
           continue;
         }
@@ -208,7 +226,8 @@ export function loadingInView(pane: HTMLElement, viewTop: number, viewBottom: nu
     }
     if (concealed) continue;
     const rect = el.getBoundingClientRect();
-    if ((rect.width > 0 || rect.height > 0) && rect.bottom + shiftY > viewTop && rect.top + shiftY < viewBottom) return true;
+    if ((rect.width > 0 || rect.height > 0) && rect.bottom + shiftY > viewTop && rect.top + shiftY < viewBottom)
+      return true;
   }
   return false;
 }

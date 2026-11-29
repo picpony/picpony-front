@@ -6,7 +6,15 @@ import { motionTier, scaledMs, type MotionTier } from '@/lib/appearance';
 import { getAppScroller } from '@/lib/appScroller';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import { springTiming } from '@/lib/springTiming';
-import { dropMove, drawnOffsetY, followersOf, precedersOf, startMove } from '@/components/admin/tableMotion';
+import { TRAVEL_PX } from '@/lib/motionTokens';
+import {
+  dropMove,
+  drawnOffsetY,
+  followersOf,
+  markLayoutOwned,
+  precedersOf,
+  startMove,
+} from '@/components/admin/tableMotion';
 
 interface InlineEditorPanelProps {
   id: string;
@@ -15,6 +23,8 @@ interface InlineEditorPanelProps {
   onExitComplete: () => void;
   /** Escape inside the panel (when nothing inside it took the key) — the editor's 取消. */
   onEscape?: () => void;
+  /** `dialog` steps up to `surface-container-highest` inside a `Modal` (`surface-container-high`). */
+  surface?: 'panel' | 'dialog';
   children: ReactNode;
 }
 
@@ -25,7 +35,7 @@ const REVEAL_MARGIN = 96;
 /** The content's entrance trails the panel's own by this much (ms at the default speed). */
 const CONTENT_LAG_MS = 40;
 /** How far the content rises into place as it fades in, and sinks as it leaves. */
-const CONTENT_TRAVEL = 8;
+const CONTENT_TRAVEL = TRAVEL_PX.small;
 /** A press's capture is for the open it starts; one older than this belongs to nothing. */
 const CAPTURE_TTL_MS = 1000;
 
@@ -57,7 +67,13 @@ export function captureInlineEditorLayout(trigger: Element) {
   const view = window.innerHeight;
   const tops = new Map<HTMLElement, number>();
   for (const el of followersOf(row, { top: -view, bottom: view * 2 })) tops.set(el, el.getBoundingClientRect().top);
-  pending = { editorId: trigger.getAttribute('aria-controls'), row, at: performance.now(), rowTop: row.getBoundingClientRect().top, tops };
+  pending = {
+    editorId: trigger.getAttribute('aria-controls'),
+    row,
+    at: performance.now(),
+    rowTop: row.getBoundingClientRect().top,
+    tops,
+  };
 }
 
 /**
@@ -74,6 +90,14 @@ function takeCapture(panel: HTMLElement): Capture | null {
   return performance.now() - capture.at <= CAPTURE_TTL_MS ? capture : null;
 }
 
+/** Nearest scroll container: the dialog/sheet body when nested inside one, else the app scroller. */
+function scrollerOf(el: Element): HTMLElement | null {
+  return (
+    (typeof el.closest === 'function' ? el.closest<HTMLElement>('[data-app-scroll-container]') : null) ??
+    getAppScroller()
+  );
+}
+
 /**
  * Keep the pressed row where the user pressed it. Measured after the commit's layout — so a scroll
  * anchor the browser already applied reads as no movement — and corrected by the movement that
@@ -83,7 +107,7 @@ function takeCapture(panel: HTMLElement): Capture | null {
 function holdAnchor(capture: Capture | null, panel: HTMLElement) {
   const row = panel.previousElementSibling;
   if (!capture || !row) return;
-  const scroller = getAppScroller();
+  const scroller = scrollerOf(panel);
   if (!scroller) return;
   const moved = row.getBoundingClientRect().top - capture.rowTop;
   if (Math.abs(moved) >= 1) scroller.scrollTop += moved;
@@ -91,12 +115,12 @@ function holdAnchor(capture: Capture | null, panel: HTMLElement) {
 
 /** A panel that opened below the fold scrolls its row to the top of the view, the editor under it. */
 function revealPanel(panel: HTMLElement) {
-  const scroller = getAppScroller();
+  const scroller = scrollerOf(panel);
   if (!scroller) return;
   const view = scroller.getBoundingClientRect();
   if (panel.getBoundingClientRect().top <= view.bottom - REVEAL_MARGIN) return;
   const row = panel.previousElementSibling;
-  scrollAppToElement(row instanceof HTMLElement ? row : panel, { offset: REVEAL_OFFSET });
+  scrollAppToElement(row instanceof HTMLElement ? row : panel, { offset: REVEAL_OFFSET, scroller });
 }
 
 /** One opening or closing: the panel's own tracks, and the moves it gave what follows. */
@@ -158,10 +182,13 @@ function cornerRow(panel: HTMLElement): { row: HTMLElement; end: string; seam: s
 
 /** The row's bottom corners from one radius to the other, on the clock of the gesture they belong to. */
 function cornerTrack(row: HTMLElement, from: string, to: string, timing: KeyframeAnimationOptions) {
-  return row.animate([
-    { borderBottomLeftRadius: from, borderBottomRightRadius: from },
-    { borderBottomLeftRadius: to, borderBottomRightRadius: to },
-  ], timing);
+  return row.animate(
+    [
+      { borderBottomLeftRadius: from, borderBottomRightRadius: from },
+      { borderBottomLeftRadius: to, borderBottomRightRadius: to },
+    ],
+    timing,
+  );
 }
 
 /** Where `el` is drawn now by its own tracks — running animations included. */
@@ -177,6 +204,7 @@ export default function InlineEditorPanel({
   isClosing,
   onExitComplete,
   onEscape,
+  surface = 'panel',
   children,
 }: InlineEditorPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
@@ -208,6 +236,7 @@ export default function InlineEditorPanel({
 
     const tier = motionTier('list');
     if (!previous && !isClosing) {
+      markLayoutOwned(panel.parentElement ?? panel);
       const capture = takeCapture(panel);
       holdAnchor(capture, panel);
       revealPanel(panel);
@@ -223,6 +252,7 @@ export default function InlineEditorPanel({
       runs.set(panel, run);
       const finish = () => {
         if (runs.get(panel) !== run) return;
+        markLayoutOwned(panel.parentElement);
         for (const [el, animation] of run.moved) dropMove(el, animation);
         /* The moves land and the panel goes in one task: the layout shift replaces each translate
            exactly, so nothing moves in the frame between. The row's corners are held at the run's
@@ -232,10 +262,15 @@ export default function InlineEditorPanel({
         run.corner?.cancel();
       };
       if (run.own.length) run.own[0].finished.then(finish, () => {});
-      else queueMicrotask(() => {
-        if (runs.get(panel) === run) onExitCompleteRef.current();
-      });
+      else
+        queueMicrotask(() => {
+          if (runs.get(panel) === run) {
+            markLayoutOwned(panel.parentElement);
+            onExitCompleteRef.current();
+          }
+        });
     } else {
+      markLayoutOwned(panel.parentElement ?? panel);
       runs.set(panel, turn(panel, surface, tier, previous ?? null, 'open'));
     }
     return () => release(panel);
@@ -263,7 +298,10 @@ export default function InlineEditorPanel({
       className="m3-row pointer-events-none overflow-clip forced-colors:outline-none!"
       aria-label={label}
     >
-      <div ref={surfaceRef} className="pointer-events-auto rounded-[inherit] bg-surface-container px-4 py-5 forced-boundary">
+      <div
+        ref={surfaceRef}
+        className={`pointer-events-auto rounded-[inherit] ${surface === 'dialog' ? 'bg-surface-container-highest' : 'bg-surface-container'} px-4 py-5 forced-boundary`}
+      >
         {children}
       </div>
     </section>
@@ -288,7 +326,7 @@ function footprint(panel: HTMLElement) {
  * box, so it keeps focus — and the scroll offset the read clamped is put back.
  */
 function layoutWithout(panel: HTMLElement, targets: HTMLElement[]): { tops: number[]; shift: number } {
-  const scroller = getAppScroller();
+  const scroller = scrollerOf(panel);
   const scrollTop = scroller?.scrollTop ?? 0;
   const { height, marginTop } = panel.style;
   panel.style.height = '0px';
@@ -302,7 +340,7 @@ function layoutWithout(panel: HTMLElement, targets: HTMLElement[]): { tops: numb
 }
 
 /**
- * Opens a panel that was not on screen. 标准: the clip grows down on DefaultSpatial while what
+ * Opens a panel that was not on screen. 标准: the clip grows down on the layout spring while what
  * follows glides down on the same spring from where it was drawn, and the content rises in behind
  * it, 40ms late — offset rather than shortened, so it reads as arriving *behind* the panel (its
  * opacity on the effects twin, which cannot overshoot). 减弱 fades the panel in and moves nothing —
@@ -319,7 +357,7 @@ function open(panel: HTMLElement, surface: HTMLElement, tier: MotionTier, captur
     return run;
   }
   const { height, distance } = footprint(panel);
-  const spatial = springTiming('defaultSpatial', 'list');
+  const spatial = springTiming('layout', 'list');
   const effects = springTiming('defaultEffects', 'list');
   const lag = scaledMs(CONTENT_LAG_MS, 'list');
 
@@ -341,8 +379,16 @@ function open(panel: HTMLElement, surface: HTMLElement, tier: MotionTier, captur
   if (corners) run.corner = cornerTrack(corners.row, corners.end, corners.seam, spatial);
   for (const child of Array.from(surface.children)) {
     run.own.push(
-      child.animate([{ translate: `0 ${-CONTENT_TRAVEL}px` }, { translate: 'none' }], { ...spatial, delay: lag, fill: 'backwards' }),
-      child.animate([{ opacity: 0 }, { opacity: 1 }], { ...effects, delay: lag, fill: 'backwards' }),
+      child.animate([{ translate: `0 ${-CONTENT_TRAVEL}px` }, { translate: 'none' }], {
+        ...spatial,
+        delay: lag,
+        fill: 'backwards',
+      }),
+      child.animate([{ opacity: 0 }, { opacity: 1 }], {
+        ...effects,
+        delay: lag,
+        fill: 'backwards',
+      }),
     );
   }
   targets.forEach((el, index) => {
@@ -350,7 +396,10 @@ function open(panel: HTMLElement, surface: HTMLElement, tier: MotionTier, captur
       dropMove(el);
       return;
     }
-    run.moved.push([el, startMove(el, [{ transform: `translateY(${offsets[index]}px)` }, { transform: 'none' }], spatial)]);
+    run.moved.push([
+      el,
+      startMove(el, [{ transform: `translateY(${offsets[index]}px)` }, { transform: 'none' }], spatial),
+    ]);
   });
   return run;
 }
@@ -360,23 +409,31 @@ function open(panel: HTMLElement, surface: HTMLElement, tier: MotionTier, captur
  * panel, or a close turned back. Every part leaves from its current pose: the content with no lag,
  * since a reversal resumes the visible pose rather than putting a delay in its way.
  *
- * Closing (标准): the content sinks out and the clip closes upward on FastEffects while what follows
- * glides up to where it will be on the same clock — one gesture, one clock, or the gap outlives the
+ * Closing (标准): the content fades on FastEffects and sinks out as the clip closes upward on the
+ * layout spring while what follows glides up to where it will be on the same clock — one gesture, one clock, or the gap outlives the
  * panel — and, at the end of a scrolled page, what precedes it (the clip with it) glides down by the
  * clamp the removal will cause; the tracks hold their end (`fill: forwards`) until the panel goes.
  * Re-opening: the same parts back to rest on the opening's spring. 减弱 fades the panel alone; 关闭
  * runs nothing, and a close removes the panel in a microtask.
  */
-function turn(panel: HTMLElement, surface: HTMLElement, tier: MotionTier, previous: Run | null, phase: 'open' | 'close'): Run {
+function turn(
+  panel: HTMLElement,
+  surface: HTMLElement,
+  tier: MotionTier,
+  previous: Run | null,
+  phase: 'open' | 'close',
+): Run {
   const run: Run = { phase, own: [], moved: [], corner: null, landing: null };
   const closing = phase === 'close';
   const { height, distance } = footprint(panel);
   const content = Array.from(surface.children);
   const view = window.innerHeight;
-  const moved = [...new Set([
-    ...(previous?.moved ?? []).map(([el]) => el),
-    ...followersOf(panel, { top: -distance, bottom: view + distance }),
-  ])].filter((el) => el.isConnected);
+  const moved = [
+    ...new Set([
+      ...(previous?.moved ?? []).map(([el]) => el),
+      ...followersOf(panel, { top: -distance, bottom: view + distance }),
+    ]),
+  ].filter((el) => el.isConnected);
   /* Reads, then the previous run goes: its tracks are cancelled only once their pose is known. A
      close sends each follower to where it will be drawn once the panel is gone, and what precedes
      the panel down by the page's shift. */
@@ -394,7 +451,10 @@ function turn(panel: HTMLElement, surface: HTMLElement, tier: MotionTier, previo
   });
   /* The row's corners leave from where they are drawn — a turned run's track included — and their
      rest is read once that track is gone. */
-  const cornerFrom = panel.previousElementSibling instanceof HTMLElement ? getComputedStyle(panel.previousElementSibling).borderBottomLeftRadius : null;
+  const cornerFrom =
+    panel.previousElementSibling instanceof HTMLElement
+      ? getComputedStyle(panel.previousElementSibling).borderBottomLeftRadius
+      : null;
   for (const animation of previous?.own ?? []) animation.cancel();
   previous?.corner?.cancel();
   const corners = cornerRow(panel);
@@ -402,30 +462,55 @@ function turn(panel: HTMLElement, surface: HTMLElement, tier: MotionTier, previo
   if (tier !== 'standard') {
     for (const [el, animation] of previous?.moved ?? []) dropMove(el, animation);
     if (tier === 'reduced') {
-      const fade: KeyframeAnimationOptions = { ...springTiming('fastEffects', 'list'), fill: closing ? 'forwards' : 'auto' };
+      const fade: KeyframeAnimationOptions = {
+        ...springTiming('fastEffects', 'list'),
+        fill: closing ? 'forwards' : 'auto',
+      };
       run.own.push(panel.animate([{ opacity: panelPose.opacity }, { opacity: closing ? 0 : 1 }], fade));
-      if (corners && cornerFrom) run.corner = cornerTrack(corners.row, cornerFrom, closing ? corners.end : corners.seam, fade);
+      if (corners && cornerFrom)
+        run.corner = cornerTrack(corners.row, cornerFrom, closing ? corners.end : corners.seam, fade);
     }
     return run;
   }
-  const timing: KeyframeAnimationOptions = closing ? { ...springTiming('fastEffects', 'list'), fill: 'forwards' } : springTiming('defaultSpatial', 'list');
-  const fade: KeyframeAnimationOptions = closing ? timing : springTiming('defaultEffects', 'list');
+  const timing: KeyframeAnimationOptions = closing
+    ? { ...springTiming('layout', 'list'), fill: 'forwards' }
+    : springTiming('layout', 'list');
+  const fade: KeyframeAnimationOptions = closing
+    ? { ...springTiming('fastEffects', 'list'), fill: 'forwards' }
+    : springTiming('defaultEffects', 'list');
   run.own.push(
-    panel.animate([{ translate: panelPose.translate, opacity: panelPose.opacity }, { translate: closing ? `0 ${shift - height}px` : 'none', opacity: 1 }], timing),
+    panel.animate(
+      [
+        { translate: panelPose.translate, opacity: panelPose.opacity },
+        { translate: closing ? `0 ${shift - height}px` : 'none', opacity: 1 },
+      ],
+      timing,
+    ),
     surface.animate([{ translate: surfacePose.translate }, { translate: closing ? `0 ${height}px` : 'none' }], timing),
   );
   content.forEach((child, index) => {
     run.own.push(
-      child.animate([{ translate: contentPoses[index].translate }, { translate: closing ? `0 ${-CONTENT_TRAVEL}px` : 'none' }], timing),
+      child.animate(
+        [{ translate: contentPoses[index].translate }, { translate: closing ? `0 ${-CONTENT_TRAVEL}px` : 'none' }],
+        timing,
+      ),
       child.animate([{ opacity: contentPoses[index].opacity }, { opacity: closing ? 0 : 1 }], fade),
     );
   });
-  if (corners && cornerFrom) run.corner = cornerTrack(corners.row, cornerFrom, closing ? corners.end : corners.seam, timing);
+  if (corners && cornerFrom)
+    run.corner = cornerTrack(corners.row, cornerFrom, closing ? corners.end : corners.seam, timing);
   targets.forEach((el, index) => {
-    run.moved.push([el, startMove(el, [
-      { transform: `translateY(${offsets[index]}px)` },
-      { transform: ends[index] ? `translateY(${ends[index]}px)` : 'none' },
-    ], timing)]);
+    run.moved.push([
+      el,
+      startMove(
+        el,
+        [
+          { transform: `translateY(${offsets[index]}px)` },
+          { transform: ends[index] ? `translateY(${ends[index]}px)` : 'none' },
+        ],
+        timing,
+      ),
+    ]);
   });
   return run;
 }

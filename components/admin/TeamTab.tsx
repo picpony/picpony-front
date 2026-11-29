@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MdDeleteOutline, MdEdit } from 'react-icons/md';
 import Avatar from '@/components/Avatar';
-import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import DataTable, { type Column } from '@/components/DataTable';
 import IconButton from '@/components/IconButton';
@@ -19,7 +18,7 @@ import * as adminApi from '@/lib/api/admin';
 import SectionHeader from './SectionHeader';
 import { AdminForm, AdminNote, FormActions, FormGrid } from './AdminForm';
 import { AdminListAnchor, AdminPager, usePagedRows } from './paging';
-import { defineAdminQuery, useAdminQuery, adminList, tableError } from './queries';
+import { defineAdminQuery, useAdminQuery, tableError } from './queries';
 import { useAdminMutation } from './useAdminMutation';
 import type { AdminPanelProps } from './registry';
 import {
@@ -33,15 +32,16 @@ import {
   type TeamFormValues,
   type TeamMemberRow,
 } from './team';
-import { figureOf, figureText } from './figures';
+import { figureText } from './figures';
 
 const EMPTY: TeamMemberRow[] = [];
-/* `include_all=1` — the roster as the original console edits it, bound accounts and the editors'
-   automatic ranking included. /about's public read (`teamMembers`) is refreshed beside it. */
-const membersQuery = defineAdminQuery<TeamMemberRow[]>('team', async (token, signal) => {
-  const data = await adminApi.adminGetTeamMembers(token, signal);
-  return adminList<TeamMemberRow>(data, 'members', '团队成员');
-});
+/* The roster with its bound accounts, and the revision every roster write names. /about's public
+   read (`teamMembers`) is refreshed beside it. */
+const membersQuery = defineAdminQuery('team', (token: string, signal: AbortSignal) =>
+  adminApi.adminGetTeamMembers(token, signal),
+);
+/** The roster revision as it is when a write is sent (confirmations can sit open across a refresh). */
+const rosterRevision = (token: string) => membersQuery.peek(token).data?.revision ?? 0;
 
 const categoryLabel = (value: unknown) =>
   TEAM_CATEGORIES.find((option) => option.value === value)?.label ?? String(value ?? '');
@@ -60,7 +60,7 @@ function teamEditorId(memberId: number) {
  */
 export default function TeamTab({ token }: AdminPanelProps) {
   const read = useAdminQuery(membersQuery, token);
-  const members = read.data ?? EMPTY;
+  const members = read.data?.members ?? EMPTY;
   const paged = usePagedRows(members, token);
   const addMutation = useAdminMutation(token);
   const saveMutation = useAdminMutation(token);
@@ -79,9 +79,9 @@ export default function TeamTab({ token }: AdminPanelProps) {
     teamMembers.invalidate();
   };
 
-  const add = (payload: Record<string, unknown>) =>
+  const add = (payload: adminApi.TeamMemberBody) =>
     void addMutation.run(
-      () => adminApi.addTeamMember(token, payload),
+      () => adminApi.addTeamMember(token, rosterRevision(token), payload),
       () => {
         showToast(`已添加成员「${String(payload.name)}」`, 'success');
         setAddSession((session) => session + 1);
@@ -90,9 +90,9 @@ export default function TeamTab({ token }: AdminPanelProps) {
       { onCommitted: committed },
     );
 
-  const save = (member: TeamMemberRow, payload: Record<string, unknown>) =>
+  const save = (member: TeamMemberRow, payload: adminApi.TeamMemberBody) =>
     void saveMutation.run(
-      () => adminApi.updateTeamMember(token, payload),
+      () => adminApi.updateTeamMember(token, rosterRevision(token), member.id, payload),
       () => {
         showToast(`已保存成员「${String(payload.name)}」`, 'success');
         setEditing((current) => (current?.id === member.id ? { id: member.id, closing: true } : current));
@@ -105,19 +105,24 @@ export default function TeamTab({ token }: AdminPanelProps) {
     confirmThen(
       '确认删除成员',
       `确定要删除团队成员「${member.name}」吗？删除后关于页将不再显示该成员。`,
-      () => void deleteMutation.run(
-        () => adminApi.deleteTeamMember(token, member.id),
-        () => showToast(`已删除成员「${member.name}」`, 'success'),
-        '删除失败',
-        {
-          key: member.id,
-          onCommitted: () => {
-            setEditing((current) => (current?.id === member.id ? null : current));
-            membersQuery.write(token, (previous) => previous?.filter((row) => row.id !== member.id) ?? []);
-            committed();
+      () =>
+        void deleteMutation.run(
+          () => adminApi.deleteTeamMember(token, rosterRevision(token), member.id),
+          () => showToast(`已删除成员「${member.name}」`, 'success'),
+          '删除失败',
+          {
+            key: member.id,
+            onCommitted: () => {
+              setEditing((current) => (current?.id === member.id ? null : current));
+              membersQuery.write(token, (previous) => ({
+                revision: previous?.revision ?? 0,
+                members: previous?.members.filter((row) => row.id !== member.id) ?? [],
+              }));
+              committed();
+            },
           },
-        },
-      ),
+        ),
+      { tone: 'danger' },
     );
 
   const openEditor = async (member: TeamMemberRow, trigger: HTMLElement) => {
@@ -127,6 +132,7 @@ export default function TeamTab({ token }: AdminPanelProps) {
       const discard = await confirm({
         title: '确认放弃修改',
         message: `确定要放弃对成员「${current?.name ?? ''}」的修改吗？`,
+        tone: 'filled',
       });
       if (!discard) return;
     }
@@ -155,31 +161,21 @@ export default function TeamTab({ token }: AdminPanelProps) {
         </span>
       ),
     },
-    { key: 'category', header: '栏目', width: 'auto', render: (member) => categoryLabel(member.category) },
+    {
+      key: 'category',
+      header: '栏目',
+      width: 'auto',
+      render: (member) => categoryLabel(member.category),
+    },
     {
       key: 'account',
       header: '关联用户',
       width: 'auto',
+      className: 'tabular-nums',
       render: (member) => {
         const uid = boundUser(member.user_id);
         return uid ? `#${uid}` : <span className="text-on-surface-variant">未关联</span>;
       },
-    },
-    {
-      key: 'rank',
-      header: '贡献榜',
-      width: 'auto',
-      render: (member) =>
-        Number(member.auto_editor_rank) > 0 ? (
-          <Badge tone="primary" size="md">
-            {/* A contribution count that did not arrive is left out, not printed as 0 条 (G4-015). */}
-            {[`第 ${Number(member.auto_editor_rank)} 名`, figureOf(member.auto_editor_count) !== null ? `${figureText(member.auto_editor_count)} 条` : null]
-              .filter(Boolean)
-              .join(' · ')}
-          </Badge>
-        ) : (
-          <span className="text-on-surface-variant">手动添加</span>
-        ),
     },
     {
       key: 'order',
@@ -237,7 +233,6 @@ export default function TeamTab({ token }: AdminPanelProps) {
       >
         <TeamMemberForm
           member={current}
-          heading={`编辑成员 · ${current.name}`}
           submitLabel="保存修改"
           busy={saveMutation.pendingKeys.has(member.id)}
           onSubmit={(payload) => save(current, payload)}
@@ -261,10 +256,10 @@ export default function TeamTab({ token }: AdminPanelProps) {
         />
       </div>
       <section aria-labelledby="admin-team-members-heading" className="space-y-4">
-        <SectionHeading as="h3" id="admin-team-members-heading">成员列表</SectionHeading>
-        <AdminNote>
-          小编团队按词库贡献榜自动同步前 16 名：每次读取列表时更新榜单成员、名次和贡献数；姓名、头衔、关联用户和备用头像仍可编辑，不在榜单上的小编记录只保留在后台。
-        </AdminNote>
+        <SectionHeading as="h3" id="admin-team-members-heading">
+          成员列表
+        </SectionHeading>
+        <AdminNote>小编团队自动同步词库贡献榜前 16 名；姓名、头衔、关联用户与备用头像支持手动编辑。</AdminNote>
         <AdminListAnchor>
           <DataTable<TeamMemberRow>
             columns={columns}
@@ -273,12 +268,18 @@ export default function TeamTab({ token }: AdminPanelProps) {
             rowKey={(member) => member.id}
             expandedRow={renderEditor}
             loading={read.loading}
-            skeletonRows={6}
             {...tableError('团队成员加载失败', read.error)}
             onRetry={read.retryable ? read.refresh : undefined}
             empty="暂无成员"
           />
-          <AdminPager page={paged.page} totalPages={paged.totalPages} onPageChange={(page) => { setEditing(null); paged.setPage(page); }} />
+          <AdminPager
+            page={paged.page}
+            totalPages={paged.totalPages}
+            onPageChange={(page) => {
+              setEditing(null);
+              paged.setPage(page);
+            }}
+          />
         </AdminListAnchor>
       </section>
       {confirmDialog}
@@ -288,8 +289,8 @@ export default function TeamTab({ token }: AdminPanelProps) {
 
 /**
  * One member's fields — the add form above the list and the editor under a row are this one form.
- * 导入资料 fills it from the account typed into 关联站内用户 ID (`get_user_profile`, the original
- * console's 快捷导入); typing again, or leaving, makes a slower answer obsolete before it lands.
+ * 导入资料 fills it from the account typed into 关联站内用户 ID (`GET /users/{id}`); typing
+ * again, or leaving, makes a slower answer obsolete before it lands.
  */
 function TeamMemberForm({
   member,
@@ -301,10 +302,10 @@ function TeamMemberForm({
   onDirtyChange,
 }: {
   member?: TeamMemberRow;
-  heading: string;
+  heading?: string;
   submitLabel: string;
   busy: boolean;
-  onSubmit: (payload: Record<string, unknown>) => void;
+  onSubmit: (payload: adminApi.TeamMemberBody) => void;
   onCancel?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
@@ -320,9 +321,12 @@ function TeamMemberForm({
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
-  useEffect(() => () => {
-    generation.current += 1;
-  }, []);
+  useEffect(
+    () => () => {
+      generation.current += 1;
+    },
+    [],
+  );
 
   const set = <K extends keyof TeamFormValues>(field: K, value: TeamFormValues[K]) => {
     /* Editing what an import is about to overwrite makes that import obsolete. */
@@ -338,7 +342,10 @@ function TeamMemberForm({
     const text = values.userId.trim();
     const uid = boundUser(text);
     if (!/^\d+$/.test(text) || !uid) {
-      setErrors((previous) => ({ ...previous, userId: text ? '站内用户 ID 须为正整数' : '请先填写要导入的站内用户 ID' }));
+      setErrors((previous) => ({
+        ...previous,
+        userId: text ? '站内用户 ID 须为正整数' : '请先填写要导入的站内用户 ID',
+      }));
       return;
     }
     const ticket = ++generation.current;
@@ -367,7 +374,9 @@ function TeamMemberForm({
       ...previous,
       userId: String(uid),
       name: profile.username,
-      avatarUrl: profile.avatar ?? '',
+      /* The bound account's own avatar is what /about shows; `avatar_url` takes only an HTTPS
+         address, so a site-relative avatar path is not copied into it. */
+      avatarUrl: /^https:\/\//.test(profile.avatar ?? '') ? (profile.avatar ?? '') : previous.avatarUrl,
       /* A title already typed is the admin's; the role's suggestion only fills a blank one. */
       title: previous.title.trim() ? previous.title : suggested.title,
       category: previous.title.trim() ? previous.category : suggested.category,
@@ -392,7 +401,11 @@ function TeamMemberForm({
     /* Above the list this form is the region, named by its heading; under a row the editor's panel
        is (`InlineEditorPanel`'s label), so the form inside it is not a second landmark (G4-031). */
     <AdminForm onSubmit={submit} aria-labelledby={member ? undefined : `${prefix}-heading`}>
-      <SectionHeading as="h3" id={`${prefix}-heading`}>{heading}</SectionHeading>
+      {heading && (
+        <SectionHeading as="h3" id={`${prefix}-heading`}>
+          {heading}
+        </SectionHeading>
+      )}
       <FormGrid>
         <Input
           id={`${prefix}-user`}
@@ -405,7 +418,13 @@ function TeamMemberForm({
           helper="关联后，关于页显示该用户当前的头像，成员卡片链接到其个人主页"
           onChange={(event) => set('userId', event.target.value)}
           trailing={
-            <Button type="button" variant="text" loading={importing} disabled={busy} onClick={() => void importProfile()}>
+            <Button
+              type="button"
+              variant="text"
+              loading={importing}
+              disabled={busy}
+              onClick={() => void importProfile()}
+            >
               导入资料
             </Button>
           }
@@ -459,8 +478,8 @@ function TeamMemberForm({
         />
       </FormGrid>
       {external && (
-        <p className="px-4 text-body-s text-on-surface-variant wrap-anywhere">
-          {`当前卡片链接：${external}。关联站内用户后，卡片会改为链接到该用户的主页。`}
+        <p className="text-body-s text-on-surface-variant wrap-anywhere">
+          {`当前卡片链接：${external}（关联站内用户后将改链至该用户主页）`}
         </p>
       )}
       <FormActions>

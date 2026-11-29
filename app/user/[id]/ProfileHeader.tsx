@@ -2,11 +2,9 @@
 
 import type { MouseEvent, ReactNode } from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   MdAccessTime,
-  MdCake,
   MdChevronRight,
   MdEdit,
   MdEvent,
@@ -25,13 +23,14 @@ import Card from '@/components/Card';
 import FadeInImage from '@/components/FadeInImage';
 import ProgressBar from '@/components/ProgressBar';
 import RoleBadge from '@/components/RoleBadge';
+import { MediaLoadingPlaceholder } from '@/components/LoadingIndicator';
 import Skeleton from '@/components/Skeleton';
 import UserBadge from '@/components/UserBadge';
-import { buttonClasses } from '@/components/buttonStyles';
+import ButtonLink from '@/components/ButtonLink';
 /* 编辑资料, the API key, the privacy switches: all of them are 账户's, and the bare address opens
    偏好 (review P5-F3). */
 import { settingsHref } from '@/app/settings/tabs';
-import { birthdayLabel, formatDate, lastOnlineStatus } from '@/lib/format';
+import { formatDate, lastOnlineStatus } from '@/lib/format';
 import { genderLabel, normalizeGender, raceLabel } from '@/lib/profileFields';
 import { bioOf, derpiProfileHref, ipLocationOf } from '@/lib/profiles';
 import { parseEquippedBadges, parseHeldBadges, wornBadges } from '@/lib/userBadges';
@@ -39,8 +38,8 @@ import { getAssetUrl } from '@/lib/utils';
 import { ICON } from '@/lib/icons';
 import type { ProfileUser } from '@/lib/types/user';
 
-/** The banner's box, with a picture — the detail column's width at every step. */
-const BANNER_BOX = 'h-48 sm:h-64 md:h-80 rounded-2xl sm:rounded-3xl';
+/** The banner's box, with a picture — 4:1 on sm+ (matching the cropper) and 3:1 on phones so wide art stays framed. */
+const BANNER_BOX = 'aspect-[3/1] sm:aspect-[4/1] max-h-80 rounded-2xl sm:rounded-3xl';
 
 /**
  * The banner. With a picture it is the page's largest paint — /user/1's LCP element — so it loads
@@ -49,14 +48,21 @@ const BANNER_BOX = 'h-48 sm:h-64 md:h-80 rounded-2xl sm:rounded-3xl';
  * the avatar's glyph right above the avatar.
  */
 function Banner({ profile }: { profile: ProfileUser | undefined }) {
-  if (!profile) return <Skeleton className={`w-full ${BANNER_BOX}`} />;
+  if (!profile) {
+    return (
+      <div aria-hidden="true" className={`relative w-full overflow-hidden bg-surface-container-high ${BANNER_BOX}`}>
+        <MediaLoadingPlaceholder variant="contained" size="md" />
+      </div>
+    );
+  }
   const src = profile.banner ? getAssetUrl(profile.banner) : '';
-  if (!src) return <div aria-hidden="true" className="h-24 w-full rounded-2xl bg-primary-container sm:h-32 sm:rounded-3xl" />;
+  if (!src)
+    return <div aria-hidden="true" className="h-24 w-full rounded-2xl bg-primary-container sm:h-32 sm:rounded-3xl" />;
   return (
     <div className={`relative w-full overflow-hidden bg-surface-container-high ${BANNER_BOX}`}>
       <FadeInImage
         src={src}
-        alt={`${profile.username} 的个人横幅`}
+        alt={`${profile.username} 的主页横幅`}
         fill
         /* The detail column is 1024px at most; `fill` alone resolved to `100vw`. */
         sizes="(min-width: 1024px) 1024px, 100vw"
@@ -90,25 +96,28 @@ function genderIcon(value: unknown) {
  * The bound Derpibooru account, as a link into the app's own Derpibooru profile — its uploads,
  * awards and the way out to the original site are there (R7-019). No avatar: the one this card
  * built never existed on the CDN (R7-018), and the account's real one is a read this page does
- * not need to make. An account named without an API key to prove it says so as a mark; its owner
- * is told where to prove it, and the card takes them there.
+ * not need to make. The backend names an account only once the owner's API key has proved it.
  */
 function DerpiAccountCard({ profile, own }: { profile: ProfileUser; own: boolean }) {
   const router = useRouter();
   const derpiHref = derpiProfileHref(profile);
   if (!derpiHref) return null;
-  const verified = profile.has_api_key === true;
-  const href = own && !verified ? settingsHref('account') : derpiHref;
+  /* A named account is one the backend verified with the owner's key (`upstream_identity`). */
+  const href = derpiHref;
   const navigate = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
     event.preventDefault();
     router.push(href, { scroll: false });
   };
-  const supporting = verified
-    ? 'Derpibooru 账户'
-    : own
-      ? '在设置中绑定 API Key 以核验身份'
-      : 'Derpibooru 账户，尚未核验';
+  const supporting = own ? 'Derpibooru 账户（已核验）' : 'Derpibooru 账户';
   return (
     <Card as="a" href={href} onClick={navigate} variant="outlined" padding="sm" interactive>
       <span className="flex items-center gap-3">
@@ -120,8 +129,7 @@ function DerpiAccountCard({ profile, own }: { profile: ProfileUser; own: boolean
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 truncate text-title-s text-on-surface">{profile.derpi_username}</span>
-            {!verified && <Badge tone="warning">未核验</Badge>}
+            <span className="min-w-0 truncate text-title-s text-on-surface">{profile.upstream_identity?.name}</span>
           </span>
           <span className="truncate text-body-s text-on-surface-variant">{supporting}</span>
         </span>
@@ -135,6 +143,8 @@ interface ProfileHeaderProps {
   /** `undefined` while the record loads: the header draws its own placeholders in place. */
   profile: ProfileUser | undefined;
   own: boolean;
+  /** Owner's local setting to hide IP location immediately before the server copy refreshes. */
+  hideIpLocation?: boolean;
   /** The viewer is signed in and is not the owner: 发送私信 is offered. */
   canMessage: boolean;
   /** The page's clock (see `ProfileContent`); `null` only when nothing has told the time yet. */
@@ -154,7 +164,14 @@ interface ProfileHeaderProps {
  * depends on it — 发送私信, 编辑资料, 管理佩戴, the owner's wording — takes space that is already
  * there: the actions sit in the band beside the avatar, the wall's heading row keeps its height.
  */
-export default function ProfileHeader({ profile, own, canMessage, now, onManageBadges }: ProfileHeaderProps) {
+export default function ProfileHeader({
+  profile,
+  own,
+  hideIpLocation = false,
+  canMessage,
+  now,
+  onManageBadges,
+}: ProfileHeaderProps) {
   const held = parseHeldBadges(profile?.badges);
   const worn = profile && now !== null ? wornBadges(parseEquippedBadges(profile.equipped_badges), held, now) : [];
   const experience = profile && typeof profile.experience === 'number' ? profile.experience : null;
@@ -163,20 +180,25 @@ export default function ProfileHeader({ profile, own, canMessage, now, onManageB
 
   const gender = profile ? genderLabel(profile.gender) : null;
   const race = profile ? raceLabel(profile.race) : null;
-  const birthday = profile ? birthdayLabel(profile.birthday) : null;
-  const joined = profile?.created_at ? formatDate(profile.created_at) : '';
+  const joined = profile?.created_on ? formatDate(profile.created_on) : '';
   const seen = profile?.last_online && now !== null ? lastOnlineStatus(profile.last_online, now) : null;
-  const location = profile ? ipLocationOf(profile) : null;
+  const location = profile ? ipLocationOf(profile, hideIpLocation) : null;
   const bio = profile ? bioOf(profile) : '';
 
   return (
     <div>
       <Banner profile={profile} />
       <div className="relative pt-12 sm:pt-16">
-        <div className="absolute -top-12 left-0 sm:-top-16">
+        <div className="absolute -top-12 left-4 sm:-top-16 sm:left-6">
           {profile ? (
             /* The page's other large paint: eager, at high priority (R1-028). */
-            <Avatar src={profile.avatar} name={profile.username} size="hero" priority className="border-4 border-surface" />
+            <Avatar
+              src={profile.avatar}
+              name={profile.username}
+              size="hero"
+              priority
+              className="border-4 border-surface"
+            />
           ) : (
             <Skeleton className="size-24 rounded-full border-4 border-surface sm:size-32" />
           )}
@@ -185,23 +207,23 @@ export default function ProfileHeader({ profile, own, canMessage, now, onManageB
             that was already there (48dp band, 40dp control; 64dp from `sm`). */}
         <div className="absolute right-0 top-1 flex gap-2 sm:top-3">
           {profile && own && (
-            <Link scroll={false} href={settingsHref('account')} className={buttonClasses({ variant: 'tonal' })}>
-              <MdEdit aria-hidden="true" />
+            <ButtonLink href={settingsHref('account')} variant="tonal" icon={<MdEdit />}>
               编辑资料
-            </Link>
+            </ButtonLink>
           )}
           {profile && canMessage && (
-            <Link scroll={false} href={`/messages?to=${profile.id}`} className={buttonClasses({ variant: 'filled' })}>
-              <MdMessage aria-hidden="true" />
+            <ButtonLink href={`/messages?to=${profile.id}`} variant="filled" icon={<MdMessage />}>
               发送私信
-            </Link>
+            </ButtonLink>
           )}
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 sm:mt-4">
           <h1
             className={
-              profile ? 'text-headline-s sm:text-headline-m min-w-0 max-w-full wrap-anywhere text-on-surface' : 'sr-only'
+              profile
+                ? 'text-headline-s sm:text-headline-m min-w-0 max-w-full wrap-anywhere text-on-surface'
+                : 'sr-only'
             }
           >
             {profile ? profile.username : '个人资料'}
@@ -212,7 +234,7 @@ export default function ProfileHeader({ profile, own, canMessage, now, onManageB
               {/* Ordinary users carry no role mark (R7-015): "this person is a person" is not an
                   annotation. */}
               <RoleBadge role={profile.role} size="md" />
-              {profile.has_api_key === true && profile.derpi_username && (
+              {profile.upstream_identity?.name && (
                 <Badge tone="success" size="md" icon={<MdVerified />}>
                   已核验
                 </Badge>
@@ -230,21 +252,28 @@ export default function ProfileHeader({ profile, own, canMessage, now, onManageB
              meter as wide as the column does not read as a divider under the name. */
           <div className="mt-3 max-w-xs">
             <div className="flex items-baseline justify-between gap-3">
-              <span className="text-label-l text-on-surface">Lv.{level}</span>
+              <span className="text-label-l tabular-nums text-on-surface">Lv.{level}</span>
               <span className="text-label-m tabular-nums text-on-surface-variant">经验：{xpInLevel} / 100</span>
             </div>
             {/* The theme's accent: the level is one of 多色's accent moments. */}
             <ProgressBar value={xpInLevel} tone="tertiary" label={`等级 ${level} 经验进度`} className="mt-1.5" />
           </div>
         ) : (
-          !profile && <Skeleton className="mt-3 h-9 w-full max-w-xs" />
+          !profile && (
+            <div className="mt-3 max-w-xs" aria-hidden="true">
+              <div className="flex items-center justify-between gap-3">
+                <Skeleton className="h-5 w-12" />
+                <Skeleton className="h-4 w-20" delay={60} />
+              </div>
+              <Skeleton className="mt-1.5 h-1 w-full rounded-full" delay={90} />
+            </div>
+          )
         )}
 
         {profile ? (
-          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-body-m text-on-surface-variant">
+          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-body-m tabular-nums text-on-surface-variant">
             {gender && <MetaItem icon={genderIcon(profile.gender)}>{gender}</MetaItem>}
             {race && <MetaItem icon={<MdPets size={ICON.dense} />}>{race}</MetaItem>}
-            {birthday && <MetaItem icon={<MdCake size={ICON.dense} />}>{birthday}</MetaItem>}
             {joined && <MetaItem icon={<MdEvent size={ICON.dense} />}>注册于 {joined}</MetaItem>}
             {seen &&
               (seen.online ? (
@@ -267,9 +296,7 @@ export default function ProfileHeader({ profile, own, canMessage, now, onManageB
             {bio ? (
               <p className="whitespace-pre-wrap wrap-anywhere text-body-m text-on-surface">{bio}</p>
             ) : (
-              <p className="text-body-m text-on-surface-variant">
-                {own ? '你还没有填写个人简介' : '该用户很懒，什么都没有留下。'}
-              </p>
+              <p className="text-body-m text-on-surface-variant">{own ? '尚未填写个人简介' : '暂无个人简介'}</p>
             )}
           </div>
         ) : (

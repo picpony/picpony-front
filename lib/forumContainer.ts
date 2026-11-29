@@ -2,7 +2,7 @@
  * The container transform, the pure half: its clock, its geometry and the shape of the clip that
  * carries it (`lib/containerTransformPlay.ts` builds the DOM and plays it, for a forum post, a
  * folder and a picture opened from a history row). A module of its own so the numbers are a test
- * (`scripts/testForum.mjs`) rather than a comment.
+ * (`tests/unit/forum.test.mjs`) rather than a comment.
  *
  * **What moves.** One rounded container travels from the list row's rectangle to the post card's
  * (and back); the two contents ride inside it, **anchored at its top left and never scaled** —
@@ -12,24 +12,15 @@
  * tall. Each content is on screen over a window of the travel (`FORUM_FADE`), over the
  * container's own surface, which is there from the first frame to the last.
  *
- * **Its curve is the hero flight's, over a little longer** — `HERO_FLIGHT_CURVE`, read from
- * `lib/hero/constants.ts` rather than copied, over 260ms where the flight takes 220
- * (`HERO_DURATIONS`). A gallery card opening into its picture, a row into its post or its picture
- * and a card into its folder are one gesture, so they share one shape of motion; but a container
- * hands one content over to another inside it, where the flight carries one picture end to end,
- * and on the flight's 220ms that hand-over read a touch fast (owner, 2026-10-14). The shape is
- * kept and every stage comes 18% later. Per 60 Hz frame, as a share of the way: 6.9, 10.5, 15.0,
- * 17.0, 14.2, 10.3, 7.5, 5.5, 4.1, 3.0, 2.3, 1.6, 1.1, 0.7, 0.3, 0.1 — halfway at 68ms, 90% at
- * 146ms and at rest by 237ms, the crest (2.7× its mean speed) in the air, never past its end.
- * Until 2026-10 it was the tab strip's launched response over the route cross-fade's 400ms,
- * chosen beside the flight's old `fastOutSlowIn` that hung back for 45ms: it left at its top speed
- * (13.7% in the first frame) and slowed from there, 90% of the way at 194ms and the last tenth
- * taking another 206ms. That tail is what read as not smooth — on a thread the card was still
- * sliding up to its place under a page that had already arrived around it — and beside the
- * flight, which the owner had moved off that response for the same creep, it was a second,
- * slower kind of motion. Riding a route change, the route's fade runs on this clock too
- * (`playUnderContainer`, `lib/routeCrossFadePlay.ts`), so the page around the container arrives
- * as it lands, and the handoff to the live element waits for that fade to end (`holdHandoff`).
+ * **Its motion is the hero flight's: Compose's shared-element spring.** A gallery card opening
+ * into its picture, a row into its post or its picture and a card into its folder are one gesture
+ * — a shared container changing bounds — so all of them fly `SharedTransitionLayout`'s
+ * `DefaultBoundsTransform`; ours is the flight spring (`FLIGHT_SPRING`, `lib/spring.ts`), over its own
+ * settle time: on the move from the next frame, halfway at ~85ms, 90% of the way by ~195ms, then
+ * a soft settle onto the card, never past it. Riding a route change, the route's fade runs on this
+ * clock too (`playUnderContainer`, `lib/routeCrossFadePlay.ts`), so the page around the container
+ * arrives as it lands, and the handoff to the live element waits for that fade to end
+ * (`holdHandoff`).
  *
  * **Its clip is made of translations only.** A rounded rectangle whose size changes cannot be a
  * scaled box (the corners stretch into ellipses and anything inside scales with it), and an
@@ -43,7 +34,7 @@
  * **A leg turns from where it is.** When the page a container is flying into goes away mid-leg —
  * Back pressed while a post or a folder is still opening, Forward while it is closing — the
  * container is not dropped and flown again from its far end: it goes back from the pose on
- * screen, on the same curve, over the flight's reversal rule for what is left of the way
+ * screen, on the same spring, over the flight's reversal rule for what is left of the way
  * (`HERO_REVERSE_*`), and each content retraces its own window (`fadeTrack`). It does not coast
  * on the old way first — the reader has just sent it back, as with the tab strip's turn — and
  * it does not lunge either: a Back is a press, and every leg a press starts is the flight's.
@@ -51,12 +42,11 @@
 import {
   HERO_CONTAINER_FADE,
   HERO_CONTENT_FADE,
-  HERO_FLIGHT_CURVE,
   HERO_REVERSE_BASE_RATIO,
   HERO_REVERSE_MIN_DURATION_MS,
   HERO_REVERSE_TRAVEL_RATIO,
 } from '@/lib/hero/constants';
-import { curveProgress } from '@/lib/hero/progress';
+import { FLIGHT_SPRING, springDurationMs, springEase, springToLinear } from '@/lib/spring';
 
 /** A rectangle, in the overlay's coordinates (px). */
 export interface Box {
@@ -69,19 +59,15 @@ export interface Box {
 /** Corner radii, clockwise from the top left: top-left, top-right, bottom-right, bottom-left. */
 export type Radii = readonly [number, number, number, number];
 
-/**
- * The container transform's duration at the default speed, both ways: the flight's curve over
- * 260ms, where the flight takes 220 (`HERO_DURATIONS`) — see the module's note for why the two
- * differ. Its own number rather than the flight's plus something: a change to either is a
- * judgement about that motion, not the other.
- */
-export const FORUM_TRANSFORM_MS = 260;
+/** The container transform's duration at the default speed, both ways: the layout spring's
+ *  settle time, the flight's own (`HERO_DURATIONS`). */
+export const FORUM_TRANSFORM_MS = springDurationMs(FLIGHT_SPRING);
 
-/** Its shape: the flight's curve, as a Web Animations easing for the legs' keyframes. */
-export const FORUM_TRANSFORM_EASING = HERO_FLIGHT_CURVE.css;
+/** Its shape: the layout spring, as a Web Animations easing for the legs' keyframes. */
+export const FORUM_TRANSFORM_EASING = springToLinear(FLIGHT_SPRING);
 
-/** Progress over a leg's own time, `t ∈ [0, 1]` → `[0, 1]`. */
-export const forumTransformProgress = (t: number) => curveProgress(HERO_FLIGHT_CURVE, t);
+/** Progress over a leg's own time, `t ∈ [0, 1]` → `[0, 1]`: the closed form the easing samples. */
+export const forumTransformProgress = springEase(FLIGHT_SPRING);
 
 /**
  * One leg: travel from `from` to `to` over `duration` ms (already scaled by the motion speed).
@@ -141,7 +127,10 @@ export type FadeWindow = { readonly start: number; readonly end: number };
  * the fade.
  */
 export const FORUM_FADE = {
-  open: { outgoing: { start: 0, end: HERO_CONTENT_FADE.forward.start }, incoming: HERO_CONTENT_FADE.forward },
+  open: {
+    outgoing: { start: 0, end: HERO_CONTENT_FADE.forward.start },
+    incoming: HERO_CONTENT_FADE.forward,
+  },
   back: { outgoing: HERO_CONTENT_FADE.back, incoming: HERO_CONTAINER_FADE.back },
 } as const satisfies Record<'open' | 'back', { outgoing: FadeWindow; incoming: FadeWindow }>;
 
@@ -165,7 +154,10 @@ export function radiiAt(from: Radii, to: Radii, p: number): Radii {
 
 const channels = (colour: string): number[] | null => {
   const match = /^rgba?\(([^)]*)\)$/.exec(colour.trim());
-  const parts = match?.[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+  const parts = match?.[1]
+    .split(/[\s,/]+/)
+    .filter(Boolean)
+    .map(Number);
   if (!parts || parts.length < 3 || parts.some((part) => !Number.isFinite(part))) return null;
   return [parts[0], parts[1], parts[2], parts[3] ?? 1];
 };
@@ -196,7 +188,11 @@ export function containerPose(
   elapsed: number,
 ): { box: Box; radii: Radii; colour: string } {
   const { progress: p } = legAt(leg, elapsed);
-  return { box: boxAt(a.box, b.box, p), radii: radiiAt(a.radii, b.radii, p), colour: colourAt(a.colour, b.colour, p) };
+  return {
+    box: boxAt(a.box, b.box, p),
+    radii: radiiAt(a.radii, b.radii, p),
+    colour: colourAt(a.colour, b.colour, p),
+  };
 }
 
 /** The part of `rect` inside `view`, or null when nothing of it is. */
@@ -207,6 +203,48 @@ export function visibleBox(rect: Box, view: Box): Box | null {
   const bottom = Math.min(rect.top + rect.height, view.top + view.height);
   if (right - left < 1 || bottom - top < 1) return null;
   return { left, top, width: right - left, height: bottom - top };
+}
+
+/**
+ * Where `object-fit: cover` places an image of natural aspect `ratio` (`width / height`) inside a
+ * clipping box of `(width, height)`, relative to that box's top left. `anchorY` is CSS's vertical
+ * `object-position` fraction (`0.5` centred, `0` top-aligned for tall cropped cards).
+ *
+ * Linearly interpolating these four coordinates between two boxes keeps the image isotropic and
+ * covering every edge at every progress `p ∈ [0, 1]` (each edge constraint is affine).
+ */
+export function coverImageRect(width: number, height: number, ratio: number, anchorY = 0.5): Box {
+  const safeRatio = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+  const safeHeight = Math.max(height, 1);
+  const wide = width / safeHeight > safeRatio;
+  const imgW = wide ? width : height * safeRatio;
+  const imgH = wide ? width / safeRatio : height;
+  return {
+    left: (width - imgW) * 0.5 + 0,
+    top: (height - imgH) * anchorY + 0,
+    width: imgW,
+    height: imgH,
+  };
+}
+
+/**
+ * The translation a container's content needs inside the clip frame so its shared picture slot
+ * stays locked onto the flying `shared` box at every frame: `(shared - container) - slotOffset`,
+ * where `slotOffset` is the shared slot's offset inside the content's own home container.
+ *
+ * Affine in `(container, shared)`, so linear interpolation between a leg's endpoints holds zero
+ * drift between the shared picture, its neighbouring grid cards and any header above it throughout
+ * the flight and across mid-flight reversals.
+ */
+export function sharedContentShift(
+  container: Box,
+  shared: Box,
+  slotOffset: { readonly x: number; readonly y: number },
+): { x: number; y: number } {
+  return {
+    x: shared.left - container.left - slotOffset.x + 0,
+    y: shared.top - container.top - slotOffset.y + 0,
+  };
 }
 
 /** Whether both ends share a column, so the two-level clip carries the whole transform. */
@@ -237,8 +275,22 @@ export function shutterLevels(column: { left: number; width: number } | null): S
   const S = SHUTTER_SPAN;
   if (column) {
     return [
-      { left: column.left, top: 0, width: column.width, height: S, corners: [0, 1], translate: (b) => [0, b.top] },
-      { left: 0, top: -S, width: column.width, height: S, corners: [2, 3], translate: (b) => [0, b.height] },
+      {
+        left: column.left,
+        top: 0,
+        width: column.width,
+        height: S,
+        corners: [0, 1],
+        translate: (b) => [0, b.top],
+      },
+      {
+        left: 0,
+        top: -S,
+        width: column.width,
+        height: S,
+        corners: [2, 3],
+        translate: (b) => [0, b.height],
+      },
       { left: 0, top: S, width: 0, height: 0, corners: [], translate: (b) => [0, -b.height] },
     ];
   }
@@ -272,7 +324,12 @@ export function resolveShutter(levels: readonly ShutterLevel[], box: Box): { cli
     };
   });
   return {
-    clip: { left: clip.left, top: clip.top, width: clip.right - clip.left, height: clip.bottom - clip.top },
+    clip: {
+      left: clip.left,
+      top: clip.top,
+      width: clip.right - clip.left,
+      height: clip.bottom - clip.top,
+    },
     origin: [ox, oy],
   };
 }
@@ -291,7 +348,12 @@ export function fadeAt(window: FadeWindow, p: number, out = false): number {
  * went out over 0–15% comes back over it. Piecewise linear in the leg's progress (travel is linear
  * in it), so its corners are the only keyframes it needs.
  */
-export function fadeTrack(window: FadeWindow, from: number, to: number, out = false): { offset: number; opacity: number }[] {
+export function fadeTrack(
+  window: FadeWindow,
+  from: number,
+  to: number,
+  out = false,
+): { offset: number; opacity: number }[] {
   const at = (u: number) => fadeAt(window, from + (to - from) * u, out);
   const offsets = new Set([0, 1]);
   if (Math.abs(to - from) > 1e-9) {

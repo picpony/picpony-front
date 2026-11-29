@@ -2,9 +2,10 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { MdImageSearch } from 'react-icons/md';
 import Button from '@/components/Button';
+import ButtonLink from '@/components/ButtonLink';
 import EmptyState from '@/components/EmptyState';
 import LottieIcon from '@/components/LottieIcon';
 import { showToast } from '@/components/Toast';
@@ -46,6 +47,7 @@ import {
   type SearchLocation,
 } from '@/lib/searchState';
 import { scrollAppToElement } from '@/lib/scrollTo';
+import { useSyncedSetting } from '@/lib/settingsSync';
 import { readImageSearch, saveImageSearch } from './imageSearchStore';
 import ImageSearchResults from './ImageSearchResults';
 import QuickTags from './QuickTags';
@@ -64,7 +66,10 @@ import { useSemanticConfig } from '@/lib/useSiteStatus';
  * picture reader) is only needed once somebody asks for it. `loading` keeps a first open from
  * suspending to the route's boundary.
  */
-const ImageSearchModal = dynamic(() => import('@/components/ImageSearchModal'), { ssr: false, loading: () => null });
+const ImageSearchModal = dynamic(() => import('@/components/ImageSearchModal'), {
+  ssr: false,
+  loading: () => null,
+});
 
 /** Derpibooru's page size for a search — the request's own, which the skeleton matches. */
 const PAGE_SIZE = 50;
@@ -169,7 +174,8 @@ function unionTags(first: readonly string[], second: readonly string[]): string[
  */
 export default function SearchScreen({ semantic: initialSemantic }: { semantic: SemanticSearchConfig }) {
   const semantic = useSemanticConfig(initialSemantic);
-  const router = useRouter();
+  const semanticSearchEnabled = useSyncedSetting('semanticSearch');
+  const semanticHintActive = semantic.availability === 'on' && semanticSearchEnabled;
   const pathname = usePathname();
   const params = useBackgroundSearchParams();
   const search = params.toString();
@@ -208,7 +214,8 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
   /* ----- what the query means ----- */
   const { terms: baseTerms, filters } = useMemo(() => parseSearchFilters(location.query), [location.query]);
   const baseText = baseTerms.join(', ');
-  const semanticCandidate = !location.image && semantic.availability !== 'off' && isSemanticText(baseText);
+  const semanticCandidate =
+    !location.image && semantic.availability !== 'off' && semanticSearchEnabled && isSemanticText(baseText);
   const parse = useResource(
     semanticQuery,
     semanticCandidate && !location.literal ? { text: baseText, timeoutMs: semantic.timeoutMs } : SKIP,
@@ -221,7 +228,12 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
     else if (location.tags) {
       /* The parse's order first, so a chip left out stays where it was rather than moving to
          the end of the row under the pointer that just tapped it. */
-      interpretation = { kind: 'converted', included: location.tags, tags: unionTags(parsed, location.tags), fromParse: false };
+      interpretation = {
+        kind: 'converted',
+        included: location.tags,
+        tags: unionTags(parsed, location.tags),
+        fromParse: false,
+      };
     } else if (parse.data === undefined && !parse.error) interpretation = { kind: 'pending' };
     else if (parse.data === undefined) {
       interpretation = {
@@ -232,12 +244,22 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
     } else if (!parse.data.enabled) interpretation = { kind: 'disabled' };
     else if (parsed.length === 0) interpretation = { kind: 'untagged' };
     else interpretation = { kind: 'converted', included: parsed, tags: parsed, fromParse: true };
+  } else if (!location.image && !location.literal && location.tags) {
+    /* Shared semantic links (`?tags=...`) still honour their explicit tags when the viewer
+       turned off automatic semantic parsing, without calling `/semantic-searches`. */
+    interpretation = {
+      kind: 'converted',
+      included: location.tags,
+      tags: location.tags,
+      fromParse: false,
+    };
   }
-  const effectiveQuery = interpretation.kind === 'pending'
-    ? null
-    : interpretation.kind === 'converted'
-      ? composeQuery(interpretation.included, filters)
-      : location.query;
+  const effectiveQuery =
+    interpretation.kind === 'pending'
+      ? null
+      : interpretation.kind === 'converted'
+        ? composeQuery(interpretation.included, filters)
+        : location.query;
   const rankingText = interpretation.kind === 'converted' ? interpretation.included.join(', ') : baseText;
 
   /* ----- the read ----- */
@@ -247,7 +269,10 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
   /* The page lives in the URL; an override holds a page the list turned to while it was the
      background of an open picture, until its own entry is current again and can say so. */
   const [pageOverride, setPageOverride] = useState<{ set: string; page: number } | null>(null);
-  if (pageOverride && (pageOverride.set !== resultSet || (pathname === '/search' && location.page === pageOverride.page))) {
+  if (
+    pageOverride &&
+    (pageOverride.set !== resultSet || (pathname === '/search' && location.page === pageOverride.page))
+  ) {
     setPageOverride(null);
   }
   const page = pageOverride && pageOverride.set === resultSet ? pageOverride.page : location.page;
@@ -315,7 +340,8 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
   };
 
   /* ----- pin the tags a parse produced, so reload and share run the same search at once ----- */
-  const pinned = interpretation.kind === 'converted' && interpretation.fromParse ? interpretation.included.join(',') : '';
+  const pinned =
+    interpretation.kind === 'converted' && interpretation.fromParse ? interpretation.included.join(',') : '';
   useEffect(() => {
     if (!pinned) return;
     /* A task of its own: this can land in the commit that answers a history traversal, and a
@@ -344,16 +370,23 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
 
   /* ----- the list's side of 上一张 / 下一张 (decision 19) ----- */
   const gridRef = useRef<HTMLDivElement>(null);
-  const pendingReveal = useRef<{ id: number; resolve: (ok: boolean) => void; frame: number } | null>(null);
+  const pendingReveal = useRef<{
+    id: number;
+    resolve: (ok: boolean) => void;
+    frame: number;
+  } | null>(null);
   /* A screen leaving mid-reveal answers "no card" rather than leaving the flight waiting. */
-  useEffect(() => () => {
-    const pending = pendingReveal.current;
-    pendingReveal.current = null;
-    if (pending) {
-      cancelAnimationFrame(pending.frame);
-      pending.resolve(false);
-    }
-  }, []);
+  useEffect(
+    () => () => {
+      const pending = pendingReveal.current;
+      pendingReveal.current = null;
+      if (pending) {
+        cancelAnimationFrame(pending.frame);
+        pending.resolve(false);
+      }
+    },
+    [],
+  );
   const sequenceKeyOf = (set: string) => `search:${set}`;
 
   /* The reveal, registered for this result set on every commit so it acts on what is on screen:
@@ -361,45 +394,46 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
   useLayoutEffect(() => {
     if (!resultSet) return;
     const key = sequenceKeyOf(resultSet);
-    const reveal = (id: number, targetPage: number) => new Promise<boolean>((resolve) => {
-      const previous = pendingReveal.current;
-      if (previous) {
-        cancelAnimationFrame(previous.frame);
-        previous.resolve(false);
-      }
-      pendingReveal.current = null;
-      if (targetPage === shownPage) {
-        const card = findCard(gridRef.current, id);
-        if (card) bringIntoView(card);
-        resolve(Boolean(card));
-        return;
-      }
-      /* Watched for frame by frame rather than on this screen's own commits: the grid renders a
-         new page in a deferred pass of its own (it keeps the page it had meanwhile), so the card
-         arrives in a commit this screen never sees. */
-      const deadline = performance.now() + REVEAL_TIMEOUT_MS;
-      const pending = { id, resolve, frame: 0 };
-      const watch = () => {
-        if (pendingReveal.current !== pending) return;
-        const card = findCard(gridRef.current, id);
-        if (card || performance.now() > deadline) {
-          pendingReveal.current = null;
+    const reveal = (id: number, targetPage: number) =>
+      new Promise<boolean>((resolve) => {
+        const previous = pendingReveal.current;
+        if (previous) {
+          cancelAnimationFrame(previous.frame);
+          previous.resolve(false);
+        }
+        pendingReveal.current = null;
+        if (targetPage === shownPage) {
+          const card = findCard(gridRef.current, id);
           if (card) bringIntoView(card);
           resolve(Boolean(card));
           return;
         }
+        /* Watched for frame by frame rather than on this screen's own commits: the grid renders a
+         new page in a deferred pass of its own (it keeps the page it had meanwhile), so the card
+         arrives in a commit this screen never sees. */
+        const deadline = performance.now() + REVEAL_TIMEOUT_MS;
+        const pending = { id, resolve, frame: 0 };
+        const watch = () => {
+          if (pendingReveal.current !== pending) return;
+          const card = findCard(gridRef.current, id);
+          if (card || performance.now() > deadline) {
+            pendingReveal.current = null;
+            if (card) bringIntoView(card);
+            resolve(Boolean(card));
+            return;
+          }
+          pending.frame = requestAnimationFrame(watch);
+        };
+        pendingReveal.current = pending;
         pending.frame = requestAnimationFrame(watch);
-      };
-      pendingReveal.current = pending;
-      pending.frame = requestAnimationFrame(watch);
-      /* The page-turn path when the list is on screen; under an open picture its entry is not
+        /* The page-turn path when the list is on screen; under an open picture its entry is not
          current, so the page changes through state and the URL catches up once it is. */
-      if (window.location.pathname === '/search') {
-        writeHistory(hrefOf({ ...liveLocation(), page: targetPage }, sortBy), 'replace');
-      } else {
-        setPageOverride({ set: resultSet, page: targetPage });
-      }
-    });
+        if (window.location.pathname === '/search') {
+          writeHistory(hrefOf({ ...liveLocation(), page: targetPage }, sortBy), 'replace');
+        } else {
+          setPageOverride({ set: resultSet, page: targetPage });
+        }
+      });
     revealers.set(key, reveal);
     return () => {
       if (revealers.get(key) === reveal) revealers.delete(key);
@@ -412,7 +446,8 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
     const timer = setTimeout(() => {
       if (window.location.pathname !== '/search') return;
       const live = liveLocation();
-      if (live.page !== pageOverride.page) writeHistory(hrefOf({ ...live, page: pageOverride.page }, sortBy), 'replace');
+      if (live.page !== pageOverride.page)
+        writeHistory(hrefOf({ ...live, page: pageOverride.page }, sortBy), 'replace');
     }, 0);
     return () => clearTimeout(timer);
   }, [pageOverride, pathname, sortBy]);
@@ -421,9 +456,10 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
      card keeps the pages the detail already loaded (decision 19). Adjusted during render, the
      documented pattern for state that follows other state. */
   const data = read.data;
-  const sequenceKey = effectiveQuery && data && data.images.length > 0
-    ? [resultSet, shownPage, data.images.map((image) => image.id).join(',')].join('|')
-    : '';
+  const sequenceKey =
+    effectiveQuery && data && data.images.length > 0
+      ? [resultSet, shownPage, data.images.map((image) => image.id).join(',')].join('|')
+      : '';
   const [sequenceState, setSequenceState] = useState<{ key: string; source?: ImageSequenceSource }>({ key: '' });
   if (sequenceState.key !== sequenceKey) {
     let source: ImageSequenceSource | undefined;
@@ -433,11 +469,25 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
       source = createPagedSequence({
         key,
         page: shownPage,
-        current: { ids: data.images.map((image) => image.id), previews: data.images, totalPages: pagesFor(data.total) },
+        current: {
+          ids: data.images.map((image) => image.id),
+          previews: data.images,
+          totalPages: pagesFor(data.total),
+        },
         pageSize: PAGE_SIZE,
         fetchPage: async (next) => {
-          const result = await searchFeed.read({ query, page: next, sortField: sortBy, sortDir, fp });
-          return { ids: result.images.map((image) => image.id), previews: result.images, totalPages: pagesFor(result.total) };
+          const result = await searchFeed.read({
+            query,
+            page: next,
+            sortField: sortBy,
+            sortDir,
+            fp,
+          });
+          return {
+            ids: result.images.map((image) => image.id),
+            previews: result.images,
+            totalPages: pagesFor(result.total),
+          };
         },
         reveal: (id, targetPage) => revealers.get(key)?.(id, targetPage) ?? Promise.resolve(false),
       });
@@ -460,8 +510,11 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
   const pendingRestore = useRef<{ key: string; offset: number } | null>(null);
   /* The entry's own content is on screen: the restore waits for it, or the browser clamps the
      offset to a skeleton's height. */
-  const settled = location.image !== null || !location.query ||
-    (read.data !== undefined && !read.isPrevious) || (read.data === undefined && Boolean(read.error));
+  const settled =
+    location.image !== null ||
+    !location.query ||
+    (read.data !== undefined && !read.isPrevious) ||
+    (read.data === undefined && Boolean(read.error));
   useLayoutEffect(() => {
     if (pathname !== '/search') {
       shownEntry.current = null;
@@ -522,7 +575,9 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
     if (pathname !== '/search') return;
     document.title = location.image
       ? '以图搜图结果 - PicPony'
-      : location.query ? `搜索：${location.query.slice(0, 40)} - PicPony` : '搜索 - PicPony';
+      : location.query
+        ? `搜索：${location.query.slice(0, 40)} - PicPony`
+        : '搜索 - PicPony';
   }, [location.image, location.query, pathname]);
 
   /* ----- 以图搜图 ----- */
@@ -581,7 +636,12 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
       semanticState = { kind: 'pending', text: baseText, estimateMs: semantic.estimateMs };
       break;
     case 'converted':
-      semanticState = { kind: 'converted', text: baseText, tags: interpretation.tags, included: interpretation.included };
+      semanticState = {
+        kind: 'converted',
+        text: baseText,
+        tags: interpretation.tags,
+        included: interpretation.included,
+      };
       break;
     case 'literal':
     case 'untagged':
@@ -589,7 +649,12 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
       semanticState = { kind: interpretation.kind, text: baseText };
       break;
     case 'failed':
-      semanticState = { kind: 'failed', text: baseText, timedOut: interpretation.timedOut, retryable: interpretation.retryable };
+      semanticState = {
+        kind: 'failed',
+        text: baseText,
+        timedOut: interpretation.timedOut,
+        retryable: interpretation.retryable,
+      };
       break;
   }
 
@@ -613,45 +678,60 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
     const total = read.data?.total ?? 0;
     if (page > 1 && total > 0) {
       return {
-        title: '这一页没有图片',
-        description: `这次搜索共 ${pagesFor(total)} 页。`,
-        action: <Button variant="tonal" onClick={() => refine({})}>回到第一页</Button>,
+        title: '此页没有图片',
+        description: `当前结果共 ${pagesFor(total)} 页`,
+        action: (
+          <Button variant="tonal" onClick={() => refine({})}>
+            回到第一页
+          </Button>
+        ),
       };
     }
     const blocked = effectiveQuery ? excludedTermsIn(effectiveQuery, excluded) : [];
     if (blocked.length > 0) {
       return {
         title: '没有可显示的图片',
-        description: `「${blocked.join('」「')}」属于当前内容筛选设置排除的内容。`,
-        action: <Button variant="tonal" onClick={() => router.push('/settings', { scroll: false })}>前往设置</Button>,
+        description: `「${blocked.join('」「')}」已被当前内容筛选设置排除`,
+        action: (
+          <ButtonLink href="/settings" variant="tonal">
+            前往设置
+          </ButtonLink>
+        ),
       };
     }
     if (countSearchFilters(filters) > 0) {
       return {
         title: '没有找到匹配的图片',
-        description: baseTerms.length === 0 ? '放宽筛选条件再试。' : '放宽筛选条件，或换个关键词再试。',
-        action: <Button variant="tonal" onClick={() => applyFilters(NO_SEARCH_FILTERS, 'chip')}>清除筛选条件</Button>,
+        description: baseTerms.length === 0 ? '请放宽筛选条件后再试' : '请放宽筛选条件或更换关键词',
+        action: (
+          <Button variant="tonal" onClick={() => applyFilters(NO_SEARCH_FILTERS, 'chip')}>
+            清除筛选条件
+          </Button>
+        ),
       };
     }
     if (interpretation.kind === 'converted') {
       return {
         title: '没有找到匹配的图片',
-        description: '可以去掉部分标签，或改为搜索原文。',
-        action: <Button variant="tonal" onClick={() => refine({ literal: true, tags: null })}>搜索原文</Button>,
+        description: '可减少部分标签，或改用原文搜索',
+        action: (
+          <Button variant="tonal" onClick={() => refine({ literal: true, tags: null })}>
+            搜索原文
+          </Button>
+        ),
       };
     }
     return {
       title: '没有找到匹配的图片',
-      description: <>没有与「{location.query}」相关的结果，换个关键词或检查一下拼写。</>,
+      description: <>没有与「{location.query}」匹配的结果，请检查拼写或更换关键词</>,
     };
   };
 
   const singleTag = effectiveQuery && isSingleTagQuery(effectiveQuery) ? splitQueryTerms(effectiveQuery)[0] : null;
-  const feedback = semanticCandidate && parse.data?.modelUsed
-    ? <SemanticFeedback query={baseText} tags={parse.data.tags} engines={parse.data.engines} />
-    : null;
-
-  const placeholder = semantic.availability === 'off' ? '搜索图片…' : '搜索图片，也可以直接用中文描述…';
+  const feedback =
+    semanticCandidate && parse.data?.modelUsed ? (
+      <SemanticFeedback query={baseText} tags={parse.data.tags} engines={parse.data.engines} />
+    ) : null;
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -666,7 +746,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
           onRecentPick={runQuery}
           onImageSearch={openImageSearch}
           safeMode={settings.contentFilter === 'safe'}
-          placeholder={placeholder}
+          placeholder="搜索图片…"
           inputRef={inputRef}
         />
         {location.sharedBy && !location.image && (
@@ -728,7 +808,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
               size="pane"
               icon={
                 <LottieIcon
-                  className="w-156 max-w-full"
+                  className="w-72 max-w-full sm:w-88"
                   load={loadSearchArtwork}
                   /* 3000×1553, the composition's own box. */
                   aspect={3000 / 1553}
@@ -736,11 +816,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
                 />
               }
               title="输入关键词搜索图片"
-              description={
-                semantic.availability === 'off'
-                  ? '支持标签、角色名与英文原名；也可以用搜索框右侧的以图搜图按钮。'
-                  : '支持中文描述、标签、角色名与英文原名；也可以用搜索框右侧的以图搜图按钮。'
-              }
+              description={semanticHintActive ? '支持中英文标签或自然语言' : '支持中英文标签'}
             />
           </div>
         ) : (
@@ -757,7 +833,14 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
               if (next >= 1) writeHistory(hrefFor({ page: next }), 'replace');
             }}
             onPrefetchPage={(next) => {
-              if (effectiveQuery) searchFeed.prefetch({ query: effectiveQuery, page: next, sortField: sortBy, sortDir, fp });
+              if (effectiveQuery)
+                searchFeed.prefetch({
+                  query: effectiveQuery,
+                  page: next,
+                  sortField: sortBy,
+                  sortDir,
+                  fp,
+                });
             }}
             sequence={sequence}
             gridRef={gridRef}
@@ -782,7 +865,11 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
       </div>
 
       {imageSearchMounted && (
-        <ImageSearchModal isOpen={imageSearchOpen} onClose={() => setImageSearchOpen(false)} onResult={handleImageSearch} />
+        <ImageSearchModal
+          isOpen={imageSearchOpen}
+          onClose={() => setImageSearchOpen(false)}
+          onResult={handleImageSearch}
+        />
       )}
     </div>
   );

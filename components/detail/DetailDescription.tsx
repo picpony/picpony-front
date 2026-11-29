@@ -47,22 +47,57 @@ export default function DetailDescription({ description }: { description?: strin
   useLayoutEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
+    let frame = 0;
+    let idle = 0;
+    let timer = 0;
+    let cancelled = false;
     const measure = () => {
+      frame = 0;
+      idle = 0;
+      timer = 0;
+      if (cancelled) return;
       setContentHeight(body.scrollHeight);
       setOverflowing(body.scrollHeight > COLLAPSED_MAX_HEIGHT + 1);
     };
-    measure();
-    const observer = new ResizeObserver(measure);
+    /* **Measured after the paint, never inside the commit.** This card mounts with the image
+     * detail itself; a `scrollHeight` read in this layout effect laid the freshly committed page
+     * out a second time inside the frame (a hero flight's own frame, on an open), and the two
+     * state writes it fed re-rendered the card before that frame painted. One task later the
+     * browser has laid it out anyway and the read is free. The fold is 160px until the answer
+     * arrives, so nothing on screen depends on it landing in the commit. */
+    const idleCallback = window.requestIdleCallback as Window['requestIdleCallback'] | undefined;
+    const schedule = () => {
+      if (cancelled || frame || idle || timer) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (cancelled) return;
+        if (idleCallback) idle = idleCallback.call(window, measure, { timeout: 240 });
+        else timer = window.setTimeout(measure, 0);
+      });
+    };
+    const observer = new ResizeObserver(schedule);
     observer.observe(body);
     const content = body.firstElementChild;
     if (content) observer.observe(content);
-    return () => observer.disconnect();
+    schedule();
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+      if (idle) window.cancelIdleCallback(idle);
+      idle = 0;
+      if (timer) window.clearTimeout(timer);
+    };
   }, [open, text]);
 
   const bodyStyle: CSSProperties = {
     maxHeight: open ? contentHeight || 'none' : COLLAPSED_MAX_HEIGHT,
   };
-  if (overflowing || open) bodyStyle.maskImage = fadeMask(open);
+  if (overflowing || open) {
+    const mask = fadeMask(open);
+    bodyStyle.maskImage = mask;
+    bodyStyle.WebkitMaskImage = mask;
+  }
 
   return (
     <section aria-labelledby={headingId}>
@@ -72,7 +107,13 @@ export default function DetailDescription({ description }: { description?: strin
           简介
         </h2>
         {text && (
-          <Button variant="text" size="xs" icon={<MdTranslate />} loading={translation.busy} onClick={translation.toggle}>
+          <Button
+            variant="text"
+            size="xs"
+            icon={<MdTranslate />}
+            loading={translation.busy}
+            onClick={translation.toggle}
+          >
             {translation.translation !== null ? '隐藏译文' : '翻译'}
           </Button>
         )}
@@ -84,10 +125,9 @@ export default function DetailDescription({ description }: { description?: strin
               id={bodyId}
               ref={bodyRef}
               /* Clipped in both states: the fold travels as `max-height`, and unclipped content
-                 would paint past the moving edge. `spring-slow-effects` at the far end of the
-                 travel table's range — a description is hundreds of pixels, not a banner strip —
-                 and critically damped, so the fold never overshoots its own content. */
-              className="text-body-m text-on-surface wrap-anywhere overflow-hidden transition-[max-height,mask-image] spring-slow-effects"
+                 would paint past the moving edge. The layout spring (`animateContentSize`): a
+                 box following its content, critically damped, so the fold never overshoots. */
+              className="text-body-m text-on-surface wrap-anywhere overflow-hidden transition-[max-height,mask-image,-webkit-mask-image] spring-layout"
               style={bodyStyle}
             >
               <RichTextRenderer content={derpiMarkdown(text)} />
@@ -96,7 +136,7 @@ export default function DetailDescription({ description }: { description?: strin
               <Button
                 variant="text"
                 size="xs"
-                className="mt-2"
+                className="-ms-3 mt-2 sm:-ms-4"
                 aria-expanded={open}
                 aria-controls={bodyId}
                 onClick={() => setExpanded(open ? null : text)}

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { MdExpandMore } from 'react-icons/md';
+import { MdExpandMore } from '@/components/icons/common';
 import CheckGlyph from './CheckGlyph';
 import { FieldLabel } from './Input';
 import Popover, { estimateMenuHeight, type PopoverHandle } from './Popover';
@@ -156,9 +156,8 @@ export default function Select<T extends string = string>({
       case 'Home':
       case 'End':
         event.preventDefault();
-        if (open) setActiveIndex(event.key === 'Home'
-          ? firstEnabled
-          : options.findLastIndex((option) => !option.disabled));
+        if (open)
+          setActiveIndex(event.key === 'Home' ? firstEnabled : options.findLastIndex((option) => !option.disabled));
         break;
       case 'Enter':
       case ' ':
@@ -184,9 +183,7 @@ export default function Select<T extends string = string>({
      take the pill shape of their neighbouring buttons. */
   const pad = size === 'sm' ? 'h-10 px-4 text-label-l' : 'h-14 px-4 text-body-l';
 
-  /* A row is 40dp under a fine pointer and 48dp under a finger. Express the
-     two sizes on the pointer axis: two base min-height utilities would leave
-     Tailwind's emission order to decide whether the touch floor applies. */
+  /* Menu and Select rows share a 40dp height across input types and widths. */
   const optionRows = () =>
     options.map((option, index) => {
       const isSelected = option.value === value;
@@ -211,12 +208,12 @@ export default function Select<T extends string = string>({
              it, which is where every open starts. It used to take neither, so the
              row the cursor opened on showed no cursor and no hover. */
           className={cn(
-            'flex min-h-10 pointer-coarse:min-h-12 items-center gap-2 rounded-sm px-2 py-1 text-label-l spring-fast-effects transition-[color,background-color,opacity]',
+            'flex min-h-10 select-none touch-manipulation items-center gap-2 rounded-sm px-2 py-1 text-label-l spring-fast-effects transition-[color,background-color,opacity]',
             option.disabled
               ? 'cursor-not-allowed text-on-surface disabled-content'
               : cn(
-                  'cursor-pointer',
-                  isSelected ? 'bg-secondary-container text-on-secondary-container' : 'text-on-surface',
+                  'cursor-pointer ripple-secondary',
+                  isSelected ? 'bg-secondary-container text-on-secondary-container forced-selected' : 'text-on-surface',
                   /* The keyboard cursor. `state-layer` paints nothing until a pointer
                      arrives, so arrowing through this list used to show no cursor at
                      all — the scroll moved and the row was announced, and nothing on
@@ -247,14 +244,15 @@ export default function Select<T extends string = string>({
   const valueCell = (
     <span className="grid min-w-0 flex-1 text-left">
       {options.map((o) => (
-        <span
-          key={o.value}
-          aria-hidden="true"
-          className="col-start-1 row-start-1 invisible truncate pr-2"
-        >
+        <span key={o.value} aria-hidden="true" className="col-start-1 row-start-1 invisible truncate">
           {o.label}
         </span>
       ))}
+      {placeholder && (
+        <span aria-hidden="true" className="col-start-1 row-start-1 invisible truncate">
+          {placeholder}
+        </span>
+      )}
       {/* `on-surface-variant`, not `outline`. A placeholder is text, and
           `outline` is a boundary role specified to the 3:1 a *non-text*
           element needs — under the 4.5:1 AA bar for body text on this app's

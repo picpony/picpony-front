@@ -59,10 +59,13 @@ export function TabPanes<T extends string = string>({
   children,
   className = '',
   lean = false,
+  following,
 }: {
   value: T;
   children: ReactNode;
   className?: string;
+  /** Shared content below bounded panes. It follows the change in the pane's natural bottom. */
+  following?: ReactNode;
   /**
    * The layered departure: the blocks on screen follow the strip a little late, top first,
    * so the page leaves on a shear (`playSharedAxis`). Written on the panel as an attribute, so
@@ -84,7 +87,7 @@ export function TabPanes<T extends string = string>({
      arrives the panes still swap, which is the 关闭 tier's own path. */
   const panelRef = useRef<HTMLDivElement>(null);
 
-  return (
+  const panes = (
     <>
       {/* No `key` on this element, ever — see the note above. */}
       <div ref={panelRef} data-tab-panel data-tab-lean={lean ? '' : undefined} className={cn(className)}>
@@ -97,6 +100,19 @@ export function TabPanes<T extends string = string>({
           the `off`-tier instant scroll. Correct by construction now. */}
       <TabPanesMotion panelRef={panelRef} active={value} />
     </>
+  );
+  if (following == null) return panes;
+
+  return (
+    /* Do not mark this wrapper `data-tab-window`: panes keep the enclosing strip window
+       (`columnWindow` on wide screens or the scroller), while `data-tab-follower` owns
+       the surface backing that bleeds across that horizontal margin during height changes. */
+    <div className="isolate">
+      {panes}
+      <div data-tab-follower="" className="relative z-[1] bg-surface">
+        {following}
+      </div>
+    </div>
   );
 }
 
@@ -118,13 +134,17 @@ export function TabPane({
   value,
   children,
   className = '',
+  inertWhenInactive = false,
 }: {
   value: string;
   children: ReactNode;
   className?: string;
+  /** Keep controls in an outgoing pane out of the focus order while it is still painted. */
+  inertWhenInactive?: boolean;
 }) {
   const active = useContext(ActiveTabContext);
   const isActive = active === value;
+  const inert = inertWhenInactive && !isActive;
   const pane = useRef<HTMLDivElement>(null);
   /* A tab stop only while active **and** only when nothing inside can take focus (APG): every
      tabbed screen here but /policy's prose starts with a control, a row or a card, and a focusable
@@ -151,6 +171,8 @@ export function TabPane({
     <div
       data-tab-pane={value}
       data-tab-pane-active={isActive ? '' : undefined}
+      inert={inert || undefined}
+      aria-hidden={inert || undefined}
       ref={pane}
       /* The other half of `role="tab"`'s promise. `aria-labelledby` points back at
          the tab, so the panel announces itself by the tab's own label rather than

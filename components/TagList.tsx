@@ -4,28 +4,47 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Button from '@/components/Button';
 import Chip from '@/components/Chip';
+import EmptyState from '@/components/EmptyState';
+import FollowHeight from '@/components/FollowHeight';
+import { DETAIL_TAG_SECTIONS, DetailTagPlaceholder, DetailTagSection } from '@/components/detail/DetailTagSections';
 import { useTooltip } from '@/components/Tooltip';
 import { formatCount } from '@/lib/format';
-import { tagCategoryChip } from '@/lib/tagCategories';
+import { ratingTagChip, ratingTagRank, tagCategoryChip } from '@/lib/tagCategories';
 import { tagTranslationKey } from '@/lib/tagTranslations';
 
-const TAG_BATCH_SIZE = 120;
-const RELATION_TAG_BATCH_SIZE = 64;
+const TAG_BATCH_SIZE = 80;
+const RELATION_TAG_BATCH_SIZE = 32;
+
+/** Infer categorical colour for rating and namespaced regular tags so key tags stand out. */
+function regularTagColors(tag: string): string | undefined {
+  const rating = ratingTagChip(tag);
+  if (rating) return rating;
+  const lower = tag.toLowerCase();
+  if (lower.startsWith('origin:')) return tagCategoryChip('origin');
+  if (lower.startsWith('species:')) return tagCategoryChip('species');
+  if (lower.startsWith('character:')) return tagCategoryChip('character');
+  return undefined;
+}
 
 export type TagGroups = { artists: string[]; ocs: string[]; regularTags: string[] };
 export const EMPTY_TAG_GROUPS: TagGroups = { artists: [], ocs: [], regularTags: [] };
 
 export function groupTags(tags: string[] | undefined): TagGroups {
   if (!tags?.length) return EMPTY_TAG_GROUPS;
-  const groups: TagGroups = { artists: [], ocs: [], regularTags: [] };
+  const artists: string[] = [];
+  const ocs: string[] = [];
+  const ratings: string[] = [];
+  const others: string[] = [];
   tags.forEach((tag) => {
-    if (tag.startsWith('artist:')) groups.artists.push(tag.slice(7));
-    else if (tag.startsWith('oc:')) groups.ocs.push(tag.slice(3));
+    if (tag.startsWith('artist:')) artists.push(tag.slice(7));
+    else if (tag.startsWith('oc:')) ocs.push(tag.slice(3));
     else if (!tag.startsWith('spoiler:') && !tag.startsWith('suggestion:')) {
-      groups.regularTags.push(tag);
+      if (ratingTagRank(tag) >= 0) ratings.push(tag);
+      else others.push(tag);
     }
   });
-  return groups;
+  if (ratings.length > 1) ratings.sort((a, b) => ratingTagRank(a) - ratingTagRank(b));
+  return { artists, ocs, regularTags: [...ratings, ...others] };
 }
 
 export type TagSection = 'artists' | 'ocs' | 'regular';
@@ -54,6 +73,8 @@ export function visibleTagsOf(groups: TagGroups, limits: VisibleTagLimits): stri
 
 interface TagListProps {
   tags: string[] | undefined;
+  /** Keep only the regular heading on screen while values wait for publication. */
+  pending?: boolean;
   visibleTagLimits: VisibleTagLimits;
   /**
    * The glossary's Chinese names as far as they are known (keys as `tagTranslationKey` makes
@@ -125,6 +146,7 @@ const SETTLE_MS = 300;
  */
 export default function TagList({
   tags,
+  pending = false,
   visibleTagLimits,
   translations,
   counts,
@@ -135,38 +157,41 @@ export default function TagList({
   const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
   const { artists, ocs, regularTags } = groupTags(tags);
-  const sections = [
-    { key: 'artists', title: '艺术家', tags: artists, prefix: 'artist:', colors: tagCategoryChip('artist'), more: '显示更多艺术家标签' },
-    { key: 'ocs', title: '图中包含的 OC', tags: ocs, prefix: 'oc:', colors: tagCategoryChip('oc'), more: '显示更多 OC 标签' },
-    { key: 'regular', title: '标签', tags: regularTags, prefix: '', colors: undefined, more: '显示更多标签' },
-  ] as const;
+  const sections = DETAIL_TAG_SECTIONS.map((section) => ({
+    ...section,
+    tags: section.key === 'artists' ? artists : section.key === 'ocs' ? ocs : regularTags,
+    colors: section.category ? tagCategoryChip(section.category) : undefined,
+  }));
 
   /* Which chips, and in which mode: switching names or counts on or off is a new set, not a late
      arrival — it applies at once. */
-  const chipSet = `${visibleTagLimits.imageId}|${visibleTagLimits.artists}|${visibleTagLimits.ocs}|${visibleTagLimits.regular}|${tags?.length ?? 0}|${translations ? 'cn' : 'en'}|${counts ? 'n' : '-'}`;
+  const chipSet = `${visibleTagLimits.imageId}|${visibleTagLimits.artists}|${visibleTagLimits.ocs}|${visibleTagLimits.regular}|${tags?.length ?? 0}|${translations ? 'cn' : 'en'}|${counts ? 'n' : '-'}|${pending}`;
   const [offscreen, setOffscreen] = useState(false);
   const [settledFor, setSettledFor] = useState<string | null>(null);
   const settling = settledFor !== chipSet;
   const [applied, setApplied] = useState({ chipSet, translations, counts });
   if (
-    applied.chipSet !== chipSet ||
-    ((offscreen || settling) && (applied.translations !== translations || applied.counts !== counts))
+    !pending &&
+    (applied.chipSet !== chipSet ||
+      ((offscreen || settling) && (applied.translations !== translations || applied.counts !== counts)))
   ) {
     setApplied({ chipSet, translations, counts });
   }
 
   useEffect(() => {
+    if (pending) return;
     const timer = window.setTimeout(() => setSettledFor(chipSet), SETTLE_MS);
     return () => window.clearTimeout(timer);
-  }, [chipSet]);
+  }, [chipSet, pending]);
 
   useEffect(() => {
+    if (pending) return;
     const root = rootRef.current;
     if (!root || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(([entry]) => setOffscreen(!entry?.isIntersecting));
     observer.observe(root);
     return () => observer.disconnect();
-  }, []);
+  }, [pending]);
 
   const label = (name: string) => {
     const translation = applied.translations?.[tagTranslationKey(name)];
@@ -174,42 +199,63 @@ export default function TagList({
   };
 
   return (
-    <div ref={rootRef} className="space-y-6">
+    <div ref={rootRef}>
       {sections.map((section) => {
-        if (section.tags.length === 0) return null;
         const visible = section.tags.slice(0, visibleTagLimits[section.key]);
         const remaining = section.tags.length - visible.length;
+        const show = section.key === 'regular' || (!pending && visible.length > 0);
+        // Measure only changes that can wrap a row, after the Hero publication gate opens.
+        const layoutKey = !show
+          ? 'empty'
+          : pending
+            ? 'pending'
+            : JSON.stringify([visible.map((tag) => [label(tag), applied.counts?.[tag]]), remaining]);
         return (
-          <div key={section.key}>
-            <h2 className="mb-2 text-label-m-emphasized text-on-surface-variant">{section.title}</h2>
-            <div className="flex flex-wrap gap-2">
-              {visible.map((tag) => (
-                <TagChip
-                  key={tag}
-                  tag={tag}
-                  label={label(tag)}
-                  count={section.key === 'regular' ? applied.counts?.[tag] : undefined}
-                  colors={section.colors}
-                  onClick={() =>
-                    section.prefix
-                      ? router.push(`/search?q=${encodeURIComponent(section.prefix + tag)}`, { scroll: false })
-                      : onTagClick(tag)
-                  }
-                />
-              ))}
-            </div>
-            {remaining > 0 && (
-              <Button
-                variant="text"
-                size="xs"
-                className="mt-3"
-                loading={preparing === section.key}
-                onClick={() => onShowMore(section.key)}
-              >
-                {section.more}（剩余 {formatCount(remaining)}）
-              </Button>
+          <FollowHeight key={section.key} watch={layoutKey}>
+            {show && (
+              <div className={section.key !== 'regular' ? 'pb-5' : undefined}>
+                <DetailTagSection section={section}>
+                  {pending ? (
+                    <DetailTagPlaceholder />
+                  ) : visible.length === 0 ? (
+                    <EmptyState size="inline" title="暂无标签" entrance={false} />
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap gap-2">
+                        {visible.map((tag) => (
+                          <TagChip
+                            key={tag}
+                            tag={tag}
+                            label={label(tag)}
+                            count={section.key === 'regular' ? applied.counts?.[tag] : undefined}
+                            colors={section.colors ?? regularTagColors(tag)}
+                            onClick={() =>
+                              section.prefix
+                                ? router.push(`/search?q=${encodeURIComponent(section.prefix + tag)}`, {
+                                    scroll: false,
+                                  })
+                                : onTagClick(tag)
+                            }
+                          />
+                        ))}
+                      </div>
+                      {remaining > 0 && (
+                        <Button
+                          variant="text"
+                          size="xs"
+                          className="-ms-3 mt-3 tabular-nums sm:-ms-4"
+                          loading={preparing === section.key}
+                          onClick={() => onShowMore(section.key)}
+                        >
+                          {section.more}（剩余 {formatCount(remaining)}）
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </DetailTagSection>
+              </div>
             )}
-          </div>
+          </FollowHeight>
         );
       })}
     </div>

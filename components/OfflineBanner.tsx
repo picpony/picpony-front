@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import { useOffline } from 'next/offline';
-import { MdWifiOff } from 'react-icons/md';
+import { MdWifiOff } from '@/components/icons/shell';
 import { ICON } from '@/lib/icons';
-import { cn } from '@/lib/utils';
+import Collapse from './Collapse';
 
 const MESSAGE = '当前网络不可用，恢复后会自动重试';
 
@@ -50,11 +50,10 @@ function useSettledOffline(): boolean {
  * bottom of the window, and there it covered the home tab pill, the chat composer and the
  * image detail's actions, with no safe-area inset. In the chrome it covers nothing: the
  * content below moves down by one row while it is up, and because it is inside the element
- * `--app-chrome-bottom` measures, toasts hang below it and the navigation progress line —
- * which keeps crawling while a navigation waits for the network — rides its bottom edge.
+ * `--app-chrome-bottom` measures, toasts hang below it.
  * That move is why it follows a settled answer (`useSettledOffline`), not every flip.
  *
- * It opens and closes by its row's height on DefaultEffects, never over its own content.
+ * Collapse owns its layout spring and list-category timing.
  * The strip itself is presentation; the announcement is a separate, always-mounted status
  * region whose text changes, which is what makes a screen reader say it.
  *
@@ -69,21 +68,12 @@ export default function OfflineBanner({ inert }: { inert?: boolean }) {
       <div role="status" className="sr-only">
         {isOffline ? MESSAGE : ''}
       </div>
-      <div
-        aria-hidden="true"
-        inert={inert || !isOffline || undefined}
-        className={cn(
-          'grid shrink-0 transition-[grid-template-rows] spring-default-effects',
-          isOffline ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]',
-        )}
-      >
-        <div className="min-h-0 overflow-hidden">
-          <div className="bg-warning-fill text-on-fill text-label-l flex select-none items-center justify-center gap-2 py-2 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
-            <MdWifiOff size={ICON.dense} aria-hidden="true" />
-            {MESSAGE}
-          </div>
+      <Collapse open={isOffline} aria-hidden="true" inert={inert} className="shrink-0">
+        <div className="bg-warning-fill text-on-fill text-label-l flex select-none items-center justify-center gap-2 py-2 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
+          <MdWifiOff size={ICON.dense} className="shrink-0" aria-hidden="true" />
+          <span className="min-w-0 text-center">{MESSAGE}</span>
         </div>
-      </div>
+      </Collapse>
     </>
   );
 }

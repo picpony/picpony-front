@@ -64,10 +64,7 @@ function restAt(mark: Mark, indicator: HTMLElement, pose: Pose) {
  * renders its new selection a frame later (`Tabs`), and the mark leaves with the panes rather than
  * after them. The commit that then selects the same tab finds the mark on its way and leaves it.
  */
-export function useSlidingIndicator<
-  C extends HTMLElement = HTMLDivElement,
-  I extends HTMLElement = HTMLSpanElement,
->(
+export function useSlidingIndicator<C extends HTMLElement = HTMLDivElement, I extends HTMLElement = HTMLSpanElement>(
   active: string,
 ): {
   containerRef: RefObject<C | null>;
@@ -76,7 +73,14 @@ export function useSlidingIndicator<
 } {
   const containerRef = useRef<C>(null);
   const indicatorRef = useRef<I>(null);
-  const markRef = useRef<Mark>({ placed: false, glide: null, rest: null, boxes: new Map(), value: active, thin: null });
+  const markRef = useRef<Mark>({
+    placed: false,
+    glide: null,
+    rest: null,
+    boxes: new Map(),
+    value: active,
+    thin: null,
+  });
 
   /** Move the mark under `value`: placed on the first call (and under 关闭), glided after it. */
   const moveTo = useCallback((value: string) => {

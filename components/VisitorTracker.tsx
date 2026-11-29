@@ -8,11 +8,13 @@ import { runWhenIdle } from '@/lib/utils';
 import { createVisitorTracker, trackingAllowed, VISIT_INTERVAL_MS } from '@/lib/visitor';
 
 /**
- * Renders nothing: it counts visits for the site's statistics (`track_visitor`, decision 15)
+ * Renders nothing: it counts visits for the site's statistics (`POST /site-visits`, decision 15)
  * — at load, every ten minutes while the tab is in view, and on returning to it — by the rules in
  * `lib/visitor.ts`: production builds only, never under automation or headless, never a
  * signed-in visitor, the pathname alone. Never on the critical path: the first count waits for an idle moment, and
  * nothing waits on any of them.
+ *
+ * The request is `POST /api/v1/site-visits` (`lib/api/tracking.ts`).
  */
 export default function VisitorTracker() {
   useEffect(() => {

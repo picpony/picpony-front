@@ -36,19 +36,14 @@ function getImageFormat(image: ImagePreview) {
 }
 
 /** A value the row has; otherwise a placeholder while the record is coming, else a dash. */
-function MetaValue({
-  value,
-  pending,
-  width,
-}: {
-  value: ReactNode | null;
-  pending: boolean;
-  width: string;
-}) {
+function MetaValue({ value, pending, width }: { value: ReactNode | null; pending: boolean; width: string }) {
   if (value !== null) return value;
   if (pending) {
     return (
-      <Skeleton data-image-detail-meta-loading className={cn('inline-block h-[0.9em] rounded-xs align-[-0.1em]', width)} />
+      <Skeleton
+        data-image-detail-meta-loading
+        className={cn('inline-block h-[0.9em] rounded-xs align-[-0.1em]', width)}
+      />
     );
   }
   return (
@@ -113,15 +108,10 @@ export default function DetailHeader({
      that can carry a real tooltip (`useTooltip` hangs `aria-describedby` and
      shows on focus as well as hover). The other items name a *value* on a
      non-focusable element, so they take an `sr-only` label instead. */
-  const {
-    anchorRef: uploaderRef,
-    anchorProps: uploaderProps,
-    tooltip: uploaderTooltip,
-  } = useTooltip('上传者');
+  const { anchorRef: uploaderRef, anchorProps: uploaderProps, tooltip: uploaderTooltip } = useTooltip('上传者');
 
   const size = typeof image.size === 'number' && image.size > 0 ? formatBytes(image.size) : null;
-  const created =
-    typeof image.created_at === 'string' && image.created_at ? image.created_at : null;
+  const created = typeof image.created_at === 'string' && image.created_at ? image.created_at : null;
   /* `null` is an anonymous upload (Derpibooru sends no name and no id); `undefined` is a row
      that did not carry the field. */
   const anonymous = image.uploader === null || (image.uploader !== undefined && !image.uploader_id);
@@ -133,10 +123,8 @@ export default function DetailHeader({
     <div
       data-image-detail-reveal="header"
       className={cn(
-        'bg-transparent px-4 py-3 sm:px-6',
-        isStage
-          ? 'image-detail-header-stage overflow-hidden'
-          : layout === 'overlay' && 'image-detail-header-route',
+        'image-detail-header bg-transparent px-4 py-3 sm:px-6',
+        isStage ? 'image-detail-header-stage overflow-hidden' : layout === 'overlay' && 'image-detail-header-route',
       )}
     >
       <h1 className="sr-only">{describeImage(image)}</h1>
@@ -149,26 +137,20 @@ export default function DetailHeader({
               scroll={false}
               ref={uploaderRef as React.Ref<HTMLAnchorElement>}
               {...uploaderProps}
-              className="group relative flex min-w-0 shrink items-center gap-1.5 rounded-xs touch-target transition-ui hover:text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
+              className="group relative flex min-w-0 shrink items-center gap-1.5 rounded-xs touch-target transition-ui hover:text-primary-ink focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
             >
               <MdPerson
                 size={ICON.dense}
-                className="shrink-0 text-on-surface-variant group-hover:text-primary"
+                className="shrink-0 text-on-surface-variant group-hover:text-primary-ink"
                 aria-hidden="true"
               />
-              <span className="truncate decoration-1 underline-offset-2 group-hover:underline">
-                {image.uploader}
-              </span>
+              <span className="truncate decoration-1 underline-offset-2 group-hover:underline">{image.uploader}</span>
               {uploaderTooltip}
             </Link>
           ) : (
             <div className="flex min-w-0 shrink items-center gap-1.5">
               <span className="sr-only">上传者</span>
-              <MdPerson
-                size={ICON.dense}
-                className="shrink-0 text-on-surface-variant"
-                aria-hidden="true"
-              />
+              <MdPerson size={ICON.dense} className="shrink-0 text-on-surface-variant" aria-hidden="true" />
               <MetaValue
                 value={anonymous ? <span className="truncate">匿名用户</span> : null}
                 pending={pending}
@@ -179,17 +161,17 @@ export default function DetailHeader({
           <Dot />
           <div className="shrink-0 text-on-surface-variant">
             <span className="sr-only">上传日期</span>
-            {/* The date is the widest field. Below `sm` it takes the compact shape — the
-                clock of a day this year, the year of an older one, never a date that reads as
-                this year's when it is not — and the full value is the `title` on it. */}
+            {/* The date is the widest field. Driven off the detail frame's container width
+                (globals.css) so narrow frames beside an open desktop sidebar also switch to
+                the compact shape rather than crowding out the uploader's name. */}
             <MetaValue
               value={
                 created && (
                   <time dateTime={created} title={formatDateTime(created)} className="tabular-nums">
-                    <span className="sm:hidden">
+                    <span className="image-detail-date-compact">
                       {now === null ? formatDate(created) : formatCompactDateTime(created, now)}
                     </span>
-                    <span className="hidden sm:inline">{formatDateTime(created)}</span>
+                    <span className="image-detail-date-full">{formatDateTime(created)}</span>
                   </time>
                 )
               }
@@ -198,7 +180,9 @@ export default function DetailHeader({
             />
           </div>
         </div>
-        <div className={cn(row, 'shrink-0 text-body-s text-on-surface-variant tabular-nums')}>
+        <div
+          className={cn(row, 'image-detail-header-caption shrink-0 text-body-s text-on-surface-variant tabular-nums')}
+        >
           <span className="min-w-0 truncate">
             <span className="sr-only">尺寸</span>
             {image.width} × {image.height} px

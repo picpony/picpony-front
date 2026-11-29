@@ -121,8 +121,10 @@ function quantizeWsmeans(inputPixels: number[], startingClusters: number[], maxC
           newClusterIndex = j;
         }
       }
-      if (newClusterIndex !== -1 &&
-        Math.abs(Math.sqrt(minimumDistance) - Math.sqrt(previousDistance)) > MIN_MOVEMENT_DISTANCE) {
+      if (
+        newClusterIndex !== -1 &&
+        Math.abs(Math.sqrt(minimumDistance) - Math.sqrt(previousDistance)) > MIN_MOVEMENT_DISTANCE
+      ) {
         pointsMoved++;
         clusterIndices[i] = newClusterIndex;
       }

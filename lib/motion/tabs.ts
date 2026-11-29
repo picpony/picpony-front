@@ -4,8 +4,15 @@ import { Component, type RefObject } from 'react';
 import { motionTier } from '@/lib/appearance';
 import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
 import { beginPageTransit } from '@/lib/pageTransit';
+import { scrollAppToTop } from '@/lib/scrollTo';
 import { tabIntent } from '@/lib/tabIntent';
-import { recallTabScroll, rememberTabScroll, tabMayRestore, tabPanelTop } from '@/lib/tabScroll';
+import {
+  recallTabScroll,
+  rememberTabScroll,
+  tabMayRestore,
+  tabPanelTop,
+  tabShouldSmoothScrollTop,
+} from '@/lib/tabScroll';
 import { columnWindow } from '@/lib/tabStrip';
 import { runWhenIdle } from '@/lib/utils';
 import { AXIS_GAP, playSharedAxis, supportsEdgeMask } from './sharedAxis';
@@ -32,20 +39,23 @@ import { isConcealedPane, leanPlan, loadingInView, paneClip, type LeanPlan, type
  */
 const panelFloors = new WeakMap<HTMLElement, () => void>();
 
+function followerOf(panel: HTMLElement): HTMLElement | null {
+  const next = panel.nextElementSibling;
+  return next instanceof HTMLElement && next.hasAttribute('data-tab-follower') ? next : null;
+}
+
+type FollowerPose = { top: number; opacity: number };
+
+function paintedFollower(panel: HTMLElement): FollowerPose | undefined {
+  const node = followerOf(panel);
+  if (!node || motionTier('tabs') === 'off') return;
+  return { top: node.getBoundingClientRect().top, opacity: Number(getComputedStyle(node).opacity) };
+}
+
 /** Stop watching the floor without dropping it — a run is starting and will re-measure it. */
 function suspendFloor(panel: HTMLElement) {
   panelFloors.get(panel)?.();
   panelFloors.delete(panel);
-}
-
-/** The pane on screen once a switch has settled — the one child the stylesheet shows. */
-function shownPane(panel: HTMLElement): HTMLElement | null {
-  for (const child of panel.children) {
-    if (child instanceof HTMLElement && child.hasAttribute('data-tab-pane') && !isConcealedPane(child)) {
-      return child;
-    }
-  }
-  return null;
 }
 
 /**
@@ -54,6 +64,9 @@ function shownPane(panel: HTMLElement): HTMLElement | null {
  */
 function holdFloor(panel: HTMLElement, scroller: HTMLElement, staying: HTMLElement) {
   suspendFloor(panel);
+  const follower = followerOf(panel);
+  // A scroll floor must not open a gap between a pane and the controls that follow it.
+  const floor = follower?.parentElement ?? panel;
   const offset = scroller.scrollTop;
   /* At the very top there is no offset to keep reachable: every height reaches 0. Measured here
      anyway, a page shorter than its window read `scrollHeight` as the window's height, so the
@@ -61,28 +74,26 @@ function holdFloor(panel: HTMLElement, scroller: HTMLElement, staying: HTMLEleme
      switch's read, it only ever grew: a short /admin section stood at the tallest one visited,
      then dropped by hundreds of pixels on the first scroll. */
   if (offset <= 0) {
-    panel.style.minHeight = '';
+    floor.style.minHeight = '';
     return;
   }
   const view = scroller.clientHeight;
-  /* Everything in the page but the panel. The panel's own height includes any floor it
-     already carries, so this is floor-independent. */
-  const outside = scroller.scrollHeight - panel.offsetHeight;
+  /* Everything outside the box. Subtract its actual height, including any old floor. */
+  const outside = scroller.scrollHeight - floor.offsetHeight;
   const need = offset + view - outside;
-  /* The viewport ends above the panel: no height of the panel's can move the reader. */
   if (need <= 0 || !staying.isConnected) {
-    panel.style.minHeight = '';
+    floor.style.minHeight = '';
     return;
   }
-  panel.style.minHeight = `${Math.ceil(need)}px`;
+  floor.style.minHeight = `${Math.ceil(need)}px`;
   let frame = 0;
   const check = () => {
     frame = 0;
-    if (!panel.isConnected || !panel.style.minHeight) return stop();
-    const rest = scroller.scrollHeight - panel.offsetHeight;
-    const content = shownPane(panel)?.offsetHeight ?? 0;
+    if (!panel.isConnected || !floor.style.minHeight) return stop();
+    const rest = scroller.scrollHeight - floor.offsetHeight;
+    const content = staying.offsetHeight + (follower?.offsetHeight ?? 0);
     if (scroller.scrollTop + scroller.clientHeight <= rest + content + 1) {
-      panel.style.minHeight = '';
+      floor.style.minHeight = '';
       stop();
     }
   };
@@ -132,6 +143,7 @@ const paneOf = (panel: HTMLElement, name: string) =>
 const MOTION_FLAGS = ['data-tab-pane-leaving', 'data-tab-pane-entering', 'data-tab-pane-done'];
 
 function clearPaneFlags(panel: HTMLElement) {
+  panel.removeAttribute('data-tab-primed');
   setPaneFlags(panel, null, null);
 }
 
@@ -166,8 +178,9 @@ type PrimedRun = {
   from: string;
   to: string;
   /** Start it, from the offset the switch read before React's commit (when it did). False when
-   *  the page moved under the press: it has then been let go, flags kept, for a fresh run. */
-  play(before?: number): boolean;
+   *  the page moved under the press: released (keeping flags only when `keepFlagsOnStale` is set
+   *  for an immediate fresh run). */
+  play(before?: number, keepFlagsOnStale?: boolean): boolean;
   /** Undo it. `keepFlags` when a switch on the same panel is about to write its own. */
   release(keepFlags?: boolean): void;
 };
@@ -203,6 +216,7 @@ function runTabTransition(
   direction: 1 | -1,
   /** The scroll offset before this switch, when the caller read it before React's commit. */
   before?: number,
+  beforeFollower?: FollowerPose,
 ) {
   const leaving = paneOf(panel, from);
   const entering = paneOf(panel, to);
@@ -237,12 +251,15 @@ function runTabTransition(
   }
   /* The press that led here primed this very switch. */
   if (primed) {
-    if (primed.panel === panel && primed.from === from && primed.to === to && primed.play(before)) return true;
+    if (primed.panel === panel && primed.from === from && primed.to === to && primed.play(before, true)) return true;
     releasePrimedRun(primed.panel === panel);
   }
+  // A third destination must pick up the following controls where the reader sees them,
+  // before finish() drops the old track and conceals its leaving pane.
+  const follower = beforeFollower ?? (live?.panel === panel ? paintedFollower(panel) : undefined);
   live?.finish();
   suspendFloor(panel);
-  prepareTabRun(panel, leaving, entering, from, to, direction, before, false);
+  prepareTabRun(panel, leaving, entering, from, to, direction, before, false, follower);
   return true;
 }
 
@@ -261,13 +278,17 @@ function prepareTabRun(
   direction: 1 | -1,
   before: number | undefined,
   held: boolean,
+  beforeFollower?: FollowerPose,
 ): PrimedRun | null {
   const instant = motionTier('tabs') === 'off';
   const scroller = getAppScroller();
 
   /* The one write before the reads: both panes get a box. They share one grid cell, so
    * the panel is as tall as the taller of the two for the run. `-entering` survives until
-   * the route commit lands. */
+   * the route commit lands. Mark a held prime on the panel before unhiding the entering pane
+   * so an enclosing `FollowHeight track` holds the outgoing height silently until playback. */
+  if (held) panel.setAttribute('data-tab-primed', '');
+  else panel.removeAttribute('data-tab-primed');
   setPaneFlags(panel, leaving, entering);
   renderedPanes.add(entering);
 
@@ -282,6 +303,7 @@ function prepareTabRun(
    * along. There the offset is not touched at all (see `holdFloor`). The threshold is
    * the app bar's 64dp, the smallest chrome this design system treats as a region. */
   const mayRestore = scroller ? tabMayRestore(panel, scroller) : false;
+  const smoothTop = scroller ? tabShouldSmoothScrollTop(panel) : false;
   /* The window the strip slides past: the scroller — or, for panes that live in a bounded region
    * of the page (the admin console's panel, beside its rail inside one card), that region
    * (`data-tab-window`). Sliding a scroller's width there swept the outgoing pane across the rail
@@ -300,6 +322,28 @@ function prepareTabRun(
           right: view.left + scroller.clientLeft + scroller.clientWidth,
         })
       : null;
+  const follower = instant ? null : followerOf(panel);
+  let follow;
+  if (follower) {
+    const out = leaving.getBoundingClientRect().bottom - column.bottom;
+    const into = entering.getBoundingClientRect().bottom - column.bottom;
+    const initial = beforeFollower ? beforeFollower.top - column.bottom : out;
+    const opacity = beforeFollower?.opacity ?? 1;
+    if (Math.abs(out - into) > 0.5 || Math.abs(initial - into) > 0.5 || opacity < 1) {
+      let bleed: { left: number; right: number } | undefined;
+      if (edge) {
+        bleed = { left: edge.reach, right: edge.reach };
+      } else if (stripWindow) {
+        const box = stripWindow === scroller && view ? view : stripWindow.getBoundingClientRect();
+        const innerLeft = box.left + stripWindow.clientLeft;
+        const innerRight = innerLeft + stripWindow.clientWidth;
+        const left = Math.max(0, Math.ceil(column.left - innerLeft));
+        const right = Math.max(0, Math.ceil(innerRight - column.right));
+        if (left > 0 || right > 0) bleed = { left, right };
+      }
+      follow = { node: follower, initial, opacity, leaving: out, entering: into, bleed };
+    }
+  }
   const distance = edge?.width ?? (stripWindow?.clientWidth || column.width) + AXIS_GAP;
   let next = origin;
   if (scroller && mayRestore) {
@@ -310,7 +354,8 @@ function prepareTabRun(
      * now, and `H_in` once the leaving pane is hidden, so `max(0, H_out − H_in)` less —
      * exact, not a bound, and only clamping when the destination is the shorter one. */
     const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    const finalMax = Math.max(0, max - Math.max(0, leaving.offsetHeight - entering.offsetHeight));
+    const shrink = Math.max(0, leaving.offsetHeight - entering.offsetHeight);
+    const finalMax = Math.max(0, max - shrink);
     next = Math.min(recallTabScroll(panel, to) ?? 0, finalMax);
   }
   /* What the window can show of each pane for the run (`paneClip`), and the lean — both planned
@@ -320,11 +365,28 @@ function prepareTabRun(
   if (view) {
     /* Half a window either side: a page scrolled during the run widens the clip a frame later. */
     const margin = Math.max(200, view.height / 2);
-    clip = {
-      leaving: paneClip(leaving, view.top, view.bottom, 0, margin),
-      entering: paneClip(entering, view.top, view.bottom, origin - next, margin),
-      offset: next,
-    };
+    if (smoothTop && origin > 0) {
+      /* Gliding smoothly from `origin` back to `0` moves both panes downward by `origin`, so
+         cover the union of `[origin, 0]` up front to avoid 1-frame clip lag as the page rises. */
+      const unionClip = (pane: HTMLElement): PaneClip | null => {
+        const atZero = paneClip(pane, view.top, view.bottom, origin, margin);
+        const atOrigin = paneClip(pane, view.top, view.bottom, 0, margin);
+        const top = atZero?.top ?? 0;
+        const bottom = atOrigin?.bottom ?? 0;
+        return top > 0 || bottom > 0 ? { top, bottom } : null;
+      };
+      clip = {
+        leaving: unionClip(leaving),
+        entering: unionClip(entering),
+        offset: origin,
+      };
+    } else {
+      clip = {
+        leaving: paneClip(leaving, view.top, view.bottom, 0, margin),
+        entering: paneClip(entering, view.top, view.bottom, origin - next, margin),
+        offset: next,
+      };
+    }
   }
   /* The lean is the panel's own statement (`TabPanes lean`), so the tap and the reactive path
      cannot disagree about it. */
@@ -346,13 +408,21 @@ function prepareTabRun(
   /* The settle, for both ends a run can reach. `reversed` means it was played back and
    * `leaving` is the pane that stays. */
   let released = false;
-  let abandoned = false;
   /* The footer rides inside `[data-page-content]` and travels with every route
    * change on its own; a tab switch is the exception — the sliding panes are
    * *inside* the page — so this is the one caller that asks it to step aside. Held from the
    * press, when the arriving pane first takes its place beside the leaving one. */
   const endTransit = instant ? () => {} : beginPageTransit();
-  const onPress = () => activeTabRun?.panel === panel && activeTabRun.finish();
+  /* A native touch pan sends pointercancel instead of pointerup. Wait for an uncancelled
+     lift so scrolling leaves the strip running, but a tap lands it before the card's
+     pointerup handler measures its launch position. Mouse and pen still land on press.
+     See docs/transitions.md#priming-and-interruption. */
+  const onPress = (event: PointerEvent) => {
+    if (event.pointerType !== 'touch') record.finish();
+  };
+  const onLift = (event: PointerEvent) => {
+    if (event.pointerType === 'touch' && event.isPrimary) record.finish();
+  };
   const release = () => {
     if (released) return;
     released = true;
@@ -360,9 +430,10 @@ function prepareTabRun(
      * difference between the tabs' remembered offsets — most of a screen — and would
      * paint over the footer without it. */
     panel.style.overflowY = '';
-    if (scroller) scroller.style.overflowAnchor = '';
+    if (scroller && offsetY !== 0) scroller.style.overflowAnchor = '';
     endTransit();
-    panel.removeEventListener('pointerdown', onPress, { capture: true });
+    panel.removeEventListener('pointerdown', onPress, true);
+    panel.removeEventListener('pointerup', onLift, true);
   };
   const land = (reversed: boolean) => {
     const staying = reversed ? leaving : entering;
@@ -371,7 +442,7 @@ function prepareTabRun(
        same task as the outgoing pane's compensating offset comes off — one pose, two ways
        of writing it. */
     if (reversed && scroller && offsetY !== 0) scroller.scrollTop = origin;
-    if (scroller && !abandoned) holdFloor(panel, scroller, staying);
+    if (scroller) holdFloor(panel, scroller, staying);
     if (staying.hasAttribute('data-tab-pane-active') && !going.hasAttribute('data-tab-pane-active')) {
       /* React already agrees — the commit landed during the run, or the tab was local state
          all along — so the flags have nothing left to hold, and nothing else would clear them:
@@ -387,6 +458,12 @@ function prepareTabRun(
       staying.removeAttribute('data-tab-pane-leaving');
       staying.setAttribute('data-tab-pane-entering', '');
     }
+    /* Pin any enclosing `FollowHeight track` synchronously as the leaving pane conceals, before a
+       later `requestAnimationFrame` callback (such as smooth scroll or scrollbar sync) can observe
+       a collapsed intermediate height prior to `ResizeObserver`. */
+    if (typeof CustomEvent === 'function') {
+      panel.dispatchEvent(new CustomEvent('picpony:tab-settle', { bubbles: true }));
+    }
     release();
     if (activeTabRun?.panel === panel) activeTabRun = null;
   };
@@ -395,11 +472,13 @@ function prepareTabRun(
    * *every* way of changing tab: sidebar links, the back button and the `/forum` redirect
    * arrive through the reactive path and never record the tab they are leaving. */
   const commit = () => {
-    rememberTabScroll(panel, from, origin);
+    if (!smoothTop) rememberTabScroll(panel, from, origin);
     if (scroller && offsetY !== 0) {
       // Scroll anchoring would "correct" a deliberate jump; same guard as runScroll.
       scroller.style.overflowAnchor = 'none';
       scroller.scrollTop = next;
+    } else if (smoothTop && scroller && scroller.scrollTop > 0) {
+      scrollAppToTop({ smooth: !instant });
     }
     lastTabTarget.set(panel, to);
   };
@@ -425,6 +504,7 @@ function prepareTabRun(
     lean,
     clip,
     edge: edge ? { panel, reach: edge.reach, fade: edge.fade } : undefined,
+    follower: follow,
     onSettle: land,
     held,
   });
@@ -438,8 +518,9 @@ function prepareTabRun(
       release();
     },
     abandon: () => {
-      abandoned = true;
-      record.finish();
+      handle.cancel();
+      release();
+      if (activeTabRun === record) activeTabRun = null;
     },
     reverse: () => {
       if (!handle.reverse()) return false;
@@ -455,10 +536,8 @@ function prepareTabRun(
   };
   const go = () => {
     if (offsetY !== 0) panel.style.overflowY = 'clip';
-    /* Same reason as the masonry cascade: these panes are ancestors of every gallery
-     * card, and `useHeroLink` measures a card during the click that follows this
-     * press. Snap to rest rather than be measured mid-slide. */
-    panel.addEventListener('pointerdown', onPress, { capture: true });
+    panel.addEventListener('pointerdown', onPress, true);
+    panel.addEventListener('pointerup', onLift, true);
     activeTabRun = record;
   };
 
@@ -470,17 +549,23 @@ function prepareTabRun(
     panel,
     from,
     to,
-    play: (after) => {
+    play: (after, keepFlagsOnStale = false) => {
       if (primedRun !== primed) return false;
       const now = after ?? scroller?.scrollTop ?? 0;
       /* The page moved under the press (a fling still settling, a wheel): the reads are stale. */
       if (Math.abs(now - origin) > 1 || heroOwnsScreen()) {
-        releasePrimedRun(true);
+        releasePrimedRun(keepFlagsOnStale);
         return false;
       }
       primedRun = null;
       primeWatch?.();
+      panel.removeAttribute('data-tab-primed');
       suspendFloor(panel);
+      /* Release any enclosing `FollowHeight` prime hold synchronously before `commit()` writes
+         `scroller.scrollTop = next`, so a shorter held height never clamps a restored offset. */
+      if (typeof CustomEvent === 'function') {
+        panel.dispatchEvent(new CustomEvent('picpony:tab-play', { bubbles: true, detail: { scrollTop: next } }));
+      }
       commit();
       go();
       handle.play(offsetY);
@@ -490,6 +575,7 @@ function prepareTabRun(
       handle.cancel();
       released = true;
       endTransit();
+      panel.removeAttribute('data-tab-primed');
       if (!keepFlags) clearPaneFlags(panel);
     },
   };
@@ -665,6 +751,7 @@ function prerenderPane(pane: HTMLElement) {
 }
 
 type DriverProps = { panelRef: RefObject<HTMLElement | null>; active: string };
+type DriverSnapshot = { scrollTop?: number; follower?: FollowerPose };
 
 /**
  * The reactive half, and the owner of the motion flags' lifetime. Covers every way of
@@ -686,6 +773,9 @@ type DriverProps = { panelRef: RefObject<HTMLElement | null>; active: string };
 export class TabPanesDriver extends Component<DriverProps> {
   /** The value the last commit carried — the fallback `from` for a panel never animated. */
   private previous: string;
+
+  // React can clear the earlier sibling's ref before this driver unmounts.
+  private mountedPanel: HTMLElement | null = null;
 
   /** Cancels the idle slice waiting to render a never-shown pane. */
   private cancelPrerender: (() => void) | null = null;
@@ -735,7 +825,7 @@ export class TabPanesDriver extends Component<DriverProps> {
   };
 
   componentDidMount() {
-    const panel = this.props.panelRef.current;
+    const panel = (this.mountedPanel = this.props.panelRef.current);
     if (panel) {
       this.panesObserver = new MutationObserver(() => this.schedulePrerender());
       this.panesObserver.observe(panel, { childList: true });
@@ -760,7 +850,7 @@ export class TabPanesDriver extends Component<DriverProps> {
     return from;
   }
 
-  getSnapshotBeforeUpdate(prev: DriverProps): number | null {
+  getSnapshotBeforeUpdate(prev: DriverProps): DriverSnapshot | null {
     const panel = this.props.panelRef.current;
     if (!panel || prev.active === this.props.active) return null;
     const from = this.leavingFor(panel, this.props.active);
@@ -771,10 +861,12 @@ export class TabPanesDriver extends Component<DriverProps> {
     if (from !== null && activeTabRun?.panel !== panel) {
       setPaneFlags(panel, paneOf(panel, from), paneOf(panel, this.props.active));
     }
-    return getAppScroller()?.scrollTop ?? null;
+    // The next active pane could enlarge the shared grid in the commit itself.
+    const follower = from !== null && activeTabRun?.panel === panel ? paintedFollower(panel) : undefined;
+    return { scrollTop: getAppScroller()?.scrollTop, follower };
   }
 
-  componentDidUpdate(prev: DriverProps, _state: unknown, before: number | null) {
+  componentDidUpdate(prev: DriverProps, _state: unknown, before: DriverSnapshot | null) {
     const panel = this.props.panelRef.current;
     const active = this.props.active;
     if (!panel || prev.active === active) return;
@@ -792,7 +884,7 @@ export class TabPanesDriver extends Component<DriverProps> {
       );
       const direction: 1 | -1 = order.indexOf(active) > order.indexOf(from) ? 1 : -1;
       /* The run keeps the flags placed before the commit (it writes only what differs). */
-      if (runTabTransition(panel, from, active, direction, before ?? undefined)) return;
+      if (runTabTransition(panel, from, active, direction, before?.scrollTop, before?.follower)) return;
     }
     /* No switch: nothing is animating, so React's `data-tab-pane-active` is the only truth and
      * every motion flag is stale — including a hold placed before this commit, and a press's. */
@@ -808,7 +900,8 @@ export class TabPanesDriver extends Component<DriverProps> {
     document.fonts?.removeEventListener?.('loadingdone', this.onFontsLoaded);
     this.cancelPrerender?.();
     this.cancelPrerender = null;
-    const panel = this.props.panelRef.current;
+    const panel = this.mountedPanel;
+    this.mountedPanel = null;
     if (primedRun && primedRun.panel === panel) releasePrimedRun();
     if (activeTabRun && activeTabRun.panel === panel) activeTabRun.abandon();
     if (panel) suspendFloor(panel);

@@ -1,19 +1,19 @@
 'use client';
 
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
-import { MdCreateNewFolder } from 'react-icons/md';
+import { MdCreateNewFolder } from '@/components/icons/settings';
 import Modal from '@/components/Modal';
 import dynamic from 'next/dynamic';
 import Button from '@/components/Button';
 import Checkbox from '@/components/Checkbox';
 import Radio from '@/components/Radio';
 import { Input } from '@/components/Input';
-import Skeleton from '@/components/Skeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import { showToast } from '@/components/Toast';
-import { apiErrorMessage, isApiError } from '@/lib/api/errors';
-import type { FaveFolder } from '@/lib/api/favorites';
+import { apiErrorMessage } from '@/lib/api/errors';
+import { isRefusal, type FaveFolder } from '@/lib/api/favorites';
 import { createFolder } from '@/lib/favoritesActions';
 import { folderLabel, settled } from '@/lib/favorites';
 import { formatCount } from '@/lib/format';
@@ -57,9 +57,18 @@ export function ChoiceSurface({
   if (!opened && !isOpen) return null;
   if (!wide) {
     return (
-      <Sheet isOpen={isOpen} onClose={onClose} onExited={onExited} title={title} closeOnEscape={!busy} closeOnOverlayClick={!busy}>
+      <Sheet
+        isOpen={isOpen}
+        onClose={onClose}
+        onExited={onExited}
+        title={title}
+        closeOnEscape={!busy}
+        closeOnOverlayClick={!busy}
+      >
         {children}
-        <div className="sticky bottom-0 mt-2 flex flex-wrap justify-end gap-3 bg-surface-container-low pt-3 pb-1">{actions}</div>
+        <div className="sticky bottom-0 mt-2 flex flex-wrap justify-end gap-3 bg-surface-container-low pt-3 pb-1">
+          {actions}
+        </div>
       </Sheet>
     );
   }
@@ -84,7 +93,9 @@ function FolderRowLabel({ folder }: { folder: FaveFolder }) {
   return (
     <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
       <span className="truncate text-body-l text-on-surface">{folderLabel(folder)}</span>
-      <span className="shrink-0 text-body-s text-on-surface-variant tabular-nums">{formatCount(folder.itemCount)} 张</span>
+      <span className="shrink-0 text-body-s text-on-surface-variant tabular-nums">
+        {formatCount(folder.itemCount)} 张
+      </span>
     </span>
   );
 }
@@ -186,8 +197,11 @@ export function NewFolderRow({
       setName('');
       setError(null);
       if (outcome.value) onCreated(outcome.value);
-      showToast(outcome.value ? `已创建「${value}」` : `已创建「${value}」，收藏夹列表更新失败`, outcome.value ? 'success' : 'warning');
-    } else if (isApiError(outcome.error) && outcome.error.kind === 'envelope') {
+      showToast(
+        outcome.value ? `已创建「${value}」` : `已创建「${value}」，收藏夹列表更新失败`,
+        outcome.value ? 'success' : 'warning',
+      );
+    } else if (isRefusal(outcome.error)) {
       setError(apiErrorMessage(outcome.error, '创建失败'));
     } else {
       showToast(apiErrorMessage(outcome.error, '创建失败'), 'error');
@@ -197,7 +211,7 @@ export function NewFolderRow({
   return (
     <form id={formId} onSubmit={submit} noValidate className="mt-2 flex items-start gap-2">
       <Input
-        label="新收藏夹名称"
+        label="名称"
         value={name}
         error={error ?? undefined}
         readOnly={busy}
@@ -298,20 +312,32 @@ export function TransferDialog({
           <Button variant="text" onClick={close} disabled={busy || creating}>
             取消
           </Button>
-          <Button variant="filled" onClick={confirm} loading={busy} disabled={creating || validTargets.length === 0 || loading || Boolean(error)}>
+          <Button
+            variant="filled"
+            onClick={confirm}
+            loading={busy}
+            disabled={creating || validTargets.length === 0 || loading || Boolean(error)}
+          >
             {verb}
           </Button>
         </>
       }
     >
-      {error ? <ErrorRetry size="inline" title="收藏夹加载失败" message={apiErrorMessage(error)} onRetry={onRetry} /> : loading ? (
-        <div aria-hidden="true" className="space-y-3"><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
+      {error ? (
+        <ErrorRetry size="inline" title="收藏夹加载失败" message={apiErrorMessage(error)} onRetry={onRetry} />
+      ) : loading ? (
+        <PageLoadingIndicator size="inline" indicatorSize="md" label="正在加载收藏夹…" className="min-h-32" />
       ) : folders.length === 0 ? (
-        <EmptyState size="inline" title="还没有其他收藏夹，先新建一个" />
+        <EmptyState size="inline" title="暂无其他收藏夹" />
       ) : (
         <FolderChecklist folders={folders} checked={targets} onChange={toggle} disabled={busy} />
       )}
-      <NewFolderRow token={token} disabled={busy || loading || Boolean(error)} onBusyChange={setCreating} onCreated={(folder) => toggle(folder.id, true)} />
+      <NewFolderRow
+        token={token}
+        disabled={busy || loading || Boolean(error)}
+        onBusyChange={setCreating}
+        onCreated={(folder) => toggle(folder.id, true)}
+      />
     </ChoiceSurface>
   );
 }
@@ -373,7 +399,7 @@ export function MergeDialog({
       }
     >
       <p className="mb-2 text-body-m text-on-surface-variant">
-        选择保留的收藏夹。其余 {others} 个收藏夹的图片将并入其中，合并后它们将被删除。
+        选择要保留的收藏夹，其余 {others} 个收藏夹的图片将并入其中
       </p>
       <FolderRadioList folders={folders} value={target} onChange={setChosen} name={radioName} disabled={busy} />
     </ChoiceSurface>
@@ -434,16 +460,10 @@ export function FolderChoiceDialog({
         </>
       }
     >
-      {error ? <ErrorRetry size="inline" title="收藏夹加载失败" message={apiErrorMessage(error)} onRetry={onRetry} /> : loading ? (
-        <ul className="flex flex-col" aria-hidden="true">
-          {Array.from({ length: 3 }, (_, row) => (
-            <li key={row} className="flex min-h-12 items-center gap-4">
-              <Skeleton className="size-5 rounded-full" />
-              <Skeleton className="h-4 flex-1" />
-              <Skeleton className="h-3.5 w-10" />
-            </li>
-          ))}
-        </ul>
+      {error ? (
+        <ErrorRetry size="inline" title="收藏夹加载失败" message={apiErrorMessage(error)} onRetry={onRetry} />
+      ) : loading ? (
+        <PageLoadingIndicator size="inline" indicatorSize="md" label="正在加载收藏夹…" className="min-h-32" />
       ) : (
         <FolderRadioList folders={folders} value={shown} onChange={setChosen} name={radioName} />
       )}

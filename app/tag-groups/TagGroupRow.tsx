@@ -1,10 +1,9 @@
 'use client';
 
 import { memo } from 'react';
-import Link from 'next/link';
 import { MdDeleteOutline, MdEdit, MdSearch, MdShare } from 'react-icons/md';
 import Button from '@/components/Button';
-import { buttonClasses } from '@/components/buttonStyles';
+import ButtonLink from '@/components/ButtonLink';
 import { GroupMenu, GroupRow, TagMarks } from '@/components/groups/GroupRow';
 import { tagGroupQuery, type TagGroup } from '@/lib/api/tagGroups';
 
@@ -50,7 +49,7 @@ function TagGroupRow({
   return (
     <GroupRow
       name={name}
-      summary={empty ? '还没有标签，编辑它来添加' : `${group.tags.length} 个标签`}
+      summary={empty ? '暂无标签' : `${group.tags.length} 个标签`}
       busy={deleting}
       data-presence-key={presenceKey}
       control={
@@ -59,15 +58,15 @@ function TagGroupRow({
             搜索
           </Button>
         ) : (
-          <Link
-            scroll={false}
+          <ButtonLink
             href={tagGroupSearchHref(group.tags)}
             aria-label={searchLabel}
-            className={buttonClasses({ variant: 'tonal', responsiveLabel: true })}
+            variant="tonal"
+            responsiveLabel
+            icon={<MdSearch />}
           >
-            <MdSearch aria-hidden="true" />
-            <span className="max-sm:hidden">搜索</span>
-          </Link>
+            搜索
+          </ButtonLink>
         )
       }
       menu={
@@ -79,7 +78,9 @@ function TagGroupRow({
             { value: 'edit', label: '编辑标签组', icon: <MdEdit /> },
             { value: 'delete', label: '删除标签组', icon: <MdDeleteOutline />, destructive: true },
           ]}
-          onSelect={(value) => (value === 'share' ? onShare(group) : value === 'edit' ? onEdit(group) : onDelete(group))}
+          onSelect={(value) =>
+            value === 'share' ? onShare(group) : value === 'edit' ? onEdit(group) : onDelete(group)
+          }
         />
       }
     >

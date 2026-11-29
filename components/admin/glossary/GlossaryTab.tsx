@@ -30,13 +30,13 @@ import ProgressBar from '@/components/ProgressBar';
 import SearchInput from '@/components/SearchInput';
 import SectionHeading from '@/components/SectionHeading';
 import Select from '@/components/Select';
+import Skeleton from '@/components/Skeleton';
 import { showToast } from '@/components/Toast';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { SKIP, useResource } from '@/lib/resource';
 import { tagEntry } from '@/lib/resources';
 import { readToken } from '@/lib/hooks';
 import { LS_KEYS } from '@/lib/constants';
-import { requireAdminSuccess } from '@/lib/adminMutations';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { deleteDictionaryTag, saveDictionaryTag, type DictionaryStats } from '@/lib/api/picpony';
 import { formatCount } from '@/lib/format';
@@ -46,7 +46,7 @@ import * as adminApi from '@/lib/api/admin';
 import SectionHeader from '../SectionHeader';
 import { useAdminMutation } from '../useAdminMutation';
 import { useSettled } from '../useSettled';
-import { AdminPager, usePagedRows, useShownListKey } from '../paging';
+import { AdminListAnchor, AdminPager, usePagedRows, useShownListKey } from '../paging';
 import { tableError } from '../queries';
 import type { AdminPanelProps } from '../registry';
 import {
@@ -57,10 +57,10 @@ import {
   exportText,
   isUntranslated,
   pageSizeOf,
-  reportedCount,
   sameTag,
   savedTag,
   tagSavePayload,
+  type TagSave,
   translatedShare,
   type DerpiTagRow,
   type GlossaryTag,
@@ -77,9 +77,11 @@ import FeedbackDialog from './FeedbackDialog';
 import HistoryDialog from './HistoryDialog';
 
 const EMPTY: GlossaryTag[] = [];
-type SaveBody = Parameters<typeof saveDictionaryTag>[1];
 
-const PAGE_SIZE_OPTIONS = PAGE_SIZES.map((size) => ({ value: String(size), label: `每页 ${size} 条` }));
+const PAGE_SIZE_OPTIONS = PAGE_SIZES.map((size) => ({
+  value: String(size),
+  label: `每页 ${size} 条`,
+}));
 
 const TOOLS = [
   { value: 'derpi', label: '搜原站标签', icon: <MdSearch size={ICON.standard} /> },
@@ -123,16 +125,31 @@ export default function GlossaryTab({ token }: AdminPanelProps) {
   const [page, setPage] = useState({ page: 1, scope: '' });
   const scope = [keyword, sort, category, untranslated ? 1 : 0, perPage].join('\n');
   const currentPage = page.scope === scope ? page.page : 1;
-  const args: DictionaryArgs = { token, page: currentPage, limit: perPage, keyword, sort, category, untranslated };
-  const list = useResource(dictionaryPage, !duplicates && token ? args : SKIP, { keepPrevious: `${token}\n${scope}` });
+  const args: DictionaryArgs = {
+    token,
+    page: currentPage,
+    limit: perPage,
+    keyword,
+    sort,
+    category,
+    untranslated,
+  };
+  const list = useResource(dictionaryPage, !duplicates && token ? args : SKIP, {
+    keepPrevious: `${token}\n${scope}`,
+  });
   const dupes = useResource(duplicateTags, duplicates && token ? token : SKIP);
   const read = duplicates ? dupes : list;
   const duplicatePage = usePagedRows(dupes.data ?? EMPTY, token, perPage);
   const rows = (duplicates ? duplicatePage.rows : list.data?.tags) ?? EMPTY;
-  const pageKey = useShownListKey(`${scope}
-${currentPage}`, list.isPrevious);
-  const listKey = duplicates ? `duplicates
-${duplicatePage.listKey}` : pageKey;
+  const pageKey = useShownListKey(
+    `${scope}
+${currentPage}`,
+    list.isPrevious,
+  );
+  const listKey = duplicates
+    ? `duplicates
+${duplicatePage.listKey}`
+    : pageKey;
   const total = duplicates ? duplicatePage.total : (list.data?.total ?? 0);
   const totalPages = duplicates ? 1 : Math.max(1, Math.ceil(total / perPage));
 
@@ -151,9 +168,11 @@ ${duplicatePage.listKey}` : pageKey;
     dirtyRef.current = dirty;
   }, []);
   const refreshAfterClose = useRef(false);
-  const [create, setCreate] = useState<{ open: boolean; prefill: Partial<DerpiTagRow> | null; session: number }>(
-    { open: false, prefill: null, session: 0 },
-  );
+  const [create, setCreate] = useState<{
+    open: boolean;
+    prefill: Partial<DerpiTagRow> | null;
+    session: number;
+  }>({ open: false, prefill: null, session: 0 });
   const [duplicate, setDuplicate] = useState<string | null>(null);
   const [importDialog, setImportDialog] = useState({ open: false, session: 0 });
   const [syncOpen, setSyncOpen] = useState(false);
@@ -198,26 +217,24 @@ ${duplicatePage.listKey}` : pageKey;
    */
   const completeWorkOrder = (en: string) => {
     const order = workOrder;
-    if (!order || !sameTag(order.tag_name, en)) return;
+    if (!order || !sameTag(order.tag, en)) return;
     setWorkOrder(null);
     void (async () => {
       try {
-        await requireAdminSuccess(
-          await adminApi.handleTagFeedback(token, order.id, 'processed', '已采纳并写入词库', order.status),
-        );
+        await adminApi.handleTagFeedback(token, order.id, 'processed');
         if (readToken() === token) tagFeedback.invalidate();
       } catch {
-        if (readToken() === token) showToast('标签已保存，但该反馈仍是待处理', 'warning');
+        if (readToken() === token) showToast('已保存标签，反馈状态未变更', 'warning');
       }
     })();
   };
 
   // ---- Writes ----
-  const saveEdit = (tag: GlossaryTag, payload: Record<string, unknown>) => {
+  const saveEdit = (tag: GlossaryTag, payload: TagSave) => {
     const listArgs = args;
     const inDuplicates = duplicates;
     void saveMutation.run(
-      () => saveDictionaryTag(token, payload as SaveBody),
+      () => saveDictionaryTag(token, payload),
       () => {
         showToast(`已保存标签「${tag.en}」`, 'success');
         completeWorkOrder(tag.en);
@@ -226,18 +243,21 @@ ${duplicatePage.listKey}` : pageKey;
       '保存失败',
       {
         key: tag.id,
-        onCommitted: () => {
+        onCommitted: (saved) => {
+          const revision = typeof saved.revision === 'number' ? saved.revision : undefined;
           tagEntry.invalidate();
           /* The row shows what was saved at once; the list is read again once the editor has
              closed, so a row that no longer matches the filter does not vanish from under it. */
           if (inDuplicates) {
             if (duplicateTags.peek(token).data) {
-              duplicateTags.write(token, (previous) => (previous ?? []).map((row) => (row.id === tag.id ? savedTag(row, payload) : row)));
+              duplicateTags.write(token, (previous) =>
+                (previous ?? []).map((row) => (row.id === tag.id ? savedTag(row, payload, revision) : row)),
+              );
             }
           } else if (dictionaryPage.peek(listArgs).data) {
             dictionaryPage.write(listArgs, (previous) => ({
               ...(previous as NonNullable<typeof previous>),
-              tags: (previous?.tags ?? []).map((row) => (row.id === tag.id ? savedTag(row, payload) : row)),
+              tags: (previous?.tags ?? []).map((row) => (row.id === tag.id ? savedTag(row, payload, revision) : row)),
             }));
           }
           refreshAfterClose.current = true;
@@ -258,7 +278,7 @@ ${duplicatePage.listKey}` : pageKey;
           return null;
         }
         if (!isCurrent()) return null;
-        return saveDictionaryTag(token, payload as SaveBody);
+        return saveDictionaryTag(token, payload);
       },
       () => {
         showToast(`已添加标签「${en}」`, 'success');
@@ -277,21 +297,26 @@ ${duplicatePage.listKey}` : pageKey;
   };
 
   const remove = (tag: GlossaryTag) =>
-    confirmThen('确认删除标签', `确定要永久删除标签「${tag.en}」吗？此操作无法恢复。`, () =>
-      void deleteMutation.run(
-        () => deleteDictionaryTag(token, tag.id),
-        () => showToast(`已删除标签「${tag.en}」`, 'success'),
-        '删除失败',
-        {
-          key: tag.id,
-          onCommitted: () => {
-            tagEntry.invalidate();
-            setSelected((previous) => without(previous, [tag.id]));
-            setEditing((current) => (current?.id === tag.id ? null : current));
-            refreshLists();
+    confirmThen(
+      '确认删除标签',
+      `确定要永久删除标签「${tag.en}」吗？此操作无法恢复。`,
+      () =>
+        void deleteMutation.run(
+          () => deleteDictionaryTag(token, tag.id),
+          () => showToast(`已删除标签「${tag.en}」`, 'success'),
+          '删除失败',
+          {
+            key: tag.id,
+            onCommitted: () => {
+              tagEntry.invalidate();
+              setSelected((previous) => without(previous, [tag.id]));
+              setEditing((current) => (current?.id === tag.id ? null : current));
+              refreshLists();
+            },
           },
-        },
-      ));
+        ),
+      { tone: 'danger' },
+    );
 
   const removeSelected = () => {
     const ids = [...selected];
@@ -303,25 +328,25 @@ ${duplicatePage.listKey}` : pageKey;
     const listed = names.slice(0, 12).join('、') + (names.length > 12 ? ` 等 ${names.length} 个` : '');
     const offscreen = ids.filter((id) => !shownIds.has(id)).length;
     const note = offscreen > 0 ? `其中 ${offscreen} 个不在当前页。` : '';
-    confirmThen('确认批量删除', `确定要永久删除选中的 ${ids.length} 个标签吗？${listed}。${note}此操作无法恢复。`, () =>
-      void bulkMutation.run(
-        () => adminApi.batchDeleteDictionaryTags(token, ids),
-        /* A count the backend did not send is not 0 (G4-015's rule, in a toast): the deletion is
-           known, its size is not, so the sentence says only what is known. */
-        (data) => {
-          const deleted = reportedCount(data.deleted_count);
-          showToast(deleted === null ? '已删除所选标签' : `已删除 ${deleted} 个标签`, 'success');
-        },
-        '批量删除失败',
-        {
-          key: 'delete',
-          onCommitted: () => {
-            tagEntry.invalidate();
-            setSelected((previous) => without(previous, ids));
-            refreshLists();
+    confirmThen(
+      '确认批量删除',
+      `确定要永久删除选中的 ${ids.length} 个标签吗？${listed}。${note}此操作无法恢复。`,
+      () =>
+        void bulkMutation.run(
+          () => adminApi.batchDeleteDictionaryTags(token, ids),
+          (data) => showToast(`已删除 ${data.deleted_count} 个标签`, 'success'),
+          '批量删除失败',
+          {
+            key: 'delete',
+            onCommitted: () => {
+              tagEntry.invalidate();
+              setSelected((previous) => without(previous, ids));
+              refreshLists();
+            },
           },
-        },
-      ));
+        ),
+      { tone: 'danger' },
+    );
   };
 
   const importTags = (tasks: ImportTask[]) =>
@@ -332,13 +357,13 @@ ${duplicatePage.listKey}` : pageKey;
         void bulkMutation.run(
           () => adminApi.batchImportDictionaryTags(token, tasks),
           (data) => {
-            /* Each count is said only when it arrived — never as an invented 0. An absent `failed` is
-               "none reported", the reading `importStatus` gives `failed_count`, so the dialog still
-               closes on a success that reported no failures. */
-            const created = reportedCount(data.created);
-            const skipped = reportedCount(data.skipped);
-            const failed = reportedCount(data.failed);
-            const parts = [created === null ? '已完成导入' : `已导入 ${created} 个标签`, skipped ? `跳过 ${skipped} 个已有的标签` : null, failed ? `${failed} 个导入失败` : null];
+            /* Each tag is its own create, so all three counts are known. */
+            const { created, skipped, failed } = data;
+            const parts = [
+              `已导入 ${created} 个标签`,
+              skipped ? `跳过 ${skipped} 个已有的标签` : null,
+              failed ? `${failed} 个导入失败` : null,
+            ];
             showToast(parts.filter(Boolean).join('，'), failed ? 'warning' : 'success');
             if (!failed) setImportDialog((current) => ({ ...current, open: false }));
           },
@@ -346,8 +371,7 @@ ${duplicatePage.listKey}` : pageKey;
           {
             key: 'import',
             onCommitted: (data) => {
-              /* Unless the backend said none were created: an unknown count may include some. */
-              if (reportedCount(data.created) !== 0) tagEntry.invalidate();
+              if (data.created !== 0) tagEntry.invalidate();
               refreshLists();
             },
           },
@@ -356,17 +380,18 @@ ${duplicatePage.listKey}` : pageKey;
     );
 
   const syncFinished = (result: SyncResult, visible = true) => {
-    if (result.created > 0 || result.uncounted) tagEntry.invalidate();
+    if (result.created > 0) tagEntry.invalidate();
     refreshLists();
     if (!visible) return;
-    /* 新增 3 个, or 新增至少 3 个 when a page did not report its counts — no space between two Han runs. */
-    const amount = (n: number) => (result.uncounted ? `至少 ${n} 个` : ` ${n} 个`);
+    const amount = (n: number) => ` ${n} 个`;
     const tally = [
       `新增${amount(result.created)}`,
       `跳过${amount(result.skipped)}`,
       result.failedTags ? `${result.failedTags} 个失败` : null,
       result.failedPages ? `${result.failedPages} 页失败` : null,
-    ].filter(Boolean).join('，');
+    ]
+      .filter(Boolean)
+      .join('，');
     const clean = !result.stopped && !result.failedTags && !result.failedPages;
     showToast(`${result.stopped ? '已停止同步' : '已同步'}：${tally}`, clean ? 'success' : 'warning');
     if (clean) setSyncOpen(false);
@@ -385,7 +410,7 @@ ${duplicatePage.listKey}` : pageKey;
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-    showToast('已导出', 'success');
+    showToast('已导出当前页标签', 'success');
   };
 
   const runTool = (value: string) => {
@@ -396,7 +421,7 @@ ${duplicatePage.listKey}` : pageKey;
   };
 
   const handleFeedback = (feedback: Feedback) => {
-    const tag = feedback.tag_name.trim();
+    const tag = feedback.tag.trim();
     setFeedbackOpen(false);
     setWorkOrder(feedback);
     setDuplicates(false);
@@ -414,6 +439,7 @@ ${duplicatePage.listKey}` : pageKey;
       const discard = await confirm({
         title: '确认放弃修改',
         message: `确定要放弃对标签「${current?.en ?? ''}」的修改吗？`,
+        tone: 'filled',
       });
       if (!discard) return;
     }
@@ -444,7 +470,7 @@ ${duplicatePage.listKey}` : pageKey;
         tag={current}
         closing={editing.closing}
         saving={saveMutation.pendingKeys.has(tag.id)}
-        workOrder={workOrder && sameTag(workOrder.tag_name, current.en) ? workOrder : null}
+        workOrder={workOrder && sameTag(workOrder.tag, current.en) ? workOrder : null}
         onSave={(payload) => saveEdit(current, payload)}
         onCancel={closeEditor}
         onExitComplete={() => finishClose(tag.id)}
@@ -498,9 +524,12 @@ ${duplicatePage.listKey}` : pageKey;
       key: 'cn',
       header: '中文翻译',
       primary: true,
+      width: 'minmax(0, 1.5fr)',
       render: (tag) =>
         isUntranslated(tag.cn) ? (
-          <Badge tone="warning" size="md">未翻译</Badge>
+          <Badge tone="warning" size="md">
+            未翻译
+          </Badge>
         ) : (
           <span className="min-w-0">
             <span className="block text-body-m-emphasized text-on-surface wrap-anywhere">{tag.cn}</span>
@@ -513,9 +542,10 @@ ${duplicatePage.listKey}` : pageKey;
     {
       key: 'en',
       header: '英文标签',
+      width: 'minmax(0, 1.8fr)',
       render: (tag) => (
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Badge colors={tagCategoryChip(tag.cat)}>{tag.cat || 'general'}</Badge>
+          <Badge colors={tagCategoryChip(tag.category)}>{tag.category || 'general'}</Badge>
           <a
             href={`/search?q=${encodeURIComponent(tag.en)}`}
             target="_blank"
@@ -525,7 +555,7 @@ ${duplicatePage.listKey}` : pageKey;
             {tag.en}
           </a>
           <span className="text-body-s tabular-nums text-on-surface-variant">
-            {tag.count > 0 ? `原站（${formatCount(tag.count)} 图）` : '本地标签'}
+            {tag.search_count > 0 ? `原站（${formatCount(tag.search_count)} 图）` : '本地标签'}
           </span>
         </span>
       ),
@@ -533,9 +563,12 @@ ${duplicatePage.listKey}` : pageKey;
     {
       key: 'description',
       header: '标签简介',
+      width: 'minmax(0, 1.5fr)',
       render: (tag) =>
         tag.description ? (
-          <span className="line-clamp-2 text-on-surface-variant" title={tag.description}>{tag.description}</span>
+          <span className="line-clamp-2 text-on-surface-variant" title={tag.description}>
+            {tag.description}
+          </span>
         ) : (
           <span className="text-on-surface-variant">暂无简介</span>
         ),
@@ -580,8 +613,19 @@ ${duplicatePage.listKey}` : pageKey;
 
   return (
     <div className="@container/glossary space-y-6">
-      <SectionHeader section="glossary"
-        subtitle={read.data !== undefined ? (duplicates ? `${total} 个重复的英文标签` : `共 ${total} 条`) : undefined}
+      <SectionHeader
+        section="glossary"
+        subtitle={
+          read.data !== undefined ? (
+            duplicates ? (
+              `${total} 个重复的英文标签`
+            ) : (
+              `共 ${total} 条`
+            )
+          ) : token && !read.error ? (
+            <Skeleton className="my-0.5 inline-block h-4 w-20 align-middle" />
+          ) : undefined
+        }
         onRefresh={read.refresh}
         isLoading={read.isLoading && read.data !== undefined}
         actions={
@@ -616,33 +660,40 @@ ${duplicatePage.listKey}` : pageKey;
       />
 
       <div className="space-y-3">
-        <div className="flex flex-col gap-3 @lg/glossary:flex-row">
+        <div className="flex flex-col gap-3 @lg/glossary:flex-row @lg/glossary:items-center">
           <div className="min-w-0 @lg/glossary:flex-1">
-            <SearchInput value={search} onChange={setSearch} placeholder="搜索英文标签或中文翻译…" aria-label="搜索标签" />
+            <SearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder="搜索英文标签或中文翻译…"
+              aria-label="搜索标签"
+            />
           </div>
-          <Select
-            size="sm"
-            value={sort}
-            options={SORTS}
-            disabled={duplicates}
-            aria-label="排序方式"
-            onChange={setSort}
-          />
-          <Select
-            size="sm"
-            value={category}
-            options={CATEGORY_FILTERS}
-            disabled={duplicates}
-            aria-label="分类筛选"
-            onChange={setCategory}
-          />
+          <div className="grid grid-cols-2 gap-3 @lg/glossary:flex @lg/glossary:shrink-0 @lg/glossary:items-center">
+            <Select
+              size="sm"
+              value={sort}
+              options={SORTS}
+              disabled={duplicates}
+              aria-label="排序方式"
+              onChange={setSort}
+            />
+            <Select
+              size="sm"
+              value={category}
+              options={CATEGORY_FILTERS}
+              disabled={duplicates}
+              aria-label="分类筛选"
+              onChange={setCategory}
+            />
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Chip
             variant="filter"
             selected={untranslated}
             disabled={duplicates}
-            icon={<MdTranslate size={ICON.dense} />}
+            icon={<MdTranslate />}
             onClick={() => setUntranslated((value) => !value)}
           >
             只看未翻译
@@ -650,7 +701,7 @@ ${duplicatePage.listKey}` : pageKey;
           <Chip
             variant="filter"
             selected={duplicates}
-            icon={<MdContentCopy size={ICON.dense} />}
+            icon={<MdContentCopy />}
             onClick={() => {
               setDuplicates((value) => !value);
               setSelected(new Set());
@@ -661,7 +712,7 @@ ${duplicatePage.listKey}` : pageKey;
           </Chip>
           {selected.size > 0 && (
             <div className="ml-auto flex flex-wrap items-center gap-2">
-              <span className="text-body-m text-on-surface-variant">{`已选择 ${selected.size} 个`}</span>
+              <span className="text-body-m tabular-nums text-on-surface-variant">{`已选择 ${selected.size} 个`}</span>
               <Button type="button" variant="text" size="xs" onClick={() => setSelected(new Set())}>
                 取消选择
               </Button>
@@ -680,9 +731,14 @@ ${duplicatePage.listKey}` : pageKey;
         </div>
       </div>
 
-      <div data-pagination-anchor="" className="space-y-4">
+      <AdminListAnchor>
         {turnFailed && (
-          <ErrorRetry size="inline" title={`第 ${currentPage} 页加载失败`} message={apiErrorMessage(list.error)} onRetry={isRetryable(list.error) ? list.refresh : undefined} />
+          <ErrorRetry
+            size="inline"
+            title={`词库第 ${currentPage} 页加载失败`}
+            message={apiErrorMessage(list.error)}
+            onRetry={isRetryable(list.error) ? list.refresh : undefined}
+          />
         )}
         <DataTable<GlossaryTag>
           columns={columns}
@@ -691,7 +747,6 @@ ${duplicatePage.listKey}` : pageKey;
           rowKey={(tag) => tag.id}
           expandedRow={renderEditor}
           loading={Boolean(token) && read.data === undefined && !read.error}
-          skeletonRows={perPage}
           {...(read.data === undefined ? tableError(duplicates ? '查重结果加载失败' : '词库加载失败', failure) : {})}
           onRetry={read.error && isRetryable(read.error) ? read.refresh : undefined}
           empty={
@@ -700,11 +755,17 @@ ${duplicatePage.listKey}` : pageKey;
             ) : keyword || untranslated || category !== 'all' ? (
               '没有符合条件的标签'
             ) : (
-              '词库中还没有标签'
+              '暂无标签'
             )
           }
         />
-        {duplicates && <AdminPager page={duplicatePage.page} totalPages={duplicatePage.totalPages} onPageChange={duplicatePage.setPage} />}
+        {duplicates && (
+          <AdminPager
+            page={duplicatePage.page}
+            totalPages={duplicatePage.totalPages}
+            onPageChange={duplicatePage.setPage}
+          />
+        )}
         {!duplicates && (
           <div className="flex flex-col items-center gap-3 @lg/glossary:flex-row @lg/glossary:justify-between">
             <Select
@@ -738,7 +799,7 @@ ${duplicatePage.listKey}` : pageKey;
             )}
           </div>
         )}
-      </div>
+      </AdminListAnchor>
 
       {share !== null && stats && (
         <Card variant="filled" className="space-y-3">
@@ -769,7 +830,11 @@ ${duplicatePage.listKey}` : pageKey;
         open={create.open}
         prefill={create.prefill}
         saving={saveMutation.pendingKeys.has('create')}
-        workOrder={workOrder && create.open && create.prefill?.name && sameTag(workOrder.tag_name, create.prefill.name) ? workOrder : null}
+        workOrder={
+          workOrder && create.open && create.prefill?.name && sameTag(workOrder.tag, create.prefill.name)
+            ? workOrder
+            : null
+        }
         duplicate={duplicate}
         onClose={() => {
           if (saveMutation.isPending('create')) return;
@@ -804,7 +869,12 @@ ${duplicatePage.listKey}` : pageKey;
           openCreate(tag);
         }}
       />
-      <FeedbackDialog open={feedbackOpen} token={token} onClose={() => setFeedbackOpen(false)} onHandle={handleFeedback} />
+      <FeedbackDialog
+        open={feedbackOpen}
+        token={token}
+        onClose={() => setFeedbackOpen(false)}
+        onHandle={handleFeedback}
+      />
       <HistoryDialog
         key={`history-${history?.tag.id ?? 0}`}
         token={token}

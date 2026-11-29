@@ -207,8 +207,7 @@ function sameLocation(a: string, b: string) {
 }
 
 function navigationIndex(): number | null {
-  const nav = (window as unknown as { navigation?: { currentEntry?: { index?: number } | null } })
-    .navigation;
+  const nav = (window as unknown as { navigation?: { currentEntry?: { index?: number } | null } }).navigation;
   const index = nav?.currentEntry?.index;
   return typeof index === 'number' && index >= 0 ? index : null;
 }

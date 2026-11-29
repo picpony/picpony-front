@@ -1,16 +1,16 @@
 /**
  * The palette recipe: a theme's two fills and its accents in, a whole M3 scheme out — twice, once
- * per 配色方案. Derivation only — no filesystem, no assertions, no report; AGENTS.md's "The palette
- * axis" section carries the history and the ten-theme table.
+ * per harmony mode. Derivation only; no filesystem, assertions or reporting.
+ * Contracts: docs/design/colour.md#built-in-themes-and-harmony.
  *
  * A PLAIN MODULE: no `'use client'`, no framework imports. Three consumers agree
- * by construction — `scripts/palette.mjs` (builds the ten built-in themes, writes
+ * by construction — `scripts/gen/palette.mjs` (builds the ten built-in themes, writes
  * the CSS), `app/layout.tsx` (derives the custom theme at SSR, so its declarations
  * are in the first byte), `lib/paletteLazy.ts` (re-derives in the browser on a new
  * hex). The basis is **HCT**, the space M3 quotes its numbers in.
  *
  * `primary` is not derived here. A built-in theme's two fills are decided in
- * `scripts/palette.mjs` — the colour guide's hue, at a tone and a share of the
+ * `scripts/gen/palette.mjs` — the colour guide's hue, at a tone and a share of the
  * gamut chosen for the largest area on screen — and the custom palette's light
  * fill is the user's own hex, verbatim. What this module solves from them is the
  * rest: the ramp, `on-primary`, the two inks, and the dark fill where there is no
@@ -33,22 +33,16 @@
  * keep 单色's colours in both (`selection`, below).
  */
 
-import {
-  Hct,
-  TonalPalette,
-  argbFromHex,
-  differenceDegrees,
-  hexFromArgb,
-} from '@material/material-color-utilities';
+import { Hct, TonalPalette, argbFromHex, hexFromArgb } from '@material/material-color-utilities';
 
 import { clearChromaAt } from './clearColor';
-import { quantizeCelebi } from './quantize';
 
 import {
   BRAND_RAMP_SEED,
   BRAND_SEED,
   BRAND_SEED_DARK,
   HUES_ATTRIBUTE,
+  SKY_PHASE_ATTRIBUTE,
   type AccentChoice,
   type AccentPreset,
   type CustomSpec,
@@ -98,7 +92,7 @@ export const BRAND_CHROMA = brandSeed.chroma;
 /**
  * The chroma at which a fill is taken to assert a hue, in three places. For a
  * **built-in** theme it is a hard bar — a fill must define a hue (ASSERTION 4,
- * `scripts/palette.mjs`; it is why two characters take a feature other than
+ * `scripts/gen/palette.mjs`; it is why two characters take a feature other than
  * their coat). For the **user's** colour it is no bar — it is where
  * `rampChroma`'s taper saturates: a person choosing grey is not making a
  * mistake, and what a grey becomes is a near-monochrome scheme, a real M3 variant.
@@ -160,14 +154,7 @@ const fromHex = (hex: string) => {
   return TonalPalette.fromHueAndChroma(m.hue, m.chroma);
 };
 
-export type PaletteName =
-  | 'primary'
-  | 'secondary'
-  | 'neutral'
-  | 'neutralVariant'
-  | 'error'
-  | 'success'
-  | 'warning';
+export type PaletteName = 'primary' | 'secondary' | 'neutral' | 'neutralVariant' | 'error' | 'success' | 'warning';
 
 /* --- Exact installation: the displayed seed is `primary` -------------------
  * A wallpaper style decides `primary` at a dark P40/P80 and three of five don't
@@ -183,10 +170,7 @@ export function paletteSet(hue: number, chroma: number): Record<PaletteName, Ton
     primary: TonalPalette.fromHueAndChroma(hue, chroma),
     secondary: TonalPalette.fromHueAndChroma(hue + HARMONY.secondary.dHue, HARMONY.secondary.chroma),
     neutral: TonalPalette.fromHueAndChroma(hue, NEUTRAL_CHROMA),
-    neutralVariant: TonalPalette.fromHueAndChroma(
-      hue + HARMONY.neutralVariant.dHue,
-      HARMONY.neutralVariant.chroma,
-    ),
+    neutralVariant: TonalPalette.fromHueAndChroma(hue + HARMONY.neutralVariant.dHue, HARMONY.neutralVariant.chroma),
     error: fromHex(SEMANTIC.error),
     success: fromHex(SEMANTIC.success),
     warning: fromHex(SEMANTIC.warning),
@@ -214,14 +198,14 @@ export const LIGHT_INK = 2.9; // the default's own 2.94, floored
 /**
  * A mark on the dark page — tone 6 — needs WCAG 1.4.11's 3:1. Governs
  * `primary-ink` in dark and the custom palette's derived dark fill; deliberately
- * not a built-in theme's dark fill, which `scripts/palette.mjs` decides (and which
+ * not a built-in theme's dark fill, which `scripts/gen/palette.mjs` decides (and which
  * the refined fills all keep above 1.67:1 on this page).
  */
 export const DARK_SEPARATION = 3;
 
 /**
  * The dark fill's step: the same hue, seven tones deeper — the brand's own pair
- * (tone 61 over 54). The built-in themes take it through `scripts/palette.mjs`;
+ * (tone 61 over 54). The built-in themes take it through `scripts/gen/palette.mjs`;
  * the custom palette takes it here, where there is no second hex to read.
  */
 export const DARK_SHIFT = 7;
@@ -264,9 +248,10 @@ export function onPrimaryVariant(
   const fillTone = Math.round(hctOf(fill).tone);
   const step = inkTone < fillTone ? 1 : -1;
   /* Down from white the ink is a tint of the ramp's hue; up from a dark ink it is the ramp itself. */
-  const tint = step < 0 && ramp.chroma > ON_PRIMARY_VARIANT_TINT_CHROMA
-    ? TonalPalette.fromHueAndChroma(ramp.hue, ON_PRIMARY_VARIANT_TINT_CHROMA)
-    : ramp;
+  const tint =
+    step < 0 && ramp.chroma > ON_PRIMARY_VARIANT_TINT_CHROMA
+      ? TonalPalette.fromHueAndChroma(ramp.hue, ON_PRIMARY_VARIANT_TINT_CHROMA)
+      : ramp;
   let best = ink;
   for (let tone = inkTone + step; step > 0 ? tone < fillTone : tone > fillTone; tone += step) {
     const hex = hexFromArgb(tint.tone(tone)).toLowerCase();
@@ -288,6 +273,24 @@ export interface BrandTones {
   onPrimaryVariantDark: string;
   inkLight: string;
   inkDark: string;
+  /** `on-primary-ink` per scheme: foreground drawn on a `primary-ink` fill (e.g. a checked box). */
+  onPrimaryInkLight: string;
+  onPrimaryInkDark: string;
+}
+
+/**
+ * Paired foreground for a flipping `primary-ink` mark (e.g. a checkbox tick on a `primary-ink`
+ * fill). Unlike `on-primary` — which stays pinned to the non-flipping `primary` fill — this role
+ * flips with `primary-ink` so the mark clears 4.5:1 in both schemes across built-in and custom
+ * themes alike (M3's T100 on dark marks in light, T20 lowered as needed on bright marks in dark).
+ */
+function onInkTone(p: (tone: number) => string, fill: string): string {
+  const whiteContrast = contrast('#ffffff', fill);
+  if (whiteContrast >= 4.5) return '#ffffff';
+  let tone = 20;
+  while (tone > 0 && contrast(p(tone), fill) < 4.5) tone -= 1;
+  const dark = p(tone);
+  return contrast(dark, fill) >= whiteContrast ? dark : '#ffffff';
 }
 
 /**
@@ -317,14 +320,15 @@ function inkTones(
   const surfaceDark = hexFromArgb(palettes.neutral.tone(readable ? 30 : 6)).toLowerCase();
   const bar = readable ? 4.5 : WHITE_INK_BAR;
 
-  const white =
-    contrast('#ffffff', light) >= bar && contrast('#ffffff', dark) >= bar;
+  const white = contrast('#ffffff', light) >= bar && contrast('#ffffff', dark) >= bar;
 
   let inkLight = Math.round(hctOf(light).tone);
-  while (inkLight > 10 && contrast(p(inkLight), surfaceLight) < (readable ? BUILT_IN_INK_CONTRAST : LIGHT_INK)) inkLight -= 1;
+  while (inkLight > 10 && contrast(p(inkLight), surfaceLight) < (readable ? BUILT_IN_INK_CONTRAST : LIGHT_INK))
+    inkLight -= 1;
 
   let inkDark = Math.round(hctOf(dark).tone);
-  while (inkDark < 95 && contrast(p(inkDark), surfaceDark) < (readable ? BUILT_IN_INK_CONTRAST : DARK_SEPARATION)) inkDark += 1;
+  while (inkDark < 95 && contrast(p(inkDark), surfaceDark) < (readable ? BUILT_IN_INK_CONTRAST : DARK_SEPARATION))
+    inkDark += 1;
 
   let onTone = 20;
   if (readable && !white) {
@@ -332,14 +336,18 @@ function inkTones(
   }
   const ink = white ? '#ffffff' : p(onTone);
   const inkTone = white ? 100 : onTone;
+  const inkLightHex = p(inkLight);
+  const inkDarkHex = p(inkDark);
   return {
     light,
     dark,
     onPrimary: ink,
     onPrimaryVariantLight: onPrimaryVariant(palettes.primary, ink, inkTone, light),
     onPrimaryVariantDark: onPrimaryVariant(palettes.primary, ink, inkTone, dark),
-    inkLight: p(inkLight),
-    inkDark: p(inkDark),
+    inkLight: inkLightHex,
+    inkDark: inkDarkHex,
+    onPrimaryInkLight: onInkTone(p, inkLightHex),
+    onPrimaryInkDark: onInkTone(p, inkDarkHex),
   };
 }
 
@@ -347,7 +355,7 @@ function inkTones(
 
 /**
  * A theme's two extra hues. The ten built-ins name theirs from the character's own
- * art (`scripts/palette.mjs`); the custom palette's come from `customAccents`.
+ * art (`scripts/gen/palette.mjs`); the custom palette's come from `customAccents`.
  */
 export interface Accents {
   /**
@@ -362,9 +370,14 @@ export interface Accents {
   /**
    * The neutrals' hue per scheme, where 多色 takes it from somewhere other than the
    * primary — the default theme's, whose primary is the mascot's mane and whose page
-   * is her coat. Chroma stays M3's (6 and 8).
+   * is her coat, and the 天空 phases' atmospheric paper/velvet surfaces.
    */
   neutralHue?: { light: number; dark: number };
+  /**
+   * Optional refined neutral / neutral-variant chromas for 多色 atmospheric palettes (`sky`).
+   * 单色 ignores this and keeps M3 `SchemeTonalSpot`'s fixed C6 / C8.
+   */
+  neutralChroma?: { neutral: number; neutralVariant: number };
 }
 
 /** The custom palette's second colour, at the quiet end of the built-ins' 14–18. */
@@ -385,7 +398,7 @@ export const SPARK_TONE = 50;
  * spanning its role's hue and its fill's (error 22 / 18.8, warning 75.8 / 65.9,
  * success 152 / 155.3) with room either side, and the olive shoulder of
  * `DislikeAnalyzer`'s band (hue 90–111), where every accent tone reads as mud.
- * Inclusive. `scripts/palette.mjs` asserts that each severity still sits inside its
+ * Inclusive. `scripts/gen/palette.mjs` asserts that each severity still sits inside its
  * band, so a retuned severity cannot slip out from under its guard.
  */
 export const HUE_GUARDS = [
@@ -428,8 +441,8 @@ export const isGuardedHue = (hue: number) => {
  *                    move, so the four clean themes stay byte-identical.
  *
  * **The ten built-ins only**, by the same split as `inkPolicy`: a saved custom theme keeps its
- * whole existing role derivation (AGENTS: "Exact manual and saved custom themes retain their full
- * existing role derivation"), so its dark containers do not move under a user who chose them.
+ * exact role derivation (docs/design/colour.md#fill-and-foreground-policy),
+ * so a stored custom choice retains its dark containers.
  * A built-in second colour is never on a guarded hue (ASSERTION 13), so purity is never raised in
  * the olive shoulder or under a severity.
  *
@@ -447,7 +460,7 @@ export const SECOND_AREA_CAP = 24;
 /**
  * A built-in second colour's chroma in the dark scheme: its declared tint chroma, or the clear
  * shade its hue allows at the container tone, whichever is more. Read the block above before
- * changing either constant; `scripts/palette.mjs`'s ASSERTION 17 is this same bar, measured on the
+ * changing either constant; `scripts/gen/palette.mjs`'s ASSERTION 17 is this same bar, measured on the
  * emitted hex.
  */
 export function deepSecondChroma(hue: number, chroma: number): number {
@@ -507,7 +520,10 @@ export function relatedHue(seedHue: number, relation: 'auto' | AccentPreset): nu
  */
 export function customAccents(seed: string, accent: AccentChoice): Accents {
   if (typeof accent === 'number') {
-    return { second: { hue: accent, chroma: SECOND_CHROMA }, spark: { hue: accent, chroma: SPARK_CHROMA } };
+    return {
+      second: { hue: accent, chroma: SECOND_CHROMA },
+      spark: { hue: accent, chroma: SPARK_CHROMA },
+    };
   }
   const fill = hctOf(seed);
   const hue = relatedHue(fill.hue, accent ?? 'auto');
@@ -554,7 +570,11 @@ type ToneSpec =
   | 'on-primary-variant-light'
   | 'on-primary-variant-dark'
   | 'ink-light'
-  | 'ink-dark';
+  | 'ink-dark'
+  | 'on-ink-light'
+  | 'on-ink-dark'
+  | 'secondary-ink-light'
+  | 'secondary-ink-dark';
 export type Role = readonly [token: string, slot: Slot, light: ToneSpec, dark: ToneSpec];
 
 /**
@@ -565,70 +585,76 @@ export type Role = readonly [token: string, slot: Slot, light: ToneSpec, dark: T
  */
 export const ROLES: readonly Role[] = [
   // token,                     slot,             light,             dark
-  ['primary',                   'primary',        'primary-light',   'primary-dark'],
+  ['primary', 'primary', 'primary-light', 'primary-dark'],
   /* One value on purpose: `primary` does not invert between schemes, so a filled
      button cannot read as two different components depending on the scheme. */
-  ['on-primary',                'primary',        'on-primary',      'on-primary'],
+  ['on-primary', 'primary', 'on-primary', 'on-primary'],
   /* The app bar's own ink, a step quieter than `on-primary`: see `onPrimaryVariant`. */
-  ['on-primary-variant',        'primary',        'on-primary-variant-light', 'on-primary-variant-dark'],
-  ['primary-container',         'primary',        90,                30],
-  ['on-primary-container',      'primary',        10,                90],
-  ['inverse-primary',           'primary',        80,                40],
+  ['on-primary-variant', 'primary', 'on-primary-variant-light', 'on-primary-variant-dark'],
+  ['primary-container', 'primary', 90, 30],
+  ['on-primary-container', 'primary', 10, 90],
+  ['inverse-primary', 'primary', 80, 40],
   /* The brand as *ink* — a mark, never lighter than the brand in light, never
      darker in dark. Fill and ink may differ: one is a surface, one a mark. */
-  ['primary-ink',               'primary',        'ink-light',       'ink-dark'],
+  ['primary-ink', 'primary', 'ink-light', 'ink-dark'],
+  /* Paired foreground on a `primary-ink` mark (e.g. a checked checkbox tick): flips with
+     `primary-ink`, clearing 4.5:1 in both schemes where non-flipping `on-primary` does not. */
+  ['on-primary-ink', 'primary', 'on-ink-light', 'on-ink-dark'],
   /* Navigable text: the brand hue at a text tone. Prose links carry a rest-state
      underline so the affordance no longer rests on hue alone. */
-  ['link',                      'primary',        40,                80],
-  ['link-hover',                'primary',        35,                85],
+  ['link', 'primary', 40, 80],
+  ['link-hover', 'primary', 35, 85],
 
-  ['secondary',                 'secondary',      40,                80],
-  ['on-secondary',              'secondary',      100,               20],
-  ['secondary-container',       'secondary',      90,                30],
-  ['on-secondary-container',    'secondary',      10,                90],
+  ['secondary', 'secondary', 40, 80],
+  /* High-chroma ink of the secondary family, for anticipatory press ripples on controls whose
+     destination state is `secondary-container` (sidebar nav, pill/rail tabs, select options). */
+  ['secondary-ink', 'secondary', 'secondary-ink-light', 'secondary-ink-dark'],
+  ['on-secondary', 'secondary', 100, 20],
+  ['secondary-container', 'secondary', 90, 30],
+  ['on-secondary-container', 'secondary', 10, 90],
 
   /* 多色 draws `tertiary` itself at `SPARK_TONE` in light — a mark, see there. */
-  ['tertiary',                  'tertiary',       40,                80],
-  ['on-tertiary',               'tertiary',       100,               20],
-  ['tertiary-container',        'tertiary',       90,                30],
-  ['on-tertiary-container',     'tertiary',       10,                90],
+  ['tertiary', 'tertiary', 40, 80],
+  ['on-tertiary', 'tertiary', 100, 20],
+  ['tertiary-container', 'tertiary', 90, 30],
+  ['on-tertiary-container', 'tertiary', 10, 90],
 
   /* The focus ring: M3's secondary, and TonalSpot's in both 配色方案. */
-  ['focus',                     'selection',      40,                80],
+  ['focus', 'selection', 40, 80],
   /* A selected filter chip: the secondary container pair, TonalSpot's in both. */
-  ['chip-selected',             'selection',      90,                30],
-  ['on-chip-selected',          'selection',      10,                90],
+  ['chip-selected', 'selection', 90, 30],
+  ['on-chip-selected', 'selection', 10, 90],
 
-  ['error',                     'error',          40,                80],
-  ['on-error',                  'error',          100,               20],
-  ['error-container',           'error',          90,                30],
-  ['on-error-container',        'error',          10,                90],
+  ['error', 'error', 40, 80],
+  ['on-error', 'error', 100, 20],
+  ['error-container', 'error', 90, 30],
+  ['on-error-container', 'error', 10, 90],
 
   // Not M3 slots; the app needs them and generates them the same way.
-  ['success',                   'success',        40,                80],
-  ['on-success',                'success',        100,               20],
-  ['success-container',         'success',        90,                30],
-  ['on-success-container',      'success',        10,                90],
-  ['warning',                   'warning',        40,                80],
-  ['on-warning',                'warning',        100,               20],
-  ['warning-container',         'warning',        90,                30],
-  ['on-warning-container',      'warning',        10,                90],
+  ['success', 'success', 40, 80],
+  ['on-success', 'success', 100, 20],
+  ['success-container', 'success', 90, 30],
+  ['on-success-container', 'success', 10, 90],
+  ['warning', 'warning', 40, 80],
+  ['on-warning', 'warning', 100, 20],
+  ['warning-container', 'warning', 90, 30],
+  ['on-warning-container', 'warning', 10, 90],
 
-  ['surface',                   'neutral',        98,                6],
-  ['surface-dim',               'neutral',        87,                6],
-  ['surface-bright',            'neutral',        98,                24],
-  ['surface-container-lowest',  'neutral',        100,               4],
-  ['surface-container-low',     'neutral',        96,                10],
-  ['surface-container',         'neutral',        94,                12],
-  ['surface-container-high',    'neutral',        92,                17],
-  ['surface-container-highest', 'neutral',        90,                22],
-  ['on-surface',                'neutral',        10,                90],
-  ['inverse-surface',           'neutral',        20,                90],
-  ['inverse-on-surface',        'neutral',        95,                20],
+  ['surface', 'neutral', 98, 6],
+  ['surface-dim', 'neutral', 87, 6],
+  ['surface-bright', 'neutral', 98, 24],
+  ['surface-container-lowest', 'neutral', 100, 4],
+  ['surface-container-low', 'neutral', 96, 10],
+  ['surface-container', 'neutral', 94, 12],
+  ['surface-container-high', 'neutral', 92, 17],
+  ['surface-container-highest', 'neutral', 90, 22],
+  ['on-surface', 'neutral', 10, 90],
+  ['inverse-surface', 'neutral', 20, 90],
+  ['inverse-on-surface', 'neutral', 95, 20],
 
-  ['on-surface-variant',        'neutralVariant', 30,                80],
-  ['outline',                   'neutralVariant', 50,                60],
-  ['outline-variant',           'neutralVariant', 80,                30],
+  ['on-surface-variant', 'neutralVariant', 30, 80],
+  ['outline', 'neutralVariant', 50, 60],
+  ['outline-variant', 'neutralVariant', 80, 30],
 ];
 
 /** 多色's one tone of its own: the accent as a mark in light. */
@@ -694,6 +720,24 @@ function deriveDarkFill(palettes: Record<PaletteName, TonalPalette>, lightTone: 
 
 type SlotPalettes = Record<Slot, TonalPalette>;
 
+const SECONDARY_INK_TONE = { light: 45, dark: 78 } as const;
+
+/**
+ * High-chroma ink of the secondary family, derived from the active `secondary` slot so 多色 takes
+ * the character's second colour (`secondary-container`'s hue) and 单色 follows TonalSpot's primary
+ * hue. Plain `secondary` sits at C14–18 in light, which cancels to grey at 10% opacity over warm
+ * neutral surfaces; lifting chroma up to `BRAND_CHROMA` (and tapering to zero on achromatic grey
+ * seeds) keeps anticipatory press waves unmistakably in `secondary-container`'s hue family.
+ */
+function secondaryInkTone(palette: TonalPalette, scheme: 'light' | 'dark'): string {
+  const tone = SECONDARY_INK_TONE[scheme];
+  const sample = hctOf(hexFromArgb(palette.tone(scheme === 'light' ? 90 : 30)).toLowerCase());
+  const confidence = Math.max(0, Math.min(1, (sample.chroma - 4) / 8));
+  const ceiling = Math.min(BRAND_CHROMA, maxChroma(sample.hue, tone) * 0.9);
+  const chroma = sample.chroma + (Math.max(sample.chroma, ceiling) - sample.chroma) * confidence;
+  return hexFromHct(sample.hue, chroma, tone);
+}
+
 /** Every role, both schemes, from one filling of the slots per scheme. */
 function resolveRoles(
   slots: { light: SlotPalettes; dark: SlotPalettes },
@@ -708,10 +752,23 @@ function resolveRoles(
       ['dark', darkAt],
     ] as const) {
       out[scheme][token] =
-        typeof raw === 'number' ? hexFromArgb(slots[scheme][slot].tone(raw)).toLowerCase() : named[raw];
+        typeof raw === 'number'
+          ? hexFromArgb(slots[scheme][slot].tone(raw)).toLowerCase()
+          : raw === 'secondary-ink-light' || raw === 'secondary-ink-dark'
+            ? secondaryInkTone(slots[scheme].secondary, scheme)
+            : named[raw];
     }
   }
   return out;
+}
+
+export interface DeriveThemeOptions {
+  /**
+   * Optional ceiling on the primary ramp's chroma (`primary-ink`, `link`, `primary-container`).
+   * Used by the 天空 time-of-day phases to hold ink marks and night links to quiet editorial
+   * chroma instead of lifting every hue up to `BRAND_CHROMA`.
+   */
+  rampChromaCap?: number;
 }
 
 /**
@@ -722,10 +779,17 @@ function resolveRoles(
  * the built-in's own dark fill; otherwise `deriveDarkFill`. Without `accents`, 多色
  * is 单色.
  */
-export function deriveTheme(lightHex: string, darkHex?: string, accents?: Accents, inkPolicy: InkPolicy = 'exact-custom'): DerivedTheme {
+export function deriveTheme(
+  lightHex: string,
+  darkHex?: string,
+  accents?: Accents,
+  inkPolicy: InkPolicy = 'exact-custom',
+  options?: DeriveThemeOptions,
+): DerivedTheme {
   const light = lightHex.toLowerCase();
   const f = hctOf(light);
-  const chroma = rampChroma(f.hue, f.chroma);
+  const baseChroma = rampChroma(f.hue, f.chroma);
+  const chroma = options?.rampChromaCap !== undefined ? Math.min(baseChroma, options.rampChromaCap) : baseChroma;
   const palettes = paletteSet(f.hue, chroma);
 
   const derivedDark = !darkHex;
@@ -740,9 +804,15 @@ export function deriveTheme(lightHex: string, darkHex?: string, accents?: Accent
     'on-primary-variant-dark': brand.onPrimaryVariantDark,
     'ink-light': brand.inkLight,
     'ink-dark': brand.inkDark,
+    'on-ink-light': brand.onPrimaryInkLight,
+    'on-ink-dark': brand.onPrimaryInkDark,
   };
 
-  const tonalSpot: SlotPalettes = { ...palettes, tertiary: palettes.secondary, selection: palettes.secondary };
+  const tonalSpot: SlotPalettes = {
+    ...palettes,
+    tertiary: palettes.secondary,
+    selection: palettes.secondary,
+  };
   const mono = resolveRoles({ light: tonalSpot, dark: tonalSpot }, named);
 
   let multi = mono;
@@ -755,12 +825,14 @@ export function deriveTheme(lightHex: string, darkHex?: string, accents?: Accent
         ? TonalPalette.fromHueAndChroma(accents.second.hue, deepSecondChroma(accents.second.hue, accents.second.chroma))
         : second;
     const spark = TonalPalette.fromHueAndChroma(accents.spark.hue, accents.spark.chroma);
+    const neutralC = accents.neutralChroma?.neutral ?? NEUTRAL_CHROMA;
+    const neutralVariantC = accents.neutralChroma?.neutralVariant ?? HARMONY.neutralVariant.chroma;
     const neutrals = (hue: number | undefined) =>
-      hue === undefined
+      hue === undefined && accents.neutralChroma === undefined
         ? { neutral: palettes.neutral, neutralVariant: palettes.neutralVariant }
         : {
-            neutral: TonalPalette.fromHueAndChroma(hue, NEUTRAL_CHROMA),
-            neutralVariant: TonalPalette.fromHueAndChroma(hue, HARMONY.neutralVariant.chroma),
+            neutral: TonalPalette.fromHueAndChroma(hue ?? f.hue, neutralC),
+            neutralVariant: TonalPalette.fromHueAndChroma(hue ?? f.hue, neutralVariantC),
           };
     const slots = (hue: number | undefined, secondary: TonalPalette): SlotPalettes => ({
       ...tonalSpot,
@@ -828,19 +900,30 @@ export function themeFace(derived: DerivedTheme): ThemeFace {
   return { light: scheme('light'), dark: scheme('dark') };
 }
 
+/** One fixed scheme's miniature face for a dynamic 天空 time-of-day phase. */
+export function skyPhaseFace(derived: DerivedTheme, scheme: 'light' | 'dark'): FaceScheme {
+  return themeFace(derived)[scheme];
+}
+
 /** A palette's whole tile — the bar per scheme and the face — what `data-palette-tones` packs. */
 export function paletteTones(derived: DerivedTheme): CustomTones {
-  const bar = (s: 'light' | 'dark') => ({ primary: derived[s].primary!, onPrimary: derived[s]['on-primary']! });
+  const bar = (s: 'light' | 'dark') => ({
+    primary: derived[s].primary!,
+    onPrimary: derived[s]['on-primary']!,
+  });
   return { light: bar('light'), dark: bar('dark'), face: themeFace(derived) };
 }
 
 /** The themed tokens where 单色 differs from 多色, in either scheme. */
 export function monoTokens(derived: DerivedTheme): string[] {
   return THEMED_TOKENS.filter(
-    (token) =>
-      derived.mono.light[token] !== derived.light[token] || derived.mono.dark[token] !== derived.dark[token],
+    (token) => derived.mono.light[token] !== derived.light[token] || derived.mono.dark[token] !== derived.dark[token],
   );
 }
+
+/** Channels for owned alpha colours; emitted for built-in and custom palettes alike. */
+export const colorChannels = (hex: string): string =>
+  [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(' ');
 
 /**
  * The CSS blocks for one palette id, in the exact shape `app/theme-palettes.css`
@@ -861,7 +944,12 @@ export function paletteBlocksCss(
   const out: string[] = [];
   const block = (selector: string, roles: RoleMap, tokens: readonly string[]) => {
     out.push(`${indent}${selector} {`);
-    for (const token of tokens) out.push(`${indent}  --md-sys-color-${token}: ${roles[token]};`);
+    for (const token of tokens) {
+      out.push(`${indent}  --md-sys-color-${token}: ${roles[token]};`);
+      if (token === 'on-surface') {
+        out.push(`${indent}  --md-sys-color-on-surface-rgb: ${colorChannels(roles[token])};`);
+      }
+    }
     out.push(`${indent}}`);
   };
   const palette = `[data-palette='${id}']`;
@@ -878,9 +966,47 @@ export function paletteBlocksCss(
   return out.join('\n');
 }
 
-/* --- The custom palette ---------------------------------------------------- */
+/**
+ * The CSS blocks for one dynamic 天空 phase. Each phase owns a single fixed scheme (`light` or
+ * `dark`), so it emits one 多色 block at specificity (0,2,1) and one 单色 delta block at (0,3,1).
+ * Both outrank `:root` and `.dark` (0,1,0) while the active `html.dark` class still supplies the
+ * matching dark semantic/categorical/glass tokens for night phases.
+ */
+export function skyPhaseBlocksCss(
+  phaseId: string,
+  derived: DerivedTheme,
+  scheme: 'light' | 'dark',
+  { indent = '' }: { indent?: string } = {},
+): string {
+  const out: string[] = [];
+  const block = (selector: string, roles: RoleMap, tokens: readonly string[]) => {
+    out.push(`${indent}${selector} {`);
+    for (const token of tokens) {
+      out.push(`${indent}  --md-sys-color-${token}: ${roles[token]};`);
+      if (token === 'on-surface') {
+        out.push(`${indent}  --md-sys-color-on-surface-rgb: ${colorChannels(roles[token])};`);
+      }
+    }
+    out.push(`${indent}}`);
+  };
+  const base = `html[data-palette='${SKY_PALETTE}'][${SKY_PHASE_ATTRIBUTE}='${phaseId}']`;
+  const mono = `[${HUES_ATTRIBUTE}='mono']`;
+  const multiRoles = derived[scheme];
+  const monoRoles = derived.mono[scheme];
+  block(base, multiRoles, THEMED_TOKENS);
+  const changed = THEMED_TOKENS.filter((token) => monoRoles[token] !== multiRoles[token]);
+  if (changed.length > 0) {
+    block(`${base}${mono}`, monoRoles, changed);
+  }
+  return out.join('\n');
+}
 
-/** The eleventh palette's `data-palette` value. Its colours are per-user, not generated. */
+/* --- The dynamic sky and custom palettes ----------------------------------- */
+
+/** The dynamic time-of-day palette's `data-palette` value. */
+export const SKY_PALETTE = 'sky';
+
+/** The user-defined palette's `data-palette` value. Its colours are per-user, not generated. */
 export const CUSTOM_PALETTE = 'custom';
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -896,189 +1022,6 @@ export function normalizeCustomSeed(value: unknown): string | null {
 /** The eleventh palette, both 配色方案: the seed as `primary`, and its 副色相. */
 export const deriveCustomTheme = (spec: CustomSpec) =>
   deriveTheme(spec.seed, undefined, customAccents(spec.seed, spec.accent));
-
-/**
- * Legacy Monet source-colour helper, retained for compatibility/reference tests. The product
- * image picker now uses `recommendImageColors`; this helper does not rank its recommendations.
- *
- * The extraction is two calls: `QuantizerCelebi` reduces the pixels to a palette
- * with populations — our deterministic port of it (`lib/quantize.ts`), since the
- * library's starts its k-means from `Math.random` and the same picture offered
- * different colours on every read — and `Score`'s arithmetic ranks them as
- * theme sources (`scoreClusters` / `monetPicks`, a port so the chroma floor is
- * ours to set; the arithmetic is quoted below and held to the library's answers
- * in `scripts/testPalette.mjs`):
- *
- *   - proportion contributes `proportion × 100 × WEIGHT_PROPORTION` (0.7),
- *     where the proportion is a 30° hue-neighbourhood share — a colour is
- *     credited for the company it keeps.
- *   - chroma contributes `(chroma − TARGET_CHROMA) × w`, and **`w` is
- *     asymmetric**: 0.3 above the target of 48, 0.1 below it.
- *   - the filter drops `chroma < THEME_MIN_CHROMA` (15, see below) **and**
- *     `proportion ≤ CUTOFF_EXCITED_PROPORTION` (0.01) — the second one is the
- *     trap below.
- *   - the hue spread is a **sweep**, 90° down to 15°: the first bar that yields
- *     `desired` candidates wins; if none does, it returns **fewer**.
- *
- * **The guard is the empty-result case: AOSP's answer is a colour that is not
- * in the picture** — when the filter leaves nothing, `Score` returns its own
- * fallback (Google Blue), which here would silently paint the app bar a blue
- * nobody chose. A chroma-only test was never sufficient: the 0.01 proportion
- * cutoff is reachable with plenty of chroma present (a small saturated subject
- * in a large frame). The port needs no such test — it can only ever name a
- * cluster of this picture — and where nothing survives, the image's own most
- * populous tones are offered instead, 12 tones apart — a greyscale photograph
- * has a perfectly good theme here, since `rampChroma` tapers its floor away.
- *
- * **Monet decides the first four; the picture can offer four more** (four
- * options were too few, and a picture whose four all read as muddy left nothing worth taking).
- * Past `MONET_SEEDS`, `morePictureColours` fills the rest from the same quantised clusters —
- * still colours in the picture, never a style's transform of one.
- *
- * **Every offered colour defines a hue — chroma 15, not Monet's 5 — and that is what keeps two
- * crops of one picture on one answer.** A sketch on tinted paper is mostly one near-white cluster,
- * and at chroma 5 it sat on Monet's line: in one crop it passed and, on sheer share, took a place
- * in the four (`#f5f4fa`, the paper, offered as a theme); in a crop 5% smaller it did not, and the
- * hue sweep reshuffled the other three around the gap. At 15 the paper is never a candidate, so
- * neither crop's four depends on it (the owner's 111.png and 222.png). The shares stay the whole
- * picture's, as Monet counts them; a picture with no colour at 15 falls back to Monet's own 5.
- *
- * The caller downsamples; see `SAMPLE_AREA` in `lib/paletteLazy.ts`.
- */
-export function sourceColorsFromPixels(pixels: Uint8ClampedArray, desired = MONET_SEEDS): string[] {
-  /* ARGB, and only the opaque pixels: a transparent PNG's empty region is not a
-     colour, and quantising it drags every candidate toward the clear colour. */
-  const argb: number[] = [];
-  for (let i = 0; i < pixels.length; i += 4) {
-    if (pixels[i + 3] < 255) continue;
-    argb.push((255 << 24) | (pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2]);
-  }
-  if (argb.length === 0) return [];
-  const quantised = quantizeCelebi(argb, 128);
-
-  /* Monet's ranking over the colours that define a hue, then the picture's other colours; only
-     a picture with no such colour at all falls back to Monet's own chroma floor. See the header. */
-  const scored = scoreClusters(quantised);
-  const monet = Math.min(desired, MONET_SEEDS);
-  let ranked = monetPicks(scored, monet, THEME_MIN_CHROMA);
-  if (ranked.length === 0) ranked = monetPicks(scored, monet, MONET_MIN_CHROMA);
-  if (ranked.length > 0) {
-    const seeds = [...ranked, ...morePictureColours(scored, ranked, desired - ranked.length)];
-    return seeds.map((n) => hexFromArgb(n).toLowerCase());
-  }
-
-  const byPopulation = [...quantised.entries()].sort((a, b) => b[1] - a[1]);
-  const picked: Hct[] = [];
-  for (const [n] of byPopulation) {
-    const hct = Hct.fromInt(n);
-    if (picked.some((p) => Math.abs(p.tone - hct.tone) < 12)) continue;
-    picked.push(hct);
-    if (picked.length >= desired) break;
-  }
-  return picked.map((h) => hexFromArgb(h.toInt()).toLowerCase());
-}
-
-/** AOSP's `MAX_SEED_COLORS`, Monet's cap in `ColorScheme.getSeedColors`: the options it ranks. */
-export const MONET_SEEDS = 4;
-
-/* `Score`'s own arithmetic (`score.js`; its constants are private statics there), ported so the
-   chroma floor is ours to set: a colour is credited for its 30° hue neighbourhood's share of the
-   picture and for chroma past the A1 target. `scripts/testPalette.mjs` holds the port to the
-   library's answers at Monet's own floor. */
-const TARGET_CHROMA = 48;
-const WEIGHT_PROPORTION = 0.7;
-const WEIGHT_CHROMA_ABOVE = 0.3;
-const WEIGHT_CHROMA_BELOW = 0.1;
-const CUTOFF_EXCITED_PROPORTION = 0.01;
-/** Monet's own chroma floor — here only the fallback for a picture with no colour at 15. */
-export const MONET_MIN_CHROMA = 5;
-/** An offered colour must define a hue: the bar a built-in theme's fill meets (ASSERTION 4). */
-export const THEME_MIN_CHROMA = 15;
-/** An extra must cover a visible share of the picture, so one stray cluster's colour is not offered. */
-const EXTRA_MIN_SHARE = 0.002;
-/** Two options of one hue are two options only this far apart in tone. */
-const EXTRA_TONE_GAP = 12;
-/** `Score`'s own floor for two options' hue difference. */
-const EXTRA_HUE_GAP = 15;
-
-export interface ScoredCluster {
-  argb: number;
-  hct: Hct;
-  /** The cluster's own share of the picture. */
-  share: number;
-  /** Its 30° hue neighbourhood's share — what `Score` calls the proportion. */
-  proportion: number;
-  score: number;
-}
-
-/** Every cluster, scored as `Score` scores it and sorted best first (stable, as `Score` sorts). */
-export function scoreClusters(quantised: Map<number, number>): ScoredCluster[] {
-  let total = 0;
-  for (const population of quantised.values()) total += population;
-  const clusters = [...quantised].map(([argb, population]) => ({ argb, share: population / total, hct: Hct.fromInt(argb) }));
-  const hueShare = new Array<number>(360).fill(0);
-  for (const { hct, share } of clusters) hueShare[Math.floor(hct.hue) % 360] += share;
-  const neighbourhood = new Array<number>(360).fill(0);
-  for (let hue = 0; hue < 360; hue++) {
-    for (let i = hue - 14; i < hue + 16; i++) neighbourhood[(i + 360) % 360] += hueShare[hue];
-  }
-  return clusters
-    .map((cluster) => {
-      const { chroma, hue } = cluster.hct;
-      const proportion = neighbourhood[Math.round(hue) % 360];
-      const weight = chroma < TARGET_CHROMA ? WEIGHT_CHROMA_BELOW : WEIGHT_CHROMA_ABOVE;
-      return { ...cluster, proportion, score: proportion * 100 * WEIGHT_PROPORTION + (chroma - TARGET_CHROMA) * weight };
-    })
-    .sort((a, b) => b.score - a.score);
-}
-
-/**
- * Monet's picks: `Score`'s filter at the given chroma floor, then its sweep — the largest hue
- * difference, 90° down to 15°, at which `desired` candidates exist, or the 15° yield if none. Only
- * ever colours of the picture: where nothing passes the answer is empty, never Google Blue.
- */
-export function monetPicks(scored: readonly ScoredCluster[], desired: number, minChroma: number): number[] {
-  const passing = scored.filter(({ hct, proportion }) => hct.chroma >= minChroma && proportion > CUTOFF_EXCITED_PROPORTION);
-  let chosen: ScoredCluster[] = [];
-  for (let difference = 90; difference >= 15; difference--) {
-    chosen = [];
-    for (const cluster of passing) {
-      if (!chosen.some((other) => differenceDegrees(cluster.hct.hue, other.hct.hue) < difference)) chosen.push(cluster);
-      if (chosen.length >= desired) break;
-    }
-    if (chosen.length >= desired) break;
-  }
-  return chosen.map(({ argb }) => argb);
-}
-
-/**
- * Up to `count` more colours out of the picture, after Monet's own: ranked by `Score`'s arithmetic
- * without its 1% neighbourhood cutoff — the rule that kept a small vivid subject (an eye, a flower,
- * a ribbon) out of the four, and often the colour worth theming on — and floored instead at a real
- * hue and a visible share. First a hue the options do not have yet, then a clearly lighter or
- * darker tone of one they have (a deep and a pale pink are two themes), so a one-hue picture can
- * still offer choices without offering the same colour twice.
- */
-function morePictureColours(scored: readonly ScoredCluster[], chosen: readonly number[], count: number): number[] {
-  if (count <= 0) return [];
-  const ranked = scored.filter(
-    ({ argb, hct, share }) => hct.chroma >= THEME_MIN_CHROMA && share >= EXTRA_MIN_SHARE && !chosen.includes(argb),
-  );
-  const taken = chosen.map((argb) => Hct.fromInt(argb));
-  const newHue = (hct: Hct) => taken.every((t) => differenceDegrees(hct.hue, t.hue) >= EXTRA_HUE_GAP);
-  const newTone = (hct: Hct) =>
-    taken.every((t) => differenceDegrees(hct.hue, t.hue) >= EXTRA_HUE_GAP || Math.abs(hct.tone - t.tone) >= EXTRA_TONE_GAP);
-  const picked: number[] = [];
-  for (const accepts of [newHue, newTone]) {
-    for (const { argb, hct } of ranked) {
-      if (picked.length >= count) return picked;
-      if (picked.includes(argb) || !accepts(hct)) continue;
-      picked.push(argb);
-      taken.push(hct);
-    }
-  }
-  return picked;
-}
 
 /**
  * The hue gap under which a second colour stops showing at container tone: two

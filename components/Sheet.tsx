@@ -2,21 +2,16 @@
 /* `'use no memo'` for the same reason `lib/motion.ts` carries it: this component passes a
    hand-tuned `useGSAP` dependency list and deliberately omits `revertOnUpdate`, so it sits on the
    one path where a change in memoised identity changes when the GSAP context is torn down. Lift
-   it with the tab and hero probes as guardrails. */'use no memo';
+   it with the tab and hero probes as guardrails. */ 'use no memo';
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Observer, gsap, spring, useGSAP } from '@/lib/motion';
 import { motionTier } from '@/lib/appearance';
 import { SPRING_MS } from '@/lib/spring';
-import { cn } from '@/lib/utils';
-import {
-  useExitAnimation,
-  useOverlayLayer,
-  useMounted,
-  useScrollLock,
-  OverlayLayerContext,
-} from '@/lib/overlay';
+import { clamp, cn } from '@/lib/utils';
+import ScrollArea from './ScrollArea';
+import { useExitAnimation, useOverlayLayer, useMounted, useScrollLock, OverlayLayerContext } from '@/lib/overlay';
 
 interface SheetProps {
   isOpen: boolean;
@@ -33,6 +28,8 @@ interface SheetProps {
   /** Whether the system/browser Back closes the sheet (`lib/historyLayers.ts`). On by default. */
   closeOnBack?: boolean;
   bodyClassName?: string;
+  /** Disable scrolling on the sheet body when an inner child owns scrolling. */
+  bodyScrollable?: boolean;
   className?: string;
   /** Hide the drag handle for a sheet that is not draggable (rare). */
   hideHandle?: boolean;
@@ -48,7 +45,8 @@ interface SheetProps {
 const COMMIT_RATIO = 0.35;
 /** px/s past which a flick dismisses regardless of distance travelled. */
 const FLICK_VELOCITY = 500;
-/** Must match the exit tween below — the panel stays mounted this long. */
+/** The longest exit clock — the scrim's DefaultEffects fade (the panel leaves sooner, on
+ * FastEffects) — so the sheet stays mounted until both have gone. */
 const EXIT_MS = SPRING_MS.defaultEffects;
 
 /**
@@ -58,10 +56,10 @@ const EXIT_MS = SPRING_MS.defaultEffects;
  *
  * - **Shape.** `rounded-t-2xl` (28dp) on the two visible corners, none on the two
  *   flush with the screen edge — the shape scale's dialog/sheet step.
- * - **Motion.** `default-effects` (the spring `ModalBottomSheet.kt` assigns) in both
- *   directions and on the scrim too — a sheet moving on a position is component
- *   motion, and *effects* rather than spatial because a panel that overshoots on
- *   the way out bounces back into view. GSAP owns the transform for the whole
+ * - **Motion.** Compose's `ModalBottomSheet` pair: it arrives on **DefaultSpatial**
+ *   (its overshoot past the bottom edge lands on `edge-skirt-b`, so no gap opens),
+ *   leaves (and dismisses from drag) on **FastEffects**, and settles back open on
+ *   **DefaultSpatial** (`anchoredDraggableMotion`); the scrim fades on DefaultEffects. GSAP owns the transform for the whole
  *   lifetime rather than CSS keyframes, because the drag below writes the same
  *   property — two owners meant a released drag snapped back to zero before the
  *   exit keyframe could take it down.
@@ -86,6 +84,7 @@ export default function Sheet({
   closeOnEscape = true,
   closeOnBack = true,
   bodyClassName = '',
+  bodyScrollable = true,
   className = '',
   hideHandle = false,
   onExited,
@@ -107,7 +106,10 @@ export default function Sheet({
   const placedPanel = useRef<HTMLDivElement | null>(null);
   const enterFrame = useRef(0);
   const scrimRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const pressOnScrim = useRef(false);
+  const swipedClosed = useRef(false);
   const titleId = useId();
 
   useScrollLock(isOpen);
@@ -142,8 +144,7 @@ export default function Sheet({
     if (changed) interrupt.current?.();
   });
 
-  /* Enter and exit, on `default-effects` both ways — the spring
-   * `ModalBottomSheet.kt` assigns.
+  /* Enter on DefaultSpatial, exit on FastEffects — the pair `BottomSheet.kt` assigns.
    *
    * `overwrite: true` rather than `revertOnUpdate`: reverting would restore the
    * panel to its unanimated position — which for the enter tween is off-screen —
@@ -162,6 +163,9 @@ export default function Sheet({
       }
       if (!panel) return;
 
+      if (isOpen) swipedClosed.current = false;
+      if (!isOpen && swipedClosed.current) return;
+
       /* Seed only a newly mounted surface. Reopening during its exit keeps the
          current pose; a fromTo here sent it back to the bottom edge first. */
       if (placedPanel.current !== panel) {
@@ -178,8 +182,8 @@ export default function Sheet({
         return;
       }
 
-      /* The reduced tier rises like the standard one. `defaultEffects` is
-         critically damped (no overshoot to remove), and a panel that appears in
+      /* The reduced tier rises like the standard one (its spatial spring loses the overshoot,
+         `spring()`), and a panel that appears in
          the middle of the screen without arriving from anywhere reads as a
          dialog — the travel *is* what says which edge it belongs to.
 
@@ -190,10 +194,15 @@ export default function Sheet({
          first frame the browser can produce, a stall only delays the travel. */
       const start = contextSafe!(() => {
         enterFrame.current = 0;
-        gsap.to(panel, { y: isOpen ? 0 : '100%', ...spring('defaultEffects', 'overlay'), overwrite: true });
+        /* Compose's pair (`BottomSheet.kt` / the side sheet): the panel arrives on DefaultSpatial
+           (`showMotion`) — its ~1.5% overshoot lands on the edge skirt, never a gap — and leaves
+           on FastEffects (`hideMotion`). The scrim fades on DefaultEffects both ways, as
+           `ModalBottomSheet`'s `ScrimAlphaAnimation`. */
+        const timing = isOpen ? spring('defaultSpatial', 'overlay') : spring('fastEffects', 'overlay');
+        const scrimTiming = spring('defaultEffects', 'overlay');
+        gsap.to(panel, { y: isOpen ? 0 : '100%', ...timing, overwrite: true });
         /* The panel's clock: the scrim is the other half of this same movement. */
-        if (scrim)
-          gsap.to(scrim, { opacity: isOpen ? 1 : 0, ...spring('defaultEffects', 'overlay'), overwrite: true });
+        if (scrim) gsap.to(scrim, { opacity: isOpen ? 1 : 0, ...scrimTiming, overwrite: true });
       });
       if (isOpen) enterFrame.current = requestAnimationFrame(start);
       else start();
@@ -230,6 +239,12 @@ export default function Sheet({
         if (scrim) gsap.set(scrim, { opacity: height > 0 ? 1 - y / height : 1 });
       });
 
+      const readRenderedY = () => {
+        const matrix = getComputedStyle(panel).transform;
+        if (!matrix || matrix === 'none') return 0;
+        return clamp(new DOMMatrixReadOnly(matrix).m42, 0, height);
+      };
+
       const settle = contextSafe!((dismiss: boolean) => {
         active = false;
         pending = false;
@@ -244,34 +259,35 @@ export default function Sheet({
         if (motionTier('overlay') === 'off') {
           gsap.set(panel, { y: target });
           if (scrim) gsap.set(scrim, { opacity: dismiss ? 0 : 1 });
-          if (dismiss) onCloseRef.current();
+          if (dismiss) {
+            swipedClosed.current = true;
+            onCloseRef.current();
+          }
           return;
         }
 
-        /* One spring per direction, and **no distance-scaled duration** — a spring
-           already covers a shorter remaining distance in less time, so scaling
-           its clock as well double-counts. `default-effects` on a dismiss (a
-           panel that overshoots on the way out bounces back into view) and
-           `default-spatial` on a settle-back, the split `NavigationDrawer.kt`
-           makes for a drag release. */
-        const release = spring(dismiss ? 'defaultEffects' : 'defaultSpatial', 'overlay');
+        const panelRelease = dismiss ? spring('fastEffects', 'overlay') : spring('defaultSpatial', 'overlay');
+        const scrimRelease = spring('defaultEffects', 'overlay');
 
         if (scrim)
           gsap.to(scrim, {
             opacity: dismiss ? 0 : 1,
-            ...release,
+            ...scrimRelease,
             overwrite: true,
           });
 
         gsap.to(panel, {
           y: target,
-          ...release,
+          ...panelRelease,
           overwrite: true,
           onComplete: () => {
             /* Only tell React once the panel has actually left. Calling it at
                release would flip `isOpen`, and the exit tween above would then
                start a second, competing animation from wherever the finger was. */
-            if (dismiss) onCloseRef.current();
+            if (dismiss) {
+              swipedClosed.current = true;
+              onCloseRef.current();
+            }
           },
         });
       });
@@ -308,12 +324,12 @@ export default function Sheet({
             if (self.axis === 'y') {
               height = panel.offsetHeight;
               if (height <= 0) return;
-              /* The finger takes over from an entrance or a previous release.
-                 Stop those clocks before writing positions, and preserve the
-                 current offset so grabbing a moving sheet does not snap it home. */
-              originY = Number(gsap.getProperty(panel, 'y')) || 0;
+              /* Read the live rendered pixel offset via DOMMatrixReadOnly so grabbing a sheet
+                 mid-entrance (when GSAP holds a percentage y) never returns NaN and snaps to 0. */
+              originY = readRenderedY();
               gsap.killTweensOf(panel);
               if (scrimRef.current) gsap.killTweensOf(scrimRef.current);
+              gsap.set(panel, { yPercent: 0, y: originY });
               active = true;
               pending = false;
             } else if (self.axis === 'x') {
@@ -331,7 +347,7 @@ export default function Sheet({
         onDragEnd: (self) => {
           pending = false;
           if (!active) return;
-          const y = (gsap.getProperty(panel, 'y') as number) || 0;
+          const y = readRenderedY();
           const flick = self.velocityY > FLICK_VELOCITY;
           settle(flick || y / height > COMMIT_RATIO);
         },
@@ -345,84 +361,123 @@ export default function Sheet({
     { dependencies: [rendering], revertOnUpdate: true },
   );
 
+  useEffect(() => {
+    if (!mounted || !rendering) return;
+    const body = bodyRef.current;
+    if (!body) return;
+    const update = () => headerRef.current?.toggleAttribute('data-divided', body.scrollTop > 0);
+    body.addEventListener('scroll', update, { passive: true });
+    update();
+    return () => body.removeEventListener('scroll', update);
+  }, [mounted, rendering, hideHandle, title]);
+
   if (!mounted || !rendering) return null;
 
   return createPortal(
     <OverlayLayerContext.Provider value={layer}>
-    <div
-      style={layer.depth ? { zIndex: `calc(var(--z-dialog) + ${layer.depth})` } : undefined}
-      /* A sheet is a dialog that docks to the bottom edge, so it shares the
+      <div
+        style={layer.depth ? { zIndex: `calc(var(--z-dialog) + ${layer.depth})` } : undefined}
+        /* A sheet is a dialog that docks to the bottom edge, so it shares the
          dialog layer — see the stacking-order block in globals.css. */
-      className={cn('fixed inset-0 flex flex-col justify-end z-dialog')}
-      /* `inert` while leaving — same reason as `Modal`'s: the panel outlives its
+        className={cn('fixed inset-0 flex flex-col justify-end z-dialog')}
+        onPointerDown={(event) => {
+          pressOnScrim.current = event.target === scrimRef.current;
+        }}
+        /* `inert` while leaving — same reason as `Modal`'s: the panel outlives its
          own `isOpen` so the exit tween has a target, and `pointer-events` alone
          would leave a focusable, screen-reader-visible subtree on screen for
          those 200ms. */
-      inert={!isOpen}
-    >
-      <div
-        ref={scrimRef}
-        className="bg-scrim-veil absolute inset-0"
-        onClick={closeOnOverlayClick ? handleClose : undefined}
-      />
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={title ? titleId : undefined}
-        aria-label={title ? undefined : (ariaLabel ?? '对话框')}
-        tabIndex={-1}
-        className={cn(
-          'relative flex w-full flex-col overflow-hidden focus-visible:outline-hidden',
-          /* `shadow-e1`, not `e3`: M3 puts the modal bottom sheet at elevation
-             level 1. Level 3 is the dialog/FAB/search step — a heavier shadow
-             than the thing a sheet is a quieter alternative to. */
-          'bg-surface-container-low text-on-surface rounded-t-2xl shadow-e1',
-          // A sheet on a tablet or a desktop window should not run the whole
-          // width of a 1600px screen; it stays a phone-width dock, centred.
-          'mx-auto sm:max-w-lg',
-          maxHeight,
-          className,
-        )}
+        inert={!isOpen}
       >
-        {!hideHandle && (
-          /* M3's drag handle: a 32×4dp bar in `on-surface-variant`, inside a 48dp
-             touch strip — the spec's unmodified `OnSurfaceVariant` (no alpha) at
-             the touch-target floor, so the one affordance telling a phone user
-             this panel can be pushed back down is at full strength. */
-          /* No browser touch action on the strip or the title: the drag is the
-             sheet's, and a downward pan that reached the browser as well would start
-             its overscroll glow or pull-to-refresh under the finger. */
-          <div className="flex h-12 shrink-0 touch-none items-center justify-center" aria-hidden="true">
-            <span className="bg-on-surface-variant h-1 w-8 rounded-full" />
-          </div>
-        )}
-        {title && (
-          <h2 id={titleId} className="text-title-l text-on-surface shrink-0 touch-none px-6 pt-1 pb-3">
-            {title}
-          </h2>
-        )}
         <div
-          ref={bodyRef}
-          /* `data-app-scroll-container`, like `Modal`'s body: this is the box that
-             scrolls, so anything inside that wants to scroll to an element has to
-             find this rather than the page behind the sheet. */
-          data-app-scroll-container
-          /* Overscroll is contained: a list that reaches its end keeps the rest of
-             the fling rather than handing it to the page (or the browser) beneath. */
+          ref={scrimRef}
+          className="bg-scrim-veil absolute inset-0"
+          onClick={
+            closeOnOverlayClick
+              ? () => {
+                  const started = pressOnScrim.current;
+                  pressOnScrim.current = false;
+                  if (started) handleClose();
+                }
+              : undefined
+          }
+        />
+        <div
+          ref={panelRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={title ? titleId : undefined}
+          aria-label={title ? undefined : (ariaLabel ?? '对话框')}
+          tabIndex={-1}
           className={cn(
-            'popover-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-y-contain',
-            bodyClassName || 'px-6',
+            'relative flex w-full flex-col overflow-hidden focus-visible:outline-hidden',
+            /* M3 puts the modal bottom sheet at elevation level 1 (`edge-skirt-b` carries
+             `--shadow-e1` alongside the bottom skirt). Level 3 is the dialog/FAB/search
+             step — a heavier shadow than the thing a sheet is a quieter alternative to. */
+            'bg-surface-container-low text-on-surface rounded-t-2xl edge-skirt-b forced-boundary',
+            // A sheet on a tablet or a desktop window should not run the whole
+            // width of a 1600px screen; it stays a phone-width dock, centred.
+            'mx-auto sm:max-w-lg',
+            maxHeight,
+            className,
           )}
         >
-          {children}
-        </div>
-        {/* The dock sits against the screen edge, so it owns the home-indicator
+          {(!hideHandle || title) && (
+            <div
+              ref={headerRef}
+              className="relative shrink-0 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:transition-[background-color] after:spring-fast-effects data-divided:after:bg-outline-variant"
+            >
+              {!hideHandle && (
+                /* M3's drag handle: a 32×4dp bar in `on-surface-variant`, inside a 48dp
+                 touch strip — the spec's unmodified `OnSurfaceVariant` (no alpha) at
+                 the touch-target floor, so the one affordance telling a phone user
+                 this panel can be pushed back down is at full strength. */
+                /* No browser touch action on the strip or the title: the drag is the
+                 sheet's, and a downward pan that reached the browser as well would start
+                 its overscroll glow or pull-to-refresh under the finger. */
+                <div className="flex h-12 shrink-0 touch-none items-center justify-center" aria-hidden="true">
+                  <span className="bg-on-surface-variant h-1 w-8 rounded-full" />
+                </div>
+              )}
+              {title && (
+                <h2
+                  id={titleId}
+                  className={cn(
+                    'text-title-l text-on-surface min-w-0 shrink-0 touch-none wrap-anywhere px-6 pb-2',
+                    hideHandle ? 'pt-6' : 'pt-1',
+                  )}
+                >
+                  {title}
+                </h2>
+              )}
+            </div>
+          )}
+          <ScrollArea
+            axis="both"
+            enabled={bodyScrollable}
+            className="os-slot-overlay flex min-h-0 flex-1 flex-col"
+            slotProps={{ 'data-os-round-top': hideHandle && !title ? '' : undefined }}
+            viewportRef={bodyRef}
+            /* `data-app-scroll-container`, like `Modal`'s body: this is the box that
+             scrolls, so anything inside that wants to scroll to an element has to
+             find this rather than the page behind the sheet. */
+            viewportProps={{ 'data-app-scroll-container': '' }}
+            /* Overscroll is contained: a list that reaches its end keeps the rest of
+             the fling rather than handing it to the page (or the browser) beneath. */
+            viewportClassName={cn(
+              'popover-scrollbar min-h-0 flex-1',
+              bodyScrollable ? 'overflow-y-auto overscroll-y-contain' : 'overflow-hidden',
+              bodyClassName || cn('px-6', !hideHandle || title ? 'pt-2' : 'pt-6'),
+            )}
+          >
+            {children}
+          </ScrollArea>
+          {/* The dock sits against the screen edge, so it owns the home-indicator
             inset. `max()` rather than a flat value: on a device with no inset
             the sheet would otherwise carry 34px of dead space. */}
-        <div className="h-[max(1rem,env(safe-area-inset-bottom))] shrink-0" />
+          <div className="h-[max(1rem,env(safe-area-inset-bottom))] shrink-0" />
+        </div>
       </div>
-    </div>
     </OverlayLayerContext.Provider>,
     document.body,
   );

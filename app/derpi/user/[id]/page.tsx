@@ -1,7 +1,6 @@
 'use client';
 
 import { use, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   MdChatBubbleOutline,
@@ -38,7 +37,7 @@ import FailedTurnHold from '@/components/FailedTurnHold';
 import PageBack from '@/components/PageBack';
 import SectionHeading from '@/components/SectionHeading';
 import Button from '@/components/Button';
-import { buttonClasses } from '@/components/buttonStyles';
+import ButtonLink from '@/components/ButtonLink';
 import { useTooltip } from '@/components/Tooltip';
 import DerpiDescription from './DerpiDescription';
 import { derpiFallbackUrl, derpiProfileUrl } from './derpiLinks';
@@ -59,7 +58,7 @@ function ProfileStats({ profile }: { profile: DerpiProfileUser | undefined }) {
           {profile ? (
             <span className="text-title-m tabular-nums text-on-surface">{formatCount(value)}</span>
           ) : (
-            <Skeleton className="h-6 w-[1ch] text-title-m" />
+            <Skeleton className="h-6 w-9" />
           )}
           <span>{label}</span>
         </div>
@@ -81,14 +80,15 @@ function Award({ award }: { award: DerpiProfileAward }) {
   if (!src) return null;
   return (
     <li className="flex">
-      {/* eslint-disable-next-line @next/next/no-img-element -- remote award artwork, an SVG off the optimizer's whitelist */}
-      <img
-        ref={anchorRef as React.RefObject<HTMLImageElement | null>}
+      <span
+        ref={anchorRef as React.RefObject<HTMLSpanElement | null>}
         {...anchorProps}
-        src={src}
-        alt={title}
-        className="h-8 rounded-xs"
-      />
+        tabIndex={0}
+        className="touch-target inline-flex min-w-8 items-center justify-center rounded-xs focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element -- remote award artwork, an SVG off the optimizer's whitelist */}
+        <img src={src} alt={title} className="h-8 rounded-xs" />
+      </span>
       {tooltip}
     </li>
   );
@@ -116,7 +116,11 @@ export default function DerpiUserPage({ params }: { params: Promise<{ id: string
  * their count is labelled as the filtered one beside the account's own total (R7-022). A numeric
  * route id is the account id, and the grid's read starts beside the profile's rather than after it.
  */
-function DerpiUserContent({ userId, contentFilter, scope }: {
+function DerpiUserContent({
+  userId,
+  contentFilter,
+  scope,
+}: {
   userId: string;
   contentFilter: ReturnType<typeof parseContentFilter>;
   scope: string;
@@ -161,7 +165,15 @@ function DerpiUserContent({ userId, contentFilter, scope }: {
     async (target: number) =>
       accountId === null
         ? []
-        : (await derpiUserUploads.read({ id: accountId, page: target, perPage: PER_PAGE, contentFilter, fp })).images.map((image) => image.id),
+        : (
+            await derpiUserUploads.read({
+              id: accountId,
+              page: target,
+              perPage: PER_PAGE,
+              contentFilter,
+              fp,
+            })
+          ).images.map((image) => image.id),
     [accountId, contentFilter, fp],
   );
   const reveal = useListReveal(readPage, uploadsPage, setUploadsPage, () => grid);
@@ -177,7 +189,13 @@ function DerpiUserContent({ userId, contentFilter, scope }: {
             current: { ids: images.map((image) => image.id), previews: images, totalPages },
             pageSize: PER_PAGE,
             fetchPage: async (target) => {
-              const result = await derpiUserUploads.read({ id: accountId, page: target, perPage: PER_PAGE, contentFilter, fp });
+              const result = await derpiUserUploads.read({
+                id: accountId,
+                page: target,
+                perPage: PER_PAGE,
+                contentFilter,
+                fp,
+              });
               return {
                 ids: result.images.map((image) => image.id),
                 previews: result.images,
@@ -200,12 +218,11 @@ function DerpiUserContent({ userId, contentFilter, scope }: {
             fill
             icon={<MdPersonOff size={ICON.display} />}
             title="用户不存在"
-            description="这个 Derpibooru 账户不存在，或者链接本来就不对。"
+            description="此 Derpibooru 账号不存在或链接地址有误"
             action={
-              <Link scroll={false} href="/" className={buttonClasses({ variant: 'filled' })}>
-                <MdHome aria-hidden="true" />
+              <ButtonLink href="/" variant="filled" icon={<MdHome />}>
                 回到首页
-              </Link>
+              </ButtonLink>
             }
           />
         ) : (
@@ -219,15 +236,16 @@ function DerpiUserContent({ userId, contentFilter, scope }: {
             onRetry={isRetryable(profileRead.error) ? profileRead.refresh : undefined}
             action={
               isRetryable(profileRead.error) ? undefined : (
-                <a
+                <ButtonLink
                   href={derpiFallbackUrl(userId)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className={buttonClasses({ variant: 'filled' })}
+                  variant="filled"
+                  prefetch={false}
+                  icon={<MdOpenInNew />}
                 >
-                  <MdOpenInNew aria-hidden="true" />
-                  <span className="min-w-0 truncate">在 Derpibooru 查看</span>
-                </a>
+                  在 Derpibooru 查看
+                </ButtonLink>
               )
             }
           />
@@ -246,14 +264,14 @@ function DerpiUserContent({ userId, contentFilter, scope }: {
       <PageBack onClick={handleBack} />
       {/* No entrance animation: the route transition already fades this page in. */}
       <div className="@container mx-auto max-w-5xl" data-page-loading={profile ? undefined : ''}>
-        <div className="pb-8 page-back-room-5xl">
+        <div className="page-back-room-5xl">
           <div className="flex items-center gap-4">
             <div className="shrink-0">
               {profile ? (
                 /* The page's largest early paint: eager, at high priority (R1-028). */
-                <Avatar src={avatarUrl} name={profile.name} size="hero" priority className="border-4 border-surface" />
+                <Avatar src={avatarUrl} name={profile.name} size="hero" priority />
               ) : (
-                <Skeleton className="size-24 rounded-full border-4 border-surface sm:size-32" />
+                <Skeleton className="size-24 rounded-full sm:size-32" />
               )}
             </div>
             <div className="min-w-0 flex-1">
@@ -269,7 +287,7 @@ function DerpiUserContent({ userId, contentFilter, scope }: {
                 {profile ? (
                   <>
                     <span className="min-w-0 max-w-full wrap-anywhere">{profile.name}</span>
-                    <span className="text-body-m text-on-surface-variant">#{profile.id}</span>
+                    <span className="text-body-m tabular-nums text-on-surface-variant">#{profile.id}</span>
                   </>
                 ) : (
                   'Derpibooru 用户'
@@ -305,23 +323,28 @@ function DerpiUserContent({ userId, contentFilter, scope }: {
             {profile ? (
               <>
                 <Button
-                  onClick={() => uploaderQuery && router.push(`/search?q=${encodeURIComponent(uploaderQuery)}`, { scroll: false })}
+                  onClick={() =>
+                    uploaderQuery && router.push(`/search?q=${encodeURIComponent(uploaderQuery)}`, { scroll: false })
+                  }
                   variant="filled"
                   size="lg"
                   className="@lg:flex-1"
                   icon={<MdSearch />}
                 >
-                  搜索 TA 的作品
+                  搜索该用户的作品
                 </Button>
-                <a
+                <ButtonLink
                   href={derpiProfileUrl(profile)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className={buttonClasses({ variant: 'tonal', size: 'lg', className: '@lg:flex-1' })}
+                  variant="tonal"
+                  size="lg"
+                  className="@lg:flex-1"
+                  prefetch={false}
+                  icon={<MdOpenInNew />}
                 >
-                  <MdOpenInNew aria-hidden="true" />
-                  <span className="min-w-0 truncate">在 Derpibooru 查看主页</span>
-                </a>
+                  在 Derpibooru 查看主页
+                </ButtonLink>
               </>
             ) : (
               <>
@@ -352,14 +375,18 @@ function DerpiUserContent({ userId, contentFilter, scope }: {
                   onRetry={isRetryable(uploadsRead.error) ? uploadsRead.refresh : undefined}
                 />
               ) : (
-                <ImageGridSkeleton count={PER_PAGE} />
+                <ImageGridSkeleton />
               )
             ) : uploadsRead.data.images.length === 0 && !uploadsRead.isPrevious ? (
               uploadsPage > 1 ? (
                 <EmptyState
                   size="pane"
-                  title="这一页没有图片"
-                  action={<Button variant="tonal" onClick={() => setUploadsPage(1)}>回到第一页</Button>}
+                  title="此页没有图片"
+                  action={
+                    <Button variant="tonal" onClick={() => setUploadsPage(1)}>
+                      回到第一页
+                    </Button>
+                  }
                 />
               ) : (
                 <EmptyState
@@ -367,9 +394,7 @@ function DerpiUserContent({ userId, contentFilter, scope }: {
                   icon={<MdImage size={ICON.display} />}
                   title="暂无上传"
                   description={
-                    (profile?.uploads_count ?? 0) > 0
-                      ? '在当前的内容筛选设置下，该用户没有可显示的图片'
-                      : '该用户尚未上传任何图片'
+                    (profile?.uploads_count ?? 0) > 0 ? '在当前内容筛选设置下，该用户没有可显示的图片' : undefined
                   }
                 />
               )
@@ -389,8 +414,8 @@ function DerpiUserContent({ userId, contentFilter, scope }: {
                 )}
                 <div
                   ref={setRows}
-                  className={`transition-opacity duration-standard ease-[var(--ease-standard)] ${
-                    uploadsRead.isLoading ? 'pointer-events-none opacity-50' : 'opacity-100'
+                  className={`transition-opacity spring-default-effects ${
+                    uploadsRead.isLoading ? 'paging-dim' : 'opacity-100'
                   }`}
                 >
                   <MasonryGrid images={uploadsRead.data.images} sequence={sequence} listKey={listKey} />
@@ -402,7 +427,13 @@ function DerpiUserContent({ userId, contentFilter, scope }: {
                     onPageChange={setUploadsPage}
                     onPrefetchPage={(next) =>
                       accountId !== null &&
-                      derpiUserUploads.prefetch({ id: accountId, page: next, perPage: PER_PAGE, contentFilter, fp })
+                      derpiUserUploads.prefetch({
+                        id: accountId,
+                        page: next,
+                        perPage: PER_PAGE,
+                        contentFilter,
+                        fp,
+                      })
                     }
                     disabled={uploadsRead.isLoading}
                   />

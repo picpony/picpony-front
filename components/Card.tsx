@@ -25,20 +25,19 @@ interface CardAppearanceProps {
  * always renders a button; a card containing its own controls stays a plain div.
  * The state layer and ripple provide press feedback without moving its bounds.
  */
-type CardProps = CardAppearanceProps & (
-  | (Omit<HTMLAttributes<HTMLDivElement>, 'children'> & {
-      as?: 'div';
-      interactive?: false;
-    })
-  | (Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & (
-      | { as: 'button'; interactive?: boolean }
-      | { as?: undefined; interactive: true }
-    ))
-  | (Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'children'> & {
-      as: 'a';
-      interactive?: boolean;
-    })
-);
+type CardProps = CardAppearanceProps &
+  (
+    | (Omit<HTMLAttributes<HTMLDivElement>, 'children'> & {
+        as?: 'div';
+        interactive?: false;
+      })
+    | (Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> &
+        ({ as: 'button'; interactive?: boolean } | { as?: undefined; interactive: true }))
+    | (Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'children'> & {
+        as: 'a';
+        interactive?: boolean;
+      })
+  );
 
 /**
  * The one card surface.
@@ -47,7 +46,7 @@ type CardProps = CardAppearanceProps & (
  * cast a decorative shadow; floating overlays own their own elevation.
  *
  * Each variant's container tone is M3's own, not a step chosen by eye; see the
- * container table in AGENTS.md for the whole set.
+ * container table in docs/design/colour.md#surface-and-media-roles.
  */
 const VARIANTS: Record<CardVariant, string> = {
   /* M3's *filled* card is `surface-container-highest` at elevation 0 — the highest
@@ -56,8 +55,8 @@ const VARIANTS: Record<CardVariant, string> = {
      variants take the system edge there (`forced-boundary`); the outlined one keeps
      its own border. */
   filled: 'bg-surface-container-highest forced-boundary',
-  // Retain the quieter tonal variant without lifting a card off the page.
-  elevated: 'bg-surface-container-low forced-boundary',
+  // Distinct quiet tonal plane over `surface` (Tone 94 light / Tone 12 dark) without shadows.
+  elevated: 'bg-surface-container forced-boundary',
   // For dense lists where filled cards would stack into one grey mass.
   outlined: 'bg-surface border border-outline-variant',
   // No surface at all — content lies directly on the page background.
@@ -71,16 +70,14 @@ const PADDINGS: Record<CardPadding, string> = {
   lg: 'p-4 sm:p-6',
 };
 
+/* Unconditional overrides stand down the control defaults so `cn` never emits competing
+   display/width utilities (e.g. `ShareCard`'s fixed width or `WelcomeTab`'s flex column). */
+const HAS_WIDTH = /(?:^|\s)w-\S+/;
+const HAS_DISPLAY =
+  /(?:^|\s)(?:block|inline-block|inline|flex|inline-flex|grid|inline-grid|table|contents|hidden)(?=\s|$)/;
+
 const Card = forwardRef<HTMLElement, CardProps>(function Card(props, ref) {
-  const {
-    variant = 'filled',
-    padding = 'md',
-    interactive = false,
-    as,
-    className = '',
-    children,
-    ...rest
-  } = props;
+  const { variant = 'filled', padding = 'md', interactive = false, as, className = '', children, ...rest } = props;
   const disabled = 'disabled' in props && props.disabled;
   const resolved = as ?? (interactive ? 'button' : 'div');
   const isButton = resolved === 'button';
@@ -96,7 +93,12 @@ const Card = forwardRef<HTMLElement, CardProps>(function Card(props, ref) {
       /* A card that is a button still reads as a card: no pill, no label role,
          and the text stays left-aligned — a button centres its content by
          default, which would re-set every paragraph inside it. */
-      isControl && 'block w-full touch-manipulation text-left focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
+      isControl &&
+        cn(
+          !HAS_DISPLAY.test(className) && 'block',
+          !HAS_WIDTH.test(className) && 'w-full',
+          'touch-manipulation text-left focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
+        ),
       /* `disabled` is typed and forwarded, so it has to *look* disabled:
          `disabled-content` is the app's one weight (38%, M3's figure), and the
          state layer comes off with it. The ripple host stays positioned while

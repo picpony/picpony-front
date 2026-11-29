@@ -5,7 +5,10 @@ export type ButtonVariant =
   | 'tonal'
   | 'surface'
   | 'accent'
+  | 'tertiary'
   | 'text'
+  | 'on-container'
+  | 'on-fill'
   | 'danger'
   | 'danger-text'
   | 'success'
@@ -28,9 +31,8 @@ export type ButtonSize = 'xs' | 'md' | 'lg';
 
 /**
  * Every variant is a container/on-container token pair, so none needs a dark
- * counterpart. Every variant carries the *same* focus ring — deliberate: a
- * focus ring answers "where is the keyboard" and must look identical on every
- * control (M3 draws it from one role for the same reason).
+ * counterpart. Ordinary controls share one focus ring; on-fill actions use an
+ * inset contrasting ring within their enclosing fill.
  *
  * **There is no outlined variant.** M3 does specify one; every use here was a
  * secondary action beside a filled primary, where a 1dp keyline reads as a
@@ -45,16 +47,24 @@ const VARIANTS: Record<ButtonVariant, string> = {
      container to the canvas, and a filled button with no edge is a word. The two text
      variants have no container to lose. */
   filled: 'bg-primary text-on-primary focus-ring forced-boundary',
-  tonal: 'bg-secondary-container text-on-secondary-container focus-ring forced-boundary',
+  tonal: 'bg-secondary-container text-on-secondary-container ripple-secondary focus-ring forced-boundary',
   // Neutral commands beside fields and dropdowns share their container material.
   surface: 'bg-surface-container-highest text-on-surface focus-ring forced-boundary',
-  accent: 'bg-primary-container text-on-primary-container focus-ring forced-boundary',
+  accent: 'bg-primary-container text-on-primary-container ripple-primary focus-ring forced-boundary',
+  // Theme accent (`tertiary-container`), matching `IconButton` `selectedTone="tertiary"` toggles.
+  tertiary: 'bg-tertiary-container text-on-tertiary-container ripple-tertiary focus-ring forced-boundary',
   text: 'bg-transparent text-on-surface-variant focus-ring',
+  // Unfilled actions inside a tinted container (`secondary-container`, `warning-container`, …)
+  // inherit the container's paired `on-*-container` ink for label, state layer and ripple alike.
+  'on-container': 'bg-transparent text-current focus-ring',
+  // Actions within a semantic fill keep its ink and draw focus inside that fill.
+  'on-fill': 'bg-transparent text-on-fill focus-ring-on-media',
   danger: 'bg-error-fill text-on-fill focus-ring forced-boundary',
   /* A destructive action that is not the primary one on its screen. A variant,
      not `variant="text"` plus a colour at the call site: `cn` is a plain join
      and would emit two colour utilities, letting Tailwind's output order pick.
-     `error`, not `error-fill` — this is ink on a surface. */
+     `error`, not `error-fill` — this is ink on a surface, and its press wave
+     follows the same `error` ink via `currentColor`. */
   'danger-text': 'bg-transparent text-error focus-ring',
   /* The confirm half of a moderation pair (通过/拒绝, 上架/下架). Takes the
      scheme-independent `*-fill` pair like `danger`: the plain text roles flip
@@ -92,12 +102,22 @@ const ICON_ONLY: Record<ButtonSize, string> = {
 /* A long label must stay inside its enclosure; an explicit cap still wins. */
 const HAS_MAX_WIDTH = /(?:^|\s)max-w-\S+/;
 
-/* **No pressed shape morph**, deliberately: M3 Expressive does specify one
-   (8dp/12dp per size), but on a pill the corner has nowhere to travel *to* that
-   reads as feedback — a 40dp pill flattening to 8dp for 137ms reads as the button
-   snapping into a different component. Press feedback here is the state layer and
-   the ripple. `border-radius` is also off the transition list below: a property
-   that never changes still costs a style recalculation to watch. */
+/* **The M3 Expressive press morph.** Under the finger a button's corners draw in —
+   `PressedContainerShape`: 8dp at the extra-small step, 12dp at the small (40dp) one, 16dp
+   at the medium (56dp) one — on the default effects spring (ζ1 k1600, ~212ms), which is what
+   `Button.kt` gives `shapeByInteraction`: "DefaultEffects is intentional here to prevent any
+   bounce in this component". A corner that overshoots reads as the button wobbling, not as
+   something pressed. The
+   pill is spelled as its exact half-height rather than `rounded-full`, because a radius
+   interpolating from an infinite value spends the whole run clamped to the pill and then
+   jumps. The press itself is `data-pressed`, written by `RippleLayer`. A call site that
+   names its own corner keeps it, and gets no morph. */
+const SHAPES: Record<ButtonSize, string> = {
+  xs: 'rounded-lg data-pressed:rounded-sm',
+  md: 'rounded-xl data-pressed:rounded-md',
+  lg: 'rounded-2xl data-pressed:rounded-lg',
+};
+const HAS_RADIUS = /(?:^|\s)rounded(?:-\S+)?/;
 
 export interface ButtonClassOptions {
   variant?: ButtonVariant;
@@ -126,7 +146,7 @@ export function buttonClasses({
 }: ButtonClassOptions = {}): string {
   const isDisabled = disabled || loading;
   return cn(
-    // M3 Expressive shape: buttons are pills. It stays a pill even inside another
+    // M3 Expressive shape: buttons are pills (at rest; see `SHAPES`). It stays a pill even inside another
     // rounded box — concentric corners want inner = outer − gap, and inside the
     // search field's pill (gap 8px) a 40dp pill is already the concentric answer.
     // No bare weight utility: SIZES carries `text-label-*`/`text-title-*` roles
@@ -136,7 +156,8 @@ export function buttonClasses({
     // out shrink-to-fit rather than as a `shrink-0` flex item, a label beside an
     // inline svg breaks between the two and renders the glyph above its text.
     // M3 button labels do not wrap; the button grows or the label truncates.
-    'inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-full [&>svg]:shrink-0',
+    'inline-flex shrink-0 items-center justify-center whitespace-nowrap [&>svg]:shrink-0',
+    !HAS_RADIUS.test(className) && SHAPES[size],
     /* The outline goes only while the ring stands in for it, and comes back under forced
        colors, where a ring (a box shadow) is not painted at all. */
     'focus-visible:outline-hidden',
@@ -151,12 +172,13 @@ export function buttonClasses({
     'select-none touch-manipulation',
     !HAS_MAX_WIDTH.test(className) && 'max-w-full',
     loading ? 'cursor-wait' : disabled ? 'cursor-not-allowed' : 'cursor-pointer',
-    /* Material changes share FastEffects with the icon button and text field.
-       Geometry stays still; only the ink, container and focus indicator respond. */
-    'spring-fast-effects transition-[color,background-color,box-shadow] focus-visible:ring-2',
-    /* Hover/focus/press are the shared M3 state layer. No press scale and no
-       press corner: a transforming button is one more thing the hero flight's
-       rect read can catch mid-change. */
+    /* Material changes share FastEffects with the icon button and text field; the corner morph
+       is on DefaultEffects, as `Button.kt` (no bounce in a shape morph). */
+    '[transition:color_var(--duration-spring-fast-effects)_var(--ease-spring-effects),background-color_var(--duration-spring-fast-effects)_var(--ease-spring-effects),box-shadow_var(--duration-spring-fast-effects)_var(--ease-spring-effects),border-radius_var(--duration-spring-default-effects)_var(--ease-spring-effects)]',
+    variant === 'on-fill' ? 'focus-visible:inset-ring-2' : 'focus-visible:ring-2',
+    /* Hover/focus/press are the shared M3 state layer. No press scale: a transforming
+       button is one more thing the hero flight's rect read can catch mid-change (a corner
+       is not — it moves nothing's box). */
     !isDisabled && 'state-layer',
     disabled && !loading && 'disabled-content',
     VARIANTS[variant],

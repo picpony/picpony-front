@@ -1,8 +1,9 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
+import { useId } from 'react';
 import { MdClose, MdImageSearch, MdTune } from 'react-icons/md';
 import Button from '@/components/Button';
+import ButtonLink from '@/components/ButtonLink';
 import EmptyState from '@/components/EmptyState';
 import FadeInImage from '@/components/FadeInImage';
 import IconButton from '@/components/IconButton';
@@ -28,7 +29,7 @@ export default function ImageSearchResults({
   onSearchAgain: () => void;
   onClose: () => void;
 }) {
-  const router = useRouter();
+  const headingId = useId();
   const fp = useBrowsingFingerprint();
 
   if (!result) {
@@ -37,7 +38,7 @@ export default function ImageSearchResults({
         size="pane"
         icon={<MdImageSearch size={ICON.display} />}
         title="以图搜图结果已失效"
-        description="这组结果只保留在打开它的页面里。重新选择图片即可再次搜索。"
+        description="仅在当前页面会话中有效，请重新选择图片搜索"
         action={
           <Button variant="tonal" icon={<MdImageSearch />} onClick={onSearchAgain}>
             以图搜图
@@ -47,30 +48,34 @@ export default function ImageSearchResults({
     );
   }
 
-  const images = result.images.filter(imageFilterFor(parseBrowsingFingerprint(fp), currentBlockFilters(), currentPublicBlacklist()));
+  const images = result.images.filter(
+    imageFilterFor(parseBrowsingFingerprint(fp), currentBlockFilters(), currentPublicBlacklist()),
+  );
   const hidden = result.found - images.length;
 
   return (
-    <section aria-labelledby="image-search-heading">
-      <div className="mb-6 flex items-center gap-4">
+    <section aria-labelledby={headingId}>
+      <div className="mb-6 flex items-center gap-3 sm:gap-4">
         {result.preview && (
           <div className="relative size-14 shrink-0 overflow-hidden rounded-md bg-surface-container-high">
             <FadeInImage src={result.preview} alt="用于搜索的图片" fill sizes="56px" className="object-cover" />
           </div>
         )}
         <div className="min-w-0 flex-1">
-          <h2 id="image-search-heading" className="text-title-m-emphasized text-on-surface">
+          <h2 id={headingId} className="text-title-m-emphasized text-on-surface">
             以图搜图结果
           </h2>
-          <p className="text-body-m text-on-surface-variant" role="status">
+          <p className="text-body-m tabular-nums text-on-surface-variant" role="status">
             找到 {result.found} 张相似图片
-            {hidden > 0 ? `，其中 ${hidden} 张因当前的内容筛选设置未显示` : ''}
+            {hidden > 0 ? `，其中 ${hidden} 张因当前内容筛选设置未显示` : ''}
           </p>
         </div>
-        <Button variant="surface" icon={<MdImageSearch />} responsiveLabel onClick={onSearchAgain}>
-          重新搜图
-        </Button>
-        <IconButton dismiss aria-label="关闭以图搜图结果" icon={<MdClose />} onClick={onClose} />
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          <Button variant="surface" icon={<MdImageSearch />} responsiveLabel onClick={onSearchAgain}>
+            重新搜图
+          </Button>
+          <IconButton dismiss aria-label="关闭以图搜图结果" icon={<MdClose />} onClick={onClose} />
+        </div>
       </div>
       {images.length > 0 ? (
         <MasonryGrid images={images} listKey={`image-search:${fp}`} />
@@ -79,11 +84,11 @@ export default function ImageSearchResults({
           size="pane"
           icon={<MdTune size={ICON.display} />}
           title="相似图片都被内容筛选隐藏了"
-          description={`找到的 ${result.found} 张相似图片都不符合当前的内容筛选设置。`}
+          description={`找到的 ${result.found} 张相似图片均被当前内容筛选设置隐藏`}
           action={
-            <Button variant="tonal" onClick={() => router.push('/settings', { scroll: false })}>
+            <ButtonLink href="/settings" variant="tonal">
               前往设置
-            </Button>
+            </ButtonLink>
           }
         />
       )}

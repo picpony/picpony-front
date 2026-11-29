@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { MdCheck, MdFolderShared, MdImage, MdLock, MdSend } from 'react-icons/md';
+import { MdCheck, MdImage, MdLock } from '@/components/icons/common';
+import { MdFolderShared, MdSend } from '@/components/icons/messages';
 import Avatar from './Avatar';
 import Button from './Button';
 import EmptyState from './EmptyState';
@@ -10,13 +11,12 @@ import FadeInImage from './FadeInImage';
 import Modal from './Modal';
 import SearchInput from './SearchInput';
 import SignInRequired from './SignInRequired';
-import Skeleton, { SkeletonCircle } from './Skeleton';
+import { PageLoadingIndicator } from './LoadingIndicator';
 import Spinner from './Spinner';
 import { showToast } from './Toast';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { encodeShare, type ShareTarget } from '@/lib/api/messages';
 import { sendInLine } from '@/app/messages/outbox';
-import { trackShare } from '@/lib/api/share';
 import { readToken, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
 import { SKIP, useResource } from '@/lib/resource';
@@ -72,15 +72,13 @@ type RowState = 'sending' | 'sent';
  *
  *     const { share, shareDialog } = useShareToContact();
  *     share({ kind: 'image', imageId, thumbUrl: shareThumbUrl(image.representations) });
- *     share({ kind: 'fave-folder', ownerUsername, folderId, folderName });
+ *     share({ kind: 'fave-folder', ownerId, folderId, folderName });
  *     …
  *     {shareDialog}
  *
  * Render `shareDialog` once, anywhere in the tree (the same shape as `useConfirm`). One tap on a
- * person sends the card (`send_message`); the row turns to 已发送 and the dialog stays open, so the
- * same thing can go to several people. The wire format is the original front end's, verbatim
- * (`encodeShare`), so a card sent from either front end renders as a card in both. Signed out,
- * the dialog says so and offers 登录 (decision 4).
+ * person sends the card (`POST /me/messages`); the row turns to 已发送 and the dialog stays open, so the
+ * same thing can go to several people. Signed out, the dialog says so and offers 登录 (decision 4).
  */
 export function useShareToContact() {
   const [target, setTarget] = useState<ShareTarget | null>(null);
@@ -124,7 +122,6 @@ function ShareToContactDialog({
       await sendInLine(token, person.id, encodeShare(target));
       /* Another account by now (review P4-O8): its dialog is not this send's to report on. */
       if (readToken() !== token) return;
-      trackShare(token);
       setRows((previous) => new Map(previous).set(person.id, 'sent'));
       showToast('已发送');
       /* An open conversation with them shows the card on its next read; the list re-sorts. */
@@ -144,12 +141,10 @@ function ShareToContactDialog({
   const keyword = search.keyword;
   const contactRows = (contacts.data ?? []).filter((contact) => !keyword || matchesName(contact.username, keyword));
   const known = new Set(contactRows.map((contact) => contact.id));
-  const userRows = keyword
-    ? (search.users ?? []).filter((person) => person.id !== myId && !known.has(person.id))
-    : [];
+  const userRows = keyword ? (search.users ?? []).filter((person) => person.id !== myId && !known.has(person.id)) : [];
 
   const list = (() => {
-    if (!token) return <SignInRequired size="inline" description="登录后即可分享给其他用户。" />;
+    if (!token) return <SignInRequired size="inline" description="登录后即可分享给其他用户" />;
     if (contacts.data === undefined && contacts.error === undefined) return <PersonRowsSkeleton />;
     const people = [...contactRows, ...userRows];
     return (
@@ -187,7 +182,7 @@ function ShareToContactDialog({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="分享给"
+      title="分享给联系人"
       maxWidth="md"
       footer={
         <Button variant="text" onClick={onClose}>
@@ -229,7 +224,7 @@ function SharePreview({ target }: { target: ShareTarget }) {
         : `${target.ownerName} 的隐私空间`;
   const kind = target.kind === 'image' ? '图片卡片' : target.kind === 'fave-folder' ? '收藏夹卡片' : '隐私空间卡片';
   return (
-    <div className="flex items-center gap-3 rounded-md bg-surface-container-highest p-3">
+    <div className="flex items-center gap-3 rounded-lg bg-surface-container-highest p-2">
       <span
         aria-hidden="true"
         className="relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-secondary-container text-on-secondary-container"
@@ -315,19 +310,10 @@ function SearchStatus({
     );
   }
   if (keyword && empty) return <EmptyState size="inline" title="没有找到用户" />;
-  if (noContacts) return <EmptyState size="inline" title="还没有联系人" description="搜索用户名即可分享给任何人。" />;
+  if (noContacts) return <EmptyState size="inline" title="暂无联系人" description="搜索用户名即可分享" />;
   return null;
 }
 
 function PersonRowsSkeleton() {
-  return (
-    <div className="flex flex-col gap-0.5" aria-hidden="true">
-      {[0, 1, 2].map((i) => (
-        <div key={i} className="flex min-h-14 items-center gap-3 px-3 py-2">
-          <SkeletonCircle size={40} delay={i * 80} />
-          <Skeleton className="h-4 w-1/2" delay={i * 80 + 40} />
-        </div>
-      ))}
-    </div>
-  );
+  return <PageLoadingIndicator size="inline" indicatorSize="md" label="正在加载联系人…" className="min-h-36" />;
 }

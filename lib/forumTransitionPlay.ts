@@ -49,6 +49,7 @@ export function playForumContainerTransform(card: HTMLElement, origin: ForumOrig
   const adopted = flightOn(card);
   if (adopted) return () => release(adopted);
   const key = keyOf(origin.id);
+  const rowKey = origin.rowKey || origin.id;
   if (!routePlayable(card)) return () => {};
   const hidden: Hidden[] = [];
   /* Opacity, not visibility: the route moves focus to the card's heading as soon as it can. */
@@ -62,7 +63,7 @@ export function playForumContainerTransform(card: HTMLElement, origin: ForumOrig
     /* The card was closing back into its row when Forward brought its thread back. */
     const closing = claimable(key, 'open');
     if (closing) {
-      const rowCopy = crossFade?.querySelector<HTMLElement>(`[data-forum-row="${CSS.escape(origin.id)}"]`);
+      const rowCopy = crossFade?.querySelector<HTMLElement>(`[data-forum-row="${CSS.escape(rowKey)}"]`);
       if (rowCopy) hide(rowCopy, 'visibility', hidden);
       if (toBox && turnFlight(closing, 'open', card, { to: surfaceOf(card, toBox), hidden })) flight = closing;
       else {
@@ -71,10 +72,10 @@ export function playForumContainerTransform(card: HTMLElement, origin: ForumOrig
       }
       return;
     }
-    const rowCopy = crossFade?.querySelector<HTMLElement>(`[data-forum-row="${CSS.escape(origin.id)}"]`);
+    const rowCopy = crossFade?.querySelector<HTMLElement>(`[data-forum-row="${CSS.escape(rowKey)}"]`);
     const rowBox = rowCopy ? rectOf(rowCopy) : null;
     const fromBox = rowBox && view ? visibleBox(rowBox, view) : null;
-    const incoming = fromBox && toBox && crossFade ? captureVisualClone(card, crossFade) : null;
+    const incoming = fromBox && toBox && crossFade ? captureVisualClone(card, crossFade, { keepImages: true }) : null;
     if (!rowCopy || !rowBox || !fromBox || !toBox || !incoming) {
       reveal(hidden);
       return;
@@ -124,7 +125,15 @@ export function playForumReturn(row: HTMLElement, origin: ForumOrigin): () => vo
   const view = rectOf(crossFade);
   const rowBox = rectOf(row);
   const rowShown = visibleBox(rowBox, view);
-  const cardCopy = crossFade.querySelector<HTMLElement>(`[data-forum-card="${CSS.escape(origin.id)}"]`);
+  const sourceSelector =
+    origin.replyId !== undefined
+      ? `[data-forum-reply="${CSS.escape(String(origin.replyId))}"]`
+      : `[data-forum-card="${CSS.escape(origin.id)}"]`;
+  const cardCopy =
+    crossFade.querySelector<HTMLElement>(sourceSelector) ??
+    (origin.replyId !== undefined
+      ? crossFade.querySelector<HTMLElement>(`[data-forum-card="${CSS.escape(origin.id)}"]`)
+      : null);
   const opening = claimable(key, 'back');
   if (opening) {
     /* A row the restored offset leaves off screen has nowhere to be flown to. */
@@ -146,7 +155,7 @@ export function playForumReturn(row: HTMLElement, origin: ForumOrigin): () => vo
   const fromBox = visibleBox(cardBox, view);
   /* A row the restored offset leaves off screen has nowhere to be flown to: the route's fade. */
   if (!fromBox || !rowShown) return () => {};
-  const incoming = captureVisualClone(row, crossFade);
+  const incoming = captureVisualClone(row, crossFade, { keepImages: true });
   if (!incoming) return () => {};
   const hidden: Hidden[] = [];
   const outgoing = cardCopy.cloneNode(true) as HTMLElement;

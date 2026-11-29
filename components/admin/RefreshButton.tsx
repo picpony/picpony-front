@@ -9,11 +9,7 @@ interface RefreshButtonProps {
   loading?: boolean;
 }
 
-export default function RefreshButton({
-  onClick,
-  label = '刷新列表',
-  loading = false,
-}: RefreshButtonProps) {
+export default function RefreshButton({ onClick, label = '刷新列表', loading = false }: RefreshButtonProps) {
   return (
     /* `loading`, not `disabled` plus a hand-spun glyph: the primitive already
        swaps the icon for a real `Spinner` and blocks interaction, which is
@@ -36,7 +32,7 @@ export default function RefreshButton({
           /* No `size`: `Button` sizes its own icon slot (20dp at this step).
              Passing the 18dp chip/metadata size here was one glyph, two
              opinions. */
-          className="transition-transform duration-standard ease-[var(--ease-standard)] group-hover:rotate-180 no-motion:group-hover:rotate-0"
+          className="transition-[rotate] spring-fast-spatial group-hover:rotate-180 no-motion:group-hover:rotate-0"
         />
       }
     >

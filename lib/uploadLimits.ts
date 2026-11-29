@@ -1,6 +1,6 @@
 /**
  * What a 发布图片 submission may carry — one copy of the limits for the form that checks them
- * (`app/upload/page.tsx`) and the hop that enforces them (`app/upload/submit/route.ts`). Pure and
+ * (`app/upload/page.tsx`) and the hop that enforces them (`app/api/upload/submit/route.ts`). Pure and
  * import-free beyond the platform, so the server route and the tests reach it without the client.
  *
  * They were three copies that disagreed (review P4-F2): the form counted the description in

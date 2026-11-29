@@ -34,6 +34,7 @@ export function derpiProfileUrl(profile: { name: string; slug?: unknown }): stri
  * which the site's pages do not take — the account's uploads, the one public view keyed by id.
  */
 export function derpiFallbackUrl(routeId: string): string {
-  if (/^[1-9]\d{0,15}$/.test(routeId)) return `https://derpibooru.org/search?q=${encodeURIComponent(`uploader_id:${routeId}`)}`;
+  if (/^[1-9]\d{0,15}$/.test(routeId))
+    return `https://derpibooru.org/search?q=${encodeURIComponent(`uploader_id:${routeId}`)}`;
   return derpiProfileUrl({ name: routeId });
 }

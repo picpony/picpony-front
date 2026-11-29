@@ -2,33 +2,34 @@
 
 import dynamic from 'next/dynamic';
 
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { MdArrowBack } from 'react-icons/md';
 import CodeInput from './CodeInput';
 /**
- * The captcha is behind `dynamic()` and behind a "has ever opened" flag, and the
- * second half is what makes the first one work: the modal was rendered
- * unconditionally with `isOpen={false}`, so `dynamic()` alone would have fetched
- * the chunk the moment the sign-in dialog mounted. `captchaMounted` is a one-way
- * latch, so the chunk arrives on the first challenge and the element then *stays*
- * mounted — which is what `Modal`'s exit animation needs.
+ * The captcha is behind `dynamic()` and behind a "has ever opened" latch: the modal with
+ * `isOpen={false}` would otherwise fetch the chunk the moment the sign-in dialog mounted.
+ * `useCaptchaChallenge` waits for that chunk before it opens the window, so the dialog beneath
+ * never makes room for a surface that is not there yet.
  */
-const CaptchaModal = dynamic(() => import('./CaptchaModal'), { ssr: false });
+const CaptchaModal = dynamic(() => import('./CaptchaModal'), { ssr: false, loading: () => null });
 import Button from './Button';
 import { Field, Input } from './Input';
 import { showToast } from './Toast';
 import { cn } from '@/lib/utils';
-import { login, register, verifyEmailById, resendVerifyCodeById, resetPasswordRequest, resetPassword } from '@/lib/api/picpony';
+import {
+  CAPTCHA_RETRY_CODES,
+  confirmRegistration,
+  isRefusal,
+  login,
+  register,
+  resendRegistrationCode,
+  resetPassword,
+  resetPasswordRequest,
+  type SessionGrant,
+} from '@/lib/api/picpony';
 import { apiErrorMessage } from '@/lib/api/errors';
-import { envelopeMessage, readJson } from '@/lib/api/http';
 import { sessionUser } from '@/lib/resources';
-import { readToken, resolveDerpiCredentials, updateUserInfo, writeUserInfo } from '@/lib/hooks';
+import { mergeSessionUser, readToken, readUserInfo, updateUserInfo, writeUserInfo } from '@/lib/hooks';
 import { LS_KEYS } from '@/lib/constants';
 import { startCooldown, useCooldown } from '@/lib/useCooldown';
 import { focusField, useFieldErrors } from '@/lib/useFieldErrors';
@@ -36,7 +37,6 @@ import {
   CODE_LENGTH,
   PASSWORD_HINT,
   USERNAME_HINT,
-  validateAccount,
   validateCode,
   validateEmail,
   validateNewPassword,
@@ -54,7 +54,10 @@ import type { AuthView, PendingRegistration, ViewSwitch, AuthFormProps as ViewPr
  * it was. It ends when the password is reset or the user changes the account. No password is kept.
  */
 interface PendingReset {
+  /** The address the code was asked for (a reset names the account by its email). */
   account: string;
+  /** The backend's id for this reset request (`verification`); a resend replaces it. */
+  verification: string;
   sentAt: number;
 }
 
@@ -66,16 +69,23 @@ const RESEND_SECONDS = 60;
 
 /** The cooldown key for an account — one countdown per account, however it was typed. */
 const resetCooldownKey = (account: string) => `reset:${account.trim().toLowerCase()}`;
+/** A registration's resend countdown, per address: a resend replaces the request's id. */
+const registrationCooldownKey = (email: string) => `register:${email.trim().toLowerCase()}`;
 
 function readPendingReset(): PendingReset | null {
   try {
     const raw = sessionStorage.getItem(PENDING_RESET_KEY);
     if (!raw) return null;
     const value = JSON.parse(raw) as Partial<PendingReset> | null;
-    if (value && typeof value.account === 'string' && typeof value.sentAt === 'number') {
+    if (
+      value &&
+      typeof value.account === 'string' &&
+      typeof value.verification === 'string' &&
+      typeof value.sentAt === 'number'
+    ) {
       const age = Date.now() - value.sentAt;
       if (value.account.trim() && age >= 0 && age < RESET_CODE_TTL_MS) {
-        return { account: value.account, sentAt: value.sentAt };
+        return { account: value.account, verification: value.verification, sentAt: value.sentAt };
       }
     }
   } catch {
@@ -107,12 +117,7 @@ export default function AuthForms({ view, ...props }: ViewProps & { view: AuthVi
  */
 function BackToLogin({ onSwitch }: { onSwitch: (next: ViewSwitch) => void }) {
   return (
-    <Button
-      variant="text"
-      icon={<MdArrowBack />}
-      onClick={() => onSwitch({ view: 'login' })}
-      className="-ml-4 mb-6"
-    >
+    <Button variant="text" icon={<MdArrowBack />} onClick={() => onSwitch({ view: 'login' })} className="-ml-4 mb-6">
       返回登录
     </Button>
   );
@@ -184,15 +189,22 @@ function useAuthOperation(isCurrentFlow: () => boolean) {
       return next;
     },
     current(pending: AuthOperation) {
-      return mounted.current && isCurrentFlow() && operation.current === pending &&
-        !pending.cancelled && readToken() === pending.expectedToken;
+      return (
+        mounted.current &&
+        isCurrentFlow() &&
+        operation.current === pending &&
+        !pending.cancelled &&
+        readToken() === pending.expectedToken
+      );
     },
     finish(pending: AuthOperation) {
       if (operation.current !== pending) return false;
       operation.current = null;
       return mounted.current && isCurrentFlow();
     },
-    busy() { return operation.current !== null; },
+    busy() {
+      return operation.current !== null;
+    },
   };
 }
 
@@ -236,53 +248,76 @@ function useFocusOnMount(
   return viewRef;
 }
 
-/** A failed request's sentence: the server's own words, or the one wording for its status. */
-function failureOf(data: unknown, fallback: string) {
-  return envelopeMessage(data) ?? fallback;
-}
-
-/** The fields every sign-in response carries, as the session stores them. */
-function sessionFrom(data: Record<string, unknown>) {
+/**
+ * The challenge window. Its chunk is the only slow part before anything exists, so the dialog
+ * keeps its size until the window can render, and the button that asked reports the wait.
+ * `mounted` is a one-way latch: `Modal`'s exit animation needs the element to stay.
+ */
+function useCaptchaChallenge(onCaptchaChange: (open: boolean) => void, isCurrentFlow: () => boolean) {
+  const [mounted, setMounted] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const preparingRef = useRef(false);
   return {
-    token: data.token as string,
-    username: data.username as string,
-    avatar: data.avatar as string | undefined,
-    role: data.role as string | undefined,
-    api_key: data.api_key as string | undefined,
-    derpi_user_id: data.derpi_user_id as number | undefined,
-    derpi_username: data.derpi_username as string | undefined,
+    mounted,
+    open,
+    preparing,
+    request() {
+      if (preparingRef.current) return;
+      preparingRef.current = true;
+      setPreparing(true);
+      void import('./CaptchaModal').then(
+        () => {
+          preparingRef.current = false;
+          setPreparing(false);
+          if (!isCurrentFlow()) return;
+          setMounted(true);
+          setOpen(true);
+          onCaptchaChange(true);
+        },
+        () => {
+          preparingRef.current = false;
+          setPreparing(false);
+          if (!isCurrentFlow()) return;
+          showToast('安全验证加载失败，请重试', 'error');
+        },
+      );
+    },
+    close() {
+      setOpen(false);
+      onCaptchaChange(false);
+    },
   };
 }
 
+/** A failed request's sentence: the server's own words (`error.message`), or the fallback. */
+function failureOf(error: unknown, fallback: string) {
+  return apiErrorMessage(error, fallback);
+}
+
+/** Only the adapter's captcha refusal codes require a new proof. */
+const needsNewProof = (error: unknown) => isRefusal(error, ...CAPTCHA_RETRY_CODES);
+
 /**
- * Store a new session and fill it out from `get_user` through the shared resource, so the
- * shell does not immediately ask the same question again. Returns false if the operation was
- * superseded meanwhile. `writeUserInfo` throws when the browser refuses storage; that reaches
- * the caller's catch, whose message says so.
+ * Store a new session — the bearer and its CSRF token, which is all a sign-in answers — and fill
+ * it out from `GET /me` through the shared resource, so the shell does not immediately ask the
+ * same question again. Returns false if the operation was superseded meanwhile. `writeUserInfo`
+ * throws when the browser refuses storage; that reaches the caller's catch, whose message says so.
  */
 async function establishSession(
-  data: Record<string, unknown>,
+  grant: SessionGrant,
   pending: AuthOperation,
   isCurrent: (pending: AuthOperation) => boolean,
 ): Promise<boolean> {
-  const base = sessionFrom(data);
+  const base = { token: grant.token, csrfToken: grant.csrf_token };
   pending.expectedToken = base.token;
   writeUserInfo(base);
   try {
     const result = await sessionUser.read({ token: base.token });
     if (!isCurrent(pending)) return false;
     if (result.kind === 'ok') {
-      /* The sign-in response's Derpibooru binding is the newer word — but only where it says
-         something: a response without `api_key` used to overwrite the account read's key with
-         `undefined`, and `writeUserInfo` then deleted the stored key until the shell's next
-         read put it back (review P2-F9). `resolveDerpiCredentials` is that rule, shared with the
-         shell's own merge. */
-      updateUserInfo(base.token, {
-        ...base,
-        ...result.user,
-        token: base.token,
-        ...resolveDerpiCredentials(base as unknown as Record<string, unknown>, result.user as unknown as Record<string, unknown>),
-      });
+      const merged = mergeSessionUser(readUserInfo() ?? base, result.user);
+      updateUserInfo(base.token, { ...merged, ...base });
     }
   } catch {
     // The session is valid without the extra fields; the shell reads them again itself.
@@ -304,10 +339,9 @@ function LoginForm({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [showCaptchaModal, setShowCaptchaModal] = useState(false);
   const usernameRef = useRef<HTMLInputElement | null>(null);
   const form = useFieldErrors<'username' | 'password'>(() => [
-    ['username', validateRequired(username, '请输入用户名')],
+    ['username', validateRequired(username, '请输入用户名或邮箱')],
     ['password', password ? null : '请输入密码'],
   ]);
   const usernameField = form.field('username');
@@ -316,41 +350,31 @@ function LoginForm({
   useReportDirty(Boolean(username || password), onDirtyChange);
   const viewRef = useFocusOnMount(focusOnMount, finePointer, headingId, () => usernameRef.current, isCurrentFlow);
 
-  /* One-way: once the challenge has been shown the element stays mounted, so its
-     exit animation has something to run on. See the note on the import. */
-  const [captchaMounted, setCaptchaMounted] = useState(false);
-
-  const setCaptcha = (open: boolean) => {
-    if (open) setCaptchaMounted(true);
-    setShowCaptchaModal(open);
-    onCaptchaChange(open);
-  };
+  const captcha = useCaptchaChallenge(onCaptchaChange, isCurrentFlow);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!isCurrentFlow() || operation.busy()) return;
     if (!form.check()) return;
-    setCaptcha(true);
+    captcha.request();
   };
 
-  const onCaptchaVerify = async (token: string) => {
+  const onCaptchaVerify = async (proof: string) => {
     const pending = operation.begin();
     if (!pending) return;
-    setCaptcha(false);
+    captcha.close();
     setIsLoading(true);
     try {
-      const res = await login({ username: username.trim(), password, cf_token: token });
-      const data = await readJson(res);
+      const grant = await login({ account: username.trim(), password, captchaProof: proof });
       if (!operation.current(pending)) return;
-      if (res.ok && data.success && typeof data.token === 'string') {
-        if (!(await establishSession(data, pending, operation.current))) return;
-        showToast('已登录', 'success');
-        onSuccess();
-      } else {
-        showToast(failureOf(data, '登录失败，请检查用户名和密码'), 'error');
-      }
+      if (!(await establishSession(grant, pending, operation.current))) return;
+      showToast('已登录', 'success');
+      onSuccess();
     } catch (err) {
-      if (operation.current(pending)) showToast(apiErrorMessage(err), 'error');
+      if (!operation.current(pending)) return;
+      showToast(failureOf(err, '登录失败，请检查用户名和密码'), 'error');
+      /* The proof was spent or lapsed before the request: the challenge again, nothing else. */
+      if (needsNewProof(err)) captcha.request();
     } finally {
       if (operation.finish(pending)) setIsLoading(false);
     }
@@ -358,7 +382,9 @@ function LoginForm({
 
   return (
     <div ref={viewRef}>
-      <ViewHeading id={headingId} className="mb-8">登录</ViewHeading>
+      <ViewHeading id={headingId} className="mb-8">
+        登录
+      </ViewHeading>
       <form className="space-y-4" onSubmit={handleSubmit} noValidate>
         <Input
           {...usernameField}
@@ -369,7 +395,7 @@ function LoginForm({
           id="auth-login-f1"
           name="username"
           type="text"
-          label="用户名"
+          label="用户名或邮箱"
           autoComplete="username"
           autoCapitalize="none"
           autoCorrect="off"
@@ -397,30 +423,30 @@ function LoginForm({
           }}
         />
         {/* 忘记密码 belongs to the password it recovers, so it sits under that field.
-            The account typed above travels to the reset form, which takes either kind. */}
+            An address typed above travels to the reset form, which takes the email alone. */}
         <div className="-mt-2 flex justify-end">
           <Button
             type="button"
             variant="text"
             className="-mr-4"
-            onClick={() => onSwitch({ view: 'reset', account: username.trim() || undefined })}
+            onClick={() =>
+              onSwitch({
+                view: 'reset',
+                account: username.includes('@') ? username.trim() : undefined,
+              })
+            }
           >
             忘记密码？
           </Button>
         </div>
-        {captchaMounted && (
-          <CaptchaModal
-            isOpen={showCaptchaModal}
-            onClose={() => setCaptcha(false)}
-            onVerify={onCaptchaVerify}
-          />
-        )}
-        <Button type="submit" variant="filled" size="lg" fullWidth loading={isLoading}>
+        {captcha.mounted && <CaptchaModal isOpen={captcha.open} onClose={captcha.close} onVerify={onCaptchaVerify} />}
+        <Button type="submit" variant="filled" size="lg" fullWidth loading={isLoading || captcha.preparing}>
           登录
         </Button>
       </form>
       <p className="mt-6 text-center text-body-m text-on-surface-variant">
-        还没有账号？<InlineSwitch onClick={() => onSwitch({ view: 'register' })}>立即注册</InlineSwitch>
+        还没有账号？
+        <InlineSwitch onClick={() => onSwitch({ view: 'register' })}>立即注册</InlineSwitch>
       </p>
     </div>
   );
@@ -440,11 +466,7 @@ function RegisterForm(props: ViewProps) {
   const stepProps = { ...props, onPendingChange, focusOnMount: props.focusOnMount || arrived };
   return (
     <div key={props.pending ? 'verify' : 'details'} className={cn(arrived && 'animate-page-transition')}>
-      {props.pending ? (
-        <VerifyEmail {...stepProps} pending={props.pending} />
-      ) : (
-        <RegisterDetails {...stepProps} />
-      )}
+      {props.pending ? <VerifyEmail {...stepProps} pending={props.pending} /> : <RegisterDetails {...stepProps} />}
     </div>
   );
 }
@@ -453,7 +475,6 @@ function RegisterDetails({
   headingId,
   onSwitch,
   onCaptchaChange,
-  onSuccess,
   isCurrentFlow,
   onDirtyChange,
   focusOnMount,
@@ -465,7 +486,6 @@ function RegisterDetails({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [showCaptchaModal, setShowCaptchaModal] = useState(false);
   const usernameRef = useRef<HTMLInputElement | null>(null);
   const form = useFieldErrors<'username' | 'email' | 'password'>(() => [
     ['username', validateUsername(username)],
@@ -477,52 +497,39 @@ function RegisterDetails({
   useReportDirty(Boolean(username || email || password), onDirtyChange);
   const viewRef = useFocusOnMount(focusOnMount, finePointer, headingId, () => usernameRef.current, isCurrentFlow);
 
-  /* One-way: once the challenge has been shown the element stays mounted, so its exit animation
-     has something to run on. See the note on the import. */
-  const [captchaMounted, setCaptchaMounted] = useState(false);
-
-  const setCaptcha = (open: boolean) => {
-    if (open) setCaptchaMounted(true);
-    setShowCaptchaModal(open);
-    onCaptchaChange(open);
-  };
+  const captcha = useCaptchaChallenge(onCaptchaChange, isCurrentFlow);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!isCurrentFlow() || operation.busy()) return;
     if (!form.check()) return;
-    setCaptcha(true);
+    captcha.request();
   };
 
-  const onCaptchaVerify = async (token: string) => {
-    setCaptcha(false);
+  const onCaptchaVerify = async (proof: string) => {
+    captcha.close();
     const pending = operation.begin();
     if (!pending) return;
     setIsLoading(true);
     const name = username.trim();
     const address = email.trim();
     try {
-      const res = await register({ username: name, email: address, password, cf_token: token });
-      const data = await readJson(res);
+      /* The account exists once this answers, unverified; it signs in with the e-mail's code. A
+         repeat of the same three fields resumes that registration (`mail.status: existing`). */
+      const data = await register({
+        username: name,
+        email: address,
+        password,
+        captchaProof: proof,
+      });
       if (!operation.current(pending)) return;
-      if (res.ok && data.success && typeof data.token === 'string') {
-        // A server that needs no e-mail check signs the new account in at once.
-        if (!(await establishSession(data, pending, operation.current))) return;
-        showToast('已注册，欢迎加入', 'success');
-        onSuccess();
-      } else if (res.ok && data.success && typeof data.user_id === 'number') {
-        startCooldown(`register:${data.user_id}`);
-        onPendingChange({
-          userId: data.user_id,
-          username: typeof data.username === 'string' ? data.username : name,
-          email: address,
-        });
-        showToast('验证码已发送至邮箱', 'success');
-      } else {
-        showToast(failureOf(data, '注册失败，请检查填写的内容'), 'error');
-      }
+      if (data.mail?.status !== 'existing') startCooldown(registrationCooldownKey(address));
+      onPendingChange({ verification: data.verification, username: name, email: address });
+      showToast(data.message ?? '已发送验证码至邮箱', 'success');
     } catch (err) {
-      if (operation.current(pending)) showToast(apiErrorMessage(err), 'error');
+      if (!operation.current(pending)) return;
+      showToast(failureOf(err, '注册失败，请检查填写的内容'), 'error');
+      if (needsNewProof(err)) captcha.request();
     } finally {
       if (operation.finish(pending)) setIsLoading(false);
     }
@@ -531,7 +538,9 @@ function RegisterDetails({
   return (
     <div ref={viewRef}>
       <BackToLogin onSwitch={onSwitch} />
-      <ViewHeading id={headingId} className="mb-8">注册</ViewHeading>
+      <ViewHeading id={headingId} className="mb-8">
+        注册
+      </ViewHeading>
       <form className="space-y-4" onSubmit={handleSubmit} noValidate>
         <Input
           {...usernameField}
@@ -588,14 +597,8 @@ function RegisterDetails({
             form.clear('password');
           }}
         />
-        {captchaMounted && (
-          <CaptchaModal
-            isOpen={showCaptchaModal}
-            onClose={() => setCaptcha(false)}
-            onVerify={onCaptchaVerify}
-          />
-        )}
-        <Button type="submit" variant="filled" size="lg" fullWidth loading={isLoading}>
+        {captcha.mounted && <CaptchaModal isOpen={captcha.open} onClose={captcha.close} onVerify={onCaptchaVerify} />}
+        <Button type="submit" variant="filled" size="lg" fullWidth loading={isLoading || captcha.preparing}>
           注册
         </Button>
       </form>
@@ -607,17 +610,16 @@ function RegisterDetails({
 }
 
 /** The resend control both code steps share: a text button that counts down after a send. */
-function ResendButton({
-  seconds,
-  busy,
-  onResend,
-}: {
-  seconds: number;
-  busy: boolean;
-  onResend: () => void;
-}) {
+function ResendButton({ seconds, busy, onResend }: { seconds: number; busy: boolean; onResend: () => void }) {
   return (
-    <Button type="button" variant="text" className="-mr-4 tabular-nums" disabled={seconds > 0} loading={busy} onClick={onResend}>
+    <Button
+      type="button"
+      variant="text"
+      className="tabular-nums"
+      disabled={seconds > 0}
+      loading={busy}
+      onClick={onResend}
+    >
       {seconds > 0 ? `重新发送（${seconds} 秒）` : '重新发送验证码'}
     </Button>
   );
@@ -626,6 +628,7 @@ function ResendButton({
 function VerifyEmail({
   headingId,
   onSwitch,
+  onCaptchaChange,
   onSuccess,
   isCurrentFlow,
   onDirtyChange,
@@ -639,7 +642,8 @@ function VerifyEmail({
   const [isVerifying, setIsVerifying] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const codeRef = useRef<HTMLDivElement | null>(null);
-  const cooldown = useCooldown(`register:${registration.userId}`);
+  const cooldown = useCooldown(registrationCooldownKey(registration.email));
+  const captcha = useCaptchaChallenge(onCaptchaChange, isCurrentFlow);
   const form = useFieldErrors<'code'>(() => [['code', validateCode(code)]]);
   const codeField = form.field('code');
 
@@ -656,44 +660,40 @@ function VerifyEmail({
     if (!pending) return;
     setIsVerifying(true);
     try {
-      const res = await verifyEmailById(registration.userId, value);
-      const data = await readJson(res);
+      const grant = await confirmRegistration(registration.verification, value);
       if (!operation.current(pending)) return;
-      if (res.ok && data.success && typeof data.token === 'string') {
-        onPendingChange(null);
-        cooldown.reset();
-        if (!(await establishSession(data, pending, operation.current))) return;
-        showToast('邮箱已验证，欢迎加入', 'success');
-        onSuccess();
-      } else if (res.ok) {
-        // The server read the code and refused it: the answer goes under the code.
-        form.set('code', failureOf(data, '验证码错误，请重新输入'));
-      } else {
-        showToast(failureOf(data, '邮箱验证失败，请稍后再试'), 'error');
-      }
+      onPendingChange(null);
+      cooldown.reset();
+      if (!(await establishSession(grant, pending, operation.current))) return;
+      showToast('已验证邮箱并登录', 'success');
+      onSuccess();
     } catch (err) {
-      if (operation.current(pending)) showToast(apiErrorMessage(err), 'error');
+      if (!operation.current(pending)) return;
+      /* The server read the code and refused it (or the request lapsed): the answer goes under it. */
+      if (isRefusal(err, 'EMAIL_CODE_MISMATCH', 'EMAIL_PROOF_INVALID'))
+        form.set('code', failureOf(err, '验证码错误，请重新输入'));
+      else showToast(failureOf(err, '邮箱验证失败，请稍后再试'), 'error');
     } finally {
       if (operation.finish(pending)) setIsVerifying(false);
     }
   };
 
-  const resend = async () => {
+  /** A resend replaces the request: the new `verification` is the one the code belongs to. */
+  const resend = async (proof: string) => {
+    captcha.close();
     const pending = operation.begin();
     if (!pending) return;
     setIsResending(true);
     try {
-      const res = await resendVerifyCodeById(registration.userId);
-      const data = await readJson(res);
+      const data = await resendRegistrationCode(registration.verification, proof);
       if (!operation.current(pending)) return;
-      if (res.ok && data.success) {
-        cooldown.start();
-        showToast('验证码已重新发送', 'success');
-      } else {
-        showToast(failureOf(data, '验证码发送失败，请稍后再试'), 'error');
-      }
+      onPendingChange({ ...registration, verification: data.verification });
+      cooldown.start();
+      showToast('已重新发送验证码', 'success');
     } catch (err) {
-      if (operation.current(pending)) showToast(apiErrorMessage(err), 'error');
+      if (!operation.current(pending)) return;
+      showToast(failureOf(err, '验证码发送失败，请稍后再试'), 'error');
+      if (needsNewProof(err)) captcha.request();
     } finally {
       if (operation.finish(pending)) setIsResending(false);
     }
@@ -702,19 +702,27 @@ function VerifyEmail({
   return (
     <div ref={viewRef}>
       <BackToLogin onSwitch={onSwitch} />
-      <ViewHeading id={headingId} className="mb-2">验证邮箱</ViewHeading>
-      <p className="text-body-m text-on-surface-variant mb-8">
-        验证码已发送至 <span className="text-on-surface wrap-anywhere">{registration.email}</span>，10 分钟内有效。
+      <ViewHeading id={headingId} className="mb-2">
+        验证邮箱
+      </ViewHeading>
+      <p className="text-body-m text-on-surface-variant mb-6">
+        验证码已发送至 <span className="text-on-surface wrap-anywhere">{registration.email}</span>
+        ，10 分钟内有效
       </p>
       <form
-        className="space-y-6"
+        className="space-y-4"
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
           void verify(code);
         }}
       >
-        <div ref={(element) => { codeRef.current = element; codeField.ref(element); }}>
+        <div
+          ref={(element) => {
+            codeRef.current = element;
+            codeField.ref(element);
+          }}
+        >
           <Field error={codeField.error}>
             <CodeInput
               value={code}
@@ -735,12 +743,11 @@ function VerifyEmail({
           验证并登录
         </Button>
       </form>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-x-2">
+      <div className="mt-4 -mx-4 flex flex-wrap items-center justify-between gap-2">
         {/* Starting over is the one way out of the pending sign-up; 返回登录 keeps it. */}
         <Button
           type="button"
           variant="text"
-          className="-ml-4"
           onClick={() => {
             onPendingChange(null);
             cooldown.reset();
@@ -748,8 +755,17 @@ function VerifyEmail({
         >
           重新注册
         </Button>
-        <ResendButton seconds={cooldown.remaining} busy={isResending} onResend={() => void resend()} />
+        <ResendButton
+          seconds={cooldown.remaining}
+          busy={isResending || captcha.preparing}
+          onResend={() => {
+            if (isCurrentFlow() && !operation.busy()) captcha.request();
+          }}
+        />
       </div>
+      {captcha.mounted && (
+        <CaptchaModal isOpen={captcha.open} onClose={captcha.close} onVerify={(proof) => void resend(proof)} />
+      )}
     </div>
   );
 }
@@ -757,6 +773,7 @@ function VerifyEmail({
 function ResetForm({
   headingId,
   onSwitch,
+  onCaptchaChange,
   isCurrentFlow,
   onDirtyChange,
   focusOnMount,
@@ -778,6 +795,15 @@ function ResetForm({
   /** Whether the step on screen replaced another one while the dialog was open. */
   const [stepChanged, setStepChanged] = useState(false);
   const [accountInput, setAccountInput] = useState(restored?.account ?? prefillAccount ?? '');
+  /** The reset request the code belongs to; a resend replaces it. */
+  const [verification, setVerification] = useState(restored?.verification ?? '');
+  /** Whether the open challenge is for a resend (stay on the code step) or the first send. */
+  const [captchaFor, setCaptchaFor] = useState<'send' | 'resend'>('send');
+  const captcha = useCaptchaChallenge(onCaptchaChange, isCurrentFlow);
+  const askProof = (purpose: 'send' | 'resend') => {
+    setCaptchaFor(purpose);
+    captcha.request();
+  };
   const [code, setCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -786,7 +812,6 @@ function ResetForm({
   const accountRef = useRef<HTMLInputElement | null>(null);
   const codeRef = useRef<HTMLDivElement | null>(null);
   const account = accountInput.trim();
-  const isAddress = account.includes('@');
   const cooldown = useCooldown(account ? resetCooldownKey(account) : null);
 
   // After a reload the in-memory countdown is gone; the stored send time still knows it.
@@ -796,7 +821,7 @@ function ResetForm({
     if (left > 0) startCooldown(resetCooldownKey(restored.account), left);
   }, [restored]);
 
-  const requestForm = useFieldErrors<'account'>(() => [['account', validateAccount(accountInput)]]);
+  const requestForm = useFieldErrors<'account'>(() => [['account', validateEmail(accountInput)]]);
   const accountField = requestForm.field('account');
   const resetForm = useFieldErrors<'code' | 'password' | 'confirm'>(() => [
     ['code', validateCode(code)],
@@ -806,8 +831,11 @@ function ResetForm({
   const codeField = resetForm.field('code');
 
   useReportDirty(Boolean(accountInput || code || newPassword || confirmPassword), onDirtyChange);
-  const viewRef = useFocusOnMount(focusOnMount, finePointer, headingId, () =>
-    step === 'reset' ? codeRef.current : accountRef.current,
+  const viewRef = useFocusOnMount(
+    focusOnMount,
+    finePointer,
+    headingId,
+    () => (step === 'reset' ? codeRef.current : accountRef.current),
     isCurrentFlow,
   );
 
@@ -820,27 +848,30 @@ function ResetForm({
     });
   };
 
-  /** Ask for a code. `resend` stays on the second step and restarts its countdown. */
-  const sendCode = async (resend: boolean) => {
+  /**
+   * Ask for a code, with a solved challenge's proof. `resend` stays on the second step and restarts
+   * its countdown. The backend answers every address alike (「如果该邮箱已注册……」) and hands back a
+   * fresh `verification` either way, so nothing here can tell whether the address has an account.
+   */
+  const sendCode = async (resend: boolean, proof: string) => {
+    captcha.close();
     if (!isCurrentFlow() || operation.busy()) return;
     const pending = operation.begin();
     if (!pending) return;
     if (resend) setIsResending(true);
     else setIsLoading(true);
     try {
-      const res = await resetPasswordRequest(account);
-      const data = await readJson(res);
+      const data = await resetPasswordRequest(account, proof);
       if (!operation.current(pending)) return;
-      if (res.ok && data.success) {
-        cooldown.start();
-        writePendingReset({ account, sentAt: Date.now() });
-        showToast(resend ? '验证码已重新发送' : '验证码已发送至注册邮箱', 'success');
-        if (!resend) goTo('reset');
-      } else {
-        showToast(failureOf(data, '验证码发送失败，请稍后再试'), 'error');
-      }
+      cooldown.start();
+      setVerification(data.verification);
+      writePendingReset({ account, verification: data.verification, sentAt: Date.now() });
+      showToast(data.message ?? (resend ? '已重新发送验证码' : '已发送验证码至注册邮箱'), 'success');
+      if (!resend) goTo('reset');
     } catch (err) {
-      if (operation.current(pending)) showToast(apiErrorMessage(err), 'error');
+      if (!operation.current(pending)) return;
+      showToast(failureOf(err, '验证码发送失败，请稍后再试'), 'error');
+      if (needsNewProof(err)) askProof(resend ? 'resend' : 'send');
     } finally {
       if (operation.finish(pending)) {
         setIsLoading(false);
@@ -853,9 +884,9 @@ function ResetForm({
     e.preventDefault();
     if (!isCurrentFlow() || operation.busy()) return;
     if (!requestForm.check()) return;
-    // A code sent to this account a moment ago is still on its way; enter it, do not ask again.
-    if (cooldown.active) goTo('reset');
-    else void sendCode(false);
+    // A code sent to this address a moment ago is still on its way; enter it, do not ask again.
+    if (cooldown.active && verification && readPendingReset()?.account === account) goTo('reset');
+    else askProof('send');
   };
 
   const handleResetPassword = async (e: FormEvent) => {
@@ -867,23 +898,17 @@ function ResetForm({
     if (!pending) return;
     setIsLoading(true);
     try {
-      const res = await resetPassword({
-        account,
-        code: code.trim(),
-        new_password: newPassword,
-      });
-      const data = await readJson(res);
+      await resetPassword(verification, { code: code.trim(), new_password: newPassword });
       if (!operation.current(pending)) return;
-      if (res.ok && data.success) {
-        cooldown.reset();
-        writePendingReset(null);
-        showToast('密码已重置，请重新登录', 'success');
-        onSwitch({ view: 'login' });
-      } else {
-        showToast(failureOf(data, '密码重置失败，请检查验证码'), 'error');
-      }
+      cooldown.reset();
+      writePendingReset(null);
+      showToast('已重置密码，请重新登录', 'success');
+      onSwitch({ view: 'login', account });
     } catch (err) {
-      if (operation.current(pending)) showToast(apiErrorMessage(err), 'error');
+      if (!operation.current(pending)) return;
+      /* One answer for a wrong code, a lapsed request and an unknown address, on purpose. */
+      if (isRefusal(err, 'PASSWORD_RESET_INVALID')) resetForm.set('code', failureOf(err, '验证码错误或已失效'));
+      else showToast(failureOf(err, '密码重置失败，请检查验证码'), 'error');
     } finally {
       if (operation.finish(pending)) setIsLoading(false);
     }
@@ -893,14 +918,11 @@ function ResetForm({
     <div ref={viewRef}>
       <BackToLogin onSwitch={onSwitch} />
       <div key={step} className={cn(stepChanged && 'animate-page-transition')}>
-        <ViewHeading id={headingId} className="mb-2">
-          {step === 'request' ? '忘记密码' : '重置密码'}
+        <ViewHeading id={headingId} className={step === 'request' ? 'mb-8' : 'mb-2'}>
+          {step === 'request' ? '找回密码' : '重置密码'}
         </ViewHeading>
         {step === 'request' ? (
           <>
-            <p className="text-body-m text-on-surface-variant mb-8">
-              输入用户名或注册邮箱，验证码将发送至该账号的注册邮箱。
-            </p>
             <form onSubmit={handleRequestCode} className="space-y-4" noValidate>
               <Input
                 {...accountField}
@@ -908,10 +930,11 @@ function ResetForm({
                   accountRef.current = element;
                   accountField.ref(element);
                 }}
-                name="username"
-                type="text"
-                label="用户名或邮箱"
-                autoComplete="username"
+                name="email"
+                type="email"
+                inputMode="email"
+                label="注册邮箱"
+                autoComplete="email"
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
@@ -923,30 +946,27 @@ function ResetForm({
                   requestForm.clear('account');
                 }}
               />
-              <Button type="submit" variant="filled" size="lg" fullWidth loading={isLoading}>
+              <Button type="submit" variant="filled" size="lg" fullWidth loading={isLoading || captcha.preparing}>
                 发送验证码
               </Button>
             </form>
           </>
         ) : (
           <>
-            {/* A username is named as the account, never printed as if it were the address. */}
+            {/* 「如果」: the backend does not say whether the address has an account, by design. */}
             <p className="text-body-m text-on-surface-variant mb-6">
-              {isAddress ? (
-                <>
-                  验证码已发送至 <span className="text-on-surface wrap-anywhere">{account}</span>，10 分钟内有效。
-                </>
-              ) : (
-                <>
-                  验证码已发送至账号 <span className="text-on-surface wrap-anywhere">{account}</span>{' '}
-                  的注册邮箱，10 分钟内有效。
-                </>
-              )}
+              如果 <span className="text-on-surface wrap-anywhere">{account}</span> 已注册，验证码已发送至该邮箱，10
+              分钟内有效
             </p>
             <form onSubmit={handleResetPassword} className="space-y-4" noValidate>
               {/* Tells a password manager whose password the new one is. */}
               <input type="text" name="username" autoComplete="username" value={account} readOnly hidden />
-              <div ref={(element) => { codeRef.current = element; codeField.ref(element); }}>
+              <div
+                ref={(element) => {
+                  codeRef.current = element;
+                  codeField.ref(element);
+                }}
+              >
                 <Field error={codeField.error}>
                   <CodeInput
                     value={code}
@@ -991,24 +1011,37 @@ function ResetForm({
                 重置密码
               </Button>
             </form>
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-x-2">
+            <div className="mt-4 -mx-4 flex flex-wrap items-center justify-between gap-2">
               <Button
                 type="button"
                 variant="text"
-                className="-ml-4"
                 onClick={() => {
                   // Another account starts over; this one's countdown stays under its own key.
                   writePendingReset(null);
+                  setVerification('');
                   goTo('request');
                 }}
               >
-                更换账号
+                更换邮箱
               </Button>
-              <ResendButton seconds={cooldown.remaining} busy={isResending} onResend={() => void sendCode(true)} />
+              <ResendButton
+                seconds={cooldown.remaining}
+                busy={isResending || captcha.preparing}
+                onResend={() => {
+                  if (isCurrentFlow() && !operation.busy()) askProof('resend');
+                }}
+              />
             </div>
           </>
         )}
       </div>
+      {captcha.mounted && (
+        <CaptchaModal
+          isOpen={captcha.open}
+          onClose={captcha.close}
+          onVerify={(proof) => void sendCode(captchaFor === 'resend', proof)}
+        />
+      )}
     </div>
   );
 }

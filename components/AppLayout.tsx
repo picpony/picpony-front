@@ -21,8 +21,10 @@ import {
   MdDarkMode,
   MdLightMode,
   MdPhotoLibrary,
+  MdOutlinePhotoLibrary,
   MdForum,
-} from 'react-icons/md';
+  MdOutlineForum,
+} from '@/components/icons/shell';
 
 import dynamic from 'next/dynamic';
 import { ICON } from '@/lib/icons';
@@ -35,6 +37,8 @@ import OfflineBanner from './OfflineBanner';
 import CompanionHost from './mascot/CompanionHost';
 import { MaintenanceNotice, useStaleStaffHintCleanup } from './MaintenanceScreen';
 import SidebarNav from './SidebarNav';
+import { useSidebarResize } from './useSidebarResize';
+import ScrollArea from './ScrollArea';
 import { useAuthModal } from './AuthModal';
 import { useConfirm } from './ConfirmDialog';
 import { BackgroundLocationProvider, useBackgroundSearchParams } from './BackgroundLocation';
@@ -44,9 +48,11 @@ import { clearScreenState } from '@/lib/screenState';
 import { sessionUser, unreadCounts } from '@/lib/resources';
 /* The runtime store only: the engine binds itself where a picture can open, and the shell renders
    on every route — see `lib/hero/runtime.ts`. */
+import type { ImageHeroRuntimeState } from '@/lib/hero/types';
 import {
   getImageHeroRuntime,
   initializeImageHeroHistory,
+  observeImageHeroClientNavigation,
   requestImageDetailClose,
   subscribeImageHeroRuntime,
 } from '@/lib/hero/runtime';
@@ -59,48 +65,64 @@ import { warmRouteCrossFade } from '@/lib/routeCrossFade';
 import RouteScrollMemory from '@/lib/scrollMemory';
 import Tabs from '@/components/Tabs';
 import IconButton, { iconButtonClasses } from '@/components/IconButton';
-import { buttonClasses } from '@/components/buttonStyles';
+import { useTooltip } from '@/components/Tooltip';
+import ButtonLink from '@/components/ButtonLink';
 /* Through the lazy facade, not `lib/motion` directly: that module registers GSAP and its
    plugins at module scope, and this component wraps every route. Each entry point falls back
    to the 关闭 tier's own behaviour until the chunk lands. See `lib/motionLazy.tsx`. */
 import {
   changeScheme,
+  changeSkyPhase,
   DrawerSwipe,
   setTabIntent,
   startTabTransition,
   warmMotion,
 } from '@/lib/motionLazy';
 import {
+  DEFAULT_PALETTE,
   MOTION_SPEED_SCALE,
+  SKY_PALETTE,
+  commitSkyPhase,
+  currentSkyPhase,
   recoverCustomPalette,
   refreshSystemMotion,
+  syncSkyPhaseCookies,
+  usePalette,
   useScheme,
   useSchemeSetting,
   type ColorScheme,
+  type PaletteId,
 } from '@/lib/appearance';
-import { PAGE_FADE_TIMING } from '@/lib/motionTokens';
+import { msUntilNextSkyPhase, skyPhaseAt } from '@/lib/skyPalette';
+import { HANDOFF_MS } from '@/lib/motionTokens';
+import { SPRING_MS } from '@/lib/spring';
 import { heroOwnsScreen } from '@/lib/appScroller';
+import { clearBottomChrome, setBottomChrome } from '@/lib/bottomChrome';
 import { clearAllTabScroll } from '@/lib/tabScroll';
 import { holdFooterWhileLoading } from '@/lib/pageLoadingHold';
+import { ensureHomeBackStack, homeTabOf, setHomeTabSwitcher, writeHomeTab, type HomeTab } from '@/lib/homeTabs';
 import {
-  ensureHomeBackStack,
-  homeTabOf,
-  setHomeTabSwitcher,
-  writeHomeTab,
-  type HomeTab,
-} from '@/lib/homeTabs';
-import { clearUserInfo, readToken, readUserInfo, resolveDerpiCredentials, updateUserInfo, useMediaQuery, useSession } from '@/lib/hooks';
+  clearUserInfo,
+  mergeSessionUser,
+  readToken,
+  readUserInfo,
+  updateUserInfo,
+  useMediaQuery,
+  useSession,
+} from '@/lib/hooks';
 import { ensureRoutePolicy, setLineNotifier } from '@/lib/route';
 import { showToast } from '@/components/Toast';
 import { cn, runWhenIdle } from '@/lib/utils';
 import { COOKIE_KEYS, LS_KEYS, MEDIA } from '@/lib/constants';
-import { hasModalLayer, useOverlayLayer, useScrollLock } from '@/lib/overlay';
+import { hasModalLayer, skipCoveredTabStops, useOverlayLayer, useScrollLock } from '@/lib/overlay';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import { prefetchRoute } from '@/lib/prefetchRoute';
 import { setRoutePayloadPrefetch } from '@/lib/routePayload';
-import { scrollAppToElement } from '@/lib/scrollTo';
+import { findHashAnchor, scrollAppToElement } from '@/lib/scrollTo';
 import { focusLanding } from '@/lib/focusLanding';
 import { useMaintenanceStatus } from '@/lib/useSiteStatus';
+import { coverGallery, uncoverGallery } from '@/lib/galleryCover';
+import { parseSidebarMode, type SidebarMode } from '@/lib/sidebarMode';
 
 /**
  * A prefetch of the whole route, page and all (`lib/routePayload.ts`). The router takes it as the
@@ -159,7 +181,7 @@ function SearchBar() {
         size="md"
         className="touch-size"
         aria-label="搜索"
-        icon={<MdSearch size={ICON.standard} />}
+        icon={<MdSearch />}
       />
     </form>
   );
@@ -172,34 +194,33 @@ interface UserInfo {
   role: string;
   token: string;
   level?: number;
-  derpi_username?: string;
+  upstream_identity?: { id: number; name: string } | null;
 }
 
 const COOKIE_MAX_AGE = 365 * 24 * 60 * 60;
 
 /** Storage and cookies are the device's memory, and both can refuse (a blocked-storage
  *  browser, a sandboxed frame): a refused persist costs the preference, never the page. */
-function persistDockedCollapsed(collapsed: boolean) {
+function persistDockedMode(mode: SidebarMode) {
   try {
-    localStorage.setItem(LS_KEYS.sidebarCollapsed, String(collapsed));
+    localStorage.setItem(LS_KEYS.sidebarCollapsed, mode);
   } catch {
     /* The cookie below still carries it to the next load. */
   }
   try {
-    document.cookie = `${COOKIE_KEYS.sidebarCollapsed}=${collapsed};path=/;max-age=${COOKIE_MAX_AGE};samesite=lax`;
+    document.cookie = `${COOKIE_KEYS.sidebarCollapsed}=${mode};path=/;max-age=${COOKIE_MAX_AGE};samesite=lax`;
   } catch {
     /* Nothing left to carry it; the drawer simply opens expanded next time. */
   }
 }
 
-
 /** How long a route change's landing waits for the incoming page to be focusable: the whole
  *  route entrance at the slowest speed. The page is hidden only for the fade's opening overlap,
  *  so this bound is generous rather than tight. */
-const LANDING_WAIT_MS = (PAGE_FADE_TIMING.delay + PAGE_FADE_TIMING.duration) * 1000 * MOTION_SPEED_SCALE.slow;
+const LANDING_WAIT_MS = (HANDOFF_MS + SPRING_MS.slowEffects) * MOTION_SPEED_SCALE.slow;
 
 /** How long the landing waits for a list's return target that the route still covers — a forum
- *  row or a folder card the container transform hides for its run: that run is the route's 400ms
+ *  row or a folder card the container transform hides for its run: that run is the layout spring
  *  at the slowest speed too, but its leg starts pending, a frame or more after the commit (on a
  *  busy main thread, a development build has spent 280ms there), so twice the landing's bound. */
 const RETURN_WAIT_MS = LANDING_WAIT_MS * 2;
@@ -218,14 +239,28 @@ const RETURN_WAIT_MS = LANDING_WAIT_MS * 2;
  * leaves. The pane transition starts on the tap; the URL follows once its first frame is out
  * (at once if another input comes first — see `lib/homeTabs.ts`).
  */
-function TabNavBar({ onHome, hidden }: { onHome: boolean; hidden: boolean }) {
+function TabNavBar({
+  onHome,
+  hidden,
+  dockedOpen,
+  forumUnread,
+}: {
+  onHome: boolean;
+  hidden: boolean;
+  dockedOpen: boolean;
+  forumUnread: number;
+}) {
   const searchParams = useBackgroundSearchParams();
   const currentTab: HomeTab = homeTabOf(searchParams);
   // Optimistic tab so the pill and label colours respond on the tap, before the URL (and its
   // search params) commit.
   const [pendingTab, setPendingTab] = useState<HomeTab | null>(null);
   const activeTab = pendingTab ?? currentTab;
-  const shown = onHome && !hidden;
+  const routeLive = onHome && !hidden;
+  /* When the docked desktop drawer is expanded, 主页 / 论坛 are already persistent in the left
+     rail; keep the home switcher registered for those rows while suppressing the redundant pill. */
+  const pillActive = onHome && !dockedOpen;
+  const shown = routeLive && !dockedOpen;
 
   /* The panes see only the URL, and `useSearchParams` propagates on the router's own schedule
      — one of our writes is even a traversal, landing a task later. Hand the panes the tab the
@@ -267,12 +302,12 @@ function TabNavBar({ onHome, hidden }: { onHome: boolean; hidden: boolean }) {
     [activeTab],
   );
 
-  /* The drawer's 主页 / 论坛 rows are this control too while the pill is live. */
+  /* The drawer's 主页 / 论坛 rows are this control too while on the home route. */
   useEffect(() => {
-    if (!shown) return;
+    if (!routeLive) return;
     setHomeTabSwitcher(switchTab);
     return () => setHomeTabSwitcher(null);
-  }, [shown, switchTab]);
+  }, [routeLive, switchTab]);
 
   /* **`--app-bottom-chrome`**: the band's height while the pill is live, the bottom-edge twin of
      `--app-chrome-bottom` — so whatever floats at the bottom of the content area (the mascot)
@@ -280,33 +315,54 @@ function TabNavBar({ onHome, hidden }: { onHome: boolean; hidden: boolean }) {
      over a navigation bar. Written on the root like its twin; removed when the pill goes, so the
      floating element settles back down with the page that had the pill. `data-bottom-chrome`
      beside it says which way the band went, so the floating element can take the pill's own leg
-     — the arriving page's 80ms + 320ms decelerate, or the leaving page's 100ms accelerate. */
+     — the arriving page's 80ms + 320ms decelerate, or the leaving page's FastEffects. */
   const band = useRef<HTMLElement | null>(null);
+  const chromeOwner = useRef<object | null>(null);
+  const measuredHeight = useRef(0);
+  const shownRef = useRef(shown);
+  /* **The height is keyed on whether the pill belongs on this view (`onHome && !dockedOpen`), the
+     attribute on the pill's visibility (`shown`).** When the docked sidebar replaces the pill on
+     desktop `/`, `pillActive` is false so `--app-bottom-chrome` clears and the mascot rests at the
+     bottom corner until the sidebar collapses and the pill appears. Keeping the last non-zero
+     height while merely hidden under an image detail avoids restyling the whole document during
+     a hero flight; `lib/bottomChrome.ts` shares the root property safely with `CartBar` and
+     `SelectionBar`. */
   useLayoutEffect(() => {
+    shownRef.current = shown;
+    const owner = chromeOwner.current;
+    if (pillActive && owner && measuredHeight.current > 0) {
+      setBottomChrome(owner, measuredHeight.current, shown);
+    }
+  }, [pillActive, shown]);
+
+  useLayoutEffect(() => {
+    const owner = (chromeOwner.current ??= {});
     const node = band.current;
-    const root = document.documentElement;
-    if (!shown || !node) {
-      root.style.removeProperty('--app-bottom-chrome');
-      root.removeAttribute('data-bottom-chrome');
+    if (!pillActive || !node) {
+      measuredHeight.current = 0;
+      clearBottomChrome(owner);
       return;
     }
-    const write = () => root.style.setProperty('--app-bottom-chrome', `${Math.round(node.offsetHeight)}px`);
+    const write = () => {
+      const height = Math.round(node.offsetHeight);
+      // A hidden band measures 0: keep the last real height rather than restyling to it.
+      if (height > 0) measuredHeight.current = height;
+      if (measuredHeight.current > 0) setBottomChrome(owner, measuredHeight.current, shownRef.current);
+    };
     write();
-    root.setAttribute('data-bottom-chrome', '');
     const observer = new ResizeObserver(write);
     observer.observe(node);
     return () => {
       observer.disconnect();
-      root.style.removeProperty('--app-bottom-chrome');
-      root.removeAttribute('data-bottom-chrome');
+      clearBottomChrome(owner);
     };
-  }, [shown]);
+  }, [pillActive]);
 
   return (
     /* **It leaves and arrives with its page, on the page's own clock** — the route cross-fade's:
-       the page being left is gone in 100ms on `accelerate`, the page arriving fades in over
-       320ms on `decelerate` behind an 80ms overlap (`PAGE_FADE_TIMING`), and the pill takes
-       those two legs. It had its own 400ms/200ms pair and so showed up over a thread still on
+       the page being left is gone on FastEffects, the page arriving fades in on SlowEffects
+       after the hand-off (`HANDOFF_MS`), and the pill takes those two legs — its 8px rise on
+       the default spatial spring beside the fade. It had its own 400ms/200ms pair and so showed up over a thread still on
        screen and lingered over a thread already arriving. The same legs serve the image detail
        and the hero's return, whose page is the gallery. `z-page-chrome` keeps it under the
        drawer scrim: the host `<section>` is positioned but not a stacking context, so the pill's
@@ -321,8 +377,8 @@ function TabNavBar({ onHome, hidden }: { onHome: boolean; hidden: boolean }) {
       inert={!shown || undefined}
       className={`pointer-events-none absolute inset-x-0 bottom-0 z-page-chrome flex select-none items-center justify-center py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] transition-[opacity,translate] ${
         shown
-          ? 'translate-y-0 opacity-100 delay-[calc(80ms*var(--motion-scale-page))] duration-[calc(320ms*var(--motion-scale-page))] ease-[var(--ease-decelerate)]'
-          : 'translate-y-2 opacity-0 duration-press ease-[var(--ease-accelerate)]'
+          ? 'translate-y-0 opacity-100 [transition:opacity_calc(var(--motion-base-spring-slow-effects)*var(--motion-scale-page))_var(--ease-spring-effects)_calc(var(--motion-base-handoff)*var(--motion-scale-page)),translate_calc(var(--motion-base-spring-default-spatial)*var(--motion-scale-page))_var(--ease-spring-default-spatial)_calc(var(--motion-base-handoff)*var(--motion-scale-page))]'
+          : 'translate-y-2 opacity-0 duration-[calc(var(--motion-base-spring-fast-effects)*var(--motion-scale-page))] ease-[var(--ease-spring-effects)]'
       }`}
     >
       {/* `Tabs variant="pill"`, not a hand-rolled segmented control — the primitive owns the
@@ -336,49 +392,98 @@ function TabNavBar({ onHome, hidden }: { onHome: boolean; hidden: boolean }) {
         onChange={(tab) => switchTab(tab as HomeTab)}
         variant="pill"
         tabs={[
-          { value: 'gallery', label: '图库', icon: <MdPhotoLibrary size={ICON.control} /> },
-          { value: 'forum', label: '论坛', icon: <MdForum size={ICON.control} /> },
+          {
+            value: 'gallery',
+            label: '图库',
+            icon: <MdOutlinePhotoLibrary size={ICON.control} />,
+            activeIcon: <MdPhotoLibrary size={ICON.control} />,
+          },
+          {
+            value: 'forum',
+            label: '论坛',
+            icon: <MdOutlineForum size={ICON.control} />,
+            activeIcon: <MdForum size={ICON.control} />,
+            badge: forumUnread,
+          },
         ]}
       />
     </nav>
   );
 }
 
-const SCHEME_LABEL: Record<ColorScheme, string> = { light: '浅色模式', dark: '深色模式' };
+const SCHEME_LABEL: Record<ColorScheme, string> = { light: '月之亮面', dark: '月之暗面' };
+
+/**
+ * The few facts the shell renders from the hero runtime, as one stable snapshot.
+ *
+ * Subscribing to the whole runtime re-rendered this component — the root of every route — on
+ * every publish: the Stage arming on a press, each flight phase (`opening.flight` → `landed` →
+ * `handoff`), every stage swap. None of those change anything the shell draws; they only moved
+ * its render (and React's context propagation through the whole tree under it) into the very
+ * tasks a flight cannot afford: the press that arms, the click that launches, the route commit
+ * mid-flight. Traced at 4× CPU, the shell's share of the launching click alone was ~18ms.
+ * The view below changes only when one of the shell's own inputs does, so
+ * `useSyncExternalStore` bails out of every other publish.
+ */
+type ShellHeroView = {
+  /** `gallery-idle` / `detail-idle` / a close still holding the gallery / anything else. */
+  settle: 'gallery-idle' | 'detail-idle' | 'close-holding' | 'moving';
+  back: boolean;
+  background: ImageHeroRuntimeState['background'];
+};
+
+let shellHeroView: ShellHeroView = { settle: 'gallery-idle', back: false, background: null };
+
+function readShellHeroView(): ShellHeroView {
+  const runtime = getImageHeroRuntime();
+  const settle: ShellHeroView['settle'] =
+    runtime.phase === 'gallery-idle' || runtime.phase === 'detail-idle'
+      ? runtime.phase
+      : runtime.phase === 'closing.flight' && !runtime.galleryExposed
+        ? 'close-holding'
+        : 'moving';
+  const back = runtime.direction === 'back';
+  const background = runtime.background;
+  if (shellHeroView.settle !== settle || shellHeroView.back !== back || shellHeroView.background !== background) {
+    shellHeroView = { settle, back, background };
+  }
+  return shellHeroView;
+}
 
 export default function AppLayout({
   children,
   overlay,
-  initialCollapsed,
+  initialSidebarMode,
   initialScheme,
+  initialPalette = DEFAULT_PALETTE,
   devBannerVisible,
   maintenance: initialMaintenance = false,
 }: {
   children: React.ReactNode;
   overlay: React.ReactNode;
   /** The docked drawer's remembered state, from the cookie. */
-  initialCollapsed: boolean;
+  initialSidebarMode: SidebarMode;
   /** The scheme the server painted, from the cookie — the theme glyph's first render. */
   initialScheme: ColorScheme;
+  /** The palette the server painted, from the cookie — keeps scheme-lock chrome aligned on hydration. */
+  initialPalette?: PaletteId;
   /** Whether the server rendered the dev banner (its dismissal is mirrored into a cookie). */
   devBannerVisible: boolean;
   /** Maintenance is on and this device is rendered the app as staff: the chrome says so. */
   maintenance?: boolean;
 }) {
   const maintenance = useMaintenanceStatus(initialMaintenance);
-  /* **Two drawer states, not one.** The docked drawer (from `md`) has a remembered
-     preference, known to the server from its cookie. The phone's modal drawer has none: it
-     is closed until someone opens it, and it can never be open on a server render. One
-     `isCollapsed` served both, so a desktop that had expanded its drawer server-rendered
-     every phone with the drawer painted open until hydration closed it — and opening the
-     drawer on a phone persisted itself as the desktop's preference. */
-  const [dockedCollapsed, setDockedCollapsed] = useState(initialCollapsed);
+  // Desktop cycles through three remembered modes; the phone always starts closed.
+  // See docs/design/layout.md#navigation-geometry.
+  const [dockedMode, setDockedMode] = useState(initialSidebarMode);
   const [modalOpen, setModalOpen] = useState(false);
 
   /* The colour scheme is not local state. It is two localStorage keys, a cookie and a class
      on `<html>`, all owned by `lib/appearance`; these hooks are a view onto that store, which
      is what keeps the app bar's glyph and /settings' dropdown from disagreeing. The server
      value is the cookie's scheme, so the glyph the server paints is the one hydration keeps. */
+  const palette = usePalette(initialPalette);
+  const skyLocked = palette === SKY_PALETTE;
   const schemeSetting = useSchemeSetting();
   const scheme = useScheme(initialScheme);
   const nextScheme: ColorScheme = scheme === 'dark' ? 'light' : 'dark';
@@ -413,11 +518,7 @@ export default function AppLayout({
      only covers the overlay, and a direct visit left the drawer's edge-swipe armed underneath
      a screen you pan and swipe on. */
   const isImageDetailRoute = Boolean(imageDetailId);
-  const imageHeroRuntime = useSyncExternalStore(
-    subscribeImageHeroRuntime,
-    getImageHeroRuntime,
-    getImageHeroRuntime,
-  );
+  const imageHeroRuntime = useSyncExternalStore(subscribeImageHeroRuntime, readShellHeroView, readShellHeroView);
   const { openAuth } = useAuthModal();
   const { confirm, confirmDialog } = useConfirm();
   /* A traversal reaches the list before the router publishes it: the browser is back on the
@@ -430,17 +531,22 @@ export default function AppLayout({
      pill floating over /search (R12-018). */
   const browserLeftDetail =
     isImageDetailOpen && typeof window !== 'undefined' && !/^\/pic\/[^/]+$/.test(window.location.pathname);
-  const heroSettledOnDetail = imageHeroRuntime.phase === 'detail-idle';
+  /* A close holds the gallery exactly as it was under the detail until its flight is on the
+     compositor (`galleryExposed`, see `HeroController.exposeGallery`): the restyle that lifting
+     `inert` costs then runs under a moving picture instead of in front of it. */
+  const closeHoldsGallery = imageHeroRuntime.settle === 'close-holding';
+  const heroSettledOnDetail = imageHeroRuntime.settle === 'detail-idle' || closeHoldsGallery;
   /* The gallery under an open detail is inert — **only once the detail has settled**. `inert` on
      this `<main>` restyles its whole subtree (every card; measured 1,450 elements and up to 66ms
      on a desktop, several times that on a phone), so it must not flip inside a flight's frames:
      the intercepted route commits mid-flight on an open, and a cancelled close turning back
      towards the detail used to flip it at the instant it reversed, taking the head of the
      reversed leg with it. The overlay already covers the gallery while it flies. A return
-     exposes the gallery at once — left inert until the route commit, a wheel or touch stream
+     exposes the gallery as soon as its flight is running — left inert until the route commit, a wheel or touch stream
      latched onto the non-scrollable host and stayed there after the flight landed — and the
-     close waits a frame for that restyle before it flies (`runClosing`). */
-  const detailCovers = isImageDetailOpen && imageHeroRuntime.direction !== 'back';
+     close holds the gallery as it is until its flight is running, so the restyle lands under the
+     moving picture (`closeHoldsGallery` below, `HeroController.exposeGallery`). */
+  const detailCovers = isImageDetailOpen && (!imageHeroRuntime.back || closeHoldsGallery);
   /* And not in the commit that settles it either, but two frames later: that commit is the one
      that shows the detail, and the gallery's restyle in it held the detail's first settled frame
      back by ~50ms on a phone at 4× CPU. Nothing reaches the gallery meanwhile — the detail covers
@@ -460,13 +566,45 @@ export default function AppLayout({
     return () => cancelAnimationFrame(frame);
   }, [gallerySettledUnder]);
   const galleryInert = gallerySettledUnder && galleryInertArmed;
+  /* **Not the `inert` attribute.** Flipping `inert` on this `<main>` is a subtree style change:
+     Blink recomputes every element under it (traced: 912 elements, the whole close's longest frame
+     — 45–49ms of style and layout on an E5-2698 v3 / R5 240 desktop, with no script in it). The
+     close lifts it under a moving picture, and the mask and corner tracks are main-thread, so the
+     hitch showed. What `inert` bought is had without a restyle: the overlay already takes every
+     pointer, `aria-hidden` takes the list out of the accessibility tree (no rule keys on it), and
+     Tab skips the list before native focus can scroll it. The detail and chrome stay in their
+     ordinary tab order in both directions (`skipCoveredTabStops`). */
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main || !galleryInert) return;
+    const guard = (event: KeyboardEvent) => skipCoveredTabStops(event, main);
+    document.addEventListener('keydown', guard);
+    return () => document.removeEventListener('keydown', guard);
+  }, [galleryInert]);
+  /* The off-screen cards sit out the `inert` restyles while a detail covers the gallery, and are
+     given back once a return has settled (`lib/galleryCover.ts`). Imperative, on `<main>`, so no
+     card re-renders for it. */
+  const gallerySettle = imageHeroRuntime.settle;
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main) return;
+    if (detailCovers) {
+      coverGallery(main);
+      return;
+    }
+    if (gallerySettle !== 'gallery-idle') return;
+    return uncoverGallery(main);
+  }, [detailCovers, gallerySettle]);
   // An intercepted detail also opens without a hero flight (reduced/off motion,
   // or an unavailable source bitmap). Keep that route's real background too:
   // guessing '/' changes the content key and remounts a multi-page favourites
   // list or clears a search query beneath the overlay.
   const [lastPageLocation, setLastPageLocation] = useState({ pathname, search: liveSearch });
-  if (!isImageDetailOpen && !imageHeroRuntime.background &&
-    (lastPageLocation.pathname !== pathname || lastPageLocation.search !== liveSearch)) {
+  if (
+    !isImageDetailOpen &&
+    !imageHeroRuntime.background &&
+    (lastPageLocation.pathname !== pathname || lastPageLocation.search !== liveSearch)
+  ) {
     setLastPageLocation({ pathname, search: liveSearch });
   }
   /* A navigation away from an open detail — a drawer row, a link inside it — commits before the
@@ -481,17 +619,28 @@ export default function AppLayout({
       : null;
   const imageHeroBackground =
     recordedBackground ??
-    (browserLeftDetail
-      ? { pathname: window.location.pathname, search: window.location.search }
-      : null) ??
-    (isImageDetailOpen ? readDetailBackground(pathname) ?? lastPageLocation : null);
+    (browserLeftDetail ? { pathname: window.location.pathname, search: window.location.search } : null) ??
+    (isImageDetailOpen ? (readDetailBackground(pathname) ?? lastPageLocation) : null);
   const backgroundPathname = imageHeroBackground?.pathname ?? pathname;
   const frozenBackgroundSearch = imageHeroBackground?.search ?? null;
+  /* **Frozen only once it differs from the live URL.** A picture's open records its background
+     in the tap — the page it is leaving, so the same search the live URL still has. Handing that
+     to the provider changed its context from `null` to an equal string in the commit that starts
+     the flight, and React walked the whole shell for consumers (`propagateContextChanges`,
+     ~6ms of a 4×-throttled tap, profiled) to re-render the same params. Equal searches read the
+     same either way; the freeze takes over in the route's own commit, when the URL moves. */
+  const providedBackgroundSearch =
+    frozenBackgroundSearch !== null && frozenBackgroundSearch.replace(/^\?/, '') === liveSearch
+      ? null
+      : frozenBackgroundSearch;
   useLayoutEffect(() => {
     // The browser URL may still be the source during render; Next writes it during commit.
     // The helper checks the committed pathname, so do not gate on the render-time URL here.
     if (isImageDetailOpen && frozenBackgroundSearch !== null) {
-      rememberDetailBackground(pathname, { pathname: backgroundPathname, search: frozenBackgroundSearch });
+      rememberDetailBackground(pathname, {
+        pathname: backgroundPathname,
+        search: frozenBackgroundSearch,
+      });
     }
   }, [isImageDetailOpen, pathname, backgroundPathname, frozenBackgroundSearch]);
   const onHome = backgroundPathname === '/';
@@ -504,8 +653,8 @@ export default function AppLayout({
      picture used to cut straight to the next page. A close never gets here — it lands on its
      record's own page, so the background does not change. */
   const crossFadeEnabled =
-    (imageHeroRuntime.phase === 'gallery-idle' && !imageHeroRuntime.background && !isImageDetailOpen) ||
-    (imageHeroRuntime.phase === 'detail-idle' && !isImageDetailOpen);
+    (imageHeroRuntime.settle === 'gallery-idle' && !imageHeroRuntime.background && !isImageDetailOpen) ||
+    (imageHeroRuntime.settle === 'detail-idle' && !isImageDetailOpen);
 
   useEffect(() => {
     initializeImageHeroHistory({
@@ -516,6 +665,11 @@ export default function AppLayout({
     setRoutePayloadPrefetch((href) => router.prefetch(href, { kind: FULL_PREFETCH }));
     return () => setRoutePayloadPrefetch(null);
   }, [router]);
+
+  // The Stage only subscribes to Hero state; router commits must not suspend its flight.
+  useEffect(() => {
+    observeImageHeroClientNavigation(`${pathname}${liveSearch ? `?${liveSearch}` : ''}`);
+  }, [pathname, liveSearch]);
 
   const getRevealOrigin = useCallback(() => {
     // The icon, not the button's box: the wipe grows out of the glyph, and the button
@@ -545,7 +699,7 @@ export default function AppLayout({
       } catch {
         return;
       }
-      if (saved !== null) setDockedCollapsed(saved === 'true');
+      if (saved !== null) setDockedMode(parseSidebarMode(saved));
     });
     return () => {
       cancelled = true;
@@ -554,14 +708,54 @@ export default function AppLayout({
 
   /* While following the system, an OS-level scheme flip re-runs the wipe — the one theme
      change reachable with no user input, which is why `circularReveal` consults
-     `heroOwnsScreen()` before freezing rendering. */
+     `heroOwnsScreen()` before freezing rendering. Suspended while 天空 owns the scheme. */
   useEffect(() => {
-    if (schemeSetting !== 'system') return;
+    if (schemeSetting !== 'system' || skyLocked) return;
     const mediaQuery = window.matchMedia(MEDIA.dark);
     const handler = () => changeScheme('system', getRevealOrigin());
     mediaQuery.addEventListener('change', handler);
     return () => mediaQuery.removeEventListener('change', handler);
-  }, [schemeSetting, getRevealOrigin]);
+  }, [schemeSetting, skyLocked, getRevealOrigin]);
+
+  /* While 天空 is active, follow the local clock across hour boundaries and catch up on
+     tab return after sleep. */
+  useEffect(() => {
+    if (!skyLocked) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const syncNow = (animate: boolean) => {
+      const live = skyPhaseAt().id;
+      if (currentSkyPhase() !== live) {
+        if (animate && document.visibilityState === 'visible') {
+          changeSkyPhase(live, getRevealOrigin());
+        } else {
+          commitSkyPhase(live);
+        }
+      } else {
+        syncSkyPhaseCookies();
+      }
+    };
+    const arm = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        syncNow(true);
+        arm();
+      }, msUntilNextSkyPhase());
+    };
+    const onReturn = () => {
+      if (document.visibilityState === 'hidden') return;
+      syncNow(false);
+      arm();
+    };
+    syncNow(false);
+    arm();
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    return () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
+    };
+  }, [skyLocked, getRevealOrigin]);
 
   /* The same for the motion tier, the other `system`-resolved preference: without it,
      turning on the OS's reduce-motion setting changed nothing until a reload (the store
@@ -594,22 +788,33 @@ export default function AppLayout({
    * interaction*, which is at minimum a user gesture away, so neither belongs in the
    * document. `runWhenIdle` avoids competing with hydration; each has a documented
    * no-animation fallback if somebody beats it. */
-  useEffect(() => runWhenIdle(() => {
-    warmMotion();
-    warmRouteCrossFade();
-  }), []);
+  useEffect(
+    () =>
+      runWhenIdle(() => {
+        warmMotion();
+        warmRouteCrossFade();
+      }),
+    [],
+  );
 
   /* **`--app-chrome-bottom`**: the viewport y of the chrome's bottom edge — the dev banner,
-     the app bar, the offline banner and the top safe-area inset — which toasts hang below and
-     the navigation progress line rides. The CSS default is right for the server's first
-     paint; this keeps it exact and live (a dismissed banner, the offline row opening, a
-     rotation changing the inset all resize the chrome). */
+     the app bar, the offline banner and the top safe-area inset — which toasts hang below.
+     The CSS default is right for the server's first paint; this keeps it exact and live (a
+     dismissed banner, the offline row opening, a rotation changing the inset all resize the
+     chrome). */
   useLayoutEffect(() => {
     const chrome = chromeRef.current;
     if (!chrome) return;
     const root = document.documentElement;
-    const write = () =>
-      root.style.setProperty('--app-chrome-bottom', `${chrome.getBoundingClientRect().bottom}px`);
+    /* Only a changed value is written: an inherited custom property on <html> restyles the
+       whole document on every write (see `--app-bottom-chrome`). */
+    let written = '';
+    const write = () => {
+      const value = `${chrome.getBoundingClientRect().bottom}px`;
+      if (value === written) return;
+      written = value;
+      root.style.setProperty('--app-chrome-bottom', value);
+    };
     write();
     const observer = new ResizeObserver(write);
     observer.observe(chrome);
@@ -623,6 +828,7 @@ export default function AppLayout({
      relative to what is visible. 跟随系统 lives in /settings: here it made a three-way
      cycle over a two-way picture, where one press in three changed only the glyph. */
   const toggleScheme = () => {
+    if (skyLocked) return;
     setSwapTo(nextScheme);
     changeScheme(nextScheme, getRevealOrigin());
   };
@@ -647,7 +853,7 @@ export default function AppLayout({
         setSessionEpoch((epoch) => epoch + 1);
       }
       previous = next;
-      mirrorDerpiApiKey(current?.api_key);
+      mirrorDerpiApiKey(current?.derpiApiKey);
     };
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || event.key === LS_KEYS.userInfo) changed();
@@ -673,11 +879,19 @@ export default function AppLayout({
   /* `/messages` marking a tab read moves this badge with no event and no second request: it
      force-reads the same resource entry, and this component is subscribed to it. */
   const totalUnread = token ? (unread.data?.total ?? 0) : 0;
+  const messagesLabel = totalUnread > 0 ? `消息（${totalUnread} 条未读）` : '消息';
+  const {
+    anchorRef: messagesAnchorRef,
+    anchorProps: messagesAnchorProps,
+    tooltip: messagesTooltip,
+  } = useTooltip(messagesLabel);
+  /* 论坛's own badge: posts created since the last forum read receipt (`ForumPane` sends it). */
+  const forumUnread = token ? (unread.data?.forum ?? 0) : 0;
 
   /* Fold the server's answer back into storage. Separate from the read because it is a
-     *write*: the merge keeps the four fields the server does not return (token + three
-     Derpibooru identifiers) and hands the rest over. Guarded on the serialised result so
-     a cache hit does not set an identical object and re-render the whole shell. */
+     *write*: `mergeSessionUser` keeps the three client-held fields the server does not return
+     (`token`, `csrfToken`, `derpiApiKey`) and hands the rest over. Guarded on the serialised
+     result so a cache hit does not set an identical object and re-render the whole shell. */
   useEffect(() => {
     const result = session.data;
     if (!result) return;
@@ -691,20 +905,8 @@ export default function AppLayout({
       clearUserInfo(stored.token);
       return;
     }
-    /* `unreadable` = a 200 with an empty body (dropped PHP session, proxy hiccup);
-       the stored user is left exactly as it is. */
-    if (result.kind !== 'ok') return;
 
-    /* The four fields the server does not return, kept from storage. */
-    const merged = {
-      ...stored,
-      ...result.user,
-      token: stored.token,
-      /* One rule for every merge of a Derpibooru binding (review P2-F9's follow-up): absent or
-         null keeps what is stored, only an explicit empty string clears it. */
-      ...resolveDerpiCredentials(result.user as unknown as Record<string, unknown>, stored as unknown as Record<string, unknown>),
-    };
-    updateUserInfo(stored.token, merged);
+    updateUserInfo(stored.token, mergeSessionUser(stored, result.user));
   }, [session.data, token]);
 
   const userInfo = storedSession;
@@ -712,6 +914,7 @@ export default function AppLayout({
   // Below `md` the drawer overlays the content; at and above it is docked, and the swipe
   // gesture and close-on-navigate both switch off.
   const isOverlayDrawer = !useMediaQuery(MEDIA.md, true);
+  useSidebarResize(sidebarRef, mainRef, dockedMode, isOverlayDrawer);
 
   /* The phone's drawer does not survive leaving phone territory (widening past `md` docks it),
      nor a route change, however that change was started. Adjusted during render: an effect
@@ -721,7 +924,23 @@ export default function AppLayout({
   if (drawerRoute !== pathname) setDrawerRoute(pathname);
 
   const modalDrawerOpen = isOverlayDrawer && modalOpen;
-  const drawerExpanded = isOverlayDrawer ? modalOpen : !dockedCollapsed;
+  const dockedVisible = dockedMode !== 'hidden';
+  const compactSidebar = !isOverlayDrawer && dockedMode === 'icons';
+  const drawerVisible = isOverlayDrawer ? modalOpen : dockedVisible;
+  const sidebarAction = isOverlayDrawer
+    ? modalOpen
+      ? '收起侧边栏'
+      : '展开侧边栏'
+    : dockedMode === 'expanded'
+      ? '侧边栏仅显示图标'
+      : dockedMode === 'icons'
+        ? '收起侧边栏'
+        : '展开侧边栏';
+  const {
+    anchorRef: accountRef,
+    anchorProps: accountTooltipProps,
+    tooltip: accountTooltip,
+  } = useTooltip(compactSidebar ? (userInfo ? userInfo.username : '点击登录') : undefined);
 
   /* Persisted outside the state updater (an updater runs twice under StrictMode and must be
      pure) and only for the docked drawer: a phone's open drawer is not a desktop preference. */
@@ -730,9 +949,9 @@ export default function AppLayout({
       setModalOpen((open) => !open);
       return;
     }
-    const next = !dockedCollapsed;
-    setDockedCollapsed(next);
-    persistDockedCollapsed(next);
+    const next: SidebarMode = dockedMode === 'expanded' ? 'icons' : dockedMode === 'icons' ? 'hidden' : 'expanded';
+    setDockedMode(next);
+    persistDockedMode(next);
   };
 
   const closeModalDrawer = useCallback(() => setModalOpen(false), []);
@@ -761,7 +980,7 @@ export default function AppLayout({
     const confirmed = await confirm({
       title: '确认登出',
       message: '确定要登出当前账号吗？',
-      tone: 'danger',
+      tone: 'filled',
     });
     if (!confirmed) return;
     if (pathname === '/') {
@@ -781,7 +1000,7 @@ export default function AppLayout({
 
      **Back to a list lands on what was opened from it.** A list marks the card or row of the page
      the reader has just left (`data-return-focus`: a folder card, `lib/folderTransit.ts`; a forum
-     row, `components/ForumPostList.tsx`) — only for a moment after leaving it — and the landing
+     or profile post/comment row, `lib/forumTransition.ts`) — only for a moment after leaving it — and the landing
      takes that before the heading, as closing a picture returns the focus to its card. It is a
      control, so it is focused as itself (a keyboard sees its ring), never scrolled to: the
      restored offset owns the position, and a card it left off screen is still where the reader
@@ -826,7 +1045,8 @@ export default function AppLayout({
           return;
         }
       }
-      const heading = main.querySelector<HTMLElement>('[data-page-content] h1');
+      const pageContent = main.querySelector<HTMLElement>('[data-page-content]');
+      const heading = findHashAnchor(pageContent) ?? pageContent?.querySelector<HTMLElement>('h1') ?? null;
       if (focusLanding(heading ?? main)) return;
       if (performance.now() < giveUpAt) frame = requestAnimationFrame(land);
       else if (heading) focusLanding(main);
@@ -868,7 +1088,7 @@ export default function AppLayout({
     isImageDetailOpen && onHome && new URLSearchParams(frozenBackgroundSearch ?? '').get('tab') !== 'forum';
 
   return (
-    <BackgroundLocationProvider frozenSearch={frozenBackgroundSearch}>
+    <BackgroundLocationProvider frozenSearch={providedBackgroundSearch}>
       {/* `data-app-root`: while a modal surface portalled outside the shell is up, this is
           made `inert` (`lib/overlay.ts`); toasts, dialogs and live regions live outside it.
           The phone's drawer is a modal layer *inside* it, so it inerts its siblings here
@@ -876,53 +1096,37 @@ export default function AppLayout({
       <div data-app-root className="h-full flex flex-col overflow-hidden">
         {/* The first tab stop. Visually hidden until it takes focus; moves focus to the page's
             heading rather than following a fragment, which would add a history entry. */}
-        <a
+        <ButtonLink
           href="#app-main"
           onClick={skipToMain}
-          className={buttonClasses({
-            variant: 'surface',
-            className:
-              'sr-only focus-visible:not-sr-only focus-visible:fixed focus-visible:top-[calc(env(safe-area-inset-top)+0.75rem)] focus-visible:left-[max(1rem,env(safe-area-inset-left))] focus-visible:z-skip-link',
-          })}
+          prefetch={false}
+          variant="surface"
+          className="sr-only focus-visible:not-sr-only focus-visible:fixed focus-visible:top-[calc(env(safe-area-inset-top)+0.75rem)] focus-visible:left-[max(1rem,env(safe-area-inset-left))] focus-visible:z-skip-link"
         >
           跳到主要内容
-        </a>
+        </ButtonLink>
 
         {/* The chrome band. Everything in it counts towards `--app-chrome-bottom`; the band,
             not each row, takes the app-bar layer. */}
         <div ref={chromeRef} className="relative z-app-bar flex shrink-0 flex-col">
           <DevBanner initiallyVisible={devBannerVisible} inert={chromeInert} />
-          {/* **64dp app bar at every density** (`AppBarSmallTokens.ContainerHeight`) — the
-              bar is the one fixed band, not repeated chrome, so the density step does not
-              apply; the 56dp-feel came from the controls in it, which are 40dp now.
-              Horizontal inset 16px on a phone, 104px from `sm`: deliberate breathing room
-              around the brand — the bar spans drawer and content and belongs to neither,
-              so aligning it to either grid is false precision. Both insets yield to a
-              larger safe-area inset (a notch in landscape), and the bar pays the top inset
-              itself unless the dev banner above it does (`data-app-bar` rule in globals.css).
-              **`--touch-floor: 48px` locally, so the bar opts out of the pointer axis.**
-              These five are the app's most-used controls, alone on a 64dp coloured band;
-              at 40dp with 104px of air either side they read as small glyphs rather than
-              chrome. One declaration on the band rather than five on the controls.
-              `select-none`: chrome, not content — a long-press must not select a label. */}
+          {/* **64dp brand app bar** (`AppBarSmallTokens.ContainerHeight`) on `primary` /
+              `on-primary-variant` with local `--touch-floor: 48px` so app-bar controls hold
+              48dp across densities. */}
           <header
             data-app-bar
             inert={chromeInert || undefined}
             className="box-content flex h-16 shrink-0 select-none items-center bg-primary text-on-primary-variant [--touch-floor:48px] pt-[env(safe-area-inset-top)] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(6.5rem,env(safe-area-inset-left))] sm:pr-[max(6.5rem,env(safe-area-inset-right))]"
           >
-            {/* `IconButton variant="on-primary"`: the primitive's variant whose focus ring
-                survives a pink background. `size="md"` — 40dp, `SmallIconButtonTokens`, what
-                AOSP's own app bar uses; `touch-size` grows the hit region back on a touch
-                device without moving the glyph. */}
             <IconButton
               variant="on-primary"
               size="md"
               onClick={toggleSidebar}
-              aria-label={drawerExpanded ? '收起侧边栏' : '展开侧边栏'}
-              aria-expanded={drawerExpanded}
+              aria-label={sidebarAction}
+              aria-expanded={drawerVisible}
               aria-controls="app-sidebar"
               className="mr-1 touch-size sm:mr-3"
-              icon={<MdMenu size={ICON.standard} />}
+              icon={<MdMenu />}
             />
             <Link
               scroll={false}
@@ -932,41 +1136,30 @@ export default function AppLayout({
               onClick={(event) => {
                 if (coveredHomeGallery && reselectCovered()) event.preventDefault();
               }}
-              aria-label="PicPony 主页"
-              /* Visible on a phone too: the brand's only appearance on the majority viewport
-                 and the one-tap route home. `touch-size` because the wordmark is 28px tall
-                 and an anchor wrapping it inherits that, while every button beside it clears
-                 the floor. The app's own ring on the bar (`focus-ring-on-primary`), not the
-                 browser's outline. Under 360px the mark steps down a size: at 320px the five
-                 48px targets and the full mark overran the bar's right inset. */
+              aria-label="PicPony 首页"
               className="relative mr-2 flex shrink-0 touch-size items-center rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-ring-on-primary"
             >
-              {/* One wordmark component for header and footer; `keyline` is the part that is
-                  genuinely header-specific. */}
               <Logo className="h-auto w-20 max-[359px]:w-16 sm:w-25" keyline />
             </Link>
             <IconButton
               ref={themeButtonRef}
               variant="on-primary"
               size="md"
-              onClick={toggleScheme}
+              disabled={skyLocked}
+              onClick={skyLocked ? undefined : toggleScheme}
               /* States the scheme on screen and the one a press gives — the tooltip follows
-                 from the label. */
-              aria-label={`${SCHEME_LABEL[scheme]}，切换为${SCHEME_LABEL[nextScheme]}`}
+                 from the label. Disabled under 天空, where the time of day owns light/dark. */
+              aria-label={
+                skyLocked
+                  ? '天空配色下已禁用深浅切换，随时间自动变化'
+                  : `${SCHEME_LABEL[scheme]}，切换为${SCHEME_LABEL[nextScheme]}`
+              }
               className="ml-1 touch-size"
               icon={
-                <span
-                  ref={themeIconRef}
-                  key={scheme}
-                  className={cn('block', swapTo === scheme && 'animate-icon-swap')}
-                >
+                <span ref={themeIconRef} key={scheme} className={cn('block', swapTo === scheme && 'animate-icon-swap')}>
                   {/* The glyph shows the scheme you are *in*, not the one you would switch
                       to — matching the label beside it. */}
-                  {scheme === 'dark' ? (
-                    <MdDarkMode size={ICON.standard} />
-                  ) : (
-                    <MdLightMode size={ICON.standard} />
-                  )}
+                  {scheme === 'dark' ? <MdDarkMode size={ICON.standard} /> : <MdLightMode size={ICON.standard} />}
                 </span>
               }
             />
@@ -977,24 +1170,26 @@ export default function AppLayout({
             <Suspense fallback={<div className="h-10 w-10 touch-size" aria-hidden="true" />}>
               <SearchBar />
             </Suspense>
-            {/* A `<Link>` wearing the same recipe from `iconButtonClasses` rather than a
-                fifth copy of it. The badge is a **sibling** of the anchor, not a child:
-                `data-ripple` sets `overflow: hidden`, and a corner badge on a circular clip
-                always loses its outer arc. The anchor's `aria-label` carries the count, so
-                the badge is decorative. */}
+            {/* The count stays outside the anchor's ripple and hugs the bell's shoulder. */}
             <span className="relative ml-1 flex shrink-0">
               <Link
+                ref={(node) => {
+                  messagesAnchorRef.current = node;
+                }}
+                {...messagesAnchorProps}
                 scroll={false}
                 href="/messages"
-                aria-label={totalUnread > 0 ? `消息（${totalUnread} 条未读）` : '消息'}
-                data-ripple
+                aria-label={messagesLabel}
+                data-ripple="inner"
                 className={cn(iconButtonClasses({ variant: 'on-primary', size: 'md' }), 'touch-size')}
               >
-                <MdNotifications size={ICON.standard} />
+                <span data-ripple-host="" aria-hidden="true" />
+                <MdNotifications aria-hidden="true" />
               </Link>
-              <span className="pointer-events-none absolute top-0 right-0">
+              <span className="pointer-events-none absolute top-1.5 right-1.5">
                 <CountBadge count={totalUnread} />
               </span>
+              {messagesTooltip}
             </span>
           </header>
           {maintenance && <MaintenanceNotice inert={chromeInert} />}
@@ -1012,9 +1207,9 @@ export default function AppLayout({
           data-motion-spring="overlay"
           className={cn(
             'fixed inset-0 z-drawer-scrim bg-scrim-veil transition-opacity md:hidden',
-            modalOpen
-              ? 'spring-default-spatial opacity-100'
-              : 'spring-fast-effects pointer-events-none opacity-0',
+            /* A scrim only fades, so it takes the panel's *effects* spring both ways: on the
+               panel's spatial clock its opacity would be clipped at 1 through the overshoot. */
+            modalOpen ? 'spring-default-effects opacity-100' : 'spring-default-effects pointer-events-none opacity-0',
           )}
           onClick={closeModalDrawer}
           aria-hidden="true"
@@ -1024,6 +1219,7 @@ export default function AppLayout({
           <aside
             ref={sidebarRef}
             data-motion-spring="overlay"
+            data-sidebar-mode={dockedMode}
             id="app-sidebar"
             role={modalDrawerOpen ? 'dialog' : undefined}
             aria-modal={modalDrawerOpen || undefined}
@@ -1031,53 +1227,63 @@ export default function AppLayout({
             tabIndex={-1}
             /* Hidden from assistive tech while closed, so the nav links inside are not
                reachable by Tab from behind the scrim. */
-            aria-hidden={!drawerExpanded ? 'true' : undefined}
-            inert={!drawerExpanded || undefined}
+            aria-hidden={!drawerVisible ? 'true' : undefined}
+            inert={!drawerVisible || undefined}
             /* **288dp, a deliberate divergence** from M3's 360dp navigation drawer: docked from
                `md` up, its width comes out of the content area — on an image gallery those
-               72px are a column of thumbnails. The negative right margin must match it.
+               72px are a column of thumbnails. The icon rail is 80dp.
                On a phone it is the **modal** drawer: full height above the chrome, the
                trailing corners rounded, level-1 elevation (`ModalDrawerElevation`), and never
                wider than the window less 56dp, so a 320px phone keeps a band of scrim to tap.
                Closed, it sits a little past its own width so its shadow is off screen too.
 
-               **The panel slides; it is not clipped.** The whole aside translates and (docked)
-               a negative margin closes the layout behind it: the content travels because it is
-               *inside* the thing that moves, the panel never resizes, `translate` composites.
+               Docked width, slide and negative margin share the layout spring. The hidden
+               state retains the rail's width and moves it left by that same fixed distance,
+               so opening directly into the full drawer follows the page without reversing.
 
-               **Modal (phone): a spring, a different one per direction — M3's
-               `NavigationDrawer.kt`:** open = `DefaultSpatial` (ζ0.9, 194ms), close =
-               `FastEffects` (ζ1.0, 108ms), critically damped because a panel leaving must not
-               overshoot back into view. **Docked: Vuetify's timing instead** (`drawer-dock`):
-               docked, the motion is not the panel but the page beside it re-laying out wider or
-               narrower, and 108ms is six frames of that — it read as a jump. 200ms on standard
-               easing, the same both ways, as `v-navigation-drawer` and `v-main` do.
+               **Modal (phone): `ModalNavigationDrawer`'s pair, as `Sheet` and `SidePanel` run** —
+               open = `surface-enter` (DefaultSpatial, `openMotion`; its overshoot lands on the
+               left edge skirt), close = FastEffects (`closeMotion`, critically damped, so a
+               panel leaving never overshoots back into view). **Docked: the layout spring** (`drawer-dock`): docked, the motion is not the
+               panel but the page beside it becoming wider or narrower — bounds following a
+               layout change, one clock the same both ways, never overshooting. Page content
+               reflows once, then visible cards move between their old and new bounds on the
+               same clock, without reflowing the gallery each frame.
                Applied per branch and per breakpoint, because a transition is governed by the
                *after-change* style — the class the element is gaining is the one whose timing
                runs, and the phone's state and the docked state move independently. */
             className={cn(
-              'flex flex-col overflow-hidden bg-surface-container-low transition-[margin-right,translate]',
-              'fixed inset-y-0 left-0 z-drawer w-[min(18rem,calc(100vw-3.5rem))] rounded-r-lg shadow-e1',
-              'md:relative md:inset-auto md:z-auto md:h-full md:w-72 md:shrink-0 md:rounded-none md:shadow-none',
-              modalOpen
-                ? 'spring-default-spatial translate-x-0'
-                : 'spring-fast-effects -translate-x-[calc(100%+0.5rem)]',
+              'app-sidebar flex flex-col overflow-hidden bg-surface-container-low transition-[width,margin-right,translate]',
+              'fixed inset-y-0 left-0 z-drawer w-[min(18rem,calc(100vw-3.5rem))] rounded-r-lg edge-skirt-l',
+              'md:relative md:inset-auto md:z-auto md:h-full md:shrink-0 md:rounded-none md:shadow-none',
+              modalOpen ? 'surface-enter translate-x-0' : 'spring-fast-effects -translate-x-[calc(100%+0.5rem)]',
               /* Docked, one curve both ways (`drawer-dock`): the margin is the content area's
                  width, and a page that widens on one curve and narrows on another reads as two
                  different motions. */
               'md:drawer-dock',
-              dockedCollapsed ? 'md:-translate-x-full md:-mr-72' : 'md:translate-x-0 md:mr-0',
+              dockedMode === 'expanded'
+                ? 'md:w-72 md:translate-x-0 md:mr-0'
+                : dockedMode === 'icons'
+                  ? 'md:w-20 md:translate-x-0 md:mr-0'
+                  : 'md:w-20 md:-translate-x-20 md:-mr-20',
             )}
           >
-            {/* `w-full`, not a second width declaration. `popover-scrollbar`: the drawer is not
-                the page column, and reserving a gutter left every row 10px nearer its left edge
-                than its right. `overscroll-y-contain`: the end of the list does not chain into
+            {/* `w-full`, not a second width declaration. Floating pseudo-scrollbar takes zero
+                layout width; `overscroll-y-contain` keeps the end of the list from chaining into
                 the page behind the scrim. The top inset is the modal drawer's own (it covers the
                 status bar area); docked, the chrome above has already paid it. */}
-            <div className="popover-scrollbar flex w-full flex-1 flex-col overflow-y-auto overscroll-y-contain pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pt-0">
+            <ScrollArea
+              axis="y"
+              autoHideSuspend={false}
+              defer
+              className="os-slot-drawer flex min-h-0 w-full flex-1"
+              viewportClassName="popover-scrollbar flex min-h-0 w-full flex-1 flex-col overflow-y-auto overscroll-y-contain pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pt-0"
+            >
               <div className="p-3 pb-0">
                 {userInfo ? (
                   <Link
+                    ref={accountRef as React.Ref<HTMLAnchorElement>}
+                    {...accountTooltipProps}
                     scroll={false}
                     href={`/user/${userInfo.id}`}
                     onClick={handleMobileNavigation}
@@ -1089,10 +1295,11 @@ export default function AppLayout({
                        here". The avatar starts on the same 28dp leading column as every nav
                        icon (12dp nav inset + 16dp item inset), which is the part that has to
                        agree. **64dp at every density, with `ListTokens`' own 40dp avatar.** */
-                    className="state-layer flex h-16 w-full items-center gap-3 rounded-lg px-4 focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
+                    aria-label={compactSidebar ? userInfo.username : undefined}
+                    className="sidebar-account state-layer flex h-16 w-full items-center gap-3 rounded-lg px-4 focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
                   >
                     <Avatar src={userInfo.avatar} name={userInfo.username} size={40} />
-                    <div className="min-w-0 flex-1">
+                    <div className="sidebar-label min-w-0 flex-1">
                       {/* `title-s` (14px, weight 500), the same size as the links below it,
                           so the drawer reads as one column. */}
                       <p className="text-title-s text-on-surface truncate">{userInfo.username}</p>
@@ -1100,12 +1307,12 @@ export default function AppLayout({
                         <Badge tone="primary" size="sm">
                           Lv.{userInfo.level ?? '?'}
                         </Badge>
-                        {userInfo.derpi_username && (
+                        {userInfo.upstream_identity?.name && (
                           <span
-                            className="text-label-s text-success max-w-[100px] truncate"
-                            title={userInfo.derpi_username}
+                            className="text-label-s text-success min-w-0 flex-1 truncate"
+                            title={userInfo.upstream_identity.name}
                           >
-                            ✓ {userInfo.derpi_username}
+                            ✓ {userInfo.upstream_identity.name}
                           </span>
                         )}
                       </div>
@@ -1113,24 +1320,26 @@ export default function AppLayout({
                   </Link>
                 ) : (
                   <button
+                    ref={accountRef as React.Ref<HTMLButtonElement>}
+                    {...accountTooltipProps}
                     type="button"
                     onClick={() => {
                       openAuth('login');
                       handleMobileNavigation();
                     }}
                     data-ripple
-                    className="state-layer group flex h-16 w-full cursor-pointer items-center gap-3 rounded-lg px-4 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
+                    aria-label={compactSidebar ? '点击登录' : undefined}
+                    className="sidebar-account state-layer group flex h-16 w-full cursor-pointer items-center gap-3 rounded-lg px-4 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
                   >
                     <Avatar size={40} />
-                    <span className="min-w-0">
+                    <span className="sidebar-label min-w-0 flex-1">
                       <span className="text-title-s text-on-surface block truncate">未登录</span>
-                      <span className="text-body-m text-on-surface-variant block truncate">
-                        点击登录
-                      </span>
+                      <span className="text-body-s text-on-surface-variant block truncate">点击登录</span>
                     </span>
                   </button>
                 )}
               </div>
+              {accountTooltip}
               {/* Always drawn, signed in or out: the division it marks is structural — above
                   it is who you are, below it is where you can go. `shrink-0`, or this 1px flex
                   item absorbs the column's whole overflow and collapses to nothing. On the
@@ -1138,14 +1347,16 @@ export default function AppLayout({
                   16dp — one kind of line, one geometry. */}
               <div className="bg-outline-variant mx-7 my-2 h-px shrink-0" />
               <SidebarNav
+                compact={compactSidebar}
                 user={userInfo}
                 backgroundPathname={backgroundPathname}
                 unread={totalUnread}
+                forumUnread={forumUnread}
                 onNavigate={handleMobileNavigation}
                 onLogout={() => void handleLogoutClick()}
                 onReselect={isImageDetailOpen ? reselectCovered : undefined}
               />
-            </div>
+            </ScrollArea>
           </aside>
           <section
             data-image-detail-host
@@ -1154,7 +1365,7 @@ export default function AppLayout({
             className={cn(
               'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface pr-[env(safe-area-inset-right)] sm:m-3 sm:rounded-md',
               /* The left inset is the drawer's while it is docked open beside the content. */
-              (isOverlayDrawer || dockedCollapsed) && 'pl-[env(safe-area-inset-left)]',
+              (isOverlayDrawer || !dockedVisible) && 'pl-[env(safe-area-inset-left)]',
             )}
           >
             <div className="relative min-h-0 flex-1">
@@ -1172,19 +1383,23 @@ export default function AppLayout({
                    portalled into it is a real, focusable control. */
                 className="pointer-events-none absolute inset-0 z-page-chrome"
               />
-              <main
-                ref={mainRef}
-                id="app-main"
-                data-image-detail-background
-                inert={galleryInert || undefined}
-                data-image-hero-gallery-scroll
-                data-scroll-hidden={detailCovers || undefined}
-                className="app-scroller main-scrollbar absolute inset-0 w-full overflow-y-scroll bg-surface outline-hidden"
+              <ScrollArea
+                as="main"
+                axis="y"
+                defer
+                className="os-slot-page absolute inset-0 flex"
+                slotProps={{ 'data-scroll-hidden': detailCovers ? '' : undefined }}
+                viewportRef={mainRef}
+                viewportClassName="app-scroller main-scrollbar relative h-full w-full min-h-0 flex-1 overflow-y-auto bg-surface outline-hidden"
+                viewportProps={{
+                  id: 'app-main',
+                  'data-image-detail-background': '',
+                  'aria-hidden': galleryInert || undefined,
+                  'data-image-hero-gallery-scroll': '',
+                  'data-scroll-hidden': detailCovers ? '' : undefined,
+                }}
               >
-                <div
-                  data-image-detail-background-visual
-                  className="flex min-h-full w-full flex-col"
-                >
+                <div data-image-detail-background-visual className="flex min-h-full w-full flex-col">
                   <div
                     key={`${backgroundPathname}:${sessionEpoch}`}
                     data-page-content
@@ -1220,13 +1435,26 @@ export default function AppLayout({
                           prose beside it (clears the 3:1 non-text bar). Not interactive:
                           nobody points at a footer mark to see it draw. */}
                       <Logo className="h-8 w-auto text-outline" interactive={false} />
-                      <nav aria-label="站内导航" className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-label-l">
+                      <nav
+                        aria-label="站内导航"
+                        className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-label-l"
+                      >
                         <Link
                           scroll={false}
                           href="/about"
                           className="touch-target rounded-xs transition-ui focus-visible:outline-hidden hover:text-on-surface hover:underline focus-visible:ring-2 focus-ring"
                         >
                           关于本站
+                        </Link>
+                        <span aria-hidden="true" className="text-outline">
+                          ·
+                        </span>
+                        <Link
+                          scroll={false}
+                          href="/stats"
+                          className="touch-target rounded-xs transition-ui focus-visible:outline-hidden hover:text-on-surface hover:underline focus-visible:ring-2 focus-ring"
+                        >
+                          站点统计
                         </Link>
                         <span aria-hidden="true" className="text-outline">
                           ·
@@ -1246,16 +1474,12 @@ export default function AppLayout({
                     </footer>
                   </div>
                 </div>
-                <div
-                  data-image-hero-gallery-anchor
-                  aria-hidden="true"
-                  className="image-hero-gallery-anchor"
-                />
-              </main>
+                <div data-image-hero-gallery-anchor aria-hidden="true" className="image-hero-gallery-anchor" />
+              </ScrollArea>
               {/* The sibling immediately above `RouteCrossFade`, so the ordering is stated
                   rather than incidental: within one commit phase React runs siblings in
                   render order. See `lib/scrollMemory.ts`. */}
-              <RouteScrollMemory />
+              <RouteScrollMemory search={liveSearch} />
               <RouteCrossFade pathname={backgroundPathname} enabled={crossFadeEnabled} />
               {/* Renders nothing; it exists so the swipe's hook can be mounted only once the
                   engine has arrived. Above 768px the drawer is docked and this never loads. */}
@@ -1266,9 +1490,7 @@ export default function AppLayout({
                 onOpenChange={setModalOpen}
                 enabled={isOverlayDrawer && !isImageDetailRoute && !imageHeroRuntime.background}
               />
-              <Suspense fallback={null}>
-                <HeroStage />
-              </Suspense>
+              <HeroStage />
               {/* The slot arrives from the server as a lazy reference, and among static siblings
                   React resolves it during reconciliation and finds an element nothing marked as
                   checked — a missing-key warning on every route. As the single child of its own
@@ -1289,6 +1511,8 @@ export default function AppLayout({
               <TabNavBar
                 onHome={onHome}
                 hidden={isImageDetailOpen || Boolean(imageHeroRuntime.background)}
+                dockedOpen={!isOverlayDrawer && dockedVisible}
+                forumUnread={forumUnread}
               />
             </Suspense>
           </section>

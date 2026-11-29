@@ -2,21 +2,15 @@
 
 import { useCallback, useRef, useId, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { MdClose } from 'react-icons/md';
+import { MdClose } from '@/components/icons/shell';
 import IconButton from './IconButton';
+import ScrollArea from './ScrollArea';
 import { cn } from '@/lib/utils';
-import {
-  useExitAnimation,
-  useOverlayLayer,
-  useMounted,
-  useScrollLock,
-  OverlayLayerContext,
-} from '@/lib/overlay';
-import { ICON } from '@/lib/icons';
-import { DURATION, EASE } from '@/lib/motionTokens';
-import { motionTier, scaledMs } from '@/lib/appearance';
+import { useExitAnimation, useOverlayLayer, useMounted, useScrollLock, OverlayLayerContext } from '@/lib/overlay';
+import { motionTier } from '@/lib/appearance';
 import { SPRING_MS } from '@/lib/spring';
-import { springTiming } from '@/lib/springTiming';
+import { surfaceArrival, surfaceDeparture } from '@/lib/springTiming';
+import { ENTER_SCALE, TRAVEL_PX } from '@/lib/motionTokens';
 
 interface ModalProps {
   isOpen: boolean;
@@ -47,6 +41,12 @@ interface ModalProps {
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '4xl' | 'fit';
   /** Drops the ✕ — for a dialog whose footer already carries its dismiss (取消). */
   hideCloseButton?: boolean;
+  /**
+   * A question that destroys something: the scrim is tinted with the error colour instead of
+   * the neutral veil. Opt-in, because most dialogs — an acknowledgement, a save — must not
+   * paint the page red.
+   */
+  danger?: boolean;
   footer?: React.ReactNode;
   /** A press that starts and ends on the scrim closes the dialog. */
   closeOnOverlayClick?: boolean;
@@ -67,12 +67,18 @@ interface ModalProps {
   /** Fires once the close animation has finished — for work that must not run on top
    *  of a leaving dialog (a theme wipe snapshotting the screen). */
   onExited?: () => void;
+  /** A stable focus destination when the opener can be replaced or disabled while open. */
+  returnFocus?: () => HTMLElement | null;
 }
 
-/** A dialog leaves on DefaultEffects, as every dismissal of a surface this size does (the bottom
- *  sheet's spring): it answers a press, and starts on the frame after it. It left on the
- *  emphasized accelerate over 200ms, which holds still for its first 80ms — a 取消 that seemed not
- *  to have been heard. Arriving stays the 400ms emphasized decelerate, which leaves at speed. */
+/** A dialog arrives as every partial-screen surface does (`surfaceArrival`): a short rise and a
+ *  hair of scale on the default spatial spring, and the fade of both the panel and its scrim on
+ *  the default effects spring, so it is opaque well before the crest. Every tier that animates
+ *  uses the same pose — the flat one the reduced tier kept; the perspective tilt the standard
+ *  tier used to add read as a card being spun rather than a surface arriving.
+ *  It leaves on DefaultEffects (`surfaceDeparture`), everything on that one critically damped
+ *  clock, answering the press on the frame after it, and leaves from the same pose. A reversal
+ *  mid-way starts from the committed pose. */
 const CLOSE_ANIM_DURATION = SPRING_MS.defaultEffects;
 
 /**
@@ -147,6 +153,7 @@ export default function Modal({
   children,
   maxWidth = 'md',
   hideCloseButton = false,
+  danger = false,
   footer,
   closeOnOverlayClick = true,
   closeOnEscape = true,
@@ -154,6 +161,7 @@ export default function Modal({
   bodyClassName = '',
   panelClassName = '',
   onExited,
+  returnFocus,
 }: ModalProps) {
   const mounted = useMounted();
   const rendering = useExitAnimation(isOpen, CLOSE_ANIM_DURATION);
@@ -174,6 +182,7 @@ export default function Modal({
   useScrollLock(isOpen);
   const layer = useOverlayLayer(isOpen && mounted && rendering, panelRef, {
     onClose,
+    returnFocus,
     closeOnEscape,
     history: closeOnBack,
   });
@@ -217,11 +226,8 @@ export default function Modal({
     const firstPlacement = placedPanel.current !== panel;
     placedPanel.current = panel;
     const tier = motionTier('overlay');
-    const reduced = tier === 'reduced';
-    const entryTransform = reduced
-      ? 'translateY(8px) scale(0.98)'
-      : 'translateY(16px) scale(0.95)';
-    const exitTransform = 'translateY(8px) scale(0.98)';
+    const entryTransform = `translateY(${TRAVEL_PX.small}px) scale(${ENTER_SCALE.surfaceReduced})`;
+    const exitTransform = entryTransform;
     const arriving = firstPlacement && isOpen;
     const handedOver = arriving ? takeOverLeavingScrims(overlay, depth) : 0;
     const fromScrim = arriving ? String(handedOver) : getComputedStyle(scrim).opacity;
@@ -238,18 +244,22 @@ export default function Modal({
       return;
     }
 
-    const timing = {
-      ...(isOpen
-        ? { duration: scaledMs(DURATION.long * 1000, 'overlay'), easing: EASE.decelerate }
-        : springTiming('defaultEffects', 'overlay')),
-      fill: 'both' as const,
-    };
+    const arrival = isOpen ? surfaceArrival('default', 'overlay') : null;
+    const leave = surfaceDeparture('default', 'overlay');
+    const fade = { ...(arrival ? arrival.effects : leave), fill: 'both' as const };
+    const travel = { ...(arrival ? arrival.spatial : leave), fill: 'both' as const };
+    /* The panel's opacity and its transform are two animations on two clocks: an opacity on the
+       under-damped spatial spring would be clipped above 1 through the overshoot. */
     const running = [
-      scrim.animate([{ opacity: fromScrim }, { opacity }], timing),
-      panel.animate([{ opacity: fromOpacity, transform: fromTransform }, { opacity, transform }], timing),
+      scrim.animate([{ opacity: fromScrim }, { opacity }], fade),
+      panel.animate([{ opacity: fromOpacity }, { opacity }], fade),
+      panel.animate([{ transform: fromTransform }, { transform }], travel),
     ];
     for (const animation of running) {
-      animation.finished.then(() => animation.cancel(), () => {});
+      animation.finished.then(
+        () => animation.cancel(),
+        () => {},
+      );
     }
     if (!isOpen) {
       // A reopen cancels these, which rejects `finished`: only a real exit reports.
@@ -311,80 +321,87 @@ export default function Modal({
 
   return createPortal(
     <OverlayLayerContext.Provider value={layer}>
-    <div
-      ref={overlayRef}
-      data-modal-overlay=""
-      // Portals can mount child-first, so DOM insertion order cannot decide
-      // which of two nested dialogs paints above the other.
-      style={layer.depth ? { zIndex: `calc(var(--z-dialog) + ${layer.depth})` } : undefined}
-      className={cn(
-        'fixed inset-0 flex items-center justify-center p-4 sm:p-6',
-        /* The shared dialog layer, unless the caller names one — see the
+      <div
+        ref={overlayRef}
+        data-modal-overlay=""
+        // Portals can mount child-first, so DOM insertion order cannot decide
+        // which of two nested dialogs paints above the other.
+        style={layer.depth ? { zIndex: `calc(var(--z-dialog) + ${layer.depth})` } : undefined}
+        className={cn(
+          'fixed inset-0 flex items-center justify-center',
+          'pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]',
+          'sm:pt-[max(1.5rem,env(safe-area-inset-top))] sm:pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))]',
+          /* The shared dialog layer, unless the caller names one — see the
            stacking-order block in globals.css. */
-        'z-dialog',
-      )}
-      /* A click is dispatched to the common ancestor of its press and its release, so a
+          'z-dialog',
+        )}
+        /* A click is dispatched to the common ancestor of its press and its release, so a
          text selection that starts in a field and is released over the scrim arrives
          here as a scrim click. Only a press that *began* on the scrim may close. */
-      onPointerDown={(event) => {
-        pressOnScrim.current = event.target === event.currentTarget || event.target === scrimRef.current;
-      }}
-      onClick={(event) => {
-        const started = pressOnScrim.current;
-        pressOnScrim.current = false;
-        const onScrim = event.target === event.currentTarget || event.target === scrimRef.current;
-        if (closeOnOverlayClick && started && onScrim) handleClose();
-      }}
-      /* `inert` while leaving, not `pointer-events: none`. The dialog is held in
-       * the tree so its exit has something to play on, and for those 200ms it
-       * was still a focusable subtree — the focus trap has already released, so
-       * Tab could walk into a dialog that was visibly scaling away. `inert`
-       * (React 19) removes the subtree from the tab order and the accessibility
-       * tree together. */
-      inert={!isOpen}
-    >
-      <div ref={scrimRef} data-modal-scrim="" aria-hidden="true" className="bg-scrim-veil absolute inset-0" />
-      <div
-        ref={panelRef}
-        role={role}
-        aria-modal="true"
-        aria-labelledby={labelledBy ?? (title ? titleId : undefined)}
-        aria-label={labelledBy || title ? undefined : (ariaLabel ?? '对话框')}
-        aria-describedby={describedBy}
-        tabIndex={-1}
-        className={cn(
-          'relative flex max-h-[calc(100dvh-2rem)] w-full flex-col overflow-hidden focus-visible:outline-hidden sm:max-h-[calc(100dvh-3rem)]',
-          /* `surface-container-high` is M3's dialog container — tone first,
-             shadow second is the whole M3 depth recipe. */
-          'bg-surface-container-high text-on-surface rounded-2xl shadow-e3',
-          MAX_WIDTHS[maxWidth],
-          panelClassName,
-        )}
+        onPointerDown={(event) => {
+          pressOnScrim.current = event.target === event.currentTarget || event.target === scrimRef.current;
+        }}
+        onClick={(event) => {
+          const started = pressOnScrim.current;
+          pressOnScrim.current = false;
+          const onScrim = event.target === event.currentTarget || event.target === scrimRef.current;
+          if (closeOnOverlayClick && started && onScrim) handleClose();
+        }}
+        /* `inert` while leaving, not `pointer-events: none`. The dialog is held in
+         * the tree so its exit has something to play on, and for those 200ms it
+         * was still a focusable subtree — the focus trap has already released, so
+         * Tab could walk into a dialog that was visibly scaling away. `inert`
+         * (React 19) removes the subtree from the tab order and the accessibility
+         * tree together. */
+        inert={!isOpen}
       >
-        {hasHeader && (
-          <div
-            ref={headerRef}
-            className="relative flex shrink-0 items-center justify-between gap-4 px-6 pt-6 pb-2 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:transition-[background-color] after:spring-fast-effects data-divided:after:bg-outline-variant"
-          >
-            {title && (
-              <h2 id={titleId} className="text-headline-s min-w-0 wrap-anywhere text-on-surface">
-                {title}
-              </h2>
-            )}
-            {!hideCloseButton && (
-              <IconButton
-                onClick={handleClose}
-                aria-label="关闭"
-                dismiss
-                /* Centred on the headline's 32dp line, overhanging the row by 4dp
-                   each way, so the ✕ never sets the header's height. */
-                className="-my-1 -mr-2 ml-auto hover:text-on-surface"
-                icon={<MdClose size={ICON.standard} />}
-              />
-            )}
-          </div>
-        )}
-        {/* `bodyClassName` 完整接管 padding：cn 只拼接不解决 Tailwind
+        <div
+          ref={scrimRef}
+          data-modal-scrim=""
+          aria-hidden="true"
+          className={cn('absolute inset-0', danger ? 'danger-scrim bg-scrim-danger' : 'bg-scrim-veil')}
+        />
+        <div
+          ref={panelRef}
+          role={role}
+          aria-modal="true"
+          aria-labelledby={labelledBy ?? (title ? titleId : undefined)}
+          aria-label={labelledBy || title ? undefined : (ariaLabel ?? '对话框')}
+          aria-describedby={describedBy}
+          tabIndex={-1}
+          className={cn(
+            'relative flex max-h-full w-full flex-col overflow-hidden focus-visible:outline-hidden',
+            /* `surface-container-high` is M3's dialog container — tone first,
+             shadow second is the whole M3 depth recipe. */
+            'bg-surface-container-high text-on-surface rounded-2xl shadow-e3 forced-boundary',
+            MAX_WIDTHS[maxWidth],
+            panelClassName,
+          )}
+        >
+          {hasHeader && (
+            <div
+              ref={headerRef}
+              className="relative flex shrink-0 items-center justify-between gap-4 px-6 pt-6 pb-2 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:transition-[background-color] after:spring-fast-effects data-divided:after:bg-outline-variant"
+            >
+              {title && (
+                <h2 id={titleId} className="text-headline-s min-w-0 wrap-anywhere text-on-surface">
+                  {title}
+                </h2>
+              )}
+              {!hideCloseButton && (
+                <IconButton
+                  onClick={handleClose}
+                  aria-label="关闭"
+                  dismiss
+                  /* Centred on the headline's 32dp line, overhanging the row by 4dp vertically
+                   and matching the 20dp top clearance on the trailing edge (`24 - 4 = 20`). */
+                  className="-my-1 -mr-1 ml-auto"
+                  icon={<MdClose />}
+                />
+              )}
+            </div>
+          )}
+          {/* `bodyClassName` 完整接管 padding：cn 只拼接不解决 Tailwind
             冲突，所以默认内边距不能留在 base 里，否则会盖掉调用方传入的零内边距。
             Under a header the 16dp between the headline and the content is split
             8 + 8 rather than 12 + 4: a labelled field's floating label sits 6px above
@@ -394,33 +411,34 @@ export default function Modal({
             a `Pagination` in a dialog was turning a page and scrolling the *page
             behind the dialog* to the top. The scrollbar is the overlay style: an
             overlay reserves no gutter, or every dialog's text sits off-centre. */}
-        <div
-          ref={bodyRef}
-          data-app-scroll-container
-          className={cn(
-            'popover-scrollbar min-h-0 flex-1 overflow-y-auto',
-            bodyClassName ||
-              cn('px-6', hasHeader ? 'pt-2' : 'pt-6', hasFooter ? 'pb-2' : 'pb-6'),
-          )}
-        >
-          {children}
-        </div>
-        {/* The action row, and the only place a dialog's actions belong (AGENTS.md
-            says why). `flex-wrap justify-end gap-3`; a leading member takes
-            `mr-auto` — an auto margin in a justify-end row absorbs the free
-            space to its right, no nested wrapper needed. `flex-wrap` is a guard:
-            a fourth action or a longer label wraps to a second line instead of
-            being clipped, and changes nothing for a row that fits. */}
-        {footer && (
-          <div
-            ref={footerRef}
-            className="relative flex shrink-0 flex-wrap justify-end gap-3 px-6 pt-4 pb-6 after:pointer-events-none after:absolute after:inset-x-0 after:top-0 after:h-px after:transition-[background-color] after:spring-fast-effects data-divided:after:bg-outline-variant"
+          <ScrollArea
+            axis="both"
+            className="os-slot-overlay flex min-h-0 flex-1 flex-col"
+            slotProps={{
+              'data-os-round-top': !hasHeader ? '' : undefined,
+              'data-os-round-bottom': !footer ? '' : undefined,
+            }}
+            viewportRef={bodyRef}
+            viewportProps={{ 'data-app-scroll-container': '' }}
+            viewportClassName={cn(
+              'popover-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain',
+              bodyClassName || cn('px-6', hasHeader ? 'pt-2' : 'pt-6', hasFooter ? 'pb-2' : 'pb-6'),
+            )}
           >
-            {footer}
-          </div>
-        )}
+            {children}
+          </ScrollArea>
+          {/* Keep actions in the wrapping footer; a leading action uses an auto margin.
+            See docs/design/primitives.md#overlays-and-history. */}
+          {footer && (
+            <div
+              ref={footerRef}
+              className="relative flex shrink-0 flex-wrap justify-end gap-3 px-6 pt-4 pb-6 after:pointer-events-none after:absolute after:inset-x-0 after:top-0 after:h-px after:transition-[background-color] after:spring-fast-effects data-divided:after:bg-outline-variant"
+            >
+              {footer}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
     </OverlayLayerContext.Provider>,
     document.body,
   );

@@ -1,12 +1,132 @@
-.conversation { display: flex; min-height: 0; flex-direction: column; height: min(64dvh, 560px); gap: 16px; }
-.messages { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+.conversation {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  height: min(72dvh, 640px);
+}
+
+.messages {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .sheet {
   margin-bottom: var(--picpony-assistant-keyboard, 0px);
-  max-height: min(85dvh, var(--picpony-assistant-height, 85dvh));
+  max-height: min(88dvh, var(--picpony-assistant-height, 88dvh));
 }
-.sheetBody { overflow: hidden; }
-.sheet .conversation { height: min(64dvh, calc(var(--picpony-assistant-height, 85dvh) - 136px)); }
-/* The desktop side panel is full-height, so the conversation stretches instead of the
-   dialog's capped height; the keyboard insets below are a phone's concern. */
-.sideBody { display: flex; flex-direction: column; overflow: hidden; padding: 0 16px 8px; }
-.sideBody .conversation { height: auto; flex: 1; min-height: 0; }
+
+.sheetBody {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.sheet .conversation {
+  height: auto;
+  flex: 1 1 70dvh;
+  min-height: 0;
+  max-height: 100%;
+}
+
+/* The desktop side panel is full-height, so the conversation stretches edge-to-edge
+   and owns its own header, stream and composer gutters. */
+.sideBody {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.sideBody .conversation {
+  height: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Editorial proportions for Markdown replies inside the narrow side panel / sheet column,
+   strictly derived from the 15 M3 type roles so LLM headings never tower over the panel header. */
+.assistantProse :global(.rich-text-content) h1 {
+  font-size: var(--text-title-l);
+  line-height: var(--text-title-l--line-height);
+  letter-spacing: var(--text-title-l--letter-spacing);
+}
+
+.assistantProse :global(.rich-text-content) h2 {
+  font-size: var(--text-title-m);
+  line-height: var(--text-title-m--line-height);
+  letter-spacing: var(--text-title-m--letter-spacing);
+}
+
+.assistantProse :global(.rich-text-content) h3 {
+  font-size: var(--text-title-s);
+  line-height: var(--text-title-s--line-height);
+  letter-spacing: var(--text-title-s--letter-spacing);
+}
+
+.assistantProse :global(.rich-text-content) :is(h4, h5, h6) {
+  font-size: var(--text-label-l);
+  line-height: var(--text-label-l--line-height);
+  letter-spacing: var(--text-label-l--letter-spacing);
+}
+
+.assistantProse :global(.rich-text-content) pre {
+  border-radius: var(--radius-md);
+  padding: 0.75rem 1rem;
+}
+
+/* Inline streaming caret appended directly to the trailing paragraph, heading, list item,
+   blockquote, or code block of the active Markdown block so tokens never leave an orphan cursor. */
+.streamingActive {
+  --stream-caret-animation: stream-caret-pulse 1s ease-in-out infinite;
+  --stream-caret-opacity: 0.9;
+}
+
+.streamingActive > :last-child :global(.rich-text-content) > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+.streamingActive
+  > :last-child
+  :global(.rich-text-content)
+  > :is(ul, ol):last-child
+  > li:last-child:not(:has(> p))::after,
+.streamingActive
+  > :last-child
+  :global(.rich-text-content)
+  > :is(ul, ol):last-child
+  > li:last-child
+  > p:last-child::after,
+.streamingActive > :last-child :global(.rich-text-content) > blockquote:last-child > p:last-child::after,
+.streamingActive > :last-child :global(.rich-text-content) > pre:last-child > code::after {
+  content: '';
+  display: inline-block;
+  width: 0.25rem;
+  height: 1em;
+  margin-inline-start: 0.25rem;
+  vertical-align: -0.15em;
+  border-radius: 9999px;
+  background-color: var(--md-sys-color-primary-ink);
+  opacity: var(--stream-caret-opacity);
+  animation: var(--stream-caret-animation);
+}
+
+@keyframes stream-caret-pulse {
+  0%,
+  100% {
+    opacity: 0.9;
+  }
+  50% {
+    opacity: 0.2;
+  }
+}
+
+/* Follow PicPony's attribute-backed motion tiers (docs/motion-system.md#tiers-speed-and-categories)
+   so in-app motion settings always take precedence over raw OS media queries. */
+:global(html[data-motion='reduced']) .streamingActive,
+:global(html[data-motion='off']) .streamingActive,
+:global(html[data-motion='custom'][data-motion-feedback='reduced']) .streamingActive,
+:global(html[data-motion='custom'][data-motion-feedback='off']) .streamingActive {
+  --stream-caret-animation: none;
+  --stream-caret-opacity: 0.7;
+}

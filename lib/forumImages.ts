@@ -1,18 +1,16 @@
 'use client';
 
-import { PICPONY_API_ORIGIN } from '@/lib/constants';
 import { uploadForumImage } from '@/lib/api/forum';
 import { apiErrorMessage, isAborted } from '@/lib/api/errors';
 
 /**
  * A picture for the forum — in a post, in a reply, as a cover — made fit to upload, then
- * uploaded. The limits and the compression are the original front end's (`uploadForumImageFile`
- * / `compressImageIfNeeded`): the backend takes 5MB, so a larger photo is redrawn at most 2048px
- * on its long edge and re-encoded, stepping the quality down until it fits; a GIF is never
- * redrawn, because a canvas keeps only its first frame.
+ * uploaded. The backend takes 5MB, so a larger photo is redrawn at most 2048px on its long edge
+ * and re-encoded, stepping the quality down until it fits; a GIF is never redrawn, because a
+ * canvas keeps only its first frame.
  */
 
-/** The largest file `upload_forum_image` accepts. */
+/** The largest file `POST /me/uploads/forum-images` accepts. */
 export const FORUM_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 /** The largest original the browser is asked to shrink. */
 const MAX_SOURCE_BYTES = 50 * 1024 * 1024;
@@ -101,9 +99,9 @@ async function shrink(file: File): Promise<File> {
  */
 export async function prepareForumImage(file: File): Promise<File> {
   if (!file.type.startsWith('image/')) throw new Error('请选择图片文件');
-  if (file.size > MAX_SOURCE_BYTES) throw new Error('原图不能超过 50MB');
+  if (file.size > MAX_SOURCE_BYTES) throw new Error('原图不能超过 50 MB');
   if (file.type === 'image/gif') {
-    if (file.size > FORUM_IMAGE_MAX_BYTES) throw new Error('动图超过 5MB，压缩会丢失动画，请缩小后再上传');
+    if (file.size > FORUM_IMAGE_MAX_BYTES) throw new Error('动图超过 5 MB，压缩会丢失动画，请缩小后再上传');
     return file;
   }
   if (file.size <= FORUM_IMAGE_MAX_BYTES) return file;
@@ -112,17 +110,17 @@ export async function prepareForumImage(file: File): Promise<File> {
     shrunk = await shrink(file);
   } catch {
     /* A format the browser cannot decode (HEIC on most desktops): nothing to redraw. */
-    throw new Error('图片超过 5MB，且无法在浏览器中压缩，请缩小后再上传');
+    throw new Error('图片超过 5 MB，且无法在浏览器中压缩，请缩小后再上传');
   }
-  if (shrunk.size > FORUM_IMAGE_MAX_BYTES) throw new Error('图片压缩后仍超过 5MB，请降低分辨率后再试');
+  if (shrunk.size > FORUM_IMAGE_MAX_BYTES) throw new Error('图片压缩后仍超过 5 MB，请降低分辨率后再试');
   return shrunk;
 }
 
 export type ForumUploadOutcome = { ok: true; path: string } | { ok: false; message: string; aborted: boolean };
 
 /**
- * Prepares and uploads one picture; resolves with the path the backend stored it at (what a post
- * lists in `draft_images`) or with the sentence to show. Never throws — callers are components,
+ * Prepares and uploads one picture; resolves with its address (`/api/v1/media/<asset>`, what the
+ * body or the cover references) or with the sentence to show. Never throws — callers are components,
  * and a component with a `try`/`finally` is one the React Compiler leaves alone.
  */
 export async function uploadForumPicture(
@@ -136,16 +134,24 @@ export async function uploadForumPicture(
     const path = await uploadForumImage(token, prepared, options);
     return { ok: true, path };
   } catch (error) {
-    return { ok: false, message: apiErrorMessage(error, '图片上传失败'), aborted: isAborted(error) };
+    return {
+      ok: false,
+      message: apiErrorMessage(error, '图片上传失败'),
+      aborted: isAborted(error),
+    };
   }
 }
 
 /**
- * A PicPony asset URL as the backend stores it — `/uploads/…` rather than the absolute address the
- * editor shows. A post's cover is read that way by the original front end too (one of its screens
- * prefixes the origin), so a first-picture cover taken from the body goes back to the stored form.
+ * A PicPony media URL as the backend stores it — `/api/v1/media/…` rather than an origin-prefixed
+ * URL — so a first-picture cover taken from the body goes back to the stored form (the backend
+ * accepts a relative cover only in that form).
  */
 export function storedAssetPath(url: string): string {
-  const origin = `${PICPONY_API_ORIGIN}/`;
-  return url.startsWith(origin) ? `/${url.slice(origin.length)}` : url;
+  if (url.startsWith('/api/v1/')) return url;
+  if (typeof window !== 'undefined') {
+    const prefix = `${window.location.origin}/api/v1/`;
+    if (url.startsWith(prefix)) return url.slice(window.location.origin.length);
+  }
+  return url;
 }

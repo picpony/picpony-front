@@ -1,39 +1,60 @@
 import { motionTier, scaledMs } from '@/lib/appearance';
 import type { MotionCategory } from '@/lib/motionPreferences';
-import { SPRINGS, SPRING_MS, springToLinear, type SpringName } from '@/lib/spring';
+import { SPRING_MS, shapeOf, springEasing, type SpringName, type SpringShape } from '@/lib/spring';
 
 /**
- * A spring as a Web Animations `{ duration, easing }` pair — the twin of `spring()` in
- * `lib/motion.ts`, for WAAPI call sites that want spring timing without lib/motion.
+ * The WAAPI face of the motion system (`lib/spring.ts`): a spring as a `{ duration, easing }` pair.
  *
- * It differs from the GSAP twin in one way: **this duration is already scaled.** GSAP applies
- * the speed preference globally through `gsap.globalTimeline.timeScale`; WAAPI has no global,
- * so an unscaled helper would hand every caller a duration deaf to the 快速 / 缓慢 preference.
+ * **The duration is already scaled** by the user's speed for the category — GSAP scales through its
+ * global timeline, WAAPI has no global, so an unscaled pair would be deaf to 快速 / 缓慢.
  *
- * The easing is a linear() string, not a CSS var(): a var() that fails to resolve inside a WAAPI
- * easing string falls back to `ease` silently. Both values come out of `lib/spring.ts`'s one
- * closed form — the same form that generates the CSS tables — so they cannot drift.
+ * WAAPI needs a concrete easing, including the shared cubic fit on Chrome 109.
+ * CSS uses the same shape selection (docs/motion-system.md#browser-compatibility).
  */
-export function springTiming(name: SpringName, category: MotionCategory = 'feedback'): { duration: number; easing: string } {
-  const shape = motionTier(category) === 'reduced' ? (SPRING_EFFECTS_FOR[name] ?? name) : name;
-  return { duration: scaledMs(SPRING_MS[name], category), easing: springToLinear(SPRINGS[shape]) };
+export interface SpringTiming {
+  duration: number;
+  easing: string;
 }
 
 /**
- * Under the **reduced** tier the three under-damped shapes resolve to the critically damped
- * one — the same rule globals.css states in CSS: a handle still travels, it just stops when it
- * arrives instead of overshooting. Each spatial shape maps onto the effects shape with the
- * nearest settle time; the *duration* stays the requested one, since nine springs share four
- * shapes precisely because shape depends on ζ alone.
- *
- * Lives here rather than in `lib/motion.ts` because both renderers need it and this module is
- * the one that does not drag GSAP in.
+ * The shape a spring takes for a category's tier: under **reduced** every spatial spring keeps its
+ * duration but loses its overshoot — it travels, and stops when it arrives — the same rule
+ * globals.css states for the CSS tables.
  */
-export const SPRING_EFFECTS_FOR: Partial<Record<SpringName, SpringName>> = {
-  fastSpatial: 'fastEffects',
-  defaultSpatial: 'defaultEffects',
-  slowSpatial: 'slowEffects',
-  expressiveFastSpatial: 'fastEffects',
-  expressiveDefaultSpatial: 'defaultEffects',
-  expressiveSlowSpatial: 'slowEffects',
-};
+export function shapeFor(name: SpringName, category: MotionCategory = 'feedback'): SpringShape {
+  return motionTier(category) === 'reduced' ? 'effects' : shapeOf(name);
+}
+
+export function springTiming(name: SpringName, category: MotionCategory = 'feedback'): SpringTiming {
+  return {
+    duration: scaledMs(SPRING_MS[name], category),
+    easing: springEasing(shapeFor(name, category)),
+  };
+}
+
+/**
+ * A surface arriving: its **transform** on the spatial role for its size, its **opacity** on the
+ * effects spring of the same size (rule 5 in `lib/spring.ts`). `size` is the surface's, not the
+ * distance it travels: `default` for a dialog, a sheet, a drawer, a popover, a toast; `fast` for a
+ * menu, a tooltip, a control appearing; `slow` for the whole screen.
+ */
+export function surfaceArrival(
+  size: 'fast' | 'default' | 'slow' = 'default',
+  category: MotionCategory = 'overlay',
+): { spatial: SpringTiming; effects: SpringTiming } {
+  return {
+    spatial: springTiming(`${size}Spatial`, category),
+    effects: springTiming(`${size}Effects`, category),
+  };
+}
+
+/**
+ * A surface leaving: everything — opacity and transform — on one effects spring (rule 4), `fast`
+ * for a control or a small surface, `default` for anything partial- or full-screen.
+ */
+export function surfaceDeparture(
+  size: 'fast' | 'default' = 'default',
+  category: MotionCategory = 'overlay',
+): SpringTiming {
+  return springTiming(`${size}Effects`, category);
+}

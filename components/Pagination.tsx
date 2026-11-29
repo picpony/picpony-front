@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
-import { MdRefresh, MdChevronLeft, MdChevronRight, MdFirstPage, MdLastPage } from 'react-icons/md';
+import { MdRefresh, MdChevronLeft, MdChevronRight, MdFirstPage, MdLastPage } from '@/components/icons/common';
 import Button from './Button';
 import { scrollAppToTop, scrollAppToElement } from '@/lib/scrollTo';
 import { clamp, cn } from '@/lib/utils';
@@ -48,8 +48,8 @@ interface PaginationProps {
  * container is a dialog's, where it does nothing rather than scrolling a surface
  * the user is not looking at.
  */
-/** Matches a caller-supplied top margin (`mt-*`, `my-*`, or a breakpoint form). */
-const HAS_TOP_MARGIN = /(?:^|\s|:)(?:mt|my)-/;
+/** Matches an unconditional caller-supplied top margin (`mt-*` or `my-*`). */
+const HAS_TOP_MARGIN = /(?:^|\s)(?:mt|my)-/;
 
 export default function Pagination({
   currentPage,
@@ -113,8 +113,7 @@ export default function Pagination({
        put — the app scroller is not the only thing that scrolls. With a nearer
        scroll container, an anchorless pager does nothing rather than moving a
        surface the user is not looking at. */
-    const scroller =
-      rootRef.current?.closest<HTMLElement>('[data-app-scroll-container]') ?? undefined;
+    const scroller = rootRef.current?.closest<HTMLElement>('[data-app-scroll-container]') ?? undefined;
     /* The distance law, `scrollAppToElement`'s default — no duration override.
        The law scales the length with the square root of the travel, so the *rate*
        is non-linear in the distance: a short hop is brisk, a long one takes its
@@ -153,7 +152,7 @@ export default function Pagination({
     'text-on-surface-variant state-layer focus-visible:outline-hidden select-none touch-manipulation',
     'transition-ui',
     'focus-visible:ring-2 focus-ring',
-    'disabled:pointer-events-none disabled:disabled-content',
+    'disabled:cursor-not-allowed disabled:disabled-content',
   );
 
   return (
@@ -171,26 +170,28 @@ export default function Pagination({
     >
       {known && (
         <button
+          type="button"
           onClick={() => go(1)}
           disabled={!canPrev || disabled}
           aria-label="第一页"
           data-ripple
           className={cn(navBtn, '@max-xl/pagination:hidden')}
         >
-          <MdFirstPage size={ICON.control} />
+          <MdFirstPage size={ICON.control} className="shrink-0" aria-hidden="true" />
         </button>
       )}
 
       <button
+        type="button"
         onClick={() => go(currentPage - 1)}
         {...pageIntent(currentPage - 1)}
         disabled={!canPrev || disabled}
         aria-label="上一页"
         data-ripple
-        className={cn(navBtn, '@xl/pagination:w-auto')}
+        className={cn(navBtn, '@xl/pagination:w-auto @xl/pagination:gap-1 @xl/pagination:pl-3 @xl/pagination:pr-4')}
       >
-        <MdChevronLeft size={ICON.control} />
-        <span className="@max-xl/pagination:hidden text-label-l pr-1">上一页</span>
+        <MdChevronLeft size={ICON.control} className="shrink-0" aria-hidden="true" />
+        <span className="@max-xl/pagination:hidden text-label-l">上一页</span>
       </button>
 
       <div className="flex items-center gap-1">
@@ -199,6 +200,7 @@ export default function Pagination({
           return (
             <button
               key={page}
+              type="button"
               onClick={() => go(page)}
               {...pageIntent(page)}
               disabled={disabled}
@@ -208,27 +210,28 @@ export default function Pagination({
               className={cn(
                 /* 40dp with `touch-size`, for the reason on `navBtn` above:
                    most-tapped chrome in the app, and `data-ripple` rules out a
-                   hit-area pseudo-element. */
-                'inline-flex h-10 w-10 touch-size cursor-pointer items-center justify-center rounded-full',
+                   hit-area pseudo-element. Keep the touch floor ahead of 40dp so
+                   `min-w-*` never shrinks coarse targets while 4-digit pages expand. */
+                'inline-flex h-10 px-2 touch-size min-w-[max(2.5rem,var(--touch-floor))] cursor-pointer items-center justify-center rounded-full tabular-nums',
                 /* Chrome: a quick second tap on the next number must not zoom the
                    page, nor a long press select the digit. */
                 'focus-visible:outline-hidden select-none touch-manipulation',
                 'transition-ui',
                 'focus-visible:ring-2 focus-ring',
-                'disabled:pointer-events-none disabled:disabled-content',
+                'disabled:cursor-not-allowed disabled:disabled-content',
                 /* One type role per branch, so the active page gets weight
                    contrast and not colour alone. `state-layer` on both branches —
                    the current page is still a button. No elevation: M3 gives a
                    pagination item level 0. */
                 active
                   ? 'bg-primary text-on-primary text-label-l-emphasized state-layer forced-selected'
-                  : 'text-label-l text-on-surface-variant state-layer',
+                  : 'text-label-l text-on-surface-variant state-layer ripple-primary',
                 // A dialog and a column beside the app drawer can both be
                 // narrow on a wide viewport. The pager owns this breakpoint.
                 (page < compactStart || page >= compactStart + compactCount) && '@max-xl/pagination:hidden',
-                // Three numbers plus two 48dp touch targets need 256px.
-                // Below that, keep the current page between the two arrows.
-                !active && '@max-3xs/pagination:hidden',
+                // Three numbers (including 4-5 digit counts) plus two 48dp touch
+                // targets need ~288px. Below that, keep the current page between arrows.
+                !active && '@max-2xs/pagination:hidden',
               )}
             >
               {page}
@@ -238,26 +241,28 @@ export default function Pagination({
       </div>
 
       <button
+        type="button"
         onClick={() => go(currentPage + 1)}
         {...pageIntent(currentPage + 1)}
         disabled={!canNext || disabled}
         aria-label="下一页"
         data-ripple
-        className={cn(navBtn, '@xl/pagination:w-auto')}
+        className={cn(navBtn, '@xl/pagination:w-auto @xl/pagination:gap-1 @xl/pagination:pl-4 @xl/pagination:pr-3')}
       >
-        <span className="@max-xl/pagination:hidden text-label-l pl-1">下一页</span>
-        <MdChevronRight size={ICON.control} />
+        <span className="@max-xl/pagination:hidden text-label-l">下一页</span>
+        <MdChevronRight size={ICON.control} className="shrink-0" aria-hidden="true" />
       </button>
 
       {known && (
         <button
+          type="button"
           onClick={() => go(totalPages)}
           disabled={!canNext || disabled}
           aria-label="最后一页"
           data-ripple
           className={cn(navBtn, '@max-xl/pagination:hidden')}
         >
-          <MdLastPage size={ICON.control} />
+          <MdLastPage size={ICON.control} className="shrink-0" aria-hidden="true" />
         </button>
       )}
     </nav>
@@ -295,22 +300,20 @@ export function LoadMoreButton({ onClick, isLoading, disabled }: LoadMoreButtonP
         onClick={onClick}
         loading={isLoading}
         disabled={disabled}
-        className="group"
+        className={!disabled && !isLoading ? 'group/load-more' : undefined}
         busyIcon={
           <span className="flex items-center gap-1">
             {[0, 1, 2].map((i) => (
               <span
                 key={i}
-                className="bg-primary-ink animate-dot-bounce h-1.5 w-1.5 rounded-full forced-mark"
+                className="bg-current animate-dot-bounce h-1.5 w-1.5 rounded-full forced-mark"
                 style={{ animationDelay: `${i * 0.15}s` }}
               />
             ))}
           </span>
         }
         icon={
-          <MdRefresh
-            className="transition-transform duration-standard ease-[var(--ease-standard)] group-hover:rotate-180 no-motion:group-hover:rotate-0"
-          />
+          <MdRefresh className="transition-[rotate] spring-fast-spatial group-hover/load-more:rotate-180 no-motion:group-hover/load-more:rotate-0" />
         }
       >
         {isLoading ? '正在加载' : '加载更多'}

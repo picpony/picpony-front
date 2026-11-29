@@ -1,13 +1,6 @@
 'use client';
 
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type RefObject,
-} from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { usePathname } from 'next/navigation';
 import { motionTier } from '@/lib/appearance';
@@ -36,6 +29,7 @@ import {
   type StepDirection,
   type StepMotion,
 } from './step';
+import { heroProbeMark } from './probe';
 
 export type { StepDirection } from './step';
 
@@ -48,8 +42,8 @@ const PAGE_READ_AHEAD = 4;
  * page ahead, in the way the reader is stepping: a reader walking through the list reaches its
  * end, and waiting there for a live page read (seconds, on Derpibooru's lane) is what read as the
  * swipe having stopped working. At a step rather than on arrival, so a run of quick flicks — which
- * never lets the viewer settle — still has it read in time. The one read this speculation adds
- * (AGENTS.md), and the very read the step at the end makes, which joins it rather than repeats it.
+ * never lets the viewer settle — still has it read in time. The boundary step joins this read
+ * rather than repeating it (docs/data-requests.md#prefetch-and-scheduling).
  */
 function readAhead(id: number, direction: StepDirection) {
   if (!speculationAllowed()) return;
@@ -154,7 +148,11 @@ export function useDetailStep({
   const viewRef = useRef(view);
   const mountedRef = useRef(false);
   /** A step waiting on a read (the list's next page, or a record no list row describes). */
-  const pendingLoadRef = useRef<{ direction: StepDirection; fromId: number; step: Promise<boolean> } | null>(null);
+  const pendingLoadRef = useRef<{
+    direction: StepDirection;
+    fromId: number;
+    step: Promise<boolean>;
+  } | null>(null);
   const motionRef = useRef<StepMotion | null>(null);
   const phaseRef = useRef<'idle' | 'exit' | 'enter'>('idle');
   const pendingSwapRef = useRef<PendingSwap | null>(null);
@@ -363,9 +361,7 @@ export function useDetailStep({
         /* Already reading this way from this picture: this is the step that read will make — one
            picture, however often it is asked for while the page is on its way. It used to refuse,
            so every swipe during a slow page read did nothing at all. */
-        return pending.direction === direction && pending.fromId === fromId
-          ? pending.step
-          : Promise.resolve(false);
+        return pending.direction === direction && pending.fromId === fromId ? pending.step : Promise.resolve(false);
       }
       if (toId === null && !(direction === 1 ? around.canLoadNext : around.canLoadPrevious)) {
         return Promise.resolve(false);
@@ -465,6 +461,7 @@ export function useDetailStep({
           const element = contentRef.current;
           if (element && draggingRef.current) {
             element.style.transform = `translate3d(${dragOriginRef.current + offset}px, 0, 0)`;
+            heroProbeMark('hx:step-write');
           }
         },
         onRelease: ({ speed, direction }) => {

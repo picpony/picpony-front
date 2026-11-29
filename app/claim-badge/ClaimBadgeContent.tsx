@@ -1,17 +1,17 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import { MdEmojiEvents } from 'react-icons/md';
 import Button from '@/components/Button';
-import { buttonClasses } from '@/components/buttonStyles';
+import ButtonLink from '@/components/ButtonLink';
 import Card from '@/components/Card';
 import ErrorRetry from '@/components/ErrorRetry';
 import PageBack from '@/components/PageBack';
 import PageHeader from '@/components/PageHeader';
 import SignInRequired from '@/components/SignInRequired';
-import Skeleton, { SkeletonCircle } from '@/components/Skeleton';
-import StatusView, { statusViewBox } from '@/components/StatusView';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
+import Skeleton from '@/components/Skeleton';
+import StatusView from '@/components/StatusView';
 import UserBadge from '@/components/UserBadge';
 import { claimBadge } from '@/lib/api/badges';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
@@ -32,20 +32,13 @@ import { cn } from '@/lib/utils';
 const EARNED_BADGE_WAIT_MS = 1500;
 
 /**
- * The card's own shape while the session is read — `StatusView`'s `pane` block, which every state
- * of the card is: its floor and padding, the glyph, the title, the sentence and the button. A
- * status in words for a screen reader (G4-022): the shape itself is hidden from it.
+ * The card while the session is read: a centred M3E loading indicator in `StatusView`'s
+ * `pane` box, holding the footer until the offer or sign-in prompt lands.
  */
 function ClaimSkeleton() {
   return (
     <Card variant="filled" padding="lg">
-      <div role="status" className="sr-only">正在读取登录状态…</div>
-      <div data-page-loading aria-hidden="true" className={statusViewBox('pane')}>
-        <SkeletonCircle size={48} className="mb-6" />
-        <Skeleton className="h-7 w-48 max-w-full" />
-        <Skeleton className="mt-2 h-5 w-56 max-w-full" delay={60} />
-        <Skeleton className="mt-6 h-10 w-32 rounded-full" delay={120} />
-      </div>
+      <PageLoadingIndicator size="pane" holdFooter delay={160} label="正在读取登录状态…" />
     </Card>
   );
 }
@@ -53,9 +46,9 @@ function ClaimSkeleton() {
 /** The way out of the card: the account's own page when there is one, else home. */
 function ExitLink({ profileHref, emphasized }: { profileHref: string; emphasized: boolean }) {
   return (
-    <Link scroll={false} href={profileHref} className={buttonClasses({ variant: emphasized ? 'filled' : 'tonal' })}>
-      {profileHref === '/' ? '返回首页' : '返回个人主页'}
-    </Link>
+    <ButtonLink href={profileHref} variant={emphasized ? 'filled' : 'tonal'}>
+      {profileHref === '/' ? '回到首页' : '返回个人主页'}
+    </ButtonLink>
   );
 }
 
@@ -79,15 +72,20 @@ export default function ClaimBadgeContent({ claimToken }: { claimToken: string }
       <div className="page-back-room-2xl mx-auto max-w-2xl">
         <PageHeader title="领取徽章" />
         {!claimToken ? (
-          <ErrorRetry
-            title="领取链接无效"
-            message="链接中缺少领取凭证，请使用完整的徽章领取链接。"
-            action={<ExitLink profileHref={profileHref} emphasized />}
-          />
+          <Card variant="filled" padding="lg">
+            <ErrorRetry
+              size="pane"
+              title="领取链接无效"
+              message="链接中缺少领取凭证，请使用完整的徽章领取链接。"
+              action={<ExitLink profileHref={profileHref} emphasized />}
+            />
+          </Card>
         ) : !ready ? (
           <ClaimSkeleton />
         ) : !token ? (
-          <SignInRequired description="登录后即可领取此徽章，领取链接会保留在当前页面。" />
+          <Card variant="filled" padding="lg">
+            <SignInRequired size="pane" description="登录后即可领取此徽章" />
+          </Card>
         ) : (
           <ClaimForm key={`${token}:${claimToken}`} token={token} claimToken={claimToken} profileHref={profileHref} />
         )}
@@ -203,7 +201,9 @@ function ClaimForm({ token, claimToken, profileHref }: { token: string; claimTok
   useEffect(() => {
     const target = outcome
       ? cardRef.current?.querySelector('h2')
-      : busy ? cardRef.current?.querySelector('button') : null;
+      : busy
+        ? cardRef.current?.querySelector('button')
+        : null;
     if (!target) return;
     const focus = () => {
       if (outcome) return focusLanding(target);
@@ -225,7 +225,9 @@ function ClaimForm({ token, claimToken, profileHref }: { token: string; claimTok
       }
     };
     void landAfterReveal();
-    return () => { current = false; };
+    return () => {
+      current = false;
+    };
   }, [outcome, busy]);
 
   const submit = async () => {
@@ -271,23 +273,28 @@ function ClaimForm({ token, claimToken, profileHref }: { token: string; claimTok
         entrance={!pressed}
         icon={<MdEmojiEvents size={ICON.display} />}
         title={outcome.name ? `已领取「${outcome.name}」` : '已领取徽章'}
-        description="徽章已加入当前账号，可以在个人主页佩戴。"
+        description="徽章已加入当前账号，可在个人主页佩戴"
         action={home}
       >
-        {outcome.name && (outcome.look
-          ? <EarnedBadgeLook name={outcome.name} look={outcome.look} />
-          : <LateEarnedBadge token={token} name={outcome.name} />)}
+        {outcome.name &&
+          (outcome.look ? (
+            <EarnedBadgeLook name={outcome.name} look={outcome.look} />
+          ) : (
+            <LateEarnedBadge token={token} name={outcome.name} />
+          ))}
       </StatusView>
     );
   } else if (outcome?.kind === 'refused') {
-    content = <ErrorRetry size="pane" entrance={!pressed} title="未能领取徽章" message={outcome.message} action={home} />;
+    content = (
+      <ErrorRetry size="pane" entrance={!pressed} title="未能领取徽章" message={outcome.message} action={home} />
+    );
   } else if (outcome?.kind === 'unknown') {
     content = (
       <ErrorRetry
         size="pane"
         entrance={!pressed}
         title="未能确认领取结果"
-        message={`${outcome.message.replace(/[。.！!]+$/, '')}。重试时如果提示已经领取过，徽章就已在你的账号里。`}
+        message={`${outcome.message.replace(/[。.！!]+$/, '')}。若重试提示已经领取过，表示徽章已在当前账号中`}
         onRetry={outcome.retryable ? () => void submit() : undefined}
         action={outcome.retryable ? undefined : home}
       />
@@ -298,8 +305,7 @@ function ClaimForm({ token, claimToken, profileHref }: { token: string; claimTok
         size="pane"
         entrance={!pressed}
         icon={<MdEmojiEvents size={ICON.display} />}
-        title="有一枚徽章等你领取"
-        description="领取后，此徽章将加入当前账号。"
+        title="待领取徽章"
         action={
           <Button variant="filled" onClick={() => void submit()} loading={busy} icon={<MdEmojiEvents />}>
             领取徽章

@@ -24,10 +24,26 @@ export default function DateInput({ value, fieldClassName, onFocus, onBlur, ...p
         {...props}
         type="date"
         value={value}
-        onFocus={(event) => { setFocused(true); onFocus?.(event); }}
-        onBlur={(event) => { setFocused(false); onBlur?.(event); }}
+        onFocus={(event) => {
+          setFocused(true);
+          onFocus?.(event);
+        }}
+        onBlur={(event) => {
+          setFocused(false);
+          onBlur?.(event);
+        }}
       />
-      {empty && <span aria-hidden="true" className={cn(styles.hint, 'pointer-events-none absolute start-4 top-3.5 text-body-l text-on-surface-variant')}>年 / 月 / 日</span>}
+      {empty && (
+        <span
+          aria-hidden="true"
+          className={cn(
+            styles.hint,
+            'pointer-events-none absolute start-4 top-3.5 text-body-l text-on-surface-variant',
+          )}
+        >
+          年 / 月 / 日
+        </span>
+      )}
     </div>
   );
 }

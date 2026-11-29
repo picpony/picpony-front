@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect } from 'react';
-import { MdCampaign } from 'react-icons/md';
+import { useEffect, useRef } from 'react';
+import { MdCampaign } from '@/components/icons/messages';
 import Badge from '@/components/Badge';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
@@ -10,13 +10,11 @@ import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { formatDateTime, formatDayLabel, parseBackendTime } from '@/lib/format';
 import { useNow } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
+import { useRichTextScrollbars } from '@/lib/overlayScrollbar';
 import { useResource } from '@/lib/resource';
 import { announcementHistory } from '@/lib/resources';
 import { useScreenState } from '@/lib/screenState';
 import { ListRowsSkeleton } from './Skeletons';
-
-/** The backend's page of announcements. */
-const PER_PAGE = 10;
 
 /**
  * 公告: every release note, newest first, ten to a page. Public.
@@ -30,6 +28,8 @@ export default function AnnouncementsPane({ active }: { active: boolean }) {
   const [page, setPage] = useScreenState('messages:announcement-page', 1);
   const read = useResource(announcementHistory, { page }, { keepPrevious: true });
   const now = useNow();
+  const listRef = useRef<HTMLDivElement>(null);
+  useRichTextScrollbars(listRef, read.data?.announcements);
 
   /* Shown again after a while away: re-read underneath if the answer has gone stale. */
   useEffect(() => {
@@ -48,17 +48,18 @@ export default function AnnouncementsPane({ active }: { active: boolean }) {
         />
       );
     }
-    return <ListRowsSkeleton rows={PER_PAGE} badge />;
+    return <ListRowsSkeleton />;
   }
   if (data.announcements.length === 0 && page === 1) {
     return <EmptyState size="pane" icon={<MdCampaign size={ICON.display} />} title="暂无公告" />;
   }
 
   return (
-    <div data-pagination-anchor aria-busy={read.isLoading || undefined}>
+    <div ref={listRef} data-pagination-anchor aria-busy={read.isLoading || undefined}>
       {read.isPrevious && read.error !== undefined && (
         <ErrorRetry
           size="inline"
+          className="mb-4"
           title="公告加载失败"
           message={apiErrorMessage(read.error)}
           onRetry={isRetryable(read.error) ? read.refresh : undefined}

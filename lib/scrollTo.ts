@@ -35,12 +35,10 @@ function runScroll(scroller: HTMLElement, to: number, jump: boolean) {
 
   const from = scroller.scrollTop;
   const distance = Math.abs(from - to);
-  if (jump) {
-    scroller.scrollTop = to;
+  if (jump || distance < 4) {
+    if (scroller.scrollTop !== to) scroller.scrollTop = to;
     return;
   }
-  // Still cancel an older glide, but do not twitch for an already-reached target.
-  if (distance < 4) return;
 
   /* Duration follows the square root of the distance (distance law): perceived travel speed
      scales sub-linearly, so a linear map makes short hops sluggish and long ones frantic —
@@ -61,12 +59,17 @@ function runScroll(scroller: HTMLElement, to: number, jump: boolean) {
      the user for up to the whole slow-speed duration. The input is never
      prevented; cancellation just gives the browser its scroller back. */
   let frame = 0;
+  const slot = scroller.parentElement;
+  const onSlotPointerDown = (event: PointerEvent) => {
+    if (event.target instanceof Element && event.target.closest('.os-scrollbar')) stop();
+  };
   const stop = () => {
     cancelAnimationFrame(frame);
     running.delete(scroller);
     scroller.style.overflowAnchor = previousAnchor;
     scroller.removeEventListener('wheel', stop);
     scroller.removeEventListener('pointerdown', stop);
+    slot?.removeEventListener('pointerdown', onSlotPointerDown);
     document.removeEventListener('keydown', onKeyDown, true);
   };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -74,17 +77,25 @@ function runScroll(scroller: HTMLElement, to: number, jump: boolean) {
     const target = event.target;
     /* Editing keys and a range's arrow keys belong to their control, not to
        scrolling. A keyboard page-scroll outside a field takes over as usual. */
-    if (target instanceof HTMLElement &&
-      (target.isContentEditable || target.closest('input, textarea, select, [role="slider"]'))) return;
+    if (
+      target instanceof HTMLElement &&
+      (target.isContentEditable || target.closest('input, textarea, select, [role="slider"]'))
+    )
+      return;
     stop();
   };
   running.set(scroller, stop);
   scroller.addEventListener('wheel', stop, { passive: true });
   scroller.addEventListener('pointerdown', stop, { passive: true });
+  slot?.addEventListener('pointerdown', onSlotPointerDown, { passive: true });
   document.addEventListener('keydown', onKeyDown, true);
 
   const start = performance.now();
   const step = (now: number) => {
+    if (!scroller.isConnected) {
+      stop();
+      return;
+    }
     const p = duration <= 0 ? 1 : Math.min(1, (now - start) / duration);
     scroller.scrollTop = from + (to - from) * glide(p);
     if (p < 1) {
@@ -120,7 +131,41 @@ export function scrollAppToTop({ smooth = true }: { smooth?: boolean } = {}) {
 }
 
 /**
- * Scrolls so that `target`'s top edge sits at the top of the viewport.
+ * Resolves the element named by `window.location.hash` when it lives inside `container`.
+ * Invalid percent-encoding returns `null` instead of throwing.
+ */
+export function findHashAnchor(container: Element | null): HTMLElement | null {
+  if (!container || typeof window === 'undefined') return null;
+  const raw = window.location.hash.slice(1);
+  if (!raw) return null;
+  let id: string;
+  try {
+    id = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  if (!id) return null;
+  const target = document.getElementById(id);
+  return target && container.contains(target) ? target : null;
+}
+
+/**
+ * Ideal top offset inside a scroller when jumping directly to a targeted item (e.g. `#reply-N` or
+ * `#comment-N`): places short/medium rows comfortably around the upper third of the viewport so
+ * surrounding context above remains visible, centers taller rows, and never pushes a very tall
+ * row's top edge past `minOffset`. When the page has less room above or below,
+ * `scrollAppToElement` clamps naturally to `[0, maxScroll]`.
+ */
+export function comfortableAnchorOffset(targetHeight: number, viewportHeight: number, minOffset = 88): number {
+  if (!(viewportHeight > 0)) return minOffset;
+  const preferred = Math.round(viewportHeight * 0.34);
+  const centered = Math.round((viewportHeight - Math.max(0, targetHeight)) / 2);
+  return Math.max(minOffset, Math.min(preferred, centered));
+}
+
+/**
+ * Scrolls so that `target`'s top edge sits at the top of the viewport (or comfortably around the
+ * upper third when `align === 'comfortable'`).
  *
  * Paginating should land on the first row of the new page, not back above the featured banner —
  * you already chose to move past it.
@@ -137,25 +182,35 @@ export function scrollAppToElement(
   target: Element | null,
   {
     smooth = true,
-    offset = 8,
+    offset,
+    align = 'top',
     scroller: override,
   }: {
     smooth?: boolean;
     offset?: number;
+    /** `'top'` pins the target near the top edge (pagers/headers); `'comfortable'` places a targeted row around the upper third of the viewport unless constrained by available scroll room. */
+    align?: 'top' | 'comfortable';
     scroller?: HTMLElement | null;
   } = {},
 ) {
   if (!target) return;
   const scroller = override ?? getAppScroller();
   const jump = !smooth || motionTier('scroll') === 'off';
+  const targetRect = target.getBoundingClientRect();
+  const minOffset = offset ?? (align === 'comfortable' ? 88 : 8);
 
   if (!scroller) {
-    const top = window.scrollY + target.getBoundingClientRect().top - offset;
+    const effective =
+      align === 'comfortable' ? comfortableAnchorOffset(targetRect.height, window.innerHeight, minOffset) : minOffset;
+    const top = Math.max(0, window.scrollY + targetRect.top - effective);
     window.scrollTo(jump ? { top } : { top, behavior: 'smooth' });
     return;
   }
 
-  const delta = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-  const next = Math.max(0, scroller.scrollTop + delta - offset);
+  const effective =
+    align === 'comfortable' ? comfortableAnchorOffset(targetRect.height, scroller.clientHeight, minOffset) : minOffset;
+  const delta = targetRect.top - scroller.getBoundingClientRect().top;
+  const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  const next = clamp(scroller.scrollTop + delta - effective, 0, max);
   runScroll(scroller, next, jump);
 }

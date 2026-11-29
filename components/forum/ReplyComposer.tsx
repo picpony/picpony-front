@@ -119,7 +119,6 @@ export default function ReplyComposer({
       postId,
       content: (target ? replyQuote(target.username, target.content) : '') + sent.trim(),
       replyToUserId: target?.userId,
-      replyToCommentId: target?.commentId,
     });
     setSending(false);
     if (readToken() !== session) return;
@@ -152,7 +151,12 @@ export default function ReplyComposer({
     >
       <SectionHeading id={headingId}>发表回复</SectionHeading>
       {!ready ? (
-        <Skeleton className="h-24 w-full rounded-md" />
+        <div className="space-y-3" aria-hidden="true">
+          <EditorPlaceholder size="reply" />
+          <div className="flex justify-end">
+            <Skeleton className="h-10 w-24 rounded-full" />
+          </div>
+        </div>
       ) : !token ? (
         <SignInRequired size="inline" title="登录后即可回复" />
       ) : (
@@ -164,7 +168,15 @@ export default function ReplyComposer({
                 回复 <span className="text-label-l-emphasized">{replyTo.username}</span>：
                 <span className="text-body-s">{bbcodeToPlainText(replyTo.content, { maxLength: 80 })}</span>
               </p>
-              <IconButton size="sm" dismiss aria-label="取消回复" icon={<MdClose />} onClick={onCancelReply} />
+              <IconButton
+                variant="on-container"
+                size="sm"
+                dismiss
+                className="ripple-secondary"
+                aria-label="取消回复"
+                icon={<MdClose />}
+                onClick={onCancelReply}
+              />
             </div>
           )}
           <RichTextEditor
@@ -175,7 +187,7 @@ export default function ReplyComposer({
             }}
             size="reply"
             label={replyTo ? `回复 ${replyTo.username}` : '回复内容'}
-            placeholder={replyTo ? `回复 ${replyTo.username}…` : '写下你的回复…'}
+            placeholder={replyTo ? `回复 ${replyTo.username}…` : '输入回复内容…'}
             invalid={error !== null}
             describedBy={error ? errorId : undefined}
             handleRef={editor}

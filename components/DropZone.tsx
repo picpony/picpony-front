@@ -21,6 +21,8 @@ interface DropZoneProps {
   disabled?: boolean;
   /** Padding scale. `lg` for a whole-page upload target, `sm` for a form row. */
   size?: 'sm' | 'md' | 'lg';
+  /** `'dialog'` steps filled tone up to `surface-container-highest` inside `Modal`'s `surface-container-high`. */
+  surface?: 'page' | 'dialog';
   className?: string;
   /**
    * Preview or prompt. Receives the live state so a caller can react to a drag.
@@ -105,6 +107,7 @@ export default function DropZone({
   filled = false,
   disabled = false,
   size = 'md',
+  surface = 'page',
   className = '',
   children,
   'aria-label': ariaLabel = '选择或拖拽文件',
@@ -124,21 +127,27 @@ export default function DropZone({
     [onFile, disabled],
   );
 
-  const onDragEnter = useCallback((e: DragEvent) => {
-    e.preventDefault();
-    if (disabled) return;
-    depth.current += 1;
-    setDrag(dragAcceptable(accept, e) ? 'ok' : 'invalid');
-  }, [disabled, accept]);
+  const onDragEnter = useCallback(
+    (e: DragEvent) => {
+      e.preventDefault();
+      if (disabled) return;
+      depth.current += 1;
+      setDrag(dragAcceptable(accept, e) ? 'ok' : 'invalid');
+    },
+    [disabled, accept],
+  );
 
-  const onDragOver = useCallback((e: DragEvent) => {
-    // `dragover` must be prevented too or the browser navigates to the file.
-    e.preventDefault();
-    if (!e.dataTransfer) return;
-    /* `none` is the platform's own refusal: the no-drop cursor, and no `drop` event
+  const onDragOver = useCallback(
+    (e: DragEvent) => {
+      // `dragover` must be prevented too or the browser navigates to the file.
+      e.preventDefault();
+      if (!e.dataTransfer) return;
+      /* `none` is the platform's own refusal: the no-drop cursor, and no `drop` event
        when the button is let go. */
-    e.dataTransfer.dropEffect = disabled || !dragAcceptable(accept, e) ? 'none' : 'copy';
-  }, [disabled, accept]);
+      e.dataTransfer.dropEffect = disabled || !dragAcceptable(accept, e) ? 'none' : 'copy';
+    },
+    [disabled, accept],
+  );
 
   const onDragLeave = useCallback((e: DragEvent) => {
     e.preventDefault();
@@ -172,10 +181,13 @@ export default function DropZone({
         'spring-fast-effects transition-[background-color,border-color,box-shadow]',
         SIZES[size],
         disabled && 'disabled-content',
-        state === 'idle' && 'border-dashed border-outline',
-        state === 'dragging' && 'border-dashed border-primary-ink bg-primary-container',
-        state === 'invalid' && 'border-dashed border-error',
-        state === 'filled' && 'border-solid border-outline-variant bg-surface-container-high',
+        state === 'idle' && 'border-dashed border-outline text-on-surface',
+        state === 'dragging' && 'border-dashed border-primary-ink bg-primary-container text-on-primary-container',
+        state === 'invalid' && 'border-dashed border-error text-on-surface',
+        state === 'filled' &&
+          (surface === 'dialog'
+            ? 'border-solid border-outline-variant bg-surface-container-highest text-on-surface'
+            : 'border-solid border-outline-variant bg-surface-container-high text-on-surface'),
         className,
       )}
     >
@@ -186,11 +198,14 @@ export default function DropZone({
         aria-label={ariaLabel}
         disabled={disabled}
         onClick={() => inputRef.current?.click()}
+        data-ripple=""
         className={cn(
-          'absolute inset-0 rounded-[inherit] touch-manipulation',
+          'absolute inset-0 rounded-[calc(var(--radius-md)-2px)] touch-manipulation',
           'focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset',
           disabled ? 'cursor-not-allowed' : 'cursor-pointer',
-          state === 'idle' && !disabled && 'state-layer',
+          state !== 'dragging' && !disabled && 'state-layer',
+          state === 'dragging' && 'ripple-primary',
+          state === 'invalid' && 'ripple-error',
         )}
       />
       <input

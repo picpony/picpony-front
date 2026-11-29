@@ -47,7 +47,9 @@ export default function TagSuggestField({
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const read = useResource(derpiTagSearch, query ? { query } : SKIP, { keepPrevious: 'glossary-suggest' });
+  const read = useResource(derpiTagSearch, query ? { query } : SKIP, {
+    keepPrevious: 'glossary-suggest',
+  });
   const options = query ? (read.data ?? []) : [];
 
   const lookUp = (text: string) => {

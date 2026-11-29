@@ -1,26 +1,25 @@
 /**
  * The sort fields /search offers — every one a real Philomena field, since an unknown field is
- * silently answered in `created_at` order and the control then lies about what it did (two of
- * ten once did: `relevance` and `hotness`).
+ * silently answered in `created_at` order and the control then lies about what it did.
  *
  * `_score` is 相关性, and it only means something when the query gives Derpibooru something to
  * rank by — see `queryHasRanking`. The list is also the allowlist a URL's `sort=` passes.
  */
 export const SEARCH_SORT_FIELDS = [
-  'created_at', 'updated_at', 'score', '_score', 'wilson_score',
-  'width', 'height', 'size', 'random',
+  'created_at',
+  'updated_at',
+  'score',
+  '_score',
+  'wilson_score',
+  'width',
+  'height',
+  'size',
+  'random',
 ] as const;
-
-/**
- * Values this app wrote before, and what they mean now: `relevance` was always meant to be
- * `_score`; `hotness` had no Philomena equivalent and is simply gone.
- */
-const LEGACY_SORTS: Record<string, string | undefined> = { relevance: '_score', hotness: undefined };
 
 export function searchSort(value: string | null | undefined, fallback = 'created_at'): string {
   if (!value) return fallback;
-  const mapped = value in LEGACY_SORTS ? LEGACY_SORTS[value] : value;
-  return mapped && (SEARCH_SORT_FIELDS as readonly string[]).includes(mapped) ? mapped : fallback;
+  return (SEARCH_SORT_FIELDS as readonly string[]).includes(value) ? value : fallback;
 }
 
 /**
@@ -42,10 +41,12 @@ export function defaultSearchSort(value: string | null | undefined): string {
  */
 export function queryHasRanking(query: string | null | undefined): boolean {
   if (!query) return false;
-  return /(?:^|[\s(,])(?:OR|\|\|)(?=[\s(]|$)/.test(query) ||
+  return (
+    /(?:^|[\s(,])(?:OR|\|\|)(?=[\s(]|$)/.test(query) ||
     /\^\s*\d/.test(query) ||
     /~/.test(query) ||
-    /(?:^|[\s(,!-])(?:description|source_url)\s*:/i.test(query);
+    /(?:^|[\s(,!-])(?:description|source_url)\s*:/i.test(query)
+  );
 }
 
 /**
@@ -113,9 +114,17 @@ export interface SearchLocation {
 export function readSearchLocation(params: URLSearchParams): SearchLocation {
   const image = params.get('image');
   const pinned = params.get('tags');
-  const tags = pinned === null ? null : [...new Set(
-    pinned.split(',').map((tag) => tag.trim()).filter(Boolean),
-  )].slice(0, MAX_PINNED_TAGS);
+  const tags =
+    pinned === null
+      ? null
+      : [
+          ...new Set(
+            pinned
+              .split(',')
+              .map((tag) => tag.trim())
+              .filter(Boolean),
+          ),
+        ].slice(0, MAX_PINNED_TAGS);
   return {
     query: (params.get('q') ?? '').trim(),
     sort: params.get('sort') ?? '',
@@ -147,39 +156,6 @@ export function searchHref(
   const sharer = sharerName(sharedBy);
   if (sharer) params.set(SHARED_BY_PARAM, sharer);
   return `/search?${params.toString()}`;
-}
-
-/**
- * The original front end's shared-search link, `#mode=shared_search&user=<name>&q=<query>` on
- * the site's root, as this app's own — for a link somebody saved or sent before the move. Its
- * short links (`share.php?id=`) lead to the same form, so both arrive here. A shared tag group,
- * `#mode=shared_tag_group&user=<name>&q=<tags>`, is the same thing — the group's tags as a
- * search, from the person who shared it. `null` for any other fragment.
- */
-export function legacySharedSearchHref(hash: string): string | null {
-  const fragment = hash.replace(/^#/, '');
-  if (!fragment.startsWith('mode=shared_search') && !fragment.startsWith('mode=shared_tag_group')) return null;
-  const params = new URLSearchParams(fragment);
-  const query = (params.get('q') ?? '').trim();
-  if (!query || query === '*') return '/search';
-  /* No `sort`: the old link carried none, so the recipient's own default order applies. */
-  const next = new URLSearchParams({ q: query });
-  const sharer = sharerName(params.get('user'));
-  if (sharer) next.set(SHARED_BY_PARAM, sharer);
-  return `/search?${next.toString()}`;
-}
-
-/**
- * The original front end's link to one picture — `#q=id:<N>` on the site's root, a search for
- * that id, which is what its 复制链接 copied and its short links still lead to — as this app's
- * own detail page. `null` for any other fragment.
- */
-export function legacySharedImageHref(hash: string): string | null {
-  const fragment = hash.replace(/^#/, '');
-  if (!fragment.startsWith('q=')) return null;
-  const match = /^id:(\d{1,10})$/i.exec((new URLSearchParams(fragment).get('q') ?? '').trim());
-  const id = match ? Number(match[1]) : 0;
-  return Number.isSafeInteger(id) && id > 0 ? `/pic/${id}` : null;
 }
 
 /** A 以图搜图 result set's own entry: an image search is a new search, so it gets one. */

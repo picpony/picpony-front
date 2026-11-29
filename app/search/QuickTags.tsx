@@ -4,7 +4,7 @@ import { useRef } from 'react';
 import Chip from '@/components/Chip';
 import ErrorRetry from '@/components/ErrorRetry';
 import SectionHeading from '@/components/SectionHeading';
-import Skeleton from '@/components/Skeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { QUICK_TAG_GROUPS, type QuickTag, type QuickTagGroup } from '@/lib/api/semantic';
 import { useResource } from '@/lib/resource';
@@ -19,20 +19,9 @@ const GROUP_LABELS: Record<QuickTagGroup, string> = {
   general: '常规',
 };
 
-/** The rows' own geometry while they load: four one-line rows of chips. */
-function QuickTagsSkeleton() {
-  return (
-    <div className="flex flex-col gap-2" aria-hidden="true">
-      {QUICK_TAG_GROUPS.map((group, row) => (
-        <div key={group} className="flex h-10 items-center gap-3">
-          <Skeleton className="h-4 w-8" delay={row * 90} />
-          {Array.from({ length: 5 }, (_, index) => (
-            <Skeleton key={index} className="h-8 w-16" delay={row * 90 + index * 40} />
-          ))}
-        </div>
-      ))}
-    </div>
-  );
+/** Placeholder while quick-tag categories and dynamic chip widths load. */
+export function QuickTagsSkeleton() {
+  return <PageLoadingIndicator size="inline" indicatorSize="md" label="正在加载快捷标签…" className="min-h-28" />;
 }
 
 function QuickTagRow({
@@ -57,7 +46,7 @@ function QuickTagRow({
         ref={rowRef}
         role="group"
         aria-labelledby={`quick-tags-${group}`}
-        className="scrollbar-hide scroll-fade-x flex min-w-0 flex-1 items-center gap-2 overflow-x-auto"
+        className="scrollbar-hide scroll-fade-x -my-1.5 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1.5"
       >
         {tags.map((tag) => (
           <Chip
@@ -67,7 +56,7 @@ function QuickTagRow({
             onClick={() => onToggle(tag.en)}
             /* The Chinese name is the label; the tag it adds is the supplement. */
             title={tag.cn ? tag.en : undefined}
-            className="shrink-0"
+            className="shrink-0 pointer-coarse:my-0"
           >
             {tag.cn || tag.en}
           </Chip>
@@ -97,20 +86,16 @@ export default function QuickTags({
   excluded: ReadonlySet<string>;
 }) {
   const read = useResource(quickTags, {});
-  const groups = QUICK_TAG_GROUPS
-    .map((group) => ({
-      group,
-      tags: (read.data?.[group] ?? []).filter((tag) => !excluded.has(tag.en.toLowerCase())),
-    }))
-    .filter((entry) => entry.tags.length > 0);
+  const groups = QUICK_TAG_GROUPS.map((group) => ({
+    group,
+    tags: (read.data?.[group] ?? []).filter((tag) => !excluded.has(tag.en.toLowerCase())),
+  })).filter((entry) => entry.tags.length > 0);
 
   if (read.data !== undefined && groups.length === 0) return null;
 
   return (
     <section className="mb-8">
-      <SectionHeading className="mb-2" subtitle="点选标签加入搜索框，可多选">
-        快捷标签
-      </SectionHeading>
+      <SectionHeading className="mb-2">快捷标签</SectionHeading>
       {read.data === undefined ? (
         read.error ? (
           <ErrorRetry
@@ -123,7 +108,7 @@ export default function QuickTags({
           <QuickTagsSkeleton />
         )
       ) : (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2 pointer-coarse:gap-3">
           {groups.map(({ group, tags }) => (
             <QuickTagRow key={group} group={group} tags={tags} value={value} onToggle={onToggle} />
           ))}

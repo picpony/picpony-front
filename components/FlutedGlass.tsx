@@ -20,6 +20,7 @@ import {
   useMotionTier,
   usePalette,
   useScheme,
+  useSkyPhase,
   type MotionTier,
 } from '@/lib/appearance';
 import { clamp, cn } from '@/lib/utils';
@@ -253,13 +254,40 @@ class GlassPlate {
     this.framebuffer = gl.createFramebuffer();
 
     const names = [
-      'uResolution', 'uTrail', 'uColorA', 'uColorB', 'uInkBase', 'uInkLeft', 'uInkRight', 'uInkUp',
-      'uInkDown', 'uDetail', 'uBlend', 'uRamp', 'uStretch', 'uSwirlTime',
+      'uResolution',
+      'uTrail',
+      'uColorA',
+      'uColorB',
+      'uInkBase',
+      'uInkLeft',
+      'uInkRight',
+      'uInkUp',
+      'uInkDown',
+      'uDetail',
+      'uBlend',
+      'uRamp',
+      'uStretch',
+      'uSwirlTime',
     ];
     const glassNames = [
-      'uResolution', 'uBackdrop', 'uHighlightColor', 'uFrequency', 'uCosA', 'uSinA', 'uExponent',
-      'uRefraction', 'uAberration', 'uLightX', 'uLightZ', 'uSpecExponent', 'uHighlight', 'uFlank',
-      'uGrain', 'uGrainBias', 'uFluteOffset', 'uGrainSeed',
+      'uResolution',
+      'uBackdrop',
+      'uHighlightColor',
+      'uFrequency',
+      'uCosA',
+      'uSinA',
+      'uExponent',
+      'uRefraction',
+      'uAberration',
+      'uLightX',
+      'uLightZ',
+      'uSpecExponent',
+      'uHighlight',
+      'uFlank',
+      'uGrain',
+      'uGrainBias',
+      'uFluteOffset',
+      'uGrainSeed',
     ];
     this.uniforms = {};
     for (const name of names) this.uniforms[`b.${name}`] = gl.getUniformLocation(backdropProgram, name);
@@ -424,6 +452,7 @@ export default function FlutedGlass({ className = '' }: { className?: string }) 
      array can see. `useCustomSeed` is the second half — the custom palette's id never
      changes, so only its seed reports that its colour did. */
   const palette = usePalette();
+  const skyPhase = useSkyPhase();
   const customSeed = useCustomSeed();
   const speed = useMotionScale('ambient');
 
@@ -580,7 +609,10 @@ export default function FlutedGlass({ className = '' }: { className?: string }) 
       const rect = host.getBoundingClientRect();
       const raw = clamp(window.devicePixelRatio || 1, 1, 2);
       const dpr = Math.min(raw, MAX_DEVICE_WIDTH / Math.max(rect.width, 1));
-      return { w: Math.max(1, Math.round(rect.width * dpr)), h: Math.max(1, Math.round(rect.height * dpr)) };
+      return {
+        w: Math.max(1, Math.round(rect.width * dpr)),
+        h: Math.max(1, Math.round(rect.height * dpr)),
+      };
     };
     const applySize = () => {
       const { w, h } = measure();
@@ -715,11 +747,11 @@ export default function FlutedGlass({ className = '' }: { className?: string }) 
     };
   }, [generation]);
 
-  /* A theme or palette change re-reads five colours; nothing is rebuilt. */
+  /* A theme, palette or sky-phase change re-reads five colours; nothing is rebuilt. */
   useEffect(() => {
     schemeRef.current = scheme;
     handleRef.current?.setColours(scheme);
-  }, [scheme, palette, customSeed]);
+  }, [scheme, palette, customSeed, skyPhase]);
 
   /* A tier change starts the loop, or stops it on the still frame. */
   useEffect(() => {

@@ -4,13 +4,13 @@ import { MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { getAppScroller } from '@/lib/appScroller';
 import { captureVisualClone, restoreSnapshotScroll } from '@/lib/pageSnapshot';
 import { FORUM_FADE, FORUM_TRANSFORM_MS, visibleBox, type Box, type Radii } from '@/lib/forumContainer';
-import { hide, playContainerRun, rectOf, supportsLinearEasing, surfaceOf, type Hidden } from '@/lib/containerTransformPlay';
+import { hide, playContainerRun, rectOf, surfaceOf, type Hidden } from '@/lib/containerTransformPlay';
 import { unsealDetailCopy, type DetailExitSnapshot } from '@/lib/detailTransit';
 
 /**
  * The picture detail's container transform from a list row, and back (`lib/detailTransit.ts` says
  * when). The forum's construction, engine and clock (`lib/containerTransformPlay.ts`) — the
- * gallery flight's curve, over the container's 260ms — on a layer beside the overlay rather than
+ * gallery flight's curve, over the container's 250ms — on a layer beside the overlay rather than
  * above a route cross-fade: the list stays mounted under the overlay, so the row is live on both
  * legs. Timed by the picture's own motion preference (`image`), as the flight is.
  *
@@ -31,9 +31,15 @@ import { unsealDetailCopy, type DetailExitSnapshot } from '@/lib/detailTransit';
 const SQUARE: Radii = [0, 0, 0, 0];
 
 /** The overlay's own surface — its plate is `bg-surface`. */
-const surfaceColour = () => getComputedStyle(document.documentElement).getPropertyValue('--md-sys-color-surface').trim();
+const surfaceColour = () =>
+  getComputedStyle(document.documentElement).getPropertyValue('--md-sys-color-surface').trim();
 
-const boxOf = (rect: DOMRect | Box): Box => ({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+const boxOf = (rect: DOMRect | Box): Box => ({
+  left: rect.left,
+  top: rect.top,
+  width: rect.width,
+  height: rect.height,
+});
 
 /** By the wall-clock rule: the container's leg at the slowest speed. */
 const BOUND_MS = FORUM_TRANSFORM_MS * MOTION_SPEED_SCALE.slow;
@@ -50,7 +56,7 @@ function mountBeside(parent: HTMLElement) {
 export function playDetailOpen(section: HTMLElement, row: HTMLElement): (() => void) | null {
   const parent = section.parentElement;
   const scroller = getAppScroller();
-  if (!parent || !scroller || !supportsLinearEasing()) return null;
+  if (!parent || !scroller) return null;
   const rowBox = rectOf(row);
   const fromBox = visibleBox(rowBox, rectOf(scroller));
   const toBox = rectOf(section);
@@ -93,7 +99,7 @@ export function playDetailOpen(section: HTMLElement, row: HTMLElement): (() => v
 /** Closing, back into the row. False when it cannot run, and the caller fades the overlay out. */
 export function playDetailReturn(exit: DetailExitSnapshot, row: HTMLElement): boolean {
   const scroller = getAppScroller();
-  if (!scroller || !supportsLinearEasing()) return false;
+  if (!scroller) return false;
   const rowBox = rectOf(row);
   /* A row the list's offset leaves off screen has nowhere to be carried to. */
   if (!visibleBox(rowBox, rectOf(scroller))) return false;
@@ -110,7 +116,13 @@ export function playDetailReturn(exit: DetailExitSnapshot, row: HTMLElement): bo
       fade: FORUM_FADE.back,
       hidden: [],
     },
-    { category: 'image', mount: mountBeside(exit.parent), zIndex: 'var(--z-detail-overlay)', scroller, boundMs: BOUND_MS },
+    {
+      category: 'image',
+      mount: mountBeside(exit.parent),
+      zIndex: 'var(--z-detail-overlay)',
+      scroller,
+      boundMs: BOUND_MS,
+    },
   );
   /* The overlay's own column, where the reader had scrolled it: set once the copy is attached. */
   restoreSnapshotScroll(exit.snapshot);

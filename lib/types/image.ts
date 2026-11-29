@@ -37,10 +37,8 @@ export interface PonyImage {
 }
 
 /** A list can provide media geometry before the detail endpoint supplies metadata. */
-export type ImagePreview = Pick<
-  PonyImage,
-  'id' | 'name' | 'representations' | 'view_url' | 'width' | 'height'
-> & Partial<Omit<PonyImage, 'id' | 'name' | 'representations' | 'view_url' | 'width' | 'height'>>;
+export type ImagePreview = Pick<PonyImage, 'id' | 'name' | 'representations' | 'view_url' | 'width' | 'height'> &
+  Partial<Omit<PonyImage, 'id' | 'name' | 'representations' | 'view_url' | 'width' | 'height'>>;
 
 /**
  * The opened picture as a direct `/pic/:id` document read it on the server (`lib/detail.server.ts`),
@@ -66,13 +64,6 @@ export interface FeaturedImage {
 export interface ApiResponse {
   total: number;
   images: PonyImage[];
-}
-
-export interface SharedFavesResponse {
-  success: boolean;
-  username: string;
-  folder_name?: string;
-  faves: number[];
 }
 
 export interface Comment {

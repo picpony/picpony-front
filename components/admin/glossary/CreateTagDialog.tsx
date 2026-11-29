@@ -55,7 +55,7 @@ export default function CreateTagDialog({
       onClose={onClose}
       closeOnEscape={!saving}
       title="添加新标签"
-      maxWidth="lg"
+      maxWidth="xl"
       footer={
         <>
           <Button type="button" variant="text" onClick={onClose} disabled={saving}>
@@ -71,7 +71,12 @@ export default function CreateTagDialog({
         {workOrder && (
           <WorkOrderNote
             workOrder={workOrder}
-            onUse={() => setForm((previous) => ({ ...previous, translations: withSuggestion(previous.translations, workOrder.content) }))}
+            onUse={() =>
+              setForm((previous) => ({
+                ...previous,
+                translations: withSuggestion(previous.translations, workOrder.content),
+              }))
+            }
           />
         )}
         <TagFields

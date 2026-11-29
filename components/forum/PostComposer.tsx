@@ -15,15 +15,13 @@ import { CategoryIcon } from '@/components/forum/ForumBadges';
 import SharedGroupsPicker, { sharedGroupsOf, type KeptGroups } from '@/components/forum/SharedGroupsPicker';
 import {
   createForumPost,
-  encodeCommission,
   FORUM_CATEGORIES,
   isCommissionLink,
-  parseCommission,
-  parseSharedGroups,
   updateForumPost,
   type ForumPostInput,
 } from '@/lib/api/forum';
 import { apiErrorMessage } from '@/lib/api/errors';
+import { createRetryKeys } from '@/lib/api/idempotency';
 import { firstImageOf } from '@/lib/bbcode';
 import { clearDraft, EMPTY_DRAFT, readDraft, writeDraft, type ForumDraft } from '@/lib/forumDraft';
 import { storedAssetPath } from '@/lib/forumImages';
@@ -32,7 +30,7 @@ import { formatShortDateTime } from '@/lib/format';
 import { readToken } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
 import { shareableGroups } from '@/lib/resources';
-import type { ForumCategory, ForumPost } from '@/lib/types/forum';
+import type { ForumPost } from '@/lib/types/forum';
 
 const RichTextEditor = dynamic(() => import('@/components/RichTextEditor'), {
   ssr: false,
@@ -43,13 +41,6 @@ const RichTextEditor = dynamic(() => import('@/components/RichTextEditor'), {
 const TITLE_MIN = 5;
 const TITLE_MAX = 100;
 const EXCERPT_MAX = 300;
-
-/** What each kind of post is for, under the choice. */
-const CATEGORY_HINTS: Record<ForumCategory, string> = {
-  discussion: '聊聊图片、画师或站内的任何事',
-  commission: '发布约稿信息，可以附上约稿平台的链接',
-  taggroups: '把你的标签组或屏蔽组分享出去，大家可以一键导入',
-};
 
 type FieldKey = 'title' | 'excerpt' | 'content' | 'link' | 'groups';
 type Errors = Partial<Record<FieldKey, string>>;
@@ -65,22 +56,18 @@ function draftOf(post: ForumPost): { draft: ForumDraft; kept: KeptGroups | null 
     cover: post.cover_image,
   };
   if (post.category === 'commission') {
-    const commission = parseCommission(post.content);
-    if (commission) return { draft: { ...base, content: commission.description, commissionLink: commission.link }, kept: null };
+    return { draft: { ...base, commissionLink: post.commission_link }, kept: null };
   }
   if (post.category === 'taggroups') {
-    const groups = parseSharedGroups(post.content);
-    if (groups) {
-      const keys = [
-        ...groups.tagGroups.map((_, index) => `kept-tag:${index}`),
-        ...groups.blockGroups.map((_, index) => `kept-block:${index}`),
-      ];
-      return {
-        draft: { ...base, content: '', groupsDescription: groups.description, groups: keys },
-        kept: { tagGroups: groups.tagGroups, blockGroups: groups.blockGroups },
-      };
-    }
-    return { draft: { ...base, content: '', groupsDescription: post.content }, kept: null };
+    const groups = post.shared_groups ?? { tagGroups: [], blockGroups: [] };
+    const keys = [
+      ...groups.tagGroups.map((_, index) => `kept-tag:${index}`),
+      ...groups.blockGroups.map((_, index) => `kept-block:${index}`),
+    ];
+    return {
+      draft: { ...base, content: '', groupsDescription: post.content, groups: keys },
+      kept: { tagGroups: groups.tagGroups, blockGroups: groups.blockGroups },
+    };
   }
   return { draft: base, kept: null };
 }
@@ -89,14 +76,29 @@ const sameDraft = (a: ForumDraft, b: ForumDraft) => JSON.stringify(a) === JSON.s
 
 type Outcome = { ok: true; id: number } | { ok: false; message: string };
 
+/* A post re-sent after a lost answer keeps its key, so it cannot be published twice. */
+const postKeys = createRetryKeys();
+
 /* Module scope: the React Compiler does not lower a `try` with a `finally` in a component. */
-async function send(token: string, editing: number | null, body: ForumPostInput): Promise<Outcome> {
+async function send(
+  token: string,
+  editing: { id: number; revision: number } | null,
+  body: ForumPostInput,
+): Promise<Outcome> {
+  const attempt = postKeys.key(`${token}:${editing ? `${editing.id}@${editing.revision}` : 'new'}`, body);
   try {
-    if (editing === null) return { ok: true, id: await createForumPost(token, body) };
-    await updateForumPost(token, editing, body);
-    return { ok: true, id: editing };
+    const id =
+      editing === null
+        ? await createForumPost(token, body, attempt.key)
+        : (await updateForumPost(token, editing.id, body, editing.revision, attempt.key), editing.id);
+    attempt.settle();
+    return { ok: true, id };
   } catch (error) {
-    return { ok: false, message: apiErrorMessage(error, editing === null ? '发布失败' : '保存失败') };
+    attempt.settle(error);
+    return {
+      ok: false,
+      message: apiErrorMessage(error, editing === null ? '发布失败' : '保存失败'),
+    };
   }
 }
 
@@ -188,8 +190,9 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
 
   const discard = async () => {
     const ok = await confirm({
-      title: '确认丢弃',
-      message: editing === null ? '确定要丢弃此草稿吗？丢弃后无法恢复。' : '确定要丢弃此次修改吗？丢弃后无法恢复。',
+      title: editing === null ? '确认丢弃草稿' : '确认放弃修改',
+      message: editing === null ? '确定要丢弃此草稿吗？' : '确定要放弃未保存的修改吗？',
+      tone: editing === null ? 'danger' : 'filled',
     });
     if (!ok) return;
     clearDraft(userId, editing);
@@ -207,7 +210,9 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
   };
 
   const addImage = (path: string) =>
-    setDraft((current) => (current.images.includes(path) ? current : { ...current, images: [...current.images, path] }));
+    setDraft((current) =>
+      current.images.includes(path) ? current : { ...current, images: [...current.images, path] },
+    );
 
   /* ----- sending ------------------------------------------------------------------------- */
 
@@ -221,8 +226,8 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
     if (draft.category === 'discussion' && isBlankRichText(draft.content)) next.content = '请输入正文';
     if (draft.category === 'commission') {
       const link = draft.commissionLink.trim();
-      if (link && !isCommissionLink(link)) next.link = '约稿链接需以 http:// 或 https:// 开头';
-      else if (!link && isBlankRichText(draft.content)) next.content = '正文和约稿链接至少填写一项';
+      if (link && !isCommissionLink(link)) next.link = '约稿平台链接需以 http:// 或 https:// 开头';
+      else if (!link && isBlankRichText(draft.content)) next.content = '正文和约稿平台链接至少填写一项';
     }
     if (draft.category === 'taggroups' && draft.groups.length === 0) next.groups = '请至少选择一个标签组或屏蔽组';
     return next;
@@ -241,23 +246,18 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
     const category = draft.category;
     let cover: string | null = null;
     if (category !== 'taggroups') {
-      const first = draft.firstImageAsCover ? firstImageOf(content) ?? draft.images[0] ?? null : null;
+      const first = draft.firstImageAsCover ? (firstImageOf(content) ?? draft.images[0] ?? null) : null;
       cover = draft.cover ?? (first ? storedAssetPath(first) : null);
     }
     return {
       title: draft.title.trim(),
       excerpt: draft.excerpt.trim(),
       category,
-      content:
-        category === 'commission'
-          ? encodeCommission(content, draft.commissionLink)
-          : category === 'taggroups'
-            ? draft.groupsDescription.trim()
-            : content,
+      content: category === 'taggroups' ? draft.groupsDescription.trim() : content,
+      commission_link: category === 'commission' ? draft.commissionLink.trim() : '',
       cover_image: cover,
       shared_groups:
         category === 'taggroups' ? sharedGroupsOf(draft.groups, shareableGroups.peek({ token }).data, kept) : null,
-      draft_images: draft.images,
     };
   };
 
@@ -280,7 +280,7 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
     const body = bodyOf();
     setFailure(null);
     setSending(true);
-    const outcome = await send(session, editing, body);
+    const outcome = await send(session, post ? { id: post.id, revision: post.revision } : null, body);
     setSending(false);
     if (readToken() !== session) return;
     if (!outcome.ok) {
@@ -301,20 +301,27 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
       {restoredAt !== null && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md bg-secondary-container py-2 ps-4 pe-2 text-on-secondary-container">
           <MdHistory size={ICON.control} aria-hidden="true" className="shrink-0" />
-          <p className="min-w-0 flex-1 text-body-m">
-            {editing === null ? '已恢复上次未完成的草稿' : '已恢复上次未保存的修改'}（{formatShortDateTime(restoredAt)}）
+          <p className="min-w-0 flex-1 text-body-m tabular-nums">
+            {editing === null ? '已恢复上次未完成的草稿' : '已恢复上次未保存的修改'}（{formatShortDateTime(restoredAt)}
+            ）
           </p>
-          <Button type="button" variant="text" size="xs" onClick={() => void discard()}>
-            丢弃草稿
+          <Button
+            type="button"
+            variant="on-container"
+            size="xs"
+            className="ripple-secondary"
+            onClick={() => void discard()}
+          >
+            {editing === null ? '丢弃草稿' : '放弃修改'}
           </Button>
         </div>
       )}
 
-      <div role="radiogroup" aria-labelledby={categoryId} aria-describedby={`${categoryId}-hint`}>
+      <div role="radiogroup" aria-labelledby={categoryId}>
         <p id={categoryId} className="mb-2 text-title-s text-on-surface">
-          帖子类型
+          分类
         </p>
-        <div className="flex flex-wrap gap-x-6 gap-y-1">
+        <div className="flex flex-wrap gap-x-6 gap-y-2">
           {FORUM_CATEGORIES.map((entry) => (
             <Radio
               key={entry.value}
@@ -323,7 +330,12 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
               checked={category === entry.value}
               onChange={() => {
                 set('category', entry.value);
-                setErrors((current) => ({ ...current, content: undefined, link: undefined, groups: undefined }));
+                setErrors((current) => ({
+                  ...current,
+                  content: undefined,
+                  link: undefined,
+                  groups: undefined,
+                }));
               }}
               label={
                 <span className="flex items-center gap-1.5">
@@ -336,9 +348,6 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
             />
           ))}
         </div>
-        <p id={`${categoryId}-hint`} className="mt-1 px-4 text-body-s text-on-surface-variant">
-          {CATEGORY_HINTS[category]}
-        </p>
       </div>
 
       <Input
@@ -363,21 +372,23 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
         count={{ value: draft.excerpt.length, max: EXCERPT_MAX }}
         rows={2}
         error={errors.excerpt}
-        helper="显示在帖子列表里；留空时自动截取正文"
+        helper="显示在帖子列表中，留空时自动截取正文"
       />
 
       {showEditor && (
         <div>
           <p id={contentId} className="mb-2 text-title-s text-on-surface">
             正文
-            {category === 'commission' && <span className="text-body-m text-on-surface-variant">（和约稿链接至少填写一项）</span>}
+            {category === 'commission' && (
+              <span className="text-body-m text-on-surface-variant">（和约稿平台链接至少填写一项）</span>
+            )}
           </p>
           <RichTextEditor
             value={draft.content}
             onChange={(next) => set('content', next, 'content')}
             size="post"
             label="正文"
-            placeholder={category === 'commission' ? '介绍你的约稿：价格、周期、要求…' : '写下你的帖子内容…'}
+            placeholder={category === 'commission' ? '输入约稿说明（价格、周期、要求等）…' : '输入帖子内容…'}
             invalid={Boolean(errors.content)}
             describedBy={errors.content ? contentErrorId : undefined}
             handleRef={editor}
@@ -385,7 +396,7 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
             onUploadingChange={setEditorBusy}
           />
           {errors.content && (
-            <p id={contentErrorId} role="alert" className="mt-1.5 px-4 text-body-s text-error">
+            <p id={contentErrorId} role="alert" className="mt-1 text-body-s text-error">
               {errors.content}
             </p>
           )}
@@ -403,7 +414,7 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
           onChange={(event) => set('commissionLink', event.target.value, 'link')}
           placeholder="https://…"
           error={errors.link}
-          helper="读者前往前会看到一段提醒，请使用正规的交易托管平台"
+          helper="跳转前将提示外部链接风险"
         />
       )}
 
@@ -413,7 +424,7 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
             label="说明（选填）"
             value={draft.groupsDescription}
             onChange={(event) => set('groupsDescription', event.target.value)}
-            placeholder="简单介绍一下你要分享的组…"
+            placeholder="输入组分享说明…"
             rows={3}
           />
           <SharedGroupsPicker
@@ -442,22 +453,19 @@ export default function PostComposer({ userId, token, post, onDone, onCancel }: 
               layout="row"
               checked={draft.firstImageAsCover}
               onChange={(on) => set('firstImageAsCover', on)}
-              label="没有封面时，使用正文的第一张图片"
+              label="无封面时使用正文首张图片"
             />
           )}
         </div>
       )}
 
       {failure && (
-        <p role="alert" className="rounded-sm bg-error-container px-4 py-3 text-body-m text-on-error-container">
+        <p role="alert" className="rounded-md bg-error-container p-4 text-body-m text-on-error-container">
           {failure}
         </p>
       )}
 
       <div className="flex flex-wrap items-center justify-end gap-3 border-t border-outline-variant pt-4">
-        {editing === null && (
-          <p className="me-auto text-body-s text-on-surface-variant">草稿会自动保存在此设备上</p>
-        )}
         <Button type="button" variant="text" onClick={onCancel}>
           取消
         </Button>

@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { MdNotificationsNone } from 'react-icons/md';
+import { MdNotificationsNone } from '@/components/icons/messages';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import Pagination from '@/components/Pagination';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
+import { markNotificationsRead } from '@/lib/api/messages';
 import { formatDateTime, formatRelativeTime, parseBackendTime } from '@/lib/format';
 import { useNow } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
@@ -41,8 +42,9 @@ type NotificationsPaneProps = {
  * somebody (decision 22), so its props take no missing token — it used to show a sign-in pane,
  * and before that 「消息加载失败 / 请先登录 / 重试」, a retry that could never succeed.
  *
- * **Reading page 1 marks the list read** on the server, so the tab's count and the app bar's
- * badge are corrected the moment it is shown (`markRead`) instead of a minute later.
+ * **Page 1 on screen marks its unread notices read** on the server (the backend's read receipt
+ * takes the ids; a read marks nothing by itself), and the tab's count and the app bar's badge are
+ * corrected the moment it is shown (`markRead`) instead of a minute later.
  *
  * Page turns keep the rows on screen (`keepPrevious`) and say so when one fails; the page is
  * remembered for the session. A sign-in keeps them too: the screen survives it, and 系统's rows
@@ -62,15 +64,23 @@ export default function NotificationsPane({ token, type, active, unread }: Notif
     void notificationPage.read({ token, type, page }).catch(() => {});
   }, [active, token, type, page]);
 
-  /* Page 1 on screen is page 1 read. Once per answer, or a server that does not mark would
-     be asked again on every re-read. */
+  /* Page 1 on screen is page 1 read. Once per answer, so a re-read does not send the same
+     receipt again. */
   const markedFor = useRef<unknown>(null);
   const data = read.data;
   useEffect(() => {
     if (!token || !active || page !== 1 || !data || read.isPrevious || unread <= 0) return;
     if (markedFor.current === data) return;
     markedFor.current = data;
-    markRead(token, type === 'system' ? 'notification' : 'interaction');
+    const ids = data.notifications.filter((item) => !item.read).map((item) => item.id);
+    if (ids.length === 0) return;
+    const tab = type === 'system' ? 'notification' : 'interaction';
+    /* The badge follows the receipt rather than racing it: `markRead` re-reads the count, and a
+       re-read that overtook the receipt would put the old number back. */
+    void markNotificationsRead(token, ids).then(
+      () => markRead(token, tab, ids.length),
+      () => {},
+    );
   }, [token, active, page, data, read.isPrevious, unread, type]);
 
   const lastPage = data && !read.isPrevious ? Math.max(1, data.totalPages) : null;
@@ -100,6 +110,7 @@ export default function NotificationsPane({ token, type, active, unread }: Notif
       {read.isPrevious && read.error !== undefined && (
         <ErrorRetry
           size="inline"
+          className="mb-4"
           title={copy.failed}
           message={apiErrorMessage(read.error)}
           onRetry={isRetryable(read.error) ? read.refresh : undefined}
@@ -124,22 +135,24 @@ export default function NotificationsPane({ token, type, active, unread }: Notif
 }
 
 function NotificationRow({ item, now }: { item: Notification; now: number | null }) {
-  const unread = item.is_read === 0;
+  const unread = !item.read;
   const stamp = parseBackendTime(item.created_at);
   return (
     <li
       /* Unread is carried by the row's own container pair, and by nothing else — the pair this
          app means "this one" with (the sidebar's route, a selected chip, the current contact).
-         The heading and the body name no ink of their own: they inherit the row's, which is the
-         container's `on-` role while unread and `on-surface-variant` once read. */
+         The body inherits the row's ink (`on-secondary-container` while unread, `on-surface-variant`
+         once read), while read titles step up to `on-surface` so titles remain scannable. */
       className={cn(
         'm3-row p-4',
-        unread ? 'bg-secondary-container text-on-secondary-container' : 'bg-surface-container-low text-on-surface-variant',
+        unread
+          ? 'bg-secondary-container text-on-secondary-container forced-selected'
+          : 'bg-surface-container-low text-on-surface-variant',
       )}
     >
       <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         {/* The pane's first level under the page's heading: the tab is the section. */}
-        <h2 className="text-title-m-emphasized min-w-0 wrap-anywhere">
+        <h2 className={cn('text-title-m-emphasized min-w-0 wrap-anywhere', !unread && 'text-on-surface')}>
           {unread && <span className="sr-only">未读：</span>}
           {item.title}
         </h2>
@@ -151,7 +164,7 @@ function NotificationRow({ item, now }: { item: Notification; now: number | null
           {now === null ? formatDateTime(item.created_at) : formatRelativeTime(item.created_at, now)}
         </time>
       </div>
-      {/* The body is plain text with the backend's link markers: its line breaks are kept. */}
+      {/* The body is plain text with clickable URLs and canonical in-app paths; its line breaks are kept. */}
       <p className="text-body-m whitespace-pre-wrap wrap-anywhere">
         <NotificationBody content={item.content} />
       </p>

@@ -1,18 +1,23 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
 import { MdFilterAlt, MdKey } from 'react-icons/md';
 import Button from '@/components/Button';
-import { buttonClasses } from '@/components/buttonStyles';
+import ButtonLink from '@/components/ButtonLink';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import Modal from '@/components/Modal';
-import Skeleton from '@/components/Skeleton';
 import StatusView from '@/components/StatusView';
 import { settingsHref } from '@/app/settings/tabs';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
-import { getDerpiFilterTags, MAX_GROUP_NAME, MAX_TAGS_PER_LIST, type DerpiFilterSummary, type ImportedFilter } from '@/lib/api/blockGroups';
+import {
+  getDerpiFilterTags,
+  MAX_GROUP_NAME,
+  MAX_TAGS_PER_LIST,
+  type DerpiFilterSummary,
+  type ImportedFilter,
+} from '@/lib/api/blockGroups';
 import { ICON } from '@/lib/icons';
 import { SKIP, useResource } from '@/lib/resource';
 import { derpiFilters } from '@/lib/resources';
@@ -28,7 +33,9 @@ export interface FilterImport {
 }
 
 export function importOf(filter: ImportedFilter): FilterImport {
-  const name = Array.from(`[导入] ${filter.name}`).slice(0, MAX_GROUP_NAME).join('');
+  const name = Array.from(filter.name.trim() || 'Derpibooru 过滤器')
+    .slice(0, MAX_GROUP_NAME)
+    .join('');
   const hidden = filter.hidden.slice(0, MAX_TAGS_PER_LIST);
   const spoilered = filter.spoilered.slice(0, MAX_TAGS_PER_LIST);
   return {
@@ -50,19 +57,7 @@ interface DerpiFilterImportProps {
 }
 
 function FilterRows() {
-  return (
-    <div aria-hidden="true">
-      {[0, 1, 2].map((i) => (
-        <div key={i} className="m3-row flex items-center gap-4 bg-surface-container-highest p-4">
-          <div className="min-w-0 flex-1 space-y-2">
-            <Skeleton className="h-4 w-32" delay={i * 90} />
-            <Skeleton className="h-3 w-48" delay={i * 90 + 40} />
-          </div>
-          <Skeleton className="h-8 w-16 rounded-full" delay={i * 90 + 80} />
-        </div>
-      ))}
-    </div>
-  );
+  return <PageLoadingIndicator size="inline" indicatorSize="md" label="正在加载过滤规则…" className="min-h-36" />;
 }
 
 /**
@@ -86,7 +81,10 @@ export default function DerpiFilterImport({ isOpen, onClose, apiKey, canCreate, 
     } else {
       const result = importOf(read.value);
       if (result.hidden.length === 0 && result.spoilered.length === 0) {
-        setProblem({ id: filter.id, message: '这个过滤器只有搜索表达式或通配符，没有可以导入的标签' });
+        setProblem({
+          id: filter.id,
+          message: '此过滤器仅包含搜索表达式或通配符，没有可导入的标签',
+        });
       } else {
         const imported = await settle(onImport(result));
         if (!imported.ok) setProblem({ id: filter.id, message: apiErrorMessage(imported.error, '导入失败') });
@@ -102,11 +100,11 @@ export default function DerpiFilterImport({ isOpen, onClose, apiKey, canCreate, 
         size="pane"
         icon={<MdKey size={ICON.display} />}
         title="需要绑定 API Key"
-        description="导入会读取你在 Derpibooru 上创建的过滤器，请先在设置中绑定 Derpibooru API Key。"
+        description="需在设置中绑定 Derpibooru API Key，以读取你的过滤器"
         action={
-          <Link scroll={false} href={settingsHref('account')} className={buttonClasses({ variant: 'filled' })} onClick={onClose}>
+          <ButtonLink href={settingsHref('account')} onClick={onClose} variant="filled">
             前往设置
-          </Link>
+          </ButtonLink>
         }
       />
     );
@@ -122,20 +120,13 @@ export default function DerpiFilterImport({ isOpen, onClose, apiKey, canCreate, 
       />
     );
   } else if (read.data.length === 0) {
-    body = (
-      <EmptyState
-        size="pane"
-        icon={<MdFilterAlt size={ICON.display} />}
-        title="没有可导入的过滤器"
-        description="你在 Derpibooru 上还没有创建自己的过滤器。"
-      />
-    );
+    body = <EmptyState size="pane" icon={<MdFilterAlt size={ICON.display} />} title="暂无可导入的过滤器" />;
   } else {
     body = (
       <div>
         {!canCreate && (
           <p className="mb-3 px-1 text-body-m text-error" role="alert">
-            屏蔽组已达上限，删除一些后才能导入。
+            屏蔽组已达上限，请删除部分后导入
           </p>
         )}
         <div role="list">
@@ -143,9 +134,11 @@ export default function DerpiFilterImport({ isOpen, onClose, apiKey, canCreate, 
             <div role="listitem" key={filter.id} className="m3-row bg-surface-container-highest p-4">
               <div className="flex items-center gap-4">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-label-l text-on-surface" title={filter.name}>{filter.name}</p>
-                  <p className="mt-0.5 line-clamp-2 text-body-s text-on-surface-variant">
-                    {filter.description || '没有描述'}
+                  <p className="truncate text-label-l text-on-surface" title={filter.name}>
+                    {filter.name}
+                  </p>
+                  <p className="mt-0.5 line-clamp-2 wrap-anywhere text-body-s text-on-surface-variant">
+                    {filter.description || '暂无简介'}
                   </p>
                 </div>
                 <Button
@@ -159,7 +152,9 @@ export default function DerpiFilterImport({ isOpen, onClose, apiKey, canCreate, 
                 </Button>
               </div>
               {problem?.id === filter.id && (
-                <p className="mt-2 text-body-s text-error" role="alert">{problem.message}</p>
+                <p className="mt-2 text-body-s text-error" role="alert">
+                  {problem.message}
+                </p>
               )}
             </div>
           ))}
@@ -179,7 +174,7 @@ export default function DerpiFilterImport({ isOpen, onClose, apiKey, canCreate, 
       maxWidth="lg"
     >
       <p id="derpi-import-intro" className="mb-4 text-body-m text-on-surface-variant">
-        选择一个你在 Derpibooru 上创建的过滤器，它的隐藏与遮挡标签会成为一个新的屏蔽组。
+        选择 Derpibooru 过滤器，将其隐藏与遮挡标签导入为新的屏蔽组
       </p>
       {body}
     </Modal>

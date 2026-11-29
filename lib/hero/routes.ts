@@ -9,6 +9,7 @@ import {
   type DomLease,
 } from './dom';
 import type { HeroPullSurface } from './pull';
+import type { HeroScrollPlane } from './plane';
 import type { HeroRouteRegistration } from './types';
 
 /**
@@ -138,8 +139,7 @@ export class HeroRouteRegistry {
          off to, and that is a final answer rather than a not-yet — so it satisfies the wait.
          `handoffOpening` never reads `route.target`; the closing path does, and already
          falls back to a plain history collapse when it is null. */
-      if (requirePreview && !route.resolvedWithoutMedia && (!route.previewPaintable || !route.target))
-        continue;
+      if (requirePreview && !route.resolvedWithoutMedia && (!route.previewPaintable || !route.target)) continue;
       if (!candidate || route.epoch > candidate.epoch) candidate = route;
     }
     return candidate;
@@ -198,26 +198,102 @@ export class HeroRouteRegistry {
     return true;
   }
 
-  /** Make a route non-interactive while it is still visually present. */
-  freeze(route: HeroRoute, owner: symbol): DomLease {
+  /**
+   * Make a route non-interactive while it is still visually present.
+   *
+   * `deferInert` keeps the leaving route's inherited input-style changes behind the flight's
+   * first presented frame. A transparent shield in the gallery scroller blocks commands while
+   * preserving native scrolling; `applyInert` replaces it once the flight is on the compositor.
+   * The gallery plane is measured before the close writes to the tree.
+   */
+  freeze(
+    route: HeroRoute,
+    owner: symbol,
+    {
+      deferInert = false,
+      scrollPlane,
+      onShieldTap,
+    }: {
+      deferInert?: boolean;
+      scrollPlane?: HeroScrollPlane;
+      onShieldTap?: (x: number, y: number) => void;
+    } = {},
+  ): DomLease & { applyInert: () => void } {
     route.interaction?.release();
-    const interaction = combineHeroLeases(
-      leaseAttribute(route.overlay, 'inert', ''),
-      route.floatingBack ? leaseAttribute(route.floatingBack, 'inert', '') : null,
-    );
+    let lock: DomLease | null = null;
+    let shield: HTMLElement | null = null;
+    let released = false;
+    const removeShield = () => {
+      shield?.remove();
+      shield = null;
+    };
+    const interaction: DomLease = {
+      release: () => {
+        released = true;
+        removeShield();
+        lock?.release();
+        lock = null;
+      },
+    };
+    const applyInert = () => {
+      if (released || lock || route.interaction !== interaction) return;
+      /* A close's leaving route is cut with `aria-hidden` + `pointer-events`, never `inert`:
+         `inert` is a subtree style change, so Blink re-resolved every node of the leaving detail
+         (traced at ~780 nodes with comments, the longest frame of a close on an E5 desktop and an
+         Iris Xe laptop alike). `pointer-events` is an independent inherited property, which
+         Blink pushes down without re-resolving the subtree; the few descendants that take the
+         pointer back are named by the `[data-image-hero-leaving]` rule. Focus still inside the
+         leaving detail is dropped, as `inert` would have. An open's freeze keeps `inert`. */
+      const light = deferInert;
+      if (light) {
+        const active = typeof document !== 'undefined' ? document.activeElement : null;
+        if (active instanceof HTMLElement && (route.overlay.contains(active) || route.floatingBack?.contains(active))) {
+          active.blur();
+        }
+      }
+      const cut = light ? 'aria-hidden' : 'inert';
+      const cutValue = light ? 'true' : '';
+      lock = combineHeroLeases(
+        leaseAttribute(route.overlay, cut, cutValue),
+        route.floatingBack ? leaseAttribute(route.floatingBack, cut, cutValue) : null,
+        leaseInlineStyles(route.overlay, { pointerEvents: 'none' }),
+        route.floatingBack ? leaseInlineStyles(route.floatingBack, { pointerEvents: 'none' }) : null,
+      );
+      removeShield();
+    };
     route.interaction = interaction;
     route.interactionOwner = owner;
-    return combineHeroLeases(
-      {
-        release: () => {
-          if (route.interaction !== interaction || route.interactionOwner !== owner) return;
-          interaction.release();
-          route.interaction = null;
-          route.interactionOwner = null;
-        },
+    if (deferInert && scrollPlane?.scroller.isConnected) {
+      shield = document.createElement('div');
+      shield.setAttribute('data-image-hero-close-shield', '');
+      shield.setAttribute('aria-hidden', 'true');
+      // Keep the first gesture in the gallery's native scroll space. A fixed shield on body
+      // latched touch to the non-scrolling document; removing it cannot retarget that gesture.
+      // The full, premeasured scroll range keeps controls covered as the gallery moves.
+      // See docs/hero.md#closing-and-pull.
+      shield.style.cssText =
+        `position:absolute;top:0;left:0;width:${scrollPlane.viewportWidth}px;` +
+        `height:${scrollPlane.viewportHeight + scrollPlane.maxScrollTop}px;` +
+        'z-index:var(--z-hero-back);background:transparent;pointer-events:auto;touch-action:pan-y pinch-zoom';
+      scrollPlane.scroller.appendChild(shield);
+      /* Followed past the shield's own life: the release may land after it is gone. */
+      if (onShieldTap) watchShieldTap(shield, onShieldTap);
+    } else {
+      applyInert();
+    }
+    return {
+      release: () => {
+        if (route.interaction !== interaction || route.interactionOwner !== owner) {
+          // A newer owner took the route over; still never leave this shield behind.
+          removeShield();
+          return;
+        }
+        interaction.release();
+        route.interaction = null;
+        route.interactionOwner = null;
       },
-      leaseInlineStyles(route.overlay, { pointerEvents: 'none' }),
-    );
+      applyInert,
+    };
   }
 
   /** Hide whichever element is currently `route.target`, and keep following it. */
@@ -246,4 +322,51 @@ export class HeroRouteRegistry {
     seal.refresh();
     return seal;
   }
+}
+
+/** How long a press that began on a close's shield may take to count as a tap. */
+const SHIELD_TAP_MAX_MS = 600;
+const SHIELD_TAP_SLOP_PX = 10;
+
+/**
+ * Replay a tap caught before `applyInert` lets the gallery accept commands. If the shield leaves
+ * before pointerup, the native click need not reach the card. Follow the release on the window
+ * and let the controller deliver the tap once the gallery is exposed.
+ */
+function watchShieldTap(shield: HTMLElement, onTap: (x: number, y: number) => void) {
+  let start: { id: number; x: number; y: number; at: number } | null = null;
+  const onDown = (event: PointerEvent) => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    start = { id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp };
+  };
+  const onUp = (event: PointerEvent) => {
+    const press = start;
+    if (!press || event.pointerId !== press.id) return;
+    start = null;
+    stop();
+    if (event.timeStamp - press.at > SHIELD_TAP_MAX_MS) return;
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > SHIELD_TAP_SLOP_PX) return;
+    onTap(event.clientX, event.clientY);
+  };
+  const onCancel = (event: PointerEvent) => {
+    if (start && event.pointerId === start.id) {
+      start = null;
+      stop();
+    }
+  };
+  let timer = 0;
+  const stop = () => {
+    shield.removeEventListener('pointerdown', onDown);
+    window.removeEventListener('pointerup', onUp, true);
+    window.removeEventListener('pointercancel', onCancel, true);
+    if (timer) window.clearTimeout(timer);
+    timer = 0;
+  };
+  shield.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointerup', onUp, true);
+  window.addEventListener('pointercancel', onCancel, true);
+  /* The shield lives one or two frames (250ms at the outside); a press on it is over well inside
+     this. Nothing is left listening after. */
+  timer = window.setTimeout(stop, 1500 + SHIELD_TAP_MAX_MS);
+  return stop;
 }

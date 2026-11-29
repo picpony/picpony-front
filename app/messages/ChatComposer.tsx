@@ -10,6 +10,7 @@ import {
   type ClipboardEvent,
   type KeyboardEvent,
 } from 'react';
+import { useOverlayScrollbar } from '@/lib/overlayScrollbar';
 import { EMOJI_BY_NAME } from './messageText';
 import {
   createComposerHistory,
@@ -107,9 +108,7 @@ function emojiImage(name: string): HTMLImageElement {
 }
 
 function nodesOf(pieces: readonly ComposerPiece[]): Node[] {
-  return pieces.map((piece) =>
-    piece.type === 'text' ? document.createTextNode(piece.text) : emojiImage(piece.name),
-  );
+  return pieces.map((piece) => (piece.type === 'text' ? document.createTextNode(piece.text) : emojiImage(piece.name)));
 }
 
 const isEmojiNode = (node: Node): node is HTMLImageElement =>
@@ -269,8 +268,10 @@ const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(function 
   { initialValue, placeholder, label, onChange, onSubmit, onFocus, onEscape, autoFocus = false, id },
   ref,
 ) {
+  const fieldRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const [empty, setEmpty] = useState(() => initialValue.trim() === '');
+  useOverlayScrollbar(rootRef, fieldRef, { axis: 'y', observeInput: true });
+  const [empty, setEmpty] = useState(() => initialValue === '');
   const history = useRef<ComposerHistory | null>(null);
   /** The caret as of the last selection change inside the field, for an insertion made while
    *  focus is on the emoji picker. */
@@ -321,63 +322,73 @@ const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(function 
   }, []);
 
   /** Replace the whole value — undo, redo, a flatten, an insertion — and put the caret back. */
-  const apply = useCallback((pieces: readonly ComposerPiece[], at: number, focusIt: boolean) => {
-    const root = rootRef.current;
-    if (!root) return '';
-    render(root, pieces);
-    caret.current = at;
-    if (focusIt || document.activeElement === root) placeCaret(root, at);
-    return publish(pieces);
-  }, [publish]);
+  const apply = useCallback(
+    (pieces: readonly ComposerPiece[], at: number, focusIt: boolean) => {
+      const root = rootRef.current;
+      if (!root) return '';
+      render(root, pieces);
+      caret.current = at;
+      if (focusIt || document.activeElement === root) placeCaret(root, at);
+      return publish(pieces);
+    },
+    [publish],
+  );
 
-  const insertPieces = useCallback((inserted: ComposerPiece[]) => {
-    const root = rootRef.current;
-    const record = history.current;
-    if (!root || !record || inserted.length === 0) return;
-    const focused = document.activeElement === root;
-    const current = readPieces(root);
-    const end = totalUnits(current);
-    /* Focused, at the selection — which the insertion replaces, as typing would. Otherwise
+  const insertPieces = useCallback(
+    (inserted: ComposerPiece[]) => {
+      const root = rootRef.current;
+      const record = history.current;
+      if (!root || !record || inserted.length === 0) return;
+      const focused = document.activeElement === root;
+      const current = readPieces(root);
+      const end = totalUnits(current);
+      /* Focused, at the selection — which the insertion replaces, as typing would. Otherwise
        (a tap on the picker took focus, or a phone's picker keeps the keyboard down) at the
        caret the field last had. */
-    const live = focused ? selectionOf(root) : null;
-    const start = Math.min(live ? Math.min(live.start, live.end) : caret.current ?? end, end);
-    const stop = Math.min(live ? Math.max(live.start, live.end) : start, end);
-    const [before] = splitAt(current, start);
-    const [, after] = splitAt(current, stop);
-    const next = joinPieces(before, inserted, after);
-    const nextCaret = start + totalUnits(inserted);
-    const value = apply(next, nextCaret, focused);
-    record.record({ value, caret: nextCaret }, 'insert', Date.now());
-  }, [apply]);
+      const live = focused ? selectionOf(root) : null;
+      const start = Math.min(live ? Math.min(live.start, live.end) : (caret.current ?? end), end);
+      const stop = Math.min(live ? Math.max(live.start, live.end) : start, end);
+      const [before] = splitAt(current, start);
+      const [, after] = splitAt(current, stop);
+      const next = joinPieces(before, inserted, after);
+      const nextCaret = start + totalUnits(inserted);
+      const value = apply(next, nextCaret, focused);
+      record.record({ value, caret: nextCaret }, 'insert', Date.now());
+    },
+    [apply],
+  );
 
-  useImperativeHandle(ref, () => ({
-    focus() {
-      const root = rootRef.current;
-      if (!root) return;
-      root.focus({ preventScroll: true });
-      placeCaret(root, caret.current ?? totalUnits(readPieces(root)));
-    },
-    insertEmoji(name) {
-      if (EMOJI_BY_NAME.has(name)) insertPieces([{ type: 'emoji', name }]);
-    },
-    insertText(text) {
-      if (text) insertPieces(parseComposerValue(text));
-    },
-    clear() {
-      const root = rootRef.current;
-      if (!root) return;
-      render(root, []);
-      caret.current = 0;
-      history.current?.reset({ value: '', caret: 0 });
-      if (document.activeElement === root) placeCaret(root, 0);
-      publish([]);
-    },
-    value() {
-      const root = rootRef.current;
-      return root ? serializePieces(readPieces(root)) : '';
-    },
-  }), [insertPieces, publish]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus() {
+        const root = rootRef.current;
+        if (!root) return;
+        root.focus({ preventScroll: true });
+        placeCaret(root, caret.current ?? totalUnits(readPieces(root)));
+      },
+      insertEmoji(name) {
+        if (EMOJI_BY_NAME.has(name)) insertPieces([{ type: 'emoji', name }]);
+      },
+      insertText(text) {
+        if (text) insertPieces(parseComposerValue(text));
+      },
+      clear() {
+        const root = rootRef.current;
+        if (!root) return;
+        render(root, []);
+        caret.current = 0;
+        history.current?.reset({ value: '', caret: 0 });
+        if (document.activeElement === root) placeCaret(root, 0);
+        publish([]);
+      },
+      value() {
+        const root = rootRef.current;
+        return root ? serializePieces(readPieces(root)) : '';
+      },
+    }),
+    [insertPieces, publish],
+  );
 
   const restore = (snapshot: { value: string; caret: number } | null | undefined) => {
     if (!snapshot) return;
@@ -504,10 +515,11 @@ const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(function 
   };
 
   return (
-    <div className="m3-field" data-size="sm" data-multiline="">
+    <div ref={fieldRef} className="m3-field" data-size="sm" data-multiline="">
       <div
         ref={rootRef}
         id={id}
+        data-os-axis="y"
         role="textbox"
         aria-multiline="true"
         aria-label={label}
@@ -537,12 +549,12 @@ const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(function 
         /* The field's own control: the shell's fieldset draws its ring and, under forced
            colors, its boundary, exactly as for the native inputs — so the element itself
            shows no outline in either mode. */
-        className="popover-scrollbar relative z-10 max-h-40 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap px-4 py-2.5 text-body-l text-on-surface outline-hidden wrap-anywhere"
+        className="popover-scrollbar relative z-10 min-h-12 max-h-40 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap px-4 py-2.5 text-body-l text-on-surface outline-hidden wrap-anywhere"
       />
       {empty && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-2.5 left-4 z-10 truncate text-body-l text-on-surface-variant"
+          className="pointer-events-none absolute top-2.5 right-4 left-4 z-10 truncate text-body-l text-on-surface-variant"
         >
           {placeholder}
         </span>

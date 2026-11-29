@@ -69,8 +69,8 @@ const TONES: Record<Exclude<BadgeTone, 'custom'>, string> = {
 };
 
 const SIZES: Record<BadgeSize, string> = {
-  sm: 'text-label-s-emphasized gap-1 px-2 py-0.5',
-  md: 'text-label-m-emphasized gap-1 px-2.5 py-1',
+  sm: 'text-label-s-emphasized tabular-nums gap-1 px-2 py-0.5',
+  md: 'text-label-m-emphasized tabular-nums gap-1 px-2.5 py-1',
 };
 
 /* **The glyph size belongs to the badge**, and here it is load-bearing: a badge is
@@ -108,7 +108,7 @@ export default function Badge({
       title={title}
       style={style}
       className={cn(
-        'inline-flex min-w-0 items-center rounded-xs align-middle',
+        'inline-flex min-w-0 items-center rounded-xs align-middle forced-boundary',
         !HAS_MAX_WIDTH.test(className) && 'max-w-full',
         SIZES[size],
         // `colors` outranks `tone` so a categorical pair can be passed straight
@@ -140,10 +140,7 @@ const MEDIA_CORNERS: Record<MediaBadgeCorner, string> = {
 };
 
 /** A thumbnail's corner mark: one size, plate, inset and concentric corner. */
-export function MediaBadge({
-  corner,
-  ...props
-}: Pick<BadgeProps, 'children' | 'icon'> & { corner: MediaBadgeCorner }) {
+export function MediaBadge({ corner, ...props }: Pick<BadgeProps, 'children' | 'icon'> & { corner: MediaBadgeCorner }) {
   return <Badge {...props} tone="media" size="sm" className={cn('absolute', MEDIA_CORNERS[corner])} />;
 }
 
@@ -193,8 +190,8 @@ export function CountBadge({
     <span
       className={cn(
         'bg-error-fill text-on-fill text-label-s-emphasized',
-        'flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1',
-        'leading-none tabular-nums forced-boundary',
+        'inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1',
+        'tabular-nums tracking-normal forced-boundary',
         arrived && 'animate-control-pop',
         className,
       )}

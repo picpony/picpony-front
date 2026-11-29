@@ -3,9 +3,8 @@
 import { LS_KEYS } from '@/lib/constants';
 
 /**
- * /search's recent queries — the original front end's feature and its storage, so a visitor's
- * history carries over: newest first, fifteen at most, one copy of each query, the text as typed
- * (a Chinese search is remembered by its words, not by the tags they became).
+ * /search's recent queries: newest first, fifteen at most, one copy of each query, the text as
+ * typed (a Chinese search is remembered by its words, not by the tags they became).
  *
  * Read at event time only — when the list is about to open — never during render: this device
  * store does not exist on the server, and a render that read it would hydrate against a
@@ -23,7 +22,7 @@ export function readSearchHistory(): string[] {
     for (const item of raw) {
       if (typeof item !== 'string') continue;
       const query = item.trim();
-      /* `*` is how the original front end recorded "everything"; it never belongs in a list. */
+      /* Bare `*` means "everything" and never belongs in recent search history. */
       if (!query || query === '*' || seen.has(query)) continue;
       seen.add(query);
       out.push(query);

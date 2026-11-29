@@ -14,7 +14,10 @@ function linkImageReferences(markdown: string): string {
     .map((part, index) =>
       index % 2 === 1
         ? part
-        : part.replace(/(^|[^\w>[\]/])>>(\d{1,9})[stp]?(?![\w])/g, (_, lead: string, id: string) => `${lead}[>>${id}](/pic/${id})`),
+        : part.replace(
+            /(^|[^\w>[\]/])>>(\d{1,9})[stp]?(?![\w])/g,
+            (_, lead: string, id: string) => `${lead}[>>${id}](/pic/${id})`,
+          ),
     )
     .join('');
 }
@@ -48,18 +51,14 @@ export default function DerpiDescription({ markdown, id }: { markdown: string; i
 
   return (
     <div>
-      <div
-        ref={bodyRef}
-        id={id}
-        className={`text-body-m text-on-surface wrap-anywhere ${expanded ? '' : CLAMP}`}
-      >
+      <div ref={bodyRef} id={id} className={`text-body-m text-on-surface wrap-anywhere ${expanded ? '' : CLAMP}`}>
         <MarkdownRenderer content={linkImageReferences(markdown.replace(/\r\n?/g, '\n'))} />
       </div>
       {(overflows || expanded) && (
         <Button
           variant="text"
           size="xs"
-          className="mt-1 -ml-4"
+          className="mt-1 -ms-3 sm:-ms-4"
           aria-expanded={expanded}
           aria-controls={id}
           onClick={() => setExpanded((open) => !open)}

@@ -1,14 +1,15 @@
 'use client';
 
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import { MdDashboard, MdHome } from 'react-icons/md';
 import Tabs from '@/components/Tabs';
 import TabPanes, { TabPane } from '@/components/TabPanes';
 import EmptyState from '@/components/EmptyState';
 import FollowHeight from '@/components/FollowHeight';
+import ScrollArea from '@/components/ScrollArea';
 import SignInRequired from '@/components/SignInRequired';
-import { buttonClasses } from '@/components/buttonStyles';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
+import ButtonLink from '@/components/ButtonLink';
 import { ICON } from '@/lib/icons';
 import { useSession } from '@/lib/hooks';
 import type { Role } from '@/lib/roles';
@@ -21,7 +22,6 @@ import {
   landingAdminTab,
   type AdminTabId,
 } from '@/components/admin/registry';
-import AdminPaneSkeleton from '@/components/admin/AdminPaneSkeleton';
 import { dropQueuedAdminAddress, replaceAdminAddress } from './address';
 
 /**
@@ -44,7 +44,13 @@ export default function AdminPage() {
   return (
     /* `useSearchParams` needs a boundary above it; the fallback is the console's own arrival
        state, so the shell does not jump. */
-    <Suspense fallback={<ConsoleColumn><AdminPaneSkeleton /></ConsoleColumn>}>
+    <Suspense
+      fallback={
+        <ConsoleColumn>
+          <ConsoleSkeleton />
+        </ConsoleColumn>
+      }
+    >
       <AdminGate />
     </Suspense>
   );
@@ -57,20 +63,30 @@ export default function AdminPage() {
  */
 function ConsoleColumn({ children, ref }: { children: React.ReactNode; ref?: React.Ref<HTMLDivElement> }) {
   return (
-    <div ref={ref} className="mx-auto max-w-6xl">
+    <div ref={ref} className="@container mx-auto max-w-6xl">
       <h1 className="sr-only">管理面板</h1>
       {children}
     </div>
   );
 }
 
+/** Centred M3E loading indicator while session readiness resolves (may settle to sign-in, refusal or console). */
+function ConsoleSkeleton() {
+  return <PageLoadingIndicator size="page" holdFooter delay={160} label="正在加载管理面板…" />;
+}
+
 function AdminGate() {
   const { user, token, ready } = useSession();
-  if (!ready) return <ConsoleColumn><AdminPaneSkeleton /></ConsoleColumn>;
+  if (!ready)
+    return (
+      <ConsoleColumn>
+        <ConsoleSkeleton />
+      </ConsoleColumn>
+    );
   if (!token) {
     return (
       <ConsoleColumn>
-        <SignInRequired description="登录管理员或小编账号后即可使用管理面板。" />
+        <SignInRequired description="登录管理员或小编账号后即可使用管理面板" />
       </ConsoleColumn>
     );
   }
@@ -81,12 +97,11 @@ function AdminGate() {
         <EmptyState
           icon={<MdDashboard size={ICON.display} />}
           title="没有访问权限"
-          description="管理面板仅对管理员与小编开放。权限刚刚变更的话，重新登录后再试。"
+          description="管理面板仅限管理员与小编使用；若权限刚刚变更，请重新登录"
           action={
-            <Link scroll={false} href="/" className={buttonClasses({ variant: 'filled' })}>
-              <MdHome size={ICON.dense} aria-hidden="true" />
+            <ButtonLink href="/" variant="filled" icon={<MdHome />}>
               回到首页
-            </Link>
+            </ButtonLink>
           }
         />
       </ConsoleColumn>
@@ -105,11 +120,21 @@ function AdminConsole({ token, role, viewerId }: { token: string; role: Role; vi
   const requested = isAdminTab(tabParam) ? tabParam : null;
 
   const [tab, setTab] = useState<AdminTabId>(() => landingAdminTab(requested, role));
+  /* Our own `replaceAdminAddress` writes echo back through `useSearchParams` asynchronously;
+     tracking them in order stops an earlier echo during rapid clicks from reverting a newer tab. */
+  const [ownWrites, setOwnWrites] = useState<readonly AdminTabId[]>([]);
   /* A link followed while the console is up selects its section. */
   const [seen, setSeen] = useState(requested);
   if (seen !== requested) {
     setSeen(requested);
-    setTab(landingAdminTab(requested, role));
+    const landed = landingAdminTab(requested, role);
+    const echo = ownWrites.indexOf(landed);
+    if (echo !== -1) {
+      setOwnWrites(ownWrites.slice(echo + 1));
+    } else {
+      if (ownWrites.length > 0) setOwnWrites([]);
+      setTab(landed);
+    }
   }
   /* Never a section the role is not offered: a bookmarked `?tab=wealth` kept by someone who has
      since lost 创始人 lands on the overview. */
@@ -126,10 +151,18 @@ function AdminConsole({ token, role, viewerId }: { token: string; role: Role; vi
     if (requested === shown) return;
     replaceAdminAddress(shown);
   }, [shown, requested, tabParam]);
+  /* Drop any coalesced own-write echo once the address already matches the shown section. */
+  useEffect(() => {
+    if (ownWrites.length === 0 || landingAdminTab(requested, role) !== shown) return;
+    const timer = window.setTimeout(() => setOwnWrites([]), 500);
+    return () => window.clearTimeout(timer);
+  }, [ownWrites.length, requested, role, shown]);
   useEffect(() => dropQueuedAdminAddress, []);
 
   const select = (next: AdminTabId) => {
+    if (next === shown) return;
     setTab(next);
+    setOwnWrites((prev) => (prev[prev.length - 1] === next ? prev : [...prev.slice(-7), next]));
     replaceAdminAddress(next);
   };
 
@@ -151,33 +184,61 @@ function AdminConsole({ token, role, viewerId }: { token: string; role: Role; vi
     return () => observer.disconnect();
   }, []);
 
+  const railTabs = (
+    <Tabs
+      variant="rail"
+      orientation={wide ? 'vertical' : 'horizontal'}
+      activation="manual"
+      label="管理面板分区"
+      className="p-2"
+      value={shown}
+      onChange={select}
+      tabs={offered.map((item) => ({
+        value: item.id,
+        label: item.label,
+        icon: item.icon,
+        activeIcon: item.activeIcon,
+      }))}
+    />
+  );
+
   return (
     <ConsoleColumn ref={columnRef}>
       {/* `surface-container-low`, not `surface`: the app scroller behind this is itself
           `bg-surface`, so a panel of the same tone was a card the colour of the page it sits on.
-          Nothing inside needs clipping at rest — the horizontal rail scrolls its own row. */}
+          Nothing inside needs clipping at rest — the horizontal rail scrolls its own row, and
+          wide, the vertical rail sticks inside the viewport so 25 sections never stretch a short
+          panel into blank space or scroll away while working down a long table. */}
       <div className={`bg-surface-container-low rounded-md flex ${wide ? 'flex-row' : 'flex-col'}`}>
-        <div className={wide ? 'w-48 shrink-0' : 'min-w-0 border-b border-outline-variant'}>
-          <Tabs
-            variant="rail"
-            orientation={wide ? 'vertical' : 'horizontal'}
-            activation="manual"
-            label="管理面板分区"
-            className="p-2"
-            value={shown}
-            onChange={select}
-            tabs={offered.map((item) => ({ value: item.id, label: item.label, icon: item.icon }))}
-          />
+        <div
+          className={wide ? 'w-48 shrink-0 border-r border-outline-variant' : 'min-w-0 border-b border-outline-variant'}
+        >
+          {wide ? (
+            <div data-follow-height-floor="" className="sticky top-4 sm:top-6">
+              <ScrollArea
+                axis="y"
+                viewportClassName="popover-scrollbar max-h-[calc(100dvh-var(--app-chrome-bottom,4rem)-2rem)] overflow-y-auto overscroll-contain sm:max-h-[calc(100dvh-var(--app-chrome-bottom,4rem)-3rem)]"
+              >
+                {railTabs}
+              </ScrollArea>
+            </div>
+          ) : (
+            railTabs
+          )}
         </div>
         {/* The window a section switch slides past (`data-tab-window`): the panel's own region,
             not the scroller — sliding the scroller's width swept the panes across the rail and out
-            past the card. The sections' own sub-tabs slide past it too. */}
-        <div data-tab-window="" className={`min-w-0 flex-1 p-4 sm:p-6 ${wide ? 'min-h-150' : 'min-h-96'}`}>
-          {/* The card's height follows the section on screen instead of jumping to it. A switch
-              stacks both panes in one cell for its run and conceals the leaving one at settle — by
-              attribute, outside React — and a section's first read swaps its skeleton for rows of
-              another height; each of those snapped the card's bottom edge (and the page under it)
-              by the difference in one frame. `track` follows every such change, not only commits. */}
+            past the card. The sections' own sub-tabs slide past it too. `data-tab-window-smooth-top`
+            glides top-level section switches smoothly back to `scrollTop = 0` on both wide and
+            narrow layouts (never snapping the card/rail instantaneously or restoring stale scroll
+            offsets, while nested sub-tabs inside a pane keep their offset), and `FollowHeight track`
+            (floored by the sibling rail's `data-follow-height-floor` and the visible viewport reach)
+            smoothly follows height changes without mid-card clipping or end-of-run snaps. */}
+        <div
+          data-tab-window=""
+          data-tab-window-smooth-top=""
+          className={`min-w-0 flex-1 p-4 sm:p-6 ${wide ? 'min-h-150' : 'min-h-96'}`}
+        >
           <FollowHeight track>
             <TabPanes value={shown}>
               {offered.map(({ id, component: Panel }) =>

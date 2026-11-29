@@ -36,10 +36,7 @@ export function getHeroMediaPreviewSizes() {
   return `(max-width: ${HERO_MEDIA_BREAKPOINT_PX - 1}px) 100vw, ${HERO_MEDIA_MAX_WIDTH_PX}px`;
 }
 
-export function getHeroMediaRenderedWidth(
-  image: HeroMediaDimensions,
-  viewport: { width: number; height: number },
-) {
+export function getHeroMediaRenderedWidth(image: HeroMediaDimensions, viewport: { width: number; height: number }) {
   const { width, aspectRatio } = getHeroMediaDimensions(image);
   const horizontalPadding =
     viewport.width < HERO_MEDIA_BREAKPOINT_PX
@@ -50,7 +47,7 @@ export function getHeroMediaRenderedWidth(
   // measuring against this instead of the DOM places the landing box off.
   const heightCap = Math.min(
     viewport.height * (HERO_MAX_HEIGHT_DVH / 100),
-    viewport.height - HERO_MEDIA_VIEWPORT_CHROME_PX,
+    Math.max(220, viewport.height - HERO_MEDIA_VIEWPORT_CHROME_PX),
   );
   return Math.min(
     width,
@@ -60,9 +57,11 @@ export function getHeroMediaRenderedWidth(
   );
 }
 
-/** The media box's height cap, as one CSS expression both presentations share. */
-const MEDIA_MAX_HEIGHT =
-  `min(${HERO_MAX_HEIGHT_DVH}dvh, calc(100dvh - ${HERO_MEDIA_VIEWPORT_CHROME_PX}px))`;
+/** The media box's height cap, as one CSS expression both presentations share. Floor at 220px
+ *  so landscape phones (`~390px` viewport height) never crush the picture to a 126px postage stamp.
+ *  Split mode overrides `--image-detail-media-max-height` on both Stage and route so both resolve
+ *  the exact sticky media pane height with no JS layout race. */
+const MEDIA_MAX_HEIGHT = `var(--image-detail-media-max-height, min(${HERO_MAX_HEIGHT_DVH}dvh, max(220px, calc(100dvh - ${HERO_MEDIA_VIEWPORT_CHROME_PX}px))))`;
 
 export function getHeroMediaStyle(image: HeroMediaDimensions): CSSProperties {
   const { width, height, aspectRatio } = getHeroMediaDimensions(image);

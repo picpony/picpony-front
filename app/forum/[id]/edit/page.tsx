@@ -1,7 +1,6 @@
 'use client';
 
-import { useState } from 'react';
-import { useParams } from 'next/navigation';
+import { use, useState } from 'react';
 import Button from '@/components/Button';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
@@ -14,7 +13,6 @@ import { apiErrorMessage, isNotFound, isRetryable } from '@/lib/api/errors';
 import { useBackOrParent } from '@/lib/backNavigation';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import { patchListedPost, patchThreadPage } from '@/lib/forumCache';
-import { sharedGroupsContent } from '@/lib/forumModel';
 import { readForumPreview, rememberForumPreview } from '@/lib/forumTransition';
 import { useEscapeBack, useSession } from '@/lib/hooks';
 import { useResource, SKIP } from '@/lib/resource';
@@ -26,11 +24,19 @@ import { forumThread } from '@/lib/resources';
  * affordance, to the thread. Saved, it goes back to the thread, which shows the edit at once:
  * the list's copy and the thread's are corrected here rather than re-read.
  */
-export default function EditForumPostPage() {
-  const { id } = useParams<{ id: string }>();
+export default function EditForumPostPage({ params }: { params: Promise<{ id: string }> }) {
+  /* The thread's id comes from this route's own `params`, never `useParams()`: that follows the
+     foreground, so opening `@imageDetail/(.)pic/[id]` over the editor cannot hijack the post id. */
+  const { id } = use(params);
   const { user, token, ready } = useSession();
   const back = useBackOrParent(`/forum/${id}`);
-  const [preview] = useState(() => readForumPreview(id));
+  const [preview] = useState(() => {
+    const cached = readForumPreview(id);
+    /* A list row carries only a summary projection (`summary: true`, 600-char prefix or empty
+       body when an excerpt exists, no shared tag-group payloads). Never seed the editor from it,
+       or saving would permanently overwrite the post with truncated content. */
+    return cached && !cached.summary ? cached : null;
+  });
   const read = useResource(forumThread, ready && token ? { id, page: 1, token } : SKIP);
   const post = read.data?.post ?? preview;
   const myId = Number(user?.id);
@@ -43,8 +49,8 @@ export default function EditForumPostPage() {
   useDocumentTitle('编辑帖子 - PicPony');
 
   let body: React.ReactNode;
-  if (!ready) body = <ComposerSkeleton />;
-  else if (!token) body = <SignInRequired description="登录后即可编辑自己的帖子。" />;
+  if (!ready) body = <ComposerSkeleton delay={160} />;
+  else if (!token) body = <SignInRequired description="登录后即可编辑帖子" />;
   else if (!post && read.error !== undefined) {
     body = isNotFound(read.error) ? (
       <EmptyState
@@ -62,7 +68,7 @@ export default function EditForumPostPage() {
         onRetry={isRetryable(read.error) ? read.refresh : undefined}
       />
     );
-  } else if (!post) body = <ComposerSkeleton />;
+  } else if (!post) body = <ComposerSkeleton delay={100} />;
   else if (!own) body = <EmptyState title="只能编辑自己的帖子" />;
   else {
     body = (
@@ -72,26 +78,31 @@ export default function EditForumPostPage() {
         token={token}
         post={post}
         onDone={(postId, sent) => {
+          /* The body as the thread will read it back. A shared block group travels as its hidden
+             tags (`contentWire`), which is all the re-read will show. */
           const patch = {
             title: sent.title,
             excerpt: sent.excerpt,
             category: sent.category,
             cover_image: sent.cover_image,
+            content: sent.content,
+            commission_link: sent.commission_link,
+            shared_groups: sent.shared_groups
+              ? {
+                  tagGroups: sent.shared_groups.tag_groups,
+                  blockGroups: sent.shared_groups.block_groups,
+                }
+              : null,
+            revision: post.revision + 1,
           };
-          /* The body as the thread will read it — for a tag-group share, the document the server
-             writes from the note and the groups. */
-          const content =
-            sent.category === 'taggroups' && sent.shared_groups
-              ? sharedGroupsContent(sent.content, sent.shared_groups)
-              : sent.content;
-          patchListedPost(postId, { ...patch, content });
-          rememberForumPreview({ ...post, ...patch, content });
+          patchListedPost(postId, patch);
+          rememberForumPreview({ ...post, ...patch, summary: undefined });
           /* Corrected before the re-read: this page holds the thread's first page mounted, so
              invalidating keeps that answer on screen while it re-reads — and the thread, going
              back to it, showed the old title until the re-read landed. */
           patchThreadPage({ id, page: 1, token }, (previous) => ({
             ...previous,
-            post: { ...previous.post, ...patch, content },
+            post: { ...previous.post, ...patch, summary: undefined },
           }));
           forumThread.invalidate();
           back();

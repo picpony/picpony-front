@@ -4,9 +4,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { MdCheckCircle, MdChevronRight } from 'react-icons/md';
 import Button from '@/components/Button';
-import { buttonClasses } from '@/components/buttonStyles';
+import ButtonLink from '@/components/ButtonLink';
 import Card from '@/components/Card';
 import ErrorRetry from '@/components/ErrorRetry';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import PageHeader from '@/components/PageHeader';
 import ProgressBar from '@/components/ProgressBar';
 import SignInRequired from '@/components/SignInRequired';
@@ -25,15 +26,15 @@ import { ICON } from '@/lib/icons';
 import { SKIP, useResource } from '@/lib/resource';
 import { coinTransactions, tasks } from '@/lib/resources';
 import { useScreenState } from '@/lib/screenState';
-import { wornBadges } from '@/lib/userBadges';
+import { parseEquippedBadges, wornBadges, type EquippedBadge } from '@/lib/userBadges';
 import { settle } from '@/lib/settle';
-import { SPRING_MS } from '@/lib/spring';
+import { COMPONENT_SPRING_MS } from '@/lib/spring';
 import { cn } from '@/lib/utils';
 
 interface TaskDefinition {
   /** The id inside its category's progress block. */
   key: string;
-  /** What `claim_task` is told. */
+  /** What `POST /me/tasks/{period}/{task}/claims` is told. */
   claimId: string;
   name: string;
   xp: number;
@@ -54,9 +55,33 @@ const CATEGORIES: { id: TaskCategory; label: string; subtitle: string; tasks: Ta
     label: '新手任务',
     subtitle: '仅限完成一次',
     tasks: [
-      { key: 'bind_api', claimId: 'novice_bind_api', name: '首次绑定 API Key', xp: 100, coins: 5, target: 1, href: settingsHref('account') },
-      { key: 'verify_api', claimId: 'novice_verify_api', name: '首次核验 API Key', xp: 100, coins: 10, target: 1, href: settingsHref('account') },
-      { key: 'set_bg', claimId: 'novice_set_bg', name: '首次设置背景图', xp: 30, coins: 2, target: 1, href: settingsHref('account') },
+      {
+        key: 'bind_api',
+        claimId: 'novice_bind_api',
+        name: '首次绑定 API Key',
+        xp: 100,
+        coins: 5,
+        target: 1,
+        href: settingsHref('account'),
+      },
+      {
+        key: 'verify_api',
+        claimId: 'novice_verify_api',
+        name: '首次核验 API Key',
+        xp: 100,
+        coins: 10,
+        target: 1,
+        href: settingsHref('account'),
+      },
+      {
+        key: 'set_bg',
+        claimId: 'novice_set_bg',
+        name: '首次设置主页横幅',
+        xp: 30,
+        coins: 2,
+        target: 1,
+        href: settingsHref('account'),
+      },
     ],
   },
   {
@@ -65,9 +90,33 @@ const CATEGORIES: { id: TaskCategory; label: string; subtitle: string; tasks: Ta
     subtitle: '每天零点（北京时间）刷新进度',
     tasks: [
       { key: 'login', claimId: 'login', name: '每日登录', xp: 10, coins: 1, target: 1 },
-      { key: 'fav', claimId: 'fav', name: '每日收藏 5 张图片', xp: 15, coins: 2, target: 5, href: '/' },
-      { key: 'share', claimId: 'share', name: '每日分享 5 张图片', xp: 15, coins: 3, target: 5, href: '/' },
-      { key: 'comment', claimId: 'comment', name: '每日评论 5 次', xp: 15, coins: 3, target: 5, href: '/' },
+      {
+        key: 'fav',
+        claimId: 'fav',
+        name: '每日收藏 5 张图片',
+        xp: 15,
+        coins: 2,
+        target: 5,
+        href: '/',
+      },
+      {
+        key: 'share',
+        claimId: 'share',
+        name: '每日分享 5 张图片',
+        xp: 15,
+        coins: 3,
+        target: 5,
+        href: '/',
+      },
+      {
+        key: 'comment',
+        claimId: 'comment',
+        name: '每日评论 5 次',
+        xp: 15,
+        coins: 3,
+        target: 5,
+        href: '/',
+      },
     ],
   },
   {
@@ -75,7 +124,15 @@ const CATEGORIES: { id: TaskCategory; label: string; subtitle: string; tasks: Ta
     label: '每周任务',
     subtitle: '每周刷新进度',
     tasks: [
-      { key: 'upload', claimId: 'weekly_upload', name: '每周通过 PicPony 上传 5 次作品', xp: 15, coins: 5, target: 5, href: '/upload' },
+      {
+        key: 'upload',
+        claimId: 'weekly_upload',
+        name: '每周通过 PicPony 上传 5 次作品',
+        xp: 15,
+        coins: 5,
+        target: 5,
+        href: '/upload',
+      },
     ],
   },
 ];
@@ -85,7 +142,9 @@ type CategoryId = TaskCategory;
 /** A figure the session carries, read the way the document's are. */
 function sessionFigure(value: unknown): number | null {
   const n = Number(value);
-  return value !== null && value !== undefined && value !== '' && Number.isFinite(n) ? Math.max(0, Math.floor(n)) : null;
+  return value !== null && value !== undefined && value !== '' && Number.isFinite(n)
+    ? Math.max(0, Math.floor(n))
+    : null;
 }
 
 function LevelCard({
@@ -94,18 +153,24 @@ function LevelCard({
   loading,
 }: {
   document: TaskDocument | undefined;
-  session: { level: number | null; experience: number | null; coins: number | null };
+  session: {
+    level: number | null;
+    experience: number | null;
+    coins: number | null;
+    equippedBadges: EquippedBadge[];
+  };
   loading: boolean;
 }) {
   const now = useNow();
-  /* The document's figures, then the session's (the same account, read by `get_user`) — never
+  /* The document's figures, then the session's (the same account, read by `GET /me`) — never
      a figure made up for an answer that carried none (R5-031). The level follows from the
      experience by the site's own rule where only that is known. */
   const experience = document?.experience ?? session.experience;
   const level = document?.level ?? session.level ?? (experience !== null ? Math.floor(experience / 100) + 1 : null);
   const coins = document?.coins ?? session.coins;
   const progress = experience !== null ? experience % 100 : null;
-  const worn = document && now !== null ? wornBadges(document.equippedBadges, [], now) : [];
+  /* The tasks document carries no badges; the session's own equipped set is the account's. */
+  const worn = now !== null ? wornBadges(session.equippedBadges, [], now) : [];
 
   return (
     /* `Card`, not a hand-rolled container (R5-034), and the level meter is 多色's accent moment:
@@ -139,7 +204,7 @@ function LevelCard({
           href="/tasks/coins"
           data-ripple=""
           aria-label={coins !== null && !loading ? `金币 ${formatExactCount(coins)}，查看明细` : '金币明细'}
-          className="state-layer -mx-3 -my-2 block touch-manipulation rounded-md px-3 py-2 text-right text-on-surface focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
+          className="state-layer -mx-3 -my-2 block touch-manipulation rounded-sm px-3 py-2 text-right text-on-surface focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
         >
           <span className="flex items-center justify-end text-label-l text-on-surface-variant">
             金币
@@ -149,7 +214,9 @@ function LevelCard({
             {loading ? (
               <Skeleton className="h-8 w-16" delay={60} />
             ) : (
-              <span className="text-headline-s-emphasized tabular-nums">{coins !== null ? formatExactCount(coins) : '—'}</span>
+              <span className="text-headline-s-emphasized tabular-nums">
+                {coins !== null ? formatExactCount(coins) : '—'}
+              </span>
             )}
           </span>
         </Link>
@@ -188,8 +255,16 @@ function LevelMeter({ level, progress }: { level: number | null; progress: numbe
   const [shown, setShown] = useState({ level, progress, epoch: 0, rolling: false });
   if (!shown.rolling && (shown.level !== level || shown.progress !== progress)) {
     const levelledUp =
-      shown.level !== null && level !== null && level > shown.level && typeof document !== 'undefined' && motionTier() !== 'off';
-    setShown(levelledUp ? { level: shown.level, progress: 100, epoch: shown.epoch, rolling: true } : { ...shown, level, progress });
+      shown.level !== null &&
+      level !== null &&
+      level > shown.level &&
+      typeof document !== 'undefined' &&
+      motionTier() !== 'off';
+    setShown(
+      levelledUp
+        ? { level: shown.level, progress: 100, epoch: shown.epoch, rolling: true }
+        : { ...shown, level, progress },
+    );
   }
   /* The figures the rollover lands on, read when it ends rather than when it began. */
   const latest = useRef({ level, progress });
@@ -199,20 +274,31 @@ function LevelMeter({ level, progress }: { level: number | null; progress: numbe
   useEffect(() => {
     if (!shown.rolling) return;
     let frame = 0;
-    /* The fill's own spring, at the current speed: the reset waits for the bar to be full. */
+    /* The fill's own spring — `PROGRESS_SPRING`, the meter's (ζ1 k50, ~1.2s) — at the current
+       speed: the reset waits for the bar to be full. It waited a slow-effects fade (300ms), which
+       emptied the bar at ~62% of its fill, so a level-up never showed a full bar. */
     const timer = window.setTimeout(() => {
       setShown((current) => ({ ...current, progress: 0, epoch: current.epoch + 1 }));
       frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(() => setShown((current) => ({ ...latest.current, epoch: current.epoch, rolling: false })));
+        frame = requestAnimationFrame(() =>
+          setShown((current) => ({ ...latest.current, epoch: current.epoch, rolling: false })),
+        );
       });
-    }, scaledMs(SPRING_MS.slowEffects));
+    }, scaledMs(COMPONENT_SPRING_MS.progress));
     return () => {
       window.clearTimeout(timer);
       cancelAnimationFrame(frame);
     };
   }, [shown.rolling]);
   /* A new bar for the empty frame: remounted at 0 it has no transition to run backwards on. */
-  return <ProgressBar key={shown.epoch} value={shown.progress} tone="tertiary" label={`等级 ${level ?? ''} 经验进度`} />;
+  return (
+    <ProgressBar
+      key={shown.epoch}
+      value={shown.progress}
+      tone="tertiary"
+      label={level != null ? `等级 ${level} 经验进度` : '等级经验进度'}
+    />
+  );
 }
 
 function TaskRow({
@@ -224,14 +310,16 @@ function TaskRow({
   onClaim,
 }: {
   task: TaskDefinition;
-  state: { progress: number; claimed: boolean } | undefined;
+  state: { progress: number; required: number; claimed: boolean } | undefined;
   loading: boolean;
   claimed: boolean;
   claiming: boolean;
   onClaim: () => void;
 }) {
-  const progress = Math.min(state?.progress ?? 0, task.target);
-  const done = progress >= task.target;
+  /* The server's threshold once it is known; the definition's until then (they agree). */
+  const target = state?.required ?? task.target;
+  const progress = Math.min(state?.progress ?? 0, target);
+  const done = progress >= target;
   const isClaimed = Boolean(state?.claimed) || claimed;
   const canClaim = done && !isClaimed;
   /* Whether the row was already claimed when it was first shown: only a claim this screen saw
@@ -243,7 +331,7 @@ function TaskRow({
     <div className="m3-row flex items-center gap-4 bg-surface-container-low p-4">
       <div className="min-w-0 flex-1">
         <p className="text-label-l text-on-surface">{task.name}</p>
-        <p className="mt-0.5 text-body-s text-on-surface-variant">
+        <p className="mt-0.5 text-body-s tabular-nums text-on-surface-variant">
           经验 +{task.xp} · 金币 +{task.coins}
         </p>
         {/* The count has its own slot at the bar's trailing edge, so it never wraps onto a
@@ -255,11 +343,11 @@ function TaskRow({
             /* One tone in every state (D1-004): the trailing control already says claimable or
                claimed, and the severity fills read as a warning when something good was ready —
                and on the dark track they all but vanished (1.9:1). */
-            <ProgressBar value={(progress / task.target) * 100} label={`${task.name} 进度`} className="w-auto flex-1" />
+            <ProgressBar value={(progress / target) * 100} label={`${task.name} 进度`} className="w-auto flex-1" />
           )}
-          <span className="w-10 shrink-0 text-right text-body-s tabular-nums text-on-surface-variant">
-            {loading ? <Skeleton className="ml-auto h-3 w-8" /> : `${progress}/${task.target}`}
-          </span>
+          <div className="flex h-4.5 w-12 shrink-0 items-center justify-end text-body-s tabular-nums text-on-surface-variant">
+            {loading ? <Skeleton className="h-3 w-8" /> : `${progress} / ${target}`}
+          </div>
         </div>
       </div>
       {/* One footprint for every state, so a claim never reflows the row. 领取 is the only claim
@@ -277,9 +365,9 @@ function TaskRow({
             领取
           </Button>
         ) : task.href ? (
-          <Link scroll={false} href={task.href} className={buttonClasses({ variant: 'text', size: 'xs', fullWidth: true })}>
+          <ButtonLink href={task.href} variant="tonal" size="xs" fullWidth>
             去完成
-          </Link>
+          </ButtonLink>
         ) : (
           <span className="flex h-8 items-center text-label-m text-on-surface-variant">未完成</span>
         )}
@@ -296,28 +384,31 @@ export default function TasksPage() {
   const [claiming, setClaiming] = useState<ReadonlySet<string>>(() => new Set());
   const claimPending = useRef(new Set<string>());
   /* A claim the server acknowledged, shown until the next document arrives — which carries it. */
-  const [receipt, setReceipt] = useState<{ document: TaskDocument | undefined; ids: Set<string> } | null>(null);
+  const [receipt, setReceipt] = useState<{
+    document: TaskDocument | undefined;
+    ids: Set<string>;
+  } | null>(null);
 
   const read = useResource(tasks, token ? { token } : SKIP);
   const doc = read.data;
-  const loading = !ready || (Boolean(token) && doc === undefined && read.error === undefined);
+  const loading = ready && Boolean(token) && doc === undefined && read.error === undefined;
   const claimedNow = receipt && receipt.document === doc ? receipt.ids : null;
 
-  const session = useMemo(() => ({
-    level: sessionFigure(user?.level),
-    experience: sessionFigure(user?.experience),
-    coins: sessionFigure(user?.coins),
-  }), [user?.level, user?.experience, user?.coins]);
+  const session = useMemo(
+    () => ({
+      level: sessionFigure(user?.level),
+      experience: sessionFigure(user?.experience),
+      coins: sessionFigure(user?.coins),
+      equippedBadges: parseEquippedBadges(user?.equipped_badges),
+    }),
+    [user?.level, user?.experience, user?.coins, user?.equipped_badges],
+  );
 
   /* The document is the newest word on the account's level and coins: the drawer reads them from
      the session, so a claim shows there too. */
   useEffect(() => {
     if (!doc || !token) return;
-    const patch: Record<string, unknown> = {};
-    if (doc.level !== null) patch.level = doc.level;
-    if (doc.experience !== null) patch.experience = doc.experience;
-    if (doc.coins !== null) patch.coins = doc.coins;
-    if (Object.keys(patch).length > 0) updateUserInfo(token, patch);
+    updateUserInfo(token, { level: doc.level, experience: doc.experience, coins: doc.coins });
   }, [doc, token]);
 
   const handleClaim = async (task: TaskDefinition) => {
@@ -336,11 +427,8 @@ export default function TasksPage() {
           document: shownDoc,
           ids: new Set(previous && previous.document === shownDoc ? previous.ids : []).add(task.claimId),
         }));
-        const parts = [
-          paid.experience !== null ? `经验 +${paid.experience}` : null,
-          paid.coins !== null ? `金币 +${paid.coins}` : null,
-        ].filter(Boolean);
-        showToast(parts.length > 0 ? `已领取，${parts.join('，')}` : '已领取奖励', 'success');
+        updateUserInfo(token, { coins: paid.balance });
+        showToast(`已领取，经验 +${paid.experience}，金币 +${paid.coins}`, 'success');
         /* Re-read underneath the receipt; the ledger has a new row. */
         tasks.expire({ token });
         coinTransactions.invalidate();
@@ -354,11 +442,20 @@ export default function TasksPage() {
 
   const header = <PageHeader title="等级与任务" />;
 
-  if (ready && !token) {
+  if (!ready) {
     return (
       <div className="mx-auto max-w-4xl">
         {header}
-        <SignInRequired description="登录后即可查看等级、完成任务并领取奖励。" />
+        <PageLoadingIndicator size="page" holdFooter delay={160} label="正在读取登录状态…" />
+      </div>
+    );
+  }
+
+  if (!token) {
+    return (
+      <div className="mx-auto max-w-4xl">
+        {header}
+        <SignInRequired description="登录后即可查看等级、完成任务并领取奖励" />
       </div>
     );
   }
@@ -400,12 +497,7 @@ export default function TasksPage() {
               <p className="mb-3 px-1 text-body-s text-on-surface-variant">{category.subtitle}</p>
               {!loading && (!block || category.tasks.some((task) => !block[task.key])) ? (
                 /* The answer carried no progress for this category: say so, never draw zeros. */
-                <ErrorRetry
-                  size="pane"
-                  title="任务进度加载失败"
-                  message="服务器返回的任务进度不完整"
-                  onRetry={read.refresh}
-                />
+                <ErrorRetry size="pane" title="任务进度加载失败" message="任务进度数据不完整" onRetry={read.refresh} />
               ) : (
                 <div data-page-loading={loading || undefined}>
                   {category.tasks.map((task) => (

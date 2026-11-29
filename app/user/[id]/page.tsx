@@ -4,7 +4,7 @@ import { PROFILE_MISSING, readUserProfile } from '@/lib/profile.server';
 
 /**
  * The server shell for a profile. Only the header moves: `userProfile` is anonymous
- * (`get_user_profile` takes a `user_id`, no token), so it is shareable across visitors
+ * (`GET /users/{id}`, no token), so it is shareable across visitors
  * and safe to render on the server; the tabs under it are client reads.
  *
  * The read is the same one `layout.tsx` uses for the `<title>`, memoised in

@@ -45,9 +45,23 @@ export function faveFolderHref(folderId: number, page = 1): string {
   return page > 1 ? `/favorites/folder/${folderId}?page=${page}` : `/favorites/folder/${folderId}`;
 }
 
-/** Somebody's public folder (0: their main one) — what a profile's 收藏夹 tab and a share card open. */
-export function sharedFolderHref(username: string, folderId: number): string {
-  return `/favorites/shared/${encodeURIComponent(username)}/${folderId}`;
+/** Whose public favourites: strictly by numeric owner id (`/users/{owner_id}/…`). */
+export type FaveOwner = { ownerId: number };
+
+/** Parses a positive integer owner id from a route segment, or `null`. */
+export function parseOwnerId(segment: string): number | null {
+  const trimmed = segment.trim();
+  if (!/^[1-9]\d{0,14}$/.test(trimmed)) return null;
+  const id = Number(trimmed);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/**
+ * Somebody's public folder (0: every public folder of theirs) — what a profile's 收藏夹 tab and a
+ * share card open.
+ */
+export function sharedFolderHref(ownerId: number, folderId: number): string {
+  return `/favorites/shared/${ownerId}/${folderId}`;
 }
 
 /** Somebody's privacy space, behind its password — what a privacy share card opens. */
@@ -59,31 +73,6 @@ export function sharedPrivacyHref(ownerId: number): string {
 export function pageParam(value: string | null | undefined): number {
   const n = Number(value);
   return Number.isSafeInteger(n) && n > 1 ? n : 1;
-}
-
-/**
- * The original front end's favourites links, as this app's routes — for a link saved or sent
- * before the move (its share cards and its 复制链接 copied these): a shared folder
- * (`#mode=shared_faves&user=<name>[&folder=<id>][&page=<n>]`), a shared privacy space
- * (`#shared_privacy:<ownerId>:<name>`) and the own favourites (`#mode=cloud_faves`). `null` for any
- * other fragment.
- */
-export function legacyFavoritesHref(hash: string): string | null {
-  const fragment = hash.replace(/^#/, '');
-  const privacy = /^shared_privacy:(\d{1,10})(?::|$)/.exec(fragment);
-  if (privacy) {
-    const owner = Number(privacy[1]);
-    return owner > 0 ? sharedPrivacyHref(owner) : null;
-  }
-  if (fragment.startsWith('mode=cloud_faves')) return favoritesHref();
-  if (!fragment.startsWith('mode=shared_faves')) return null;
-  const params = new URLSearchParams(fragment);
-  const user = (params.get('user') ?? '').trim();
-  if (!user) return null;
-  const folder = Number(params.get('folder'));
-  const href = sharedFolderHref(user, Number.isSafeInteger(folder) && folder > 0 ? folder : 0);
-  const page = pageParam(params.get('page'));
-  return page > 1 ? `${href}?page=${page}` : href;
 }
 
 // ---------------------------------------------------------------------------
@@ -121,15 +110,19 @@ export function withholdFromDevice(
     if (image && !pulled.has(id)) ordered.push(image);
   }
   const images = ordered.filter((image) => !isWithheldBy(image.tags, settings, filters));
-  return { images, filtered: ordered.length - images.length, missing: asked.length - ordered.length };
+  return {
+    images,
+    filtered: ordered.length - images.length,
+    missing: asked.length - ordered.length,
+  };
 }
 
 /** 本页有 3 张收藏因当前的内容筛选设置未显示，2 张已被删除或无法访问 */
 export function withheldSentence(filtered: number, missing: number): string {
   if (filtered > 0 && missing > 0) {
-    return `本页有 ${filtered} 张收藏因当前的内容筛选设置未显示，${missing} 张已被删除或无法访问`;
+    return `本页有 ${filtered} 张收藏因当前内容筛选设置未显示，${missing} 张已被删除或无法访问`;
   }
-  if (filtered > 0) return `本页有 ${filtered} 张收藏因当前的内容筛选设置未显示`;
+  if (filtered > 0) return `本页有 ${filtered} 张收藏因当前内容筛选设置未显示`;
   return `本页有 ${missing} 张收藏已被删除或无法访问`;
 }
 
@@ -140,9 +133,8 @@ export function withheldSentence(filtered: number, missing: number): string {
 const VERB: Record<TransferMode, string> = { move: '移动', copy: '复制' };
 
 /**
- * What a batch move or copy ends with — the original front end's `formatCloudFaveTransferSummary`
- * in this app's register: per target folder, how many arrived and, when some did not, why (the
- * backend's own reasons). `partial` asks for the warning tone and its longer dwell.
+ * What a batch move or copy ends with: per target folder, how many arrived and, when some did not,
+ * why (the backend's own reasons). `partial` asks for the warning tone and its longer dwell.
  */
 export function transferSummary(
   result: TransferResult,
@@ -152,23 +144,26 @@ export function transferSummary(
   const verb = VERB[mode];
   if (result.targets.length === 0) {
     const done = result.affected ?? count;
-    return { text: `已${verb} ${done} 张${done < count ? `，${count - done} 张未完成` : ''}`, partial: done < count };
+    return {
+      text: `已${verb} ${done} 张${done < count ? `，${count - done} 张失败` : ''}`,
+      partial: done < count,
+    };
   }
   const partial = result.targets.some((target) => target.failed > 0 || target.succeeded < target.requested);
   if (!partial) {
-    const names = result.targets.map((target) => `「${target.folderName || '收藏夹'}」`);
-    const where = names.length <= 3 ? names.join('') : `${names.length} 个收藏夹`;
+    const names = result.targets.map((target) => `「${target.folderName || UNNAMED_FOLDER}」`);
+    const where = names.length <= 3 ? names.join('、') : `${names.length} 个收藏夹`;
     const counts = new Set(result.targets.map((target) => target.succeeded));
     if (counts.size === 1) return { text: `已${verb} ${result.targets[0].succeeded} 张到${where}`, partial: false };
   }
   const lines = result.targets.map((target) => {
-    const name = `「${target.folderName || '收藏夹'}」`;
+    const name = `「${target.folderName || UNNAMED_FOLDER}」`;
     const unfinished = Math.max(target.failed, target.requested - target.succeeded);
     if (unfinished === 0) return `${name}成功 ${target.succeeded} 张`;
     const reasons = Object.entries(target.reasons)
       .map(([reason, n]) => `${reason} ${n} 张`)
       .join('、');
-    const shortfall = target.failed > 0 ? `失败 ${target.failed} 张` : `${unfinished} 张未完成`;
+    const shortfall = `${target.failed > 0 ? target.failed : unfinished} 张失败`;
     return `${name}成功 ${target.succeeded} 张，${shortfall}${reasons ? `（${reasons}）` : ''}`;
   });
   return { text: `${verb}完成：${lines.join('；')}`, partial };
@@ -188,8 +183,8 @@ export const NO_DEFAULT_FOLDER: DefaultFolder = { id: 0, name: MAIN_FOLDER_NAME 
 
 /**
  * The default folder as the folder list knows it: the stored one while it exists, otherwise the
- * main folder (the original front end's `updateDefaultFaveFolderLabel`). `corrected` says the
- * stored choice no longer names a folder of this account and should be written back.
+ * main folder. `corrected` says the stored choice no longer names a folder of this account and
+ * should be written back.
  */
 export function resolveDefaultFolder(
   folders: readonly FaveFolder[],
@@ -210,9 +205,9 @@ export function resolveDefaultFolder(
 // ---------------------------------------------------------------------------
 
 /**
- * Whether a new favourite goes to the privacy space instead (`autoPrivacyFaves`) — exactly the
- * original front end's rule (`handleFaveClick`): a picture not yet favourited, the switch on,
- * the device on 开发者模式 (the one filter that shows explicit pictures), and the `explicit` tag.
+ * Whether a new favourite goes to the privacy space instead (`autoPrivacyFaves`): a picture not
+ * yet favourited, the switch on, the device on 开发者模式 (the one filter that shows explicit
+ * pictures), and the `explicit` tag.
  */
 export function goesToPrivacySpace(input: {
   alreadyFaved: boolean;
@@ -224,7 +219,7 @@ export function goesToPrivacySpace(input: {
   return (input.tags ?? []).some((tag) => typeof tag === 'string' && tag.trim().toLowerCase() === 'explicit');
 }
 
-/** The unlock durations the privacy space offers, in seconds — the original front end's set. */
+/** The unlock durations the privacy space offers, in seconds. */
 export const PRIVACY_UNLOCK_SECONDS = [15, 30, 60, 300, 600, 1800, 3600] as const;
 export type PrivacyUnlockSeconds = (typeof PRIVACY_UNLOCK_SECONDS)[number];
 export const DEFAULT_PRIVACY_UNLOCK_SECONDS: PrivacyUnlockSeconds = 15;

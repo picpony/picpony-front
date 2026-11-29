@@ -3,16 +3,9 @@
  * writes or shows them: /settings (the owner's editor), the profile header, and the admin user
  * editor.
  *
- * The **stored values are the ones the original front end writes** and the backend already holds
- * for existing users, so they are canonical here too: gender `保密` / `男` / `女` / `武装直升机`
- * (shown as 其他 — a fandom joke the stored value keeps), race in Chinese (`陆马` … `伪天角`).
- * Three vocabularies had drifted apart: /settings wrote English race values (`Earth Pony`), the
- * admin editor wrote `male` / `female` / `other` / `secret`, and the profile printed whatever was
- * stored — so 其他 appeared as 「武装直升机」, and an admin's edit read as 请选择 in the owner's own
- * editor. Every legacy spelling this app has written is mapped on read.
- *
- * A value outside both lists (free text from another client) is kept as it is: it is the user's
- * own words, shown verbatim and never silently rewritten by a save.
+ * Canonical stored values: gender `保密` / `男` / `女` / `武装直升机` (shown as 其他), race in
+ * Chinese (`陆马` … `伪天角`, matching `src/pg/profiles.rs` `RACES`). A value outside both lists is
+ * kept as it is: shown verbatim and never silently rewritten by a save.
  */
 
 export interface FieldOption {
@@ -28,15 +21,7 @@ export const GENDER_OPTIONS: readonly FieldOption[] = [
   { value: '武装直升机', label: '其他' },
 ];
 
-const GENDER_LEGACY: Record<string, string> = {
-  male: '男',
-  female: '女',
-  other: '武装直升机',
-  secret: '保密',
-  其他: '武装直升机',
-};
-
-/** Stored race values. The original front end's list, plus 其他 for what it does not name. */
+/** Stored race values, matching the Rust backend's race badges plus 其他. */
 export const RACE_OPTIONS: readonly FieldOption[] = [
   { value: '', label: '未设置' },
   { value: '陆马', label: '陆马' },
@@ -54,34 +39,18 @@ export const RACE_OPTIONS: readonly FieldOption[] = [
   { value: '其他', label: '其他' },
 ];
 
-/** The English values this app's /settings once wrote. */
-const RACE_LEGACY: Record<string, string> = {
-  'Earth Pony': '陆马',
-  Pegasus: '天马',
-  Unicorn: '独角兽',
-  Alicorn: '伪天角',
-  'Bat Pony': '夜骐',
-  Changeling: '幻形灵',
-  Other: '其他',
-};
-
 function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-/** The canonical stored gender for any spelling; empty or missing is `保密`. */
+/** The stored gender trimmed; empty or missing is `保密`. */
 export function normalizeGender(value: unknown): string {
-  const raw = text(value);
-  if (!raw) return '保密';
-  if (Object.hasOwn(GENDER_LEGACY, raw)) return GENDER_LEGACY[raw];
-  return Object.hasOwn(GENDER_LEGACY, raw.toLowerCase()) ? GENDER_LEGACY[raw.toLowerCase()] : raw;
+  return text(value) || '保密';
 }
 
-/** The canonical stored race for any spelling; empty or missing is `''` (未设置). */
+/** The stored race trimmed; empty or missing is `''` (未设置). */
 export function normalizeRace(value: unknown): string {
-  const raw = text(value);
-  if (!raw) return '';
-  return Object.hasOwn(RACE_LEGACY, raw) ? RACE_LEGACY[raw] : raw;
+  return text(value);
 }
 
 /**

@@ -8,31 +8,39 @@ interface SkeletonProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children'>
   /** Stagger the shimmer sweep across a group, in ms. */
   delay?: number;
   style?: CSSProperties;
+  /** Overlay keeps retained content visible beneath the shared shimmer. */
+  variant?: 'surface' | 'overlay';
 }
 
 /**
  * The single loading placeholder; `.skeleton` (globals.css) owns the sweep and
- * reads `animation-delay: inherit`, which is what lets `delay` stagger a group.
+ * reads `--skeleton-delay` to compute a zero-lag negative phase offset so staggered
+ * groups start smoothly in motion from frame zero without an initial frozen pause.
  *
- * **The radius is conditional — a deliberate divergence, do not fix.** `cn` is a
- * plain join that does not resolve Tailwind conflicts, so a call site passing its
- * own radius emitted both it and the default, leaving the winner to stylesheet
- * order. The placeholder's radius is the one token that legitimately inherits
- * from the thing it stands in for, so detecting the override and standing down
- * is worth the guard.
+ * **Radius and background overrides are conditional.** `cn` is a plain join that
+ * does not resolve Tailwind conflicts, so detecting unconditional `rounded*` or
+ * `bg-*` classes avoids emitting competing defaults while keeping responsive or
+ * state-prefixed classes backed by the base tokens.
  */
-const HAS_RADIUS = /(?:^|\s)(?:rounded|rounded-(?:none|xs|sm|md|lg|xl|2xl|3xl|full))(?:\s|$)/;
+const HAS_RADIUS = /(?:^|\s)rounded(?:-\S+)?/;
+const HAS_BG = /(?:^|\s)bg-\S+/;
+/** Matches `--motion-base-sweep` (1600 ms) so negative phase offsets stay within one cycle. */
+const SWEEP_CYCLE_MS = 1600;
 
-export default function Skeleton({ className = '', delay, style, ...rest }: SkeletonProps) {
+export default function Skeleton({ className = '', delay, style, variant = 'surface', ...rest }: SkeletonProps) {
+  const phase = delay && delay > 0 ? delay % SWEEP_CYCLE_MS : 0;
+  const mergedStyle = phase ? ({ '--skeleton-delay': `${phase}ms`, ...style } as CSSProperties) : style;
   return (
     <div
       aria-hidden="true"
       className={cn(
-        'skeleton bg-surface-container-high',
+        'skeleton',
+        variant === 'overlay' && 'skeleton-overlay',
+        variant === 'surface' && !HAS_BG.test(className) && 'bg-surface-container-high',
         !HAS_RADIUS.test(className) && 'rounded-sm',
         className,
       )}
-      style={delay ? { animationDelay: `${delay}ms`, ...style } : style}
+      style={mergedStyle}
       {...rest}
     />
   );
@@ -71,11 +79,7 @@ export function SkeletonCircle({
   delay?: number;
 }) {
   return (
-    <Skeleton
-      delay={delay}
-      className={cn('shrink-0 rounded-full', className)}
-      style={{ width: size, height: size }}
-    />
+    <Skeleton delay={delay} className={cn('shrink-0 rounded-full', className)} style={{ width: size, height: size }} />
   );
 }
 

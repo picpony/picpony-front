@@ -7,6 +7,7 @@ import Badge from '@/components/Badge';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import IconButton from '@/components/IconButton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import PageHeader from '@/components/PageHeader';
 import PresenceBlock from '@/components/PresenceBlock';
 import PresenceList from '@/components/PresenceList';
@@ -31,19 +32,7 @@ import { useTagNames } from './useTagNames';
 const ROW = 'm3-row flex min-h-18 items-center bg-surface-container-low';
 
 function RowsSkeleton() {
-  return (
-    <ul data-page-loading aria-hidden="true">
-      {Array.from({ length: 5 }, (_, index) => (
-        <li key={index} className={`${ROW} gap-4 px-4 py-3`}>
-          <div className="min-w-0 flex-1 space-y-2">
-            <Skeleton className="h-5 w-1/3" delay={index * 60} />
-            <Skeleton className="h-3.5 w-1/2" delay={index * 60} />
-          </div>
-          <Skeleton className="size-10 shrink-0 rounded-full" delay={index * 60} />
-        </li>
-      ))}
-    </ul>
-  );
+  return <PageLoadingIndicator size="pane" indicatorSize="lg" holdFooter label="正在加载标签订阅…" />;
 }
 
 /**
@@ -84,7 +73,11 @@ function SubscriptionRow({
           </NameFade>
           {/* The tag leaves this line for the one above when the dictionary turns out to have no
               name for it, so that answer fades this line too. */}
-          <NameFade as="div" name={chinese === null ? 'tag' : 'name'} className="truncate text-body-s text-on-surface-variant tabular-nums">
+          <NameFade
+            as="div"
+            name={chinese === null ? 'tag' : 'name'}
+            className="truncate text-body-s text-on-surface-variant tabular-nums"
+          >
             {chinese !== null ? `${entry.tagName} · ` : ''}记录 {formatCount(entry.imageCount)} 张
           </NameFade>
         </div>
@@ -94,7 +87,12 @@ function SubscriptionRow({
           </Badge>
         )}
       </Link>
-      <IconButton className="mr-2 shrink-0" aria-label={`取消订阅 ${name}`} icon={<MdNotificationsOff />} onClick={onRemove} />
+      <IconButton
+        className="mr-2 shrink-0"
+        aria-label={`取消订阅 ${name}`}
+        icon={<MdNotificationsOff />}
+        onClick={onRemove}
+      />
     </li>
   );
 }
@@ -140,7 +138,7 @@ export default function SubscriptionsScreen() {
     if (!token) return;
     const confirmed = await confirm({
       title: '确认取消订阅',
-      message: `确定要取消订阅标签「${name}」吗？取消后不再追踪它的新图片。`,
+      message: `确定要取消订阅标签「${name}」吗？`,
     });
     if (!confirmed) return;
     const release = presence.current?.claimFocus([normaliseTagName(entry.tagName)]);
@@ -158,8 +156,8 @@ export default function SubscriptionsScreen() {
   };
 
   let body: React.ReactNode;
-  if (!ready) body = <RowsSkeleton />;
-  else if (!token) body = <SignInRequired description="登录后即可订阅标签，追踪它们的新图片。" />;
+  if (!ready) body = <PageLoadingIndicator size="page" holdFooter delay={160} label="正在读取登录状态…" />;
+  else if (!token) body = <SignInRequired description="登录后即可订阅标签并追踪新图片" />;
   else if (list === undefined && read.error !== undefined) {
     body = (
       <ErrorRetry
@@ -202,8 +200,7 @@ export default function SubscriptionsScreen() {
                   size="pane"
                   entrance={!emptyAfterRows}
                   icon={<MdRssFeed size={ICON.display} />}
-                  title="还没有订阅标签"
-                  description="在上方输入一个感兴趣的标签开始追踪，也可以在图片的标签上点「订阅」"
+                  title="暂无订阅标签"
                 />
               </div>
             </PresenceBlock>
@@ -215,12 +212,9 @@ export default function SubscriptionsScreen() {
 
   return (
     <div className="mx-auto w-full max-w-4xl">
-      <PageHeader
-        title="标签订阅"
-        subtitle={token ? '订阅的标签出现新图片时，这里会显示新增的数量，并发送系统通知' : undefined}
-      />
+      <PageHeader title="标签订阅" />
       {/* Keyed on the session: a field typed into under one account starts empty under the next. */}
-      {token && <SubscribeField key={token} token={token} />}
+      {ready && token && <SubscribeField key={token} token={token} />}
       {body}
       {confirmDialog}
     </div>

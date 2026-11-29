@@ -1,13 +1,15 @@
 'use client';
 
 import { forwardRef, useRef, type InputHTMLAttributes } from 'react';
-import { MdClose, MdSearch } from 'react-icons/md';
+import { MdClose, MdSearch } from '@/components/icons/shell';
 import IconButton from '@/components/IconButton';
 import { Input } from '@/components/Input';
 import { ICON } from '@/lib/icons';
 
-interface SearchInputProps
-  extends Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'size' | 'type' | 'className'> {
+interface SearchInputProps extends Omit<
+  InputHTMLAttributes<HTMLInputElement>,
+  'value' | 'onChange' | 'size' | 'type' | 'className'
+> {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -68,6 +70,7 @@ const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(function Sear
           <IconButton
             size={search ? 'md' : 'sm'}
             dismiss
+            disabled={rest.disabled}
             aria-label="清除"
             icon={<MdClose />}
             onPointerDown={(event) => event.preventDefault()}

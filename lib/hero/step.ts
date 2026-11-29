@@ -1,8 +1,11 @@
 'use client';
 
 import { motionTier } from '@/lib/appearance';
+import { TRAVEL_PX } from '@/lib/motionTokens';
+import { SPRINGS, springRate } from '@/lib/spring';
 import { springTiming } from '@/lib/springTiming';
-import { RELEASE_SAMPLE_WINDOW_MS, TOUCH_AXIS_LOCK_PX } from './constants';
+import { DISMISS_RETREAT_VELOCITY_PX_PER_MS, TOUCH_AXIS_LOCK_PX } from './constants';
+import { HeroVelocityTracker } from './velocity';
 import { noteHeroInteraction } from './input';
 import { relaunch, sampleProgress } from './progress';
 import type { SpringResponse } from './spring';
@@ -34,14 +37,24 @@ export type StepMotion = {
   cancel(): void;
 };
 
-/** `MaterialSharedAxis`' slide distance, 30dp. The reduced tier's weak form is 8px. */
+/** `MaterialSharedAxis`' slide distance, 30dp — M3's own number for this pattern, so not a step
+ *  of `TRAVEL_PX`. The reduced tier's weak form is the shared small travel, as the tab strip's. */
 const STEP_TRAVEL_PX = 30;
-const REDUCED_STEP_TRAVEL_PX = 8;
+const REDUCED_STEP_TRAVEL_PX = TRAVEL_PX.small;
 
-/* The two response families in normalised time, the same pair `PULL_RELEASE_RESPONSE` and the
-   flight use: ζ0.9 for a release that travels (spatial), ζ1.0 for one that must not overshoot. */
-const SPATIAL_RESPONSE: SpringResponse = { rate: 5.13, velocity: 0, damping: 0.9 };
-const EFFECTS_RESPONSE: SpringResponse = { rate: 6.65, velocity: 0, damping: 1 };
+/* The springs a released leg flies, in normalised time (`springRate`, `lib/spring.ts`): a picture
+   leaving on the fast effects spring, and one docking back into its slot on the layout spring —
+   the flight's and the pull's, since a picture returning to where it belongs never overshoots. */
+const EFFECTS_RESPONSE: SpringResponse = {
+  rate: springRate(SPRINGS.fastEffects),
+  velocity: 0,
+  damping: 1,
+};
+const LAYOUT_RESPONSE: SpringResponse = {
+  rate: springRate(SPRINGS.layout),
+  velocity: 0,
+  damping: 1,
+};
 /** Keyframes per released leg — the table size `sampleProgress` is tuned for. */
 const RELEASE_SAMPLES = 24;
 
@@ -171,10 +184,10 @@ export function playStepEnter(element: HTMLElement, direction: StepDirection): S
   if (motionTier('image') === 'off') return DONE;
   const spatial = springTiming('defaultSpatial', 'image');
   const effects = springTiming('defaultEffects', 'image');
-  const slide = element.animate(
-    [{ transform: translate(direction * stepTravel()) }, { transform: translate(0) }],
-    { duration: spatial.duration, easing: spatial.easing },
-  );
+  const slide = element.animate([{ transform: translate(direction * stepTravel()) }, { transform: translate(0) }], {
+    duration: spatial.duration,
+    easing: spatial.easing,
+  });
   const fade = element.animate([{ opacity: 0 }, { opacity: 1 }], {
     duration: effects.duration,
     easing: effects.easing,
@@ -183,9 +196,9 @@ export function playStepEnter(element: HTMLElement, direction: StepDirection): S
 }
 
 /**
- * A swipe that did not page: the content returns to rest from wherever the finger left it, at
- * the speed it left — FastSpatial, as the switch handle and every other small travel home. The
- * reduced tier takes the critically damped shape, so it stops where it arrives. A finger that took
+ * A swipe that did not page: the content docks back into its slot from wherever the finger left
+ * it, at the speed it left, on the layout spring — the one Compose's pager snaps with — so it
+ * stops where it arrives at every tier. A finger that took
  * over a picture still fading in (`takeOverStepMotion`) may lift before the fade ends; the rest of
  * it runs from where it is, on DefaultEffects, rather than snapping to full.
  */
@@ -195,8 +208,8 @@ export function playStepReturn(element: HTMLElement, speed = 0): StepMotion {
   if (motionTier('image') === 'off') return DONE;
   const animations: Animation[] = [];
   if (Math.abs(pose.x) >= 0.5) {
-    const { duration } = springTiming('fastSpatial', 'image');
-    const base = motionTier('image') === 'reduced' ? EFFECTS_RESPONSE : SPATIAL_RESPONSE;
+    const { duration } = springTiming('layout', 'image');
+    const base = LAYOUT_RESPONSE;
     const along = pose.x > 0 ? -speed : speed;
     animations.push(
       element.animate(releasedKeyframes(pose.x, 0, along, duration, base), {
@@ -330,18 +343,27 @@ export function bindStepSwipe({
   let width = 1;
   let offset = 0;
   let frame = 0;
-  let samples: Array<{ x: number; time: number }> = [];
+  /* The slop spent deciding the axis, subtracted so the picture does not jump that far on the
+     first frame of the drag (Flutter's `DragGestureRecognizer` does the same). */
+  let claim = 0;
+  const tracker = new HeroVelocityTracker();
   let suppressClickUntil = 0;
   let listening = false;
 
-  const speed = () => {
-    const first = samples[0];
-    const last = samples.at(-1);
-    if (!first || !last || last === first) return 0;
-    return (last.x - first.x) / Math.max(1, last.time - first.time);
+  const speed = (event?: PointerEvent) =>
+    tracker.velocity(
+      event ? { time: event.timeStamp, x: event.clientX - startX, y: event.clientY - startY } : undefined,
+    ).x;
+
+  const track = (event: PointerEvent) => {
+    const coalesced = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
+    for (const point of coalesced.length ? coalesced : [event]) {
+      tracker.add(point.timeStamp, point.clientX - startX, point.clientY - startY);
+    }
   };
 
-  const offsetFor = (dx: number) => {
+  const offsetFor = (fingerDx: number) => {
+    const dx = fingerDx - claim;
     if (dx === 0) return 0;
     return resists(dx < 0 ? 1 : -1) ? rubberBand(dx, width) : dx;
   };
@@ -364,7 +386,8 @@ export function bindStepSwipe({
     frame = 0;
     pointerId = null;
     dragging = false;
-    samples = [];
+    claim = 0;
+    tracker.reset();
     stopListening();
   };
 
@@ -390,7 +413,9 @@ export function bindStepSwipe({
     startY = event.clientY;
     width = target.getBoundingClientRect().width || 1;
     offset = 0;
-    samples = [{ x: 0, time: event.timeStamp }];
+    claim = 0;
+    tracker.reset();
+    tracker.add(event.timeStamp, 0, 0);
     listening = true;
     window.addEventListener('pointermove', handleMove, { capture: true, passive: false });
     window.addEventListener('pointerup', handleUp, { capture: true, passive: false });
@@ -399,6 +424,7 @@ export function bindStepSwipe({
 
   function handleMove(event: PointerEvent) {
     if (event.pointerId !== pointerId) return;
+    track(event);
     const dx = event.clientX - startX;
     const dy = event.clientY - startY;
     if (!dragging) {
@@ -408,13 +434,12 @@ export function bindStepSwipe({
         return;
       }
       dragging = true;
+      // The slop boundary along the move, so the rest of this event already moves the picture.
+      claim = Math.sign(dx) * TOUCH_AXIS_LOCK_PX;
       onStart();
       noteHeroInteraction();
     }
     if (event.cancelable) event.preventDefault();
-    samples.push({ x: dx, time: event.timeStamp });
-    const cutoff = event.timeStamp - RELEASE_SAMPLE_WINDOW_MS;
-    while (samples.length > 2 && samples[1].time < cutoff) samples.shift();
     offset = offsetFor(dx);
     if (!frame) frame = requestAnimationFrame(flush);
   }
@@ -427,11 +452,13 @@ export function bindStepSwipe({
     }
     if (event.cancelable) event.preventDefault();
     const dx = event.clientX - startX;
-    samples.push({ x: dx, time: event.timeStamp });
     offset = offsetFor(dx);
-    const releaseSpeed = speed();
+    const releaseSpeed = speed(event);
     const direction: StepDirection = dx < 0 ? 1 : -1;
-    const far = Math.abs(dx) >= Math.min(width * SWIPE_COMMIT_FRACTION, SWIPE_COMMIT_MAX_PX);
+    /* A finger heading back towards where it started is taking the page back, however far it
+       had got — the same rule as the dismiss (`DISMISS_RETREAT_VELOCITY_PX_PER_MS`). */
+    const retreating = releaseSpeed * Math.sign(dx) < -DISMISS_RETREAT_VELOCITY_PX_PER_MS;
+    const far = !retreating && Math.abs(dx) >= Math.min(width * SWIPE_COMMIT_FRACTION, SWIPE_COMMIT_MAX_PX);
     const flung =
       Math.abs(dx) >= SWIPE_MIN_FLING_PX &&
       Math.abs(releaseSpeed) >= SWIPE_FLING_PX_PER_MS &&

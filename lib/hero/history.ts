@@ -116,8 +116,8 @@ function isBackground(value: unknown): value is ImageHeroBackgroundLocation {
   return typeof location.pathname === 'string' && typeof location.search === 'string';
 }
 
-function isRole(value: unknown, allowProvisional: boolean): value is HistoryRole {
-  return value === 'base' || value === 'guard' || (allowProvisional && value === 'provisional');
+function isRole(value: unknown): value is HistoryRole {
+  return value === 'base' || value === 'guard' || value === 'provisional';
 }
 
 export function readHeroHistoryMarker(state: unknown): HeroMarker | null {
@@ -126,27 +126,25 @@ export function readHeroHistoryMarker(state: unknown): HeroMarker | null {
   if (!value || typeof value !== 'object') return null;
   const marker = value as Record<string, unknown>;
 
-  const legacy = marker.version === 1;
-  if (!legacy && marker.version !== 2) return null;
-  const role = legacy ? marker.kind : marker.role;
+  if (marker.version !== 2) return null;
   if (
     typeof marker.token !== 'string' ||
-    !isRole(role, !legacy) ||
+    !isRole(marker.role) ||
     typeof marker.imageId !== 'number' ||
     typeof marker.detailHref !== 'string' ||
     !isBackground(marker.background) ||
-    (!legacy && typeof marker.sessionId !== 'number')
+    typeof marker.sessionId !== 'number'
   ) {
     return null;
   }
   return {
     token: marker.token,
-    role,
-    sessionId: legacy ? 0 : (marker.sessionId as number),
+    role: marker.role,
+    sessionId: marker.sessionId,
     imageId: marker.imageId,
     detailHref: marker.detailHref,
     background: marker.background,
-    backgroundDepth: !legacy && marker.backgroundDepth === 2 ? 2 : 1,
+    backgroundDepth: marker.backgroundDepth === 2 ? 2 : 1,
   };
 }
 
@@ -179,8 +177,7 @@ function stateWithMarker(marker: HeroMarker) {
  * The state handed over carries our marker and nothing of the router's: without `__NA` the App
  * Router's patched `replaceState` copies its own `__NA` and tree into it and dispatches a restore
  * for the new URL, so `usePathname` follows while the tree — and so the mounted detail route —
- * stays exactly where it is (`dist/docs/01-app/01-getting-started/04-linking-and-navigating.md`,
- * "`window.history.replaceState`"). With `__NA` it would take its internal fast path and never
+ * stays exactly where it is (node_modules/next/dist/docs/01-app/01-getting-started/04-linking-and-navigating.md#windowhistoryreplacestate). With `__NA` it would take its internal fast path and never
  * learn the URL, and the next router commit would write the old one back.
  *
  * The router is always mounted in this app, so its patch is always there; the fix-up is for the
@@ -334,8 +331,7 @@ class HeroHistoryDriver {
     if (normalizeHref(window.location.href) !== expected) return false;
 
     const current = this.currentMarker();
-    const reuseCurrent =
-      current?.role === 'provisional' || (!current && this.position === 'provisional');
+    const reuseCurrent = current?.role === 'provisional' || (!current && this.position === 'provisional');
     if (current && !reuseCurrent) return false;
 
     record.backgroundDepth = 2;
@@ -363,17 +359,12 @@ class HeroHistoryDriver {
   install(record: HeroHistoryRecord) {
     if (!this.isStableForWrite()) return false;
     if (normalizeHref(window.location.href) !== record.detailHref) return false;
+    const current = this.currentMarker();
+    if (current && current.token !== record.token) return false;
+    if (current?.role === 'guard') return true;
     try {
-      window.history.replaceState(
-        stateWithMarker(markerFor(record, 'base')),
-        '',
-        window.location.href,
-      );
-      window.history.pushState(
-        stateWithMarker(markerFor(record, 'guard')),
-        '',
-        window.location.href,
-      );
+      window.history.replaceState(stateWithMarker(markerFor(record, 'base')), '', window.location.href);
+      window.history.pushState(stateWithMarker(markerFor(record, 'guard')), '', window.location.href);
     } catch {
       return false;
     }
@@ -386,24 +377,23 @@ class HeroHistoryDriver {
   }
 
   /** Collapse this record's whole ladder and land back on the gallery. */
-  ensureBackground(record: HeroHistoryRecord) {
+  ensureBackground(record: HeroHistoryRecord, current: () => boolean = () => true) {
     return this.enqueue(false, async () => {
-      const expectedHref = normalizeHref(
-        `${record.background.pathname}${record.background.search}`,
-      );
+      if (!current()) return false;
+      const expectedHref = normalizeHref(`${record.background.pathname}${record.background.search}`);
       const currentHref = normalizeHref(window.location.href);
-      const current = this.currentMarker();
+      const marker = this.currentMarker();
       const ownsUnmarkedProvisional =
-        !current && this.position === 'provisional' && this.provisionalTokens.has(record.token);
+        !marker && this.position === 'provisional' && this.provisionalTokens.has(record.token);
 
-      if (currentHref === expectedHref && !current && !ownsUnmarkedProvisional) {
+      if (currentHref === expectedHref && !marker && !ownsUnmarkedProvisional) {
         this.position = 'background';
         return true;
       }
       if (this.hasLateTraversal()) return false;
-      if (current && current.token !== record.token) return false;
+      if (marker && marker.token !== record.token) return false;
 
-      const role = current?.role ?? (ownsUnmarkedProvisional ? 'provisional' : null);
+      const role = marker?.role ?? (ownsUnmarkedProvisional ? 'provisional' : null);
       // A provisional entry that already routed sits one level deeper.
       const routedProvisional = role === 'provisional' && currentHref === record.detailHref;
       const steps =
@@ -423,8 +413,10 @@ class HeroHistoryDriver {
         (marker, href) => href === expectedHref && !marker,
         record.token,
       );
-      if (confirmed) this.position = 'background';
-      return confirmed;
+      const landed =
+        current() && confirmed && !this.currentMarker() && normalizeHref(window.location.href) === expectedHref;
+      if (landed) this.position = 'background';
+      return landed;
     });
   }
 
@@ -432,21 +424,21 @@ class HeroHistoryDriver {
   returnUnmarkedToBackground(
     background: ImageHeroBackgroundLocation,
     ownerToken: string | null = null,
+    current: () => boolean = () => true,
   ) {
     return this.enqueue(false, async () => {
+      if (!current()) return false;
       const expected = normalizeHref(`${background.pathname}${background.search}`);
       if (normalizeHref(window.location.href) === expected) {
         this.position = 'background';
         return true;
       }
       if (this.hasLateTraversal() || this.currentMarker()) return false;
-      const confirmed = await this.goAndConfirm(
-        -1,
-        (marker, href) => !marker && href === expected,
-        ownerToken,
-      );
-      if (confirmed) this.position = 'background';
-      return confirmed;
+      const confirmed = await this.goAndConfirm(-1, (marker, href) => !marker && href === expected, ownerToken);
+      const landed =
+        current() && confirmed && !this.currentMarker() && normalizeHref(window.location.href) === expected;
+      if (landed) this.position = 'background';
+      return landed;
     });
   }
 
@@ -459,33 +451,39 @@ class HeroHistoryDriver {
         return true;
       }
       if (this.hasLateTraversal() || this.currentMarker()) return false;
-      const confirmed = await this.goAndConfirm(
-        1,
-        (marker, href) => !marker && href === expected,
-        record.token,
-      );
+      const confirmed = await this.goAndConfirm(1, (marker, href) => !marker && href === expected, record.token);
       if (confirmed) this.position = 'background';
       return confirmed;
     });
   }
 
   /** Put the guard entry back so this detail view is closable again. */
-  restoreGuard(record: HeroHistoryRecord) {
+  restoreGuard(record: HeroHistoryRecord, current: () => boolean = () => true) {
     return this.enqueue(false, async () => {
-      if (this.hasLateTraversal()) return false;
+      if (!current() || this.hasLateTraversal()) return false;
       let marker = this.currentMarker();
 
       if (!marker || marker.token !== record.token) {
-        const expectedBackground = normalizeHref(
-          `${record.background.pathname}${record.background.search}`,
-        );
+        const expectedBackground = normalizeHref(`${record.background.pathname}${record.background.search}`);
         if (normalizeHref(window.location.href) !== expectedBackground) return false;
         const restoredBase = await this.goAndConfirm(
           record.backgroundDepth,
           (next) => next?.token === record.token && next.role === 'base',
           record.token,
         );
-        if (!restoredBase) return false;
+        if (!restoredBase || !current()) return false;
+        marker = this.currentMarker();
+      }
+      if (!marker || marker.token !== record.token) return false;
+      if (marker.role === 'provisional') {
+        // An opening that never installed a base has no detail rung to traverse forward to.
+        if (this.provisionalTokens.has(record.token)) return false;
+        const restoredBase = await this.goAndConfirm(
+          1,
+          (next) => next?.token === record.token && next.role === 'base',
+          record.token,
+        );
+        if (!restoredBase || !current()) return false;
         marker = this.currentMarker();
       }
       if (!marker || marker.token !== record.token) return false;
@@ -495,20 +493,15 @@ class HeroHistoryDriver {
       }
       if (marker.role !== 'base') return false;
 
-      if (
-        await this.goAndConfirm(
-          1,
-          (next) => next?.token === record.token && next.role === 'guard',
-          record.token,
-        )
-      ) {
+      if (await this.goAndConfirm(1, (next) => next?.token === record.token && next.role === 'guard', record.token)) {
+        if (!current() || !this.isGuard(record)) return false;
         this.position = 'guard';
         return true;
       }
 
       // A timed-out `history.go(1)` may still arrive; pushing another guard in
       // that window would permanently duplicate the pair.
-      if (this.hasLateTraversal()) return false;
+      if (!current() || this.hasLateTraversal()) return false;
 
       const stillBase = this.currentMarker();
       if (
@@ -518,11 +511,7 @@ class HeroHistoryDriver {
       ) {
         return false;
       }
-      window.history.pushState(
-        stateWithMarker(markerFor(record, 'guard')),
-        '',
-        window.location.href,
-      );
+      window.history.pushState(stateWithMarker(markerFor(record, 'guard')), '', window.location.href);
       this.position = 'guard';
       return true;
     });
@@ -583,11 +572,7 @@ class HeroHistoryDriver {
       };
       try {
         replaceEntryUrl(markerFor(updated, 'base'), updated.detailHref);
-        window.history.pushState(
-          stateWithMarker(markerFor(updated, 'guard')),
-          '',
-          window.location.href,
-        );
+        window.history.pushState(stateWithMarker(markerFor(updated, 'guard')), '', window.location.href);
       } catch {
         return null;
       }
@@ -607,11 +592,7 @@ class HeroHistoryDriver {
    */
   replaceUnownedDetail(detailHref: string, fromHref: string, signal?: AbortSignal) {
     return this.enqueue(false, async () => {
-      if (
-        signal?.aborted ||
-        this.currentMarker() ||
-        normalizeHref(window.location.href) !== normalizeHref(fromHref)
-      ) {
+      if (signal?.aborted || this.currentMarker() || normalizeHref(window.location.href) !== normalizeHref(fromHref)) {
         return false;
       }
       window.history.replaceState(null, '', normalizeHref(detailHref));
@@ -627,11 +608,7 @@ class HeroHistoryDriver {
     return this.enqueue(false, async () => {
       if (this.hasLateTraversal()) return false;
       const steps =
-        marker.role === 'guard'
-          ? -(marker.backgroundDepth + 1)
-          : marker.role === 'base'
-            ? -marker.backgroundDepth
-            : -1;
+        marker.role === 'guard' ? -(marker.backgroundDepth + 1) : marker.role === 'base' ? -marker.backgroundDepth : -1;
       const expected = normalizeHref(`${marker.background.pathname}${marker.background.search}`);
       return this.goAndConfirm(steps, (next, href) => href === expected && !next, marker.token);
     });
@@ -677,7 +654,10 @@ class HeroHistoryDriver {
   private enqueue<T>(fallback: T, work: () => Promise<T>): Promise<T> {
     this.queuedTransactions += 1;
     // Step counts assume a ladder rung is current: unwind any dialog above it first.
-    const run = this.transaction.then(settleHistoryLayers).then(work, work).catch(() => fallback);
+    const run = this.transaction
+      .then(settleHistoryLayers)
+      .then(work, work)
+      .catch(() => fallback);
     const observed = run.then(
       (value) => {
         this.queuedTransactions = Math.max(0, this.queuedTransactions - 1);

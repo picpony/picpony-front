@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AnimationItem } from 'lottie-web';
 import Link from 'next/link';
+import { MdChevronRight, MdOpenInNew } from 'react-icons/md';
 import FlutedGlass from '@/components/FlutedGlass';
 import DeveloperGuideModal from '@/components/DeveloperGuideModal';
 import {
@@ -23,6 +24,7 @@ import { teamMembers, type TeamMember } from '@/lib/resources';
 import type { TeamSeed } from '@/lib/team.server';
 import { readToken } from '@/lib/hooks';
 import { getAssetUrl } from '@/lib/utils';
+import { ICON } from '@/lib/icons';
 import Avatar from '@/components/Avatar';
 import AboutFrame, { ROSTER_GRID, TeamCard, TeamSkeleton } from './AboutFrame';
 
@@ -45,7 +47,7 @@ function TraceHeader({ onActivate }: { onActivate?: () => void }) {
   const tier = useMotionTier('ambient');
   const speed = useMotionScale('ambient');
   const entrance = useEntranceMotion();
-  const staticMark = tier !== 'standard' || !entrance;
+  const playTrace = tier === 'standard' && entrance;
   const [traceUnavailable, setTraceUnavailable] = useState(false);
 
   // 已登录状态下快速连点 10 次（点击间隔超 1.5s 重置）触发开发者向导
@@ -63,49 +65,74 @@ function TraceHeader({ onActivate }: { onActivate?: () => void }) {
   };
 
   useEffect(() => {
-    if (staticMark) return;
+    if (traceUnavailable) return;
     let animation: AnimationItem | null = null;
     let cancelled = false;
-    loadTrace().then(([player, data]) => {
-      if (
-        cancelled || !hostRef.current || motionTier('ambient') !== 'standard' || !entranceMotion()
-      ) return;
-      animation = player.default.loadAnimation({
-        container: hostRef.current,
-        renderer: 'svg',
-        loop: false, // 单次播放
-        autoplay: true,
-        animationData: data as object,
+    loadTrace()
+      .then(([player, data]) => {
+        const host = hostRef.current;
+        if (cancelled || !host) return;
+        const instance = player.default.loadAnimation({
+          container: host,
+          renderer: 'svg',
+          loop: false, // 单次播放
+          autoplay: false,
+          animationData: data as object,
+        });
+        animation = instance;
+        animationRef.current = instance;
+        const apply = () => {
+          if (cancelled) return;
+          const lastFrame = Math.max(0, instance.totalFrames - 1);
+          if (motionTier('ambient') === 'standard' && entranceMotion()) {
+            instance.setSpeed(1 / motionScale('ambient'));
+            instance.goToAndPlay(0, true);
+          } else {
+            /* Below `standard` (or with entrance motion off), hold the colour wordmark
+             statically on its final frame without playback. */
+            instance.goToAndStop(lastFrame, true);
+          }
+        };
+        if (instance.isLoaded) apply();
+        else instance.addEventListener('DOMLoaded', apply);
+      })
+      .catch(() => {
+        if (!cancelled) setTraceUnavailable(true);
       });
-      animationRef.current = animation;
-      animation.setSpeed(1 / motionScale('ambient'));
-    }).catch(() => {
-      if (!cancelled) setTraceUnavailable(true);
-    });
     return () => {
       cancelled = true;
       animation?.destroy();
       if (animationRef.current === animation) animationRef.current = null;
     };
-  }, [staticMark]);
+  }, [traceUnavailable]);
 
   useEffect(() => {
-    if (motionTier('ambient') === 'standard') animationRef.current?.setSpeed(1 / motionScale('ambient'));
+    const animation = animationRef.current;
+    if (!animation || !animation.isLoaded) return;
+    if (playTrace) {
+      animation.setSpeed(1 / motionScale('ambient'));
+      animation.goToAndPlay(0, true);
+    } else {
+      animation.goToAndStop(Math.max(0, animation.totalFrames - 1), true);
+    }
+  }, [playTrace]);
+
+  useEffect(() => {
+    if (motionTier('ambient') === 'standard' && entranceMotion()) {
+      animationRef.current?.setSpeed(1 / motionScale('ambient'));
+    }
   }, [speed]);
 
-  /* Under the preference an *empty* box used to render: the effect returned before
-     loading anything, leaving a labelled 176px hole where the wordmark belongs. The
-     static mark is the honest fallback — reduced motion asks for less movement, not
-     less content. */
-  if (staticMark || traceUnavailable) {
+  /* Fallback when the player or artwork chunk fails to load: keep the wordmark
+     visible and clickable so the developer guide remains reachable. */
+  if (traceUnavailable) {
     /* The static mark takes the same handler — without it the developer guide would be
-       unreachable for anyone with the preference on. `Logo` renders the mark, not a
+       unreachable if the artwork chunk failed. `Logo` renders the mark, not a
        box, so the handlers go on a wrapper rather than through it.
 
        The width goes on `Logo`, not the wrapper: `Logo`'s root is an inline-block, so a
        full-width mask inside it resolves against a shrink-to-fit box the mask is itself
-       supposed to size — circular, and it collapsed the mark to nothing. Only the
-       reduced-motion branch took this path, which is why it went unseen.
+       supposed to size — circular, and it collapsed the mark to nothing.
 
        The keyline sits on the wrapper so the two colours can differ: the halo is
        `currentColor` of whatever carries the filter, the mask's fill is `currentColor`
@@ -120,7 +147,7 @@ function TraceHeader({ onActivate }: { onActivate?: () => void }) {
         onMouseDown={(e) => e.preventDefault()}
         onClick={handleClick}
       >
-        <Logo className={`h-auto text-on-surface ${MARK_WIDTH}`} />
+        <Logo className={`h-auto text-on-surface ${MARK_WIDTH}`} interactive={false} />
       </span>
     );
   }
@@ -161,20 +188,21 @@ const CATEGORY_LABELS: Record<string, string> = {
   special: '特别鸣谢',
 };
 
-// 头像选择：account_avatar 优先，为 null 时降级 avatar_url；相对路径拼接 picpony.top
-function resolveMemberAvatar(
-  m: Pick<TeamMember, 'account_avatar' | 'avatar_url'>,
-): string | null {
+// 头像选择：account_avatar 优先，为 null 时降级 avatar_url（getAssetUrl：/api/v1/ 媒体走同源代理）
+function resolveMemberAvatar(m: Pick<TeamMember, 'account_avatar' | 'avatar_url'>): string | null {
   const url = m.account_avatar || m.avatar_url;
   if (!url) return null;
   return getAssetUrl(url);
 }
 
-// user:N → /user/N；无链接返回 null
-function resolveMemberLink(linkUrl: string | null | undefined): string | null {
-  if (!linkUrl) return null;
-  if (linkUrl.startsWith('user:')) return `/user/${linkUrl.slice(5)}`;
-  return null;
+/**
+ * Where a member's cell leads: the bound account's profile (`user_id`) first, else the admin's
+ * `link_url` — which the backend only accepts as an http(s) page address (`team::link`), opened
+ * in a new tab. `null`: no link.
+ */
+function resolveMemberLink(m: Pick<TeamMember, 'user_id' | 'link_url'>): { href: string; external: boolean } | null {
+  if (m.user_id !== null && m.user_id > 0) return { href: `/user/${m.user_id}`, external: false };
+  return /^https?:\/\//i.test(m.link_url) ? { href: m.link_url, external: true } : null;
 }
 
 /** 运营团队板块：按分类分组展示成员 */
@@ -224,36 +252,49 @@ function TeamSection({ teamSeed }: { teamSeed: TeamSeed | null }) {
               <h3 className="mb-3 text-label-l text-on-surface-variant">{group.label}</h3>
               <div className={ROSTER_GRID}>
                 {group.items.map((m) => {
-                  const href = resolveMemberLink(m.link_url);
+                  const link = resolveMemberLink(m);
                   const avatar = resolveMemberAvatar(m);
                   const inner = (
                     <>
                       <Avatar src={avatar} name={m.name} size={48} unoptimized />
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         {/* The name is the cell's content: two lines before it is cut (OD-6), its
                             whole text still in `title`. A long Latin handle breaks inside the
                             word rather than overflowing; the grid stretches every cell in a row to
                             the tallest and each centres on its avatar, so the avatars stay level. */}
-                        <p className="line-clamp-2 wrap-anywhere text-label-l text-on-surface" title={m.name}>{m.name}</p>
+                        <p className="line-clamp-2 wrap-anywhere text-label-l text-on-surface" title={m.name}>
+                          {m.name}
+                        </p>
                         {/* One line, its whole text in `title` (D1-008): wrapped in a narrow cell,
                             a role left one character on a line of its own (「小马维基数据支 / 持」). */}
                         <p className="mt-0.5 truncate text-body-s text-on-surface-variant" title={m.role}>
                           {m.role}
                         </p>
                       </div>
+                      {link && (
+                        <span className="shrink-0 text-on-surface-variant [&>svg]:block" aria-hidden="true">
+                          {link.external ? <MdOpenInNew size={ICON.dense} /> : <MdChevronRight size={ICON.dense} />}
+                        </span>
+                      )}
                     </>
                   );
-                  return href ? (
-                    <Link
-                      scroll={false}
+                  /* Focus ring and ripple, like every other interactive row in the app — without
+                     them a keyboard user could reach this link and see no indication they had. */
+                  const rowLink =
+                    'flex min-w-0 items-center gap-3 rounded-md p-2 transition-ui state-layer focus-visible:outline-hidden focus-visible:ring-2 focus-ring';
+                  return link?.external ? (
+                    <a
                       key={m.id}
-                      href={href}
+                      href={link.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       data-ripple
-                      /* Focus ring and ripple, like every other interactive row in the
-                         app — without them a keyboard user could reach this link and see
-                         no indication they had. */
-                      className="flex min-w-0 items-center gap-3 rounded-md p-2 transition-ui state-layer focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
+                      className={rowLink}
                     >
+                      {inner}
+                    </a>
+                  ) : link ? (
+                    <Link scroll={false} key={m.id} href={link.href} data-ripple className={rowLink}>
                       {inner}
                     </Link>
                   ) : (

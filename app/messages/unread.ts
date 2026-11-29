@@ -28,11 +28,14 @@ export function markRead(token: string, tab: Tab, amount?: number) {
   if (!previous) return;
   const cleared = Math.min(previous[field], amount ?? previous[field]);
   if (cleared <= 0) return;
-  unreadCounts.write({ token }, {
-    ...previous,
-    [field]: previous[field] - cleared,
-    total: Math.max(0, previous.total - cleared),
-  });
+  unreadCounts.write(
+    { token },
+    {
+      ...previous,
+      [field]: previous[field] - cleared,
+      total: Math.max(0, previous.total - cleared),
+    },
+  );
   void unreadCounts.read({ token }, { force: true }).catch(() => {});
 }
 

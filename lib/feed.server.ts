@@ -256,10 +256,33 @@ function onLine(url: string | null | undefined, tier: 0 | 1 | 2): string {
  * ≈170KB of a 446KB home document (R12-002). A browser-fetched page keeps them; nothing reads them.
  */
 const ROW_FIELDS = [
-  'id', 'width', 'height', 'aspect_ratio', 'representations', 'format', 'name', 'view_url',
-  'source_url', 'uploader', 'uploader_id', 'created_at', 'updated_at', 'first_seen_at', 'size',
-  'score', 'comment_count', 'tags', 'description', 'upvotes', 'downvotes', 'faves', 'animated',
-  'duration', 'mime_type', 'spoilered',
+  'id',
+  'width',
+  'height',
+  'aspect_ratio',
+  'representations',
+  'format',
+  'name',
+  'view_url',
+  'source_url',
+  'source_urls',
+  'uploader',
+  'uploader_id',
+  'created_at',
+  'updated_at',
+  'first_seen_at',
+  'size',
+  'score',
+  'comment_count',
+  'tags',
+  'description',
+  'upvotes',
+  'downvotes',
+  'faves',
+  'animated',
+  'duration',
+  'mime_type',
+  'spoilered',
 ] as const;
 
 function trimRow(image: PonyImage): PonyImage {

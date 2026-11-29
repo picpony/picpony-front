@@ -31,8 +31,7 @@ export function useScreenState<T>(key: string, initial: T): [T, (value: T | ((pr
          screen never runs its updater, so a store written only there kept the stale value
          (measured on /messages: a conversation closed by a navigation from inside its layer). */
       if (typeof next !== 'function' || store.has(key)) {
-        const resolved =
-          typeof next === 'function' ? (next as (p: T) => T)(store.get(key) as T) : next;
+        const resolved = typeof next === 'function' ? (next as (p: T) => T)(store.get(key) as T) : next;
         store.set(key, resolved);
         setValue(resolved);
         return;

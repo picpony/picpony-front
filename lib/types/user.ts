@@ -29,17 +29,61 @@ export interface DerpiProfileResponse {
   user: DerpiProfileUser;
 }
 
+export interface UpstreamIdentity {
+  id: number;
+  name: string;
+}
+
+/** `GET /me/developer-access` (`developer::projection`). */
+export interface DeveloperState {
+  user_id: number;
+  revision: number;
+  enabled: boolean;
+  active: boolean;
+  banned: boolean;
+  source: string | null;
+  maintenance_generation: number;
+  maintenance_expires_at: string | null;
+  inactive_reason: string | null;
+  attempts: number;
+  locked_until: string | null;
+  retry_after: number;
+  prerequisites: { api_bound: boolean; level_gt_3: boolean; current_level: number };
+}
+
+/** `GET /me`'s `user` (`auth::me`). */
+export interface MeUser {
+  id: number;
+  username: string;
+  email: string | null;
+  email_verified: boolean;
+  role: string;
+  coins: number;
+  experience: number;
+  avatar: string | null;
+  banner: string | null;
+  bio: string;
+  gender: string;
+  race: string;
+  birthday: string | null;
+  created_at: string;
+  profile_revision: number;
+  settings: Record<string, unknown>;
+  settings_revision: number;
+  upstream_identity: UpstreamIdentity | null;
+  developer_access: DeveloperState;
+  equipped_badges?: unknown[];
+}
+
 export interface UserComment {
   id: number;
   target_id: number;
-  body: string;
+  content: string;
   created_at: string;
-  type: 'post' | 'image';
-  cover_image: string | null;
+  kind: 'post' | 'image';
 }
 
 export interface UserCommentsResponse {
-  success: boolean;
   comments: UserComment[];
   total_pages: number;
 }
@@ -54,7 +98,6 @@ export interface UserPost {
 }
 
 export interface UserPostsResponse {
-  success: boolean;
   posts: UserPost[];
   total_pages: number;
 }
@@ -62,8 +105,7 @@ export interface UserPostsResponse {
 export type UserUpload = ImagePreview;
 
 /**
- * A profile's upload grid. PicPony has no uploads action (the old `get_user_uploads` answered
- * an HTML 404 for every user); uploads are the profile's Derpibooru account's, searched by
+ * A profile's upload grid: the profile's bound Derpibooru account's uploads, searched by
  * `uploader_id`. `binding` says why a list is empty when it is not simply empty: the profile
  * has no Derpibooru account bound, or its owner hides the tab from visitors.
  */
@@ -74,38 +116,42 @@ export interface UserUploadsResponse {
   binding: 'bound' | 'unbound' | 'hidden';
 }
 
+export interface ProfileVisibility {
+  showUploads: boolean;
+  showFaves: boolean;
+  showPosts: boolean;
+  showComments: boolean;
+}
+
 /**
- * A public profile (`get_user_profile`). The fields the app reads are named; the rest of the
- * record (settings, badges, counters) passes through untyped.
+ * A public profile (`GET /users/{id}`, `profiles::public`).
  */
 export interface ProfileUser {
   id: number;
   username: string;
-  avatar?: string | null;
-  banner?: string | null;
-  role?: string | null;
-  bio?: string | null;
-  gender?: string | null;
-  birthday?: string | null;
-  race?: string | null;
-  created_at?: string | null;
-  last_online?: string | null;
-  ip_location?: string | null;
-  derpi_username?: string | null;
-  derpi_user_id?: string | number | null;
-  has_api_key?: boolean;
-  experience?: number;
-  /** Every badge the user holds (`{ name, color, expires_at }` rows) — read by `lib/userBadges.ts`. */
-  badges?: unknown;
-  /** The worn set (`{ badge_name, badge_color }` rows, sometimes their JSON string). */
-  equipped_badges?: unknown;
-  settings?: Record<string, unknown> | null;
-  [key: string]: unknown;
+  avatar: string | null;
+  banner: string | null;
+  role: string;
+  bio: string;
+  gender: string;
+  race: string;
+  experience: number;
+  level: number;
+  /** The Beijing calendar day the account was made (`YYYY-MM-DD`). */
+  created_on: string;
+  last_online: string | null;
+  ip_location: string;
+  visibility: ProfileVisibility;
+  /** Every badge the user holds (`{ id, name, color, expires_at }` rows) — read by `lib/userBadges.ts`. */
+  badges: unknown;
+  /** The worn set, in order (`{ id, name, color, expires_at, position }` rows). */
+  equipped_badges: unknown;
+  upstream_identity: UpstreamIdentity | null;
 }
 
 /**
- * One of a profile's public favourite folders (`get_profile_fave_folders`) — the folders the owner
- * made public, and nothing else. `latestImageId` is the folder's newest picture, its cover.
+ * One of a profile's public favourite folders (`GET /users/{owner_id}/favorite-folders`) — the
+ * folders the owner made public, and nothing else. `latestImageId` is the folder's newest picture.
  */
 export interface ProfileFaveFolder {
   id: number;

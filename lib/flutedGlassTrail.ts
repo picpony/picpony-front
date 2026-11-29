@@ -18,7 +18,7 @@ import { clamp, clamp01 } from '@/lib/utils';
  *   depositing, `step` does no work and reports that the texture is unchanged, so the plate
  *   neither simulates nor uploads an empty field every frame (R7-033).
  *
- * Touches no DOM, so `scripts/probeFlutedGlass.mjs` drives the same class.
+ * Touches no DOM, so `scripts/probes/probeFlutedGlass.mjs` drives the same class.
  */
 
 const N = TRAIL_SIZE;
@@ -168,8 +168,7 @@ export class FlutedGlassTrail {
         const c = density[(y0 + 1) * N + x0];
         const d = density[(y0 + 1) * N + x0 + 1];
         densityNext[cell] =
-          (a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + c * (1 - fx) * fy + d * fx * fy) *
-          densityKeep;
+          (a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + c * (1 - fx) * fy + d * fx * fy) * densityKeep;
       }
     }
 

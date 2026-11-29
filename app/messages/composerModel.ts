@@ -93,7 +93,8 @@ export function createComposerHistory(initial: ComposerSnapshot, limit = 100) {
         stack[index] = snapshot;
         return;
       }
-      const burst = kind !== 'insert' && kind === lastKind && now - lastAt < COALESCE_MS && index === stack.length - 1 && index > 0;
+      const burst =
+        kind !== 'insert' && kind === lastKind && now - lastAt < COALESCE_MS && index === stack.length - 1 && index > 0;
       stack = stack.slice(0, index + 1);
       if (burst) stack[index] = snapshot;
       else {

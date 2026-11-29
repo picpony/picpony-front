@@ -3,13 +3,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { MdClose, MdImage } from 'react-icons/md';
 import DropZone from '@/components/DropZone';
-import FadeInImage from '@/components/FadeInImage';
 import IconButton from '@/components/IconButton';
 import ProgressBar from '@/components/ProgressBar';
 import { uploadForumPicture } from '@/lib/forumImages';
-import { readToken } from '@/lib/hooks';
+import { readToken, useSession } from '@/lib/hooks';
+import { useMediaPreview } from '@/lib/mediaPreview';
 import { ICON } from '@/lib/icons';
-import { getAssetUrl } from '@/lib/utils';
 
 interface CoverFieldProps {
   /** The uploaded cover's stored path. */
@@ -35,6 +34,11 @@ export default function CoverField({ value, onChange, onBusyChange }: CoverField
   const [upload, setUpload] = useState<Upload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const current = useRef<Upload | null>(null);
+  const { token } = useSession();
+  /* The stored cover is a backend `/api/v1/media/<asset>` path, which shows an unpublished upload
+     only to a request carrying the token: drawn from a Blob URL read with it (`undefined` while
+     it is read). */
+  const preview = useMediaPreview(value, token);
 
   /* Leaving mid-upload abandons it and frees the local preview. */
   useEffect(
@@ -60,7 +64,11 @@ export default function CoverField({ value, onChange, onBusyChange }: CoverField
     const token = readToken();
     if (!token) return;
     current.current?.controller.abort();
-    const entry: Upload = { preview: URL.createObjectURL(file), progress: 0, controller: new AbortController() };
+    const entry: Upload = {
+      preview: URL.createObjectURL(file),
+      progress: 0,
+      controller: new AbortController(),
+    };
     current.current = entry;
     setUpload(entry);
     setError(null);
@@ -109,7 +117,11 @@ export default function CoverField({ value, onChange, onBusyChange }: CoverField
       ) : value ? (
         <div className="relative w-full max-w-80 overflow-hidden rounded-md bg-surface-container-high">
           <div className="relative aspect-[2/1] w-full">
-            <FadeInImage src={getAssetUrl(value)} alt="封面" fill sizes="320px" className="object-cover" />
+            {preview ? (
+              /* A blob URL: nothing to optimise. */
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img src={preview} alt="封面" className="absolute inset-0 size-full object-cover" />
+            ) : null}
           </div>
           <IconButton
             variant="media"
@@ -122,7 +134,13 @@ export default function CoverField({ value, onChange, onBusyChange }: CoverField
           />
         </div>
       ) : (
-        <DropZone size="sm" accept="image/*" onFile={(file) => void start(file)} aria-label="选择或拖拽封面图片" className="flex-row gap-2">
+        <DropZone
+          size="sm"
+          accept="image/*"
+          onFile={(file) => void start(file)}
+          aria-label="选择或拖拽封面图片"
+          className="flex-row gap-2"
+        >
           <MdImage size={ICON.control} aria-hidden="true" />
           <span className="text-body-m">选择或拖拽封面图片</span>
         </DropZone>
@@ -130,9 +148,9 @@ export default function CoverField({ value, onChange, onBusyChange }: CoverField
       <p
         id={helperId}
         role={error ? 'alert' : undefined}
-        className={error ? 'mt-1.5 px-4 text-body-s text-error' : 'mt-1.5 px-4 text-body-s text-on-surface-variant'}
+        className={error ? 'mt-1 text-body-s text-error' : 'mt-1 text-body-s text-on-surface-variant'}
       >
-        {error ?? '最大 5MB，更大的照片会自动压缩'}
+        {error ?? '最大 5 MB，超出时将自动压缩'}
       </p>
     </div>
   );

@@ -22,7 +22,7 @@
  * every term is linear, and the encode happens once per pass. The reference carries P3
  * coordinates with mismatched encoding; this deliberately stays in sRGB.
  *
- * `scripts/probeFlutedGlass.mjs` re-renders the same formulas on the CPU to a PNG — a design
+ * `scripts/probes/probeFlutedGlass.mjs` re-renders the same formulas on the CPU to a PNG — a design
  * instrument, not a shader test: it never compiles the GLSL, so a shader change can only be
  * verified in a browser.
  */
@@ -337,11 +337,7 @@ export function inkColor(
      linear in the components and both endpoints have it), so chroma and level are set
      independently rather than fighting each other. */
   const k = spread > 1e-6 ? Math.min(1, chroma / spread) : 0;
-  return [
-    (1 + (unit[0] - 1) * k) * target,
-    (1 + (unit[1] - 1) * k) * target,
-    (1 + (unit[2] - 1) * k) * target,
-  ];
+  return [(1 + (unit[0] - 1) * k) * target, (1 + (unit[1] - 1) * k) * target, (1 + (unit[2] - 1) * k) * target];
 }
 
 /**

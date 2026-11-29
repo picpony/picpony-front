@@ -100,14 +100,19 @@ export async function getImages(
   signal?: AbortSignal,
   contentFilter?: string,
 ): Promise<ApiResponse> {
-  const res = await fetchDerpiImages(DERPIBOORU_API_BASE, {
-    query: search || '',
-    page,
-    perPage: 50,
-    sortField,
-    sortDir,
-    isSearch: !!search,
-  }, signal, contentFilter);
+  const res = await fetchDerpiImages(
+    DERPIBOORU_API_BASE,
+    {
+      query: search || '',
+      page,
+      perPage: 50,
+      sortField,
+      sortDir,
+      isSearch: !!search,
+    },
+    signal,
+    contentFilter,
+  );
   return withImageLine(await readObject(res));
 }
 
@@ -197,7 +202,10 @@ function tagsOf(data: { tags?: unknown }): DerpiTag[] {
     }));
 }
 
-export async function searchDerpiTags(query: string, signal?: AbortSignal): Promise<{ tags: DerpiTag[]; total: number }> {
+export async function searchDerpiTags(
+  query: string,
+  signal?: AbortSignal,
+): Promise<{ tags: DerpiTag[]; total: number }> {
   /* Each word is a literal (review P1-F17): only `"` used to be removed, so a name with `(`, `:`,
      `,` or `\\` — `artist:foo`, `oc (pony)` — was read as query syntax and answered 400. */
   const safeName = query.trim().split(/\s+/).filter(Boolean).map(escapePhilomenaTerm).join('* *');
@@ -207,7 +215,10 @@ export async function searchDerpiTags(query: string, signal?: AbortSignal): Prom
   return { tags, total: Number(data.total) || tags.length };
 }
 
-export async function getDerpiPopularTags(page: number = 1, signal?: AbortSignal): Promise<{ tags: DerpiTag[]; total: number }> {
+export async function getDerpiPopularTags(
+  page: number = 1,
+  signal?: AbortSignal,
+): Promise<{ tags: DerpiTag[]; total: number }> {
   const url = `${DERPIBOORU_API_BASE}/search/tags?q=*&sf=images&sd=desc&per_page=50&page=${page}`;
   const data = await readObject<{ tags?: unknown; total?: unknown }>(await proxyFetch(url, { signal }));
   const tags = tagsOf(data);
@@ -247,9 +258,9 @@ export async function getDerpiTagCounts(tags: string[], signal?: AbortSignal): P
   }
   const query = tags.map((tag) => `name:${escapePhilomenaTerm(tag)}`).join(' OR ');
   const url = `${DERPIBOORU_API_BASE}/search/tags?q=${encodeURIComponent(query)}&per_page=${TAG_COUNT_BATCH}`;
-  const data = await readObject<{ tags?: { name?: string; images?: number; image_count?: number }[] }>(
-    await proxyFetch(url, { signal }),
-  );
+  const data = await readObject<{
+    tags?: { name?: string; images?: number; image_count?: number }[];
+  }>(await proxyFetch(url, { signal }));
   const counts: Record<string, number> = {};
   for (const entry of listOf<{ name?: string; images?: number; image_count?: number }>(data.tags)) {
     if (typeof entry?.name !== 'string') continue;
@@ -260,11 +271,10 @@ export async function getDerpiTagCounts(tags: string[], signal?: AbortSignal): P
 }
 
 /** A Derpibooru profile; an unknown id is a `notFound` `ApiError`, not a generic failure. */
-export async function getDerpiProfile(
-  userId: string | number,
-  signal?: AbortSignal,
-): Promise<DerpiProfileResponse> {
-  const res = await proxyFetch(`${DERPIBOORU_API_BASE}/profiles/${encodeURIComponent(userId)}`, { signal });
+export async function getDerpiProfile(userId: string | number, signal?: AbortSignal): Promise<DerpiProfileResponse> {
+  const res = await proxyFetch(`${DERPIBOORU_API_BASE}/profiles/${encodeURIComponent(userId)}`, {
+    signal,
+  });
   const data = await readObject<{ user?: unknown }>(res);
   const user = data.user as { id?: unknown } | undefined;
   if (!user || typeof user !== 'object' || typeof user.id !== 'number') throw new ApiError('invalid');

@@ -6,6 +6,7 @@ import { apiErrorMessage } from '@/lib/api/errors';
 import { conversationPage, recentContacts } from '@/lib/resources';
 import { readToken } from '@/lib/hooks';
 import { showToast } from '@/components/Toast';
+import { randomId } from '@/lib/utils';
 
 /*
  * Messages on their way out — shown in the thread the moment they are sent, the way every
@@ -34,6 +35,9 @@ export interface OutboxItem {
   afterId: number;
   /** A backend-style stamp (Beijing wall-clock), so the thread groups it into today. */
   createdAt: string;
+  /** This message's `Idempotency-Key`: a 重试 sends the same one, so a send whose answer was
+   *  lost is not written twice. */
+  sendKey: string;
 }
 
 const EMPTY: readonly OutboxItem[] = Object.freeze([]);
@@ -56,7 +60,10 @@ function publish(key: string, next: readonly OutboxItem[]) {
 function update(key: string, localId: string, patch: Partial<OutboxItem>) {
   const current = items.get(key) ?? EMPTY;
   if (!current.some((item) => item.localId === localId)) return;
-  publish(key, current.map((item) => (item.localId === localId ? { ...item, ...patch } : item)));
+  publish(
+    key,
+    current.map((item) => (item.localId === localId ? { ...item, ...patch } : item)),
+  );
 }
 
 function prune() {
@@ -83,7 +90,7 @@ function transmit(token: string, key: string, item: OutboxItem) {
     /* A session that changed while this waited in line is not the one that wrote it. */
     if (readToken() !== token || !(items.get(key) ?? EMPTY).some((entry) => entry.localId === item.localId)) return;
     try {
-      await sendMessage(token, item.contactId, item.content);
+      await sendMessage(token, item.contactId, item.content, item.sendKey);
       update(key, item.localId, { status: 'sent' });
       /* The server's copy replaces this one on the next read; the contact list re-sorts. */
       conversationPage.invalidate({ token, withUserId: item.contactId, page: 1 });
@@ -114,7 +121,10 @@ export function sendInLine(token: string, contactId: number, content: string): P
   };
   const result = (chains.get(key) ?? Promise.resolve()).then(run, run);
   /* The chain itself never rejects: a failed share must not fail the messages behind it. */
-  const chain = result.then(() => {}, () => {});
+  const chain = result.then(
+    () => {},
+    () => {},
+  );
   chains.set(key, chain);
   void chain.finally(() => {
     if (chains.get(key) === chain) chains.delete(key);
@@ -134,6 +144,7 @@ export function queueMessage(token: string, contactId: number, content: string, 
     status: 'sending',
     afterId,
     createdAt: backendStamp(now),
+    sendKey: randomId(),
   };
   publish(key, [...(items.get(key) ?? EMPTY), item]);
   transmit(token, key, item);
@@ -144,14 +155,22 @@ export function retryMessage(token: string, contactId: number, localId: string, 
   const item = (items.get(key) ?? EMPTY).find((entry) => entry.localId === localId);
   if (!item || item.status !== 'failed') return;
   /* To the end of the line: it is sent now, after anything written since. */
-  const retried: OutboxItem = { ...item, status: 'sending', afterId, createdAt: backendStamp(Date.now()) };
+  const retried: OutboxItem = {
+    ...item,
+    status: 'sending',
+    afterId,
+    createdAt: backendStamp(Date.now()),
+  };
   publish(key, [...(items.get(key) ?? EMPTY).filter((entry) => entry.localId !== localId), retried]);
   transmit(token, key, retried);
 }
 
 export function discardMessage(token: string, contactId: number, localId: string) {
   const key = keyOf(token, contactId);
-  publish(key, (items.get(key) ?? EMPTY).filter((entry) => entry.localId !== localId));
+  publish(
+    key,
+    (items.get(key) ?? EMPTY).filter((entry) => entry.localId !== localId),
+  );
 }
 
 /** Drop the sent items whose server copies the thread now shows. */

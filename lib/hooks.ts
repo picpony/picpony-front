@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { LS_KEYS, MEDIA } from './constants';
+import { getImageHeroRuntime, interruptImageHero } from './hero/runtime';
+import type { MeUser } from './types/user';
 
 /**
  * Subscribes to a media query. useSyncExternalStore over useState + an
@@ -53,19 +55,26 @@ function readStoredValue(key: string, fallback: string | null): string | null {
 /** A device preference with the same fallback during SSR and denied storage.
  * Both this tab's settings writer and another tab can change the value. */
 export function useStoredValue(key: string, fallback: string | null = null): string | null {
-  const subscribe = useCallback((listener: () => void) => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === null || event.key === key) listener();
-    };
-    window.addEventListener('settings_updated', listener);
-    window.addEventListener('storage', onStorage);
-    return () => {
-      window.removeEventListener('settings_updated', listener);
-      window.removeEventListener('storage', onStorage);
-    };
-  }, [key]);
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const onStorage = (event: StorageEvent) => {
+        if (event.key === null || event.key === key) listener();
+      };
+      window.addEventListener('settings_updated', listener);
+      window.addEventListener('storage', onStorage);
+      return () => {
+        window.removeEventListener('settings_updated', listener);
+        window.removeEventListener('storage', onStorage);
+      };
+    },
+    [key],
+  );
 
-  return useSyncExternalStore(subscribe, () => readStoredValue(key, fallback), () => fallback);
+  return useSyncExternalStore(
+    subscribe,
+    () => readStoredValue(key, fallback),
+    () => fallback,
+  );
 }
 
 export function useStoredBoolean(key: string, fallback = false): boolean {
@@ -74,12 +83,19 @@ export function useStoredBoolean(key: string, fallback = false): boolean {
 }
 
 /**
- * The stored session, as a plain function: the one reader of the localStorage
- * user_info JSON, so nothing hand-parses it (and every call site gets the
- * window guard for free). A function rather than a hook because many call
- * sites read credentials at event time; rendering uses `useSession` below.
+ * The stored session (`LS_KEYS.userInfo`): the bearer/CSRF tokens, the canonical Rust `GET /me`
+ * fields once hydrated, and the device-local Derpibooru API key (`derpiApiKey`, mirrored in
+ * `LS_KEYS.derpiApiKey` because Rust never echoes stored upstream keys).
  */
-export type StoredUserInfo = { token: string; [key: string]: unknown };
+export interface StoredUserInfo extends Partial<MeUser> {
+  token: string;
+  /** The session's CSRF token (`csrf_token` from sign-in), sent as `X-CSRF-Token` on every write. */
+  csrfToken?: string;
+  /** Derived convenience level (`Math.floor(experience / 100) + 1`), kept alongside `experience`. */
+  level?: number;
+  /** Device-local Derpibooru API key for direct client Derpibooru requests. */
+  derpiApiKey?: string;
+}
 
 function readSessionText(): string | null {
   if (typeof window === 'undefined') return null;
@@ -94,9 +110,13 @@ function parseSession(stored: string | null): StoredUserInfo | null {
   if (!stored) return null;
   try {
     const user: unknown = JSON.parse(stored);
-    return user !== null && typeof user === 'object' && !Array.isArray(user) &&
-      'token' in user && typeof user.token === 'string' && user.token.length > 0
-      ? user as StoredUserInfo
+    return user !== null &&
+      typeof user === 'object' &&
+      !Array.isArray(user) &&
+      'token' in user &&
+      typeof user.token === 'string' &&
+      user.token.length > 0
+      ? (user as StoredUserInfo)
       : null;
   } catch {
     return null;
@@ -107,20 +127,36 @@ export function readUserInfo(): StoredUserInfo | null {
   return parseSession(readSessionText());
 }
 
-/** A profile response may omit credentials. Only an explicit empty string
- * clears a binding; absent/null fields retain the current account's values. */
-export function resolveDerpiCredentials(
-  incoming: Record<string, unknown>,
-  current: Record<string, unknown> | null,
-): { api_key: string; derpi_user_id: string; derpi_username: string } {
-  const key = incoming.api_key ?? current?.api_key;
-  const id = incoming.derpi_user_id ?? current?.derpi_user_id;
-  const username = incoming.derpi_username ?? current?.derpi_username;
+/**
+ * Merges a fresh `GET /me` payload onto the current device session, keeping only the three
+ * device-local credentials (`token`, `csrfToken`, `derpiApiKey`) that `/me` never returns.
+ */
+export function mergeSessionUser(stored: StoredUserInfo, incoming: MeUser): StoredUserInfo {
   return {
-    api_key: typeof key === 'string' ? key : '',
-    derpi_user_id: typeof id === 'string' || typeof id === 'number' ? String(id) : '',
-    derpi_username: typeof username === 'string' ? username : '',
+    ...incoming,
+    level: Math.floor(incoming.experience / 100) + 1,
+    token: stored.token,
+    ...(stored.csrfToken ? { csrfToken: stored.csrfToken } : {}),
+    ...(stored.derpiApiKey ? { derpiApiKey: stored.derpiApiKey } : {}),
   };
+}
+
+/** The device-local Derpibooru API key for direct client-side Derpibooru requests, or `null`. */
+export function readDerpiApiKey(): string | null {
+  const fromSession = readUserInfo()?.derpiApiKey?.trim();
+  if (fromSession) return fromSession;
+  if (typeof window === 'undefined') return null;
+  try {
+    return localStorage.getItem(LS_KEYS.derpiApiKey)?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Updates the device-local Derpibooru API key on the active session and mirrors `LS_KEYS.derpiApiKey`. */
+export function writeDerpiApiKey(token: string, apiKey: string | null): boolean {
+  const trimmed = apiKey?.trim() ?? '';
+  return updateUserInfo(token, { derpiApiKey: trimmed || undefined });
 }
 
 function subscribeSession(listener: () => void) {
@@ -157,7 +193,7 @@ export function useSession() {
  */
 export const SESSION_STORAGE_BLOCKED = '浏览器禁用了本地存储，无法保持登录';
 
-/** Publish a new login and its API key together before starting account reads.
+/** Publish a new login and its device-local Derpibooru key before starting account reads.
  * Throws a readable Chinese `Error` when storage is refused, rather than the engine's
  * `SecurityError`. */
 export function writeUserInfo(user: StoredUserInfo): void {
@@ -166,8 +202,9 @@ export function writeUserInfo(user: StoredUserInfo): void {
   if (clearedToken === user.token) clearedToken = null;
   try {
     localStorage.setItem(LS_KEYS.userInfo, serialised);
-    if (typeof user.api_key === 'string' && user.api_key) {
-      localStorage.setItem(LS_KEYS.derpiApiKey, user.api_key);
+    const key = typeof user.derpiApiKey === 'string' ? user.derpiApiKey.trim() : '';
+    if (key) {
+      localStorage.setItem(LS_KEYS.derpiApiKey, key);
     } else {
       localStorage.removeItem(LS_KEYS.derpiApiKey);
     }
@@ -178,10 +215,11 @@ export function writeUserInfo(user: StoredUserInfo): void {
 }
 
 /** Merge a response into the current account only. */
-export function updateUserInfo(token: string, patch: Record<string, unknown>): boolean {
+export function updateUserInfo(token: string, patch: Partial<StoredUserInfo>): boolean {
   const current = readUserInfo();
   if (!current || current.token !== token) return false;
-  const next = { ...current, ...patch, token };
+  const next: StoredUserInfo = { ...current, ...patch, token };
+  if (!next.derpiApiKey) delete next.derpiApiKey;
   const serialised = JSON.stringify(next);
   if (serialised === readSessionText()) return true;
   writeUserInfo(next);
@@ -197,11 +235,38 @@ export function updateUserInfo(token: string, patch: Record<string, unknown>): b
  */
 let clearedToken: string | null = null;
 
+/**
+ * End the backend's session too (`DELETE /auth/session`), fire-and-forget: the device is signed out
+ * whatever the answer, and a session that has already ended (a 401 that brought us here, a password
+ * change) answers 401 harmlessly. A raw `fetch`, not `lib/api/http`'s `apiRequest`, which imports
+ * this module and would treat that 401 as a second expiry. `keepalive` lets it outlive a navigation.
+ */
+function revokeSession(user: StoredUserInfo) {
+  if (typeof fetch !== 'function') return;
+  const headers: Record<string, string> = { Authorization: `Bearer ${user.token}` };
+  if (typeof user.csrfToken === 'string') headers['X-CSRF-Token'] = user.csrfToken;
+  try {
+    void fetch('/api/v1/auth/session', {
+      method: 'DELETE',
+      headers,
+      credentials: 'same-origin',
+      keepalive: true,
+    })
+      .then((response) => response.body?.cancel())
+      .catch(() => {});
+  } catch {
+    /* No network to tell: the device is signed out regardless. */
+  }
+}
+
 /** The expected token protects a new login from an older request's 401. Storage that
- * refuses the removal cannot hold a session either, so the event still goes out — once. */
-export function clearUserInfo(expectedToken: string): boolean {
-  if (clearedToken === expectedToken || readToken() !== expectedToken) return false;
+ * refuses the removal cannot hold a session either, so the event still goes out — once.
+ * `revoke: false` for a session the backend has already ended (a password change). */
+export function clearUserInfo(expectedToken: string, { revoke = true }: { revoke?: boolean } = {}): boolean {
+  const current = readUserInfo();
+  if (clearedToken === expectedToken || current?.token !== expectedToken) return false;
   clearedToken = expectedToken;
+  if (revoke) revokeSession(current);
   try {
     localStorage.removeItem(LS_KEYS.userInfo);
     localStorage.removeItem(LS_KEYS.derpiApiKey);
@@ -223,11 +288,14 @@ let clockTimer: ReturnType<typeof setTimeout> | undefined;
 const clockListeners = new Set<() => void>();
 
 function scheduleClockTick() {
-  clockTimer = setTimeout(() => {
-    clockNow = Date.now();
-    for (const listener of clockListeners) listener();
-    scheduleClockTick();
-  }, 60_000 - (Date.now() % 60_000) + 50);
+  clockTimer = setTimeout(
+    () => {
+      clockNow = Date.now();
+      for (const listener of clockListeners) listener();
+      scheduleClockTick();
+    },
+    60_000 - (Date.now() % 60_000) + 50,
+  );
 }
 
 function subscribeClock(listener: () => void) {
@@ -307,8 +375,18 @@ export function useDeferredLoading(
 
 /** Input types that take typed text — where Escape belongs to the field, not the screen. */
 const TEXT_ENTRY_TYPES = new Set([
-  'text', 'search', 'email', 'url', 'tel', 'password', 'number',
-  'date', 'datetime-local', 'month', 'time', 'week',
+  'text',
+  'search',
+  'email',
+  'url',
+  'tel',
+  'password',
+  'number',
+  'date',
+  'datetime-local',
+  'month',
+  'time',
+  'week',
 ]);
 
 /**
@@ -356,6 +434,35 @@ export function escapeMeansBack(
  * `onBack` is held in a ref written from an effect: pages rebuild their handler
  * every render, and a render React discards must not mutate it.
  */
+function subscribeHashChange(onChange: () => void) {
+  window.addEventListener('hashchange', onChange);
+  window.addEventListener('popstate', onChange);
+  return () => {
+    window.removeEventListener('hashchange', onChange);
+    window.removeEventListener('popstate', onChange);
+  };
+}
+
+const noHashEntityId = () => null;
+
+/** Reads a positive integer entity id from `window.location.hash` (`#${prefix}${id}`). */
+export function useHashEntityId(prefix: string): number | null {
+  return useSyncExternalStore(
+    subscribeHashChange,
+    () => {
+      if (typeof window === 'undefined') return null;
+      const hash = window.location.hash;
+      const head = `#${prefix}`;
+      if (!hash.startsWith(head)) return null;
+      const digits = hash.slice(head.length);
+      if (!/^\d+$/.test(digits)) return null;
+      const value = Number(digits);
+      return Number.isSafeInteger(value) && value > 0 ? value : null;
+    },
+    noHashEntityId,
+  );
+}
+
 export function useEscapeBack(onBack: () => void, enabled = true) {
   const latest = useRef(onBack);
 
@@ -367,6 +474,19 @@ export function useEscapeBack(onBack: () => void, enabled = true) {
     if (!enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!escapeMeansBack(event)) return;
+      /* **While a picture is in motion Escape is the motion's, never the screen's.** The list
+         under an opening (or a reversing, or a closing) picture registered this listener long
+         before the Stage did, so it heard the key first: Escape pressed while a fast re-tap was
+         still turning around went `back` from the list itself, and the profile closed under the
+         picture (stress run: tap, Esc, tap, Esc landed on the previous page). */
+      const runtime = getImageHeroRuntime();
+      if (runtime.phase !== 'gallery-idle' && runtime.phase !== 'detail-idle') {
+        event.preventDefault();
+        // The current turn handles Back immediately. A deferred page-level Back can outlive
+        // this request and close a later reopen of the same image.
+        interruptImageHero();
+        return;
+      }
       event.preventDefault();
       latest.current();
     };

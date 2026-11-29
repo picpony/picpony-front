@@ -1,11 +1,20 @@
 'use client';
 
 import { motionScale, motionTier } from '@/lib/appearance';
+import type { MotionCategory } from '@/lib/motionPreferences';
 import { getAppScroller } from '@/lib/appScroller';
-import { DURATION, EASE } from '@/lib/motionTokens';
+import { TRAVEL_PX } from '@/lib/motionTokens';
+import { SPRING_MS, springLinear } from '@/lib/spring';
+import { sampleEasing, sampledTrack } from '@/lib/sampledAnimation';
+import { maskProperty, supportsMask } from '@/lib/maskStyle';
 import {
-  freshStripLeg, lagSampler, stripProgress, turnStrip, STRIP_DURATION_MS,
-  type StripLeg, type StripSegment,
+  freshStripLeg,
+  lagSampler,
+  stripProgress,
+  turnStrip,
+  STRIP_DURATION_MS,
+  type StripLeg,
+  type StripSegment,
 } from '@/lib/tabStrip';
 import type { LeanPlan, PaneClip } from './tabGeometry';
 
@@ -73,13 +82,14 @@ import type { LeanPlan, PaneClip } from './tabGeometry';
  */
 export const AXIS_GAP = 96;
 /**
- * How far the reduced tier shifts each side, instead of a whole window's width.
- * Enough to carry the *direction* of the move, short enough not to read as a slide
- * — the 24dp M3's own shared axis uses for its small-container form, the same order
- * as the 8px an entrance travels here. A cross-fade cannot say which way you went,
- * and on a tab bar that is half the information.
+ * How far the reduced tier shifts each side, instead of a whole window's width: the
+ * reduced tier's one weak travel (`TRAVEL_PX.small`), the same 8px the picture detail's
+ * 上一张 / 下一张 shift takes under it — the two shared axes in the app used to weaken
+ * to 24 and 8. Enough to carry the *direction* of the move, with the tab indicator's
+ * slide (which reduced keeps) saying the rest; a cross-fade alone cannot say which way
+ * you went, and on a tab bar that is half the information.
  */
-const REDUCED_AXIS_SHIFT_PX = 24;
+const REDUCED_AXIS_SHIFT_PX = TRAVEL_PX.small;
 
 /* The strip's motion — a critically damped spring the tap launches, and the leg a second tap
  * turns it onto — is `lib/tabStrip.ts`, where its numbers are argued and tested. */
@@ -100,34 +110,7 @@ const FRESH_LEAN_LIMIT = 256;
 /** Whether the engine can fade a window's edges (`edge`): a strip bounded to the column without
  *  them would show the arriving side waiting in the margin, so the scroller stays the window. */
 export function supportsEdgeMask(): boolean {
-  return typeof CSS !== 'undefined' && !!CSS.supports?.('mask-image', 'linear-gradient(#000, #000)');
-}
-
-/** Whether the engine takes a `linear()` easing — the strip's shape, and the lean's. */
-function supportsLinearEasing(): boolean {
-  return typeof CSS !== 'undefined' && !!CSS.supports?.('transition-timing-function', 'linear(0, 1)');
-}
-
-/**
- * A response as a Web Animations easing, sampled where it bends until straight segments stay
- * within 0.15% of it. An engine without `linear()` gets the emphasized decelerate — the one
- * cubic that also leaves at speed.
- */
-function linearEasingOf(ease: (t: number) => number, tolerance = 0.0015): string {
-  if (!supportsLinearEasing()) return EASE.decelerate;
-  const stops: string[] = [`${+ease(0).toFixed(4)} 0%`];
-  const split = (t0: number, v0: number, t1: number, v1: number, depth: number) => {
-    const mid = (t0 + t1) / 2;
-    const value = ease(mid);
-    if (depth < 4 || (depth < 12 && Math.abs(value - (v0 + v1) / 2) > tolerance)) {
-      split(t0, v0, mid, value, depth + 1);
-      split(mid, value, t1, v1, depth + 1);
-      return;
-    }
-    stops.push(`${+v1.toFixed(4)} ${+(t1 * 100).toFixed(3)}%`);
-  };
-  split(0, ease(0), 1, ease(1), 0);
-  return `linear(${stops.join(', ')})`;
+  return supportsMask();
 }
 
 export interface SharedAxisHandle {
@@ -184,6 +167,16 @@ export function playSharedAxis(opts: {
    *  on either side for the run and masked to it, fading over `fade` at each edge. The standard
    *  tier on the x axis only — the reduced tier's shift stays inside the column. */
   edge?: { panel: HTMLElement; reach: number; fade: number };
+  /** Vertical offsets from the common layout box to the painted and two settled bottoms, plus
+   *  horizontal bleed into the strip's margin/gutter so a taller sliding pane cannot poke out. */
+  follower?: {
+    node: HTMLElement;
+    initial: number;
+    opacity: number;
+    leaving: number;
+    entering: number;
+    bleed?: { left: number; right: number };
+  };
   /** `reversed`: the run was sent back to its start (`reverse`), so `leaving` stays. */
   onSettle?: (reversed: boolean) => void;
   /**
@@ -194,12 +187,14 @@ export function playSharedAxis(opts: {
    * the click that follows has only to start the clock.
    */
   held?: boolean;
+  /** Motion category governing this transition (`tabs` by default; `page` for sibling routes). */
+  category?: MotionCategory;
 }): SharedAxisHandle {
-  const { leaving, entering, axis = 'x', direction, onSettle } = opts;
+  const { leaving, entering, axis = 'x', direction, onSettle, follower, category = 'tabs' } = opts;
   let leavingOffsetY = opts.leavingOffsetY ?? 0;
   let held = opts.held === true;
-  const tier = motionTier('tabs');
-  const scale = motionScale('tabs');
+  const tier = motionTier(category);
+  const scale = motionScale(category);
 
   /* The window the strip slides past is the *scroller*, not the pane: the pane is
    * the centred content column, the scroller runs sidebar edge to screen edge. One
@@ -224,6 +219,8 @@ export function playSharedAxis(opts: {
   let stopClipWatch = () => {};
   /* Gives the panel back the box and mask it had before the window's edges (`edge`). */
   let restoreEdge = () => {};
+  /* Gives the following controls back their margin/padding after horizontal bleed. */
+  let restoreFollowerBleed = () => {};
 
   /* CSS transitions are frozen on the two moved panes, inline, for the length of the run,
      and handed back after the cancel is committed — otherwise a pane's own transform
@@ -259,6 +256,8 @@ export function playSharedAxis(opts: {
     clipped.clear();
     restoreEdge();
     restoreEdge = () => {};
+    restoreFollowerBleed();
+    restoreFollowerBleed = () => {};
     if (frozen.size > 0) {
       void getComputedStyle(leaving).transform;
       for (const [node, previous] of frozen) node.style.transition = previous;
@@ -329,9 +328,10 @@ export function playSharedAxis(opts: {
     animations.push(animation);
     /* Held at its first pose: in effect, so composited and painted, but not running. */
     if (held) animation.pause();
+    return animation;
   };
-  const run = (node: HTMLElement, keyframes: Keyframe[], timing: KeyframeAnimationOptions) =>
-    adopt(node.animate(keyframes, timing), 'tab-strip');
+  const run = (node: HTMLElement, keyframes: Keyframe[], timing: KeyframeAnimationOptions, id = 'tab-strip') =>
+    adopt(node.animate(keyframes, timing), id);
   const place = (along: number, y = 0) =>
     axis === 'x' ? `translate3d(${along}px, ${y}px, 0)` : `translate3d(0, ${along + y}px, 0)`;
 
@@ -348,7 +348,10 @@ export function playSharedAxis(opts: {
      scroller in a frame, never in the scroll event, and written only when it grows. */
   const scroller = getAppScroller();
   const bands: Array<{ node: HTMLElement; initial: PaneClip; band: PaneClip }> = [];
-  for (const [node, band] of [[leaving, opts.clip?.leaving], [entering, opts.clip?.entering]] as const) {
+  for (const [node, band] of [
+    [leaving, opts.clip?.leaving],
+    [entering, opts.clip?.entering],
+  ] as const) {
     if (!band || axis !== 'x') continue;
     clipped.set(node, node.style.clipPath);
     bands.push({ node, initial: band, band: { ...band } });
@@ -384,9 +387,26 @@ export function playSharedAxis(opts: {
     };
   }
 
+  /* Extend the following controls' surface across the strip's horizontal margin/gutter while
+     they move over a taller sliding pane, keeping their content box and width unchanged. */
+  if (follower?.bleed && axis === 'x') {
+    const { left, right } = follower.bleed;
+    if (left > 0 || right > 0) {
+      const style = follower.node.style;
+      const before = [style.marginLeft, style.marginRight, style.paddingLeft, style.paddingRight];
+      style.marginLeft = `${-left}px`;
+      style.marginRight = `${-right}px`;
+      style.paddingLeft = `${left}px`;
+      style.paddingRight = `${right}px`;
+      restoreFollowerBleed = () => {
+        [style.marginLeft, style.marginRight, style.paddingLeft, style.paddingRight] = before;
+      };
+    }
+  }
+
   /* Reduced: the panes cross-fade with a short shift instead of sliding a window's
    * width. Dropped: the *distance* (a full-window slide is the performance). Survives:
-   * direction — 24px reads "the next one came from the right", which a bare cross-fade
+   * direction — a short shift reads "the next one came from the right", which a bare cross-fade
    * cannot say. `leavingOffsetY` still applies, held rather than travelled: not travel, but
    * holding the outgoing pane over the pixels the eye was on after the scroller moved to the
    * destination's remembered offset. */
@@ -396,9 +416,11 @@ export function playSharedAxis(opts: {
       { transform: place(0, leavingOffsetY), opacity: 1 },
       { transform: place(-shift, leavingOffsetY), opacity: 0 },
     ];
+    /* The leaving pane fades on FastEffects, as every exit does: on the emphasized accelerate
+       it was still most of the way opaque while the arriving pane faded in over it. */
     run(leaving, leavingKeyframes(), {
-      duration: DURATION.press * 1000 * scale,
-      easing: EASE.accelerate,
+      duration: SPRING_MS.fastEffects * scale,
+      easing: springLinear('fastEffects'),
       fill: 'both',
     });
     run(
@@ -407,8 +429,52 @@ export function playSharedAxis(opts: {
         { transform: place(shift), opacity: 0 },
         { transform: place(0), opacity: 1 },
       ],
-      { duration: DURATION.short * 1000 * scale, easing: EASE.decelerate, fill: 'both' },
+      /* Arriving: the default effects spring, opacity and the short shift together — the reduced
+         tier keeps no overshoot, so the shift needs no spatial clock of its own. */
+      {
+        duration: SPRING_MS.defaultEffects * scale,
+        easing: springLinear('defaultEffects'),
+        fill: 'both',
+      },
     );
+    if (follower) {
+      const { node } = follower;
+      const ease = springLinear('defaultEffects');
+      const fade = (start: number, opacity: number, target: number) => {
+        const from = place(0, start);
+        const to = place(0, target);
+        // Cross the layout change only while transparent. No visible long vertical travel.
+        const handoff =
+          Math.abs(start - target) <= 0.5
+            ? []
+            : [
+                { offset: 0.5, transform: from, opacity: 0 },
+                { offset: 0.5, transform: to, opacity: 0, easing: ease },
+              ];
+        return run(
+          node,
+          [
+            { offset: 0, transform: from, opacity, easing: ease },
+            ...handoff,
+            { offset: 1, transform: handoff.length ? to : from, opacity: 1 },
+          ],
+          { duration: SPRING_MS.defaultEffects * scale, fill: 'both' },
+          'tab-follower',
+        );
+      };
+      let followerRun = fade(follower.initial, follower.opacity, follower.entering);
+      const reversePanes = turn;
+      turn = () => {
+        const style = getComputedStyle(node);
+        const y = style.transform === 'none' ? 0 : new DOMMatrixReadOnly(style.transform).m42;
+        const opacity = Number(style.opacity);
+        followerRun.cancel();
+        animations.splice(animations.indexOf(followerRun), 1);
+        reversePanes();
+        // A reversal after a retarget still lands at the pane's own bottom, not its old mixed pose.
+        followerRun = fade(y, opacity, reversed ? follower.leaving : follower.entering);
+      };
+    }
     return handle;
   }
 
@@ -423,12 +489,18 @@ export function playSharedAxis(opts: {
   if (opts.edge && axis === 'x') {
     const { panel, reach, fade } = opts.edge;
     const style = panel.style;
-    const before = [style.marginLeft, style.marginRight, style.paddingLeft, style.paddingRight, style.maskImage];
+    const property = maskProperty('image');
+    const before = [style.marginLeft, style.marginRight, style.paddingLeft, style.paddingRight];
+    const previousMask = style.getPropertyValue(property);
     style.marginLeft = style.marginRight = `${-reach}px`;
     style.paddingLeft = style.paddingRight = `${reach}px`;
-    style.maskImage = `linear-gradient(to right, transparent, black ${fade}px, black calc(100% - ${fade}px), transparent)`;
+    style.setProperty(
+      property,
+      `linear-gradient(to right, transparent, black ${fade}px, black calc(100% - ${fade}px), transparent)`,
+    );
     restoreEdge = () => {
-      [style.marginLeft, style.marginRight, style.paddingLeft, style.paddingRight, style.maskImage] = before;
+      [style.marginLeft, style.marginRight, style.paddingLeft, style.paddingRight] = before;
+      style.setProperty(property, previousMask);
     };
   }
 
@@ -445,8 +517,7 @@ export function playSharedAxis(opts: {
      from 0, and the blocks wait with it. */
   let history: StripSegment[] = [];
   let historyPending = false;
-  /* The lean's shape is a `linear()` easing (below); an engine without one gets no lean. */
-  const leans = axis === 'x' && supportsLinearEasing();
+  const leans = axis === 'x';
   const blocks = leans ? (opts.lean?.blocks ?? []) : [];
   /* Restacked for the run — see `LeanPlan` — in the frame the run starts rather than in the tap:
      written in the tap, the inline writes made every attribute React sets in that same task
@@ -475,31 +546,44 @@ export function playSharedAxis(opts: {
      the lag's easing to 6–12 stops a depth; a block counts as landed at a third of it. */
   const tolerance = 1.5 / distance;
 
-  const startLeg = (next: StripLeg, startTime: number | null, prior: readonly StripSegment[]) => {
+  let followerLeg: { from: number; to: number } | undefined;
+  const startLeg = (
+    next: StripLeg,
+    startTime: number | null,
+    prior: readonly StripSegment[],
+    followFrom = follower?.initial,
+  ) => {
     for (const animation of animations) animation.cancel();
     animations.length = 0;
     leg = next;
     const at = startTime ?? 0;
     history = [...prior, { leg: next, start: at }];
     historyPending = startTime === null;
-    const timing = {
-      duration: next.duration,
-      easing: linearEasingOf(stripProgress(next.launch)),
-      fill: 'both' as const,
-    };
-    leavingKeyframes = () => [
-      { transform: place(-direction * distance * leg.from, leavingOffsetY) },
-      { transform: place(-direction * distance * leg.to, leavingOffsetY) },
-    ];
-    run(leaving, leavingKeyframes(), timing);
+    const samples = sampleEasing(stripProgress(next.launch));
+    const travel = (p: number) => next.from + (next.to - next.from) * p;
+    const leavingTrack = () =>
+      sampledTrack(samples, (p) => ({
+        transform: place(-direction * distance * travel(p), leavingOffsetY),
+      }));
+    leavingKeyframes = () => leavingTrack().keyframes;
+    const departing = leavingTrack();
+    const timing = { duration: next.duration, easing: departing.easing, fill: 'both' as const };
+    run(leaving, departing.keyframes, timing);
     run(
       entering,
-      [
-        { transform: place(direction * distance * (1 - next.from)) },
-        { transform: place(direction * distance * (1 - next.to)) },
-      ],
+      sampledTrack(samples, (p) => ({
+        transform: place(direction * distance * (1 - travel(p))),
+      })).keyframes,
       timing,
     );
+    if (follower && followFrom !== undefined) {
+      const followTo = next.to === 1 ? follower.entering : follower.leaving;
+      followerLeg = { from: followFrom, to: followTo };
+      const track = sampledTrack(samples, (p) => ({
+        transform: place(0, followFrom + (followTo - followFrom) * p),
+      }));
+      run(follower.node, track.keyframes, { ...timing, easing: track.easing }, 'tab-follower');
+    }
     /* A block's own transform is its lag behind the pane it sits in, the same on both
        sides, in the direction of travel — sampled once per depth (`lagSampler`, which samples the
        strip once for all of them) and shared by every block at that depth. Linear between
@@ -513,7 +597,9 @@ export function playSharedAxis(opts: {
     const fresh = prior.length === 0 && startTime === null;
     let lagAt: ((depth: number, tolerance: number) => Array<[number, number]>) | null = null;
     const lagOf = (depth: number) => {
-      const key = fresh ? `${scale}|${Math.round(distance)}|${next.from}|${next.to}|${next.duration}|${next.launch}|${depth}` : null;
+      const key = fresh
+        ? `${scale}|${Math.round(distance)}|${next.from}|${next.to}|${next.duration}|${next.launch}|${depth}`
+        : null;
       const kept = key ? freshLean.get(key) : undefined;
       if (kept) return kept;
       lagAt ??= lagSampler(history, at, scale);
@@ -530,19 +616,20 @@ export function playSharedAxis(opts: {
       const span = samples[samples.length - 1][0] - at;
       const peak = samples.reduce((most, [, lag]) => Math.max(most, Math.abs(lag)), 0);
       if (!(span > 0) || !(peak > 0)) continue;
-      const easing = `linear(${samples
-        .map(([t, lag]) => `${+(lag / peak).toFixed(5)} ${+(((t - at) / span) * 100).toFixed(3)}%`)
-        .join(', ')})`;
+      const progress = samples.map(([t, lag]) => ({
+        offset: (t - at) / span,
+        progress: lag / peak,
+      }));
       for (const [base, els] of bases) {
         const tail = base && base !== 'none' ? ` ${base}` : '';
-        const model = new KeyframeEffect(
-          null,
-          [
-            { transform: `translate3d(0px, 0px, 0px)${tail}` },
-            { transform: `translate3d(${direction * distance * peak}px, 0px, 0px)${tail}` },
-          ],
-          { duration: span, easing, fill: 'both' },
-        );
+        const track = sampledTrack(progress, (p) => ({
+          transform: `translate3d(${direction * distance * peak * p}px, 0px, 0px)${tail}`,
+        }));
+        const model = new KeyframeEffect(null, track.keyframes, {
+          duration: span,
+          easing: track.easing,
+          fill: 'both',
+        });
         for (const el of els) {
           const effect = new KeyframeEffect(model);
           effect.target = el;
@@ -571,6 +658,7 @@ export function playSharedAxis(opts: {
    * first frame checks, and past a frame and a half it starts the leg again from that frame. */
   turn = () => {
     const previous = leg;
+    const previousFollow = followerLeg;
     const lead = animations[0];
     const began = typeof lead?.startTime === 'number' ? lead.startTime : null;
     /* Nothing has moved while the first leg is still waiting to start. */
@@ -581,9 +669,12 @@ export function playSharedAxis(opts: {
           ? history.map((segment) => ({ leg: segment.leg, start: segment.start + began }))
           : history;
     const launch = (at: number) => {
-      const next = turnStrip(previous, began === null ? 0 : at - began, full);
+      const elapsed = began === null ? 0 : at - began;
+      const next = turnStrip(previous, elapsed, full);
+      const p = previousFollow ? stripProgress(previous.launch)(elapsed / previous.duration) : 0;
+      const from = previousFollow && previousFollow.from + (previousFollow.to - previousFollow.from) * p;
       reversed = next.to === 0;
-      startLeg(next, began === null ? null : at, prior);
+      startLeg(next, began === null ? null : at, prior, from);
       return next;
     };
     const tapped = performance.now();

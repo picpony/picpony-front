@@ -44,11 +44,19 @@ interface Cell {
 const SECTIONS: { title: string; cells: Cell[] }[] = [
   {
     title: '小马表情',
-    cells: PONY_EMOJI.map((emoji) => ({ key: emoji.name, pick: { kind: 'pony', name: emoji.name }, label: emoji.label })),
+    cells: PONY_EMOJI.map((emoji) => ({
+      key: emoji.name,
+      pick: { kind: 'pony', name: emoji.name },
+      label: emoji.label,
+    })),
   },
   {
     title: '常用表情',
-    cells: UNICODE_EMOJI.map((glyph) => ({ key: glyph, pick: { kind: 'unicode', glyph }, label: null })),
+    cells: UNICODE_EMOJI.map((glyph) => ({
+      key: glyph,
+      pick: { kind: 'unicode', glyph },
+      label: null,
+    })),
   },
 ];
 
@@ -113,9 +121,13 @@ const EmojiPicker = forwardRef<EmojiPickerHandle, EmojiPickerProps>(function Emo
     cellRefs.current[next]?.focus();
   }, []);
 
-  useImperativeHandle(ref, () => ({
-    focus: () => cellRefs.current[active]?.focus(),
-  }), [active]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => cellRefs.current[active]?.focus(),
+    }),
+    [active],
+  );
 
   /** The cell at `column` of the row `delta` rows away, crossing into the next section. */
   const verticalTarget = (from: number, delta: 1 | -1) => {
@@ -249,7 +261,7 @@ const EmojiPicker = forwardRef<EmojiPickerHandle, EmojiPickerProps>(function Emo
         /* Sticky at the bottom of whichever surface scrolls it — both are `surface-container`
            (the popover's own tone and the phone panel's), so the caption wears it too. */
         className={cn(
-          'sticky bottom-0 -mx-1 flex min-h-9 shrink-0 items-center gap-2 bg-surface-container px-2 text-body-m text-on-surface',
+          'sticky bottom-0 flex min-h-9 shrink-0 items-center gap-2 border-t border-outline-variant bg-surface-container px-2 pt-2 text-body-m text-on-surface',
           captionClassName,
         )}
       >

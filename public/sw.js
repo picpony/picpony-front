@@ -25,18 +25,16 @@
  *   flash `COOKIE_KEYS` exists to prevent. Because the document always comes from the network it
  *   always names the current build's chunk URLs, which is also what makes the update story below
  *   work.
- * - **`/api.php`.** It carries the PHP session, and `app/api.php/[[...path]]/route.ts` exists
- *   solely to rewrite `Set-Cookie` so that session survives plain HTTP. A cached body plus a
- *   cached `Set-Cookie` on a shared device hands one user's session to the next.
- * - **`/relay`.** It validates protocol, host, port, credentials **and path**, and AGENTS.md
- *   states that the path check *is* the security of the endpoint. A cache would serve an old
- *   validated response for a URL the current policy may no longer allow, and it echoes the
- *   upstream `content-type`, so caching it stores third-party bytes under this origin.
- * - **`/search-api/*` and RSC payloads.** Both are data.
+ * - **`/api/*`.** All internal BFF handlers live under `/api/`: `/api/v1/*` proxies account data
+ *   and rewrites the `auth_bind` session cookie (a cached body or `Set-Cookie` on a shared device
+ *   hands one user's session to the next); `/api/relay` enforces URL validation boundaries and
+ *   echoes third-party bytes; `/api/upload/submit` and `/api/search/*` are dynamic API hops.
+ * - **`/s/*` and RSC payloads.** Short-link redirects (`/s/<id>`) and RSC payloads are dynamic
+ *   handler / data responses that must go straight to the network.
  * - **The three image proxy hosts** (`derpicdn.net`, `wsrv.nl`, `147052.xyz`). Cross-origin, and
  *   the `<img>` tags carry no `crossorigin`, so the responses are **opaque** — a 500 is
- *   indistinguishable from a 200, exactly the blindness AGENTS.md records the image *probes*
- *   hitting. Caching one would pin a dead line for the session and defeat `lib/imageLoader.ts`'s
+ *   indistinguishable from a 200 (docs/request-lines.md#failure-and-recovery).
+ *   Caching one would pin a dead line for the session and defeat `lib/imageLoader.ts`'s
  *   degrade ladder, which is the most carefully tuned failure path in the app. Opaque entries
  *   also bill ~7 MB each against the origin quota, and a single gallery page holds 50 thumbnails.
  *   `/_next/image` already covers the gallery.
@@ -85,13 +83,15 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key.startsWith('picpony-static-') && key !== STATIC_CACHE)
-          .map((key) => caches.delete(key)),
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith('picpony-static-') && key !== STATIC_CACHE)
+            .map((key) => caches.delete(key)),
+        ),
       ),
-    ),
   );
   /* No `clients.claim()`, for the reason above: a page loaded without a controller must stay
      without one for its whole life. */
@@ -148,24 +148,24 @@ self.addEventListener('fetch', (event) => {
      branch — `RSC` is the header Next sets on those requests. */
   if (request.headers.get('RSC')) return;
 
+  /* Lower-cased, because Next's route matching is case-insensitive by default
+     (`caseSensitiveRoutes` is false) while `startsWith` is not — so `/API/V1/me`, `/API/RELAY`,
+     and `/S/<id>` still reach the handlers and must bypass the worker completely (including direct
+     navigations to `/s/<id>` short-link redirects or `/api/...` downloads). */
+  const path = url.pathname.toLowerCase();
+  if (path === '/api' || path.startsWith('/api/') || path === '/s' || path.startsWith('/s/')) return;
+
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request).catch(() =>
-        caches.match(OFFLINE_URL).catch(() => undefined).then((cached) => cached ?? Response.error()),
+        caches
+          .match(OFFLINE_URL)
+          .catch(() => undefined)
+          .then((cached) => cached ?? Response.error()),
       ),
     );
     return;
   }
-
-  /* Lower-cased, because Next's route matching is case-insensitive by default
-     (`caseSensitiveRoutes` is false) while `startsWith` is not - so `/API.php?action=get_user`
-     reaches the PHP session proxy and `/RELAY?url=` reaches the relay while missing both guards.
-     Nothing downstream caches today, so this is a guard against the next branch someone adds
-     rather than a live hole, and these two lines are the ones documented as the security
-     boundary of those endpoints. */
-  const path = url.pathname.toLowerCase();
-  if (path.startsWith('/api.php') || path === '/relay') return;
-  if (path.startsWith('/search-api/')) return;
 
   if (path.startsWith('/_next/static/')) {
     /* Cache-first with a network fallback. The fallback covers a chunk this generation's cache has
@@ -175,20 +175,23 @@ self.addEventListener('fetch', (event) => {
        either way. What protects a mid-session deploy is the absence of `skipWaiting()`, not this
        branch. Content-hashed URLs are what make the hit branch safe. */
     event.respondWith(
-      caches.match(request).catch(() => undefined).then(
-        (cached) =>
-          cached ??
-          fetch(request).then((response) => {
-            if (response.ok) {
-              const copy = response.clone();
-              background(
-                event,
-                caches.open(STATIC_CACHE).then((cache) => cache.put(request, copy)),
-              );
-            }
-            return response;
-          }),
-      ),
+      caches
+        .match(request)
+        .catch(() => undefined)
+        .then(
+          (cached) =>
+            cached ??
+            fetch(request).then((response) => {
+              if (response.ok) {
+                const copy = response.clone();
+                background(
+                  event,
+                  caches.open(STATIC_CACHE).then((cache) => cache.put(request, copy)),
+                );
+              }
+              return response;
+            }),
+        ),
     );
     return;
   }
@@ -211,7 +214,10 @@ self.addEventListener('fetch', (event) => {
         const response = await fetch(request);
         if (cache && response.ok) {
           const copy = response.clone();
-          background(event, cache.put(request, copy).then(() => trimImages(cache)));
+          background(
+            event,
+            cache.put(request, copy).then(() => trimImages(cache)),
+          );
         }
         return response;
       })(),

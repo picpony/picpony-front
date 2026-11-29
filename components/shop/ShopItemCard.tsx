@@ -4,7 +4,6 @@ import { MdAddShoppingCart, MdCardGiftcard, MdLogin, MdToll } from 'react-icons/
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import FadeInImage from '@/components/FadeInImage';
-import Skeleton from '@/components/Skeleton';
 import type { ShopItem } from '@/lib/api/shop';
 import { formatCount, formatExactCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
@@ -30,38 +29,43 @@ const NARROW_UNSEEN = '@max-[8.125rem]/card:sr-only';
 const CARD_SIZES = '(min-width: 1024px) 18rem, 50vw';
 
 /**
- * A PicPony upload goes through the optimizer; any other host an administrator typed into the
- * item cannot (`images.remotePatterns` names `picpony.top` alone, and an unlisted host is a
- * render error in production), so it is shown as it is.
+ * Shop item pictures come from backend `/api/v1/media/...` paths or explicit external URLs —
+ * neither is in `images.remotePatterns` (which is restricted to Derpibooru CDN), so they render
+ * unoptimized directly.
  */
 export function shopImageProps(imageUrl: string): { src: string; unoptimized: boolean } | null {
   const src = getAssetUrl(imageUrl);
   if (!src) return null;
-  try {
-    return { src, unoptimized: new URL(src).hostname !== 'picpony.top' };
-  } catch {
-    return null;
-  }
+  return { src, unoptimized: true };
 }
 
 /** The item's picture in the card's square, or the gift glyph the original shop drew without one. */
-function ItemPicture({ item, sizes }: { item: ShopItem; sizes: string }) {
+function ItemPicture({ item, sizes, iconSize = ICON.display }: { item: ShopItem; sizes: string; iconSize?: number }) {
   const picture = shopImageProps(item.imageUrl);
   if (!picture) {
     return (
       <div className="grid h-full w-full place-items-center text-on-surface-variant" aria-hidden="true">
-        <MdCardGiftcard size={ICON.display} />
+        <MdCardGiftcard size={iconSize} />
       </div>
     );
   }
-  return <FadeInImage src={picture.src} unoptimized={picture.unoptimized} alt="" fill sizes={sizes} className="object-cover" />;
+  return (
+    <FadeInImage
+      src={picture.src}
+      unoptimized={picture.unoptimized}
+      alt=""
+      fill
+      sizes={sizes}
+      className="object-cover"
+    />
+  );
 }
 
 /** The item's picture at a cart line's 48dp. */
 export function ItemThumb({ item }: { item: ShopItem }) {
   return (
-    <div className="relative size-12 shrink-0 overflow-hidden rounded-sm bg-surface-container-highest">
-      <ItemPicture item={item} sizes="48px" />
+    <div className="relative size-12 shrink-0 overflow-hidden rounded-sm bg-surface-container-high">
+      <ItemPicture item={item} sizes="48px" iconSize={ICON.standard} />
     </div>
   );
 }
@@ -97,7 +101,7 @@ export default function ShopItemCard({
   inCart: number;
   action: ItemAction;
 }) {
-  const soldOut = item.stock !== null && item.stock <= 0;
+  const soldOut = item.stock <= 0;
   return (
     <Card variant="filled" padding="none" className="flex flex-col overflow-hidden">
       <div className="relative aspect-square w-full bg-surface-container-high">
@@ -122,7 +126,7 @@ export default function ShopItemCard({
             <span className={cn('text-body-s text-on-surface-variant', NARROW_UNSEEN)}>金币</span>
           </p>
           <p className="mt-1 min-h-4 text-label-m text-on-surface-variant tabular-nums">
-            {item.stock === null || soldOut ? '' : `库存 ${formatCount(item.stock)}`}
+            {soldOut ? '' : `库存 ${formatCount(item.stock)}`}
           </p>
           {/* Not a live region: 加入购物车's own toast already says what happened, once. */}
           <p className="min-h-4 text-label-m text-on-surface-variant tabular-nums">
@@ -131,7 +135,13 @@ export default function ShopItemCard({
         </div>
         <div className="mt-2">
           {action.kind === 'add' && (
-            <Button variant="tonal" fullWidth icon={<MdAddShoppingCart />} aria-label="加入购物车" onClick={action.onAdd}>
+            <Button
+              variant="tonal"
+              fullWidth
+              icon={<MdAddShoppingCart />}
+              aria-label="加入购物车"
+              onClick={action.onAdd}
+            >
               加入<span className={NARROW_HIDDEN}>购物车</span>
             </Button>
           )}
@@ -151,37 +161,6 @@ export default function ShopItemCard({
             </Button>
           )}
         </div>
-      </div>
-    </Card>
-  );
-}
-
-/**
- * A card's placeholder, in the card's own geometry: the square, the name, two lines of
- * description, then the price, stock and cart lines at their own line heights, and the button.
- */
-export function ShopItemCardSkeleton({ index }: { index: number }) {
-  const delay = (index % 4) * 60;
-  return (
-    <Card variant="filled" padding="none" className="flex flex-col overflow-hidden" aria-hidden="true">
-      <Skeleton className="aspect-square w-full rounded-none" delay={delay} />
-      <div className="flex flex-1 flex-col p-4">
-        <Skeleton className="h-6 w-3/4" delay={delay} />
-        {/* Two lines of the description's `body-s`, the height it usually takes. */}
-        <div className="mt-1 flex h-9 flex-col justify-center gap-2">
-          <Skeleton className="h-3 w-full" delay={delay} />
-          <Skeleton className="h-3 w-2/3" delay={delay} />
-        </div>
-        <div className="pt-3">
-          <div className="flex h-6 items-center">
-            <Skeleton className="h-5 w-16" delay={delay} />
-          </div>
-          <div className="mt-1 flex h-4 items-center">
-            <Skeleton className="h-3 w-12" delay={delay} />
-          </div>
-          <div className="min-h-4" />
-        </div>
-        <Skeleton className="mt-2 h-10 w-full rounded-full" delay={delay} />
       </div>
     </Card>
   );

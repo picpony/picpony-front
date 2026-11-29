@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { MdClose, MdConstruction } from 'react-icons/md';
+import { MdClose, MdConstruction } from '@/components/icons/shell';
 import { COOKIE_KEYS, LS_KEYS } from '@/lib/constants';
-import { iconButtonClasses } from './IconButton';
+import IconButton from './IconButton';
 import { ICON } from '@/lib/icons';
 
 const COOKIE_MAX_AGE = 365 * 24 * 60 * 60;
@@ -76,30 +76,19 @@ export default function DevBanner({
       aria-label="开发提示"
       data-dev-banner
       inert={inert || undefined}
-      className="bg-warning-container text-on-warning-container flex shrink-0 select-none items-center gap-2 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]"
+      className="bg-warning-container text-on-warning-container flex shrink-0 select-none items-center gap-2 pb-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]"
     >
       <MdConstruction size={ICON.dense} className="shrink-0" aria-hidden="true" />
-      <p className="text-body-s-emphasized min-w-0 flex-1 text-center">
-        网站处于开发阶段，不代表最终品质
-      </p>
-      {/* Shared icon-button classes, not the component — and the ripple is
-          deliberately absent: this control needs the touch floor inside a 44px
-          banner, and the hit-area utility cannot combine with `data-ripple`
-          (its clipping removes the pseudo-element from hit-testing), which the
-          component always sets. Growing the box instead would push the banner
-          down the page. The state layer still carries the press. */}
-      <button
-        type="button"
+      <p className="text-body-s-emphasized min-w-0 flex-1 text-center">网站处于开发阶段，不代表最终品质</p>
+      <IconButton
+        variant="on-container"
+        size="sm"
+        dismiss
         onClick={dismiss}
         aria-label="不再显示此提示"
-        className={iconButtonClasses({
-          size: 'sm',
-          dismiss: true,
-          className: 'touch-target -mr-1.5 h-8 w-8',
-        })}
-      >
-        <MdClose size={ICON.dense} />
-      </button>
+        className="-mr-1.5 ripple-warning"
+        icon={<MdClose />}
+      />
     </div>
   );
 }

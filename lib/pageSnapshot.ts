@@ -69,12 +69,180 @@ export function restoreSnapshotScroll(snapshot: RouteSnapshot) {
   }
 }
 
-function spacer(rect: { width: number; height: number }) {
+type SpacerSpec =
+  | { hidden: true; m3Row?: boolean }
+  | {
+      hidden: false;
+      width: number;
+      height: number;
+      marginTop: string;
+      marginRight: string;
+      marginBottom: string;
+      marginLeft: string;
+      display?: string;
+      verticalAlign?: string;
+      float?: string;
+      clear?: string;
+      gridColumn?: string;
+      gridRow?: string;
+      alignSelf?: string;
+      justifySelf?: string;
+      m3Row?: boolean;
+      tableHeader?: boolean;
+    };
+
+function mergeCollapsedMargin(a: number, b: number): number {
+  if (a >= 0 && b >= 0) return Math.max(a, b);
+  if (a <= 0 && b <= 0) return Math.min(a, b);
+  return a + b;
+}
+
+function isNonBfcBlock(style: CSSStyleDeclaration): boolean {
+  if (style.display !== 'block' && style.display !== 'list-item') return false;
+  if (style.position === 'absolute' || style.position === 'fixed') return false;
+  if (style.float !== 'none') return false;
+  if (style.overflowY !== 'visible' && style.overflowY !== 'clip') return false;
+  if (style.overflowX !== 'visible' && style.overflowX !== 'clip') return false;
+  const contain = style.contain;
+  if (contain && /\b(?:layout|paint|content|strict)\b/.test(contain)) return false;
+  if (style.containerType && style.containerType !== 'normal') return false;
+  return true;
+}
+
+function hasEdgeText(el: Element, side: 'top' | 'bottom'): boolean {
+  let node = side === 'top' ? el.firstChild : el.lastChild;
+  while (node) {
+    if (node.nodeType === 1) return false;
+    if (node.nodeType === 3 && /\S/.test(node.textContent ?? '')) return true;
+    node = side === 'top' ? node.nextSibling : node.previousSibling;
+  }
+  return false;
+}
+
+/**
+ * Resolves the effective outer margin of a block container on `side`, including margins of
+ * first/last in-flow block descendants that collapse through a borderless, paddingless edge.
+ */
+function collapsedBlockMargin(el: Element, side: 'top' | 'bottom', style: CSSStyleDeclaration): string {
+  const prop = side === 'top' ? 'marginTop' : 'marginBottom';
+  if (!isNonBfcBlock(style)) return style[prop];
+  let best = parseFloat(style[prop]) || 0;
+  let cur: Element = el;
+  let curStyle = style;
+  for (let depth = 0; depth < 6; depth += 1) {
+    const pad = parseFloat(side === 'top' ? curStyle.paddingTop : curStyle.paddingBottom) || 0;
+    const border = parseFloat(side === 'top' ? curStyle.borderTopWidth : curStyle.borderBottomWidth) || 0;
+    if (pad !== 0 || border !== 0 || hasEdgeText(cur, side)) break;
+    let edge: Element | null = side === 'top' ? cur.firstElementChild : cur.lastElementChild;
+    let edgeStyle: CSSStyleDeclaration | null = null;
+    while (edge) {
+      const candidate = getComputedStyle(edge);
+      if (candidate.display !== 'none' && candidate.position !== 'absolute' && candidate.position !== 'fixed') {
+        edgeStyle = candidate;
+        break;
+      }
+      edge = side === 'top' ? edge.nextElementSibling : edge.previousElementSibling;
+    }
+    if (!edge || !edgeStyle || edgeStyle.float !== 'none') break;
+    if (edgeStyle.display !== 'block' && edgeStyle.display !== 'list-item') break;
+    best = mergeCollapsedMargin(best, parseFloat(edgeStyle[prop]) || 0);
+    if (!isNonBfcBlock(edgeStyle)) break;
+    cur = edge;
+    curStyle = edgeStyle;
+  }
+  return `${best}px`;
+}
+
+/**
+ * Measures how an element contributes to its parent's flow so a pruned spacer keeps every surviving
+ * visible sibling at its exact pixel position.
+ *
+ * Out-of-flow (`position: absolute` / `fixed`) and unrendered (`display: none`) elements take no
+ * space in normal, flex or grid flow — turning an off-screen absolute profile avatar or masonry
+ * card into a static sized box would inject its height into its parent and shift the visible page
+ * on the frame the clone mounts. In-flow elements keep their resolved border-box size, margins
+ * (including collapsed block-edge margins), flex/grid placement and `.m3-row` run membership so
+ * adjacent visible rows keep their 2px seams and corner radii.
+ */
+function measureSpacer(el: Element | null): SpacerSpec {
+  if (!el) return { hidden: true };
+  const m3Row = el.classList.contains('m3-row');
+  const style = getComputedStyle(el);
+  if (style.display === 'none' || style.position === 'absolute' || style.position === 'fixed') {
+    return { hidden: true, m3Row };
+  }
+  const rect = el.getBoundingClientRect();
+  const parentStyle = el.parentElement ? getComputedStyle(el.parentElement) : null;
+  const parentDisplay = parentStyle?.display ?? '';
+  const inFlexOrGrid = parentDisplay.includes('flex') || parentDisplay.includes('grid');
+  const inGrid = parentDisplay.includes('grid');
+  const spec: SpacerSpec = {
+    hidden: false,
+    width: rect.width,
+    height: rect.height,
+    marginTop: inFlexOrGrid ? style.marginTop : collapsedBlockMargin(el, 'top', style),
+    marginRight: style.marginRight,
+    marginBottom: inFlexOrGrid ? style.marginBottom : collapsedBlockMargin(el, 'bottom', style),
+    marginLeft: style.marginLeft,
+    m3Row,
+    tableHeader: el.hasAttribute('data-table-header'),
+  };
+  if (style.display.startsWith('inline')) {
+    spec.display = 'inline-block';
+    spec.verticalAlign = style.verticalAlign;
+  }
+  if (style.float !== 'none') {
+    spec.float = style.float;
+    spec.clear = style.clear;
+  }
+  if (inGrid) {
+    if (style.gridColumn && style.gridColumn !== 'auto') spec.gridColumn = style.gridColumn;
+    if (style.gridRow && style.gridRow !== 'auto') spec.gridRow = style.gridRow;
+    if (style.alignSelf && style.alignSelf !== 'auto') spec.alignSelf = style.alignSelf;
+    if (style.justifySelf && style.justifySelf !== 'auto') spec.justifySelf = style.justifySelf;
+  }
+  return spec;
+}
+
+function spacer(spec: SpacerSpec) {
   const box = document.createElement('div');
-  box.style.width = `${rect.width}px`;
-  box.style.height = `${rect.height}px`;
+  if (spec.m3Row) box.className = 'm3-row';
   box.setAttribute('aria-hidden', 'true');
+  if (spec.hidden) {
+    box.style.display = 'none';
+    return box;
+  }
+  if (spec.tableHeader) box.setAttribute('data-table-header', '');
+  box.style.boxSizing = 'border-box';
+  box.style.width = `${spec.width}px`;
+  box.style.height = `${spec.height}px`;
+  box.style.marginTop = spec.marginTop;
+  box.style.marginRight = spec.marginRight;
+  box.style.marginBottom = spec.marginBottom;
+  box.style.marginLeft = spec.marginLeft;
+  box.style.flex = 'none';
+  if (spec.m3Row) box.style.outline = 'none';
+  if (spec.display) box.style.display = spec.display;
+  if (spec.verticalAlign) box.style.verticalAlign = spec.verticalAlign;
+  if (spec.float) box.style.float = spec.float;
+  if (spec.clear) box.style.clear = spec.clear;
+  if (spec.gridColumn) box.style.gridColumn = spec.gridColumn;
+  if (spec.gridRow) box.style.gridRow = spec.gridRow;
+  if (spec.alignSelf) box.style.alignSelf = spec.alignSelf;
+  if (spec.justifySelf) box.style.justifySelf = spec.justifySelf;
   return box;
+}
+
+/** Shows a decoded image inside a `FadeInImage` clone and hides its sibling shimmer immediately. */
+export function revealCloneImage(img: HTMLImageElement) {
+  img.style.transition = 'none';
+  img.style.opacity = '1';
+  img.style.visibility = 'visible';
+  const shimmer = img.previousElementSibling;
+  if (shimmer instanceof HTMLElement && shimmer.getAttribute('aria-hidden') === 'true') {
+    shimmer.style.transition = 'none';
+    shimmer.style.opacity = '0';
+  }
 }
 
 /** Index path from `root` to `node`, so the same node can be found in a clone. */
@@ -143,30 +311,36 @@ function offscreenPaths(
  * showing, the copy carried an empty well for the whole run; kept, an eager one paints in the copy
  * the moment it lands, on the live picture's own fetch (same address, same document: joined, not
  * repeated). A lazy one, or one that failed, is still disarmed.
+ *
+ * `keepImages` extends that to visible (non-pruned) `FadeInImage` pictures in a newly mounted
+ * route container (folder page grids and folder cards), whose live `<img loading="lazy">` starts
+ * hidden inside `[data-page-content]` during the commit: surviving visible copies switch to eager
+ * so cached pictures paint immediately instead of blank shimmer wells, and reveal themselves on
+ * `load` without React handlers attached; pruned off-screen copies are still disarmed.
  */
 export function captureVisualClone(
   source: HTMLElement,
   host: HTMLElement,
-  { keepLoading = false }: { keepLoading?: boolean } = {},
+  { keepLoading = false, keepImages = false }: { keepLoading?: boolean; keepImages?: boolean } = {},
 ): RouteSnapshot | null {
   /* Which tab panes are concealed, found before the budget below.
-    *
-    * `STRIP_ATTRS` removes the tab markers so a query cannot resolve into the clone — and
-    * with them the only thing concealing the inactive pane. The panel no longer holds the
-    * panes in one cell, so the clone stacks them as ordinary blocks with none concealed;
-    * `clip-path` then keeps whatever band was on screen, now always the first pane in
-    * document order (leave the forum tab for /search and the clone that slides out is the
-    * *gallery*). So which pane is concealed must be baked in before the markers go.
-    *
-    * Pruned to 0×0 spacers rather than carried as inline `display: none`: a concealed pane
-    * contributes nothing to layout either way, but this way it is not *cloned* — the home
-    * route mounts its forum pane ahead of the tap, so `cloneNode` was copying a whole second
-    * page, counting against `MAX_CLONE_NODES`, and going over the budget is a cliff (capture
-    * returns `null`, no transition at all).
-    *
-    * Computed style off the live source rather than re-deriving the CSS here: the rule
-    * has four conditions across two selectors, and a duplicate would drift.
-    */
+   *
+   * `STRIP_ATTRS` removes the tab markers so a query cannot resolve into the clone — and
+   * with them the only thing concealing the inactive pane. The panel no longer holds the
+   * panes in one cell, so the clone stacks them as ordinary blocks with none concealed;
+   * `clip-path` then keeps whatever band was on screen, now always the first pane in
+   * document order (leave the forum tab for /search and the clone that slides out is the
+   * *gallery*). So which pane is concealed must be baked in before the markers go.
+   *
+   * Pruned to 0×0 spacers rather than carried as inline `display: none`: a concealed pane
+   * contributes nothing to layout either way, but this way it is not *cloned* — the home
+   * route mounts its forum pane ahead of the tap, so `cloneNode` was copying a whole second
+   * page, counting against `MAX_CLONE_NODES`, and going over the budget is a cliff (capture
+   * returns `null`, no transition at all).
+   *
+   * Computed style off the live source rather than re-deriving the CSS here: the rule
+   * has four conditions across two selectors, and a duplicate would drift.
+   */
   const hiddenPanes: HTMLElement[] = [];
   for (const panel of source.querySelectorAll<HTMLElement>('[data-tab-panel]')) {
     for (const pane of panel.querySelectorAll<HTMLElement>(':scope > [data-tab-pane]')) {
@@ -204,16 +378,20 @@ export function captureVisualClone(
     new Set(hiddenPanes),
   );
   /* Appended to the same list, so both kinds of removal go through one pass and a concealed
-     pane inside an already-pruned ancestor resolves to null, which is correct. */
+     pane inside an already-pruned ancestor resolves to null, which is correct. Concealed panes
+     are always replaced with a hidden placeholder without reading their rect, so the engine keeps
+     their layout skipped. */
+  const hiddenPanePaths = new Set<number[]>();
   for (const pane of hiddenPanes) {
     const path = pathTo(source, pane);
-    if (path) prune.push(path);
+    if (path) {
+      prune.push(path);
+      hiddenPanePaths.add(path);
+    }
   }
-  const pruneSizes = prune.map((path) => {
-    const node = nodeAt(source, path) as HTMLElement | null;
-    const rect = node?.getBoundingClientRect();
-    return { width: rect?.width ?? 0, height: rect?.height ?? 0 };
-  });
+  const pruneSpecs = prune.map((path) =>
+    hiddenPanePaths.has(path) ? ({ hidden: true } as const) : measureSpacer(nodeAt(source, path)),
+  );
   const sourceStyle = getComputedStyle(source);
   const sourceOpacity = sourceStyle.opacity;
   /* The page column is a size container by an attribute the strip below removes, and what is
@@ -235,7 +413,7 @@ export function captureVisualClone(
   const sourceAll = source.getElementsByTagName('*');
   const imgSrcByIndex = new Map<number, string | null>();
   const loadingImgIndices: number[] = [];
-  const mediaSizeByIndex = new Map<number, { width: number; height: number }>();
+  const mediaSpecByIndex = new Map<number, SpacerSpec>();
   const scrolledByIndex = new Map<number, { top: number; left: number }>();
   for (let i = 0; i < sourceAll.length; i += 1) {
     const element = sourceAll[i];
@@ -244,12 +422,15 @@ export function captureVisualClone(
       scrolledByIndex.set(i, { top: element.scrollTop, left: element.scrollLeft });
     }
     if (REPLACE_TAGS.has(element.tagName)) {
-      const rect = element.getBoundingClientRect();
-      mediaSizeByIndex.set(i, { width: rect.width, height: rect.height });
+      const inHiddenPane = hiddenPanes.length > 0 && hiddenPanes.some((pane) => pane.contains(element));
+      mediaSpecByIndex.set(i, inHiddenPane ? { hidden: true } : measureSpacer(element));
     } else if (element.tagName === 'IMG') {
       const img = element as HTMLImageElement;
-      if (keepLoading && !img.complete && img.loading !== 'lazy') loadingImgIndices.push(i);
-      else imgSrcByIndex.set(i, img.complete && img.naturalWidth > 0 ? img.currentSrc : null);
+      if (img.complete && img.naturalWidth > 0) imgSrcByIndex.set(i, img.currentSrc || img.src || null);
+      else if (keepImages && !img.complete && (img.hasAttribute('src') || img.hasAttribute('srcset')))
+        loadingImgIndices.push(i);
+      else if (keepLoading && !img.complete && img.loading !== 'lazy') loadingImgIndices.push(i);
+      else imgSrcByIndex.set(i, null);
     }
   }
 
@@ -262,7 +443,7 @@ export function captureVisualClone(
   // Paths still align: nothing has been replaced yet.
   prune.forEach((path, i) => {
     const node = nodeAt(clone, path);
-    node?.replaceWith(spacer(pruneSizes[i]));
+    node?.replaceWith(spacer(pruneSpecs[i]));
   });
 
   /* A loading picture kept for the copy is kept only where the copy shows it: a pruned one is
@@ -294,14 +475,14 @@ export function captureVisualClone(
     img.style.visibility = 'hidden';
   }
 
-  for (const [i, size] of mediaSizeByIndex) {
+  for (const [i, spec] of mediaSpecByIndex) {
     const media = cloneAll[i];
     // A copied video with a source runs its own load; take the sources before discarding it.
     media.removeAttribute('src');
     media.removeAttribute('poster');
     media.replaceChildren();
     // Cloned and then reloaded / blank / autoplaying — a sized box instead.
-    if (clone.contains(media)) media.replaceWith(spacer(size));
+    if (clone.contains(media)) media.replaceWith(spacer(spec));
   }
 
   for (const [i, src] of imgSrcByIndex) {
@@ -309,33 +490,55 @@ export function captureVisualClone(
     const img = cloneAll[i] as HTMLImageElement;
     // Inside a pruned subtree: nothing left to point.
     if (!clone.contains(img)) continue;
-    // Point at the exact resource the browser already decoded, so the clone
-    // paints from cache instead of re-running srcset selection at a slightly
-    // different layout width.
-    img.setAttribute('src', src);
+    // Point at the exact resource the browser already decoded, stripping srcset/sizes first
+    // so the clone paints from cache instead of re-running srcset selection.
     img.removeAttribute('srcset');
     img.removeAttribute('sizes');
+    img.setAttribute('src', src);
     img.setAttribute('loading', 'eager');
-    /* `async`, not `sync`. This runs inside `RouteCrossFade`'s `componentDidUpdate`, i.e.
-       the same commit as the incoming page's first paint, and `sync` made every surviving
-       thumbnail decode on that frame — a 50-card gallery's worth of blocking decodes at
-       the one moment the main thread has none to spare. The bitmap is already in the
-       decode cache at the width the clone asks for, because `src` is the source's own
-       `currentSrc` with `srcset` stripped and the clone is laid out at the source's width,
-       so what `sync` was buying was a guarantee the cache already provides. The outgoing
-       leg is a 100ms opacity fade; a first frame that is one image short of complete is
-       cheaper than a long task. */
-    img.setAttribute('decoding', 'async');
+    /* `async` for full-page route cross-fades (a 50-card gallery's `componentDidUpdate` must
+       not block on fifty decodes), `sync` for bounded container-transform clones (`keepImages`)
+       and folder card covers so the first animated frame never flashes blank. */
+    const syncDecode = keepImages || img.closest('[data-folder-cover]') !== null;
+    img.setAttribute('decoding', syncDecode ? 'sync' : 'async');
+    if (keepImages) revealCloneImage(img);
+  }
+
+  if (keepImages) {
+    for (const i of loadingImgIndices) {
+      const img = cloneAll[i] as HTMLImageElement;
+      if (!clone.contains(img)) continue;
+      img.setAttribute('loading', 'eager');
+      if (img.getAttribute('decoding') !== 'sync') img.setAttribute('decoding', 'async');
+      if (img.complete && img.naturalWidth > 0) {
+        revealCloneImage(img);
+      } else {
+        img.addEventListener(
+          'load',
+          () => {
+            if (img.naturalWidth > 0) revealCloneImage(img);
+          },
+          { once: true },
+        );
+        img.addEventListener(
+          'error',
+          () => {
+            img.style.visibility = 'hidden';
+          },
+          { once: true },
+        );
+      }
+    }
   }
 
   /* A ripple mid-press must not be carried into the clone: the wave is sized to reach its
-    * host's farthest corner and kept inside it by the clipping the ripple host supplies —
-    * but that attribute is stripped below (it must be: a clone may not answer a press), and
-    * a wave that had been growing invisibly inside a 254px card lands as an 853px disc
-    * across the page on the frame the clone appears. Removing it is right rather than
-    * merely expedient: the press belongs to the page being left, its wave is 120ms from the
-    * fade that erases it, and the live element keeps its own ripple. */
-  clone.querySelectorAll('.ripple').forEach((wave) => wave.remove());
+   * host's farthest corner and kept inside it by the clipping the ripple host supplies —
+   * but that attribute is stripped below (it must be: a clone may not answer a press), and
+   * a wave that had been growing invisibly inside a 254px card lands as an 853px disc
+   * across the page on the frame the clone appears. Removing it is right rather than
+   * merely expedient: the press belongs to the page being left, its wave is 120ms from the
+   * fade that erases it, and the live element keeps its own ripple. */
+  clone.querySelectorAll('.ripple, .os-scrollbar').forEach((node) => node.remove());
 
   const walker = document.createTreeWalker(clone, NodeFilter.SHOW_ELEMENT);
   let node = walker.currentNode as Element | null;
@@ -383,15 +586,15 @@ export function captureVisualClone(
   clone.style.flex = 'none';
 
   /* Crop it to the band that was actually on screen. The clone is the page's full height and
-    * the host layer only clips it where it currently sits; the moment a shared-axis run
-    * slides it a whole window upwards, the strip below the fold (the 200px of real content
-    * `PRUNE_MARGIN_PX` deliberately keeps, then blank spacers) is dragged through the
-    * viewport. `clip-path` rather than a wrapper that clips, because it is expressed in the
-    * element's own box edges and therefore travels with the transform — the band stays
-    * exactly the pixels the user was looking at for the whole flight. Horizontal needs no
-    * crop — the page is never wider than its window — but the same edge offsets cover it
-    * for free if that ever changes.
-    */
+   * the host layer only clips it where it currently sits; the moment a shared-axis run
+   * slides it a whole window upwards, the strip below the fold (the 200px of real content
+   * `PRUNE_MARGIN_PX` deliberately keeps, then blank spacers) is dragged through the
+   * viewport. `clip-path` rather than a wrapper that clips, because it is expressed in the
+   * element's own box edges and therefore travels with the transform — the band stays
+   * exactly the pixels the user was looking at for the whole flight. Horizontal needs no
+   * crop — the page is never wider than its window — but the same edge offsets cover it
+   * for free if that ever changes.
+   */
   const visibleTop = Math.max(0, hostRect.top - sourceRect.top);
   const visibleBottom = Math.min(sourceRect.height, hostRect.bottom - sourceRect.top);
   clone.style.clipPath = `inset(${visibleTop}px 0px ${Math.max(0, sourceRect.height - visibleBottom)}px 0px)`;

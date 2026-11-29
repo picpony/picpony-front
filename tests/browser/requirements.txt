@@ -1,0 +1,8 @@
+# Python runtime dependencies for browser regression suites (`tests/browser/`)
+# and hero probes (`scripts/probes/probeHero*.py`).
+# Playwright drives the installed Microsoft Edge (`channel="msedge"`) by default,
+# or `PICPONY_BROWSER` / `HERO_BROWSER_CHANNEL=chromium`.
+playwright>=1.49,<2
+pillow>=11,<13
+opencv-python-headless>=4.10,<5
+numpy>=2,<3

@@ -43,6 +43,8 @@ interface SectionHeadingProps extends Omit<HTMLAttributes<HTMLElement>, 'childre
  * genuinely differ, so the default stands down when the call site names its own.
  */
 const HAS_MARGIN_BOTTOM = /(?:^|\s)-?mb-/;
+/* Same guard for `group`'s default 4dp inline inset (`px-1`): form wells pass `px-0` to align flush. */
+const HAS_PADDING_X = /(?:^|\s)(?:p|px|pl|pr|ps|pe)-/;
 
 export default function SectionHeading({
   children,
@@ -56,7 +58,11 @@ export default function SectionHeading({
   ...rest
 }: SectionHeadingProps) {
   const group = level === 'group';
-  const spacing = cn(!HAS_MARGIN_BOTTOM.test(className) && (group ? 'mb-2' : 'mb-4'), group && 'px-1', className);
+  const spacing = cn(
+    !HAS_MARGIN_BOTTOM.test(className) && (group ? 'mb-2' : 'mb-4'),
+    group && !HAS_PADDING_X.test(className) && 'px-1',
+    className,
+  );
   /* With actions or a subtitle there is a wrapper below and it owns the
      spacing; otherwise the heading itself is the outermost element. */
   const wrapped = Boolean(actions || subtitle);
@@ -73,16 +79,15 @@ export default function SectionHeading({
       <span className="flex min-w-0 max-w-full items-center gap-2">
         {icon && (
           /* The glyph stays with its heading when the count wraps below. */
-          <span
-            className="text-primary-ink grid shrink-0 place-items-center [&>svg]:block"
-            aria-hidden="true"
-          >
+          <span className="text-primary-ink grid shrink-0 place-items-center [&>svg]:block" aria-hidden="true">
             {icon}
           </span>
         )}
         <span className="min-w-0 wrap-anywhere">{children}</span>
       </span>
-      {aside && <span className="text-body-m max-w-full wrap-anywhere text-on-surface-variant">{aside}</span>}
+      {aside && (
+        <span className="text-body-m max-w-full wrap-anywhere tabular-nums text-on-surface-variant">{aside}</span>
+      )}
     </Tag>
   );
 
@@ -95,9 +100,7 @@ export default function SectionHeading({
       <div className={cn('flex flex-wrap items-center justify-between', actions && 'gap-x-4 gap-y-3')}>
         <div className="min-w-0 max-w-full">
           {heading}
-          {subtitle && (
-            <p className="text-body-m wrap-anywhere text-on-surface-variant mt-1">{subtitle}</p>
-          )}
+          {subtitle && <p className="text-body-m wrap-anywhere text-on-surface-variant mt-1">{subtitle}</p>}
         </div>
         {actions && <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">{actions}</div>}
       </div>

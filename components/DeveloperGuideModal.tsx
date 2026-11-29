@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Modal from '@/components/Modal';
 import Button from '@/components/Button';
+import FollowHeight from '@/components/FollowHeight';
 import { Input } from '@/components/Input';
-import Skeleton, { SkeletonCircle } from '@/components/Skeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import ErrorRetry from '@/components/ErrorRetry';
 import { showToast } from '@/components/Toast';
 import { disableDeveloperMode, enableDeveloperMode, getDeveloperStatus } from '@/lib/api/picpony';
-import { FAILURE_MESSAGES, apiErrorMessage } from '@/lib/api/errors';
+import { apiErrorMessage } from '@/lib/api/errors';
 import { MdCheckCircle, MdCancel, MdConstruction } from 'react-icons/md';
 import { ICON } from '@/lib/icons';
 import { readToken, useSession } from '@/lib/hooks';
@@ -31,9 +32,9 @@ function PreqRow({ label, met }: { label: string; met: boolean }) {
   return (
     <div className="flex items-center gap-2 text-body-m">
       {met ? (
-        <MdCheckCircle className="text-success" size={ICON.dense} />
+        <MdCheckCircle className="shrink-0 text-success" size={ICON.dense} aria-hidden="true" />
       ) : (
-        <MdCancel className="text-error" size={ICON.dense} />
+        <MdCancel className="shrink-0 text-error" size={ICON.dense} aria-hidden="true" />
       )}
       {/* `on-surface-variant`, not `outline`: this is a label, and `outline` is
           the boundary role — 4.3:1 on the light surface, under the AA floor for
@@ -44,9 +45,9 @@ function PreqRow({ label, met }: { label: string; met: boolean }) {
 }
 
 /**
- * 开发者模式激活向导（参考旧前端 devPasswordModal + get_developer_status）。
+ * 开发者模式激活向导（`GET /me/developer-access`）。
  * 流程：打开时拉取开发者状态与前置条件 → 满足后输入 8 位维护密码 →
- * enable_developer_mode → 本地标记 + 广播事件（设置页据此显示"开发者模式"选项）。
+ * 激活开发者模式 → 本地标记 + 广播事件（设置页据此显示"开发者模式"选项）。
  */
 export default function DeveloperGuideModal({ isOpen, onClose }: DeveloperGuideModalProps) {
   const { token, ready } = useSession();
@@ -85,14 +86,12 @@ export default function DeveloperGuideModal({ isOpen, onClose }: DeveloperGuideM
       getDeveloperStatus(token, controller.signal)
         .then((data) => {
           if (!isCurrent()) return;
-          // The title already says what failed; the line under it says why.
-          if (!data?.success) throw new Error(FAILURE_MESSAGES.invalid);
-          if (data?.is_developer_banned) {
+          if (data.banned) {
             setStatus('banned');
             return;
           }
-          setIsDeveloper(!!data?.is_developer);
-          setPrerequisites(data?.prerequisites || {});
+          setIsDeveloper(data.active);
+          setPrerequisites(data.prerequisites);
           setStatus('ready');
         })
         .catch((failure) => {
@@ -118,12 +117,12 @@ export default function DeveloperGuideModal({ isOpen, onClose }: DeveloperGuideM
     setSubmitting(true);
     setError('');
     try {
-      const res = await (enabled ? enableDeveloperMode(token, password) : disableDeveloperMode(token));
-      const data = await res.json().catch(() => null);
+      /* Throws `ApiError` with the backend's sentence (a wrong code, a cooldown, the prerequisites). */
+      const state = await (enabled ? enableDeveloperMode(token, password) : disableDeveloperMode(token));
       if (readToken() !== token) return;
-      if (!res.ok || data?.success !== true) {
-        throw new Error(data?.error || data?.message || (enabled ? '开启失败' : '关闭失败'));
-      }
+      /* The stored flag can be on while access is not (an expired maintenance grant): the answer's
+         `active` is what the device mirrors. */
+      enabled = state.active;
       try {
         if (enabled) localStorage.setItem(LS_KEYS.developer, 'true');
         else localStorage.removeItem(LS_KEYS.developer);
@@ -139,7 +138,7 @@ export default function DeveloperGuideModal({ isOpen, onClose }: DeveloperGuideM
       // The accepted device setting outlives a closed form; UI feedback does not.
       if (!isCurrent()) return;
       setIsDeveloper(enabled);
-      showToast(enabled ? '开发者模式已开启' : '开发者模式已关闭', enabled ? 'success' : 'info');
+      showToast(enabled ? '已开启开发者模式' : '已关闭开发者模式', enabled ? 'success' : 'info');
     } catch (failure) {
       if (!isCurrent()) return;
       const message = apiErrorMessage(failure);
@@ -170,8 +169,9 @@ export default function DeveloperGuideModal({ isOpen, onClose }: DeveloperGuideM
       title="开发者模式"
       maxWidth="sm"
       closeOnOverlayClick={false}
-      footer={status === 'ready' && (
-        isDeveloper ? (
+      footer={
+        status === 'ready' &&
+        (isDeveloper ? (
           <Button variant="tonal" onClick={() => changeMode(false)} loading={submitting}>
             关闭开发者模式
           </Button>
@@ -184,94 +184,90 @@ export default function DeveloperGuideModal({ isOpen, onClose }: DeveloperGuideM
           >
             确认开启
           </Button>
-        ) : null
-      )}
+        ) : null)
+      }
     >
-      <div className="space-y-4">
-        {/* The destination's own shape — three prerequisite rows — rather than
-            a centred spinner: three bars say "a checklist is arriving here",
-            in the geometry it arrives in. */}
-        {status === 'loading' && (
-          <div className="space-y-2" aria-hidden="true">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="flex items-center gap-2">
-                <SkeletonCircle size={18} delay={i * 90} />
-                <Skeleton className="h-4 w-40" delay={i * 90 + 45} />
-              </div>
-            ))}
-          </div>
-        )}
+      <FollowHeight>
+        <div className="space-y-4">
+          {status === 'loading' && (
+            <PageLoadingIndicator
+              size="inline"
+              paused={!isOpen}
+              delay={120}
+              label="正在读取开发者状态…"
+              className="min-h-28"
+            />
+          )}
 
-        {status === 'banned' && (
-          <p className="text-body-m text-error">您的开发者权限已被封禁，请联系管理员</p>
-        )}
+          {status === 'banned' && <p className="text-body-m text-error">你的开发者权限已被封禁，请联系管理员</p>}
 
-        {status === 'error' && (
-          <ErrorRetry
-            size="inline"
-            title="开发者状态加载失败"
-            message={loadError || undefined}
-            onRetry={() => setAttempt((value) => value + 1)}
-          />
-        )}
+          {status === 'error' && (
+            <ErrorRetry
+              size="inline"
+              title="开发者状态加载失败"
+              message={loadError || undefined}
+              onRetry={() => setAttempt((value) => value + 1)}
+            />
+          )}
 
-        {status === 'ready' && (
-          <>
-            {isDeveloper ? (
-              <div className="space-y-4">
-                {/* The sentence is text on the surface; the brand ink is for the mark. */}
-                <div className="flex items-center gap-2 text-body-m text-on-surface">
-                  <MdConstruction size={ICON.control} className="text-primary-ink" aria-hidden="true" />
-                  当前已处于开发者模式
+          {status === 'ready' && (
+            <>
+              {isDeveloper ? (
+                <div className="space-y-4">
+                  {/* The sentence is text on the surface; the brand ink is for the mark. */}
+                  <div className="flex items-center gap-2 text-body-m text-on-surface">
+                    <MdConstruction size={ICON.control} className="shrink-0 text-primary-ink" aria-hidden="true" />
+                    当前已处于开发者模式
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <>
-                <div className="space-y-2">
-                  <PreqRow label="用户已登录" met={!!prerequisites.logged_in} />
-                  <PreqRow label="已绑定 Derpibooru API Key" met={!!prerequisites.api_bound} />
-                  <PreqRow label="账户等级高于 3 级" met={!!prerequisites.level_gt_3} />
-                </div>
+              ) : (
+                <>
+                  <div className="space-y-2">
+                    <PreqRow label="用户已登录" met={!!prerequisites.logged_in} />
+                    <PreqRow label="已绑定 Derpibooru API Key" met={!!prerequisites.api_bound} />
+                    <PreqRow label="账号等级高于 3 级" met={!!prerequisites.level_gt_3} />
+                  </div>
 
-                {allMet ? (
-                  <form onSubmit={handleSubmit} noValidate>
-                    {/* A code shared by the maintainers, not this user's password: a password
-                        manager offered to save it over the account's real credential. Every
-                        manager's own opt-out is spelled out, since each reads only its own.
-                        No length cap either — a pasted string cut to eight characters is a
-                        different, wrong code that looks right; the button waits for eight. */}
-                    <Input
-                      label="维护密码"
-                      type="password"
-                      name="maintenance-code"
-                      value={password}
-                      onChange={(e) => {
-                        setPassword(e.target.value);
-                        setError('');
-                      }}
-                      autoComplete="off"
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      enterKeyHint="done"
-                      data-1p-ignore=""
-                      data-lpignore="true"
-                      data-bwignore=""
-                      data-form-type="other"
-                      helper="8 位维护密码"
-                      error={error || undefined}
-                    />
-                  </form>
-                ) : (
-                  <p className="text-body-s text-on-surface-variant">
-                    满足以上条件后，方可开启开发者模式（不过滤任何标签内容）。
-                  </p>
-                )}
-              </>
-            )}
-          </>
-        )}
-      </div>
+                  {allMet ? (
+                    <form onSubmit={handleSubmit} noValidate>
+                      {/* A code shared by the maintainers, not this user's password: a password
+                          manager offered to save it over the account's real credential. Every
+                          manager's own opt-out is spelled out, since each reads only its own.
+                          No length cap either — a pasted string cut to eight characters is a
+                          different, wrong code that looks right; the button waits for eight. */}
+                      <Input
+                        label="维护密码"
+                        type="password"
+                        name="maintenance-code"
+                        value={password}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          setError('');
+                        }}
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        enterKeyHint="done"
+                        data-1p-ignore=""
+                        data-lpignore="true"
+                        data-bwignore=""
+                        data-form-type="other"
+                        helper="向管理员获取的 8 位数字密码"
+                        error={error || undefined}
+                      />
+                    </form>
+                  ) : (
+                    <p className="text-body-s text-on-surface-variant">
+                      满足以上条件后可开启开发者模式（不过滤标签内容）
+                    </p>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </FollowHeight>
     </Modal>
   );
 }

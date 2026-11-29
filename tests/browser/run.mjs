@@ -1,0 +1,258 @@
+/**
+ * Unified production-build browser test & probe dispatcher.
+ *
+ * Starts an ephemeral fixture upstream server and `next start` against `.next/`, then spawns the
+ * selected Python Playwright suite with `BASE` and `FIXTURES` origins. Neither Next nor the
+ * browser sends business requests to a live service.
+ *
+ * Usage:
+ *   node tests/browser/run.mjs [--<suite>] [--script=<path>] [suite-args...]
+ *   node tests/browser/run.mjs --list | --help
+ */
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { isPicponyApi, stubFor } from '../../scripts/lib/fixtures.mjs';
+import { withNextFixtureServer } from '../../scripts/lib/nextServer.mjs';
+import { opOf } from '../../scripts/lib/rustRoutes.mjs';
+import { REPO_ROOT } from '../../scripts/lib/tsResolve.mjs';
+import { runPythonScript } from './lib/harness.mjs';
+
+const STAMP = 'Mon 2024-01-01 8:00 AM CST (UTC+08:00)';
+const json = (value) => ({ body: JSON.stringify(value), contentType: 'application/json' });
+
+/** Map of CLI selector flags to repository-relative Python suite / probe entry points. */
+export const SUITES = new Map([
+  ['--routes', 'tests/browser/routes.py'],
+  ['--favorites', 'tests/browser/favorites.py'],
+  ['--auth-loading', 'tests/browser/authLoading.py'],
+  ['--profile-gallery', 'tests/browser/profileGallery.py'],
+  ['--card-video', 'tests/browser/cardVideo.py'],
+  ['--hero', 'tests/browser/heroInteractions.py'],
+  ['--slider', 'tests/browser/slider.py'],
+  ['--stats', 'tests/browser/stats.py'],
+  ['--sidebar', 'tests/browser/sidebarModes.py'],
+  ['--editor', 'tests/browser/richTextEditor.py'],
+  ['--compat', 'tests/browser/browserCompatibility.py'],
+  ['--motion', 'tests/browser/motionRegression.py'],
+  ['--hero-stress', 'tests/browser/heroStress.py'],
+  ['--hero-visuals', 'tests/browser/heroVisuals.py'],
+  ['--hero-matrix', 'tests/browser/heroMatrix.py'],
+  ['--hero-performance', 'scripts/probes/probeHeroPerformance.py'],
+  ['--hero-pending-scroll', 'scripts/probes/probeHeroPendingScroll.py'],
+  ['--hero-gestures', 'scripts/probes/probeHeroGestures.py'],
+  ['--hero-open-probe', 'scripts/probes/probeHeroOpening.py'],
+  ['--hero-scroll-thread', 'scripts/probes/probeHeroScrollThread.py'],
+  ['--hero-cost', 'scripts/probes/probeHeroCost.py'],
+]);
+
+const DEFAULT_SUITE_FLAG = '--routes';
+
+/** The shared fixture's answer for one PicPony path, parsed, so an override can amend it. */
+function base(apiPath) {
+  const answer = stubFor(`http://fixture.invalid/api/v1${apiPath}`, 'GET');
+  return answer && !answer.status ? JSON.parse(answer.body) : {};
+}
+
+/** The signed-in reviewer is an administrator; the shared fixture's `fixture` user is not. */
+const reviewer = () => ({
+  ...base('/me').user,
+  username: 'Review Admin',
+  role: 'super_admin',
+  email: 'review@example.test',
+  email_verified: true,
+});
+
+const notification = {
+  id: 1,
+  kind: 'system',
+  title: 'Fixture notice',
+  content: 'Fixture notification body',
+  important: false,
+  broadcast: false,
+  created_at: STAMP,
+  read: false,
+};
+
+const shopItem = {
+  id: 1,
+  name: 'Fixture item',
+  description: 'Fixture description',
+  image_url: null,
+  price: 10,
+  stock: 3,
+  active: true,
+  revision: 1,
+  created_at: STAMP,
+};
+
+/**
+ * Review-only answers, by canonical Rust route (`scripts/lib/rustRoutes.mjs`), in its
+ * shapes; everything else falls through to `scripts/lib/fixtures.mjs`.
+ */
+const overrides = {
+  'GET /me': () => ({ user: reviewer() }),
+  'GET /forum/posts/:id': (url) => {
+    const answer = base(new URL(url).pathname.replace(/^\/api\/v1/, ''));
+    return { ...answer, post: { ...answer.post, title: 'Review fixture thread' } };
+  },
+  'GET /notifications': () => ({ notifications: [notification], next_cursor: null }),
+  'GET /shop/items': () => ({ items: [shopItem], next_cursor: null }),
+  'GET /admin/users': () => {
+    const user = reviewer();
+    return {
+      users: [
+        {
+          id: user.id,
+          username: user.username,
+          email: user.email,
+          email_verified: true,
+          role: user.role,
+          is_banned: false,
+          bio: '',
+          avatar: '',
+          banner: '',
+          experience: user.experience,
+          coins: user.coins,
+          created_at: STAMP,
+          last_online: STAMP,
+          ip_location: null,
+        },
+      ],
+      total_pages: 1,
+    };
+  },
+  'GET /admin/notifications': () => ({
+    notifications: [
+      {
+        id: 1,
+        recipient_id: 1,
+        username: 'Review Admin',
+        kind: 'system',
+        title: notification.title,
+        content: notification.content,
+        important: false,
+        created_at: STAMP,
+      },
+    ],
+    next_cursor: null,
+  }),
+  'GET /admin/image-reports': () => ({
+    reports: [
+      {
+        id: 1,
+        image_id: 1000,
+        reason: 'Fixture report',
+        status: 'pending',
+        revision: 1,
+        created_at: STAMP,
+        updated_at: STAMP,
+        reporter: { id: 2, username: 'Fixture' },
+      },
+    ],
+    total_pages: 1,
+  }),
+  'GET /admin/messages': () => ({
+    messages: [
+      {
+        id: 1,
+        sender_id: 2,
+        sender_name: 'Fixture Contact',
+        receiver_id: 1,
+        receiver_name: 'Review Admin',
+        content: 'Review fixture message',
+        read_at: STAMP,
+        created_at: STAMP,
+      },
+    ],
+    next_cursor: null,
+  }),
+};
+
+function fixture(raw, method = 'GET') {
+  const url = new URL(raw);
+  if (url.pathname.startsWith('/api/v1/json')) url.hostname = 'trixiebooru.org';
+  else if (isPicponyApi(url)) {
+    const op = opOf(method, url.href);
+    if (op && Object.hasOwn(overrides, op)) return json(overrides[op](url.href));
+  }
+  return stubFor(url.href, method);
+}
+
+function printHelp() {
+  console.log('Usage: node tests/browser/run.mjs [--<suite>] [--script=<path>] [suite-args...]');
+  console.log('');
+  console.log('Options:');
+  console.log('  --list            Print available suite flags and target scripts');
+  console.log('  --help, -h        Show this help message');
+  console.log('  --script=<path>   Run a specific Python script (also supports HERO_SCRIPT env var)');
+  console.log('');
+  console.log('Suites (default: --routes):');
+  for (const [flag, target] of SUITES) {
+    console.log(`  ${flag.padEnd(24)} ${target}`);
+  }
+}
+
+function parseCli(argv) {
+  let matchedFlag = null;
+  let customScript = null;
+  const forwarded = [];
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--help' || arg === '-h') return { mode: 'help' };
+    if (arg === '--list') return { mode: 'list' };
+    if (arg.startsWith('--script=')) {
+      customScript = arg.slice('--script='.length);
+      continue;
+    }
+    if (arg === '--script') {
+      customScript = argv[i + 1] ?? '';
+      i += 1;
+      continue;
+    }
+    if (!matchedFlag && SUITES.has(arg)) {
+      matchedFlag = arg;
+      continue;
+    }
+    forwarded.push(arg);
+  }
+
+  const envScript = process.env.HERO_SCRIPT;
+  const relOrAbs = customScript || envScript || SUITES.get(matchedFlag ?? DEFAULT_SUITE_FLAG);
+  const scriptPath = path.isAbsolute(relOrAbs) ? relOrAbs : path.resolve(REPO_ROOT, relOrAbs);
+  if (!existsSync(scriptPath)) {
+    throw new Error(`Browser suite script not found: ${relOrAbs}`);
+  }
+  return { mode: 'run', scriptPath, label: matchedFlag ?? relOrAbs, forwarded };
+}
+
+const parsed = parseCli(process.argv.slice(2));
+if (parsed.mode === 'help') {
+  printHelp();
+} else if (parsed.mode === 'list') {
+  for (const [flag, target] of SUITES) {
+    console.log(`${flag}\t${target}`);
+  }
+} else {
+  await withNextFixtureServer(
+    {
+      label: `browser runner (${parsed.label})`,
+      readyPath: '/manifest.webmanifest',
+      upstream: {
+        stub: (raw, method) => fixture(raw, method),
+        onRequest(req, res, url) {
+          if (url.pathname !== '/__review_fixture') return false;
+          const target = url.searchParams.get('url');
+          const method = url.searchParams.get('method') ?? 'GET';
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify(target ? fixture(target, method) : null));
+          return true;
+        },
+      },
+    },
+    async ({ origin, fixtureOrigin }) => {
+      const code = await runPythonScript(parsed.scriptPath, [origin, fixtureOrigin, ...parsed.forwarded]);
+      if (code !== 0) process.exitCode = code;
+    },
+  );
+}

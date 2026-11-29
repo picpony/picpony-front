@@ -2,7 +2,7 @@
 /* useGSAP owns dependency cleanup; preserve its existing compiler boundary. */
 'use no memo';
 
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useDeferredValue, useLayoutEffect, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { motionTier } from '@/lib/appearance';
 import { gsap, Observer, spring, useGSAP } from './engine';
@@ -47,20 +47,14 @@ const DRAWER_FLICK_VELOCITY = 450;
  * and a revert left GSAP's resting transform (`translate3d(0,0,0)` with `translate:
  * none`) inline, so a closed drawer stood on screen, inert, until a reload.
  */
-export function useDrawerSwipe({
-  drawerRef,
-  scrimRef,
-  open,
-  onOpenChange,
-  enabled = true,
-}: DrawerSwipeOptions) {
+export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enabled = true }: DrawerSwipeOptions) {
   /* `open` and `onOpenChange` are read through refs rather than declared as
    * dependencies: `useGSAP` only tears its context down on unmount unless
    * `revertOnUpdate` is set, so a dependency flipping on every drawer toggle added a
    * *second* Observer holding a captured `open === true` forever — survivors read
    * `pending` as true for drags starting within a drawer's width of the left edge
    * and dragged the *closed* drawer into view. With refs the dependency list is just
-   * `enabled`: one Observer at a time, disposed by `revertOnUpdate`.
+   * `mounted` (`enabled`, below): one Observer at a time, disposed by `revertOnUpdate`.
    *
    * Written in a layout effect, in the commit that changes them, so no touch handled
    * after a close can read the drawer as still open; and a change made elsewhere is
@@ -68,16 +62,27 @@ export function useDrawerSwipe({
   const openRef = useRef(open);
   const onOpenChangeRef = useRef(onOpenChange);
   const interrupt = useRef<((openNow: boolean) => void) | null>(null);
+  /* **Switching off waits for the next render; switching on does not.** `enabled` flips off in
+     the commit that launches a picture's opening flight (a background appears), and tearing the
+     Observer and its context down there (`revert()` walks every tween and listener it made, ~2ms
+     of a 4×-throttled tap, profiled) sat between the tap and the flight's first frame. The
+     deferred value keeps the Observer mounted until a render after that frame; meanwhile
+     `enabledRef` — written in the same layout effect as `open`, so in the tap's own commit —
+     refuses any drag that would start, which is all being disabled means to the finger. */
+  const deferredEnabled = useDeferredValue(enabled);
+  const mounted = enabled || deferredEnabled;
+  const enabledRef = useRef(enabled);
   useLayoutEffect(() => {
     const changed = openRef.current !== open;
     openRef.current = open;
     onOpenChangeRef.current = onOpenChange;
+    enabledRef.current = enabled;
     if (changed) interrupt.current?.(open);
   });
 
   useGSAP(
     (_context, contextSafe) => {
-      if (!enabled) return;
+      if (!mounted) return;
 
       // `width` is read per gesture: the panel is 288dp, capped at the viewport less
       // 56dp on a narrow phone, so a rotation or a resize can change it between drags.
@@ -90,6 +95,12 @@ export function useDrawerSwipe({
       let pending = false;
       /** Where a release's spring is taking the drawer while it owns the panel, else null. */
       let settling: boolean | null = null;
+      /* Whether this gesture ever wrote to the panel or the scrim. A hand-back with nothing to hand
+         back is not free: `clearProps` makes GSAP parse the transform through `getComputedStyle`,
+         and the reads below force a style pass — and `enabled` flips off in the very commit that
+         mounts a picture's opening flight (a background appears), so that pass landed between the
+         tap and the flight's first frame (~25ms of a 4×-throttled phone's tap, measured). */
+      let touched = false;
 
       const drawer = () => drawerRef.current;
       const scrim = () => scrimRef.current;
@@ -100,6 +111,8 @@ export function useDrawerSwipe({
          transitions still off, so nothing animates the hand-back; only then are the
          transitions given back. */
       const handBack = () => {
+        if (!touched) return;
+        touched = false;
         const d = drawer();
         const s = scrim();
         if (d) gsap.set(d, { clearProps: 'transform' });
@@ -113,11 +126,35 @@ export function useDrawerSwipe({
         }
       };
 
+      /* **The hand-back waits for both springs, not the panel's alone.** The panel and the scrim run
+         on different springs — closed from elsewhere, the panel shuts on FastEffects while the scrim
+         fades on DefaultEffects, the longer of the two — and the hand-back used to hang off the
+         panel's `onComplete`: it cleared the scrim's inline opacity mid-fade, and the scrim's still
+         running tween wrote it straight back, so a closed drawer was left with `opacity: 0` inline
+         over its class (and the next open's class fade had nothing to animate). Each pair counts its
+         own tweens down; a pair cut short (a finger catching it, `overwrite` from the next pair,
+         revert) never reaches zero, so a stale hand-back cannot land on a newer gesture. */
+      const springBoth = (
+        d: HTMLElement,
+        s: HTMLElement | null,
+        panel: gsap.TweenVars,
+        fade: gsap.TweenVars,
+        done: () => void,
+      ) => {
+        let left = s ? 2 : 1;
+        const finish = () => {
+          if (--left === 0) done();
+        };
+        if (s) gsap.to(s, { ...fade, overwrite: true, onComplete: finish });
+        gsap.to(d, { ...panel, overwrite: true, onComplete: finish });
+      };
+
       /** Places the panel at `x` ∈ [-width, 0] and fades the scrim to match.
        *  `contextSafe` throughout: these writes happen from Observer callbacks,
        *  after useGSAP's own callback returned — without it the inline transforms
        *  are invisible to `revert()` and an interrupted drag strands the panel. */
       const place = contextSafe!((x: number) => {
+        touched = true;
         const d = drawer();
         if (d) gsap.set(d, { x, xPercent: 0 });
         const s = scrim();
@@ -145,6 +182,7 @@ export function useDrawerSwipe({
         // A release caught by this finger is over: its spring will not finish.
         settling = null;
         active = true;
+        touched = true;
         // Suppress the class-level transitions for the duration of the drag.
         d.style.transition = 'none';
         if (s) {
@@ -187,32 +225,17 @@ export function useDrawerSwipe({
         }
 
         const target = toOpen ? 0 : -width;
-        /* The panel's own springs, the same ones the tap-driven transition uses:
-         * `DefaultSpatial` open, `FastEffects` shut, as `NavigationDrawer.kt`
-         * assigns them — a gesture and a tap must not land differently. No velocity
-         * scaling: a duration scaled by distance double-counts; a spring already
-         * covers a shorter remaining distance in less time. */
         const spec = toOpen ? spring('defaultSpatial', 'overlay') : spring('fastEffects', 'overlay');
+        const scrimSpec = spring('defaultEffects', 'overlay');
 
         settling = toOpen;
-        if (s)
-          gsap.to(s, {
-            opacity: toOpen ? 1 : 0,
-            ...spec,
-            overwrite: true,
-          });
-        gsap.to(d, {
-          x: target,
-          ...spec,
-          overwrite: true,
-          onComplete: release,
-        });
+        springBoth(d, s, { x: target, ...spec }, { opacity: toOpen ? 1 : 0, ...scrimSpec }, release);
       });
 
       /* **Opened or closed from elsewhere while the gesture owns the panel** — Back (on a
          phone the edge Back gesture arrives as this very drag before the system takes it),
          Esc, a row, a route change; or the menu button during a release. React's state
-         stands: the panel goes from where it is to that state on the drawer's own spring for
+         stands: the panel goes from where it is to that state on the release's spring for
          the direction, and the drag's release, when the finger lifts, finds nothing to do. A
          release already springing the other way is turned round. React already has the state,
          so nothing is told; the class takes over at the end. A release's own state change
@@ -232,17 +255,19 @@ export function useDrawerSwipe({
           return;
         }
         settling = openNow;
+        /* Opened or closed from elsewhere: the tap's pair — DefaultSpatial open (`openMotion`),
+           FastEffects shut (`closeMotion`); the scrim on DefaultEffects. */
         const spec = openNow ? spring('defaultSpatial', 'overlay') : spring('fastEffects', 'overlay');
-        if (s) gsap.to(s, { opacity: openNow ? 1 : 0, ...spec, overwrite: true });
-        gsap.to(d, {
-          x: openNow ? 0 : -width,
-          ...spec,
-          overwrite: true,
-          onComplete: () => {
+        springBoth(
+          d,
+          s,
+          { x: openNow ? 0 : -width, ...spec },
+          { opacity: openNow ? 1 : 0, ...spring('defaultEffects', 'overlay') },
+          () => {
             settling = null;
             handBack();
           },
-        });
+        );
       });
 
       const observer = Observer.create({
@@ -260,7 +285,7 @@ export function useDrawerSwipe({
           // Opening is anchored to the screen edge; closing can start anywhere on
           // the panel, which is the only thing under the finger while it is open.
           // Only a drag that starts on the open panel counts.
-          pending = openRef.current && startX <= (drawer()?.offsetWidth ?? 0);
+          pending = enabledRef.current && openRef.current && startX <= (drawer()?.offsetWidth ?? 0);
         },
         onDrag: (self) => {
           if (pending) {
@@ -284,9 +309,7 @@ export function useDrawerSwipe({
              only while more than 1 − ratio of it is on screen: a slow drag commits once it
              has travelled the ratio. (Compared against the ratio itself, a half-way drag —
              which closes every native drawer — sprang back open.) */
-          settle(
-            flick ? self.velocityX > 0 : (x + width) / width > 1 - DRAWER_COMMIT_RATIO,
-          );
+          settle(flick ? self.velocityX > 0 : (x + width) / width > 1 - DRAWER_COMMIT_RATIO);
         },
       });
 
@@ -309,7 +332,7 @@ export function useDrawerSwipe({
         if (closing && openRef.current) onOpenChangeRef.current(false);
       };
     },
-    { dependencies: [enabled], revertOnUpdate: true },
+    { dependencies: [mounted], revertOnUpdate: true },
   );
 }
 

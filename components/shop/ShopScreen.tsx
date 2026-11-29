@@ -1,15 +1,15 @@
 'use client';
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { MdReceiptLong, MdShoppingCart, MdStorefront, MdToll } from 'react-icons/md';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import PageHeader from '@/components/PageHeader';
-import { buttonClasses } from '@/components/buttonStyles';
+import ButtonLink from '@/components/ButtonLink';
 import { useAuthModal } from '@/components/AuthModal';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { showToast } from '@/components/Toast';
@@ -24,13 +24,23 @@ import { sessionUser, shopItems } from '@/lib/resources';
 import CartBar from './CartBar';
 import CartPanel from './CartPanel';
 import { cartPieces, resolveCart, shortfall, type CartSummary } from './cartModel';
-import { addToCart, CART_STORAGE_REFUSED, cartAccount, MAX_LINE_QUANTITY, removeFromCart, setCartQuantity, useCart } from './cartStore';
+import {
+  addToCart,
+  CART_STORAGE_REFUSED,
+  cartAccount,
+  MAX_LINE_QUANTITY,
+  removeFromCart,
+  setCartQuantity,
+  useCart,
+} from './cartStore';
 import { balanceOf, runCheckout } from './checkout';
-import ShopItemCard, { ShopItemCardSkeleton, type ItemAction } from './ShopItemCard';
+import ShopItemCard, { type ItemAction } from './ShopItemCard';
 
 const loadCartSheet = () => import('@/components/Sheet');
 const Sheet = dynamic(loadCartSheet, { ssr: false, loading: () => null });
-const warmCartSheet = () => { void loadCartSheet().catch(() => {}); };
+const warmCartSheet = () => {
+  void loadCartSheet().catch(() => {});
+};
 
 /** 金币明细, the account's coin ledger (D2's screen under /tasks): where a purchase is recorded. */
 const TRANSACTIONS_HREF = '/tasks/coins';
@@ -50,9 +60,6 @@ interface SheetView {
   balance: number | null;
   busy: boolean;
 }
-
-/** How many placeholder cards a first load shows: a row and a half at every column count. */
-const SKELETON_CARDS = 6;
 
 /**
  * Whether the column is wide enough to dock the cart. The layout itself is CSS (a container
@@ -140,7 +147,13 @@ export default function ShopScreen() {
      is busy or leaving. */
   const itemsFailed = items === undefined && read.error !== undefined;
   const sheetLive = sheetOpen && !busy && Boolean(account) && !docked;
-  const [sheetView, setSheetView] = useState<SheetView>({ summary, itemsFailed, storedLines: lines.length, balance, busy });
+  const [sheetView, setSheetView] = useState<SheetView>({
+    summary,
+    itemsFailed,
+    storedLines: lines.length,
+    balance,
+    busy,
+  });
   if (
     sheetLive &&
     (sheetView.summary !== summary ||
@@ -158,11 +171,11 @@ export default function ShopScreen() {
       : sheetView;
 
   const actionFor = (item: ShopItem): ItemAction => {
-    if (item.stock !== null && item.stock <= 0) return { kind: 'sold-out' };
+    if (item.stock <= 0) return { kind: 'sold-out' };
     if (!token || !account) return { kind: 'sign-in', onSignIn: () => openAuth('login') };
     /* A stock the shop did not state is no limit but the cart's own (G2-023): the checkout's
        answer is the backend's to give. */
-    const limit = item.stock ?? MAX_LINE_QUANTITY;
+    const limit = Math.min(item.stock, MAX_LINE_QUANTITY);
     const inCart = lines.find((line) => line.id === item.id)?.quantity ?? 0;
     if (inCart >= limit) return { kind: 'full' };
     return {
@@ -253,11 +266,13 @@ export default function ShopScreen() {
   let content: React.ReactNode;
   if (!ready || (items === undefined && read.error === undefined)) {
     content = (
-      <div data-page-loading className="grid grid-cols-2 gap-3 @xl/items:grid-cols-3 @3xl/items:grid-cols-4">
-        {Array.from({ length: SKELETON_CARDS }, (_, index) => (
-          <ShopItemCardSkeleton key={index} index={index} />
-        ))}
-      </div>
+      <PageLoadingIndicator
+        size="page"
+        indicatorSize="lg"
+        holdFooter
+        delay={!ready ? 160 : 0}
+        label={!ready ? '正在读取登录状态…' : '正在加载商品…'}
+      />
     );
   } else if (items === undefined) {
     content = (
@@ -269,14 +284,7 @@ export default function ShopScreen() {
       />
     );
   } else if (items.length === 0) {
-    content = (
-      <EmptyState
-        size="pane"
-        icon={<MdStorefront size={ICON.display} />}
-        title="暂无在售商品"
-        description="新的商品上架后会显示在这里"
-      />
-    );
+    content = <EmptyState size="pane" icon={<MdStorefront size={ICON.display} />} title="暂无在售商品" />;
   } else {
     content = (
       /* Named by the section's heading, not twice. */
@@ -301,7 +309,6 @@ export default function ShopScreen() {
     <div ref={columnRef} className="@container/shop mx-auto w-full max-w-7xl">
       <PageHeader
         title="金币商店"
-        subtitle={ready && !token ? '登录后即可用金币兑换商品' : undefined}
         actions={
           token ? (
             /* One block, which below the column's md step (28rem) is as wide as the column, so it
@@ -321,14 +328,15 @@ export default function ShopScreen() {
                       320 a longer balance put 金币明细 on a third line (132px against 84). */}
                   <span>
                     <span className="@max-[21rem]/shop:sr-only">我的金币：</span>
-                    <span className="text-title-m-emphasized text-on-surface tabular-nums">{formatExactCount(balance)}</span>
+                    <span className="text-title-m-emphasized text-on-surface tabular-nums">
+                      {formatExactCount(balance)}
+                    </span>
                   </span>
                 </span>
               )}
-              <Link scroll={false} href={TRANSACTIONS_HREF} className={buttonClasses({ variant: 'text' })}>
-                <MdReceiptLong aria-hidden="true" />
+              <ButtonLink href={TRANSACTIONS_HREF} variant="text" icon={<MdReceiptLong />}>
                 金币明细
-              </Link>
+              </ButtonLink>
             </div>
           ) : ready ? (
             <Button variant="filled" onClick={() => openAuth('login')}>
@@ -351,7 +359,11 @@ export default function ShopScreen() {
           /* Docked beside the items on a wide column; below the step it is the sheet's. The card
              follows its content as lines come and go (`CartPanel`'s own box). */
           <aside aria-labelledby={dockedHeadingId} className="sticky top-6 hidden w-80 shrink-0 @4xl/shop:block">
-            <Card variant="filled" padding="md">
+            <Card
+              variant="filled"
+              padding="md"
+              className="flex max-h-[calc(100dvh-var(--app-chrome-bottom)-3rem)] flex-col"
+            >
               <CartPanel
                 summary={summary}
                 itemsFailed={itemsFailed}
@@ -364,7 +376,7 @@ export default function ShopScreen() {
                   <h2
                     ref={dockedHeadingRef}
                     id={dockedHeadingId}
-                    className="mb-1 flex items-center gap-2 text-title-m text-on-surface"
+                    className="mb-1 flex shrink-0 items-center gap-2 text-title-m text-on-surface"
                   >
                     <MdShoppingCart size={ICON.standard} className="text-on-surface-variant" aria-hidden="true" />
                     购物车

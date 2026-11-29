@@ -1,0 +1,24 @@
+name: Setup Node, Bun and dependencies
+description: Installs Node (from .nvmrc), Bun, restores the Bun cache, and installs dependencies from bun.lock.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version-file: '.nvmrc'
+
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: '1.4.2'
+
+    - name: Cache bun downloads
+      uses: actions/cache@v4
+      with:
+        path: ~/.bun/install/cache
+        key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+        restore-keys: bun-${{ runner.os }}-
+
+    - name: Install
+      shell: bash
+      run: bun install --frozen-lockfile

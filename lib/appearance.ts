@@ -7,14 +7,13 @@
  * shape: a stored setting that may say "follow the system", a resolved value on `<html>` as an
  * attribute or a class, a cookie so the server puts it there before first paint, and a
  * subscription so the app bar glyph and /settings dropdowns cannot disagree. Three stay on the
- * device — the scheme, the motion tier and the speed describe the device, not the person (the
- * original front end never synced `darkMode`). The palette follows the account, as the original
- * front end's `theme` did, and 配色方案 and the custom palette's 副色相 travel with it — they are
- * part of what "my theme" means: `lib/settingsSync.ts` notices a new stored choice through this
- * module's subscription and writes it, and on sign-in commits the account's through
+ * device — the scheme, the motion tier and the speed describe the device, not the person. The
+ * palette follows the account (`theme`), and 配色方案 and the custom palette's 副色相 travel with
+ * it — they are part of what "my theme" means: `lib/settingsSync.ts` notices a new stored choice
+ * through this module's subscription and writes it, and on sign-in commits the account's through
  * `commitPalette` / `commitCustomPalette` / `commitPaletteHues` — this module stays the only
- * writer of the keys. 入场动画 follows the account too, as the original front end's
- * `introAnimationEnabled` (its registry entry, in `lib/mascot/settings.ts`, commits through
+ * writer of the keys. 入场动画 follows the account too (`introAnimationEnabled` /
+ * `introAnimationBlocking`, registered in `lib/mascot/settings.ts`, committing through
  * `commitEntranceMode`).
  * **Read the root, not the store:** `motionTier()`, `currentPalette()`, `entranceMotion()`
  * and `entranceMode()` read the `<html>` attribute, not localStorage — that is what the CSS is
@@ -26,20 +25,43 @@ import { flushSync } from 'react-dom';
 
 import { COOKIE_KEYS, LS_KEYS, MEDIA } from './constants';
 import {
-  MOTION_SPEEDS, MOTION_SPEED_SCALE, formatMotionCustom, motionCustomStyle, motionPreset,
-  parseMotionCustom, type MotionCategory, type MotionCustomSpeeds, type MotionSpeed,
-  MOTION_CATEGORIES, isMotionTier, motionEffectPreset, parseMotionEffects, formatMotionEffects,
-  motionEffectsAttributes, motionEffectsStyle, type MotionCustomEffects, type MotionMode, type MotionTier,
+  MOTION_SPEEDS,
+  MOTION_SPEED_SCALE,
+  formatMotionCustom,
+  motionCustomStyle,
+  motionPreset,
+  parseMotionCustom,
+  type MotionCategory,
+  type MotionCustomSpeeds,
+  type MotionSpeed,
+  MOTION_CATEGORIES,
+  isMotionTier,
+  motionEffectPreset,
+  parseMotionEffects,
+  formatMotionEffects,
+  motionEffectsAttributes,
+  motionEffectsStyle,
+  type MotionCustomEffects,
+  type MotionMode,
+  type MotionTier,
 } from './motionPreferences';
 export { MOTION_SPEED_SCALE } from './motionPreferences';
 export type { MotionSpeed, MotionTier } from './motionPreferences';
 import {
   CUSTOM_PALETTE,
   DEFAULT_PALETTE,
+  DEFAULT_SKY_PHASE,
   PALETTES,
+  SKY_LABEL,
+  SKY_PALETTE,
+  SKY_PHASES,
   isPaletteId,
+  isSkyPhaseId,
   type PaletteId,
+  type SkyPhaseEntry,
+  type SkyPhaseId,
 } from './generated/themeColors';
+import { skyPhaseAt, skyPhaseEntry } from './skyPalette';
 import {
   formatCustomSpec,
   packTones,
@@ -56,8 +78,30 @@ import {
   type ThemeFace,
 } from './paletteSpec';
 
-export { CUSTOM_PALETTE, DEFAULT_PALETTE, PALETTES, packTones, unpackCustomTones };
-export type { AccentChoice, CustomSpec, CustomTones, FaceScheme, PaletteHues, PaletteId, PaletteTone, ThemeFace };
+export {
+  CUSTOM_PALETTE,
+  DEFAULT_PALETTE,
+  DEFAULT_SKY_PHASE,
+  PALETTES,
+  SKY_LABEL,
+  SKY_PALETTE,
+  SKY_PHASES,
+  isSkyPhaseId,
+  packTones,
+  unpackCustomTones,
+};
+export type {
+  AccentChoice,
+  CustomSpec,
+  CustomTones,
+  FaceScheme,
+  PaletteHues,
+  PaletteId,
+  PaletteTone,
+  SkyPhaseEntry,
+  SkyPhaseId,
+  ThemeFace,
+};
 
 export type ColorScheme = 'light' | 'dark';
 export type SchemeSetting = ColorScheme | 'system';
@@ -140,8 +184,7 @@ export function readMotionSpeed(): MotionSpeed {
 
 /* --- Resolving `system` ------------------------------------------------- */
 
-const matches = (query: string) =>
-  typeof window !== 'undefined' && window.matchMedia(query).matches;
+const matches = (query: string) => typeof window !== 'undefined' && window.matchMedia(query).matches;
 
 export const systemPrefersDark = () => matches(MEDIA.dark);
 export const systemPrefersReducedMotion = () => matches(MEDIA.reducedMotion);
@@ -167,9 +210,20 @@ export function currentPalette(): PaletteId {
   return isPaletteId(value) ? value : DEFAULT_PALETTE;
 }
 
+/** Whether light/dark scheme switching is locked by the active palette (`sky` owns its scheme). */
+export function isSchemeLocked(palette: PaletteId = currentPalette()): boolean {
+  return palette === SKY_PALETTE;
+}
+
+/** Active 天空 time-of-day phase on `<html>`, falling back to the local clock when unset. */
+export function currentSkyPhase(): SkyPhaseId {
+  const value = root()?.dataset.skyPhase;
+  return isSkyPhaseId(value) ? value : skyPhaseAt().id;
+}
+
 /** The seed behind the custom palette, or null when none is installed — read off `<html>` like
  * `currentPalette`: the attribute is what the injected `<style>` was built from, so it is what is
- * painted. Non-null even while another theme is in force (the eleventh tile's data). */
+ * painted. Non-null even while another theme is in force (the custom tile's data). */
 export function currentCustomSeed(): string | null {
   return root()?.dataset.paletteSeed ?? null;
 }
@@ -302,9 +356,53 @@ export function applyScheme(scheme: ColorScheme) {
 export function applyPalette(id: PaletteId) {
   const el = root();
   if (!el) return;
+  const wasSky = el.dataset.palette === SKY_PALETTE || 'skyPhase' in el.dataset;
   el.dataset.palette = id;
   writeCookie(COOKIE_KEYS.palette, id);
+  if (id === SKY_PALETTE) {
+    const phase = skyPhaseAt();
+    el.dataset.skyPhase = phase.id;
+    el.classList.toggle('dark', phase.scheme === 'dark');
+    writeCookie(COOKIE_KEYS.skyPhase, phase.id);
+    writeCookie(COOKIE_KEYS.darkMode, String(phase.scheme === 'dark'));
+    applyThemeColorMeta(SKY_PALETTE, phase.scheme, phase.id);
+    return;
+  }
+  delete el.dataset.skyPhase;
+  if (wasSky) {
+    const restored = resolveScheme(readSchemeSetting());
+    el.classList.toggle('dark', restored === 'dark');
+    writeCookie(COOKIE_KEYS.darkMode, String(restored === 'dark'));
+    applyThemeColorMeta(id, restored);
+    return;
+  }
   applyThemeColorMeta(id, currentScheme());
+}
+
+/** Update the active 天空 phase and its locked scheme on `<html>`. No-op outside `sky`. */
+export function applySkyPhase(phaseId: SkyPhaseId) {
+  const el = root();
+  if (!el || currentPalette() !== SKY_PALETTE) return;
+  const phase = skyPhaseEntry(phaseId);
+  el.dataset.skyPhase = phase.id;
+  el.classList.toggle('dark', phase.scheme === 'dark');
+  writeCookie(COOKIE_KEYS.skyPhase, phase.id);
+  writeCookie(COOKIE_KEYS.darkMode, String(phase.scheme === 'dark'));
+  applyThemeColorMeta(SKY_PALETTE, phase.scheme, phase.id);
+}
+
+/** Keep SSR sky cookies aligned after the pre-paint script corrected the phase on cold load. */
+export function syncSkyPhaseCookies() {
+  if (currentPalette() !== SKY_PALETTE) return;
+  const phase = skyPhaseEntry(currentSkyPhase());
+  writeCookie(COOKIE_KEYS.palette, SKY_PALETTE);
+  writeCookie(COOKIE_KEYS.skyPhase, phase.id);
+  writeCookie(COOKIE_KEYS.darkMode, String(phase.scheme === 'dark'));
+}
+
+/** Notify `useSkyPhase` subscribers across hour boundaries while another palette is active. */
+export function notifySkyClock() {
+  emit();
 }
 
 /**
@@ -425,10 +523,12 @@ export function applyEntranceMode(mode: EntranceMode) {
  * palette is not in `PALETTES`, so it reads the tones `applyCustomPalette` parked on `<html>`;
  * the `?? PALETTES[0]` fallback guards unknown ids.
  */
-export function applyThemeColorMeta(id: PaletteId, scheme: ColorScheme) {
-  const custom = id === CUSTOM_PALETTE ? currentCustomTones() : null;
+export function applyThemeColorMeta(id: PaletteId, scheme: ColorScheme, skyPhase?: SkyPhaseId) {
   const color =
-    custom?.[scheme].primary ?? (PALETTES.find((p) => p.id === id) ?? PALETTES[0])[scheme].primary;
+    id === SKY_PALETTE
+      ? skyPhaseEntry(skyPhase ?? currentSkyPhase()).primary
+      : ((id === CUSTOM_PALETTE ? currentCustomTones()?.[scheme].primary : null) ??
+        (PALETTES.find((p) => p.id === id) ?? PALETTES[0])[scheme].primary);
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
     meta.removeAttribute('media');
     meta.content = color;
@@ -451,8 +551,7 @@ function emit() {
    than `addEventListener` had — masked today because the app-shell subscriber never unmounts, but a
    count returning to zero would leak a retained query per cycle. */
 let mediaCache: MediaQueryList[] | null = null;
-const systemMedia = () =>
-  (mediaCache ??= [window.matchMedia(MEDIA.dark), window.matchMedia(MEDIA.reducedMotion)]);
+const systemMedia = () => (mediaCache ??= [window.matchMedia(MEDIA.dark), window.matchMedia(MEDIA.reducedMotion)]);
 
 function subscribe(onChange: () => void) {
   listeners.add(onChange);
@@ -498,6 +597,7 @@ export function setMotionScaleListener(fn: (scale: number) => void) {
    snapshots a frame where only one has. --- */
 
 export function commitScheme(setting: SchemeSetting) {
+  if (isSchemeLocked()) return;
   writeStored(LS_KEYS.followSystemScheme, String(setting === 'system'));
   if (setting !== 'system') writeStored(LS_KEYS.darkMode, String(setting === 'dark'));
   applyScheme(resolveScheme(setting));
@@ -507,6 +607,12 @@ export function commitScheme(setting: SchemeSetting) {
 export function commitPalette(id: PaletteId) {
   writeStored(LS_KEYS.palette, id);
   applyPalette(id);
+  flushSync(emit);
+}
+
+export function commitSkyPhase(phaseId: SkyPhaseId) {
+  if (currentPalette() !== SKY_PALETTE) return;
+  applySkyPhase(phaseId);
   flushSync(emit);
 }
 
@@ -550,8 +656,12 @@ export function recoverCustomPalette(): void {
     .then(({ resolveCustomPalette }) => resolveCustomPalette(spec))
     .then((install) => {
       /* The user may have picked another palette while the chunk was on its way. */
-      if (!install || readStored(LS_KEYS.palette) !== CUSTOM_PALETTE
-        || !sameCustomSpec(parseCustomSpec(readStored(LS_KEYS.paletteCustom)), spec)) return;
+      if (
+        !install ||
+        readStored(LS_KEYS.palette) !== CUSTOM_PALETTE ||
+        !sameCustomSpec(parseCustomSpec(readStored(LS_KEYS.paletteCustom)), spec)
+      )
+        return;
       commitCustomPalette(install);
     })
     .catch(() => {
@@ -610,9 +720,9 @@ export const useSchemeSetting = () => useAppearance(readSchemeSetting, 'system' 
 /** `serverValue` is the scheme the server painted, when the caller knows it (the app bar gets it
  *  from the cookie), so a glyph that follows the scheme renders the same on both sides of
  *  hydration instead of correcting itself after it. */
-export const useScheme = (serverValue: ColorScheme = 'light') =>
-  useAppearance(currentScheme, serverValue);
-export const usePalette = () => useAppearance(currentPalette, DEFAULT_PALETTE);
+export const useScheme = (serverValue: ColorScheme = 'light') => useAppearance(currentScheme, serverValue);
+export const usePalette = (serverValue: PaletteId = DEFAULT_PALETTE) => useAppearance(currentPalette, serverValue);
+export const useSkyPhase = (serverValue: SkyPhaseId = DEFAULT_SKY_PHASE) => useAppearance(currentSkyPhase, serverValue);
 export const useCustomSeed = () => useAppearance(currentCustomSeed, null as string | null);
 export const useCustomAccent = () => useAppearance(currentCustomAccent, null as AccentChoice);
 export const useCustomTonesRaw = () => useAppearance(currentCustomTonesRaw, null as string | null);
@@ -622,7 +732,8 @@ export const useMotionSpeed = () => useAppearance(motionSpeed, 'default' as Moti
 export const useMotionCustom = () => parseMotionCustom(useAppearance(currentMotionCustomRaw, ''));
 export const useMotionEffects = () => parseMotionEffects(useAppearance(currentMotionEffectsRaw, ''));
 export const useMotionMode = () => useAppearance(motionMode, 'standard' as MotionMode);
-export const useMotionEnabled = () => useAppearance(() => MOTION_CATEGORIES.some(({ id }) => motionTier(id) !== 'off'), true);
+export const useMotionEnabled = () =>
+  useAppearance(() => MOTION_CATEGORIES.some(({ id }) => motionTier(id) !== 'off'), true);
 export const useMotionScale = (category: MotionCategory) => useAppearance(() => motionScale(category), 1);
 export const useEntranceMotion = () => useAppearance(entranceMotion, true);
 export const useEntranceMode = () => useAppearance(entranceMode, DEFAULT_ENTRANCE_MODE);
@@ -633,9 +744,9 @@ export const useEntranceMode = () => useAppearance(entranceMode, DEFAULT_ENTRANC
  * fresher. Server value `standard` matches the CSS, which only opts out under an attribute the
  * server sets, so the first paint cannot disagree.
  */
-export const useMotionTier = (category: MotionCategory = 'feedback') => useAppearance(() => motionTier(category), 'standard' as MotionTier);
+export const useMotionTier = (category: MotionCategory = 'feedback') =>
+  useAppearance(() => motionTier(category), 'standard' as MotionTier);
 
 /** `version` is exported for tests and for a dev-tools panel; nothing in the app reads it. */
 export const appearanceVersion = () => version;
 export { subscribe as subscribeAppearance };
-

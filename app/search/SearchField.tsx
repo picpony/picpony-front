@@ -1,14 +1,6 @@
 'use client';
 
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type FormEvent,
-  type KeyboardEvent,
-} from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { MdClose, MdDeleteSweep, MdHistory, MdImageSearch, MdSearch, MdWarningAmber } from 'react-icons/md';
 import Button from '@/components/Button';
 import IconButton from '@/components/IconButton';
@@ -25,10 +17,7 @@ import { useCombobox } from '@/lib/useCombobox';
 import { cn } from '@/lib/utils';
 import { clearSearchHistory, readSearchHistory } from './searchHistory';
 
-type FieldOption =
-  | { kind: 'recent'; query: string }
-  | { kind: 'clear-recent' }
-  | { kind: 'tag'; tag: TagSuggestion };
+type FieldOption = { kind: 'recent'; query: string } | { kind: 'clear-recent' } | { kind: 'tag'; tag: TagSuggestion };
 
 /** The separators between the terms a suggestion can replace — a comma, or an operator. */
 const SEPARATORS = /(?:,|，| OR | AND |\|\||&&|\n)/gi;
@@ -51,7 +40,9 @@ function termAt(value: string, caret: number) {
 
 /** What to ask the dictionary for: two characters of Latin text, or one of Chinese. */
 function keywordAt(value: string, caret: number): string {
-  const tag = termAt(value, caret).tag.replace(/["()[\]{}*]/g, '').trim();
+  const tag = termAt(value, caret)
+    .tag.replace(/["()[\]{}*]/g, '')
+    .trim();
   return tag.length >= 2 || hasCjk(tag) ? tag : '';
 }
 
@@ -108,7 +99,9 @@ export default function SearchField({
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const read = useResource(tagSuggestions, keyword ? { keyword } : SKIP, { keepPrevious: 'search-field' });
+  const read = useResource(tagSuggestions, keyword ? { keyword } : SKIP, {
+    keepPrevious: 'search-field',
+  });
   const empty = value.trim() === '';
   const suggestions = keyword ? read.data : undefined;
 
@@ -202,8 +195,11 @@ export default function SearchField({
        list, when open, has already taken the key. Never during a composition: an IME's
        cancel arrives as Escape. */
     if (
-      event.key === 'Escape' && !event.defaultPrevented && value &&
-      !event.nativeEvent.isComposing && event.keyCode !== 229
+      event.key === 'Escape' &&
+      !event.defaultPrevented &&
+      value &&
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229
     ) {
       event.preventDefault();
       clearTimeout(timer.current);
@@ -274,7 +270,13 @@ export default function SearchField({
                   onClick={clear}
                 />
               )}
-              <IconButton variant="standard" onClick={onImageSearch} aria-label="以图搜图" icon={<MdImageSearch />} />
+              <IconButton
+                variant="standard"
+                onClick={onImageSearch}
+                aria-label="以图搜图"
+                icon={<MdImageSearch />}
+                className={value ? 'max-sm:hidden' : undefined}
+              />
               <Button type="submit" variant="filled" icon={<MdSearch />} responsiveLabel>
                 搜索
               </Button>
@@ -293,7 +295,13 @@ export default function SearchField({
       >
         {options.map((option, index) => (
           <div
-            key={option.kind === 'tag' ? `tag:${option.tag.en}` : option.kind === 'recent' ? `recent:${option.query}` : 'clear'}
+            key={
+              option.kind === 'tag'
+                ? `tag:${option.tag.en}`
+                : option.kind === 'recent'
+                  ? `recent:${option.query}`
+                  : 'clear'
+            }
             {...box.getOptionProps(index)}
             className={cn(ROW.className, box.optionClassName(index))}
           >

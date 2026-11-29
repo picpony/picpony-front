@@ -3,7 +3,6 @@
 import { forwardRef, type ButtonHTMLAttributes } from 'react';
 import { MdArrowBack } from 'react-icons/md';
 import IconButton from './IconButton';
-import { ICON } from '@/lib/icons';
 
 type DetailBackProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   passive?: boolean;
@@ -22,9 +21,8 @@ type DetailBackProps = ButtonHTMLAttributes<HTMLButtonElement> & {
  * too large for the corners to read as one curve inside another) — they are neighbours, and 12dp
  * is the shape table's step for a square icon button.
  *
- * A touch screen has no hover, so a finger only ever sees the quiet disc. That is the intent
- * rather than a gap in it: the morph is a reward for a pointer that has committed, and what a
- * finger gets is the form that stays out of the picture's way.
+ * Touch keeps the quiet material and uses the shared icon-button pressed corner. A held press
+ * owns that corner for mouse input too, including while the pointer leaves and re-enters.
  *
  * Icon-only is the M3 back affordance; the label survives as the accessible name
  * and the tooltip. The container, state layer and elevation step come from
@@ -47,7 +45,7 @@ const DetailBack = forwardRef<HTMLButtonElement, DetailBackProps>(function Detai
   {
     passive = false,
     className = '',
-    title = '返回图库 (Esc)',
+    title = '返回图片列表（Esc）',
     tabIndex,
     onMouseDown,
     'aria-label': ariaLabel = '返回图片列表',
@@ -69,13 +67,14 @@ const DetailBack = forwardRef<HTMLButtonElement, DetailBackProps>(function Detai
          corner outranks the shape axis (`HAS_RADIUS`), which is not what a morph wants. */
       variant="quiet"
       size="md"
-      icon={<MdArrowBack size={ICON.standard} aria-hidden="true" />}
+      icon={<MdArrowBack aria-hidden="true" />}
       title={title}
       tabIndex={passive ? -1 : tabIndex}
       aria-label={ariaLabel}
       aria-hidden={passive ? true : ariaHidden}
-      // A copy riding along on a hero flight must not spawn its own wave.
-      data-ripple={passive ? undefined : ''}
+      // A copy riding along on a hero flight must not spawn its own wave; live keeps `inner` so
+      // `IconButton`'s 48px `touch-target` pseudo-element is never clipped.
+      data-ripple={passive ? undefined : 'inner'}
       className={className}
     />
   );

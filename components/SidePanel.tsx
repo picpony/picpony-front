@@ -1,6 +1,6 @@
 'use client';
 /* `'use no memo'` for the same reason `Sheet` carries it: this component passes a hand-tuned
-   `useGSAP` dependency list and deliberately omits `revertOnUpdate`. */'use no memo';
+   `useGSAP` dependency list and deliberately omits `revertOnUpdate`. */ 'use no memo';
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -10,14 +10,8 @@ import { motionTier } from '@/lib/appearance';
 import { SPRING_MS } from '@/lib/spring';
 import { cn } from '@/lib/utils';
 import IconButton from './IconButton';
-import {
-  useExitAnimation,
-  useOverlayLayer,
-  useMounted,
-  useScrollLock,
-  OverlayLayerContext,
-} from '@/lib/overlay';
-import { ICON } from '@/lib/icons';
+import ScrollArea from './ScrollArea';
+import { useExitAnimation, useOverlayLayer, useMounted, useScrollLock, OverlayLayerContext } from '@/lib/overlay';
 
 interface SidePanelProps {
   isOpen: boolean;
@@ -32,6 +26,8 @@ interface SidePanelProps {
   /** Whether the system/browser Back closes the panel (`lib/historyLayers.ts`). On by default. */
   closeOnBack?: boolean;
   bodyClassName?: string;
+  /** Disable scrolling on the panel body when an inner child owns scrolling. */
+  bodyScrollable?: boolean;
   className?: string;
   /** Drops the ✕ — for a panel whose body already carries its dismiss. */
   hideCloseButton?: boolean;
@@ -39,7 +35,8 @@ interface SidePanelProps {
   onExited?: () => void;
 }
 
-/** Must match the exit tween below — the panel stays mounted this long. */
+/** The longest exit clock — the scrim's DefaultEffects fade (the panel leaves sooner, on
+ * FastEffects) — so the panel stays mounted until both have gone. */
 const EXIT_MS = SPRING_MS.defaultEffects;
 
 /**
@@ -49,9 +46,9 @@ const EXIT_MS = SPRING_MS.defaultEffects;
  *
  * - **Shape.** `rounded-l-2xl` (28dp) on the two corners facing the page, none on the
  *   two flush with the screen edge.
- * - **Motion.** `default-effects` both directions and on the scrim — a panel travelling
- *   on a position is component motion, and *effects* rather than spatial because one
- *   that overshoots on the way out bounces back into view. The travel is the whole
+ * - **Motion.** The bottom sheet's Compose pair: it arrives on **DefaultSpatial** (its
+ *   overshoot past the right edge lands on `edge-skirt-r`) and leaves on **FastEffects**;
+ *   the scrim fades on DefaultEffects. The travel is the whole
  *   statement of which edge it belongs to, so even the reduced tier keeps it, exactly
  *   as the bottom sheet keeps its rise. GSAP owns the transform for the whole lifetime,
  *   as the sheet's does.
@@ -76,6 +73,7 @@ export default function SidePanel({
   closeOnEscape = true,
   closeOnBack = true,
   bodyClassName = '',
+  bodyScrollable = true,
   className = '',
   hideCloseButton = false,
   onExited,
@@ -95,7 +93,9 @@ export default function SidePanel({
   const placedPanel = useRef<HTMLDivElement | null>(null);
   const enterFrame = useRef(0);
   const scrimRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const pressOnScrim = useRef(false);
   const titleId = useId();
 
   useScrollLock(isOpen);
@@ -141,9 +141,14 @@ export default function SidePanel({
 
       const start = contextSafe!(() => {
         enterFrame.current = 0;
-        gsap.to(panel, { x: isOpen ? 0 : '100%', ...spring('defaultEffects', 'overlay'), overwrite: true });
-        if (scrim)
-          gsap.to(scrim, { opacity: isOpen ? 1 : 0, ...spring('defaultEffects', 'overlay'), overwrite: true });
+        /* Compose's pair (`BottomSheet.kt` / the side sheet): the panel arrives on DefaultSpatial
+           (`showMotion`) — its ~1.5% overshoot lands on the edge skirt, never a gap — and leaves
+           on FastEffects (`hideMotion`). The scrim fades on DefaultEffects both ways, as
+           `ModalBottomSheet`'s `ScrimAlphaAnimation`. */
+        const timing = isOpen ? spring('defaultSpatial', 'overlay') : spring('fastEffects', 'overlay');
+        const scrimTiming = spring('defaultEffects', 'overlay');
+        gsap.to(panel, { x: isOpen ? 0 : '100%', ...timing, overwrite: true });
+        if (scrim) gsap.to(scrim, { opacity: isOpen ? 1 : 0, ...scrimTiming, overwrite: true });
       });
       if (isOpen) enterFrame.current = requestAnimationFrame(start);
       else start();
@@ -152,77 +157,102 @@ export default function SidePanel({
   );
   useEffect(() => () => cancelAnimationFrame(enterFrame.current), []);
 
+  useEffect(() => {
+    if (!mounted || !rendering) return;
+    const body = bodyRef.current;
+    if (!body) return;
+    const update = () => headerRef.current?.toggleAttribute('data-divided', body.scrollTop > 0);
+    body.addEventListener('scroll', update, { passive: true });
+    update();
+    return () => body.removeEventListener('scroll', update);
+  }, [mounted, rendering, title, hideCloseButton]);
+
   if (!mounted || !rendering) return null;
 
   const hasHeader = Boolean(title) || !hideCloseButton;
 
   return createPortal(
     <OverlayLayerContext.Provider value={layer}>
-    <div
-      style={layer.depth ? { zIndex: `calc(var(--z-dialog) + ${layer.depth})` } : undefined}
-      /* A side sheet is a dialog docked to the right edge, so it shares the dialog
+      <div
+        style={layer.depth ? { zIndex: `calc(var(--z-dialog) + ${layer.depth})` } : undefined}
+        /* A side sheet is a dialog docked to the right edge, so it shares the dialog
          layer — see the stacking-order block in globals.css. */
-      className={cn('fixed inset-0 flex z-dialog')}
-      /* `inert` while leaving — the panel outlives its own `isOpen` so the exit
+        className={cn('fixed inset-0 flex z-dialog')}
+        /* A drag selection that starts inside the panel and releases on the scrim must not dismiss it. */
+        onPointerDown={(event) => {
+          pressOnScrim.current = event.target === scrimRef.current;
+        }}
+        /* `inert` while leaving — the panel outlives its own `isOpen` so the exit
          tween has a target, as on `Modal` and `Sheet`. */
-      inert={!isOpen}
-    >
-      <div
-        ref={scrimRef}
-        className="bg-scrim-veil absolute inset-0"
-        onClick={closeOnOverlayClick ? handleClose : undefined}
-      />
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={title ? titleId : undefined}
-        aria-label={title ? undefined : (ariaLabel ?? '对话框')}
-        tabIndex={-1}
-        className={cn(
-          'relative ml-auto flex h-dvh w-full max-w-md flex-col overflow-hidden focus-visible:outline-hidden',
-          'bg-surface-container-low text-on-surface rounded-l-2xl shadow-e1',
-          className,
-        )}
+        inert={!isOpen}
       >
-        {hasHeader && (
-          <div className="flex shrink-0 items-center justify-between gap-4 pr-2 pl-6 pt-3 pb-1">
-            {title ? (
-              <h2 id={titleId} className="text-title-l min-w-0 wrap-anywhere text-on-surface">
-                {title}
-              </h2>
-            ) : (
-              <span />
-            )}
-            {!hideCloseButton && (
-              <IconButton
-                onClick={handleClose}
-                aria-label="关闭"
-                dismiss
-                className="hover:text-on-surface"
-                icon={<MdClose size={ICON.standard} />}
-              />
-            )}
-          </div>
-        )}
         <div
-          ref={bodyRef}
-          /* `data-app-scroll-container`, like `Modal`'s and `Sheet`'s bodies: this is
-             the box that scrolls, so anything inside that wants to scroll to an
-             element has to find this rather than the page behind the panel. */
-          data-app-scroll-container
+          ref={scrimRef}
+          className="bg-scrim-veil absolute inset-0"
+          onClick={
+            closeOnOverlayClick
+              ? () => {
+                  const started = pressOnScrim.current;
+                  pressOnScrim.current = false;
+                  if (started) handleClose();
+                }
+              : undefined
+          }
+        />
+        <div
+          ref={panelRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={title ? titleId : undefined}
+          aria-label={title ? undefined : (ariaLabel ?? '对话框')}
+          tabIndex={-1}
           className={cn(
-            'popover-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-y-contain',
-            bodyClassName || 'px-6 pb-4',
+            'relative ml-auto flex h-dvh w-full max-w-md flex-col overflow-hidden focus-visible:outline-hidden',
+            'bg-surface-container-low text-on-surface rounded-l-2xl edge-skirt-r forced-boundary',
+            className,
           )}
         >
-          {children}
-        </div>
-        {/* Docked to the screen edge, so the panel owns the home-indicator inset,
+          {hasHeader && (
+            <div
+              ref={headerRef}
+              className="relative flex shrink-0 items-center justify-between gap-4 pl-6 pr-[max(1rem,env(safe-area-inset-right))] pt-[max(1.25rem,env(safe-area-inset-top))] pb-2 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:transition-[background-color] after:spring-fast-effects data-divided:after:bg-outline-variant"
+            >
+              {title ? (
+                <h2 id={titleId} className="text-title-l min-w-0 wrap-anywhere text-on-surface">
+                  {title}
+                </h2>
+              ) : (
+                <span />
+              )}
+              {!hideCloseButton && <IconButton onClick={handleClose} aria-label="关闭" dismiss icon={<MdClose />} />}
+            </div>
+          )}
+          <ScrollArea
+            axis="both"
+            enabled={bodyScrollable}
+            className="os-slot-overlay flex min-h-0 flex-1 flex-col"
+            viewportRef={bodyRef}
+            /* `data-app-scroll-container`, like `Modal`'s and `Sheet`'s bodies: this is
+             the box that scrolls, so anything inside that wants to scroll to an
+             element has to find this rather than the page behind the panel. */
+            viewportProps={{ 'data-app-scroll-container': '' }}
+            viewportClassName={cn(
+              'popover-scrollbar min-h-0 flex-1',
+              bodyScrollable ? 'overflow-y-auto overscroll-y-contain' : 'overflow-hidden',
+              bodyClassName ||
+                cn(
+                  'pb-4 pl-6 pr-[max(1.5rem,env(safe-area-inset-right))]',
+                  hasHeader ? 'pt-2' : 'pt-[max(1.5rem,env(safe-area-inset-top))]',
+                ),
+            )}
+          >
+            {children}
+          </ScrollArea>
+          {/* Docked to the screen edge, so the panel owns the home-indicator inset,
             as the bottom sheet's dock does. */}
-        <div className="h-[max(1rem,env(safe-area-inset-bottom))] shrink-0" />
+          <div className="h-[max(1rem,env(safe-area-inset-bottom))] shrink-0" />
+        </div>
       </div>
-    </div>
     </OverlayLayerContext.Provider>,
     document.body,
   );

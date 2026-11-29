@@ -1,21 +1,33 @@
 'use client';
 
-import { createContext, lazy, Suspense, useCallback, useContext, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { MdClose } from 'react-icons/md';
+import {
+  createContext,
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { MdClose } from '@/components/icons/shell';
 import IconButton from './IconButton';
 import Modal from './Modal';
 import LottieIcon from './LottieIcon';
 import Logo from './Logo';
 import FollowHeight from './FollowHeight';
-import Spinner from '@/components/Spinner';
+import LoadingIndicator from '@/components/LoadingIndicator';
 import { cn } from '@/lib/utils';
 import { useMediaQuery } from '@/lib/hooks';
-import { ICON } from '@/lib/icons';
 import { MEDIA } from '@/lib/constants';
 
 // Modal owns focus, history and closing even while the form chunk is loading. Its body is
 // mounted only when shown, so the shell never loads the forms merely to provide openAuth.
 const AuthForms = lazy(() => import('./AuthForms'));
+/* Module scope: the React Compiler does not lower a dynamic `import()` inside a component. */
+const loadLoginArtwork = () => import('@/lib/lottie/login.json').then((m) => m.default);
 
 export type AuthView = 'login' | 'register' | 'reset';
 
@@ -41,7 +53,8 @@ export function useAuthModal() {
  * is accepted or the user explicitly starts over. No password is kept.
  */
 export interface PendingRegistration {
-  userId: number;
+  /** The backend's id for the code request (`verification`); a resend replaces it. */
+  verification: string;
   username: string;
   email: string;
 }
@@ -55,11 +68,11 @@ function readPendingRegistration(): PendingRegistration | null {
     const value = JSON.parse(raw) as Partial<PendingRegistration> | null;
     if (
       value &&
-      typeof value.userId === 'number' &&
+      typeof value.verification === 'string' &&
       typeof value.username === 'string' &&
       typeof value.email === 'string'
     ) {
-      return { userId: value.userId, username: value.username, email: value.email };
+      return { verification: value.verification, username: value.username, email: value.email };
     }
   } catch {
     // Storage can be disabled; the step then lasts as long as the page.
@@ -132,10 +145,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   /* Consumers open the dialog; its local view does not affect them. Keeping the actions stable
      avoids re-rendering the shell and the page beneath it on every open, close or view switch. */
-  const value = useMemo(
-    () => ({ openAuth, closeAuth, switchView }),
-    [openAuth, closeAuth, switchView],
-  );
+  const value = useMemo(() => ({ openAuth, closeAuth, switchView }), [openAuth, closeAuth, switchView]);
 
   return (
     <AuthContext.Provider value={value}>
@@ -243,13 +253,10 @@ function AuthModal({
       hideCloseButton
       // 整个窗口组件在验证码弹窗打开时缩小让位，带动画
       // 独立 scale 属性与 Modal 的 WAAPI transform 分开，保留嵌套弹层的层级反馈
-      panelClassName={cn(
-        'transition-[scale] spring-default-spatial',
-        captchaOpen ? 'scale-95' : 'scale-100',
-      )}
+      panelClassName={cn('transition-[scale] spring-default-spatial', captchaOpen ? 'scale-95' : 'scale-100')}
     >
       {/* 手机高度跟随内容自适应，桌面保持固定较高高度 */}
-      <div className="flex md:min-h-[640px]">
+      <div className="flex md:min-h-[min(40rem,calc(100dvh-3rem))]">
         <div
           aria-hidden="true"
           className="hidden md:flex md:w-3/5 items-center justify-center bg-surface-container-low"
@@ -259,15 +266,19 @@ function AuthModal({
           {artworkVisible && (
             <LottieIcon
               className="w-4/5 max-w-md"
-              load={() => import('@/lib/lottie/login.json').then((m) => m.default)}
+              load={loadLoginArtwork}
               /* 3257×2148, the composition's own box. Reserving it matters more here
                  than on /search: this pane is 60% of a 640px-tall dialog, so an
                  unreserved host let the form column decide the height and then
                  resized it when the chunk landed. */
               aspect={3257 / 2148}
-              /* The wordmark, which is what /about already falls back to under
-                 reduced motion — so this pane is never empty. */
-              fallback={<Logo className="h-auto w-2/3" />}
+              /* Keep the login illustration across every motion tier: below `standard`,
+                 hold its final frame statically instead of substituting the wordmark. */
+              staticMode="last-frame"
+              /* Explicit width: `LottieIcon` centres its fallback in a shrink-to-fit grid cell,
+                 so a percentage width on `.logo-mask` resolved to 0px while loading or if
+                 loading fails. */
+              fallback={<Logo className="h-auto w-56 max-w-full text-on-surface" interactive={false} />}
             />
           )}
         </div>
@@ -275,29 +286,31 @@ function AuthModal({
             pretty wrapping reaches every helper line under the fields, so no rule
             ends on a lone character. */}
         <div className="relative flex w-full flex-col p-6 text-pretty sm:p-8 md:w-2/5">
-          <IconButton
-            onClick={onClose}
-            aria-label="关闭"
-            dismiss
-            /* Where every dialog's ✕ sits: 16dp from the trailing edge, centred on the
-               first 32dp line (the same place `Modal`'s own header puts it). */
-            className="absolute right-4 top-5 z-10 hover:text-on-surface"
-            icon={<MdClose size={ICON.standard} />}
-          />
+          <div className="pointer-events-none sticky top-5 z-10 -mt-1 -mr-2 -mb-9 flex justify-end sm:top-7">
+            <IconButton
+              onClick={onClose}
+              aria-label="关闭"
+              dismiss
+              className="pointer-events-auto"
+              icon={<MdClose />}
+            />
+          </div>
           <FollowHeight className="my-auto">
             <div
               key={`${view}:${flow}`}
               /* A view switch owns this fade; opening the dialog already fades its panel. */
               className={cn(switched && 'animate-page-transition')}
             >
-              <Suspense fallback={
-                <div>
-                  <h2 id={headingId} tabIndex={-1} data-autofocus className="sr-only">
-                    {view === 'login' ? '登录' : view === 'register' ? '注册' : '找回密码'}
-                  </h2>
-                  <Spinner label="加载中" className="min-h-80" />
-                </div>
-              }>
+              <Suspense
+                fallback={
+                  <div className="flex min-h-72 items-center justify-center">
+                    <h2 id={headingId} tabIndex={-1} data-autofocus className="sr-only">
+                      {view === 'login' ? '登录' : view === 'register' ? '注册' : '找回密码'}
+                    </h2>
+                    <LoadingIndicator variant="contained" size="md" label="加载中" paused={!isOpen} delay={120} />
+                  </div>
+                }
+              >
                 <AuthForms {...shared} view={view} onSuccess={onClose} />
               </Suspense>
             </div>

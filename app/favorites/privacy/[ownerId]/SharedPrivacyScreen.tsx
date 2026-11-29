@@ -1,12 +1,11 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
-import { MdDownload, MdLock, MdLockOpen, MdNoEncryption, MdPersonOff } from 'react-icons/md';
+import { MdDownload, MdLock, MdLockOpen, MdPersonOff } from 'react-icons/md';
 import { useResource } from '@/lib/resource';
 import { sharedPrivacyFaves, userProfile } from '@/lib/resources';
-import { verifySharedPrivacyPassword, type SharedPrivacyAnswer } from '@/lib/api/favorites';
-import { apiErrorMessage, isAborted, isApiError, isNotFound, isRetryable } from '@/lib/api/errors';
+import { isPasswordMismatch, verifySharedPrivacyPassword, type SharedPrivacyAnswer } from '@/lib/api/favorites';
+import { apiErrorMessage, isAborted, isNotFound, isRetryable } from '@/lib/api/errors';
 import { clearImageSequence } from '@/lib/imageSequence';
 import { favoritesHref, settled } from '@/lib/favorites';
 import { useBackOrParent } from '@/lib/backNavigation';
@@ -20,14 +19,14 @@ import { formatCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
 import { cn } from '@/lib/utils';
 import Button from '@/components/Button';
-import Card from '@/components/Card';
+import ButtonLink from '@/components/ButtonLink';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import { Input } from '@/components/Input';
 import PageBack from '@/components/PageBack';
 import PageHeader from '@/components/PageHeader';
 import SignInRequired from '@/components/SignInRequired';
-import Skeleton from '@/components/Skeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { showToast } from '@/components/Toast';
 import { FaveGridView, useDeviceRules, useLocalFavePage } from '@/components/favorites/FaveGrid';
 import { GateCard } from '@/components/favorites/PrivacyForms';
@@ -43,29 +42,22 @@ async function openSharedSpace(token: string, ownerId: number, password: string,
   return sharedPrivacyFaves.read({ token, ownerId }, { force: true });
 }
 
-function GateSkeleton() {
+function GateSkeleton({ delay = 0 }: { delay?: number }) {
   return (
-    <div className={COLUMN} data-page-loading="">
-      <div className="mb-6 flex flex-col gap-2">
-        <Skeleton className="h-8 w-48" />
-      </div>
-      <Card variant="filled" padding="lg" className="mx-auto flex w-full max-w-md flex-col items-center gap-3">
-        <Skeleton className="size-12 rounded-full" />
-        <Skeleton className="h-6 w-40" />
-        <Skeleton className="mt-2 h-14 w-full" />
-      </Card>
+    <div className={COLUMN}>
+      <PageLoadingIndicator size="page" holdFooter delay={delay} label="正在加载隐私空间…" />
     </div>
   );
 }
 
 /**
- * Somebody's privacy space, shared with you — what a privacy share card opens and the original
- * front end's `#shared_privacy:<id>` links lead to. Signed in only (the original refused a
- * signed-out visitor before asking). It reads `get_shared_privacy_faves`; behind the owner's
- * password, it asks for it (`verify_shared_privacy_password`) and reads again.
+ * Somebody's privacy space, shared with you — what a privacy share card opens. Signed in only.
+ * It reads `GET /users/{ownerId}/privacy-favorites`; behind the owner's password, it asks for it
+ * (`POST /users/{ownerId}/privacy-unlocks`) and reads again.
  *
- * An owner who does not exist, an owner with no password set, a wrong password and a read that
- * failed are four different answers. The password is the owner's, not yours: the field asks no
+ * An owner who does not exist, a wrong password and a read that failed are three different
+ * answers. (Whether the owner has set a password at all the backend does not disclose: a space
+ * without one answers a password as wrong.) The password is the owner's, not yours: the field asks no
  * password manager to fill or keep it, and it is emptied once sent. The pictures are held in
  * memory only, like every read (signing out drops them all).
  */
@@ -79,7 +71,7 @@ export default function SharedPrivacyScreen({ ownerId }: { ownerId: number }) {
     return (
       <>
         {pageBack}
-        <GateSkeleton />
+        <GateSkeleton delay={160} />
       </>
     );
   }
@@ -88,7 +80,7 @@ export default function SharedPrivacyScreen({ ownerId }: { ownerId: number }) {
       <>
         {pageBack}
         <div className={COLUMN}>
-          <SignInRequired description="登录后即可查看对方分享给你的隐私空间" />
+          <SignInRequired fill description="登录后即可查看对方分享给你的隐私空间" />
         </div>
       </>
     );
@@ -108,18 +100,17 @@ export default function SharedPrivacyScreen({ ownerId }: { ownerId: number }) {
 
 /** Your own space's link, followed: it lives on /favorites, behind your own password. */
 function OwnSpace() {
-  const router = useRouter();
   const showPrivacy = useSyncedSetting('showPrivacyFaves');
   return (
     <EmptyState
       fill
       icon={<MdLock size={ICON.display} />}
       title="这是你自己的隐私空间"
-      description={showPrivacy ? '在我的收藏中查看和管理' : '在设置中开启显示隐私空间后，可在我的收藏中查看'}
+      description={showPrivacy ? '可在「我的收藏」中查看和管理' : '在设置中开启「显示隐私空间」后即可查看'}
       action={
-        <Button variant="tonal" onClick={() => router.push(showPrivacy ? favoritesHref('privacy') : '/settings', { scroll: false })}>
+        <ButtonLink href={showPrivacy ? favoritesHref('privacy') : '/settings'} variant="tonal">
           {showPrivacy ? '前往我的隐私空间' : '前往设置'}
-        </Button>
+        </ButtonLink>
       }
     />
   );
@@ -137,7 +128,16 @@ function SharedSpace({ token, ownerId, pageBack }: { token: string; ownerId: num
   const [page, setPage] = useScreenStateFor('favorites:shared-privacy', ownerId, 1);
   const listKey = `fave-shared-privacy:${token}:${ownerId}`;
   const rules = useDeviceRules();
-  const allowed = useMemo(() => images ? rules.withhold(images, images.map((image) => image.id)).images : [], [images, rules]);
+  const allowed = useMemo(
+    () =>
+      images
+        ? rules.withhold(
+            images,
+            images.map((image) => image.id),
+          ).images
+        : [],
+    [images, rules],
+  );
   useEffect(() => {
     const args = { token, ownerId };
     const conceal = () => {
@@ -180,7 +180,14 @@ function SharedSpace({ token, ownerId, pageBack }: { token: string; ownerId: num
   const title = ownerName ? `${ownerName} 的隐私空间` : '隐私空间';
 
   if (owner.data === null || isNotFound(owner.error)) {
-    return <>{pageBack}<div className={COLUMN}><EmptyState fill icon={<MdPersonOff size={ICON.display} />} title="用户不存在" /></div></>;
+    return (
+      <>
+        {pageBack}
+        <div className={COLUMN}>
+          <EmptyState fill icon={<MdPersonOff size={ICON.display} />} title="用户不存在" />
+        </div>
+      </>
+    );
   }
 
   if (answer === undefined) {
@@ -188,7 +195,7 @@ function SharedSpace({ token, ownerId, pageBack }: { token: string; ownerId: num
       return (
         <>
           {pageBack}
-          <GateSkeleton />
+          <GateSkeleton delay={100} />
         </>
       );
     }
@@ -197,7 +204,12 @@ function SharedSpace({ token, ownerId, pageBack }: { token: string; ownerId: num
         {pageBack}
         <div className={COLUMN}>
           {isNotFound(read.error) ? (
-            <EmptyState fill icon={<MdPersonOff size={ICON.display} />} title="用户不存在" description="分享该隐私空间的用户不存在或已注销" />
+            <EmptyState
+              fill
+              icon={<MdPersonOff size={ICON.display} />}
+              title="用户不存在"
+              description="分享该隐私空间的用户不存在或已注销"
+            />
           ) : (
             <ErrorRetry
               fill
@@ -206,22 +218,6 @@ function SharedSpace({ token, ownerId, pageBack }: { token: string; ownerId: num
               onRetry={isRetryable(read.error) ? read.refresh : undefined}
             />
           )}
-        </div>
-      </>
-    );
-  }
-
-  if (answer.state === 'no-password') {
-    return (
-      <>
-        {pageBack}
-        <div className={COLUMN}>
-          <EmptyState
-            fill
-            icon={<MdNoEncryption size={ICON.display} />}
-            title="对方还没有设置隐私空间"
-            description={answer.message ?? '对方设置隐私密码后，才能查看其中的图片'}
-          />
         </div>
       </>
     );
@@ -249,7 +245,12 @@ function SharedSpace({ token, ownerId, pageBack }: { token: string; ownerId: num
           subtitle={<span className="tabular-nums">共 {formatCount(list.length)} 张</span>}
           actions={
             allowed.length > 0 ? (
-              <Button variant="tonal" icon={<MdDownload />} loading={batch.busy} onClick={() => void batch.download(allowed)}>
+              <Button
+                variant="tonal"
+                icon={<MdDownload />}
+                loading={batch.busy}
+                onClick={() => void batch.download(allowed)}
+              >
                 下载全部
               </Button>
             ) : undefined
@@ -262,7 +263,7 @@ function SharedSpace({ token, ownerId, pageBack }: { token: string; ownerId: num
             setPage={setPage}
             listKey={listKey}
             failureTitle="隐私空间加载失败"
-            empty={<EmptyState size="pane" icon={<MdLock size={ICON.display} />} title="此隐私空间还没有图片" />}
+            empty={<EmptyState size="pane" icon={<MdLock size={ICON.display} />} title="暂无图片" />}
           />
         </div>
       </div>
@@ -289,7 +290,12 @@ function SharedUnlockForm({
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => { pending.current?.abort(); }, []);
+  useEffect(
+    () => () => {
+      pending.current?.abort();
+    },
+    [],
+  );
   const form = useFieldErrors<'password'>(() => [['password', validateRequired(password, '请输入隐私密码')]]);
 
   const submit = async (event: FormEvent) => {
@@ -304,7 +310,7 @@ function SharedUnlockForm({
     if (readToken() !== token) return;
     if (outcome.ok) {
       if (outcome.value.state !== 'open') form.set('password', outcome.value.message ?? '密码错误');
-    } else if (isApiError(outcome.error) && outcome.error.kind === 'envelope') {
+    } else if (isPasswordMismatch(outcome.error)) {
       form.set('password', apiErrorMessage(outcome.error, '密码错误'));
     } else if (!isAborted(outcome.error)) {
       showToast(apiErrorMessage(outcome.error, '解锁失败'), 'error');
@@ -315,7 +321,7 @@ function SharedUnlockForm({
     <GateCard
       icon={<MdLock size={ICON.display} />}
       title="需要隐私密码"
-      description={message ?? `输入${ownerName ? ` ${ownerName} ` : '对方'}告诉你的隐私密码以查看`}
+      description={message ?? `输入${ownerName ?? '对方'}分享的隐私密码`}
     >
       <form onSubmit={submit} noValidate autoComplete="off" className="flex flex-col gap-4">
         <Input

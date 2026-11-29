@@ -1,13 +1,15 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { MdArrowDownward, MdErrorOutline, MdOutlineChatBubbleOutline } from 'react-icons/md';
+import { MdErrorOutline } from '@/components/icons/common';
+import { MdArrowDownward, MdOutlineChatBubbleOutline } from '@/components/icons/messages';
 import Avatar from '@/components/Avatar';
 import Button from '@/components/Button';
 import ChatBubble, { ChatRun, markRuns } from '@/components/ChatBubble';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
-import Skeleton, { SkeletonCircle } from '@/components/Skeleton';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
+import ScrollArea from '@/components/ScrollArea';
 import Spinner from '@/components/Spinner';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { formatClock, formatDate, formatDayLabel, formatDateTime, parseBackendTime } from '@/lib/format';
@@ -240,28 +242,33 @@ export default function Thread({
       );
     }
     if (!entries.length) {
-      return (
-        <EmptyState
-          size="inline"
-          icon={<MdOutlineChatBubbleOutline size={ICON.large} />}
-          title="还没有消息，说点什么吧"
-        />
-      );
+      return <EmptyState size="pane" icon={<MdOutlineChatBubbleOutline size={ICON.display} />} title="暂无消息" />;
     }
     return groups.map(({ lead, items }, index) => {
       const own = Boolean(lead.outgoing) || isOwn(lead.message);
       const previous = index > 0 ? groups[index - 1].lead : null;
       const startsDay = !previous || dayKey(previous.message.created_at) !== dayKey(lead.message.created_at);
       const who = own ? me : contact;
+      const rendered = items.map((entry) => ({
+        ...entry,
+        ...renderMessageBody(entry.item.message.content, own),
+      }));
       return (
         <Fragment key={lead.key}>
           {/* One date per day, where the conversation turns over. `role="separator"`: a break
               in the list, not an entry in it. */}
           {startsDay && (
-            <div role="separator" className="text-label-s text-on-surface-variant my-3 flex items-center gap-3 first:mt-0">
+            <div
+              role="separator"
+              className="text-label-s text-on-surface-variant my-3 flex items-center gap-3 first:mt-0"
+            >
               {/* Rules drawn as borders, which forced colors keeps, where a filled 1px box vanishes. */}
               <span className="border-outline-variant flex-1 border-t" />
-              <span className="shrink-0">{now === null ? formatDate(lead.message.created_at) : formatDayLabel(lead.message.created_at, now, { clock: false })}</span>
+              <span className="shrink-0 tabular-nums">
+                {now === null
+                  ? formatDate(lead.message.created_at)
+                  : formatDayLabel(lead.message.created_at, now, { clock: false })}
+              </span>
               <span className="border-outline-variant flex-1 border-t" />
             </div>
           )}
@@ -271,16 +278,15 @@ export default function Thread({
             label={own ? '我' : contact.name}
             avatar={<Avatar src={who.avatar} name={who.name} size={32} />}
           >
-            {items.map(({ item, startOfRun, endOfRun }) => {
-              const { attachment, node } = renderMessageBody(item.message.content, own);
+            {rendered.map(({ item, startOfRun, endOfRun, attachment, node }, i) => {
               const stamp = parseBackendTime(item.message.created_at);
               return (
                 <div key={item.key} data-entry-key={item.key}>
                   <ChatBubble
                     own={own}
                     attachment={attachment}
-                    startOfRun={startOfRun}
-                    endOfRun={endOfRun}
+                    startOfRun={startOfRun || Boolean(rendered[i - 1]?.attachment)}
+                    endOfRun={endOfRun || Boolean(rendered[i + 1]?.attachment)}
                     timestamp={
                       endOfRun && !item.outgoing ? (
                         <time dateTime={stamp?.toISOString()} title={formatDateTime(item.message.created_at)}>
@@ -308,37 +314,41 @@ export default function Thread({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div
-        ref={scrollerRef}
-        role="log"
-        aria-label={label}
-        aria-busy={loadingOlder || undefined}
-        tabIndex={0}
-        onScroll={onScroll}
+      <ScrollArea
+        axis="y"
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        viewportRef={scrollerRef}
         /* The engine's own scroll anchoring would fight the placement above (it shifts the
            view when rows land above, and so does this code); this log positions itself. */
-        style={{ overflowAnchor: 'none' }}
-        className="popover-scrollbar relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset"
+        viewportStyle={{ overflowAnchor: 'none' }}
+        viewportClassName="popover-scrollbar relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset"
+        viewportProps={{
+          role: 'log',
+          'aria-label': label,
+          'aria-busy': loadingOlder || undefined,
+          tabIndex: 0,
+          onScroll,
+        }}
       >
         <div ref={contentRef} className="flex min-h-full flex-col p-4">
           {entries.length > 0 && (hasMore || loadingOlder || olderError) && (
             <div ref={sentinelRef} className="flex h-10 shrink-0 items-center justify-center">
               {olderError ? (
                 <Button variant="text" size="xs" icon={<MdErrorOutline />} onClick={load}>
-                  更早的消息加载失败，点按重试
+                  更早的消息加载失败，重试
                 </Button>
               ) : loadingOlder ? (
                 <Spinner size="sm" label="正在加载更早的消息" />
               ) : null}
             </div>
           )}
-          {/* The rows sit at the bottom of a short conversation, as a conversation does. */}
-          <div className="mt-auto flex flex-col">{body}</div>
+          {/* Short conversations sit at the bottom; loading, empty and error states centre in the pane. */}
+          <div className={cn('flex flex-col', entries.length > 0 ? 'mt-auto' : 'my-auto')}>{body}</div>
           <div ref={endRef} aria-hidden="true" />
         </div>
-      </div>
+      </ScrollArea>
       {unseen > 0 && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
           <Button
             variant="tonal"
             size="xs"
@@ -403,26 +413,7 @@ function deliveryStatus(
  * column — so its arrival cannot move the footer, and holding the footer back would only make
  * it blink when a conversation is opened.
  */
-const THREAD_SKELETON_RUNS = [
-  { own: false, widths: ['w-40', 'w-24'] },
-  { own: true, widths: ['w-32'] },
-  { own: false, widths: ['w-52'] },
-  { own: true, widths: ['w-20'] },
-] as const;
-
+/** Placeholder while conversation message count and bubble heights are unknown. */
 export function ThreadSkeleton() {
-  return (
-    <div className="flex flex-1 flex-col justify-end gap-3" aria-hidden="true">
-      {THREAD_SKELETON_RUNS.map((run, i) => (
-        <div key={i} className={cn('flex items-start gap-2', run.own ? 'flex-row-reverse' : 'flex-row')}>
-          <SkeletonCircle size={32} delay={i * 80} />
-          <div className={cn('flex flex-1 flex-col gap-0.5', run.own ? 'items-end' : 'items-start')}>
-            {run.widths.map((width, j) => (
-              <Skeleton key={width} className={cn('h-10 rounded-lg', width)} delay={i * 80 + 40 + j * 40} />
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
+  return <PageLoadingIndicator size="inline" indicatorSize="md" label="正在加载消息…" className="min-h-48" />;
 }

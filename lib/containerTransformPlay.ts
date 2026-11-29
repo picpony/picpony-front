@@ -3,13 +3,23 @@
 import { scaledMs } from '@/lib/appearance';
 import type { MotionCategory } from '@/lib/motionPreferences';
 import { springTiming } from '@/lib/springTiming';
+import { supportsLinearEasing } from '@/lib/spring';
+import { sampleEasing } from '@/lib/sampledAnimation';
 import {
   FORUM_TRANSFORM_EASING,
   FORUM_TRANSFORM_MS,
+  boxAt,
   containerPose,
+  colourAt,
+  coverImageRect,
+  fadeAt,
   fadeTrack,
+  forumTransformProgress,
   freshContainerLeg,
+  legAt,
   sameColumn,
+  radiiAt,
+  sharedContentShift,
   shutterLevels,
   turnContainer,
   type Box,
@@ -74,14 +84,22 @@ export function surfaceOf(el: Element, box: Box): Surface {
   return { box, radii: radiiOf(style), colour: style.backgroundColor };
 }
 
-const CORNER_PROPS = ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius'] as const;
+const CORNER_PROPS = [
+  'borderTopLeftRadius',
+  'borderTopRightRadius',
+  'borderBottomRightRadius',
+  'borderBottomLeftRadius',
+] as const;
 
 /** The markers a copy must not carry, or a lookup for the live element would resolve into it. */
-const COPY_MARKERS = ['data-forum-row', 'data-forum-card', 'data-detail-origin', 'data-folder-card', 'data-folder-page'];
-
-export function supportsLinearEasing(): boolean {
-  return typeof CSS !== 'undefined' && !!CSS.supports?.('transition-timing-function', 'linear(0, 1)');
-}
+const COPY_MARKERS = [
+  'data-forum-row',
+  'data-forum-card',
+  'data-forum-reply',
+  'data-detail-origin',
+  'data-folder-card',
+  'data-folder-page',
+];
 
 export function hide(el: HTMLElement, prop: 'visibility' | 'opacity', hidden: Hidden[]) {
   hidden.push({ el, prop, value: el.style[prop] });
@@ -135,6 +153,29 @@ function still(root: HTMLElement) {
   }
 }
 
+/** One endpoint of a shared media element riding the container (viewport coords). */
+export interface SharedMediaEnd {
+  box: Box;
+  radii: Radii;
+  /** Vertical `object-position` fraction: `0.5` centred (default), `0` top-aligned. */
+  anchorY?: number;
+}
+
+/**
+ * A shared picture that stays opaque throughout the container transform — e.g., a folder card's
+ * cover flying into the folder grid's matching picture (and back) — morphing its bounds, circular
+ * corners and `object-cover` crop on the same spring clock without stretching the artwork.
+ */
+export interface SharedMedia {
+  src: string;
+  /** Natural aspect ratio (`naturalWidth / naturalHeight`). */
+  ratio: number;
+  /** Optional well colour behind transparent artwork (computed from the source slot). */
+  background?: string;
+  from: SharedMediaEnd;
+  to: SharedMediaEnd;
+}
+
 export interface ContainerRun {
   from: Surface;
   to: Surface;
@@ -146,6 +187,8 @@ export interface ContainerRun {
   /** The incoming content's copy and its own box (viewport), anchored at `to`. */
   incoming: HTMLElement;
   incomingBox: Box;
+  /** Optional shared picture morphing between `from` and `to` above the cross-fading contents. */
+  shared?: SharedMedia | null;
   /** When each content is on screen, as windows on the travel (`FORUM_FADE`). */
   fade: { readonly outgoing: FadeWindow; readonly incoming: FadeWindow };
   /** Live elements hidden for the run, shown again at the handoff. */
@@ -163,7 +206,7 @@ export interface ContainerStage {
   scroller: HTMLElement | null;
   /** While true after the container lands, the handoff waits (the forum: the route's own fade). */
   holdHandoff?: () => boolean;
-  /** The wall-clock bound, already at the slowest speed (AGENTS: the wall-clock rule). */
+  /** The wall-clock bound, already at the slowest speed (docs/motion-system.md#animation-watchdogs). */
   boundMs: number;
   /**
    * Hand off by fading the layer out over the live element (FastEffects) rather than removing it
@@ -179,6 +222,8 @@ export interface ContainerStage {
 /** Where a turned container goes, and what of the page it lands on stays hidden until it does. */
 export interface ContainerTurn {
   to: Surface;
+  /** Where an active shared picture should turn to; absent or null fades it off in place. */
+  sharedTo?: SharedMediaEnd | null;
   /** Live elements already hidden by the caller — the new destination — shown again at the handoff. */
   hidden: Hidden[];
 }
@@ -198,7 +243,14 @@ export interface ContainerHandle {
 }
 
 /** What a run that could not start hands back. */
-const LANDED: ContainerHandle = { finish() {}, suspend() {}, resume() {}, fadeOut() {}, turn: () => false, done: true };
+const LANDED: ContainerHandle = {
+  finish() {},
+  suspend() {},
+  resume() {},
+  fadeOut() {},
+  turn: () => false,
+  done: true,
+};
 
 interface Chain {
   /** The column both ends share, or null for the four-corner chain (`shutterLevels`). */
@@ -260,7 +312,12 @@ export function playContainerRun(run: ContainerRun, stage: ContainerStage): Cont
     return LANDED;
   }
   const origin = layer.getBoundingClientRect();
-  const local = (b: Box): Box => ({ left: b.left - origin.left, top: b.top - origin.top, width: b.width, height: b.height });
+  const local = (b: Box): Box => ({
+    left: b.left - origin.left,
+    top: b.top - origin.top,
+    width: b.width,
+    height: b.height,
+  });
   const from = local(run.from.box);
   const to = local(run.to.box);
 
@@ -268,23 +325,118 @@ export function playContainerRun(run: ContainerRun, stage: ContainerStage): Cont
      where neither content's own box reaches (a row's box is shorter than the card it leaves) and
      between the two windows. A turn that sends it somewhere larger grows it with it. */
   const surface = document.createElement('div');
-  Object.assign(surface.style, { position: 'absolute', left: '0px', top: '0px', backgroundColor: run.from.colour });
+  Object.assign(surface.style, {
+    position: 'absolute',
+    left: '0px',
+    top: '0px',
+    backgroundColor: run.from.colour,
+  });
   const reach = { width: 0, height: 0 };
   const cover = (box: Box) => {
     reach.width = Math.max(reach.width, box.width);
     reach.height = Math.max(reach.height, box.height);
     Object.assign(surface.style, { width: `${reach.width}px`, height: `${reach.height}px` });
   };
+  const leavingShift = run.outgoing ? document.createElement('div') : null;
+  if (leavingShift) {
+    Object.assign(leavingShift.style, {
+      position: 'absolute',
+      left: '0px',
+      top: '0px',
+      width: '0px',
+      height: '0px',
+    });
+  }
+  const arrivingShift = document.createElement('div');
+  Object.assign(arrivingShift.style, {
+    position: 'absolute',
+    left: '0px',
+    top: '0px',
+    width: '0px',
+    height: '0px',
+  });
   const arriving = document.createElement('div');
-  Object.assign(arriving.style, { position: 'absolute', left: '0px', top: '0px', width: '0px', height: '0px' });
+  Object.assign(arriving.style, {
+    position: 'absolute',
+    left: '0px',
+    top: '0px',
+    width: '0px',
+    height: '0px',
+  });
   /* Both contents are laid out at their own width, so their words wrap exactly as on the page. */
-  if (run.outgoing) place(run.outgoing.el, run.outgoing.box, run.from.box, run.from.radii);
+  if (run.outgoing && leavingShift) {
+    place(run.outgoing.el, run.outgoing.box, run.from.box, run.from.radii);
+    leavingShift.append(run.outgoing.el);
+  }
   place(run.incoming, run.incomingBox, run.to.box, run.to.radii);
   arriving.append(run.incoming);
+  arrivingShift.append(arriving);
   cover(from);
   cover(to);
   let chain = buildChain(layer, from, to, run.from.radii);
-  chain.frame.append(surface, ...(run.outgoing ? [run.outgoing.el] : []), arriving);
+  chain.elements[0].style.zIndex = '0';
+  chain.frame.append(surface, ...(leavingShift ? [leavingShift] : []), arrivingShift);
+
+  type Shift = { x: number; y: number };
+  type SharedPose = { box: Box; radii: Radii; img: Box };
+  let sharedState: { chain: Chain; img: HTMLImageElement; ratio: number; baseW: number } | null = null;
+  let sharedEnds: { a: SharedPose; b: SharedPose } | null = null;
+  let outSlotOffset: Shift | null = null;
+  let inSlotOffset: Shift | null = null;
+  let outShiftEnds: { a: Shift; b: Shift } | null = null;
+  let inShiftEnds: { a: Shift; b: Shift } | null = null;
+  let sharedRetiring: Animation | null = null;
+  if (run.shared) {
+    const sharedFromBox = local(run.shared.from.box);
+    const sharedToBox = local(run.shared.to.box);
+    const ratio = Number.isFinite(run.shared.ratio) && run.shared.ratio > 0 ? run.shared.ratio : 1;
+    const fromImg = coverImageRect(sharedFromBox.width, sharedFromBox.height, ratio, run.shared.from.anchorY ?? 0.5);
+    const toImg = coverImageRect(sharedToBox.width, sharedToBox.height, ratio, run.shared.to.anchorY ?? 0.5);
+    const baseW = Math.max(fromImg.width, toImg.width, 1);
+    const baseH = baseW / ratio;
+    const sharedChain = buildChain(layer, sharedFromBox, sharedToBox, run.shared.from.radii);
+    sharedChain.elements[0].setAttribute('data-container-shared', '');
+    sharedChain.elements[0].style.zIndex = '1';
+    const img = document.createElement('img');
+    img.loading = 'eager';
+    img.decoding = 'sync';
+    img.src = run.shared.src;
+    img.alt = '';
+    Object.assign(img.style, {
+      position: 'absolute',
+      left: '0px',
+      top: '0px',
+      width: `${baseW}px`,
+      height: `${baseH}px`,
+      maxWidth: 'none',
+      maxHeight: 'none',
+      backgroundColor: run.shared.background ?? '',
+      transformOrigin: '0 0',
+      willChange: 'transform',
+    });
+    sharedChain.frame.append(img);
+    sharedState = { chain: sharedChain, img, ratio, baseW };
+    sharedEnds = {
+      a: { box: sharedFromBox, radii: run.shared.from.radii, img: fromImg },
+      b: { box: sharedToBox, radii: run.shared.to.radii, img: toImg },
+    };
+    /* Keep outgoing and incoming contents aligned to the flying shared slot so headers unfold
+       cleanly above the cover and neighbouring grid cards glide in lockstep beside it. */
+    outSlotOffset = { x: sharedFromBox.left - from.left, y: sharedFromBox.top - from.top };
+    inSlotOffset = { x: sharedToBox.left - to.left, y: sharedToBox.top - to.top };
+    if (leavingShift) {
+      leavingShift.style.willChange = 'transform';
+      outShiftEnds = {
+        a: sharedContentShift(from, sharedFromBox, outSlotOffset),
+        b: sharedContentShift(to, sharedToBox, outSlotOffset),
+      };
+    }
+    arrivingShift.style.willChange = 'transform';
+    inShiftEnds = {
+      a: sharedContentShift(from, sharedFromBox, inSlotOffset),
+      b: sharedContentShift(to, sharedToBox, inSlotOffset),
+    };
+  }
   still(layer);
   /* With no outgoing content the whole container arrives through its fade, surface and all. */
   const fading = run.outgoing ? arriving : layer;
@@ -292,6 +444,67 @@ export function playContainerRun(run: ContainerRun, stage: ContainerStage): Cont
   const full = scaledMs(FORUM_TRANSFORM_MS, stage.category);
   /** The current leg's two ends, for the pose a turn leaves from (`containerPose`). */
   let ends: { a: Surface; b: Surface };
+  const legacySamples = supportsLinearEasing() ? null : sampleEasing(forumTransformProgress);
+  const track = (frame: (progress: number) => Keyframe): Keyframe[] =>
+    legacySamples
+      ? legacySamples.map(({ offset, progress }) => ({ ...frame(progress), offset }))
+      : [frame(0), frame(1)];
+  const animateShutters = (
+    targetChain: Chain,
+    aBox: Box,
+    bBox: Box,
+    aRadii: Radii,
+    bRadii: Radii,
+    timing: KeyframeAnimationOptions,
+    list: Animation[],
+  ) => {
+    targetChain.levels.forEach((level, index) => {
+      const el = targetChain.elements[index];
+      const [x0, y0] = level.translate(aBox);
+      const [x1, y1] = level.translate(bBox);
+      list.push(
+        el.animate(
+          track((p) => ({
+            transform: `translate(${x0 + (x1 - x0) * p}px, ${y0 + (y1 - y0) * p}px)`,
+          })),
+          timing,
+        ),
+      );
+      /* The corners, on an animation of their own so the transform above stays on the compositor. */
+      const corners = level.corners.filter((corner) => aRadii[corner] !== bRadii[corner]);
+      if (corners.length > 0) {
+        const at = (radii: Radii) =>
+          Object.fromEntries(corners.map((corner) => [CORNER_PROPS[corner], `${radii[corner]}px`]));
+        list.push(
+          el.animate(
+            track((p) => at(radiiAt(aRadii, bRadii, p))),
+            timing,
+          ),
+        );
+      }
+    });
+  };
+  const sharedImgTransform = (rect: Box, baseW: number) =>
+    `translate(${rect.left}px, ${rect.top}px) scale(${rect.width / baseW})`;
+  const shiftAt = (a: Shift, b: Shift, p: number): Shift => ({
+    x: a.x + (b.x - a.x) * p,
+    y: a.y + (b.y - a.y) * p,
+  });
+  const animateShift = (el: HTMLElement, a: Shift, b: Shift, timing: KeyframeAnimationOptions, list: Animation[]) => {
+    if (Math.abs(a.x) <= 0.01 && Math.abs(a.y) <= 0.01 && Math.abs(b.x) <= 0.01 && Math.abs(b.y) <= 0.01) {
+      el.style.transform = '';
+      return;
+    }
+    list.push(
+      el.animate(
+        track((p) => {
+          const s = shiftAt(a, b, p);
+          return { transform: `translate(${s.x}px, ${s.y}px)` };
+        }),
+        timing,
+      ),
+    );
+  };
   /**
    * One leg: the clip from `a` to `b`, its corners and its tone, and each content over its own
    * stretch of the travel. Offsets are in progress (the easing), so the fade windows are windows
@@ -299,25 +512,43 @@ export function playContainerRun(run: ContainerRun, stage: ContainerStage): Cont
    */
   const playLeg = (leg: ContainerLeg, a: Surface, b: Surface): Animation[] => {
     ends = { a, b };
-    const timing: KeyframeAnimationOptions = { duration: leg.duration, easing: FORUM_TRANSFORM_EASING, fill: 'both' };
+    const timing: KeyframeAnimationOptions = {
+      duration: leg.duration,
+      easing: legacySamples ? 'linear' : FORUM_TRANSFORM_EASING,
+      fill: 'both',
+    };
     const list: Animation[] = [];
-    chain.levels.forEach((level, index) => {
-      const el = chain.elements[index];
-      const [x0, y0] = level.translate(a.box);
-      const [x1, y1] = level.translate(b.box);
-      list.push(el.animate([{ transform: `translate(${x0}px, ${y0}px)` }, { transform: `translate(${x1}px, ${y1}px)` }], timing));
-      /* The corners, on an animation of their own so the transform above stays on the compositor. */
-      const corners = level.corners.filter((corner) => a.radii[corner] !== b.radii[corner]);
-      if (corners.length > 0) {
-        const at = (radii: Radii) => Object.fromEntries(corners.map((corner) => [CORNER_PROPS[corner], `${radii[corner]}px`]));
-        list.push(el.animate([at(a.radii), at(b.radii)], timing));
-      }
-    });
-    if (a.colour !== b.colour) list.push(surface.animate([{ backgroundColor: a.colour }, { backgroundColor: b.colour }], timing));
+    animateShutters(chain, a.box, b.box, a.radii, b.radii, timing, list);
+    if (leavingShift && outShiftEnds) animateShift(leavingShift, outShiftEnds.a, outShiftEnds.b, timing, list);
+    if (inShiftEnds) animateShift(arrivingShift, inShiftEnds.a, inShiftEnds.b, timing, list);
+    if (sharedState && sharedEnds) {
+      const { a: sa, b: sb } = sharedEnds;
+      const { baseW } = sharedState;
+      animateShutters(sharedState.chain, sa.box, sb.box, sa.radii, sb.radii, timing, list);
+      list.push(
+        sharedState.img.animate(
+          track((p) => ({ transform: sharedImgTransform(boxAt(sa.img, sb.img, p), baseW) })),
+          timing,
+        ),
+      );
+    }
+    if (a.colour !== b.colour)
+      list.push(
+        surface.animate(
+          legacySamples
+            ? track((p) => ({ backgroundColor: colourAt(a.colour, b.colour, p) }))
+            : [{ backgroundColor: a.colour }, { backgroundColor: b.colour }],
+          timing,
+        ),
+      );
     /* The outgoing content goes over its window and the incoming one comes over its own, on top
        of it, so where the two would meet the newer one is in front. */
-    if (run.outgoing) list.push(run.outgoing.el.animate(fadeTrack(run.fade.outgoing, leg.from, leg.to, true), timing));
-    list.push(fading.animate(fadeTrack(run.fade.incoming, leg.from, leg.to), timing));
+    const fade = (window: FadeWindow, out = false) =>
+      legacySamples
+        ? track((p) => ({ opacity: fadeAt(window, leg.from + (leg.to - leg.from) * p, out) }))
+        : fadeTrack(window, leg.from, leg.to, out);
+    if (run.outgoing) list.push(run.outgoing.el.animate(fade(run.fade.outgoing, true), timing));
+    list.push(fading.animate(fade(run.fade.incoming), timing));
     /* One frame ahead: the first frame that shows the container already shows it moving (the
        curve leaves at once), rather than the page it replaced standing still. A current time,
        not a start time, so the leg stays pending until the compositor draws it, and starts there.
@@ -327,12 +558,17 @@ export function playContainerRun(run: ContainerRun, stage: ContainerStage): Cont
        task, or the building frame's own) was spent in that wait, and the container's first frame
        on screen was 45% of the way along. On the main thread a pending leg reads its first pose
        for those frames; that is not what the display shows, and measuring it per rAF misleads. */
-    for (const animation of list) animation.currentTime = 1000 / 60;
+    const leadMs = Math.min(1000 / 60, leg.duration * 0.08);
+    for (const animation of list) animation.currentTime = leadMs;
     return list;
   };
 
   let leg = freshContainerLeg(full);
-  let animations = playLeg(leg, { box: from, radii: run.from.radii, colour: run.from.colour }, { box: to, radii: run.to.radii, colour: run.to.colour });
+  let animations = playLeg(
+    leg,
+    { box: from, radii: run.from.radii, colour: run.from.colour },
+    { box: to, radii: run.to.radii, colour: run.to.colour },
+  );
   let hidden = run.hidden;
 
   let done = false;
@@ -370,13 +606,17 @@ export function playContainerRun(run: ContainerRun, stage: ContainerStage): Cont
     window.removeEventListener('keydown', finish, true);
     for (const animation of animations) animation.cancel();
     retiring?.cancel();
+    sharedRetiring?.cancel();
     layer.remove();
     reveal(hidden);
     stage.onDone?.();
   };
   const fadeOff = (onEnd: () => void) => {
     const opacity = getComputedStyle(layer).opacity;
-    retiring = layer.animate([{ opacity }, { opacity: 0 }], { ...springTiming('fastEffects', stage.category), fill: 'forwards' });
+    retiring = layer.animate([{ opacity }, { opacity: 0 }], {
+      ...springTiming('fastEffects', stage.category),
+      fill: 'forwards',
+    });
     retiring.finished.then(onEnd, () => {});
   };
   let leaving = false;
@@ -438,7 +678,18 @@ export function playContainerRun(run: ContainerRun, stage: ContainerStage): Cont
     /* With no outgoing content there is nothing to land on at the far end. */
     if (done || leaving || !run.outgoing) return false;
     const elapsed = elapsedNow();
+    const { progress } = legAt(leg, elapsed);
     const now = containerPose(leg, ends.a, ends.b, elapsed);
+    const nowShared: SharedPose | null =
+      sharedState && sharedEnds
+        ? {
+            box: boxAt(sharedEnds.a.box, sharedEnds.b.box, progress),
+            radii: radiiAt(sharedEnds.a.radii, sharedEnds.b.radii, progress),
+            img: boxAt(sharedEnds.a.img, sharedEnds.b.img, progress),
+          }
+        : null;
+    const nowOutShift = outShiftEnds ? shiftAt(outShiftEnds.a, outShiftEnds.b, progress) : null;
+    const nowInShift = inShiftEnds ? shiftAt(inShiftEnds.a, inShiftEnds.b, progress) : null;
     cancelAnimationFrame(poll);
     poll = 0;
     retiring?.cancel();
@@ -452,15 +703,77 @@ export function playContainerRun(run: ContainerRun, stage: ContainerStage): Cont
          Nothing it holds is moved or painted again, so the turn's frame commits new animations
          rather than a page's copy re-parented into new layers. */
       chain.levels.forEach((level, index) => {
-        for (const corner of level.corners) chain.elements[index].style[CORNER_PROPS[corner]] = `${now.radii[corner]}px`;
+        for (const corner of level.corners)
+          chain.elements[index].style[CORNER_PROPS[corner]] = `${now.radii[corner]}px`;
       });
     } else {
       /* A clip for the new pair, at the pose it is leaving from, with the contents moved across:
          they sit at the container's corner in both chains, so nothing they show moves. */
       const old = chain;
       chain = buildChain(layer, now.box, next, now.radii);
+      chain.elements[0].style.zIndex = '0';
       chain.frame.append(...old.frame.childNodes);
       old.elements[0].remove();
+    }
+    if (sharedState && nowShared) {
+      if (target.sharedTo) {
+        const nextBox = local(target.sharedTo.box);
+        const nextColumn = columnOf(nowShared.box, nextBox);
+        if (sameShape(sharedState.chain.column, nextColumn)) {
+          sharedState.chain.levels.forEach((level, index) => {
+            for (const corner of level.corners) {
+              sharedState!.chain.elements[index].style[CORNER_PROPS[corner]] = `${nowShared.radii[corner]}px`;
+            }
+          });
+        } else {
+          const old = sharedState.chain;
+          sharedState.chain = buildChain(layer, nowShared.box, nextBox, nowShared.radii);
+          sharedState.chain.elements[0].setAttribute('data-container-shared', '');
+          sharedState.chain.elements[0].style.zIndex = '1';
+          sharedState.chain.frame.append(sharedState.img);
+          old.elements[0].remove();
+        }
+        sharedEnds = {
+          a: nowShared,
+          b: {
+            box: nextBox,
+            radii: target.sharedTo.radii,
+            img: coverImageRect(nextBox.width, nextBox.height, sharedState.ratio, target.sharedTo.anchorY ?? 0.5),
+          },
+        };
+        if (nowOutShift && outSlotOffset) {
+          outShiftEnds = { a: nowOutShift, b: sharedContentShift(next, nextBox, outSlotOffset) };
+        }
+        if (nowInShift && inSlotOffset) {
+          inShiftEnds = { a: nowInShift, b: sharedContentShift(next, nextBox, inSlotOffset) };
+        }
+      } else {
+        /* No shared target on the destination: pin the flyer at its current pose and fade it out. */
+        const retiringEl = sharedState.chain.elements[0];
+        sharedState.chain.levels.forEach((level, index) => {
+          const el = sharedState!.chain.elements[index];
+          const [tx, ty] = level.translate(nowShared.box);
+          el.style.transform = `translate(${tx}px, ${ty}px)`;
+          for (const corner of level.corners) el.style[CORNER_PROPS[corner]] = `${nowShared.radii[corner]}px`;
+        });
+        sharedState.img.style.transform = sharedImgTransform(nowShared.img, sharedState.baseW);
+        sharedRetiring?.cancel();
+        sharedRetiring = retiringEl.animate([{ opacity: 1 }, { opacity: 0 }], {
+          ...springTiming('fastEffects', stage.category),
+          fill: 'forwards',
+        });
+        sharedRetiring.finished.then(
+          () => retiringEl.remove(),
+          () => {},
+        );
+        sharedState = null;
+        sharedEnds = null;
+        if (nowOutShift) outShiftEnds = { a: nowOutShift, b: { x: 0, y: 0 } };
+        if (nowInShift) inShiftEnds = { a: nowInShift, b: { x: 0, y: 0 } };
+      }
+    } else {
+      if (nowOutShift) outShiftEnds = { a: nowOutShift, b: { x: 0, y: 0 } };
+      if (nowInShift) inShiftEnds = { a: nowInShift, b: { x: 0, y: 0 } };
     }
     cover(next);
     leg = turnContainer(leg, elapsed, full);
