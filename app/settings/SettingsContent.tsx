@@ -11,6 +11,8 @@ import Tabs from '@/components/Tabs';
 import TabPanes, { TabPane } from '@/components/TabPanes';
 import { useSession } from '@/lib/hooks';
 import { isScreenQuiet, subscribeScreenQuiet } from '@/lib/overlay';
+import { getAppScroller } from '@/lib/appScroller';
+import { scrollAppToElement } from '@/lib/scrollTo';
 import type { SemanticSearchConfig } from '@/lib/semanticConfig';
 import { retrySettingsSync, useSettingsSyncState } from '@/lib/settingsSync';
 import { useSemanticConfig } from '@/lib/useSiteStatus';
@@ -18,17 +20,23 @@ import AccountPane from './AccountPane';
 import PersonalisePane from './PersonalisePane';
 import PreferencesPane from './PreferencesPane';
 import {
+  clearSettingsSection,
   dropQueuedSettingsAddress,
   isSettingsTab,
   landingTab,
+  readSettingsSection,
   replaceSettingsAddress,
   settingsTabs,
+  subscribeSettingsSection,
   type SettingsTab,
 } from './tabs';
 
 const TAB_ROW_LABEL = '设置分区';
 const noSubscription = () => () => {};
 const notQuiet = () => false;
+const notRequested = () => null;
+/** As long as the shell waits for a returning page's boundary (`lib/scrollMemory.ts`). */
+const SECTION_SETTLE_MS = 1500;
 
 /**
  * /settings — 偏好 / 账户 / 个性化 (decision 23; see `tabs.ts` for what each holds and the signed-out
@@ -97,6 +105,48 @@ function SettingsScreen({ initialSemantic }: { initialSemantic: SemanticSearchCo
     replaceSettingsAddress(shown);
   }, [shown, tabParam, requested]);
   useEffect(() => dropQueuedSettingsAddress, []);
+
+  /* The AI panel's settings button asks for 「彩彩 AI」 to be in view. The pane's own reads land
+     after the screen does — the section mounts on one, the rows above it on another — so the
+     placement repeats while the page is still growing, and ends when the reader takes the
+     scroller. Bounded by the same wait the shell gives a returning page. */
+  const sectionRequest = useSyncExternalStore(subscribeSettingsSection, readSettingsSection, notRequested);
+  useEffect(() => {
+    if (!sectionRequest) return;
+    const scroller = getAppScroller();
+    const page = document.querySelector('[data-page-content]');
+    if (!scroller || !page) return;
+    const deadline = performance.now() + SECTION_SETTLE_MS;
+    let timer = 0;
+    const place = () => {
+      const anchor = document.getElementById(sectionRequest);
+      /* Not mounted yet, or in a pane that is not on screen: the next size change answers both. */
+      if (!anchor || !anchor.getBoundingClientRect().height) return;
+      scrollAppToElement(anchor, { align: 'comfortable', smooth: false });
+    };
+    const stop = () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      /* Spent either way: a reader who scrolled, or a section that never mounted, must not be
+         pulled to it on some later visit. */
+      clearSettingsSection();
+      scroller.removeEventListener('wheel', stop);
+      scroller.removeEventListener('pointerdown', stop);
+    };
+    const observer = new ResizeObserver(() => {
+      if (performance.now() > deadline) {
+        stop();
+        return;
+      }
+      place();
+    });
+    place();
+    observer.observe(page);
+    timer = window.setTimeout(stop, SECTION_SETTLE_MS);
+    scroller.addEventListener('wheel', stop, { passive: true });
+    scroller.addEventListener('pointerdown', stop, { passive: true });
+    return stop;
+  }, [sectionRequest]);
 
   const select = (next: SettingsTab) => {
     setPending(null);

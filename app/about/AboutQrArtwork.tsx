@@ -42,7 +42,10 @@ export default function AboutQrArtwork({ item, className = '' }: { item: AboutQr
       />
       <g
         transform={`translate(${g.iconOffset} ${g.iconOffset}) scale(${g.iconScale})`}
-        style={{ fill: 'var(--qr-badge-fg)' }}
+        style={{ fill: 'var(--qr-badge-fg)', stroke: 'var(--qr-badge-fg)' }}
+        strokeWidth={g.emblemStroke}
+        strokeLinejoin="round"
+        strokeLinecap="round"
       >
         <path d={g.emblemPath} />
       </g>

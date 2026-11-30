@@ -22,6 +22,8 @@ export interface AboutQrItem {
   readonly haloSize: number;
   readonly badgeSize: number;
   readonly emblemPath: string;
+  /** Line weight added to the mark in its own 24-unit box, for a mark drawn as a thin outline. */
+  readonly emblemStroke?: number;
   readonly matrix: readonly string[];
 }
 
@@ -117,13 +119,13 @@ export const AFDIAN_MATRIX = [
   '11111110111101001110101011110111000111100',
 ] as const;
 
-/** Minimalist solid rounded speech-bubble mark in a 24×24 coordinate box. */
+/** Tencent QQ's penguin mark, verbatim from Simple Icons in its 24×24 box. */
 export const COMMUNITY_EMBLEM_PATH =
-  'M12 3.4C7.03 3.4 3 6.96 3 11.35c0 1.98.82 3.8 2.19 5.2-.22 1.33-.81 2.46-1.42 3.23-.25.31-.02.77.38.75 1.84-.08 3.55-.64 4.82-1.39.95.27 1.97.42 3.03.42 4.97 0 9-3.56 9-7.95C21 6.96 16.97 3.4 12 3.4Z';
+  'M21.395 15.035a40 40 0 0 0-.803-2.264l-1.079-2.695c.001-.032.014-.562.014-.836C19.526 4.632 17.351 0 12 0S4.474 4.632 4.474 9.241c0 .274.013.804.014.836l-1.08 2.695a39 39 0 0 0-.802 2.264c-1.021 3.283-.69 4.643-.438 4.673.54.065 2.103-2.472 2.103-2.472 0 1.469.756 3.387 2.394 4.771-.612.188-1.363.479-1.845.835-.434.32-.379.646-.301.778.343.578 5.883.369 7.482.189 1.6.18 7.14.389 7.483-.189.078-.132.132-.458-.301-.778-.483-.356-1.233-.646-1.846-.836 1.637-1.384 2.393-3.302 2.393-4.771 0 0 1.563 2.537 2.103 2.472.251-.03.581-1.39-.438-4.673';
 
-/** Soft-cornered geometric lightning mark representing 爱发电 in a 24×24 coordinate box. */
+/** 爱发电's own mark, verbatim from Simple Icons in its 24×24 box. */
 export const AFDIAN_EMBLEM_PATH =
-  'M13.55 2.6c.58-.52 1.47.02 1.29.78l-1.5 6.42h4.24c.72 0 1.12.84.66 1.4l-7.79 9.6c-.56.69-1.67.15-1.46-.71l1.53-6.29H6.42c-.72 0-1.12-.84-.66-1.4L13.55 2.6Z';
+  'M9 14.234a.567.567 0 1 0 0 1.134.567.567 0 0 0 0-1.134m5.351 1.705a.567.567 0 1 0 0 1.135.567.567 0 0 0 0-1.135m8.401 1.436c-.189.095-.461.1-.713.013-.169-.06-.352-.116-.534-.172-.339-.104-.904-.276-1.011-.407a.533.533 0 1 0-.853.643c.059.08.139.146.22.209-.816 1.131-4.398 3.382-9.464 2.273-2.283-.5-3.819-1.413-4.444-2.639-.451-.885-.348-1.797-.133-2.293.62-1.29 5.097-4.261 7.955-5.943a.537.537 0 0 0 .188-.733c-.149-.254-.49-.356-.73-.189-.231.135-1.015.601-2.015 1.236-.338-.227-.923-.508-1.86-.6-1.486-.148-4.92-.805-6.029-1.275C2.535 7.162.731 6.27 1.131 5.267c.092-.234.527-.613 1.47-.974a8.5 8.5 0 0 1 1.995-.492l-.212.103c-.642.312-1.343.662-1.813 1.075-.034-.022-.07-.044-.094-.069a.527.527 0 0 0-.754-.017.533.533 0 0 0-.017.756c.19.2.471.35.829.465l.039.014c1.245.383 3.458.336 6.578.211 1.345-.052 2.615-.102 3.674-.082 3.512.07 6.152 1.469 8.07 4.279 1.178 1.725.753 3.426.079 4.903a1.4 1.4 0 0 1-.231-.222.54.54 0 0 0-.75-.085.535.535 0 0 0-.086.751c.109.137.665.778 1.355.724l.037-.002c.021-.003.042.001.064-.003.472-.086.768-.063 1.045.111.367.232.547.37.511.485-.021.073-.076.125-.168.177M8.19 11.418l-.315.231a1.6 1.6 0 0 1-.243-.32c.123-.038.33.007.558.089m14.733 4.356a1.9 1.9 0 0 0-.81-.27c.632-1.544 1.034-3.565-.336-5.572-2.096-3.072-5.101-4.668-8.93-4.744-1.091-.022-2.377.029-3.737.083-1.58.063-3.683.145-5.112.027.285-.155.588-.304.851-.431 1.006-.49 1.797-.872 1.535-1.548-.137-.396-.547-.603-1.219-.618C3.748 2.669.688 3.489.138 4.872c-.31.779-.361 2.282 2.775 3.61 1.29.548 4.934 1.216 6.341 1.355.397.039.701.119.931.205a75 75 0 0 0-.986.664c-.577-.329-1.521-.718-2.226-.237a.94.94 0 0 0-.435.768c-.01.385.224.763.486 1.066-1.038.83-1.877 1.634-2.175 2.253-.332.762-.467 2.008.153 3.224.786 1.544 2.524 2.62 5.166 3.199 3.454.755 6.437.075 8.411-.966 1.099-.579 1.878-1.27 2.257-1.887l.356.113c.169.051.338.103.496.159.522.181 1.1.157 1.545-.068l.025-.013c.336-.177.577-.46.683-.803.285-.922-.528-1.432-1.018-1.74';
 
 export const ABOUT_QR_ITEMS: readonly AboutQrItem[] = [
   {
@@ -156,6 +158,7 @@ export const ABOUT_QR_ITEMS: readonly AboutQrItem[] = [
     haloSize: 7.8,
     badgeSize: 6.7,
     emblemPath: AFDIAN_EMBLEM_PATH,
+    emblemStroke: 0.9,
     matrix: AFDIAN_MATRIX,
   },
 ] as const;
@@ -174,6 +177,7 @@ export interface AboutQrArtworkGeometry {
   readonly iconOffset: number;
   readonly iconScale: number;
   readonly emblemPath: string;
+  readonly emblemStroke: number;
 }
 
 export interface AboutQrSvgColors {
@@ -420,7 +424,7 @@ export function getAboutQrGeometry(item: AboutQrItem): AboutQrArtworkGeometry {
   const viewBox = size + item.quiet * 2;
   const center = viewBox / 2;
   const badgeRx = item.badgeSize * 0.26;
-  const iconSize = item.badgeSize * 0.68;
+  const iconSize = item.badgeSize * 0.76;
   const { ringPath, corePath } = buildFinderEyes(size, item.quiet);
 
   const geometry: AboutQrArtworkGeometry = {
@@ -437,6 +441,7 @@ export function getAboutQrGeometry(item: AboutQrItem): AboutQrArtworkGeometry {
     iconOffset: center - iconSize / 2,
     iconScale: iconSize / 24,
     emblemPath: item.emblemPath,
+    emblemStroke: item.emblemStroke ?? 0,
   };
   geometryCache.set(item, geometry);
   return geometry;
@@ -458,7 +463,7 @@ export function serializeAboutQrSvg(item: AboutQrItem, colors: AboutQrSvgColors,
     `<path d="${g.eyeCorePath}" fill="${colors.eyeCore}"/>`,
     `<rect x="${hx}" y="${hx}" width="${fmt(g.haloSize)}" height="${fmt(g.haloSize)}" rx="${fmt(g.haloRx)}" fill="${colors.paper}"/>`,
     `<rect x="${bx}" y="${bx}" width="${fmt(g.badgeSize)}" height="${fmt(g.badgeSize)}" rx="${fmt(g.badgeRx)}" fill="${colors.badgeBg}"/>`,
-    `<g transform="translate(${fmt(g.iconOffset)} ${fmt(g.iconOffset)}) scale(${fmt(g.iconScale)})" fill="${colors.badgeFg}"><path d="${g.emblemPath}"/></g>`,
+    `<g transform="translate(${fmt(g.iconOffset)} ${fmt(g.iconOffset)}) scale(${fmt(g.iconScale)})" fill="${colors.badgeFg}" stroke="${colors.badgeFg}" stroke-width="${g.emblemStroke}" stroke-linejoin="round" stroke-linecap="round"><path d="${g.emblemPath}"/></g>`,
     '</svg>',
   ].join('');
 }

@@ -256,6 +256,7 @@ function AccountAssistantSettings({
       {/* Busy actions retain focus and material while blocking duplicate activation.
         See docs/design/primitives.md#buttons-icons-and-semantics. */}
       <SettingsSection
+        id="assistant"
         title="彩彩 AI"
         icon={<MdAutoAwesome size={ICON.control} />}
         actions={
