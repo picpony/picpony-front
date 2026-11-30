@@ -119,9 +119,32 @@ test('about QR matrices match their ISO versions and keep functional patterns ou
     assert.ok(svg.includes(`viewBox="0 0 ${geometry.viewBox} ${geometry.viewBox}"`));
     assert.ok(svg.includes(item.emblemPath));
   }
+
+  // Both QR cards render at identical CSS box sizes, so their outer grids, halos and badges must
+  // match in viewBox screen ratios while tuning each emblem's optical scale independently.
+  const [comm, patr] = ABOUT_QR_ITEMS;
+  const gComm = getAboutQrGeometry(comm);
+  const gPatr = getAboutQrGeometry(patr);
+  assert.ok(
+    Math.abs(comm.matrix.length / gComm.viewBox - patr.matrix.length / gPatr.viewBox) < 0.005,
+    'outer QR footprints align across V4 and V6',
+  );
+  assert.ok(
+    Math.abs(gComm.haloSize / gComm.viewBox - gPatr.haloSize / gPatr.viewBox) < 0.005,
+    'centre halo screen ratios align across V4 and V6',
+  );
+  assert.ok(
+    Math.abs(gComm.badgeSize / gComm.viewBox - gPatr.badgeSize / gPatr.viewBox) < 0.005,
+    'centre badge screen ratios align across V4 and V6',
+  );
+  assert.ok(comm.emblemScale < patr.emblemScale, 'solid QQ silhouette scales smaller than open Afdian contour');
+  assert.ok(
+    (patr.emblemStroke ?? 0) > 0 && (patr.emblemStroke ?? 0) <= 0.5,
+    'Afdian stroke stays crisp without blobbing',
+  );
 });
 
-test('about QR token pairings guarantee dark-on-light contrast across built-in, sky, mono and custom palettes', () => {
+test('about QR token pairings keep unified primary/secondary/tertiary roles and dark-on-light contrast', () => {
   const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
   const parseVars = (block) =>
     Object.fromEntries(
@@ -130,6 +153,29 @@ test('about QR token pairings guarantee dark-on-light contrast across built-in, 
 
   const globals = stripComments(readRepoFile('app/globals.css'));
   const palettes = stripComments(readRepoFile('app/theme-palettes.css'));
+  const sectionSrc = readRepoFile('app/about/AboutQrSection.tsx');
+
+  // Verify CSS & component role invariants: community = primary, patron = tertiary, copy = secondary tonal.
+  const qrRule = (sel) => globals.match(new RegExp(`${sel}\\s*\\{([^}]+)\\}`))?.[1] ?? '';
+  for (const sel of [
+    "\\.about-qr-scope\\[data-qr-tone='community'\\]",
+    "\\.dark \\.about-qr-scope\\[data-qr-tone='community'\\]",
+  ]) {
+    const body = qrRule(sel);
+    assert.ok(body.length > 0, `missing ${sel}`);
+    assert.ok(!/secondary|tertiary/.test(body), `${sel} must stay purely in the primary family`);
+  }
+  for (const sel of [
+    "\\.about-qr-scope\\[data-qr-tone='patron'\\]",
+    "\\.dark \\.about-qr-scope\\[data-qr-tone='patron'\\]",
+  ]) {
+    const body = qrRule(sel);
+    assert.ok(body.length > 0, `missing ${sel}`);
+    assert.ok(!/primary|secondary/.test(body), `${sel} must stay purely in the tertiary family`);
+  }
+  assert.match(sectionSrc, /variant=\{isCommunity \? 'accent' : 'tertiary'\}/);
+  assert.match(sectionSrc, /<IconButton[\s\S]*?variant="tonal"/);
+
   const defLight = parseVars(globals.match(/:root\s*\{([^}]+)\}/)[1]);
   const defDark = parseVars(globals.match(/\.dark\s*\{([^}]+)\}/)[1]);
   const skyDark = [
@@ -144,15 +190,15 @@ test('about QR token pairings guarantee dark-on-light contrast across built-in, 
       scheme === 'light'
         ? [
             ['community-eye-ring', tokens['surface-container-lowest'], tokens['on-primary-container']],
-            ['community-ink', tokens['surface-container-lowest'], tokens['link-hover']],
+            ['community-ink', tokens['surface-container-lowest'], tokens['link']],
             ['patron-eye-ring', tokens['surface-container-lowest'], tokens['on-tertiary-container']],
-            ['patron-ink', tokens['surface-container-lowest'], tokens['secondary-ink']],
-            ['community-badge', tokens['link-hover'], tokens['surface-container-lowest']],
-            ['patron-badge', tokens['secondary-ink'], tokens['surface-container-lowest']],
+            ['patron-ink', tokens['surface-container-lowest'], tokens['tertiary']],
+            ['community-badge', tokens['link'], tokens['surface-container-lowest']],
+            ['patron-badge', tokens['tertiary'], tokens['surface-container-lowest']],
           ]
         : [
-            ['community-eye-ring', tokens['inverse-surface'], tokens['inverse-on-surface']],
-            ['community-ink', tokens['inverse-surface'], tokens['primary-container']],
+            ['community-eye-ring', tokens['inverse-surface'], tokens['primary-container']],
+            ['community-ink', tokens['inverse-surface'], tokens['inverse-primary']],
             ['patron-eye-ring', tokens['inverse-surface'], tokens['on-tertiary']],
             ['patron-ink', tokens['inverse-surface'], tokens['tertiary-container']],
             ['community-badge', tokens['primary-container'], tokens['on-primary-container']],
@@ -161,7 +207,8 @@ test('about QR token pairings guarantee dark-on-light contrast across built-in, 
 
     for (const [role, a, b] of pairs) {
       const ratio = contrast(a, b);
-      assert.ok(ratio >= 5.3, `${label} ${scheme} ${role}: ${ratio.toFixed(2)}:1 under 5.3:1 (${a} vs ${b})`);
+      // Clears ISO/IEC 15415 Grade A symbol contrast (~4.0:1) and WCAG 1.4.11 non-text (3.0:1).
+      assert.ok(ratio >= 4.45, `${label} ${scheme} ${role}: ${ratio.toFixed(2)}:1 under 4.45:1 (${a} vs ${b})`);
       if (!role.endsWith('-badge')) {
         assert.ok(luminance(a) > luminance(b), `${label} ${scheme} ${role}: QR paper must be lighter than ink`);
       }

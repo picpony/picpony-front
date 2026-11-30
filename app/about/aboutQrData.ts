@@ -22,6 +22,10 @@ export interface AboutQrItem {
   readonly haloSize: number;
   readonly badgeSize: number;
   readonly emblemPath: string;
+  /** Scale of the 24×24 emblem box relative to `badgeSize` (optical mass balance per silhouette). */
+  readonly emblemScale: number;
+  /** Optical centring nudge `[dx, dy]` inside the emblem's own 24×24 coordinate space. */
+  readonly emblemOffset?: readonly [number, number];
   /** Line weight added to the mark in its own 24-unit box, for a mark drawn as a thin outline. */
   readonly emblemStroke?: number;
   readonly matrix: readonly string[];
@@ -139,9 +143,11 @@ export const ABOUT_QR_ITEMS: readonly AboutQrItem[] = [
     errorCorrection: 'H',
     maskPattern: 3,
     quiet: 4,
-    haloSize: 6.5,
-    badgeSize: 5.6,
+    haloSize: 6.45,
+    badgeSize: 5.65,
     emblemPath: COMMUNITY_EMBLEM_PATH,
+    emblemScale: 0.66,
+    emblemOffset: [0, -0.35],
     matrix: QQ_MATRIX,
   },
   {
@@ -154,11 +160,13 @@ export const ABOUT_QR_ITEMS: readonly AboutQrItem[] = [
     version: 6,
     errorCorrection: 'M',
     maskPattern: 2,
-    quiet: 4,
-    haloSize: 7.8,
-    badgeSize: 6.7,
+    quiet: 5,
+    haloSize: 8,
+    badgeSize: 7,
     emblemPath: AFDIAN_EMBLEM_PATH,
-    emblemStroke: 0.9,
+    emblemScale: 0.77,
+    emblemOffset: [0.1, 0.2],
+    emblemStroke: 0.4,
     matrix: AFDIAN_MATRIX,
   },
 ] as const;
@@ -174,7 +182,8 @@ export interface AboutQrArtworkGeometry {
   readonly badgeSize: number;
   readonly badgeRx: number;
   readonly iconSize: number;
-  readonly iconOffset: number;
+  readonly iconOffsetX: number;
+  readonly iconOffsetY: number;
   readonly iconScale: number;
   readonly emblemPath: string;
   readonly emblemStroke: number;
@@ -424,7 +433,9 @@ export function getAboutQrGeometry(item: AboutQrItem): AboutQrArtworkGeometry {
   const viewBox = size + item.quiet * 2;
   const center = viewBox / 2;
   const badgeRx = item.badgeSize * 0.26;
-  const iconSize = item.badgeSize * 0.76;
+  const iconSize = item.badgeSize * item.emblemScale;
+  const iconScale = iconSize / 24;
+  const [nudgeX, nudgeY] = item.emblemOffset ?? [0, 0];
   const { ringPath, corePath } = buildFinderEyes(size, item.quiet);
 
   const geometry: AboutQrArtworkGeometry = {
@@ -438,8 +449,9 @@ export function getAboutQrGeometry(item: AboutQrItem): AboutQrArtworkGeometry {
     badgeSize: item.badgeSize,
     badgeRx,
     iconSize,
-    iconOffset: center - iconSize / 2,
-    iconScale: iconSize / 24,
+    iconOffsetX: center - iconSize / 2 + nudgeX * iconScale,
+    iconOffsetY: center - iconSize / 2 + nudgeY * iconScale,
+    iconScale,
     emblemPath: item.emblemPath,
     emblemStroke: item.emblemStroke ?? 0,
   };
@@ -455,6 +467,10 @@ export function serializeAboutQrSvg(item: AboutQrItem, colors: AboutQrSvgColors,
   const g = getAboutQrGeometry(item);
   const hx = fmt(g.center - g.haloSize / 2);
   const bx = fmt(g.center - g.badgeSize / 2);
+  const strokeAttrs =
+    g.emblemStroke > 0
+      ? ` stroke="${colors.badgeFg}" stroke-width="${fmt(g.emblemStroke)}" stroke-linejoin="round" stroke-linecap="round"`
+      : '';
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${g.viewBox} ${g.viewBox}" width="${pixelSize}" height="${pixelSize}" shape-rendering="geometricPrecision">`,
     `<rect width="${g.viewBox}" height="${g.viewBox}" fill="${colors.paper}"/>`,
@@ -463,7 +479,7 @@ export function serializeAboutQrSvg(item: AboutQrItem, colors: AboutQrSvgColors,
     `<path d="${g.eyeCorePath}" fill="${colors.eyeCore}"/>`,
     `<rect x="${hx}" y="${hx}" width="${fmt(g.haloSize)}" height="${fmt(g.haloSize)}" rx="${fmt(g.haloRx)}" fill="${colors.paper}"/>`,
     `<rect x="${bx}" y="${bx}" width="${fmt(g.badgeSize)}" height="${fmt(g.badgeSize)}" rx="${fmt(g.badgeRx)}" fill="${colors.badgeBg}"/>`,
-    `<g transform="translate(${fmt(g.iconOffset)} ${fmt(g.iconOffset)}) scale(${fmt(g.iconScale)})" fill="${colors.badgeFg}" stroke="${colors.badgeFg}" stroke-width="${g.emblemStroke}" stroke-linejoin="round" stroke-linecap="round"><path d="${g.emblemPath}"/></g>`,
+    `<g transform="translate(${fmt(g.iconOffsetX)} ${fmt(g.iconOffsetY)}) scale(${fmt(g.iconScale)})" fill="${colors.badgeFg}"${strokeAttrs}><path d="${g.emblemPath}"/></g>`,
     '</svg>',
   ].join('');
 }

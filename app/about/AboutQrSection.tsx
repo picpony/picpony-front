@@ -91,7 +91,7 @@ export default function AboutQrSection() {
                       {item.actionLabel}
                     </ButtonLink>
                     <IconButton
-                      variant="standard"
+                      variant="tonal"
                       size="md"
                       icon={copied ? <MdCheck className="text-success" /> : <MdContentCopy />}
                       aria-label={item.copyAriaLabel}

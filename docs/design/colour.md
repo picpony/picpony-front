@@ -95,7 +95,7 @@ Second colours may coincide between characters. Keep their documented sources ra
 
 Preserve the generator's hue, semantic-distance and disliked-colour guards. Built-in dark secondary containers use `deepSecondChroma`; that adjustment does not migrate saved custom themes. Light tertiary is a mark tone, not a normal-text `on-tertiary` pair.
 
-Severity roles, categorical accents and media roles do not follow the theme. The unread count keeps its semantic fill; links, switches and checkboxes retain their brand roles. About-page glass material stays fixed while its shader ink follows the palette.
+Severity roles, categorical accents and media roles do not follow the theme. The unread count keeps its semantic fill; links, switches and checkboxes retain their brand roles. About-page glass material stays fixed while its shader ink follows the palette. The `/about` QR diptych assigns `primary` to the community card (QR and `accent` CTA), `tertiary` to the patronage card (QR and `tertiary` CTA) and `secondary-container` to both cards' tonal copy actions across both schemes, over light QR wells (`surface-container-lowest` in light, `inverse-surface` in dark).
 
 ## Custom themes
 

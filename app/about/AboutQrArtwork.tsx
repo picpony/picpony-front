@@ -41,11 +41,15 @@ export default function AboutQrArtwork({ item, className = '' }: { item: AboutQr
         style={{ fill: 'var(--qr-badge-bg)' }}
       />
       <g
-        transform={`translate(${g.iconOffset} ${g.iconOffset}) scale(${g.iconScale})`}
-        style={{ fill: 'var(--qr-badge-fg)', stroke: 'var(--qr-badge-fg)' }}
-        strokeWidth={g.emblemStroke}
-        strokeLinejoin="round"
-        strokeLinecap="round"
+        transform={`translate(${g.iconOffsetX} ${g.iconOffsetY}) scale(${g.iconScale})`}
+        style={
+          g.emblemStroke > 0
+            ? { fill: 'var(--qr-badge-fg)', stroke: 'var(--qr-badge-fg)' }
+            : { fill: 'var(--qr-badge-fg)' }
+        }
+        strokeWidth={g.emblemStroke > 0 ? g.emblemStroke : undefined}
+        strokeLinejoin={g.emblemStroke > 0 ? 'round' : undefined}
+        strokeLinecap={g.emblemStroke > 0 ? 'round' : undefined}
       >
         <path d={g.emblemPath} />
       </g>

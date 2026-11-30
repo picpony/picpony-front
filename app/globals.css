@@ -6108,36 +6108,39 @@ html:is([data-motion='reduced'], [data-motion='custom'][data-motion-feedback='re
 }
 
 /* ---------------------------------------------------------------------------
- * /about QR keepsake diptych — theme-following dark-on-light QR colour roles.
+ * /about QR keepsake diptych — unified three-role dark-on-light QR colours.
  *
- * QR scanners require dark modules on a light quiet zone in both schemes. Light
- * mode pairs `surface-container-lowest` (Tone 100) with Tone-10/35/45 theme inks;
- * dark mode pairs `inverse-surface` (Tone 90 tinted paper, avoiding a harsh pure
- * white slab on dark pages) with Tone-20/30 theme inks, keeping every theme and
- * custom seed above 5.3:1 dark-on-light contrast without call-site `dark:` rules.
+ * Role allocation stays invariant across light, dark, built-in, `sky`, `mono`
+ * and custom palettes: `community` owns `primary` (`link` / `on-primary-container`
+ * in light, `inverse-primary` / `primary-container` in dark) and `patron` owns
+ * `tertiary` (`tertiary` / `on-tertiary-container` in light, `tertiary-container`
+ * / `on-tertiary` in dark), while both cards' secondary copy controls take the
+ * `secondary-container` tonal pair. QR wells keep light paper (`surface-container-lowest`
+ * Tone 100 in light, `inverse-surface` Tone 90 in dark) so scanners always read
+ * dark modules on a light quiet zone above 4.45:1 without call-site `dark:` rules.
  * --------------------------------------------------------------------------- */
 .about-qr-scope[data-qr-tone='community'] {
   --qr-paper: var(--md-sys-color-surface-container-lowest);
-  --qr-ink: var(--md-sys-color-link-hover);
+  --qr-ink: var(--md-sys-color-link);
   --qr-eye-ring: var(--md-sys-color-on-primary-container);
-  --qr-eye-core: var(--md-sys-color-link-hover);
-  --qr-badge-bg: var(--md-sys-color-link-hover);
+  --qr-eye-core: var(--md-sys-color-link);
+  --qr-badge-bg: var(--md-sys-color-link);
   --qr-badge-fg: var(--md-sys-color-surface-container-lowest);
 }
 
 .about-qr-scope[data-qr-tone='patron'] {
   --qr-paper: var(--md-sys-color-surface-container-lowest);
-  --qr-ink: var(--md-sys-color-secondary-ink);
+  --qr-ink: var(--md-sys-color-tertiary);
   --qr-eye-ring: var(--md-sys-color-on-tertiary-container);
-  --qr-eye-core: var(--md-sys-color-secondary-ink);
-  --qr-badge-bg: var(--md-sys-color-secondary-ink);
+  --qr-eye-core: var(--md-sys-color-tertiary);
+  --qr-badge-bg: var(--md-sys-color-tertiary);
   --qr-badge-fg: var(--md-sys-color-surface-container-lowest);
 }
 
 .dark .about-qr-scope[data-qr-tone='community'] {
   --qr-paper: var(--md-sys-color-inverse-surface);
-  --qr-ink: var(--md-sys-color-primary-container);
-  --qr-eye-ring: var(--md-sys-color-inverse-on-surface);
+  --qr-ink: var(--md-sys-color-inverse-primary);
+  --qr-eye-ring: var(--md-sys-color-primary-container);
   --qr-eye-core: var(--md-sys-color-primary-container);
   --qr-badge-bg: var(--md-sys-color-primary-container);
   --qr-badge-fg: var(--md-sys-color-on-primary-container);
