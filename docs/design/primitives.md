@@ -119,7 +119,7 @@ Pressed corners take precedence over hover and remain unchanged when a held poin
 
 A loading Button/IconButton keeps its footprint, material and focus. It uses `aria-disabled`, `aria-busy` and blocked activation; native `disabled` is for unavailable controls. Loading wins when both props are set. Spinners inherit the intended ink without moving the label.
 
-Spinner takes `tone="primary"`, `"on-primary"` or `"inherit"`. Its primary ink is `primary-ink`, not the pale primary fill.
+Spinner takes `tone="primary"`, `"on-primary"` or `"inherit"`. Its primary ink is `primary-ink`, not the pale primary fill, and its optional `track` renders only for `tone="primary"` (`secondary-container`).
 
 Use `ICON` for standalone icons. Button and Badge size their own icon slots. Delete uses `MdDeleteOutline`; repeated row deletes use `danger-quiet`. Navigation rows use the outlined glyph at rest and the filled glyph on the active row (`MdOutlineHome` / `MdHome`). Pick a pair whose paths actually differ: `storefront`, `edit_note` and `rss_feed` are ink-identical in both Material Icons sets, and the magnifier has no filled form.
 

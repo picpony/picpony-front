@@ -207,8 +207,8 @@ test('about QR token pairings keep unified primary/secondary/tertiary roles and 
 
     for (const [role, a, b] of pairs) {
       const ratio = contrast(a, b);
-      // Clears ISO/IEC 15415 Grade A symbol contrast (~4.0:1) and WCAG 1.4.11 non-text (3.0:1).
-      assert.ok(ratio >= 4.45, `${label} ${scheme} ${role}: ${ratio.toFixed(2)}:1 under 4.45:1 (${a} vs ${b})`);
+      // Clears ISO/IEC 15415 Grade A symbol contrast (~4.0:1) and WCAG 1.4.3 AA (4.5:1).
+      assert.ok(ratio >= 4.5, `${label} ${scheme} ${role}: ${ratio.toFixed(2)}:1 under 4.5:1 (${a} vs ${b})`);
       if (!role.endsWith('-badge')) {
         assert.ok(luminance(a) > luminance(b), `${label} ${scheme} ${role}: QR paper must be lighter than ink`);
       }

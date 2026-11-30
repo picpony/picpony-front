@@ -977,11 +977,12 @@ class PerfRun {
     const text = document.createElement('span');
     text.className = 'min-w-0 text-label-l wrap-anywhere';
     text.textContent = '准备中…';
+    /* On `inverse-surface`, `outline` keeps the empty track visible (≥ 2.45:1) while
+       `inverse-on-surface` clears ≥ 3.93:1 against the track across every theme and scheme. */
     const track = document.createElement('span');
-    track.className =
-      'relative mt-0.5 block h-1 w-full overflow-hidden rounded-full bg-on-surface-variant forced-boundary';
+    track.className = 'relative mt-0.5 block h-1 w-full overflow-hidden rounded-full bg-outline forced-boundary';
     const bar = document.createElement('span');
-    bar.className = 'absolute inset-y-0 left-0 block w-0 rounded-full bg-inverse-primary forced-mark';
+    bar.className = 'absolute inset-y-0 left-0 block w-0 rounded-full bg-inverse-on-surface forced-mark';
     track.append(bar);
     body.append(head, text, track);
     const cancel = document.createElement('button');

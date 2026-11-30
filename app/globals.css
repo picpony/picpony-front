@@ -45,8 +45,10 @@
 /* ===========================================================================
  * Material 3 colour system
  *
- * **`scripts/gen/palette.mjs` generates every tonal role below. Run it, don't edit them.**
- * Idempotent against this file — the check that these values are the recipe's output.
+ * **`scripts/gen/palette.mjs` generates every tonal role in `ROLES` below and verifies the
+ * shared scheme-independent roles (`*-fill`, `on-fill`, `scrim-danger-rgb`, `media-stage`,
+ * `on-media`) under ASSERTION 21. Run `bun run colors:write`; don't hand-edit generated hexes.**
+ * Idempotent against this file — `bun run colors` checks that every declaration matches.
  *
  * Ramp seed #E06C9F (the mascot's mane); the basis is HCT (the space M3 quotes its numbers in). Role → tone verbatim
  * from AOSP's `ColorLightTokens.kt` / `ColorDarkTokens.kt` (v0_210).
@@ -130,7 +132,9 @@
      Every selection container reads the secondary family, so it follows the second colour for
      free; the tertiary family is read at a few accent moments only — a favourite or like that is
      on, the level meter, an empty state's glyph. The tertiary tone in light is a *mark* tone,
-     50 rather than M3's 40 (a warm hue turns brown at 40): white on it is not a text pair.
+     48 rather than M3's 40 (a warm hue turns brown at 40, and 48 clears 4.5:1 on white QR paper),
+     with tertiary-container at 86 so narrow-gamut hues stay distinct from Tone-90
+     secondary-container: white on tertiary is not a text pair.
      Under 单色 both families are the primary's hue, TonalSpot's secondary. */
   --md-sys-color-secondary: #575e74;
   /* High-chroma ink of the secondary family (default periwinkle), for anticipatory press waves on
@@ -139,9 +143,9 @@
   --md-sys-color-on-secondary: #ffffff;
   --md-sys-color-secondary-container: #dce1fd;
   --md-sys-color-on-secondary-container: #141b2e;
-  --md-sys-color-tertiary: #5f76ac;
+  --md-sys-color-tertiary: #5a71a7;
   --md-sys-color-on-tertiary: #ffffff;
-  --md-sys-color-tertiary-container: #d9e2ff;
+  --md-sys-color-tertiary-container: #c8d7ff;
   --md-sys-color-on-tertiary-container: #001944;
   /* A selected filter chip: TonalSpot's secondary container pair in both 配色方案. The tag
      categories own chip-shaped colour at this tone step, so an accent never wears a chip. */
@@ -209,12 +213,10 @@
      for it; giving it its own name is the point. */
   --md-sys-color-crop-mask: rgb(var(--md-sys-color-scrim-rgb) / 62%);
 
-  /* Something on *top of* a filled track that must read as raised: a switch thumb, a
-     segmented-control pill, a slider knob. Its own token because no single container level
-     reads as "raised" in both schemes. An indirection, not a hex: the lowest container step
-     is the lightest in light, the highest the lightest in dark, so "raised" resolves
-     correctly in both without a dark: variant at any call site. */
-  --md-sys-color-surface-raised: var(--md-sys-color-surface-container-lowest);
+  /* Something on *top of* a filled track (`surface-container-highest`) that must read as raised:
+     `SliderCaptcha`'s resting handle. Generated on the `neutral` ramp at N100 in light and N30 in
+     dark (8 tones above `surface-container-highest`'s T22, where T22/T24 leave no visible lift). */
+  --md-sys-color-surface-raised: #ffffff;
 
   /* — Semantic — success / warning are not M3 slots; generated the same way as the rest
      rather than left as ad-hoc greens and ambers. */
@@ -360,12 +362,10 @@
   --md-sys-color-inverse-surface: #e4e1e9;
   --md-sys-color-inverse-on-surface: #303036;
   --md-sys-color-inverse-primary: #a33857;
-  --md-sys-color-scrim: rgb(var(--md-sys-color-scrim-rgb));
 
-  /* Lighter than every container level, so a thumb still reads as lifted — which
-     in this scheme is the *top* of the tone scale rather than the bottom. See the
-     note on the light value. */
-  --md-sys-color-surface-raised: var(--md-sys-color-surface-container-highest);
+  /* Neutral tone 30 — 8 tones lighter than `surface-container-highest` (T22), so a handle sitting
+     on a highest-container track keeps a distinct raised plane across every theme. */
+  --md-sys-color-surface-raised: #47464c;
 
   --md-sys-color-error: #ffb3ae;
   --md-sys-color-on-error: #68000c;
@@ -828,6 +828,12 @@ body {
 .rich-text-content hr {
   border: 0;
   border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+
+/* Reset Tailwind's stock palette (`red-500`, `white`, `black`, …) so only the Material 3
+   tokens declared below compile into utilities; see docs/design/colour.md#token-rules. */
+@theme {
+  --color-*: initial;
 }
 
 @theme inline {
@@ -6117,7 +6123,7 @@ html:is([data-motion='reduced'], [data-motion='custom'][data-motion-feedback='re
  * / `on-tertiary` in dark), while both cards' secondary copy controls take the
  * `secondary-container` tonal pair. QR wells keep light paper (`surface-container-lowest`
  * Tone 100 in light, `inverse-surface` Tone 90 in dark) so scanners always read
- * dark modules on a light quiet zone above 4.45:1 without call-site `dark:` rules.
+ * dark modules on a light quiet zone above 4.5:1 without call-site `dark:` rules.
  * --------------------------------------------------------------------------- */
 .about-qr-scope[data-qr-tone='community'] {
   --qr-paper: var(--md-sys-color-surface-container-lowest);
@@ -6125,7 +6131,7 @@ html:is([data-motion='reduced'], [data-motion='custom'][data-motion-feedback='re
   --qr-eye-ring: var(--md-sys-color-on-primary-container);
   --qr-eye-core: var(--md-sys-color-link);
   --qr-badge-bg: var(--md-sys-color-link);
-  --qr-badge-fg: var(--md-sys-color-surface-container-lowest);
+  --qr-badge-fg: var(--qr-paper);
 }
 
 .about-qr-scope[data-qr-tone='patron'] {
@@ -6134,7 +6140,7 @@ html:is([data-motion='reduced'], [data-motion='custom'][data-motion-feedback='re
   --qr-eye-ring: var(--md-sys-color-on-tertiary-container);
   --qr-eye-core: var(--md-sys-color-tertiary);
   --qr-badge-bg: var(--md-sys-color-tertiary);
-  --qr-badge-fg: var(--md-sys-color-surface-container-lowest);
+  --qr-badge-fg: var(--qr-paper);
 }
 
 .dark .about-qr-scope[data-qr-tone='community'] {

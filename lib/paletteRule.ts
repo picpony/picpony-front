@@ -387,11 +387,20 @@ export const SPARK_CHROMA = 36;
 
 /**
  * The accent's tone in light, as a mark: M3's text tone 40 turns every warm hue
- * brown, so the accent takes the tone `primary-ink` solves the same problem with.
- * Still ≥ 3:1 on the page and against its own container, which the level meter
- * needs; the dark scheme keeps M3's 80.
+ * brown, so the accent takes tone 48 (clearing ≥ 4.5:1 on white QR paper and ≥ 3.3:1
+ * against its Tone-86 container, which the level meter needs); the dark scheme keeps M3's 80.
  */
-export const SPARK_TONE = 50;
+export const SPARK_TONE = 48;
+
+/**
+ * The accent container's tone in light under 多色: four tones deeper than `secondary-container` (90).
+ * At Tone 90, sRGB pinches periwinkle/indigo (H265–285) and coral/amber (H20–55) ceilings to C18–19,
+ * crushing `spark`'s C36–40 onto `second`'s C14–18 (`default`, `lyra`, and single-companion custom
+ * themes). Stepping to 86 restores chroma headroom and separates `tertiary-container` from
+ * `secondary-container` (`ΔE00 ≥ 4.6` across chromatic custom seeds and `≥ 4.88` across built-ins)
+ * while leaving 单色's Tone-90 `SchemeTonalSpot` parity untouched.
+ */
+export const SPARK_CONTAINER_TONE = 86;
 
 /**
  * Where an accent that was not named may not land: the three severities, each band
@@ -580,8 +589,10 @@ export type Role = readonly [token: string, slot: Slot, light: ToneSpec, dark: T
 /**
  * Verbatim from AOSP's generated `ColorLightTokens.kt` / `ColorDarkTokens.kt`
  * (VERSION v0_210); only the roles this app declares are listed, plus three of its
- * own on the `selection` slot. Five entries are names rather than tones — `primary`
- * and `on-primary` are literal hexes, the two inks are solved against contrast.
+ * own on the `selection` slot and `surface-raised` on `neutral` (N100 light / N30 dark).
+ * Six entries are names rather than tones — `primary` and `on-primary` are literal
+ * hexes, and `on-primary-variant`, `primary-ink`, `on-primary-ink` and `secondary-ink`
+ * are solved against contrast or ramp chroma.
  */
 export const ROLES: readonly Role[] = [
   // token,                     slot,             light,             dark
@@ -613,7 +624,7 @@ export const ROLES: readonly Role[] = [
   ['secondary-container', 'secondary', 90, 30],
   ['on-secondary-container', 'secondary', 10, 90],
 
-  /* 多色 draws `tertiary` itself at `SPARK_TONE` in light — a mark, see there. */
+  /* 多色 overrides light `tertiary` and `tertiary-container` via `MULTI_TONES` — see `SPARK_TONE`. */
   ['tertiary', 'tertiary', 40, 80],
   ['on-tertiary', 'tertiary', 100, 20],
   ['tertiary-container', 'tertiary', 90, 30],
@@ -648,6 +659,7 @@ export const ROLES: readonly Role[] = [
   ['surface-container', 'neutral', 94, 12],
   ['surface-container-high', 'neutral', 92, 17],
   ['surface-container-highest', 'neutral', 90, 22],
+  ['surface-raised', 'neutral', 100, 30],
   ['on-surface', 'neutral', 10, 90],
   ['inverse-surface', 'neutral', 20, 90],
   ['inverse-on-surface', 'neutral', 95, 20],
@@ -657,9 +669,10 @@ export const ROLES: readonly Role[] = [
   ['outline-variant', 'neutralVariant', 80, 30],
 ];
 
-/** 多色's one tone of its own: the accent as a mark in light. */
+/** 多色's own light-mode tertiary tones: mark ink at 48 and accent container at 86. */
 export const MULTI_TONES: Readonly<Record<string, readonly [number, number]>> = {
   tertiary: [SPARK_TONE, 80],
+  'tertiary-container': [SPARK_CONTAINER_TONE, 30],
 };
 
 /**

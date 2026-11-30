@@ -21,11 +21,16 @@
     --w-e-toolbar-disabled-color: var(--md-sys-color-on-surface-variant);
     --w-e-toolbar-border-color: var(--md-sys-color-outline-variant);
     isolation: isolate;
+    border-color: var(--md-sys-color-outline);
     outline: 2px solid transparent;
     outline-offset: -2px;
     transition:
       border-color var(--duration-spring-fast-effects) var(--ease-spring-effects),
       outline-color var(--duration-spring-fast-effects) var(--ease-spring-effects);
+  }
+
+  .rich-text-editor[data-invalid] {
+    border-color: var(--md-sys-color-error);
   }
 
   .rich-text-editor:is(:focus-within, [data-panel-open]) {
@@ -40,7 +45,7 @@
   }
 
   .rich-text-editor[data-disabled] {
-    border-color: var(--md-sys-color-outline-variant);
+    border-color: rgb(var(--md-sys-color-on-surface-rgb) / 12%);
   }
 
   .rich-text-editor [data-editor-host],

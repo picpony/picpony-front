@@ -361,7 +361,9 @@ export default function Tabs<T extends string = string>({
      *is* a container), so the selected item takes a container pair, and in this
      app that pair is `secondary-container` — what "selected" means everywhere
      here. `tone="warning"` keeps an accent on the underline set because it marks
-     a tab group that is *about* a warning (/tasks) — a deliberate divergence. */
+     a tab group that is *about* a warning (/tasks) — a deliberate divergence; its
+     2dp bar shares the scheme-flipping `warning` text role with the label directly
+     above it rather than `warning-fill` so label and bar remain one ink. */
   const activeInk =
     variant === 'underline' ? (tone === 'warning' ? 'text-warning' : 'text-on-surface') : 'text-on-secondary-container';
   const indicatorFill = tone === 'warning' ? 'bg-warning' : 'bg-primary-ink';

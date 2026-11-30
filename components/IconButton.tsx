@@ -65,7 +65,8 @@ export type IconButtonSelectedTone = 'secondary' | 'tertiary';
  *             wearing a hand-written plate, and a control on media is a recurring
  *             object, not a one-off.
  *   on-primary sits on the brand-coloured app bar. It exists for the focus ring:
- *             `focus-ring` is the brand pink, which on a pink bar is invisible,
+ *             `focus-ring` is TonalSpot `secondary` (`--md-sys-color-focus`), which
+ *             is not guaranteed to clear 3:1 across every palette's `primary` bar,
  *             so the app bar's four controls were hand-rolled with
  *             `focus-ring-on-primary` and an eight-class string repeated four
  *             times — a 48px box, a state layer, a ripple and a transition, once

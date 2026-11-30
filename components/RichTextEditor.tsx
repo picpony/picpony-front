@@ -14,7 +14,7 @@ import {
 import { htmlToBBCode, bbcodeToHtml } from '@/lib/bbcode';
 import { readToken } from '@/lib/hooks';
 import { showToast } from '@/components/Toast';
-import { cn, getAssetUrl } from '@/lib/utils';
+import { getAssetUrl } from '@/lib/utils';
 import {
   mediaPreview,
   mediaWithoutPreview,
@@ -1023,7 +1023,7 @@ export default function RichTextEditor({
       ref={shellRef}
       data-invalid={invalid ? '' : undefined}
       data-disabled={disabled ? '' : undefined}
-      className={cn(EDITOR_FRAME_CLASS_NAME, invalid ? 'border-error' : 'border-outline')}
+      className={EDITOR_FRAME_CLASS_NAME}
       style={
         {
           '--editor-min-phone': `${phone}px`,

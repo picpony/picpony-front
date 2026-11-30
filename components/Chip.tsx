@@ -7,7 +7,7 @@ import { ICON } from '@/lib/icons';
 import CheckGlyph from './CheckGlyph';
 
 export type ChipVariant = 'assist' | 'filter' | 'input';
-export type ChipTone = 'neutral' | 'primary' | 'success' | 'warning' | 'error';
+export type ChipTone = 'neutral' | 'success' | 'warning' | 'error';
 
 interface ChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
   variant?: ChipVariant;
@@ -55,19 +55,15 @@ const TONE_SELECTED: Record<ChipTone, string> = {
      step the tag categories own chip-shaped colour, so an accent never wears a chip. The chip
      pair is TonalSpot's selection in both 配色方案. */
   neutral: 'bg-chip-selected text-on-chip-selected',
-  primary: 'bg-primary-container text-on-primary-container',
   success: 'bg-success-container text-on-success-container',
   warning: 'bg-warning-container text-on-warning-container',
   error: 'bg-error-container text-on-error-container',
 };
 
-/* An unselected chip's ink. `primary` is the neutral ink, not the brand: `primary-ink`
-   is a *mark* role, and as 14px label text on this tone step it measured 2.51:1 (light)
-   and 3.71:1 (dark) on the default palette, 2.41:1 on 露娜's dark one — under the 4.5:1
-   text floor. The tone still decides the selected container pair above. */
+/* An unselected chip's ink: neutral supporting ink for ordinary chips, semantic text roles for
+   severity chips (all clearing 4.5:1 on `surface-container-high` across both schemes). */
 const TONE_TEXT: Record<ChipTone, string> = {
   neutral: 'text-on-surface-variant',
-  primary: 'text-on-surface-variant',
   success: 'text-success',
   warning: 'text-warning',
   error: 'text-error',

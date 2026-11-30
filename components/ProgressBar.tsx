@@ -18,7 +18,7 @@ export type ProgressSurface = 'default' | 'media';
  * rather than left available.
  *
  * `tertiary` is the theme's accent, for the one meter that is an accent moment — the level on a
- * profile — and it brings its own track: tertiary on tertiary-container measures 3.45:1 at worst
+ * profile — and it brings its own track: tertiary on tertiary-container measures 3.33:1 at worst
  * across the ten, where it would sit on another hue's container otherwise. Under 单色 it is the
  * secondary pair, as every other meter.
  */
