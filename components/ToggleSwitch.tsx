@@ -204,10 +204,11 @@ export default function ToggleSwitch({
                   itself on `:disabled` by hand, or a disabled switch keeps
                   lighting its hover layer. */}
               <span
+                data-selection-tint=""
                 className={`absolute inset-0 rounded-full bg-current opacity-0 transition-opacity spring-fast-effects ${
                   disabled
                     ? ''
-                    : 'group-hover/switch:opacity-[var(--md-sys-state-hover-opacity)] group-has-[:focus-visible]/switch:opacity-[var(--md-sys-state-focus-opacity)] no-motion:group-active/switch:opacity-[var(--md-sys-state-pressed-opacity)]'
+                    : 'group-hover/switch:opacity-[var(--md-sys-state-hover-opacity)] no-motion:group-active/switch:opacity-[var(--md-sys-state-pressed-opacity)]'
                 }`}
               />
 

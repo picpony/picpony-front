@@ -1,7 +1,10 @@
 'use client';
 
 import { getImage } from '@/lib/api/derpi';
+import { getRawImageUrl } from '@/lib/imageLoader';
+import type { ImageLine } from '@/lib/route';
 import type { ImagePreview, PonyImage } from '@/lib/types/image';
+import { derpiMp4Url, derpiVideoPosterUrl } from '@/lib/videoFormat';
 import { promoteLaneJob, scheduleLaneJob, unscheduleLaneJob } from '@/lib/resource';
 import { isImageHeroDetailDataPublishable, subscribeImageHeroRuntime } from './hero/runtime';
 import { completeDetailRow } from './detailRow';
@@ -451,17 +454,32 @@ export function peekImageDetailError(id: number | string): unknown {
   return detailErrors.get(normalizeId(id)) ?? null;
 }
 
+export interface MediaFactsOptions {
+  /**
+   * Whether the caller's browser supports WebM `<video>` playback. Defaults to `true` so SSR and
+   * hydrating renders stay deterministic on the canonical URL; pass `supportsWebmVideo()` after
+   * mount so Safari 16.4–17.3 receives Derpicdn's pre-transcoded `.mp4`.
+   */
+  preferWebm?: boolean;
+  /** Pin an image line (e.g. `ssrLine` during hydration) for derived `.mp4`/`.gif` URLs. */
+  line?: ImageLine | null;
+}
+
 /** The picture's own record over the list's row, and a row that is a video over one that is not. */
-export function mediaFacts(image: ImagePreview) {
+export function mediaFacts(image: ImagePreview, options: MediaFactsOptions = {}) {
   const reps = image.representations ?? {};
   const preferMedium = (image.size || 0) > 16 * 1024 * 1024 || (image.width || 0) * (image.height || 0) > 40_000_000;
   const imageSrc =
     (preferMedium ? reps.medium : undefined) || reps.large || reps.medium || reps.full || image.view_url || '';
-  const format = (image.format || imageSrc.split(/[?#]/)[0].split('.').pop() || '').toLowerCase();
+  const format = (image.format || getRawImageUrl(imageSrc).split(/[?#]/)[0].split('.').pop() || '').toLowerCase();
   const isVideo = format === 'webm' || format === 'mp4';
-  const videoSrc = reps.medium || reps.large || reps.full || image.view_url || '';
+  const rawVideoSrc = reps.medium || reps.large || reps.full || image.view_url || '';
+  const preferWebm = options.preferWebm ?? true;
+  const videoFallbackSrc = isVideo ? derpiMp4Url(rawVideoSrc, { line: options.line }) : null;
+  const videoSrc = isVideo && !preferWebm && videoFallbackSrc ? videoFallbackSrc : rawVideoSrc;
+  const videoPosterSrc = isVideo ? derpiVideoPosterUrl(image, { line: options.line }) : null;
   const fullSrc = reps.full || image.view_url || '';
-  return { reps, imageSrc, format, isVideo, videoSrc, fullSrc };
+  return { reps, imageSrc, format, isVideo, videoSrc, videoFallbackSrc, videoPosterSrc, fullSrc };
 }
 
 /**

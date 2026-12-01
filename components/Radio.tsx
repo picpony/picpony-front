@@ -95,10 +95,11 @@ export default function Radio({
           )}
         >
           <span
+            data-selection-tint=""
             className={cn(
               'absolute inset-0 rounded-full bg-current opacity-0 transition-opacity spring-fast-effects',
               !disabled &&
-                'group-hover/radio:opacity-[var(--md-sys-state-hover-opacity)] no-motion:group-active/radio:opacity-[var(--md-sys-state-pressed-opacity)] group-has-[:focus-visible]/radio:opacity-[var(--md-sys-state-focus-opacity)]',
+                'group-hover/radio:opacity-[var(--md-sys-state-hover-opacity)] no-motion:group-active/radio:opacity-[var(--md-sys-state-pressed-opacity)]',
             )}
           />
         </span>

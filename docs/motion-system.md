@@ -50,11 +50,11 @@ Indeterminate loops, skeleton shimmer and the press ripple are explicit exceptio
 
 ### Browser compatibility
 
-Keep the native `linear()` path when supported. `sampledTrack` in `lib/sampledAnimation.ts` represents the same curve as explicit keyframes on Chrome 109, preserving Hero travel, tab lean, fade windows and reversals without a per-frame JavaScript loop. Container transforms use the same physical progress samples.
+Keep the native `linear()` path when supported (including Firefox 115+). `sampledTrack` in `lib/sampledAnimation.ts` represents the same curve as explicit keyframes when `linear()` is absent (Chrome 109 and Safari 16.4), preserving Hero travel, tab lean, fade windows and reversals without a per-frame JavaScript loop. Container transforms use the same physical progress samples.
 
 CSS transitions and ordinary two-keyframe effects use the three `SPRING_BEZIER` fits from `lib/spring.ts` when `linear()` is absent. Their clocks, tiers and speed scaling are unchanged. Effects stay monotone; spatial fits retain overshoot. Unit checks bound normalized displacement error below 2% for effects/default spatial and 5.1% for fast spatial. `springTiming` and generated CSS share these values.
 
-Tooltip first entry establishes its closed style before paint when `@starting-style` is unavailable. The existing CSS transitions then own entry, exit and interruption. Measure its untransformed dimensions so scale animation cannot feed back into placement.
+Tooltip first entry establishes its closed style before paint when `@starting-style` (`CSSStartingStyleRule`) is unavailable (Chrome 109, Firefox 115 and Safari 16.4). The existing CSS transitions then own entry, exit and interruption. Measure its untransformed dimensions so scale animation cannot feed back into placement.
 
 ## Tiers, speed and categories
 

@@ -85,11 +85,11 @@ Do not send line-wrapped open proxy URLs into Next's optimizer. `next.config.ts`
 
 ## Video cards
 
-`ImageCardVideo` attaches its source near the viewport and keeps `preload="metadata"` with a `#t=0.1` still frame. Hover playback remains subject to motion, visibility and data-saver preferences through `startCardVideoPreview`.
+`ImageCardVideo` attaches its source near the viewport and keeps `preload="metadata"` with a `#t=0.1` still frame and Derpicdn `.gif` poster (`derpiVideoPosterUrl`). On coarse pointers, reduced/off motion tiers or Save-Data, `ImageCard` renders that `.gif` poster through `FadeInImage` with a play badge (falling back to `ImageCardVideo` only when no `thumb*.gif` derivative exists); fine pointers keep hover playback through `startCardVideoPreview`.
 
-Video cards use the browser-direct attempts in `lib/imageLoader.ts`, including backoff, cache busting and the current forced-line policy. They never enter Next's image optimizer. Each retry mounts a fresh video element to clear its media error. A source change starts a new ladder; an offline failure holds its attempt until connectivity returns. The online listener also checks current connectivity so a quick reconnect cannot be missed. Only an exhausted ladder shows the card's retry control.
+Video media (`.webm` / `.mp4`) uses the browser-direct attempts in `lib/imageLoader.ts`, skipping the image-only `cdn` (`wsrv.nl`) tier and stepping directly to `derpicdn.net` even under a forced `cdn` policy. Browsers without full WebM codec support (`supportsWebmVideo()` in `lib/videoFormat.ts`) or encountering codec decode/source errors fall back to Derpicdn's `.mp4` twin. Video elements never enter Next's image optimizer. Each retry mounts a fresh video element to clear its media error. A source change starts a new ladder; an offline failure holds its attempt until connectivity returns. The online listener also checks current connectivity so a quick reconnect cannot be missed. Only an exhausted ladder shows the card's retry control.
 
-Frame readiness requires `readyState >= 2` without a media error. Load, can-play and seek events can reveal the frame; the load watchdog also checks the element before declaring a timeout. Metadata alone is not a decoded frame. Retrying clears the previous frame's readiness and shimmer state.
+Frame readiness requires `readyState >= 2` without a media error, or a decoded poster when playback loading is deferred (for example iOS Low Power Mode). Load, can-play and seek events can reveal the frame; the load watchdog also checks the element before declaring a timeout. Metadata alone is not a decoded frame. Retrying clears the previous frame's readiness and shimmer state.
 
 ## Flight sharpness
 

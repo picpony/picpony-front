@@ -11,8 +11,10 @@ import SearchInput from '@/components/SearchInput';
 import { showToast } from '@/components/Toast';
 import { formatDateTime } from '@/lib/format';
 import { ICON } from '@/lib/icons';
+import { isVideoMediaUrl } from '@/lib/imageLoader';
 import { defineResource, SKIP, useResource } from '@/lib/resource';
 import type { PonyImage } from '@/lib/types/image';
+import { derpiVideoPosterUrl } from '@/lib/videoFormat';
 import * as adminApi from '@/lib/api/admin';
 import SectionHeader from './SectionHeader';
 import { AdminListAnchor, AdminPager, usePagedRows } from './paging';
@@ -129,6 +131,13 @@ export default function ReportsTab({ token }: AdminPanelProps) {
       className: 'inline-flex items-center gap-1 @2xl/table:block tabular-nums',
       render: (report) => {
         const image = images.data?.get(report.image_id);
+        const rawThumb = image?.representations?.thumb_small || '';
+        const isVideoThumb =
+          Boolean(image) &&
+          (image?.format?.toLowerCase() === 'webm' ||
+            image?.format?.toLowerCase() === 'mp4' ||
+            isVideoMediaUrl(rawThumb));
+        const thumbSrc = !image ? null : isVideoThumb ? derpiVideoPosterUrl(image) : rawThumb || null;
         return (
           <a
             href={`/pic/${report.image_id}`}
@@ -137,15 +146,7 @@ export default function ReportsTab({ token }: AdminPanelProps) {
             className="prose-link inline-flex items-center gap-2 focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
           >
             <span className="relative block size-12 shrink-0 overflow-hidden rounded-sm bg-surface-container-highest">
-              {image && (
-                <FadeInImage
-                  src={image.representations.thumb_small}
-                  alt=""
-                  fill
-                  sizes="48px"
-                  className="object-cover"
-                />
-              )}
+              {thumbSrc && <FadeInImage src={thumbSrc} alt="" fill sizes="48px" className="object-cover" />}
             </span>
             {`#${report.image_id}`}
             <MdOpenInNew size={ICON.dense} aria-hidden="true" />

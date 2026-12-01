@@ -102,12 +102,28 @@ export function getRawImageUrl(url: string): string {
   return raw.replace(/[&?]retry=\d+/g, '');
 }
 
+/**
+ * Whether a raw or line-wrapped URL points to a video file (`.webm` / `.mp4`).
+ * `wsrv.nl` (`IMAGE_CDN_BASE`, tier 1) is an image-only proxy that returns 404 for videos,
+ * so video URLs skip tier 1 and step straight to direct (`derpicdn.net`).
+ */
+export function isVideoMediaUrl(url: string): boolean {
+  if (!url) return false;
+  const raw = getRawImageUrl(url).split(/[?#]/)[0];
+  return /\.(?:webm|mp4)$/i.test(raw);
+}
+
+function effectiveTierForUrl(rawUrl: string, tier: ImageTier): ImageTier {
+  return tier === 1 && isVideoMediaUrl(rawUrl) ? 2 : tier;
+}
+
 // 按层级构建图片 URL；bust 时追加防缓存参数
 export function buildImageUrl(rawUrl: string, tier: ImageTier, bust = false, thumb = false): string {
+  const effectiveTier = effectiveTierForUrl(rawUrl, tier);
   let url: string;
-  if (tier === 0) {
+  if (effectiveTier === 0) {
     url = `${IMAGE_WORKER_BASE}${encodeURIComponent(rawUrl)}${thumb ? '&_thumb=1' : ''}`;
-  } else if (tier === 1) {
+  } else if (effectiveTier === 1) {
     url = `${IMAGE_CDN_BASE}${encodeURIComponent(rawUrl)}`;
   } else {
     url = rawUrl;
@@ -144,10 +160,11 @@ function tierAttempt(
     delayMs?: number;
   } = {},
 ): LoadAttempt {
+  const effectiveTier = effectiveTierForUrl(rawUrl, tier);
   return {
-    url: buildImageUrl(rawUrl, tier, bust, thumb),
+    url: buildImageUrl(rawUrl, effectiveTier, bust, thumb),
     optimized: false,
-    tier,
+    tier: effectiveTier,
     retries,
     giveUp: false,
     delayMs,
@@ -173,7 +190,7 @@ export interface InitialAttemptOptions {
  */
 export function createInitialAttempt(rawUrl: string, options: InitialAttemptOptions = {}): LoadAttempt {
   const { thumb = false, line, optimize = true } = options;
-  const tier = TIER_OF[line ?? resolveImageLine()];
+  const tier = effectiveTierForUrl(rawUrl, TIER_OF[line ?? resolveImageLine()]);
   if (optimize && OPTIMIZER_ACTIVE) {
     return { url: rawUrl, optimized: true, tier, retries: 0, giveUp: false, delayMs: 0 };
   }
@@ -186,20 +203,23 @@ export function createInitialAttempt(rawUrl: string, options: InitialAttemptOpti
  * - The optimizer → the visitor's line, browser-direct.
  * - A forced policy has no ladder: it converges on the administrator's line — including
  *   *snapping to* it, since an `<img>` built before the policy landed starts on the wrong tier —
- *   and retries there with the direct backoff.
+ *   and retries there with the direct backoff. (For video URLs, a forced `cdn` policy steps to
+ *   `direct` because `wsrv.nl` cannot serve video files.)
  * - Otherwise the worker and the CDN each get one in-place retry after a beat, then step down
  *   (the worker's failure also races the other two lines, so the next picture starts on the one
- *   that works); the direct rung backs off exponentially, then gives up.
+ *   that works); video URLs skip the CDN tier altogether. The direct rung backs off exponentially,
+ *   then gives up.
  */
 export function resolveNextAttempt(rawUrl: string, attempt: LoadAttempt, thumb = false): LoadAttempt {
   if (attempt.giveUp) return attempt;
+  const video = isVideoMediaUrl(rawUrl);
 
   if (attempt.optimized) {
     return tierAttempt(rawUrl, TIER_OF[resolveImageLine()], { thumb });
   }
 
   if (isImageForced()) {
-    const forcedTier = TIER_OF[resolveImageLine()];
+    const forcedTier = effectiveTierForUrl(rawUrl, TIER_OF[resolveImageLine()]);
     if (forcedTier !== attempt.tier) return tierAttempt(rawUrl, forcedTier, { bust: true, thumb });
     if (attempt.retries >= DIRECT_MAX_RETRIES) return { ...attempt, giveUp: true };
     const retries = attempt.retries + 1;
@@ -209,6 +229,11 @@ export function resolveNextAttempt(rawUrl: string, attempt: LoadAttempt, thumb =
       retries,
       delayMs: backoffDelay(retries),
     });
+  }
+
+  // `wsrv.nl` cannot serve video files; never retry or degrade CDN health for one.
+  if (video && attempt.tier === 1) {
+    return tierAttempt(rawUrl, 2, { bust: true, thumb });
   }
 
   // 代理/CDN 层先原地重试一次（带防缓存参数，稍候再试）
@@ -225,7 +250,7 @@ export function resolveNextAttempt(rawUrl: string, attempt: LoadAttempt, thumb =
     recordWorkerFailure(rawUrl);
     // worker 存疑时顺带测量剩下两条线路，让下一张图直接走真正可用的那条。
     raceImageLines();
-    return resolveImageFallbackLine() === 'cdn'
+    return !video && resolveImageFallbackLine() === 'cdn'
       ? tierAttempt(rawUrl, 1, { thumb })
       : tierAttempt(rawUrl, 2, { bust: true, thumb });
   }

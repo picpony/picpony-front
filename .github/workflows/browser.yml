@@ -1,9 +1,10 @@
 # The production browser suites: build-free component suites run first, then a real `next build`,
 # followed by each full-route suite starting its own `next start` against stubbed upstreams and
 # driving Microsoft Edge (Python Playwright's `msedge` channel, and CDP for the request ledger and
-# probes). Runs on `windows-latest` (which ships Edge) for pull requests and dev/master pushes that
-# touch code (review P1-F14: documentation-only changes skip Windows runners), nightly, and on
-# demand. Draft pull requests wait until marked ready.
+# probes) on `windows-latest`, plus a cross-engine compatibility matrix (Playwright Firefox and
+# WebKit) on `ubuntu-latest`. Runs for pull requests and dev/master pushes that touch code (review
+# P1-F14: documentation-only changes skip browser runners), nightly, and on demand. Draft pull
+# requests wait until marked ready.
 name: Browser suites
 
 on:
@@ -142,6 +143,56 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: browser-failure-evidence
+          path: .workbuddy/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  compat-engines:
+    name: Compatibility (${{ matrix.engine }})
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: 'tests/browser/requirements.txt'
+
+      - name: Python packages
+        run: python -m pip install --disable-pip-version-check -r tests/browser/requirements.txt
+
+      - name: Install Playwright browser (${{ matrix.engine }})
+        run: python -m playwright install --with-deps ${{ matrix.engine }}
+
+      - name: Production build
+        id: build
+        if: ${{ !cancelled() }}
+        run: bun run build
+
+      - name: Post-build compatibility audit
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bun run compat:audit
+
+      - name: Browser compatibility (${{ matrix.engine }})
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          PICPONY_ENGINE: ${{ matrix.engine }}
+        run: bun run test:compat
+
+      - name: Failure evidence
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-compat-${{ matrix.engine }}-failure-evidence
           path: .workbuddy/
           if-no-files-found: ignore
           retention-days: 7

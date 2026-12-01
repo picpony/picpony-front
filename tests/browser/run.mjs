@@ -178,12 +178,17 @@ function fixture(raw, method = 'GET') {
   return stubFor(url.href, method);
 }
 
+const VALID_ENGINES = new Set(['chromium', 'firefox', 'webkit']);
+
 function printHelp() {
-  console.log('Usage: node tests/browser/run.mjs [--<suite>] [--script=<path>] [suite-args...]');
+  console.log(
+    'Usage: node tests/browser/run.mjs [--<suite>] [--engine=<chromium|firefox|webkit>] [--script=<path>] [suite-args...]',
+  );
   console.log('');
   console.log('Options:');
   console.log('  --list            Print available suite flags and target scripts');
   console.log('  --help, -h        Show this help message');
+  console.log('  --engine=<name>   Playwright engine: chromium (default), firefox, or webkit (sets PICPONY_ENGINE)');
   console.log('  --script=<path>   Run a specific Python script (also supports HERO_SCRIPT env var)');
   console.log('');
   console.log('Suites (default: --routes):');
@@ -195,12 +200,22 @@ function printHelp() {
 function parseCli(argv) {
   let matchedFlag = null;
   let customScript = null;
+  let engine = null;
   const forwarded = [];
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') return { mode: 'help' };
     if (arg === '--list') return { mode: 'list' };
+    if (arg.startsWith('--engine=')) {
+      engine = arg.slice('--engine='.length).trim().toLowerCase();
+      continue;
+    }
+    if (arg === '--engine') {
+      engine = (argv[i + 1] ?? '').trim().toLowerCase();
+      i += 1;
+      continue;
+    }
     if (arg.startsWith('--script=')) {
       customScript = arg.slice('--script='.length);
       continue;
@@ -217,13 +232,17 @@ function parseCli(argv) {
     forwarded.push(arg);
   }
 
+  if (engine !== null && !VALID_ENGINES.has(engine)) {
+    throw new Error(`Unsupported --engine ${JSON.stringify(engine)}; expected chromium, firefox, or webkit`);
+  }
+
   const envScript = process.env.HERO_SCRIPT;
   const relOrAbs = customScript || envScript || SUITES.get(matchedFlag ?? DEFAULT_SUITE_FLAG);
   const scriptPath = path.isAbsolute(relOrAbs) ? relOrAbs : path.resolve(REPO_ROOT, relOrAbs);
   if (!existsSync(scriptPath)) {
     throw new Error(`Browser suite script not found: ${relOrAbs}`);
   }
-  return { mode: 'run', scriptPath, label: matchedFlag ?? relOrAbs, forwarded };
+  return { mode: 'run', scriptPath, label: matchedFlag ?? relOrAbs, engine, forwarded };
 }
 
 const parsed = parseCli(process.argv.slice(2));
@@ -251,7 +270,8 @@ if (parsed.mode === 'help') {
       },
     },
     async ({ origin, fixtureOrigin }) => {
-      const code = await runPythonScript(parsed.scriptPath, [origin, fixtureOrigin, ...parsed.forwarded]);
+      const env = parsed.engine ? { PICPONY_ENGINE: parsed.engine } : {};
+      const code = await runPythonScript(parsed.scriptPath, [origin, fixtureOrigin, ...parsed.forwarded], { env });
       if (code !== 0) process.exitCode = code;
     },
   );

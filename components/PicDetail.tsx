@@ -85,7 +85,7 @@ import {
 } from '@/lib/detail';
 import { downloadCandidates, downloadOriginal } from '@/lib/download';
 import { describeImage } from '@/lib/imageDescription';
-import { getRawImageUrl } from '@/lib/imageLoader';
+import { getRawImageUrl, isVideoMediaUrl } from '@/lib/imageLoader';
 import { sourceLinksOf } from '@/lib/imageSources';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
 import { useDetailStep } from '@/lib/hero/useDetailStep';
@@ -111,8 +111,11 @@ import {
 } from '@/lib/hero';
 import { heroProbeMark } from '@/lib/hero/probe';
 import { readToken, useEscapeBack, useHashEntityId, useSession, useStoredBoolean } from '@/lib/hooks';
+import { useSsrImageLine } from '@/components/ImageLineProvider';
 import { ICON } from '@/lib/icons';
-import { useOverlayLayer } from '@/lib/overlay';
+import { isImeEvent } from '@/lib/ime';
+import { useMounted, useOverlayLayer } from '@/lib/overlay';
+import { buildVideoSources, derpiMp4Url, supportsWebmVideo } from '@/lib/videoFormat';
 import { SKIP, useResource } from '@/lib/resource';
 import { faveFolders, faveIds as faveIdsResource, translateSwitch } from '@/lib/resources';
 import { warmMarkdownDocument } from '@/components/MarkdownRenderer';
@@ -1053,7 +1056,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   useEffect(() => {
     if (!replyTo || layered) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) setReplyTo(null);
+      if (event.key === 'Escape' && !event.defaultPrevented && !isImeEvent(event)) setReplyTo(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -1069,7 +1072,11 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   };
 
   // ---- The one-click image translation (decision 15) ----
-  const facts = image ? mediaFacts(image) : null;
+  const mounted = useMounted();
+  const ssrLine = useSsrImageLine();
+  const preferWebm = !mounted || supportsWebmVideo();
+  const videoLine = mounted ? undefined : (ssrLine ?? 'picpony');
+  const facts = image ? mediaFacts(image, { preferWebm, line: videoLine }) : null;
   /* The service keys its cache on the original's raw URL — the same string on every line. */
   const translationSource = facts && !facts.isVideo && image?.view_url ? getRawImageUrl(image.view_url) : null;
   const translationEnabled = useSyncExternalStore(
@@ -1269,15 +1276,20 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   // ---- Lightbox slides ----
   const lightboxSlides: PicLightboxSlide[] = [];
   if (image && facts?.fullSrc) {
-    const videoType = facts.format === 'webm' ? 'video/webm' : facts.format === 'mp4' ? 'video/mp4' : null;
-    if (facts.isVideo && videoType) {
-      lightboxSlides.push({
-        type: 'video' as const,
-        sources: [{ src: facts.fullSrc, type: videoType }],
-        autoPlay: true,
-        controls: true,
-        loop: true,
-      });
+    if (facts.isVideo) {
+      const sources = buildVideoSources(facts.fullSrc, facts.format, { preferWebm, line: videoLine });
+      if (sources.length > 0) {
+        lightboxSlides.push({
+          type: 'video' as const,
+          sources,
+          poster: facts.videoPosterSrc ?? undefined,
+          autoPlay: true,
+          muted: true,
+          playsInline: true,
+          controls: true,
+          loop: true,
+        });
+      }
     } else {
       /* What is on screen: the translation while it is shown. */
       const translated = imageTranslation.shown ? imageTranslation.url : null;
@@ -1393,7 +1405,10 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
               defer
               className="os-detail-slot absolute inset-0 z-10 flex"
               viewportRef={overlayScrollerRef}
-              viewportClassName="image-detail-overlay-scroll main-scrollbar relative h-full w-full min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              viewportClassName={cn(
+                'image-detail-overlay-scroll main-scrollbar relative h-full w-full min-h-0 flex-1 overflow-y-auto overscroll-contain',
+                mobilePullDismiss && 'touch-pan-x touch-pan-y touch-pinch-zoom',
+              )}
             >
               <div
                 ref={overlayContentRef}
@@ -1489,6 +1504,20 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
      the full picture is decoded (a still — an animated thumbnail would restart the animation). */
   const directPreview = heroSeed ? undefined : detailStillPreview(image);
   const previewSrc = heroSeed?.previewSrc ?? directPreview;
+  const usableHeroVideoPreview =
+    heroSeed?.previewSrc && !(heroSeed.mediaType === 'image' && isVideoMediaUrl(heroSeed.previewSrc))
+      ? heroSeed.previewSrc
+      : undefined;
+  const heroVideoPreviewSrc =
+    usableHeroVideoPreview && heroSeed?.mediaType === 'video' && !preferWebm
+      ? (derpiMp4Url(usableHeroVideoPreview, { line: videoLine }) ?? usableHeroVideoPreview)
+      : usableHeroVideoPreview;
+  const videoPreviewSrc = heroVideoPreviewSrc ?? (facts.isVideo ? (facts.videoPosterSrc ?? undefined) : undefined);
+  const videoPreviewKind: 'image' | 'video' = usableHeroVideoPreview ? heroSeed!.mediaType : 'image';
+  const videoPreviewFallbackSrc =
+    usableHeroVideoPreview && heroSeed?.mediaType === 'video'
+      ? (derpiMp4Url(usableHeroVideoPreview, { line: videoLine }) ?? undefined)
+      : undefined;
   const canTranslate = Boolean(translationSource) && !translateOff;
   const detailSources = sourceLinksOf(image);
   const infoReady = bodyTailReady && !recordPending;
@@ -1547,9 +1576,12 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
               <DetailVideo
                 key={`${image.id}:${heroSeed?.createdAt ?? 0}`}
                 imageId={image.id}
-                previewSrc={heroSeed?.previewSrc}
-                previewKind={heroSeed?.mediaType}
+                previewSrc={videoPreviewSrc}
+                previewKind={videoPreviewKind}
+                posterSrc={facts.videoPosterSrc ?? undefined}
                 finalSrc={facts.videoSrc}
+                fallbackSrc={facts.videoFallbackSrc ?? undefined}
+                previewFallbackSrc={videoPreviewFallbackSrc}
                 alt={describeImage(image)}
                 style={MEDIA_FILL}
                 heroActive={isHeroPreview}

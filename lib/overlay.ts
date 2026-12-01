@@ -15,6 +15,7 @@ import { getAppScroller } from '@/lib/appScroller';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { useHistoryLayer, type HistoryLayer } from '@/lib/historyLayers';
 import { focusLanding, focusPageLanding } from '@/lib/focusLanding';
+import { isImeEvent } from '@/lib/ime';
 
 /* ---------------------------------------------------------------------------
  * Overlay behaviour — focus trap, scroll lock, exit hold, Esc — lives here, once,
@@ -275,7 +276,7 @@ export function skipCoveredTabStops(event: KeyboardEvent, covered: HTMLElement):
   if (
     event.key !== 'Tab' ||
     event.defaultPrevented ||
-    event.isComposing ||
+    isImeEvent(event) ||
     event.altKey ||
     event.ctrlKey ||
     event.metaKey ||
@@ -296,7 +297,7 @@ export function skipCoveredTabStops(event: KeyboardEvent, covered: HTMLElement):
 }
 
 function onOverlayKeyDown(event: KeyboardEvent): void {
-  if (event.defaultPrevented) return;
+  if (event.defaultPrevented || isImeEvent(event)) return;
   if (event.key === 'Escape') {
     const top = activeLayers().at(-1);
     if (!top) return;

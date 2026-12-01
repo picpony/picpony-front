@@ -239,18 +239,21 @@ let clearedToken: string | null = null;
  * End the backend's session too (`DELETE /auth/session`), fire-and-forget: the device is signed out
  * whatever the answer, and a session that has already ended (a 401 that brought us here, a password
  * change) answers 401 harmlessly. A raw `fetch`, not `lib/api/http`'s `apiRequest`, which imports
- * this module and would treat that 401 as a second expiry. `keepalive` lets it outlive a navigation.
+ * this module and would treat that 401 as a second expiry. `keepalive` lets it outlive a navigation
+ * on engines that support it (Firefox < 133 ignores `keepalive`, and `sendBeacon` cannot carry
+ * `DELETE` + Bearer/CSRF headers; in-app sign-outs navigate inside the SPA so the fetch completes).
  */
 function revokeSession(user: StoredUserInfo) {
   if (typeof fetch !== 'function') return;
   const headers: Record<string, string> = { Authorization: `Bearer ${user.token}` };
   if (typeof user.csrfToken === 'string') headers['X-CSRF-Token'] = user.csrfToken;
+  const keepalive = typeof Request !== 'undefined' && 'keepalive' in Request.prototype;
   try {
     void fetch('/api/v1/auth/session', {
       method: 'DELETE',
       headers,
       credentials: 'same-origin',
-      keepalive: true,
+      ...(keepalive ? { keepalive: true } : {}),
     })
       .then((response) => response.body?.cancel())
       .catch(() => {});

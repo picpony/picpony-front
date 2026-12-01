@@ -15,7 +15,8 @@ import { deleteFolders } from '@/lib/favoritesActions';
 import { readToken, readUserInfo } from '@/lib/hooks';
 import { useSyncedSetting } from '@/lib/settingsSync';
 import { readFavouriteSetting, setDefaultFaveFolder, setFolderPublic } from '@/lib/favoritesSettings';
-import { copyFolderLink } from '@/lib/favoritesShare';
+import { shareFolderLink } from '@/lib/favoritesShare';
+import { copyText } from '@/lib/utils';
 import { settingsHref } from '@/app/settings/tabs';
 
 export type FolderCommand = 'default' | 'public' | 'share' | 'copy' | 'delete';
@@ -117,9 +118,25 @@ export function useFolderCommands({
             folderName: name,
           });
         } else {
-          const copied = await copyFolderLink(token, username, folder.id, name);
-          if (readToken() !== token) return;
-          showToast(copied ? '已复制链接' : '复制失败', copied ? 'success' : 'error');
+          const result = await shareFolderLink(token, username, folder.id, name);
+          if (readToken() !== token || !result) return;
+          if (result.copied) {
+            showToast('已复制链接', 'success');
+            return;
+          }
+          /* Safari 16.4+ revokes clipboard user activation across `await createShareLink(...)`;
+             offering 复制 on the toast copies the generated URL inside a fresh tap. */
+          showToast('已生成分享链接', 'info', {
+            action: {
+              label: '复制',
+              onClick: () => {
+                void copyText(result.url).then((copied) => {
+                  if (copied) showToast('已复制链接', 'success');
+                  else showToast('复制失败，请检查剪贴板权限', 'error');
+                });
+              },
+            },
+          });
         }
         return;
       }

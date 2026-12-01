@@ -25,6 +25,7 @@ import { ActionRejected, actionLabel, actionSupported } from './actions';
 import { approvalFor, parseApprovals, taskRejected, type TaskApproval } from './approval';
 import { createActionRunner } from './runner';
 import {
+  browserJournalStorage,
   createReceiptJournal,
   newRequestId,
   parsePendingChat,
@@ -243,7 +244,7 @@ export function createAssistantSession(
     pendingDelta = '';
   };
   const isActive = () => (active || continuingNavigation) && env.active();
-  const journal = createReceiptJournal(localStorage, accountId);
+  const journal = createReceiptJournal(browserJournalStorage(), accountId);
   const assertCurrent = () => {
     assertAssistantAccount(token);
     if (disposed) throw new DOMException('Session closed', 'AbortError');

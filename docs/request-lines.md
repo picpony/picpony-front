@@ -24,7 +24,7 @@ A forced server policy overrides local switches. Settings show the named line wi
 | Image line | Destination |
 | --- | --- |
 | `direct` | Canonical `derpicdn.net` URL |
-| `cdn` | `IMAGE_CDN_BASE` plus encoded URL |
+| `cdn` | `IMAGE_CDN_BASE` plus encoded URL (images and GIFs only; `.webm`/`.mp4` video URLs bypass `cdn` to `direct`) |
 | `picpony` | `IMAGE_WORKER_BASE` plus encoded URL and thumbnail marker |
 
 Apply policy per request over a canonical URL. Do not mutate exported base constants.
@@ -47,7 +47,7 @@ The current caches and rate limits are process-local. Multi-instance deployment 
 
 ## Failure and recovery
 
-Forced API lines and `picpony_api` retry in place under the existing three-attempt policy; they do not silently change origin. Forced image lines also stay on the selected line, correcting a pre-policy URL if necessary.
+Forced API lines and `picpony_api` retry in place under the existing three-attempt policy; they do not silently change origin. Forced image lines also stay on the selected line, correcting a pre-policy URL if necessary (except `.webm`/`.mp4` video URLs under forced `cdn`, which step to `direct` because `wsrv.nl` is image-only).
 
 Under `auto`, `useHongKongRelay` defaults on. The relay has no failover. For users who disable it, the reachable ladder is direct → acceleration → direct with cooldown.
 
@@ -83,7 +83,7 @@ Image probes use a decoded `Image()`, not an opaque no-CORS fetch. Probing start
 
 All five route handlers (`/api/v1/*`, `/api/relay`, `/api/upload/submit`, `/api/search/*`, `/s/*`) and `rateLimited()` 429 answers emit `SANDBOX_HEADERS` (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`, `X-Robots-Tag: noindex, nofollow`) from [lib/routeResponse.server.ts](../lib/routeResponse.server.ts).
 
-`next.config.ts` applies `frame-ancestors 'self'`, `X-Frame-Options`, `nosniff` and `strict-origin-when-cross-origin` to every path except the five handlers (`/api/v1/*`, `/api/relay`, `/api/upload/submit`, `/api/search/*`, `/s/*`), whose handlers own their policies; a second config policy replaces the handler's sandbox. Catch-all prefixes require a trailing slash and exact handlers match whole segments, so bare `/api/v1`, `/api/search`, `/s` HTML 404s and app routes (`/search`, `/settings`, `/shop`, `/stats`, `/subscriptions`, `/upload`) retain the application's security headers. Proxies remove upstream server-identifying headers.
+`next.config.ts` applies `frame-ancestors 'self'`, `X-Frame-Options`, `nosniff` and `strict-origin-when-cross-origin` to every path except the five sandboxed handlers (`/api/v1/*`, `/api/relay`, `/api/upload/submit`, `/api/search/*`, `/s/*`) and `/companions/ponies-frame`, whose handlers own their policies; a second config policy replaces the handler's CSP. Catch-all prefixes require a trailing slash and exact handlers match whole segments, so bare `/api/v1`, `/api/search`, `/s` HTML 404s, app routes (`/search`, `/settings`, `/shop`, `/stats`, `/subscriptions`, `/upload`) and static `/companions/*.js` assets retain the application's security headers. Proxies remove upstream server-identifying headers.
 
 Short links are created through `POST /api/v1/share-links`. Visiting `/s/<id>` redirects to the backend's preview page with `SANDBOX_HEADERS` instead of serving its user-supplied HTML from this origin. [app/robots.ts](../app/robots.ts) disallows `/_next/image`, `/api/`, `/s/`, `/admin`, `/perf`, `/settings`, `/messages`, `/claim-badge` and `/favorites/privacy/`.
 

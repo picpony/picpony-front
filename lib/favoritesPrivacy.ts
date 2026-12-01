@@ -132,14 +132,23 @@ function leftScreen() {
   const token = snapshot.token;
   const wasBeating = heartbeat !== null;
   stopHeartbeat();
+  /* `visibilitychange` (hidden) triggers this before `pagehide`, giving Firefox 115–132 — where
+     `fetch(..., { keepalive: true })` is ignored on unload — a live window to flush the
+     authenticated `active: false` update while `wasBeating` prevents a second send on `pagehide`.
+     Abrupt tab kills still expire via the server's presence TTL. */
   if (token && wasBeating) presence(token, false);
-  if (!token || !unlocked() || expiresAt !== null) return;
+  if (!token || !unlocked()) return;
+  if (expiresAt !== null) {
+    if (Date.now() >= expiresAt) lockPrivacy(token, { auto: true });
+    return;
+  }
   const asked = generation;
-  expiresAt = Date.now() + unlockMs();
+  const wait = unlockMs();
+  expiresAt = Date.now() + wait;
   expiry = setTimeout(() => {
     expiry = null;
     if (generation === asked && snapshot.token === token) lockPrivacy(token, { auto: true });
-  }, unlockMs());
+  }, wait);
 }
 
 function sessionChanged() {

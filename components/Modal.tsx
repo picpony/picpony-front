@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useRef, useId, useLayoutEffect } from 'react';
+import { useCallback, useRef, useId, useLayoutEffect, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { MdClose } from '@/components/icons/shell';
 import IconButton from './IconButton';
 import ScrollArea from './ScrollArea';
 import { cn } from '@/lib/utils';
 import { useExitAnimation, useOverlayLayer, useMounted, useScrollLock, OverlayLayerContext } from '@/lib/overlay';
+import { useKeyboardViewport } from '@/lib/keyboardInset';
 import { motionTier } from '@/lib/appearance';
 import { SPRING_MS } from '@/lib/spring';
 import { surfaceArrival, surfaceDeparture } from '@/lib/springTiming';
@@ -180,6 +181,7 @@ export default function Modal({
   const titleId = useId();
 
   useScrollLock(isOpen);
+  const { inset: keyboardInset, offsetTop: keyboardOffsetTop } = useKeyboardViewport(isOpen && mounted && rendering);
   const layer = useOverlayLayer(isOpen && mounted && rendering, panelRef, {
     onClose,
     returnFocus,
@@ -318,6 +320,20 @@ export default function Modal({
 
   const hasHeader = Boolean(title) || !hideCloseButton;
   const hasFooter = Boolean(footer);
+  const overlayStyle: CSSProperties | undefined =
+    layer.depth || keyboardInset > 0
+      ? {
+          ...(layer.depth ? { zIndex: `calc(var(--z-dialog) + ${layer.depth})` } : null),
+          ...(keyboardInset > 0
+            ? {
+                paddingBottom: `calc(1rem + ${keyboardInset}px)`,
+                ...(keyboardOffsetTop > 0
+                  ? { paddingTop: `calc(max(1rem, env(safe-area-inset-top)) + ${keyboardOffsetTop}px)` }
+                  : null),
+              }
+            : null),
+        }
+      : undefined;
 
   return createPortal(
     <OverlayLayerContext.Provider value={layer}>
@@ -326,7 +342,7 @@ export default function Modal({
         data-modal-overlay=""
         // Portals can mount child-first, so DOM insertion order cannot decide
         // which of two nested dialogs paints above the other.
-        style={layer.depth ? { zIndex: `calc(var(--z-dialog) + ${layer.depth})` } : undefined}
+        style={overlayStyle}
         className={cn(
           'fixed inset-0 flex items-center justify-center',
           'pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]',

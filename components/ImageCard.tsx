@@ -3,7 +3,7 @@
 import { memo, useCallback, useDeferredValue, useRef, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
 import { MdVisibilityOff, MdBrokenImage } from '@/components/icons/shell';
-import { MdArrowUpward, MdComment, MdRefresh } from '@/components/icons/common';
+import { MdArrowUpward, MdComment, MdPlayArrow, MdRefresh } from '@/components/icons/common';
 import FadeInImage from './FadeInImage';
 import ImageCardVideo from './ImageCardVideo';
 import Button from './Button';
@@ -21,7 +21,12 @@ import {
   cardStillSource,
   imageFormatOf,
   isAnimatedImage,
+  saveDataRequested,
 } from '@/lib/imageLoader';
+import { useMotionTier } from '@/lib/appearance';
+import { MEDIA } from '@/lib/constants';
+import { useMediaQuery } from '@/lib/hooks';
+import { derpiVideoPosterUrl } from '@/lib/videoFormat';
 import { formatCount } from '@/lib/format';
 import { clampedCardAspect, estimateCardWidth, MASONRY_CARD_SIZES, MASONRY_MAX_RATIO } from '@/lib/masonry';
 import { useMounted } from '@/lib/overlay';
@@ -74,12 +79,27 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
      rendition depends on this device's width and density — mount once the page has hydrated,
      in a deferred render so fifty `<img>`s do not land in one task. A client-mounted card (a
      page turn, a navigation) is past hydration and shows its picture at once. */
-  const hydrated = useDeferredValue(useMounted());
+  const mounted = useMounted();
+  const hydrated = useDeferredValue(mounted);
   const paintMedia = hydrated || (index < SERVER_PAINTED_CARDS && !animated);
+  /* Touch / coarse pointer, reduced motion, or Save-Data cards never hover-preview a video:
+     render Derpicdn's lightweight `.gif` poster in `FadeInImage` instead of mounting `<video
+     preload="metadata">`, avoiding iOS Safari's 15s `readyState < 2` timeout and cutting mobile
+     bandwidth while letting Hero capture the `<img>` bitmap natively. */
+  const pointerCoarse = useMediaQuery(MEDIA.pointerCoarse, false);
+  const pointerFine = useMediaQuery(MEDIA.pointerFine, true);
+  const motionImageTier = useMotionTier('image');
+  const videoPosterUrl = isVideo ? derpiVideoPosterUrl(image, { raw: true }) : null;
+  const hoverVideoAllowed =
+    mounted && !pointerCoarse && pointerFine && motionImageTier === 'standard' && !saveDataRequested();
+  const usePosterCard = isVideo && mounted && !hoverVideoAllowed && Boolean(videoPosterUrl);
 
   /* A failed picture is re-tried from the top by remounting it. */
   const [attemptKey, setAttemptKey] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [posterLoadedKey, setPosterLoadedKey] = useState<string | null>(null);
+  const posterCardKey = `${attemptKey}:${videoPosterUrl ?? ''}`;
+  const posterCardLoaded = posterLoadedKey === posterCardKey;
   const markFailed = useCallback(() => setFailed(true), []);
   const retry = () => {
     setFailed(false);
@@ -104,7 +124,7 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
   } = useHeroLink({
     image,
     sourceRef: heroElementRef,
-    previewSrc: isVideo ? mediaUrl : animatedSrc,
+    previewSrc: isVideo ? (usePosterCard && videoPosterUrl ? videoPosterUrl : mediaUrl) : animatedSrc,
     canAnimate: !covered,
     kind: 'card',
     onActivate: () => openFromSequence(sequence),
@@ -169,7 +189,45 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
           style={{ aspectRatio: `1 / ${cardRatio}` }}
         >
           {covered ? null : isVideo ? (
-            <ImageCardVideo key={attemptKey} src={mediaUrl} onGiveUp={markFailed} />
+            !mounted ? (
+              /* Wait for mount to choose poster `FadeInImage` vs hover `<video>` without hydration drift. */
+              <MediaLoadingPlaceholder quiet />
+            ) : usePosterCard && videoPosterUrl ? (
+              <>
+                <FadeInImage
+                  key={posterCardKey}
+                  src={videoPosterUrl}
+                  alt={name}
+                  width={aspectW}
+                  height={aspectH}
+                  quality={82}
+                  className={croppedTall ? 'size-full object-cover object-top' : 'size-full object-cover'}
+                  draggable={false}
+                  sizes={MASONRY_CARD_SIZES}
+                  fetchPriority={index < 4 ? undefined : 'low'}
+                  proxyThumb
+                  onLoad={() => setPosterLoadedKey(posterCardKey)}
+                  onGiveUp={markFailed}
+                />
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-0 flex [container-type:size] items-center justify-center transition-opacity spring-fast-effects ${
+                    posterCardLoaded && !failed ? 'opacity-100' : 'opacity-0'
+                  }`}
+                >
+                  <span className="card-video-play flex size-10 items-center justify-center rounded-full bg-media-plate text-on-media">
+                    <MdPlayArrow size={ICON.standard} />
+                  </span>
+                </span>
+              </>
+            ) : (
+              <ImageCardVideo
+                key={attemptKey}
+                src={mediaUrl}
+                poster={videoPosterUrl ?? undefined}
+                onGiveUp={markFailed}
+              />
+            )
           ) : paintMedia ? (
             <FadeInImage
               key={`${attemptKey}:${animatedSrc}`}

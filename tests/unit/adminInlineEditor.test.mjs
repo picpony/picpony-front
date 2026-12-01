@@ -10,7 +10,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { plain } from '../helpers/env.mjs';
-import { compileWithReactCompiler, loadWithReactCompiler } from '../helpers/vmLoader.mjs';
+import { compileWithReactCompiler, loadTsModule, loadWithReactCompiler } from '../helpers/vmLoader.mjs';
+
+const ime = loadTsModule('lib/ime.ts', { jsx: false });
 
 const { source, code: compiled } = compileWithReactCompiler('components/InlineEditorPanel.tsx');
 
@@ -121,6 +123,7 @@ function harness({ tier = 'standard', clampTo = null } = {}) {
     },
     '@/lib/appearance': { motionTier: () => tier, scaledMs: (ms) => ms },
     '@/lib/appScroller': { getAppScroller: () => scroller },
+    '@/lib/ime': ime,
     '@/lib/scrollTo': {
       scrollAppToElement: () => assert.fail('a visible editor must not start a second scroll'),
     },

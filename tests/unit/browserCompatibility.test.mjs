@@ -118,7 +118,7 @@ test('inline masks select the supported property family and stay safe without CS
   }
 });
 
-test('inline boot scripts (prePaint, motionCustomBootScript, inlineRoutePolicyScript) are Chrome 109 safe', async () => {
+test('inline boot scripts (prePaint, motionCustomBootScript, inlineRoutePolicyScript) are browser-floor safe', async () => {
   const { scripts, hasNoscriptPageHeld } = await extractInlineBootScripts();
   assert.equal(scripts.length, 3);
   assert.equal(hasNoscriptPageHeld, true, 'app/layout.tsx <noscript> must mirror .page-chrome[data-page-held]');
@@ -172,7 +172,7 @@ test('inline boot scripts (prePaint, motionCustomBootScript, inlineRoutePolicySc
   assert.equal(routeWin.__picponyRoutePolicy.thirdPartyUrl, 'https://example.test/</script>');
 });
 
-test('compatAudit auditCssText rejects unguarded Chrome 110+ CSS and passes guarded equivalents', () => {
+test('compatAudit auditCssText rejects unguarded Chrome 109 / FF 115 / Safari 16.4 CSS and passes guarded equivalents', () => {
   // Negative cases
   const badSubgridBare = auditCssText('.grid-row { grid-template-columns: subgrid; }');
   assert.ok(badSubgridBare.violations.some((v) => v.rule === 'css-unguarded-subgrid'));
@@ -209,6 +209,108 @@ test('compatAudit auditCssText rejects unguarded Chrome 110+ CSS and passes guar
   assert.ok(badTwProp.violations.some((v) => v.rule === 'css-tw-property-guard'));
   assert.ok(badTwProp.violations.some((v) => v.rule === 'css-layer-properties-order'));
   assert.ok(badTwProp.violations.some((v) => v.rule === 'css-tw-property-reset'));
+  assert.ok(badTwProp.violations.some((v) => v.rule === 'css-property-ff115-and-safari-fallback'));
+
+  // Tailwind v4's `(-webkit-hyphens: none) and (not (margin-trim: inline))` evaluates false on Safari 16.4+.
+  const badSafariPropertyFallback = auditCssText(`
+    @layer properties {
+      @supports (((-webkit-hyphens: none)) and (not (margin-trim: inline))) or ((-moz-orient: inline) and (not (color: rgb(from red r g b)))) {
+        *, ::before, ::after, ::backdrop { --tw-ring-inset: initial; }
+      }
+      @supports not (color: color-mix(in srgb, currentColor, transparent)) {
+        *, ::before, ::after, ::backdrop { --tw-ring-inset: initial; }
+      }
+    }
+    @supports (color: color-mix(in srgb, currentColor, transparent)) {
+      @property --tw-ring-inset { syntax: "*"; inherits: false; }
+    }
+  `);
+  assert.ok(
+    badSafariPropertyFallback.violations.some(
+      (v) => v.rule === 'css-property-ff115-and-safari-fallback' && v.message.includes('Safari 16.4'),
+    ),
+    JSON.stringify(badSafariPropertyFallback.violations),
+  );
+
+  // Initialized custom @property still requires FF 115–127 coverage in @layer properties.
+  const badFfPropertyFallback = auditCssText(`
+    @layer properties {}
+    @property --motion-spring-scale { syntax: "<number>"; inherits: false; initial-value: 1; }
+  `);
+  assert.ok(
+    badFfPropertyFallback.violations.some(
+      (v) => v.rule === 'css-property-ff115-and-safari-fallback' && v.message.includes('Firefox 115'),
+    ),
+    JSON.stringify(badFfPropertyFallback.violations),
+  );
+
+  // Unguarded `:has()` (FF 121+) including forgiving `:is(..., :has(...))` and comma-grouped carets.
+  const badHasField = auditCssText('.m3-field:has(> input:not(:placeholder-shown)) > label { top: 0; }');
+  assert.ok(badHasField.violations.some((v) => v.rule === 'css-unguarded-has'));
+
+  const badHasForgiving = auditCssText(
+    '.group:is(:hover, :focus-visible, :has(:focus-visible)) .hover-reveal { opacity: 1; }',
+  );
+  assert.ok(badHasForgiving.violations.some((v) => v.rule === 'css-unguarded-has'));
+
+  const badHasCommaGroupedCaret = auditCssText(`
+    ._7yqngq_streamingActive > p::after,
+    ._7yqngq_streamingActive > :last-child .rich-text-content > :is(ul, ol):last-child > li:last-child:not(:has(> p))::after {
+      content: "";
+    }
+  `);
+  assert.ok(badHasCommaGroupedCaret.violations.some((v) => v.rule === 'css-unguarded-has'));
+
+  // Required Safari 16.4 / iOS 16.4 `-webkit-*` sibling prefixes.
+  const badSafariPrefixes = auditCssText(`
+    .a {
+      backdrop-filter: blur(8px);
+      user-select: none;
+      hyphens: auto;
+      background-clip: text;
+      box-decoration-break: clone;
+      print-color-adjust: exact;
+      text-size-adjust: 100%;
+      text-decoration-skip-ink: auto;
+      background-image: image-set(url("a.png") 1x, url("b.png") 2x);
+    }
+  `);
+  assert.equal(badSafariPrefixes.violations.filter((v) => v.rule === 'css-safari164-prefixes').length, 9);
+
+  // Directional `touch-action` tokens (Chromium-only), `overflow-clip-margin` (Safari), `content-visibility: hidden`.
+  const badTouchDir = auditCssText('.detail { touch-action: pan-x pan-down pinch-zoom; }');
+  assert.ok(badTouchDir.violations.some((v) => v.rule === 'css-touch-action-directional'));
+
+  const badClipMargin = auditCssText('.collapse { overflow-clip-margin: 4px; }');
+  assert.ok(badClipMargin.violations.some((v) => v.rule === 'css-overflow-clip-margin'));
+
+  const badContentVisibility = auditCssText(`
+    .concealed { content-visibility: hidden; }
+    @supports not (content-visibility: hidden) { .other { display: none; } }
+  `);
+  assert.ok(badContentVisibility.violations.some((v) => v.rule === 'css-content-visibility-fallback'));
+
+  // `zoom`, `::backdrop` with `var()`, `backdrop-filter: url(#...)`, `@container style(...)`, `scrollbar-gutter`.
+  const badCrossEngine = auditCssText(`
+    .z { zoom: 1.2; }
+    dialog::backdrop { background: var(--md-sys-color-scrim-veil); }
+    .svg-blur { -webkit-backdrop-filter: url(#fx); backdrop-filter: url(#fx); }
+    @container style(--density: compact) { .item { gap: 4px; } }
+    .scroll { scrollbar-gutter: stable; }
+  `);
+  const crossEngineRules = new Set(badCrossEngine.violations.map((v) => v.rule));
+  for (const expected of [
+    'css-zoom',
+    'css-backdrop-custom-prop',
+    'css-backdrop-filter-svg-url',
+    'css-container-style-query',
+    'css-scrollbar-gutter',
+  ]) {
+    assert.ok(
+      crossEngineRules.has(expected),
+      `Expected violation ${expected}, got ${[...crossEngineRules].join(', ')}`,
+    );
+  }
 
   const badScrollbar = auditCssText('.tbl { scrollbar-width: thin; scrollbar-color: gray transparent; }');
   assert.equal(badScrollbar.violations.filter((v) => v.rule === 'css-scrollbar-fallback').length, 2);
@@ -244,7 +346,13 @@ test('compatAudit auditCssText rejects unguarded Chrome 110+ CSS and passes guar
   const goodCss = auditCssText(
     `
     @layer properties {
+      @supports (((-webkit-hyphens: none)) and (not (margin-trim: inline))) or ((-moz-orient: inline) and (not (color: rgb(from red r g b)))) {
+        *, ::before, ::after, ::backdrop { --tw-ring-inset: initial; --motion-spring-scale: 1; }
+      }
       @supports not (color: color-mix(in srgb, currentColor, transparent)) {
+        *, ::before, ::after, ::backdrop { --tw-ring-inset: initial; }
+      }
+      @supports ((-webkit-hyphens:none)) {
         *, ::before, ::after, ::backdrop { --tw-ring-inset: initial; }
       }
     }
@@ -257,9 +365,15 @@ test('compatAudit auditCssText rejects unguarded Chrome 110+ CSS and passes guar
     @supports (color: color-mix(in srgb, currentColor, transparent)) {
       @property --tw-ring-inset { syntax: "*"; inherits: false; }
     }
+    @property --motion-spring-scale { syntax: "<number>"; inherits: false; initial-value: 1; }
     :root { --accent: #ffdbd7; }
     @supports (color: lab(0% 0 0)) {
       :root { --accent: lab(89% 14 7); }
+    }
+    .bbcode-content [data-ink] { color: var(--rt-ink); }
+    @supports (color: oklch(from red min(l, 0.5) c h)) {
+      .bbcode-content [data-ink] { color: oklch(from var(--rt-ink) min(l, 0.55) c h); }
+      .dark .bbcode-content [data-ink] { color: oklch(from var(--rt-ink) max(l, 0.72) c h); }
     }
     .bbcode-content [data-highlight] { background-color: var(--rt-highlight-fallback); }
     @supports (background-color: color-mix(in oklab, red 35%, transparent)) {
@@ -275,8 +389,39 @@ test('compatAudit auditCssText rejects unguarded Chrome 110+ CSS and passes guar
     @supports not selector(:nth-child(1 of .a)) {
       .m3-row:not(:has(~ .m3-row)) { border-end-start-radius: 16px; }
     }
+    @supports selector(:has(*)) {
+      .progressive:has(img) { padding: 0; }
+      ._7yqngq_streamingActive>:last-child .rich-text-content>:is(ul,ol):last-child>li:last-child:not(:has(>p)):after {
+        content: "";
+      }
+    }
     .\\[\\&_svg\\]\\:block svg { display: block; }
     .scroll-fade-x { -webkit-mask-image: linear-gradient(black, transparent); mask-image: linear-gradient(black, transparent); }
+    .prefixed-safari {
+      -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+      -webkit-user-select: none; user-select: none;
+      -webkit-hyphens: auto; hyphens: auto;
+      -webkit-background-clip: text; background-clip: text;
+      -webkit-box-decoration-break: clone; box-decoration-break: clone;
+      -webkit-print-color-adjust: exact; print-color-adjust: exact;
+      -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+      -webkit-text-decoration-skip-ink: auto; text-decoration-skip-ink: auto;
+      background-image: -webkit-image-set(url("a.png") 1x);
+      background-image: image-set(url("a.png") 1x);
+    }
+    .box-clip { background-clip: padding-box; touch-action: pan-y pinch-zoom; }
+    @supports (touch-action: pan-down) { .pull { touch-action: pan-x pan-down pinch-zoom; } }
+    @supports (overflow-clip-margin: 4px) { .collapse { overflow-clip-margin: 4px; } }
+    @supports (zoom: 1) { .z { zoom: 1.2; } }
+    @supports (scrollbar-gutter: stable) { .scroll { scrollbar-gutter: stable; } }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.32); }
+    [data-tab-panel] > [data-tab-pane]:not([data-tab-pane-active]):not([data-tab-pane-prerender]) {
+      content-visibility: hidden;
+    }
+    .masonry-slot { content-visibility: auto; }
+    @supports not (content-visibility: hidden) {
+      [data-tab-panel] > [data-tab-pane]:not([data-tab-pane-active]) { display: none; }
+    }
     .tbl { scrollbar-width: thin; scrollbar-color: gray transparent; }
     @supports not (scrollbar-width: thin) {
       .tbl::-webkit-scrollbar { height: 6px; }
@@ -290,9 +435,20 @@ test('compatAudit auditCssText rejects unguarded Chrome 110+ CSS and passes guar
   );
   assert.deepEqual(goodCss.violations, []);
   assert.equal(goodCss.allowlisted.length, 4);
+
+  // Unconditional layer-0 reset in `@layer properties` also satisfies Chrome 109, FF 115, and Safari 16.4.
+  const goodUnconditionalLayer0 = auditCssText(`
+    @layer properties {
+      *, ::before, ::after, ::backdrop { --tw-ring-inset: initial; }
+    }
+    @supports (color: color-mix(in srgb, currentColor, transparent)) {
+      @property --tw-ring-inset { syntax: "*"; inherits: false; }
+    }
+  `);
+  assert.deepEqual(goodUnconditionalLayer0.violations, []);
 });
 
-test('compatAudit auditJsText rejects Chrome 110+ JS syntax/APIs and passes Chrome 109-safe JS', () => {
+test('compatAudit auditJsText rejects unguarded Chrome 109 / FF 115 / Safari 16.4 JS APIs and passes guarded equivalents', () => {
   const badSamples = [
     ['arr.toSorted()', 'js-chrome110-api'],
     ['arr.toReversed()', 'js-chrome110-api'],
@@ -310,6 +466,7 @@ test('compatAudit auditJsText rejects Chrome 110+ JS syntax/APIs and passes Chro
     ['setA.intersection(setB)', 'js-set-es2025'],
     ['setA.symmetricDifference(setB)', 'js-set-es2025'],
     ['scheduler.yield()', 'js-chrome110-api'],
+    ['scheduler.postTask(fn)', 'js-compat-scheduler-posttask'],
     ['el.showPopover()', 'js-chrome110-api'],
     ['res.bytes()', 'js-chrome110-api'],
     ['Array.fromAsync(gen)', 'js-chrome110-api'],
@@ -323,6 +480,32 @@ test('compatAudit auditJsText rejects Chrome 110+ JS syntax/APIs and passes Chro
     ['const r = /(?<a>1)|(?<a>2)/;', 'js-regex-duplicate-group'],
     ['using resource = open();', 'js-using-declaration'],
     ['import data from "./x.json" with { type: "json" };', 'js-import-attributes'],
+    ['requestIdleCallback(fn);', 'js-safari-idle-callback'],
+    ['window.requestIdleCallback(fn);', 'js-safari-idle-callback'],
+    ['window.cancelIdleCallback(id);', 'js-safari-idle-callback'],
+    ['const ric = window.requestIdleCallback; ric(fn);', 'js-safari-idle-callback'],
+    ['if (el.checkVisibility()) show();', 'js-safari-check-visibility'],
+    ['video.requestVideoFrameCallback(cb);', 'js-ff-video-frame-callback'],
+    ['video.cancelVideoFrameCallback(id);', 'js-ff-video-frame-callback'],
+    ['new Intl.Segmenter("zh");', 'js-ff-intl-segmenter'],
+    ['const S = Intl.Segmenter; new S("zh");', 'js-ff-intl-segmenter'],
+    ['CSS.registerProperty({ name: "--a", syntax: "*", inherits: false });', 'js-ff-register-property'],
+    ['new ClipboardItem({ "text/plain": blob });', 'js-ff-clipboard-item'],
+    ['navigator.clipboard.write([item]);', 'js-ff-clipboard-item'],
+    ['navigator.clipboard.read();', 'js-ff-clipboard-item'],
+    ['const w = entry.devicePixelContentBoxSize[0].inlineSize;', 'js-safari-device-pixel-box'],
+    ['el.scrollIntoViewIfNeeded(true);', 'js-ff-scroll-into-view-if-needed'],
+    ['Document.parseHTMLUnsafe("<p>x</p>");', 'js-compat-html-unsafe'],
+    ['el.setHTMLUnsafe("<p>x</p>");', 'js-compat-html-unsafe'],
+    ['async function f(res) { for await (const c of res.body) use(c); }', 'js-readable-stream-async-iter'],
+    [
+      'async function f() { const s = new ReadableStream({}); for await (const c of s) use(c); }',
+      'js-readable-stream-async-iter',
+    ],
+    [
+      'async function f(canvas) { return new Promise((r) => canvas.toBlob(r, "image/webp", 0.9)).then((b) => b ?? fallback()); }',
+      'js-canvas-toblob-webp',
+    ],
     ['const broken = (;', 'js-parse'],
   ];
 
@@ -346,6 +529,53 @@ test('compatAudit auditJsText rejects Chrome 110+ JS syntax/APIs and passes Chro
     const okRegex = /(?<id>\\d+)/u;
     const copy = [...items].sort();
     const cloned = structuredClone({ count, query, slateIntersect, zipBytes, hasGroupBy, okRegex, copy });
+
+    function guardedIdle(fn) {
+      let id = 0;
+      if (typeof window.requestIdleCallback === 'function') {
+        id = window.requestIdleCallback(fn, { timeout: 500 });
+      }
+      const ric = window.requestIdleCallback;
+      if (ric) ric.call(window, fn);
+      return () => {
+        if (id) window.cancelIdleCallback(id);
+        window.cancelIdleCallback?.(id);
+      };
+    }
+
+    function guardedApis(el, video, entry, blob, canvas) {
+      if (typeof el.checkVisibility !== 'function' || el.checkVisibility()) {
+        if (typeof el.scrollIntoViewIfNeeded === 'function') el.scrollIntoViewIfNeeded();
+      }
+      let vf = 0;
+      if (video.requestVideoFrameCallback) vf = video.requestVideoFrameCallback(() => {});
+      if (vf) video.cancelVideoFrameCallback(vf);
+      if (typeof Intl.Segmenter === 'function') new Intl.Segmenter('zh');
+      if (typeof CSS !== 'undefined' && typeof CSS.registerProperty === 'function') {
+        CSS.registerProperty({ name: '--x', syntax: '*', inherits: false });
+      }
+      if (typeof ClipboardItem === 'function' && navigator.clipboard.write) {
+        navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+      }
+      navigator.clipboard.writeText('ok');
+      const px = entry.devicePixelContentBoxSize ? entry.devicePixelContentBoxSize[0].inlineSize : 0;
+      if (typeof scheduler !== 'undefined' && typeof scheduler.postTask === 'function') {
+        scheduler.postTask(() => px);
+      }
+      if (typeof Document.parseHTMLUnsafe === 'function') Document.parseHTMLUnsafe('<p>ok</p>');
+      if (typeof el.setHTMLUnsafe === 'function') el.setHTMLUnsafe('<p>ok</p>');
+      return new Promise((r) => canvas.toBlob(r, 'image/webp', 0.9)).then((b) =>
+        b && b.type === 'image/webp' ? b : null,
+      );
+    }
+
+    async function iterateGenericAsync(asyncIterable, res) {
+      for await (const item of asyncIterable) {
+        void item;
+      }
+      const reader = res.body.getReader();
+      return reader.read();
+    }
   `);
   assert.deepEqual(goodJs.violations, []);
 });

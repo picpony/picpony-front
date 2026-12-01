@@ -8,8 +8,9 @@
   "browserslist": [
     "chrome 109",
     "edge 109",
-    "firefox 111",
-    "safari 16.4"
+    "firefox 115",
+    "safari 16.4",
+    "ios_saf 16.4"
   ],
   "scripts": {
     "dev": "next dev -p 3100",

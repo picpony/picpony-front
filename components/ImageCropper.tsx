@@ -58,6 +58,37 @@ interface Point {
   y: number;
 }
 
+/** Non-standard macOS / iOS Safari pinch gesture event (not in `lib.dom.d.ts`). */
+interface SafariGestureEvent extends UIEvent {
+  scale: number;
+  rotation: number;
+  clientX?: number;
+  clientY?: number;
+}
+
+/**
+ * Encodes a cropped canvas (assumed to have an identity transform) as WebP when supported,
+ * falling back to JPEG over an opaque white ground when the browser cannot encode WebP.
+ *
+ * Safari 16.4–18+ lacks WebP canvas encoding and resolves `canvas.toBlob(..., 'image/webp')`
+ * with a non-null `image/png` Blob rather than `null`, so checking `webp.type === 'image/webp'`
+ * is required to avoid uploading uncompressed PNGs. Flattening transparent pixels onto white
+ * (matching `lib/forumImages.ts`) keeps transparent PNG avatars from turning black in JPEG.
+ */
+export async function encodeCroppedCanvas(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  quality = QUALITY,
+): Promise<Blob | null> {
+  const webp = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
+  if (webp && webp.type === 'image/webp') return webp;
+  ctx.globalCompositeOperation = 'destination-over';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.globalCompositeOperation = 'source-over';
+  return (await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality))) ?? webp;
+}
+
 const INITIAL: View = { zoom: 1, x: 0, y: 0, rotation: 0 };
 
 /**
@@ -295,7 +326,7 @@ export default function ImageCropper({
     }
   };
 
-  // Non-passive so the page behind the modal doesn't scroll while zooming.
+  // Non-passive so the page behind the modal doesn't scroll or pinch-zoom while framing.
   useEffect(() => {
     if (!stage || !src) return;
     const onWheel = (e: WheelEvent) => {
@@ -304,8 +335,52 @@ export default function ImageCropper({
       const rate = e.ctrlKey ? PINCH_WHEEL_ZOOM_RATE : WHEEL_ZOOM_RATE;
       zoomAt((zoom) => zoom * Math.exp(-e.deltaY * unit * rate), toStagePoint(e.clientX, e.clientY));
     };
+    /* macOS Safari emits proprietary `gesture*` events for trackpad pinch instead of `ctrl+wheel`.
+       Always `preventDefault()` so Safari does not zoom the whole page; skip zooming here when
+       two touch pointers are already active so iOS Safari does not double-zoom with PointerEvents. */
+    let lastScale = 1;
+    let touchGesture = false;
+    const onGestureStart = (event: Event) => {
+      const e = event as SafariGestureEvent;
+      e.preventDefault();
+      touchGesture = pointers.current.size >= 2;
+      lastScale = Number.isFinite(e.scale) && e.scale > 0 ? e.scale : 1;
+    };
+    const onGestureChange = (event: Event) => {
+      const e = event as SafariGestureEvent;
+      e.preventDefault();
+      const nextScale = Number.isFinite(e.scale) && e.scale > 0 ? e.scale : lastScale;
+      if (touchGesture || pointers.current.size >= 2) {
+        touchGesture = true;
+        lastScale = nextScale;
+        return;
+      }
+      const factor = nextScale / lastScale;
+      lastScale = nextScale;
+      if (!Number.isFinite(factor) || factor <= 0 || factor === 1) return;
+      const hasCursor =
+        typeof e.clientX === 'number' &&
+        typeof e.clientY === 'number' &&
+        Number.isFinite(e.clientX) &&
+        Number.isFinite(e.clientY) &&
+        (e.clientX !== 0 || e.clientY !== 0);
+      zoomAt((zoom) => zoom * factor, hasCursor ? toStagePoint(e.clientX!, e.clientY!) : undefined);
+    };
+    const onGestureEnd = (event: Event) => {
+      event.preventDefault();
+      touchGesture = false;
+      lastScale = 1;
+    };
     stage.addEventListener('wheel', onWheel, { passive: false });
-    return () => stage.removeEventListener('wheel', onWheel);
+    stage.addEventListener('gesturestart', onGestureStart, { passive: false });
+    stage.addEventListener('gesturechange', onGestureChange, { passive: false });
+    stage.addEventListener('gestureend', onGestureEnd, { passive: false });
+    return () => {
+      stage.removeEventListener('wheel', onWheel);
+      stage.removeEventListener('gesturestart', onGestureStart);
+      stage.removeEventListener('gesturechange', onGestureChange);
+      stage.removeEventListener('gestureend', onGestureEnd);
+    };
   }, [stage, src, zoomAt, toStagePoint]);
 
   /* The keyboard's way to frame the picture: arrows pan it, + and − zoom. The window stays
@@ -346,6 +421,7 @@ export default function ImageCropper({
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('浏览器无法处理此图片');
 
+      ctx.save();
       ctx.imageSmoothingQuality = 'high';
       // Same matrix as the preview, expressed from the crop window's centre.
       const k = outputWidth / cropBox.w;
@@ -355,10 +431,9 @@ export default function ImageCropper({
       ctx.rotate((v.rotation * Math.PI) / 180);
       ctx.scale(scale, scale);
       ctx.drawImage(img, -natural.w / 2, -natural.h / 2, natural.w, natural.h);
+      ctx.restore();
 
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', QUALITY)).then(
-        (b) => b ?? new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', QUALITY)),
-      );
+      const blob = await encodeCroppedCanvas(canvas, ctx, QUALITY);
 
       if (!blob) throw new Error('导出失败');
       await onCropped(blob);

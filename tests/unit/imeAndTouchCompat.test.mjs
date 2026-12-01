@@ -1,0 +1,744 @@
+/**
+ * Cross-engine compatibility unit tests for Chinese IME Escape/Enter guards,
+ * `visualViewport` virtual-keyboard inset handling, Sheet vertical bounce suppression,
+ * and Hero pull-to-dismiss `touch-action` fallback (Firefox >= 115 & Safari >= 16.4).
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
+import { readRepoFile } from '../helpers/env.mjs';
+import { createReactHarness, findElement, loadTsModule, loadWithReactCompiler } from '../helpers/vmLoader.mjs';
+
+requireTypeStripping('imeAndTouchCompat');
+
+const ime = await import('@/lib/ime.ts');
+const heroConstants = await import('@/lib/hero/constants.ts');
+const { HeroVelocityTracker } = await import('@/lib/hero/velocity.ts');
+const heroPull = {
+  PULL_REST: { raw: 0, translateY: 0, translateX: 0, progress: 0 },
+  createPullSample: (y, x) => ({ raw: Math.max(0, y), translateY: Math.max(0, y), translateX: x, progress: 0 }),
+};
+
+function createEventHub() {
+  const entries = [];
+  return {
+    entries,
+    addEventListener(type, listener, options) {
+      const capture = typeof options === 'boolean' ? options : Boolean(options?.capture);
+      const passive = typeof options === 'object' && options !== null ? options.passive : undefined;
+      entries.push({ type, listener, capture, passive });
+    },
+    removeEventListener(type, listener, options) {
+      const capture = typeof options === 'boolean' ? options : Boolean(options?.capture);
+      const index = entries.findIndex(
+        (entry) => entry.type === type && entry.listener === listener && entry.capture === capture,
+      );
+      if (index >= 0) entries.splice(index, 1);
+    },
+    dispatch(type, event) {
+      for (const entry of entries.filter((item) => item.type === type)) {
+        entry.listener(event);
+      }
+    },
+    count(type) {
+      return type ? entries.filter((item) => item.type === type).length : entries.length;
+    },
+  };
+}
+
+function makeEvent(fields = {}) {
+  return {
+    defaultPrevented: false,
+    cancelable: true,
+    propagationStopped: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopPropagation() {
+      this.propagationStopped = true;
+    },
+    stopImmediatePropagation() {
+      this.propagationStopped = true;
+    },
+    ...fields,
+  };
+}
+
+/* ----- 1. lib/ime.ts ------------------------------------------------------------------------- */
+
+test('isImeEvent detects standard isComposing, Safari keyCode/which 229, Process key, and React synthetic events', () => {
+  assert.equal(ime.IME_PROCESS_KEY_CODE, 229);
+  assert.equal(ime.isImeEvent({ key: 'Escape', isComposing: true, keyCode: 27 }), true);
+  assert.equal(ime.isImeEvent({ key: 'Escape', isComposing: false, keyCode: 229 }), true);
+  assert.equal(ime.isImeEvent({ key: 'Enter', isComposing: false, which: 229 }), true);
+  assert.equal(ime.isImeEvent({ key: 'Process', isComposing: false, keyCode: 0 }), true);
+  assert.equal(ime.isImeEvent({ key: 'Enter', nativeEvent: { isComposing: true, keyCode: 13 } }), true);
+  assert.equal(ime.isImeEvent({ key: 'Enter', nativeEvent: { isComposing: false, keyCode: 229 } }), true);
+  assert.equal(ime.isImeEvent({ key: 'Escape', nativeEvent: { isComposing: false, which: 229 } }), true);
+
+  assert.equal(ime.isImeEvent({ key: 'Escape', isComposing: false, keyCode: 27 }), false);
+  assert.equal(ime.isImeEvent({ key: 'Enter', isComposing: false, keyCode: 13 }), false);
+  assert.equal(ime.isImeEvent({ key: 'Enter', nativeEvent: { isComposing: false, keyCode: 13 } }), false);
+});
+
+/* ----- 2. lib/overlay.ts IME Escape / Tab guard ---------------------------------------------- */
+
+test('overlay Escape ignores IME composition and Safari keyCode 229 while closing on plain Escape', async () => {
+  const docHub = createEventHub();
+  const panel = {
+    isConnected: true,
+    closest: () => null,
+    getClientRects: () => [{ width: 400, height: 300 }],
+    querySelector: () => null,
+    focus() {},
+  };
+  const fakeDocument = {
+    ...docHub,
+    activeElement: null,
+    body: {},
+    documentElement: { dataset: {} },
+    querySelector: () => null,
+  };
+  const harness = createReactHarness({
+    extraDependencies: {
+      '@/lib/appScroller': { getAppScroller: () => null },
+      '@/lib/appearance': { MOTION_SPEED_SCALE: { slow: 1.5 } },
+      '@/lib/historyLayers': { useHistoryLayer: () => ({ current: null }) },
+      '@/lib/focusLanding': { focusLanding: () => false, focusPageLanding() {} },
+      '@/lib/ime': ime,
+    },
+  });
+  const overlay = loadTsModule('lib/overlay.ts', {
+    overrides: harness.dependencies,
+    globals: {
+      document: fakeDocument,
+      HTMLElement: class {},
+      getComputedStyle: () => ({ visibility: 'visible' }),
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame() {},
+    },
+    jsx: false,
+    resolveImports: false,
+  });
+
+  let closed = 0;
+  const panelRef = { current: panel };
+  harness.render(() =>
+    overlay.useOverlayLayer(true, panelRef, {
+      onClose: () => {
+        closed += 1;
+      },
+    }),
+  );
+  await harness.effects();
+
+  const composingEsc = makeEvent({ key: 'Escape', isComposing: true, keyCode: 27 });
+  docHub.dispatch('keydown', composingEsc);
+  assert.equal(closed, 0, 'isComposing Escape must not dismiss an overlay');
+  assert.equal(composingEsc.defaultPrevented, false);
+
+  const safariImeEsc = makeEvent({ key: 'Escape', isComposing: false, keyCode: 229 });
+  docHub.dispatch('keydown', safariImeEsc);
+  assert.equal(closed, 0, 'Safari keyCode 229 Escape must not dismiss an overlay');
+  assert.equal(safariImeEsc.defaultPrevented, false);
+
+  const plainEsc = makeEvent({ key: 'Escape', isComposing: false, keyCode: 27 });
+  docHub.dispatch('keydown', plainEsc);
+  assert.equal(closed, 1, 'non-IME Escape dismisses the topmost overlay');
+  assert.equal(plainEsc.defaultPrevented, true);
+
+  harness.dispose();
+  assert.equal(docHub.count('keydown'), 0);
+});
+
+/* ----- 3. InlineEditorPanel IME Escape guard (React Compiler output) ------------------------- */
+
+test('InlineEditorPanel ignores IME Escape (isComposing / keyCode 229) and fires onEscape for plain Escape', () => {
+  const harness = createReactHarness();
+  const { default: InlineEditorPanel } = loadWithReactCompiler(
+    'components/InlineEditorPanel.tsx',
+    {
+      ...harness.dependencies,
+      'react/compiler-runtime': { c: (size) => new Array(size) },
+      'react-dom': { flushSync: (fn) => fn() },
+      '@/lib/appearance': { motionTier: () => 'off', scaledMs: (ms) => ms },
+      '@/lib/appScroller': { getAppScroller: () => null },
+      '@/lib/ime': ime,
+      '@/lib/scrollTo': { scrollAppToElement() {} },
+      '@/lib/springTiming': { springTiming: () => ({ duration: 100, easing: 'linear' }) },
+      '@/lib/motionTokens': { TRAVEL_PX: { small: 8 } },
+      '@/components/admin/tableMotion': {
+        dropMove() {},
+        drawnOffsetY: () => 0,
+        followersOf: () => [],
+        markLayoutOwned() {},
+        precedersOf: () => [],
+        startMove: () => ({ cancel() {} }),
+      },
+    },
+    {
+      context: {
+        window: { innerHeight: 900 },
+        document: { activeElement: null, querySelector: () => null },
+        performance: { now: () => 0 },
+      },
+    },
+  );
+
+  let escaped = 0;
+  const tree = harness.render(() =>
+    InlineEditorPanel({
+      id: 'editor-1',
+      label: '编辑',
+      isClosing: false,
+      onExitComplete() {},
+      onEscape: () => {
+        escaped += 1;
+      },
+      children: null,
+    }),
+  );
+
+  const imeComposing = makeEvent({ key: 'Escape', nativeEvent: { isComposing: true, keyCode: 27 } });
+  tree.props.onKeyDown(imeComposing);
+  assert.equal(escaped, 0);
+  assert.equal(imeComposing.defaultPrevented, false);
+
+  const safariIme = makeEvent({ key: 'Escape', keyCode: 229, nativeEvent: { isComposing: false, keyCode: 229 } });
+  tree.props.onKeyDown(safariIme);
+  assert.equal(escaped, 0);
+  assert.equal(safariIme.defaultPrevented, false);
+
+  const plainEscape = makeEvent({ key: 'Escape', keyCode: 27, nativeEvent: { isComposing: false, keyCode: 27 } });
+  tree.props.onKeyDown(plainEscape);
+  assert.equal(escaped, 1);
+  assert.equal(plainEscape.defaultPrevented, true);
+});
+
+/* ----- 4. lib/keyboardInset.ts --------------------------------------------------------------- */
+
+test('computeKeyboardInset stays 0 on resizes-content, toolbar deltas, and pinch-zoom, and reports iOS/FF keyboards', () => {
+  const { computeKeyboardInset, KEYBOARD_INSET_THRESHOLD_PX } = loadTsModule('lib/keyboardInset.ts', {
+    overrides: { react: { useSyncExternalStore: () => 0 } },
+    jsx: false,
+    resolveImports: false,
+  });
+
+  assert.equal(KEYBOARD_INSET_THRESHOLD_PX, 80);
+  assert.equal(computeKeyboardInset(null), 0);
+  assert.equal(computeKeyboardInset({ innerHeight: 844, visualHeight: 844, offsetTop: 0, scale: 1 }), 0);
+  // Chrome Android / FF Android 132+: resizes-content shrinks innerHeight alongside visualViewport.height.
+  assert.equal(computeKeyboardInset({ innerHeight: 508, visualHeight: 508, offsetTop: 0, scale: 1 }), 0);
+  // Safari address bar / bottom toolbar delta (<= 80 px).
+  assert.equal(computeKeyboardInset({ innerHeight: 844, visualHeight: 774, offsetTop: 0, scale: 1 }), 0);
+  assert.equal(computeKeyboardInset({ innerHeight: 844, visualHeight: 764, offsetTop: 0, scale: 1 }), 0);
+  // Pinch-zoom must never be misread as an on-screen keyboard.
+  assert.equal(computeKeyboardInset({ innerHeight: 844, visualHeight: 422, offsetTop: 0, scale: 2 }), 0);
+  // Rubber-band overscroll where offsetTop exceeds gap clamps to 0.
+  assert.equal(computeKeyboardInset({ innerHeight: 844, visualHeight: 844, offsetTop: 32, scale: 1 }), 0);
+  // iOS Safari 16.4+ / FF Android 115–131 virtual keyboard.
+  assert.equal(computeKeyboardInset({ innerHeight: 844, visualHeight: 508, offsetTop: 0, scale: 1 }), 336);
+  // iOS Safari virtual keyboard with visual viewport scrolled down by offsetTop.
+  assert.equal(computeKeyboardInset({ innerHeight: 844, visualHeight: 508, offsetTop: 40, scale: 1 }), 296);
+});
+
+test('subscribeKeyboardViewport is refcounted, updates --keyboard-inset only while > 0, and ignores idle resizes', () => {
+  const winHub = createEventHub();
+  const vvHub = createEventHub();
+  const visualViewport = {
+    ...vvHub,
+    height: 844,
+    offsetTop: 0,
+    scale: 1,
+  };
+  const fakeWindow = {
+    ...winHub,
+    innerHeight: 844,
+    visualViewport,
+  };
+  const props = new Map();
+  let rootStyleMutations = 0;
+  const fakeDocument = {
+    documentElement: {
+      style: {
+        setProperty(name, value) {
+          rootStyleMutations += 1;
+          props.set(name, value);
+        },
+        removeProperty(name) {
+          rootStyleMutations += 1;
+          props.delete(name);
+        },
+      },
+    },
+  };
+
+  const kb = loadTsModule('lib/keyboardInset.ts', {
+    overrides: {
+      react: {
+        useSyncExternalStore(subscribe, getSnapshot) {
+          return getSnapshot(subscribe);
+        },
+      },
+    },
+    globals: { window: fakeWindow, document: fakeDocument },
+    jsx: false,
+    resolveImports: false,
+  });
+
+  let notifications = 0;
+  const unsub1 = kb.subscribeKeyboardViewport(() => {
+    notifications += 1;
+  });
+  const unsub2 = kb.subscribeKeyboardViewport(() => {
+    notifications += 1;
+  });
+
+  // Attached once for two subscribers, and zero root style mutations while no keyboard is open.
+  assert.equal(vvHub.count('resize'), 1);
+  assert.equal(vvHub.count('scroll'), 1);
+  assert.equal(winHub.count('resize'), 1);
+  assert.equal(rootStyleMutations, 0);
+  assert.equal(props.has('--keyboard-inset'), false);
+
+  // Desktop / toolbar resize that stays <= 80px triggers zero notifications and zero root style writes.
+  visualViewport.height = 790;
+  vvHub.dispatch('resize', {});
+  assert.equal(notifications, 0);
+  assert.equal(rootStyleMutations, 0);
+
+  // Virtual keyboard opens on iOS Safari.
+  visualViewport.height = 508;
+  visualViewport.offsetTop = 24;
+  vvHub.dispatch('resize', {});
+  assert.equal(notifications, 2);
+  assert.equal(props.get('--keyboard-inset'), '312px');
+  assert.deepEqual({ ...kb.readKeyboardViewport() }, { inset: 312, offsetTop: 24, viewportHeight: 508 });
+
+  // First unsubscribe keeps listeners alive for second subscriber.
+  unsub1();
+  assert.equal(vvHub.count('resize'), 1);
+  assert.equal(props.get('--keyboard-inset'), '312px');
+
+  // Last unsubscribe tears down all listeners and clears --keyboard-inset.
+  unsub2();
+  assert.equal(vvHub.count('resize'), 0);
+  assert.equal(vvHub.count('scroll'), 0);
+  assert.equal(winHub.count('resize'), 0);
+  assert.equal(props.has('--keyboard-inset'), false);
+});
+
+/* ----- 5. lib/hero/gestures.ts touch-action & touchmove fallback ----------------------------- */
+
+function gesturesHarness(supportsPanDown) {
+  const winHub = createEventHub();
+  const targetHub = createEventHub();
+  const scrollerHub = createEventHub();
+  const frames = [];
+  const fakeWindow = {
+    ...winHub,
+    setTimeout: () => 1,
+    clearTimeout() {},
+  };
+  const fakeDocument = {
+    documentElement: { dataset: {} },
+    elementsFromPoint: () => [],
+  };
+  const scroller = {
+    ...scrollerHub,
+    scrollTop: 0,
+    style: { touchAction: '' },
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 390, bottom: 844 }),
+    contains: () => false,
+  };
+  const mod = loadTsModule('lib/hero/gestures.ts', {
+    overrides: {
+      './constants': heroConstants,
+      './velocity': { HeroVelocityTracker },
+      './pull': heroPull,
+      './scheduler': {
+        heroFrameScheduler: {
+          request(_owner, job) {
+            job.write(job.read());
+          },
+          cancel() {},
+          settled: () => Promise.resolve(),
+        },
+      },
+      './input': { noteHeroInteraction() {} },
+    },
+    globals: {
+      window: fakeWindow,
+      document: fakeDocument,
+      CSS: supportsPanDown === null ? undefined : { supports: (_p, v) => supportsPanDown && v === 'pan-down' },
+      requestAnimationFrame: (fn) => {
+        frames.push(fn);
+        return frames.length;
+      },
+      cancelAnimationFrame() {},
+    },
+    jsx: false,
+    resolveImports: false,
+  });
+  return { mod, winHub, targetHub, scrollerHub, scroller, frames };
+}
+
+test('Hero pull gesture uses pan-down on Chromium without adding touchmove listeners', () => {
+  const { mod, scroller, scrollerHub } = gesturesHarness(true);
+  assert.equal(mod.supportsDirectionalPanDown(), true);
+  assert.equal(mod.resolvePullTouchAction(0), mod.HERO_PULL_TOP_TOUCH_ACTION);
+  assert.equal(mod.resolvePullTouchAction(10), mod.DETAIL_PULL_TOUCH_ACTION);
+
+  const release = mod.bindHeroDismissGesture({
+    target: scroller,
+    scroller,
+    initialScrollTop: 0,
+    canStart: () => true,
+    onPull() {},
+    onCancel() {},
+    onCommit() {},
+  });
+
+  assert.equal(scroller.style.touchAction, 'pan-x pan-down pinch-zoom');
+  assert.equal(scrollerHub.count('touchmove'), 0, 'Chromium keeps its passive compositor fast path');
+  assert.equal(scrollerHub.count('scroll'), 1);
+
+  scroller.scrollTop = 120;
+  scrollerHub.dispatch('scroll', {});
+  assert.equal(scroller.style.touchAction, 'pan-x pan-y pinch-zoom');
+
+  release();
+  assert.equal(scroller.style.touchAction, '');
+  assert.equal(scrollerHub.count('scroll'), 0);
+});
+
+test('Hero pull gesture avoids invalid pan-down on Firefox/Safari and suppresses bounce via non-passive touchmove', () => {
+  const { mod, scroller, scrollerHub, winHub } = gesturesHarness(false);
+  assert.equal(mod.supportsDirectionalPanDown(), false);
+  assert.equal(mod.resolvePullTouchAction(0), 'pan-x pan-y pinch-zoom');
+
+  const release = mod.bindHeroDismissGesture({
+    target: scroller,
+    scroller,
+    canStart: () => true,
+    onPull() {},
+    onCancel() {},
+    onCommit() {},
+  });
+
+  assert.equal(scroller.style.touchAction, 'pan-x pan-y pinch-zoom');
+  assert.equal(scrollerHub.count('scroll'), 0, 'no scroll listener needed when touch-action is constant');
+  const touchMoveEntry = scrollerHub.entries.find((e) => e.type === 'touchmove');
+  assert.ok(touchMoveEntry, 'non-passive touchmove fallback attached on FF/Safari');
+  assert.equal(touchMoveEntry.passive, false);
+
+  // 1. Downward pull at scrollTop === 0 prevents native bounce both pre-claim and after drag claims.
+  scrollerHub.dispatch('touchstart', { touches: [{ identifier: 1, clientX: 120, clientY: 100 }] });
+  scrollerHub.dispatch(
+    'pointerdown',
+    makeEvent({ pointerType: 'touch', isPrimary: true, pointerId: 1, clientX: 120, clientY: 100, timeStamp: 10 }),
+  );
+  const preClaimDown = makeEvent({ touches: [{ identifier: 1, clientX: 120, clientY: 105 }] });
+  scrollerHub.dispatch('touchmove', preClaimDown);
+  assert.equal(preClaimDown.defaultPrevented, true, 'pre-claim downward pull prevents Safari bounce');
+
+  winHub.dispatch('pointermove', makeEvent({ pointerId: 1, clientX: 120, clientY: 125, timeStamp: 26 }));
+  const claimedMove = makeEvent({ touches: [{ identifier: 1, clientX: 120, clientY: 118 }] });
+  scrollerHub.dispatch('touchmove', claimedMove);
+  assert.equal(claimedMove.defaultPrevented, true, 'claimed drag keeps preventing bounce even while reversing up');
+
+  winHub.dispatch('pointercancel', makeEvent({ pointerId: 1 }));
+  scrollerHub.dispatch('touchend', { touches: [] });
+
+  // 2. Upward swipe (scrolling down) at scrollTop === 0 is never prevented.
+  scrollerHub.dispatch('touchstart', { touches: [{ identifier: 2, clientX: 120, clientY: 200 }] });
+  const upward = makeEvent({ touches: [{ identifier: 2, clientX: 120, clientY: 186 }] });
+  scrollerHub.dispatch('touchmove', upward);
+  assert.equal(upward.defaultPrevented, false);
+
+  // 3. Horizontal swipe (stepping) at scrollTop === 0 is never prevented.
+  scrollerHub.dispatch('touchstart', { touches: [{ identifier: 3, clientX: 120, clientY: 200 }] });
+  const horizontal = makeEvent({ touches: [{ identifier: 3, clientX: 145, clientY: 204 }] });
+  scrollerHub.dispatch('touchmove', horizontal);
+  assert.equal(horizontal.defaultPrevented, false);
+
+  // 4. Multi-touch pinch is never prevented.
+  scrollerHub.dispatch('touchstart', { touches: [{ identifier: 4, clientX: 120, clientY: 200 }] });
+  const pinch = makeEvent({
+    touches: [
+      { identifier: 4, clientX: 120, clientY: 220 },
+      { identifier: 5, clientX: 200, clientY: 220 },
+    ],
+  });
+  scrollerHub.dispatch('touchmove', pinch);
+  assert.equal(pinch.defaultPrevented, false);
+
+  // 5. Downward drag when scrolled away from top (scrollTop > 0.5) is never prevented.
+  scroller.scrollTop = 40;
+  scrollerHub.dispatch('touchstart', { touches: [{ identifier: 6, clientX: 120, clientY: 200 }] });
+  const scrolledDown = makeEvent({ touches: [{ identifier: 6, clientX: 120, clientY: 225 }] });
+  scrollerHub.dispatch('touchmove', scrolledDown);
+  assert.equal(scrolledDown.defaultPrevented, false);
+
+  release();
+  assert.equal(scroller.style.touchAction, '');
+  assert.equal(scrollerHub.count('touchstart'), 0);
+  assert.equal(scrollerHub.count('touchmove'), 0);
+  assert.equal(scrollerHub.count('touchend'), 0);
+  assert.equal(scrollerHub.count('touchcancel'), 0);
+});
+
+test('applyPullTouchAction and resolvePullTouchAction degrade safely when CSS global is absent (SSR)', () => {
+  const { mod, scroller } = gesturesHarness(null);
+  assert.equal(mod.supportsDirectionalPanDown(), false);
+  assert.equal(mod.resolvePullTouchAction(0), 'pan-x pan-y pinch-zoom');
+  assert.equal(mod.applyPullTouchAction(scroller, 0), 'pan-x pan-y pinch-zoom');
+  assert.equal(scroller.style.touchAction, 'pan-x pan-y pinch-zoom');
+});
+
+/* ----- 6. Sheet vertical bounce guard & keyboard inset --------------------------------------- */
+
+test('Sheet suppresses vertical bounce on downward pull at scrollTop <= 0 while preserving upward scroll and inner scrollers', () => {
+  const panelHub = createEventHub();
+  class FakeElement {
+    constructor(parent = null, scrollTop = 0, noDrag = false) {
+      this.parentElement = parent;
+      this.scrollTop = scrollTop;
+      this.noDrag = noDrag;
+    }
+    closest(selector) {
+      if (selector !== '[data-no-sheet-drag]') return null;
+      if (this.noDrag) return this;
+      for (let el = this.parentElement; el; el = el.parentElement) {
+        if (el.noDrag) return el;
+      }
+      return null;
+    }
+    contains(node) {
+      for (let el = node; el; el = el.parentElement) {
+        if (el === this) return true;
+      }
+      return false;
+    }
+  }
+
+  const panel = Object.assign(new FakeElement(null, 0), {
+    ...panelHub,
+    offsetHeight: 400,
+  });
+  const body = new FakeElement(panel, 0);
+  const innerScroller = new FakeElement(body, 0);
+  const child = new FakeElement(innerScroller, 0);
+  const composerDock = new FakeElement(body, 0, true);
+  const composerInput = new FakeElement(composerDock, 0);
+
+  let observerConfig = null;
+  let observerKilled = false;
+  const gsapCallbacks = [];
+  const gsapCleanups = [];
+  const harness = createReactHarness({
+    extraDependencies: {
+      'react-dom': { createPortal: (node) => node },
+      '@/lib/motion': {
+        Observer: {
+          create(config) {
+            observerConfig = config;
+            return {
+              kill() {
+                observerKilled = true;
+              },
+            };
+          },
+        },
+        gsap: {
+          set() {},
+          to() {},
+          killTweensOf() {},
+          utils: { clamp: (min, max, val) => Math.min(max, Math.max(min, val)) },
+        },
+        spring: () => ({ duration: 0.2 }),
+        useGSAP(fn) {
+          gsapCallbacks.push(fn);
+        },
+      },
+      '@/lib/appearance': { motionTier: () => 'off' },
+      '@/lib/spring': { SPRING_MS: { defaultEffects: 200 } },
+      '@/lib/utils': {
+        clamp: (val, min, max) => Math.min(max, Math.max(min, val)),
+        cn: (...parts) => parts.filter(Boolean).join(' '),
+      },
+      './ScrollArea': { default: 'ScrollArea' },
+      '@/lib/overlay': {
+        useExitAnimation: () => true,
+        useOverlayLayer: () => ({ depth: 0 }),
+        useMounted: () => true,
+        useScrollLock() {},
+        OverlayLayerContext: { Provider: 'OverlayLayerProvider' },
+      },
+      '@/lib/keyboardInset': {
+        useKeyboardViewport: () => ({ inset: 300, offsetTop: 0, viewportHeight: 500 }),
+      },
+    },
+  });
+
+  const { default: Sheet } = loadTsModule('components/Sheet.tsx', {
+    overrides: harness.dependencies,
+    globals: {
+      Element: FakeElement,
+      Node: FakeElement,
+      document: { body: {} },
+      getComputedStyle: () => ({ transform: 'none' }),
+      DOMMatrixReadOnly: class {
+        m42 = 0;
+      },
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame() {},
+    },
+    resolveImports: false,
+  });
+
+  const tree = harness.render(() =>
+    Sheet({
+      isOpen: true,
+      onClose() {},
+      title: '测试面板',
+      children: null,
+    }),
+  );
+
+  // Verify keyboard inset layout on Sheet wrapper + panel maxHeight + compact bottom spacer.
+  const overlayWrapper = findElement(tree, (el) => el.type === 'div' && el.props?.style?.paddingBottom === '300px');
+  assert.ok(overlayWrapper, 'Sheet wrapper applies keyboardInset paddingBottom');
+  const panelEl = findElement(tree, (el) => el.props?.role === 'dialog');
+  assert.equal(panelEl.props.style.maxHeight, '484px', 'Sheet panel caps maxHeight to visualViewport height - 16');
+
+  // Attach panelRef and bodyRef and run the second useGSAP (drag + touch bounce guard).
+  panelEl.props.ref.current = panel;
+  const scrollArea = findElement(tree, (el) => el.type === 'ScrollArea');
+  scrollArea.props.viewportRef.current = body;
+  const dragCleanup = gsapCallbacks[1]({}, (fn) => fn);
+  if (typeof dragCleanup === 'function') gsapCleanups.push(dragCleanup);
+
+  const touchMoveEntry = panelHub.entries.find((e) => e.type === 'touchmove');
+  assert.ok(touchMoveEntry && touchMoveEntry.passive === false, 'Sheet attaches non-passive touchmove');
+
+  // 1. Downward pull at scrollTop === 0 suppresses vertical bounce.
+  panelHub.dispatch('touchstart', { target: child, touches: [{ identifier: 1, clientX: 100, clientY: 200 }] });
+  const pullDown = makeEvent({ target: child, touches: [{ identifier: 1, clientX: 100, clientY: 214 }] });
+  panelHub.dispatch('touchmove', pullDown);
+  assert.equal(pullDown.defaultPrevented, true);
+
+  // 2. Upward swipe inside body at scrollTop === 0 leaves native scrolling unblocked and cancels observer pending.
+  observerConfig.onDragStart({ event: { target: child } });
+  observerConfig.onDrag({ axis: 'y', startY: 200, y: 185 });
+  panelHub.dispatch('touchstart', { target: child, touches: [{ identifier: 2, clientX: 100, clientY: 200 }] });
+  const scrollUp = makeEvent({ target: child, touches: [{ identifier: 2, clientX: 100, clientY: 185 }] });
+  panelHub.dispatch('touchmove', scrollUp);
+  assert.equal(scrollUp.defaultPrevented, false);
+
+  // 3. Scrolled nested container (e.g. AssistantPanel message log) blocks sheet drag and bounce prevention.
+  innerScroller.scrollTop = 120;
+  panelHub.dispatch('touchstart', { target: child, touches: [{ identifier: 3, clientX: 100, clientY: 200 }] });
+  const scrolledInner = makeEvent({ target: child, touches: [{ identifier: 3, clientX: 100, clientY: 220 }] });
+  panelHub.dispatch('touchmove', scrolledInner);
+  assert.equal(scrolledInner.defaultPrevented, false);
+  innerScroller.scrollTop = 0;
+
+  // 4. [data-no-sheet-drag] subtree is ignored.
+  panelHub.dispatch('touchstart', { target: composerInput, touches: [{ identifier: 4, clientX: 100, clientY: 200 }] });
+  const inNoDrag = makeEvent({ target: composerInput, touches: [{ identifier: 4, clientX: 100, clientY: 220 }] });
+  panelHub.dispatch('touchmove', inNoDrag);
+  assert.equal(inNoDrag.defaultPrevented, false);
+
+  for (const cleanup of gsapCleanups) cleanup();
+  assert.equal(observerKilled, true);
+  assert.equal(panelHub.count('touchstart'), 0);
+  assert.equal(panelHub.count('touchmove'), 0);
+  assert.equal(panelHub.count('touchend'), 0);
+  assert.equal(panelHub.count('touchcancel'), 0);
+});
+
+/* ----- 7. Modal, SidePanel, Conversation, AssistantPanel, Share/Reply contracts -------------- */
+
+test('Modal and SidePanel apply visualViewport keyboard insets cleanly and drop them when inset is 0', () => {
+  const renderOverlay = (file, viewport) => {
+    const harness = createReactHarness({
+      extraDependencies: {
+        'react-dom': { createPortal: (node) => node },
+        'react-icons/md': { MdClose: 'MdClose' },
+        '@/components/icons/shell': { MdClose: 'MdClose' },
+        './IconButton': { default: 'IconButton' },
+        './ScrollArea': { default: 'ScrollArea' },
+        '@/lib/motion': { gsap: { set() {}, to() {}, killTweensOf() {} }, spring: () => ({}), useGSAP() {} },
+        '@/lib/appearance': { motionTier: () => 'off' },
+        '@/lib/spring': { SPRING_MS: { defaultEffects: 200 } },
+        '@/lib/springTiming': { surfaceArrival: () => ({}), surfaceDeparture: () => ({}) },
+        '@/lib/motionTokens': { ENTER_SCALE: { surfaceReduced: 0.96 }, TRAVEL_PX: { small: 8 } },
+        '@/lib/utils': { cn: (...parts) => parts.filter(Boolean).join(' ') },
+        '@/lib/overlay': {
+          useExitAnimation: () => true,
+          useOverlayLayer: () => ({ depth: 0 }),
+          useMounted: () => true,
+          useScrollLock() {},
+          OverlayLayerContext: { Provider: 'OverlayLayerProvider' },
+        },
+        '@/lib/keyboardInset': {
+          useKeyboardViewport: () => viewport,
+        },
+      },
+    });
+    const { default: Component } = loadTsModule(file, {
+      overrides: harness.dependencies,
+      globals: { document: { body: {} } },
+      resolveImports: false,
+    });
+    return harness.render(() => Component({ isOpen: true, onClose() {}, title: '标题', children: null }));
+  };
+
+  const modalOpen = renderOverlay('components/Modal.tsx', { inset: 320, offsetTop: 24, viewportHeight: 500 });
+  const modalWrapper = findElement(modalOpen, (el) => el.props?.['data-modal-overlay'] === '');
+  assert.equal(modalWrapper.props.style.paddingBottom, 'calc(1rem + 320px)');
+  assert.equal(modalWrapper.props.style.paddingTop, 'calc(max(1rem, env(safe-area-inset-top)) + 24px)');
+
+  const modalClosedKb = renderOverlay('components/Modal.tsx', { inset: 0, offsetTop: 0, viewportHeight: 0 });
+  const modalWrapperIdle = findElement(modalClosedKb, (el) => el.props?.['data-modal-overlay'] === '');
+  assert.equal(modalWrapperIdle.props.style, undefined);
+
+  const sideOpen = renderOverlay('components/SidePanel.tsx', { inset: 340, offsetTop: 16, viewportHeight: 620 });
+  const sideWrapper = findElement(sideOpen, (el) => el.type === 'div' && el.props?.style?.paddingBottom === '340px');
+  assert.ok(sideWrapper);
+  assert.equal(sideWrapper.props.style.paddingTop, '16px');
+  const sideDialog = findElement(sideOpen, (el) => el.props?.role === 'dialog');
+  assert.equal(sideDialog.props.style.height, '100%');
+
+  const sideIdle = renderOverlay('components/SidePanel.tsx', { inset: 0, offsetTop: 0, viewportHeight: 0 });
+  const sideDialogIdle = findElement(sideIdle, (el) => el.props?.role === 'dialog');
+  assert.equal(sideDialogIdle.props.style, undefined);
+});
+
+test('Conversation applies keyboardInset only in mobile screen layout and AssistantPanel avoids double-inset with Sheet', () => {
+  const conversationSource = readRepoFile('app/messages/Conversation.tsx');
+  assert.match(conversationSource, /useKeyboardInset\(layout === 'screen' && active\)/);
+  assert.match(conversationSource, /keyboardInset > 0 \? \{ paddingBottom: `\$\{keyboardInset\}px` \} : undefined/);
+
+  const assistantSource = readRepoFile('components/assistant/AssistantPanel.tsx');
+  assert.match(assistantSource, /useKeyboardViewport\(isOpen && !desktop\)/);
+  assert.doesNotMatch(
+    assistantSource,
+    /setProperty\(['"]--picpony-assistant-keyboard['"]/,
+    'AssistantPanel must not set --picpony-assistant-keyboard now that Sheet applies keyboardInset',
+  );
+  assert.match(assistantSource, /if \(isImeEvent\(event\)\)/);
+
+  const shareSource = readRepoFile('components/ShareToContactDialog.tsx');
+  assert.match(shareSource, /event\.key === 'Enter' && !isImeEvent\(event\)/);
+
+  const replySource = readRepoFile('components/forum/ReplyComposer.tsx');
+  assert.match(
+    replySource,
+    /event\.key !== 'Enter' \|\| !\(event\.ctrlKey \|\| event\.metaKey\) \|\| isImeEvent\(event\)/,
+  );
+
+  const controllerSource = readRepoFile('lib/hero/controller.ts');
+  assert.match(controllerSource, /event\.key !== 'Escape' \|\| event\.defaultPrevented \|\| isImeEvent\(event\)/);
+});

@@ -191,8 +191,9 @@ function AccountSections({ account }: { account: Account }) {
   const upload = (kind: 'avatar' | 'banner') => async (blob: Blob) => {
     if (uploading) return;
     setUploading(kind);
-    const file = new File([blob], `${kind}.${blob.type === 'image/webp' ? 'webp' : 'jpg'}`, {
-      type: blob.type,
+    const ext = blob.type === 'image/webp' ? 'webp' : blob.type === 'image/png' ? 'png' : 'jpg';
+    const file = new File([blob], `${kind}.${ext}`, {
+      type: blob.type || (ext === 'jpg' ? 'image/jpeg' : `image/${ext}`),
     });
     try {
       const data = await (kind === 'avatar' ? uploadAvatar(token, file) : uploadBanner(token, file));

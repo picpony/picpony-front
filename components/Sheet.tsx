@@ -4,7 +4,7 @@
    one path where a change in memoised identity changes when the GSAP context is torn down. Lift
    it with the tab and hero probes as guardrails. */ 'use no memo';
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Observer, gsap, spring, useGSAP } from '@/lib/motion';
 import { motionTier } from '@/lib/appearance';
@@ -12,6 +12,7 @@ import { SPRING_MS } from '@/lib/spring';
 import { clamp, cn } from '@/lib/utils';
 import ScrollArea from './ScrollArea';
 import { useExitAnimation, useOverlayLayer, useMounted, useScrollLock, OverlayLayerContext } from '@/lib/overlay';
+import { useKeyboardViewport } from '@/lib/keyboardInset';
 
 interface SheetProps {
   isOpen: boolean;
@@ -48,6 +49,24 @@ const FLICK_VELOCITY = 500;
 /** The longest exit clock — the scrim's DefaultEffects fade (the panel leaves sooner, on
  * FastEffects) — so the sheet stays mounted until both have gone. */
 const EXIT_MS = SPRING_MS.defaultEffects;
+/** Matches GSAP Observer's `dragMinimum` when arbitrating horizontal vs downward sheet drags. */
+const SHEET_AXIS_LOCK_PX = 8;
+
+/** True when a touch began inside a scrollable descendant that still has room to scroll upward. */
+function hasScrolledAncestor(target: EventTarget | null, boundary: HTMLElement): boolean {
+  if (typeof Element === 'undefined' || !(target instanceof Element)) return false;
+  for (let el: Element | null = target; el && el !== boundary; el = el.parentElement) {
+    if (el.scrollTop > 0.5) return true;
+  }
+  return false;
+}
+
+function findTouchById(touches: TouchList, id: number): Touch | null {
+  for (let index = 0; index < touches.length; index += 1) {
+    if (touches[index].identifier === id) return touches[index];
+  }
+  return null;
+}
 
 /**
  * M3 modal bottom sheet.
@@ -113,6 +132,7 @@ export default function Sheet({
   const titleId = useId();
 
   useScrollLock(isOpen);
+  const { inset: keyboardInset, viewportHeight } = useKeyboardViewport(isOpen && mounted && rendering);
   const layer = useOverlayLayer(isOpen && mounted && rendering, panelRef, {
     onClose,
     closeOnEscape,
@@ -230,6 +250,10 @@ export default function Sheet({
       let originY = 0;
       let active = false;
       let pending = false;
+      let startedInBody = false;
+      let touchId: number | null = null;
+      let touchStartX = 0;
+      let touchStartY = 0;
 
       const place = contextSafe!((y: number) => {
         gsap.set(panel, { y });
@@ -298,30 +322,98 @@ export default function Sheet({
       interrupt.current = () => {
         active = false;
         pending = false;
+        touchId = null;
       };
+
+      /* Suppress native vertical rubber-band bounce / pull-to-refresh on iOS Safari and Firefox
+         Android once a downward pull begins or claims at `scrollTop <= 0.5`, while keeping upward
+         body scrolling, horizontal swipes, multi-touch pinch, and `[data-no-sheet-drag]` native. */
+      const onTouchStart = (event: TouchEvent) => {
+        touchId = null;
+        if (!openRef.current || event.touches.length !== 1) return;
+        const target = event.target;
+        if (typeof Element !== 'undefined' && target instanceof Element && target.closest('[data-no-sheet-drag]')) {
+          return;
+        }
+        if (hasScrolledAncestor(target, panel)) return;
+        const touch = event.touches[0];
+        touchId = touch.identifier;
+        touchStartX = touch.clientX;
+        touchStartY = touch.clientY;
+      };
+
+      const onTouchMove = (event: TouchEvent) => {
+        if (!openRef.current || event.touches.length !== 1) {
+          touchId = null;
+          return;
+        }
+        if (active) {
+          if (event.cancelable) event.preventDefault();
+          return;
+        }
+        if (touchId === null) return;
+        const touch = findTouchById(event.touches, touchId);
+        if (!touch || hasScrolledAncestor(event.target, panel)) {
+          touchId = null;
+          return;
+        }
+        const deltaX = touch.clientX - touchStartX;
+        const deltaY = touch.clientY - touchStartY;
+        if (deltaY < 0) {
+          touchId = null;
+          return;
+        }
+        if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) >= SHEET_AXIS_LOCK_PX && Math.abs(deltaX) > deltaY) {
+          touchId = null;
+          return;
+        }
+        if (deltaY > 0 && deltaY >= Math.abs(deltaX) && event.cancelable) {
+          event.preventDefault();
+        }
+      };
+
+      const onTouchEnd = (event: TouchEvent) => {
+        if (touchId !== null && !findTouchById(event.touches, touchId)) touchId = null;
+      };
+
+      const onTouchCancel = () => {
+        touchId = null;
+      };
+
+      panel.addEventListener('touchstart', onTouchStart, { passive: true });
+      panel.addEventListener('touchmove', onTouchMove, { passive: false });
+      panel.addEventListener('touchend', onTouchEnd, { passive: true });
+      panel.addEventListener('touchcancel', onTouchCancel, { passive: true });
 
       const observer = Observer.create({
         target: panel,
         // Touch only, like the drawer. A pointer-drag on desktop would fight
         // text selection inside the sheet, and those users have Esc and the scrim.
         type: 'touch',
-        dragMinimum: 8,
+        dragMinimum: SHEET_AXIS_LOCK_PX,
         lockAxis: true,
         tolerance: 4,
         ignore: '[data-no-sheet-drag]',
         onDragStart: (self) => {
-          /* A sheet whose body is scrolled is being read, not dragged. Only once
-             it has nothing left to scroll does a downward pull belong to the
-             sheet. Anything outside the scroller — the handle, the header — can
-             always start a drag. A leaving sheet takes none. */
+          /* A sheet whose body (or an inner scroller, e.g. AssistantPanel's message log) is
+             scrolled is being read, not dragged. Only once it has nothing left to scroll does a
+             downward pull belong to the sheet. Anything outside the scroller — the handle, the
+             header — can always start a drag. A leaving sheet takes none. */
           const body = bodyRef.current;
-          const fromBody = self.event.target instanceof Node && body?.contains(self.event.target);
-          pending = openRef.current && (!fromBody || !body || body.scrollTop <= 0);
+          startedInBody = self.event.target instanceof Node && Boolean(body?.contains(self.event.target));
+          pending = openRef.current && (!startedInBody || !hasScrolledAncestor(self.event.target, panel));
         },
         onDrag: (self) => {
           if (pending) {
             // A horizontal drag is not a dismiss; let it go.
             if (self.axis === 'y') {
+              const deltaY = (self.y ?? 0) - (self.startY ?? 0);
+              /* Inside a body at scrollTop <= 0, swiping upward scrolls content downward rather
+                 than pulling the sheet; release pending so native scroll owns the gesture. */
+              if (startedInBody && deltaY < 0) {
+                pending = false;
+                return;
+              }
               height = panel.offsetHeight;
               if (height <= 0) return;
               /* Read the live rendered pixel offset via DOMMatrixReadOnly so grabbing a sheet
@@ -346,6 +438,7 @@ export default function Sheet({
         },
         onDragEnd: (self) => {
           pending = false;
+          touchId = null;
           if (!active) return;
           const y = readRenderedY();
           const flick = self.velocityY > FLICK_VELOCITY;
@@ -354,6 +447,10 @@ export default function Sheet({
       });
 
       return () => {
+        panel.removeEventListener('touchstart', onTouchStart);
+        panel.removeEventListener('touchmove', onTouchMove);
+        panel.removeEventListener('touchend', onTouchEnd);
+        panel.removeEventListener('touchcancel', onTouchCancel);
         observer.kill();
         interrupt.current = null;
       };
@@ -373,10 +470,18 @@ export default function Sheet({
 
   if (!mounted || !rendering) return null;
 
+  const overlayStyle: CSSProperties | undefined =
+    layer.depth || keyboardInset > 0
+      ? {
+          ...(layer.depth ? { zIndex: `calc(var(--z-dialog) + ${layer.depth})` } : null),
+          ...(keyboardInset > 0 ? { paddingBottom: `${keyboardInset}px` } : null),
+        }
+      : undefined;
+
   return createPortal(
     <OverlayLayerContext.Provider value={layer}>
       <div
-        style={layer.depth ? { zIndex: `calc(var(--z-dialog) + ${layer.depth})` } : undefined}
+        style={overlayStyle}
         /* A sheet is a dialog that docks to the bottom edge, so it shares the
          dialog layer — see the stacking-order block in globals.css. */
         className={cn('fixed inset-0 flex flex-col justify-end z-dialog')}
@@ -409,6 +514,11 @@ export default function Sheet({
           aria-labelledby={title ? titleId : undefined}
           aria-label={title ? undefined : (ariaLabel ?? '对话框')}
           tabIndex={-1}
+          style={
+            keyboardInset > 0 && viewportHeight > 0
+              ? { maxHeight: `${Math.max(160, viewportHeight - 16)}px` }
+              : undefined
+          }
           className={cn(
             'relative flex w-full flex-col overflow-hidden focus-visible:outline-hidden',
             /* M3 puts the modal bottom sheet at elevation level 1 (`edge-skirt-b` carries
@@ -475,7 +585,7 @@ export default function Sheet({
           {/* The dock sits against the screen edge, so it owns the home-indicator
             inset. `max()` rather than a flat value: on a device with no inset
             the sheet would otherwise carry 34px of dead space. */}
-          <div className="h-[max(1rem,env(safe-area-inset-bottom))] shrink-0" />
+          <div className={cn(keyboardInset > 0 ? 'h-4' : 'h-[max(1rem,env(safe-area-inset-bottom))]', 'shrink-0')} />
         </div>
       </div>
     </OverlayLayerContext.Provider>,

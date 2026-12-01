@@ -51,10 +51,11 @@ Use the elevation filter tokens for alpha-shaped silhouettes and bubble tails. D
 
 ## Desktop pony frame
 
-The original Browser Ponies engine runs in the sandboxed opaque-origin `public/companions/ponies-frame.*` frame.
+The original Browser Ponies engine runs in the sandboxed opaque-origin `/companions/ponies-frame` document (`app/companions/ponies-frame/route.ts` and `public/companions/ponies-frame.js`).
 
 | Concern | Contract |
 | --- | --- |
+| Sandbox and CSP | Keep `sandbox="allow-scripts"` without `allow-same-origin`; deliver CSP through an HTTP response header naming the explicit request origin rather than a `<meta>` `'self'` policy, which Firefox 115+ and Safari 16.4+ reject on opaque origins |
 | Frame scheme | Keep `color-scheme: light` on the iframe so its canvas stays transparent |
 | Layer geometry | Follow the content-area box; `z-companions` stays below page chrome |
 | Frame geometry | Keep the frame window-sized; send a stage resize after two stable frames |
@@ -66,7 +67,7 @@ The original Browser Ponies engine runs in the sandboxed opaque-origin `public/c
 
 Do not resize the iframe on each drawer-animation frame. Ponies move with the content area's leading edge; out-of-stage ponies return into bounds.
 
-Speech bubbles follow their sprite after rect reads, remain 8 px within the window, and retain their side while it fits. The `theme` message supplies container, text, corner, type and filter-shadow values because application CSS does not reach the frame.
+Speech bubbles follow their sprite after rect reads, remain 8 px within the window, and retain their side while it fits. The `theme` message supplies container, text, corner, explicit font longhands (`fontStyle`, `fontWeight`, `fontSize`, `lineHeight`, `fontFamily` — never `getComputedStyle(...).font` shorthand, which Firefox returns empty on hidden probes) and filter-shadow values because application CSS does not reach the frame.
 
 Settings debounce a sequence of selection edits and keep the local draft until the resource publishes the saved selection. `PresenceList` owns lineup arrivals, removals and placement in the `list` category; each filled lineup slot is an interactive button that removes that pony directly. Cells stay fixed while a departing pony fades beneath its replacement; restored selections reuse their existing entry.
 

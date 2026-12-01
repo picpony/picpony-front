@@ -1,5 +1,6 @@
 /**
- * Post-build Chrome 109 / Edge 109 compatibility gate.
+ * Post-build browser compatibility gate for the declared floor:
+ * Chrome 109 / Edge 109 ∩ Firefox 115 ESR ∩ Safari 16.4 (macOS & iOS).
  *
  * Audits all emitted `.next/static/chunks/*.css` stylesheets via PostCSS AST,
  * all emitted `.next/static/chunks/*.js` client chunks (excluding the legacy
@@ -47,6 +48,18 @@ const MODERN_COLOR_CHECKS = [
 const LINEAR_EASING_RE = /(?<![-\w])linear\s*\(/i;
 const NTH_OF_RE = /:nth-(?:last-)?child\([^)]*\bof\s+([^)]+)\)/gi;
 const UNPREFIXED_MASK_PROPS = new Set(['mask', 'mask-image', 'mask-size', 'mask-position', 'mask-repeat']);
+const SAFARI164_PREFIX_PROPS = new Set([
+  'backdrop-filter',
+  'user-select',
+  'hyphens',
+  'box-decoration-break',
+  'print-color-adjust',
+  'text-size-adjust',
+  'text-decoration-skip-ink',
+]);
+const DIRECTIONAL_TOUCH_ACTION_RE = /\bpan-(?:up|down|left|right)\b/i;
+const IMAGE_SET_RE = /(?<![-\w])image-set\s*\(/i;
+const WEBKIT_IMAGE_SET_RE = /(?<![-\w])-webkit-image-set\s*\(/i;
 const SCROLLBAR_PROPS = new Set(['scrollbar-width', 'scrollbar-color']);
 const CONTAINER_KEYWORDS = new Set(['none', 'initial', 'inherit', 'unset', 'revert', 'revert-layer']);
 
@@ -154,6 +167,94 @@ function hasPositiveSupports(node, regex) {
   return getSupportsAncestors(node).some((s) => !s.negated && regex.test(s.params));
 }
 
+function isNthOfSupportsNot(node) {
+  return getSupportsAncestors(node).some(
+    (s) => s.negated && /selector\s*\([^)]*:nth-(?:last-)?child\([^)]*\bof\b/i.test(s.params),
+  );
+}
+
+function unwrapOuterParens(input) {
+  let s = input.trim();
+  while (s.startsWith('(') && s.endsWith(')')) {
+    let depth = 0;
+    let balanced = true;
+    for (let i = 0; i < s.length - 1; i += 1) {
+      if (s[i] === '(') depth += 1;
+      else if (s[i] === ')') {
+        depth -= 1;
+        if (depth === 0) {
+          balanced = false;
+          break;
+        }
+      }
+    }
+    if (!balanced) break;
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function splitTopLevelOr(params) {
+  const s = unwrapOuterParens(params);
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && /^or\b/i.test(s.slice(i))) {
+      const prev = i > 0 ? s[i - 1] : '';
+      if (!prev || /[\s)]/.test(prev)) {
+        parts.push(unwrapOuterParens(s.slice(start, i)));
+        i += 1;
+        start = i + 1;
+      }
+    }
+  }
+  parts.push(unwrapOuterParens(s.slice(start)));
+  return parts.filter(Boolean);
+}
+
+function supportsMatchesChrome109Reset(params) {
+  return splitTopLevelOr(params).some((branch) => /^not\b/i.test(branch) && /color-mix\s*\(/i.test(branch));
+}
+
+function supportsMatchesFf115PropertyFallback(params) {
+  return splitTopLevelOr(params).some(
+    (branch) =>
+      (/-moz-orient\s*:\s*inline/i.test(branch) && !/not\s*\(\s*-moz-orient\b/i.test(branch)) ||
+      /^not\s*\(?\s*color\s*:\s*rgb\s*\(\s*from\b/i.test(branch),
+  );
+}
+
+function supportsMatchesSafari164PropertyFallback(params) {
+  return splitTopLevelOr(params).some(
+    (branch) =>
+      (/-webkit-hyphens\s*:\s*none/i.test(branch) || /-webkit-touch-callout\s*:\s*none/i.test(branch)) &&
+      !/not\s*\(\s*-webkit-hyphens\b/i.test(branch) &&
+      !/not\s*\(\s*margin-trim\s*:\s*inline\s*\)/i.test(branch) &&
+      !/not\s*\(\s*color\s*:\s*color-mix/i.test(branch),
+  );
+}
+
+function isPureCompoundSuffix(suffix) {
+  if (!suffix || (suffix[0] !== ':' && suffix[0] !== '[' && suffix[0] !== '.')) return false;
+  let paren = 0;
+  let bracket = 0;
+  for (let i = 0; i < suffix.length; i += 1) {
+    const ch = suffix[i];
+    if (ch === '(') paren += 1;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '[') bracket += 1;
+    else if (ch === ']') bracket = Math.max(0, bracket - 1);
+    else if (paren === 0 && bracket === 0 && (ch === ' ' || ch === '>' || ch === '+' || ch === '~')) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function hasChrome110PositiveSupports(node) {
   return getSupportsAncestors(node).some(
     (s) =>
@@ -227,7 +328,8 @@ export function collectContainerDeclarations(css) {
 }
 
 /**
- * Pure PostCSS AST Chrome 109 compatibility audit for a single CSS stylesheet.
+ * Pure PostCSS AST compatibility audit (Chrome 109 / Edge 109 ∩ Firefox 115 ESR ∩ Safari 16.4)
+ * for a single CSS stylesheet.
  *
  * @param {string} css
  * @param {{
@@ -262,11 +364,33 @@ export function auditCssText(css, options = {}) {
   /* ---- Pass 1: index base fallbacks, @supports not overrides, webkit scrollbars, containers ---- */
   const baseSafeProps = new Map(); // normalized selector -> Set<prop>
   const supportsNotLinearOverrides = new Map(); // normalized selector -> Set<prop>
+  const supportsNotContentVisibilitySelectors = new Set(); // normalized selector
   const webkitScrollbarSelectors = new Set(); // normalized base selector
   const nthFallbackSelectors = []; // raw selectors inside `@supports not selector(:nth-... of ...)`
   let hasNthSupportsNotBlock = false;
   const containerDecls = options.containerDeclarations ? new Map(options.containerDeclarations) : new Map();
+  const allProperties = [];
   const uninitializedTwProperties = [];
+
+  const hasBaseSafeProp = (sel, prop) => {
+    const norm = normalizeSelector(sel);
+    if (baseSafeProps.get(norm)?.has(prop)) return true;
+    const withoutDark = norm
+      .replace(/^(?:html)?\.dark\s+/i, '')
+      .replace(/^:(?:where|is)\(\.dark,\s*\.dark\s*\*\)\s+/i, '')
+      .replace(/:(?:where|is)\(\.dark,\s*\.dark\s*\*\)/gi, '')
+      .trim();
+    return withoutDark !== norm && Boolean(baseSafeProps.get(withoutDark)?.has(prop));
+  };
+
+  const isCoveredByContentVisibilityFallback = (sel) => {
+    const norm = normalizeSelector(sel);
+    for (const fb of supportsNotContentVisibilitySelectors) {
+      if (norm === fb) return true;
+      if (norm.startsWith(fb) && isPureCompoundSuffix(norm.slice(fb.length))) return true;
+    }
+    return false;
+  };
 
   root.walkAtRules((atRule) => {
     const name = atRule.name.toLowerCase();
@@ -289,10 +413,23 @@ export function auditCssText(css, options = {}) {
           }
         });
       }
+      if (/^not\b/i.test(params) && /\bcontent-visibility\s*:\s*hidden\b/i.test(params)) {
+        atRule.walkDecls((decl) => {
+          if (decl.parent?.type !== 'rule') return;
+          const p = decl.prop.toLowerCase();
+          const v = decl.value.trim().toLowerCase();
+          if ((p === 'display' && v === 'none') || (p === 'visibility' && v === 'hidden')) {
+            for (const sel of splitTopLevelCommas(decl.parent.selector)) {
+              supportsNotContentVisibilitySelectors.add(normalizeSelector(sel));
+            }
+          }
+        });
+      }
     }
     if (name === 'property') {
       const propName = atRule.params.trim();
       const hasInit = atRule.nodes?.some((n) => n.type === 'decl' && n.prop.toLowerCase() === 'initial-value');
+      allProperties.push({ name: propName, hasInit: Boolean(hasInit), node: atRule });
       if (propName.startsWith('--tw-') && !hasInit) {
         uninitializedTwProperties.push({ name: propName, node: atRule });
       }
@@ -335,63 +472,115 @@ export function auditCssText(css, options = {}) {
     });
   }
 
-  /* ---- Pass 2: verify postcssChrome109 @property --tw-* + @layer properties ---- */
-  if (uninitializedTwProperties.length > 0) {
-    for (const { name, node } of uninitializedTwProperties) {
-      if (!hasPositiveSupports(node, /color-mix\s*\(/i)) {
-        push(
-          'css-tw-property-guard',
-          `Uninitialized Tailwind @property ${name} is not wrapped in @supports (color: color-mix(...))`,
-          node.toString(),
-        );
-      }
-    }
-
+  /* ---- Pass 2: verify @property Chrome 109, FF 115–127 & Safari 16.4–18.x fallbacks ---- */
+  if (allProperties.length > 0) {
     const firstLayer = root.nodes?.find((n) => n.type === 'atrule' && n.name.toLowerCase() === 'layer');
     const firstLayerName = firstLayer ? firstLayer.params.split(',')[0].trim() : '';
     if (firstLayerName !== 'properties') {
       push(
         'css-layer-properties-order',
-        `Expected @layer properties at layer index 0 when uninitialized @property --tw-* rules exist (found: ${firstLayerName || 'none'})`,
+        `Expected @layer properties at layer index 0 when @property rules exist (found: ${firstLayerName || 'none'})`,
         firstLayer ? firstLayer.toString() : '@layer missing',
       );
     }
 
-    const resetProps = new Set();
+    const chrome109ResetProps = new Set();
+    const ff115ResetProps = new Set();
+    const safari164ResetProps = new Set();
+
     root.walkAtRules('layer', (layer) => {
       if (layer.params.trim() !== 'properties') return;
-      layer.walkAtRules('supports', (sup) => {
-        if (!/^not\b/i.test(sup.params.trim()) || !/color-mix\s*\(/i.test(sup.params)) return;
-        sup.walkDecls((decl) => {
-          if (decl.prop.startsWith('--tw-') && decl.value.trim().toLowerCase() === 'initial') {
-            resetProps.add(decl.prop);
+      layer.walkDecls((decl) => {
+        if (!decl.prop.startsWith('--')) return;
+        const isInitial = decl.value.trim().toLowerCase() === 'initial';
+        const supportsAncestors = getSupportsAncestors(decl);
+        if (supportsAncestors.length === 0) {
+          ff115ResetProps.add(decl.prop);
+          if (isInitial) {
+            chrome109ResetProps.add(decl.prop);
+            safari164ResetProps.add(decl.prop);
           }
-        });
+          return;
+        }
+        if (supportsAncestors.every((s) => supportsMatchesFf115PropertyFallback(s.params))) {
+          ff115ResetProps.add(decl.prop);
+        }
+        if (isInitial && supportsAncestors.every((s) => supportsMatchesChrome109Reset(s.params))) {
+          chrome109ResetProps.add(decl.prop);
+        }
+        if (isInitial && supportsAncestors.every((s) => supportsMatchesSafari164PropertyFallback(s.params))) {
+          safari164ResetProps.add(decl.prop);
+        }
       });
     });
 
-    const missingResets = uninitializedTwProperties.map((p) => p.name).filter((name) => !resetProps.has(name));
-    if (missingResets.length > 0) {
+    const missingFf115 = allProperties.map((p) => p.name).filter((name) => !ff115ResetProps.has(name));
+    if (missingFf115.length > 0) {
       push(
-        'css-tw-property-reset',
-        `Missing @layer properties @supports not initial reset for ${missingResets.length} --tw-* properties`,
-        missingResets.slice(0, 8).join(', '),
+        'css-property-ff115-and-safari-fallback',
+        `Missing @layer properties Firefox 115–127 (-moz-orient: inline) fallback for ${missingFf115.length} @property rule(s)`,
+        missingFf115.slice(0, 8).join(', '),
       );
+    }
+
+    if (uninitializedTwProperties.length > 0) {
+      for (const { name, node } of uninitializedTwProperties) {
+        if (!hasPositiveSupports(node, /color-mix\s*\(/i)) {
+          push(
+            'css-tw-property-guard',
+            `Uninitialized Tailwind @property ${name} is not wrapped in @supports (color: color-mix(...))`,
+            node.toString(),
+          );
+        }
+      }
+
+      const missingChrome109 = uninitializedTwProperties
+        .map((p) => p.name)
+        .filter((name) => !chrome109ResetProps.has(name));
+      if (missingChrome109.length > 0) {
+        push(
+          'css-tw-property-reset',
+          `Missing @layer properties Chrome 109 @supports not initial reset for ${missingChrome109.length} --tw-* properties`,
+          missingChrome109.slice(0, 8).join(', '),
+        );
+      }
+
+      const missingSafari164 = uninitializedTwProperties
+        .map((p) => p.name)
+        .filter((name) => !safari164ResetProps.has(name));
+      if (missingSafari164.length > 0) {
+        push(
+          'css-property-ff115-and-safari-fallback',
+          `Missing @layer properties Safari 16.4–18.x (-webkit-hyphens: none or unconditional layer-0) reset for ${missingSafari164.length} uninitialized --tw-* properties`,
+          missingSafari164.slice(0, 8).join(', '),
+        );
+      }
     }
   }
 
-  /* ---- Pass 3: audit at-rules (@scope, @starting-style, @media scripting) ---- */
+  /* ---- Pass 3: audit at-rules (@scope, @starting-style, @media scripting, @container style) ---- */
   root.walkAtRules((atRule) => {
     const name = atRule.name.toLowerCase();
     if (atRule.parent?.type === 'rule') {
       push(
         'css-nesting',
-        `Unlowered nested @${name} inside style rule "${atRule.parent.selector}" (Chrome 112+)`,
+        `Unlowered nested @${name} inside style rule "${atRule.parent.selector}" (Chrome 112+ / FF 117+)`,
         `${atRule.parent.selector} { @${name} ${atRule.params} ... }`,
       );
     }
     if (name === 'scope') {
-      push('css-scope', '@scope is unsupported in Chrome 109 (Chrome 118+)', atRule.toString());
+      push('css-scope', '@scope is unsupported in Chrome 109 / Firefox 115 / Safari 16.4', atRule.toString());
+    }
+    if (
+      name === 'container' &&
+      /(?<![-\w])style\s*\(/i.test(atRule.params) &&
+      !hasPositiveSupports(atRule, /style\s*\(/i)
+    ) {
+      push(
+        'css-container-style-query',
+        '@container style(...) is unsupported in Firefox and Safari 16.4–17.x',
+        `@container ${atRule.params}`,
+      );
     }
     if (name === 'starting-style') {
       const childSelectors = [];
@@ -407,7 +596,7 @@ export function auditCssText(css, options = {}) {
       } else {
         push(
           'css-starting-style',
-          '@starting-style is unsupported in Chrome 109 (Chrome 117+) and not in runtime-guarded allowlist',
+          '@starting-style is unsupported in Chrome 109 / Firefox 115 / Safari 16.4 and not in runtime-guarded allowlist',
           atRule.toString(),
         );
       }
@@ -428,30 +617,42 @@ export function auditCssText(css, options = {}) {
           'css-media-scripting',
           targetsPageHeld
             ? '@media (scripting: none) lacks matching .page-chrome[data-page-held] fallback in app/layout.tsx <noscript>'
-            : '@media (scripting: none) is unsupported in Chrome 109 (Chrome 120+)',
+            : '@media (scripting: none) is unsupported in Chrome 109 / Safari 16.4',
           atRule.toString(),
         );
       }
     }
   });
 
-  /* ---- Pass 4: audit rules (nesting, :nth-child of S, :popover-open, ::view-transition) ---- */
+  /* ---- Pass 4: audit rules (nesting, :has(), :nth-child of S, :popover-open, ::view-transition) ---- */
   root.walkRules((rule) => {
     if (rule.parent?.type === 'rule') {
       push(
         'css-nesting',
-        `Unlowered nested rule "${rule.selector}" inside "${rule.parent.selector}" (Chrome 112+)`,
+        `Unlowered nested rule "${rule.selector}" inside "${rule.parent.selector}" (Chrome 112+ / FF 117+)`,
         `${rule.parent.selector} { ${rule.selector} { ... } }`,
       );
     }
 
     const structuralSelector = stripEscapesAndAttributes(rule.selector);
     if (structuralSelector.includes('&')) {
-      push('css-nesting', `Unlowered CSS nesting selector "&" (Chrome 112+)`, rule.selector);
+      push('css-nesting', `Unlowered CSS nesting selector "&" (Chrome 112+ / FF 117+)`, rule.selector);
+    }
+
+    if (/:has\s*\(/i.test(structuralSelector)) {
+      const guardedByHasSupports = hasPositiveSupports(rule, /selector\s*\([^)]*:has\s*\(/i);
+      const guardedByNthFallback = isNthOfSupportsNot(rule);
+      if (!guardedByHasSupports && !guardedByNthFallback) {
+        push('css-unguarded-has', 'Unguarded :has() selector requires Firefox 121+', rule.selector);
+      }
     }
 
     if (/:popover-open\b/i.test(structuralSelector) && !hasPositiveSupports(rule, /:popover-open/i)) {
-      push('css-popover-open', 'Unguarded :popover-open pseudo-class (Chrome 114+)', rule.selector);
+      push(
+        'css-popover-open',
+        'Unguarded :popover-open pseudo-class (Chrome 114+ / FF 125+ / Safari 17+)',
+        rule.selector,
+      );
     }
 
     if (/::view-transition(?:-[a-z-]+)?/i.test(structuralSelector)) {
@@ -467,7 +668,7 @@ export function auditCssText(css, options = {}) {
       } else {
         push(
           'css-view-transition',
-          'Unscoped ::view-transition-* rule outside html[data-theme-vt] allowlist (Chrome 111+)',
+          'Unscoped ::view-transition-* rule outside html[data-theme-vt] allowlist (Chrome 111+ / FF 144+ / Safari 18+)',
           rule.selector,
         );
       }
@@ -515,11 +716,11 @@ export function auditCssText(css, options = {}) {
         reportedColorViolation = true;
       } else {
         // Guarded by @supports: also ensure a Chrome 109 base fallback exists for the same selector + prop.
-        const missingBase = ruleSelectors.filter((sel) => !baseSafeProps.get(normalizeSelector(sel))?.has(decl.prop));
+        const missingBase = ruleSelectors.filter((sel) => !hasBaseSafeProp(sel, decl.prop));
         if (missingBase.length > 0 && !hasEarlierSafeSiblingDecl(decl)) {
           push(
             `css-missing-fallback-${check.id}`,
-            `@supports-guarded ${check.id} in "${decl.prop}" has no Chrome 109 base fallback for ${missingBase.join(', ')}`,
+            `@supports-guarded ${check.id} in "${decl.prop}" has no base fallback for ${missingBase.join(', ')}`,
             `${rule.selector} { ${decl.prop}: ${value} }`,
           );
           reportedColorViolation = true;
@@ -527,7 +728,7 @@ export function auditCssText(css, options = {}) {
       }
     }
 
-    // 2. `linear()` easing (Chrome 113+).
+    // 2. `linear()` easing (Chrome 113+ / Safari 17.2+).
     if (LINEAR_EASING_RE.test(value)) {
       const guardedBySupports = hasPositiveSupports(decl, LINEAR_EASING_RE);
       const overriddenBySupportsNot =
@@ -539,7 +740,7 @@ export function auditCssText(css, options = {}) {
       if (!guardedBySupports && !overriddenBySupportsNot && !hasEarlierSafeSiblingDecl(decl)) {
         push(
           'css-unguarded-linear',
-          `Unguarded linear() easing in "${decl.prop}" (Chrome 113+)`,
+          `Unguarded linear() easing in "${decl.prop}" (Chrome 113+ / Safari 17.2+)`,
           `${rule.selector} { ${decl.prop}: ${value} }`,
         );
       }
@@ -553,6 +754,43 @@ export function auditCssText(css, options = {}) {
         push(
           'css-unprefixed-mask',
           `Unprefixed "${prop}" missing sibling "${webkitProp}" declaration (Chrome 120+)`,
+          `${rule.selector} { ${decl.prop}: ${value} }`,
+        );
+      }
+    }
+
+    // 3b. Required Safari 16.4 / iOS 16.4 `-webkit-*` sibling prefixes.
+    if (SAFARI164_PREFIX_PROPS.has(prop)) {
+      const webkitProp = `-webkit-${prop}`;
+      const hasWebkitSibling = rule.nodes?.some((n) => n.type === 'decl' && n.prop.toLowerCase() === webkitProp);
+      if (!hasWebkitSibling && !hasPositiveSupports(decl, new RegExp(`(?<![-\\w])${prop}\\s*:`, 'i'))) {
+        push(
+          'css-safari164-prefixes',
+          `Unprefixed "${prop}" missing sibling "${webkitProp}" declaration (Safari / iOS 16.4)`,
+          `${rule.selector} { ${decl.prop}: ${value} }`,
+        );
+      }
+    }
+    if (prop === 'background-clip' && /\btext\b/i.test(value)) {
+      const hasWebkitSibling = rule.nodes?.some(
+        (n) => n.type === 'decl' && n.prop.toLowerCase() === '-webkit-background-clip' && /\btext\b/i.test(n.value),
+      );
+      if (!hasWebkitSibling && !hasPositiveSupports(decl, /background-clip\s*:\s*text/i)) {
+        push(
+          'css-safari164-prefixes',
+          'Unprefixed "background-clip: text" missing sibling "-webkit-background-clip: text" (Safari 16.4)',
+          `${rule.selector} { ${decl.prop}: ${value} }`,
+        );
+      }
+    }
+    if (IMAGE_SET_RE.test(value)) {
+      const hasWebkitSibling = rule.nodes?.some(
+        (n) => n.type === 'decl' && n.prop.toLowerCase() === prop && WEBKIT_IMAGE_SET_RE.test(n.value),
+      );
+      if (!hasWebkitSibling && !hasPositiveSupports(decl, IMAGE_SET_RE)) {
+        push(
+          'css-safari164-prefixes',
+          `Unprefixed image-set() in "${prop}" missing sibling -webkit-image-set() (Safari 16.4)`,
           `${rule.selector} { ${decl.prop}: ${value} }`,
         );
       }
@@ -580,7 +818,7 @@ export function auditCssText(css, options = {}) {
       }
     }
 
-    // 5. `transition-behavior: allow-discrete` (Chrome 117+).
+    // 5. `transition-behavior: allow-discrete` (Chrome 117+ / FF 129+ / Safari 18+).
     if (
       prop === 'transition-behavior' &&
       /\ballow-discrete\b/i.test(value) &&
@@ -588,29 +826,37 @@ export function auditCssText(css, options = {}) {
     ) {
       push(
         'css-transition-behavior',
-        'Unguarded transition-behavior: allow-discrete (Chrome 117+)',
+        'Unguarded transition-behavior: allow-discrete (Chrome 117+ / FF 129+ / Safari 18+)',
         `${rule.selector} { ${decl.prop}: ${value} }`,
       );
     }
 
-    // 6. `interpolate-size` & `calc-size()` (Chrome 129+).
+    // 6. `interpolate-size` & `calc-size()` (Chrome 129+ / unsupported in FF & Safari).
     if (prop === 'interpolate-size' && !hasPositiveSupports(decl, /interpolate-size/i)) {
       push(
         'css-interpolate-size',
-        'Unguarded interpolate-size (Chrome 129+)',
+        'Unguarded interpolate-size (Chrome 129+ / unsupported in FF & Safari)',
         `${rule.selector} { ${decl.prop}: ${value} }`,
       );
     }
     if (/(?<![-\w])calc-size\s*\(/i.test(value) && !hasPositiveSupports(decl, /calc-size\s*\(/i)) {
-      push('css-calc-size', 'Unguarded calc-size() (Chrome 129+)', `${rule.selector} { ${decl.prop}: ${value} }`);
+      push(
+        'css-calc-size',
+        'Unguarded calc-size() (Chrome 129+ / unsupported in FF & Safari)',
+        `${rule.selector} { ${decl.prop}: ${value} }`,
+      );
     }
 
     // 7. CSS Anchor Positioning (`anchor-name`, `position-anchor`, Chrome 125+).
     if ((prop === 'anchor-name' || prop === 'position-anchor') && !hasPositiveSupports(decl, new RegExp(prop, 'i'))) {
-      push('css-anchor-positioning', `Unguarded ${prop} (Chrome 125+)`, `${rule.selector} { ${decl.prop}: ${value} }`);
+      push(
+        'css-anchor-positioning',
+        `Unguarded ${prop} (Chrome 125+ / unsupported in FF 115 & Safari 16.4)`,
+        `${rule.selector} { ${decl.prop}: ${value} }`,
+      );
     }
 
-    // 8. `field-sizing: content` (Chrome 123+).
+    // 8. `field-sizing: content` (Chrome 123+ / unsupported in FF & Safari).
     if (prop === 'field-sizing' && !hasPositiveSupports(decl, /field-sizing/i)) {
       const isAllowlisted =
         value.trim().toLowerCase() === 'content' &&
@@ -624,22 +870,100 @@ export function auditCssText(css, options = {}) {
       } else {
         push(
           'css-field-sizing',
-          `Unguarded field-sizing: ${value} (Chrome 123+)`,
+          `Unguarded field-sizing: ${value} (Chrome 123+ / unsupported in FF & Safari)`,
           `${rule.selector} { ${decl.prop}: ${value} }`,
         );
       }
     }
 
-    // 9. `scrollbar-width` / `scrollbar-color` (Chrome 121+) without `::-webkit-scrollbar` fallback.
+    // 9. `scrollbar-width` / `scrollbar-color` (Chrome 121+ / Safari unsupported) without `::-webkit-scrollbar` fallback.
     if (SCROLLBAR_PROPS.has(prop) && !hasPositiveSupports(decl, /scrollbar-(?:width|color)/i)) {
       const missingFallback = ruleSelectors.filter((sel) => !webkitScrollbarSelectors.has(normalizeSelector(sel)));
       if (missingFallback.length > 0) {
         push(
           'css-scrollbar-fallback',
-          `${prop} lacks ::-webkit-scrollbar fallback for ${missingFallback.join(', ')} (Chrome 121+)`,
+          `${prop} lacks ::-webkit-scrollbar fallback for ${missingFallback.join(', ')} (Chrome 121+ / Safari)`,
           `${rule.selector} { ${decl.prop}: ${value} }`,
         );
       }
+    }
+
+    // 10. Directional `touch-action` tokens (`pan-up`, `pan-down`, `pan-left`, `pan-right`, Chromium-only).
+    if (
+      prop === 'touch-action' &&
+      DIRECTIONAL_TOUCH_ACTION_RE.test(value) &&
+      !hasPositiveSupports(decl, /touch-action\s*:[^)]*\bpan-(?:up|down|left|right)\b/i)
+    ) {
+      push(
+        'css-touch-action-directional',
+        `Unguarded directional touch-action "${value}" is unsupported in Firefox and Safari`,
+        `${rule.selector} { ${decl.prop}: ${value} }`,
+      );
+    }
+
+    // 11. `overflow-clip-margin` (unsupported in Safari 16.4–18.x).
+    if (prop === 'overflow-clip-margin' && !hasPositiveSupports(decl, /overflow-clip-margin\s*:/i)) {
+      push(
+        'css-overflow-clip-margin',
+        'Unguarded overflow-clip-margin is unsupported in Safari 16.4–18.x',
+        `${rule.selector} { ${decl.prop}: ${value} }`,
+      );
+    }
+
+    // 12. `content-visibility: hidden` (FF 125+ / Safari 18+) requires `@supports not (content-visibility: hidden)`.
+    if (
+      prop === 'content-visibility' &&
+      value.trim().toLowerCase() === 'hidden' &&
+      !hasPositiveSupports(decl, /content-visibility\s*:\s*hidden/i)
+    ) {
+      const missingFallback = ruleSelectors.filter((sel) => !isCoveredByContentVisibilityFallback(sel));
+      if (missingFallback.length > 0) {
+        push(
+          'css-content-visibility-fallback',
+          `content-visibility: hidden lacks @supports not (content-visibility: hidden) fallback for ${missingFallback.join(', ')} (FF 125+ / Safari 18+)`,
+          `${rule.selector} { ${decl.prop}: ${value} }`,
+        );
+      }
+    }
+
+    // 13. `zoom` (Firefox 126+).
+    if (prop === 'zoom' && !hasPositiveSupports(decl, /(?<![-\w])zoom\s*:/i)) {
+      push('css-zoom', 'Unguarded zoom requires Firefox 126+', `${rule.selector} { ${decl.prop}: ${value} }`);
+    }
+
+    // 14. `::backdrop` referencing `var(--...)` (Firefox 120+ / Safari 17.4+ inherit custom properties).
+    if (
+      ruleSelectors.some((s) => /::backdrop\b/i.test(stripEscapesAndAttributes(s))) &&
+      /(?<![-\w])var\s*\(/i.test(value) &&
+      !hasPositiveSupports(decl, /::backdrop/i)
+    ) {
+      push(
+        'css-backdrop-custom-prop',
+        '::backdrop cannot inherit custom properties via var() in Firefox 115–119 and Safari 16.4–17.3',
+        `${rule.selector} { ${decl.prop}: ${value} }`,
+      );
+    }
+
+    // 15. `backdrop-filter: url(#...)` (Chromium-only SVG filter reference).
+    if (
+      (prop === 'backdrop-filter' || prop === '-webkit-backdrop-filter') &&
+      /(?<![-\w])url\s*\(/i.test(value) &&
+      !hasPositiveSupports(decl, /backdrop-filter\s*:[^)]*url\s*\(/i)
+    ) {
+      push(
+        'css-backdrop-filter-svg-url',
+        `Unguarded ${prop}: url(...) is Chromium-only`,
+        `${rule.selector} { ${decl.prop}: ${value} }`,
+      );
+    }
+
+    // 16. `scrollbar-gutter` (Safari 18.2+).
+    if (prop === 'scrollbar-gutter' && !hasPositiveSupports(decl, /scrollbar-gutter\s*:/i)) {
+      push(
+        'css-scrollbar-gutter',
+        'Unguarded scrollbar-gutter requires Safari 18.2+',
+        `${rule.selector} { ${decl.prop}: ${value} }`,
+      );
     }
   });
 
@@ -783,8 +1107,284 @@ function isGlobalContainer(expr) {
   return null;
 }
 
+function isWindowLike(expr) {
+  if (!expr) return false;
+  if (ts.isParenthesizedExpression(expr)) return isWindowLike(expr.expression);
+  if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    return isWindowLike(expr.right);
+  }
+  return ts.isIdentifier(expr) && (expr.text === 'window' || expr.text === 'globalThis' || expr.text === 'self');
+}
+
+function isClipboardExpr(expr) {
+  if (!expr) return false;
+  if (ts.isParenthesizedExpression(expr)) return isClipboardExpr(expr.expression);
+  return ts.isPropertyAccessExpression(expr) && expr.name.text === 'clipboard';
+}
+
+function isReadableStreamExpr(expr) {
+  if (!expr) return false;
+  if (ts.isParenthesizedExpression(expr)) return isReadableStreamExpr(expr.expression);
+  if (ts.isNewExpression(expr)) {
+    const target = expr.expression;
+    if (ts.isIdentifier(target) && target.text === 'ReadableStream') return true;
+    if (ts.isPropertyAccessExpression(target) && target.name.text === 'ReadableStream') return true;
+  }
+  if (ts.isPropertyAccessExpression(expr)) {
+    const name = expr.name.text;
+    if (name === 'body' || name === 'readable') return true;
+  }
+  if (ts.isCallExpression(expr) && ts.isPropertyAccessExpression(expr.expression)) {
+    const method = expr.expression.name.text;
+    if (method === 'pipeThrough' || method === 'tee') return true;
+  }
+  if (ts.isElementAccessExpression(expr) && isReadableStreamExpr(expr.expression)) {
+    return true;
+  }
+  return false;
+}
+
+function exprMentionsAny(expr, names) {
+  if (!expr) return false;
+  let found = false;
+  const walk = (n) => {
+    if (found || !n) return;
+    if (ts.isFunctionLike(n) || ts.isClassLike(n)) return;
+    if (ts.isIdentifier(n) && names.has(n.text)) {
+      found = true;
+      return;
+    }
+    if (ts.isPropertyAccessExpression(n) && names.has(n.name.text)) {
+      found = true;
+      return;
+    }
+    if (ts.isStringLiteralLike(n) && names.has(n.text)) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(n, walk);
+  };
+  walk(expr);
+  return found;
+}
+
+function statementExitsBlock(stmt) {
+  if (!stmt) return false;
+  if (
+    ts.isReturnStatement(stmt) ||
+    ts.isThrowStatement(stmt) ||
+    ts.isContinueStatement(stmt) ||
+    ts.isBreakStatement(stmt)
+  ) {
+    return true;
+  }
+  if (ts.isBlock(stmt) && stmt.statements.length > 0) {
+    return statementExitsBlock(stmt.statements[stmt.statements.length - 1]);
+  }
+  return false;
+}
+
+function isGuardedByFeatureCheck(node, guardNames) {
+  if (node.questionDotToken) return true;
+  if (ts.isCallExpression(node.parent) && node.parent.expression === node && node.parent.questionDotToken) {
+    return true;
+  }
+  if (ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node && node.parent.questionDotToken) {
+    return true;
+  }
+
+  let cur = node;
+  let parent = node.parent;
+  while (parent) {
+    if (
+      ts.isIfStatement(parent) &&
+      (cur === parent.thenStatement || cur === parent.elseStatement) &&
+      exprMentionsAny(parent.expression, guardNames)
+    ) {
+      return true;
+    }
+    if (
+      ts.isConditionalExpression(parent) &&
+      (cur === parent.whenTrue || cur === parent.whenFalse) &&
+      exprMentionsAny(parent.condition, guardNames)
+    ) {
+      return true;
+    }
+    if (
+      ts.isBinaryExpression(parent) &&
+      (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+        parent.operatorToken.kind === ts.SyntaxKind.BarBarToken) &&
+      cur === parent.right &&
+      exprMentionsAny(parent.left, guardNames)
+    ) {
+      return true;
+    }
+    if (ts.isBlock(parent) || ts.isSourceFile(parent) || ts.isCaseClause(parent)) {
+      const statements = parent.statements;
+      const idx = statements.indexOf(cur);
+      if (idx > 0) {
+        for (let i = idx - 1; i >= 0; i -= 1) {
+          const prev = statements[i];
+          if (
+            ts.isIfStatement(prev) &&
+            exprMentionsAny(prev.expression, guardNames) &&
+            statementExitsBlock(prev.thenStatement)
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+    cur = parent;
+    parent = parent.parent;
+  }
+  return false;
+}
+
+function isInsideConditionalBranch(node) {
+  let cur = node;
+  let parent = node.parent;
+  while (parent) {
+    if (ts.isIfStatement(parent) && (cur === parent.thenStatement || cur === parent.elseStatement)) return true;
+    if (ts.isConditionalExpression(parent) && (cur === parent.whenTrue || cur === parent.whenFalse)) return true;
+    if (
+      ts.isBinaryExpression(parent) &&
+      parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+      cur === parent.right
+    ) {
+      return true;
+    }
+    if (ts.isFunctionLike(parent)) return false;
+    cur = parent;
+    parent = parent.parent;
+  }
+  return false;
+}
+
+function scopeHasFeatureCheckFor(node, featureName) {
+  const names = new Set([featureName]);
+  let scope = node.parent;
+  while (scope && !ts.isSourceFile(scope)) {
+    if (ts.isFunctionLike(scope)) {
+      let found = false;
+      const scan = (n) => {
+        if (found) return;
+        if (
+          (ts.isIfStatement(n) && exprMentionsAny(n.expression, names)) ||
+          (ts.isConditionalExpression(n) && exprMentionsAny(n.condition, names)) ||
+          (ts.isBinaryExpression(n) &&
+            (n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+              n.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+              n.operatorToken.kind === ts.SyntaxKind.InKeyword) &&
+            exprMentionsAny(n, names)) ||
+          (ts.isTypeOfExpression(n) && exprMentionsAny(n, names)) ||
+          (ts.isVariableDeclaration(n) && n.initializer && exprMentionsAny(n.initializer, names))
+        ) {
+          found = true;
+          return;
+        }
+        ts.forEachChild(n, scan);
+      };
+      scan(scope);
+      if (found) return true;
+    }
+    scope = scope.parent;
+  }
+  return false;
+}
+
+function isPropertyOrBindingKey(node) {
+  const parent = node.parent;
+  if (!parent) return false;
+  return (
+    (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+    (ts.isPropertyAssignment(parent) && parent.name === node) ||
+    (ts.isMethodDeclaration(parent) && parent.name === node) ||
+    (ts.isBindingElement(parent) && parent.propertyName === node)
+  );
+}
+
+function isDirectAliasRead(node) {
+  const parent = node.parent;
+  if (!parent) return false;
+  if (ts.isVariableDeclaration(parent) && parent.initializer === node) return true;
+  if (
+    ts.isBinaryExpression(parent) &&
+    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    parent.right === node
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function hasWebpMimeVerification(rootNode) {
+  let verified = false;
+  const isWebpStr = (n) => ts.isStringLiteralLike(n) && n.text.toLowerCase() === 'image/webp';
+  const isTypeProp = (n) => ts.isPropertyAccessExpression(n) && (n.name.text === 'type' || n.name.text === 'mimeType');
+
+  const scan = (n) => {
+    if (verified || !n) return;
+    if (ts.isBinaryExpression(n)) {
+      const k = n.operatorToken.kind;
+      if (
+        k === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+        k === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+        k === ts.SyntaxKind.EqualsEqualsToken ||
+        k === ts.SyntaxKind.ExclamationEqualsToken
+      ) {
+        if ((isWebpStr(n.left) && isTypeProp(n.right)) || (isWebpStr(n.right) && isTypeProp(n.left))) {
+          verified = true;
+          return;
+        }
+      }
+    }
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
+      const method = n.expression.name.text;
+      if (
+        (method === 'startsWith' || method === 'includes') &&
+        isTypeProp(n.expression.expression) &&
+        n.arguments.some(isWebpStr)
+      ) {
+        verified = true;
+        return;
+      }
+      if (method === 'test' && ts.isRegularExpressionLiteral(n.expression.expression)) {
+        if (/image\\?\/webp/i.test(n.expression.expression.text) && n.arguments.some(isTypeProp)) {
+          verified = true;
+          return;
+        }
+      }
+    }
+    ts.forEachChild(n, scan);
+  };
+  scan(rootNode);
+  return verified;
+}
+
+function findEnclosingWebpCheckScope(callNode) {
+  let cur = callNode.parent;
+  while (cur) {
+    if (ts.isFunctionLike(cur)) {
+      // Skip immediate `new Promise((resolve) => canvas.toBlob(resolve, 'image/webp'))` executor so we inspect
+      // the surrounding function where `.then(...)` or `await` handles the resulting Blob.
+      const p = cur.parent;
+      const isPromiseExecutor =
+        p &&
+        ts.isNewExpression(p) &&
+        ts.isIdentifier(p.expression) &&
+        p.expression.text === 'Promise' &&
+        p.arguments?.[0] === cur;
+      if (!isPromiseExecutor) return cur;
+    }
+    cur = cur.parent;
+  }
+  return callNode.getSourceFile();
+}
+
 /**
- * Pure TypeScript AST Chrome 109 compatibility audit for a single JS source string.
+ * Pure TypeScript AST compatibility audit (Chrome 109 / Edge 109 ∩ Firefox 115 ESR ∩ Safari 16.4)
+ * for a single JS source string.
  *
  * @param {string} code
  * @param {{ file?: string }} [options]
@@ -813,8 +1413,11 @@ export function auditJsText(code, options = {}) {
     violations.push({ file, rule, message, snippet: clip(snippet) });
   };
 
-  // Lexical scope stack tracking identifiers bound to URLSearchParams instances.
+  // Lexical scope stacks tracking URLSearchParams instances, ReadableStream instances, and guarded API aliases.
   const uspScopes = [new Set()];
+  const streamScopes = [new Set()];
+  const aliasScopes = [new Map()]; // identifier -> apiKey
+
   const hasUspBinding = (name) => {
     for (let i = uspScopes.length - 1; i >= 0; i -= 1) {
       if (uspScopes[i].has(name)) return true;
@@ -825,6 +1428,69 @@ export function auditJsText(code, options = {}) {
     uspScopes[uspScopes.length - 1].add(name);
   };
 
+  const hasStreamBinding = (name) => {
+    for (let i = streamScopes.length - 1; i >= 0; i -= 1) {
+      if (streamScopes[i].has(name)) return true;
+    }
+    return false;
+  };
+  const recordStreamBinding = (name) => {
+    streamScopes[streamScopes.length - 1].add(name);
+  };
+
+  const getAliasApi = (name) => {
+    for (let i = aliasScopes.length - 1; i >= 0; i -= 1) {
+      if (aliasScopes[i].has(name)) return aliasScopes[i].get(name);
+    }
+    return null;
+  };
+  const recordAlias = (name, apiKey) => {
+    aliasScopes[aliasScopes.length - 1].set(name, apiKey);
+  };
+  const collectAliasesFor = (apiKey) => {
+    const names = new Set();
+    for (let i = aliasScopes.length - 1; i >= 0; i -= 1) {
+      for (const [id, key] of aliasScopes[i]) {
+        if (key === apiKey) names.add(id);
+      }
+    }
+    return names;
+  };
+
+  const classifyAliasedApi = (expr) => {
+    if (!expr) return null;
+    if (ts.isParenthesizedExpression(expr)) return classifyAliasedApi(expr.expression);
+    if (ts.isIdentifier(expr)) {
+      if (expr.text === 'requestIdleCallback' || expr.text === 'cancelIdleCallback' || expr.text === 'ClipboardItem') {
+        return expr.text;
+      }
+      return null;
+    }
+    if (ts.isPropertyAccessExpression(expr)) {
+      const prop = expr.name.text;
+      if (
+        (prop === 'requestIdleCallback' || prop === 'cancelIdleCallback' || prop === 'ClipboardItem') &&
+        isWindowLike(expr.expression)
+      ) {
+        return prop;
+      }
+      const owner = isGlobalContainer(expr.expression);
+      if (owner === 'Intl' && prop === 'Segmenter') return 'Segmenter';
+      if (owner === 'CSS' && prop === 'registerProperty') return 'registerProperty';
+      if (isSchedulerExpr(expr.expression) && prop === 'postTask') return 'postTask';
+      if (prop === 'devicePixelContentBoxSize') return 'devicePixelContentBoxSize';
+    }
+    return null;
+  };
+
+  const isGuardedApi = (node, baseNames, aliasKey) => {
+    const names = new Set(baseNames);
+    if (aliasKey) {
+      for (const alias of collectAliasesFor(aliasKey)) names.add(alias);
+    }
+    return isGuardedByFeatureCheck(node, names);
+  };
+
   function visit(node) {
     const opensScope =
       ts.isBlock(node) ||
@@ -833,7 +1499,11 @@ export function auditJsText(code, options = {}) {
       ts.isForInStatement(node) ||
       ts.isForOfStatement(node) ||
       ts.isCatchClause(node);
-    if (opensScope) uspScopes.push(new Set());
+    if (opensScope) {
+      uspScopes.push(new Set());
+      streamScopes.push(new Set());
+      aliasScopes.push(new Map());
+    }
 
     // 1. Explicit resource management (`using` / `await using`, Chrome 134+).
     if (ts.isVariableDeclarationList(node)) {
@@ -849,17 +1519,35 @@ export function auditJsText(code, options = {}) {
       push('js-import-attributes', 'Import attributes (`with { ... }`) are Chrome 123+', node);
     }
 
-    // 3. Track `URLSearchParams` bindings (`const p = new URLSearchParams(...)` / `const p = u.searchParams`).
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && isUrlSearchParamsExpr(node.initializer)) {
-      recordUspBinding(node.name.text);
+    // 3. Track `URLSearchParams`, `ReadableStream`, and guarded Web API alias bindings.
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      if (isUrlSearchParamsExpr(node.initializer)) recordUspBinding(node.name.text);
+      if (isReadableStreamExpr(node.initializer)) recordStreamBinding(node.name.text);
+      const aliased = classifyAliasedApi(node.initializer);
+      if (aliased) recordAlias(node.name.text, aliased);
     }
     if (
       ts.isBinaryExpression(node) &&
       node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isIdentifier(node.left) &&
-      isUrlSearchParamsExpr(node.right)
+      ts.isIdentifier(node.left)
     ) {
-      recordUspBinding(node.left.text);
+      if (isUrlSearchParamsExpr(node.right)) recordUspBinding(node.left.text);
+      if (isReadableStreamExpr(node.right)) recordStreamBinding(node.left.text);
+      const aliased = classifyAliasedApi(node.right);
+      if (aliased) recordAlias(node.left.text, aliased);
+    }
+
+    // 3b. `for await (... of readableStream)` (Safari 16.4 lacks ReadableStream[Symbol.asyncIterator]).
+    if (ts.isForOfStatement(node) && node.awaitModifier) {
+      const target = node.expression;
+      const isStream = isReadableStreamExpr(target) || (ts.isIdentifier(target) && hasStreamBinding(target.text));
+      if (isStream && !isGuardedByFeatureCheck(node, new Set(['asyncIterator']))) {
+        push(
+          'js-readable-stream-async-iter',
+          'for-await iteration on ReadableStream is unsupported in Safari 16.4; use getReader()',
+          node,
+        );
+      }
     }
 
     // 4. RegExp literal checks (`/v`, inline modifiers, duplicate named capture groups).
@@ -893,20 +1581,23 @@ export function auditJsText(code, options = {}) {
       }
     }
 
-    // 6. `Float16Array` global usage (Chrome 135+).
-    if (ts.isIdentifier(node) && node.text === 'Float16Array') {
-      const parent = node.parent;
-      const isPropName =
-        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-        (ts.isPropertyAssignment(parent) && parent.name === node) ||
-        (ts.isMethodDeclaration(parent) && parent.name === node) ||
-        (ts.isBindingElement(parent) && parent.propertyName === node);
-      if (!isPropName && !isFeatureDetectContext(node)) {
+    // 6. Global identifiers (`Float16Array`, `ClipboardItem`).
+    if (ts.isIdentifier(node)) {
+      if (node.text === 'Float16Array' && !isPropertyOrBindingKey(node) && !isFeatureDetectContext(node)) {
         push('js-float16array', 'Float16Array is Chrome 135+', node);
+      }
+      if (
+        node.text === 'ClipboardItem' &&
+        !isPropertyOrBindingKey(node) &&
+        !isFeatureDetectContext(node) &&
+        !isDirectAliasRead(node) &&
+        !isGuardedApi(node, ['ClipboardItem'], 'ClipboardItem')
+      ) {
+        push('js-ff-clipboard-item', 'Unguarded ClipboardItem requires Firefox 127+', node);
       }
     }
 
-    // 7. Property access checks (static Chrome 110+ methods, prototype methods, `scheduler.yield`, `URLSearchParams.size`).
+    // 7. Property access checks (Chrome 110+ / FF 115 / Safari 16.4 static & property APIs).
     if (ts.isPropertyAccessExpression(node)) {
       const prop = node.name.text;
       const owner = isGlobalContainer(node.expression);
@@ -923,20 +1614,104 @@ export function auditJsText(code, options = {}) {
             push('js-float16array', 'Float16Array is Chrome 135+', node);
           }
         }
+        if (owner === 'Intl' && prop === 'Segmenter') {
+          if (
+            !isFeatureDetectContext(node) &&
+            !isDirectAliasRead(node) &&
+            !isGuardedApi(node, ['Segmenter'], 'Segmenter')
+          ) {
+            push('js-ff-intl-segmenter', 'Unguarded Intl.Segmenter requires Firefox 125+', node);
+          }
+        }
+        if (owner === 'CSS' && prop === 'registerProperty') {
+          if (
+            !isFeatureDetectContext(node) &&
+            !isDirectAliasRead(node) &&
+            !isGuardedApi(node, ['registerProperty'], 'registerProperty')
+          ) {
+            push('js-ff-register-property', 'Unguarded CSS.registerProperty requires Firefox 128+', node);
+          }
+        }
+        if ((owner === 'Document' || owner === 'document') && prop === 'parseHTMLUnsafe') {
+          if (!isFeatureDetectContext(node) && !isGuardedApi(node, ['parseHTMLUnsafe'])) {
+            push(
+              'js-compat-html-unsafe',
+              'Unguarded Document.parseHTMLUnsafe requires Chrome 124+ / Firefox 123+ / Safari 17.4+',
+              node,
+            );
+          }
+        }
+        if ((owner === 'window' || owner === 'globalThis' || owner === 'self') && prop === 'ClipboardItem') {
+          if (
+            !isFeatureDetectContext(node) &&
+            !isDirectAliasRead(node) &&
+            !isGuardedApi(node, ['ClipboardItem'], 'ClipboardItem')
+          ) {
+            push('js-ff-clipboard-item', 'Unguarded ClipboardItem requires Firefox 127+', node);
+          }
+        }
       }
 
-      // `scheduler.yield` (Chrome 129+).
+      // `scheduler.yield` (Chrome 129+) and `scheduler.postTask` (FF 142+ / Safari unsupported).
       if (prop === 'yield' && isSchedulerExpr(node.expression) && !isFeatureDetectContext(node)) {
         push('js-chrome110-api', 'Unguarded scheduler.yield (Chrome 129+)', node);
       }
+      if (prop === 'postTask' && isSchedulerExpr(node.expression)) {
+        if (
+          !isFeatureDetectContext(node) &&
+          !isDirectAliasRead(node) &&
+          !isGuardedApi(node, ['postTask'], 'postTask')
+        ) {
+          push(
+            'js-compat-scheduler-posttask',
+            'Unguarded scheduler.postTask requires Firefox 142+ and is unsupported in Safari',
+            node,
+          );
+        }
+      }
 
-      // `URLSearchParams.prototype.size` (Chrome 113+). Unlike method feature-checks (`if (el.showPopover)`),
+      // `navigator.clipboard.read` / `navigator.clipboard.write` (FF 127+; `writeText`/`readText` are allowed).
+      if ((prop === 'read' || prop === 'write') && isClipboardExpr(node.expression)) {
+        if (!isFeatureDetectContext(node) && !isGuardedApi(node, [prop, 'ClipboardItem'])) {
+          push('js-ff-clipboard-item', `Unguarded navigator.clipboard.${prop} requires Firefox 127+`, node);
+        }
+      }
+
+      // `ResizeObserverEntry.devicePixelContentBoxSize` (unsupported in Safari).
+      if (prop === 'devicePixelContentBoxSize') {
+        if (
+          !isFeatureDetectContext(node) &&
+          !isDirectAliasRead(node) &&
+          !isGuardedApi(node, ['devicePixelContentBoxSize'], 'devicePixelContentBoxSize')
+        ) {
+          push(
+            'js-safari-device-pixel-box',
+            'Unguarded ResizeObserverEntry.devicePixelContentBoxSize is unsupported in Safari',
+            node,
+          );
+        }
+      }
+
+      // `Element.prototype.setHTMLUnsafe` (Chrome 124+ / FF 123+ / Safari 17.4+).
+      if (prop === 'setHTMLUnsafe' && !isFeatureDetectContext(node) && !isGuardedApi(node, ['setHTMLUnsafe'])) {
+        push(
+          'js-compat-html-unsafe',
+          'Unguarded Element.setHTMLUnsafe requires Chrome 124+ / Firefox 123+ / Safari 17.4+',
+          node,
+        );
+      }
+
+      // `URLSearchParams.prototype.size` (Chrome 113+ / Safari 17+). Unlike method feature-checks (`if (el.showPopover)`),
       // reading `params.size` in a condition (`if (params.size)` / `params.size ? ... : ...`) is real usage.
       if (prop === 'size') {
         const target = node.expression;
         if (isUrlSearchParamsExpr(target) || (ts.isIdentifier(target) && hasUspBinding(target.text))) {
           if (!ts.isTypeOfExpression(node.parent)) {
-            push('js-urlsearchparams-size', 'Unguarded URLSearchParams.prototype.size (Chrome 113+)', node);
+            push(
+              'js-urlsearchparams-size',
+              'Unguarded URLSearchParams.prototype.size (Chrome 113+ / Safari 17+)',
+              node,
+            );
           }
         }
       }
@@ -948,32 +1723,167 @@ export function auditJsText(code, options = {}) {
       }
     }
 
-    // 8. Call-expression checks for ES2025 Set methods & `Response`/`Blob.prototype.bytes()`.
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-      const prop = node.expression.name.text;
-      const argCount = node.arguments.length;
+    // 8. Call-expression checks (ES2025 Set, Response.bytes, FF 115 / Safari 16.4 guarded Web APIs, toBlob WebP).
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
 
-      // `Response.prototype.bytes()` / `Blob.prototype.bytes()` take 0 arguments; custom ZIP writer `.bytes(buf)` takes 1.
-      if (prop === 'bytes' && argCount === 0) {
-        push('js-chrome110-api', 'Unguarded Response/Blob.prototype.bytes() (Chrome 132+)', node);
+      // Bare global or aliased calls: `requestIdleCallback(...)`, `cancelIdleCallback(...)`, `alias(...)`.
+      if (ts.isIdentifier(callee)) {
+        const name = callee.text;
+        const apiKey = name === 'requestIdleCallback' || name === 'cancelIdleCallback' ? name : getAliasApi(name);
+        if (apiKey === 'requestIdleCallback') {
+          if (!node.questionDotToken && !isGuardedApi(node, ['requestIdleCallback'], 'requestIdleCallback')) {
+            push('js-safari-idle-callback', 'Unguarded requestIdleCallback is unsupported in Safari', node);
+          }
+        } else if (apiKey === 'cancelIdleCallback') {
+          const guarded =
+            Boolean(node.questionDotToken) ||
+            isGuardedApi(node, ['cancelIdleCallback', 'requestIdleCallback'], 'cancelIdleCallback') ||
+            (isInsideConditionalBranch(node) && scopeHasFeatureCheckFor(node, 'requestIdleCallback'));
+          if (!guarded) {
+            push('js-safari-idle-callback', 'Unguarded cancelIdleCallback is unsupported in Safari', node);
+          }
+        } else if (
+          apiKey === 'registerProperty' &&
+          !node.questionDotToken &&
+          !isGuardedApi(node, ['registerProperty'], 'registerProperty')
+        ) {
+          push('js-ff-register-property', 'Unguarded CSS.registerProperty requires Firefox 128+', node);
+        } else if (apiKey === 'postTask' && !node.questionDotToken && !isGuardedApi(node, ['postTask'], 'postTask')) {
+          push(
+            'js-compat-scheduler-posttask',
+            'Unguarded scheduler.postTask requires Firefox 142+ and is unsupported in Safari',
+            node,
+          );
+        }
       }
 
-      // ES2025 Set methods (Chrome 122+). Slate's `Range.intersection(a, b)` takes 2 arguments, while
-      // `Set.prototype.{union,intersection,difference}(other)` always takes 1 argument.
-      if (SET_METHODS_UNCONDITIONAL.has(prop)) {
-        push('js-set-es2025', `Unguarded Set.prototype.${prop}() (Chrome 122+)`, node);
-      } else if (SET_METHODS_SINGLE_ARG.has(prop) && argCount === 1) {
-        const calleeObj = node.expression.expression;
-        const isSlateRange = ts.isIdentifier(calleeObj) && calleeObj.text === 'Range';
-        if (!isSlateRange) {
-          push('js-set-es2025', `Unguarded Set.prototype.${prop}() (Chrome 122+)`, node);
+      // Aliased `.call(...)` / `.apply(...)` invocations (e.g., `ric.call(window, cb)`).
+      if (
+        ts.isPropertyAccessExpression(callee) &&
+        (callee.name.text === 'call' || callee.name.text === 'apply') &&
+        ts.isIdentifier(callee.expression)
+      ) {
+        const aliasApi = getAliasApi(callee.expression.text);
+        if (aliasApi === 'requestIdleCallback') {
+          if (!isGuardedApi(node, ['requestIdleCallback'], 'requestIdleCallback')) {
+            push('js-safari-idle-callback', 'Unguarded requestIdleCallback is unsupported in Safari', node);
+          }
+        } else if (aliasApi === 'cancelIdleCallback') {
+          const guarded =
+            isGuardedApi(node, ['cancelIdleCallback', 'requestIdleCallback'], 'cancelIdleCallback') ||
+            (isInsideConditionalBranch(node) && scopeHasFeatureCheckFor(node, 'requestIdleCallback'));
+          if (!guarded) {
+            push('js-safari-idle-callback', 'Unguarded cancelIdleCallback is unsupported in Safari', node);
+          }
         }
+      }
+
+      if (ts.isPropertyAccessExpression(callee)) {
+        const prop = callee.name.text;
+        const argCount = node.arguments.length;
+
+        // `window.requestIdleCallback(...)` / `window.cancelIdleCallback(...)` (Safari unsupported).
+        if (prop === 'requestIdleCallback') {
+          if (!node.questionDotToken && !isGuardedApi(node, ['requestIdleCallback'], 'requestIdleCallback')) {
+            push('js-safari-idle-callback', 'Unguarded requestIdleCallback is unsupported in Safari', node);
+          }
+        }
+        if (prop === 'cancelIdleCallback') {
+          const guarded =
+            Boolean(node.questionDotToken) ||
+            isGuardedApi(node, ['cancelIdleCallback', 'requestIdleCallback'], 'cancelIdleCallback') ||
+            (isInsideConditionalBranch(node) && scopeHasFeatureCheckFor(node, 'requestIdleCallback'));
+          if (!guarded) {
+            push('js-safari-idle-callback', 'Unguarded cancelIdleCallback is unsupported in Safari', node);
+          }
+        }
+
+        // `Element.prototype.checkVisibility(...)` (Safari 17.4+).
+        if (prop === 'checkVisibility') {
+          if (!node.questionDotToken && !isGuardedApi(node, ['checkVisibility'])) {
+            push('js-safari-check-visibility', 'Unguarded Element.checkVisibility requires Safari 17.4+', node);
+          }
+        }
+
+        // `HTMLVideoElement.prototype.requestVideoFrameCallback(...)` (Firefox 132+).
+        if (prop === 'requestVideoFrameCallback') {
+          if (!node.questionDotToken && !isGuardedApi(node, ['requestVideoFrameCallback'])) {
+            push('js-ff-video-frame-callback', 'Unguarded requestVideoFrameCallback requires Firefox 132+', node);
+          }
+        }
+        if (prop === 'cancelVideoFrameCallback') {
+          const guarded =
+            Boolean(node.questionDotToken) ||
+            isGuardedApi(node, ['cancelVideoFrameCallback', 'requestVideoFrameCallback']) ||
+            (isInsideConditionalBranch(node) && scopeHasFeatureCheckFor(node, 'requestVideoFrameCallback'));
+          if (!guarded) {
+            push('js-ff-video-frame-callback', 'Unguarded cancelVideoFrameCallback requires Firefox 132+', node);
+          }
+        }
+
+        // `Element.prototype.scrollIntoViewIfNeeded(...)` (unsupported in Firefox).
+        if (prop === 'scrollIntoViewIfNeeded') {
+          if (!node.questionDotToken && !isGuardedApi(node, ['scrollIntoViewIfNeeded'])) {
+            push(
+              'js-ff-scroll-into-view-if-needed',
+              'Unguarded Element.scrollIntoViewIfNeeded is unsupported in Firefox',
+              node,
+            );
+          }
+        }
+
+        // `canvas.toBlob(cb, 'image/webp', ...)` without verifying `blob.type === 'image/webp'` (Safari encodes PNG).
+        if (prop === 'toBlob' && argCount >= 2) {
+          const mimeArg = node.arguments[1];
+          if (ts.isStringLiteralLike(mimeArg) && mimeArg.text.toLowerCase() === 'image/webp') {
+            const checkScope = findEnclosingWebpCheckScope(node);
+            if (!hasWebpMimeVerification(checkScope)) {
+              push(
+                'js-canvas-toblob-webp',
+                'canvas.toBlob(..., "image/webp") falls back to image/png on Safari; verify blob.type === "image/webp"',
+                node,
+              );
+            }
+          }
+        }
+
+        // `Response.prototype.bytes()` / `Blob.prototype.bytes()` take 0 arguments; custom ZIP writer `.bytes(buf)` takes 1.
+        if (prop === 'bytes' && argCount === 0) {
+          push('js-chrome110-api', 'Unguarded Response/Blob.prototype.bytes() (Chrome 132+)', node);
+        }
+
+        // ES2025 Set methods (Chrome 122+). Slate's `Range.intersection(a, b)` takes 2 arguments, while
+        // `Set.prototype.{union,intersection,difference}(other)` always takes 1 argument.
+        if (SET_METHODS_UNCONDITIONAL.has(prop)) {
+          push('js-set-es2025', `Unguarded Set.prototype.${prop}() (Chrome 122+)`, node);
+        } else if (SET_METHODS_SINGLE_ARG.has(prop) && argCount === 1) {
+          const calleeObj = callee.expression;
+          const isSlateRange = ts.isIdentifier(calleeObj) && calleeObj.text === 'Range';
+          if (!isSlateRange) {
+            push('js-set-es2025', `Unguarded Set.prototype.${prop}() (Chrome 122+)`, node);
+          }
+        }
+      }
+    }
+
+    // 8b. `new Alias(...)` when `Alias` was bound to `Intl.Segmenter` or `ClipboardItem`.
+    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) {
+      const aliasApi = getAliasApi(node.expression.text);
+      if (aliasApi === 'Segmenter' && !isGuardedApi(node, ['Segmenter'], 'Segmenter')) {
+        push('js-ff-intl-segmenter', 'Unguarded Intl.Segmenter requires Firefox 125+', node);
+      } else if (aliasApi === 'ClipboardItem' && !isGuardedApi(node, ['ClipboardItem'], 'ClipboardItem')) {
+        push('js-ff-clipboard-item', 'Unguarded ClipboardItem requires Firefox 127+', node);
       }
     }
 
     ts.forEachChild(node, visit);
 
-    if (opensScope) uspScopes.pop();
+    if (opensScope) {
+      uspScopes.pop();
+      streamScopes.pop();
+      aliasScopes.pop();
+    }
   }
 
   visit(sourceFile);
@@ -1197,7 +2107,7 @@ if (isMain) {
     }
 
     if (report.violations.length > 0) {
-      console.error(`compat:audit: FAILED with ${report.violations.length} Chrome 109 violation(s) (${summary}):`);
+      console.error(`compat:audit: FAILED with ${report.violations.length} compatibility violation(s) (${summary}):`);
       for (const v of report.violations) {
         console.error(`  - [${v.rule}] ${v.file}: ${v.message}`);
         if (v.snippet) console.error(`      ${v.snippet}`);

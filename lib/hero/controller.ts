@@ -34,6 +34,7 @@ import {
   type DomLease,
 } from './dom';
 import { LS_KEYS } from '@/lib/constants';
+import { isImeEvent } from '@/lib/ime';
 import { revealInImageSequence } from '@/lib/imageSequence';
 import { captureHeroFrame, isHeroFrameAlive, type FrameAsset } from './frameCache';
 import { heroRectsEqual, releaseSpeedAlong, type HeroRect } from './geometry';
@@ -1080,7 +1081,7 @@ export class HeroController {
 
   /** Back always means the gallery. Overlay Escape handlers get the event before this fallback. */
   private handleEscape = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || isImeEvent(event)) return;
     if (this.interrupt()) event.preventDefault();
   };
 

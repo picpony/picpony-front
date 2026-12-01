@@ -19,6 +19,7 @@ import { encodeShare, type ShareTarget } from '@/lib/api/messages';
 import { sendInLine } from '@/app/messages/outbox';
 import { readToken, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
+import { isImeEvent } from '@/lib/ime';
 import { SKIP, useResource } from '@/lib/resource';
 import { conversationPage, recentContacts, userSearch } from '@/lib/resources';
 import { cn } from '@/lib/utils';
@@ -200,7 +201,7 @@ function ShareToContactDialog({
             placeholder="搜索联系人或用户"
             enterKeyHint="search"
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              if (event.key === 'Enter' && !isImeEvent(event)) {
                 event.preventDefault();
                 search.flush();
               }

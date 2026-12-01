@@ -28,13 +28,21 @@ Tailwind 4 implements `space-y-*` with low-specificity child margins. A child's 
 
 ## Inline masks
 
-Inline styles bypass Lightning CSS. Use `maskProperty` from `lib/maskStyle.ts` for runtime mask image, size, position and repeat writes; Chrome 109 needs the prefixed family. Static JSX `style` objects may instead set both `maskImage` and `WebkitMaskImage` directly so SSR and Chrome 109 stay aligned. Restore the same properties after a transition. Stylesheet masks receive prefixes from the build.
+Inline styles bypass Lightning CSS. Use `maskProperty` from `lib/maskStyle.ts` for runtime mask image, size, position and repeat writes; Chrome 109 needs the prefixed family. Static JSX `style` objects may instead set both `maskImage` and `WebkitMaskImage` directly so SSR and Chrome 109 stay aligned. Avoid unprefixed inline `backdropFilter` or `userSelect` without their `-webkit-*` counterparts for Safari 16.4. Restore the same properties after a transition. Stylesheet masks and Safari 16.4 prefixes come from the build.
 
 ## Selector list filtering and subgrid
 
-`:nth-child(An+B of S)` and `:nth-last-child(An+B of S)` require Chrome 111+ and are not lowered by Lightning CSS. Pair every `of S` rule with an `@supports not selector(:nth-child(1 of .a))` fallback (using `:not(:has(~ ...))` or general-sibling resets) so Chrome 109–110 keep outer corners while Chrome 111+ avoids `:has()` invalidation.
+`:nth-child(An+B of S)` and `:nth-last-child(An+B of S)` are native on Firefox 115+ and Safari 16.4+ but require Chrome 111+ and are not lowered by Lightning CSS. Pair every `of S` rule with an `@supports not selector(:nth-child(1 of .a))` fallback (using `:not(:has(~ ...))` or general-sibling resets) so Chrome 109–110 keep outer corners while Chrome 111+, Firefox 115+ and Safari 16.4+ avoid `:has()` invalidation.
 
 `grid-template-columns: subgrid` requires Chrome 117+. Declare any named query container that activates subgrid utilities (such as `.m3-table-container` for `@container table`) exclusively inside `@supports (grid-template-columns: subgrid)`, and mirror its narrow-layout rules under `@supports not (grid-template-columns: subgrid)`.
+
+## Cross-engine CSS guards
+
+Stylesheets must stay within the Chrome 109, Firefox 115 ESR and Safari 16.4 floor enforced by `bun run compat:audit`:
+
+- Do not emit unguarded `:has()` selectors (Firefox 121+). Drive form and control states with sibling combinators or data attributes, or gate progressive enhancements inside `@supports selector(:has(*))`.
+- Pair `content-visibility: hidden` (Firefox 125+ / Safari 18+) with `@supports not (content-visibility: hidden)` setting `display: none`.
+- Do not emit unguarded directional `touch-action` tokens (`pan-up`, `pan-down`, `pan-left`, `pan-right`; Chromium-only), `overflow-clip-margin` (unsupported in Safari 16.4–18.x), `zoom` (Firefox 126+), `scrollbar-gutter` (Safari 18.2+), `@container style(...)`, `backdrop-filter: url(...)`, or `var()` inside `::backdrop`.
 
 ## Whitespace
 

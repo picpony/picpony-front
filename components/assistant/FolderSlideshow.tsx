@@ -11,6 +11,7 @@ import { clamp } from '@/lib/utils';
 import { readToken, useSession } from '@/lib/hooks';
 import { useDocumentVisible } from '@/lib/mascot/visibility';
 import { describeImage } from '@/lib/imageDescription';
+import { buildVideoSources, derpiVideoPosterUrl } from '@/lib/videoFormat';
 import type { PicLightboxSlide } from '@/components/PicLightbox';
 import type { AssistantSlideshowReceipt, AssistantSlideshowRequest } from '@/lib/assistant/slideshow';
 
@@ -58,17 +59,22 @@ export default function FolderSlideshow({
         const src = image.representations.full || image.view_url;
         if (!src || !/^https?:\/\//.test(src)) return [];
         const format = image.format?.toLowerCase();
-        if (format === 'webm' || format === 'mp4')
+        if (format === 'webm' || format === 'mp4') {
+          const sources = buildVideoSources(src, format);
+          if (sources.length === 0) return [];
           return [
             {
               type: 'video',
-              sources: [{ src, type: `video/${format}` }],
+              sources,
+              poster: derpiVideoPosterUrl(image) ?? undefined,
               controls: true,
               autoPlay: false,
+              playsInline: true,
               width: image.width,
               height: image.height,
             } satisfies PicLightboxSlide,
           ];
+        }
         return [
           {
             src,

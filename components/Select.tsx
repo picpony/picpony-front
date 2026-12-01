@@ -310,6 +310,7 @@ export default function Select<T extends string = string>({
           data-labelled=""
           data-trail="icon"
           data-filled={selected ? '' : undefined}
+          data-disabled={disabled ? '' : undefined}
         >
           <button
             {...comboboxProps}

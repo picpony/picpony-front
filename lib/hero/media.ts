@@ -8,7 +8,8 @@ import {
 } from '@/lib/detail';
 import { HERO_GALLERY_ANCHOR_SELECTOR } from './constants';
 import { motionTier } from '@/lib/appearance';
-import { toCurrentImageLine } from '@/lib/imageLoader';
+import { isVideoMediaUrl, toCurrentImageLine } from '@/lib/imageLoader';
+import { derpiVideoPosterUrl } from '@/lib/videoFormat';
 import {
   findImageHeroThumbnail,
   getHeroRect,
@@ -226,13 +227,14 @@ export function prepareImageHeroStep(image: ImagePreview): ImageHeroSnapshot {
   );
   const previewFrame = usedWarmed ? warmed!.asset : cardFrame;
   /* With nothing decoded to show, the smallest rung that reads at the detail's size: `medium` for
-     a still, the poster thumbnail for a video (whose `medium` is the video file itself — the
-     preview layer then paints it as an image until the video's first frame). */
-  const fallback = toCurrentImageLine(
-    isVideoRecord(image)
-      ? image.representations?.thumb || image.representations?.small || ''
-      : previewRungFor(image) || image.representations?.small || '',
-  );
+     a still, and a still poster thumbnail for a video (Derpicdn's `.gif` poster when available,
+     never a `.webm`/`.mp4` video URL because the offscreen step uses `mediaType: 'image'`). */
+  const fallback = isVideoRecord(image)
+    ? (derpiVideoPosterUrl(image) ??
+      toCurrentImageLine(
+        [image.representations?.thumb, image.representations?.small].find((u) => u && !isVideoMediaUrl(u)) || '',
+      ))
+    : toCurrentImageLine(previewRungFor(image) || image.representations?.small || '');
   const previewSrc = normalizeHeroSrc(
     (usedWarmed ? warmed!.src : undefined) || visual?.currentSrc || visual?.getAttribute('src') || fallback,
   );

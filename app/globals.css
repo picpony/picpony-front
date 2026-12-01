@@ -706,14 +706,23 @@ body {
    written; engines without `color-mix()` (Chrome 109–110) fall back to the pre-blended
    `--rt-highlight-fallback` value emitted alongside `--rt-highlight`. */
 .bbcode-content [data-ink],
-.rich-text-content [data-ink] {
+.rich-text-content [data-ink],
+.dark .bbcode-content [data-ink],
+.dark .rich-text-content [data-ink] {
   color: var(--rt-ink);
 }
 
-@supports (color: light-dark(oklch(from red min(l, 0.5) c h), red)) {
+/* Gate on relative OKLCH rather than `light-dark()` so Safari 16.4–17.4 (which support
+   relative colour syntax but not `light-dark()`) also receive lightness clamping. */
+@supports (color: oklch(from red min(l, 0.5) c h)) {
   .bbcode-content [data-ink],
   .rich-text-content [data-ink] {
-    color: light-dark(oklch(from var(--rt-ink) min(l, 0.55) c h), oklch(from var(--rt-ink) max(l, 0.72) c h));
+    color: oklch(from var(--rt-ink) min(l, 0.55) c h);
+  }
+
+  .dark .bbcode-content [data-ink],
+  .dark .rich-text-content [data-ink] {
+    color: oklch(from var(--rt-ink) max(l, 0.72) c h);
   }
 }
 
@@ -2084,8 +2093,20 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-page='off']) .pa
   transition: background-color var(--duration-spring-fast-effects) var(--ease-spring-effects);
 }
 
-.group:is(:focus-visible, :has(:focus-visible)) .media-hover-scrim {
+.group:focus-visible .media-hover-scrim {
   background-color: var(--media-targeted-scrim);
+}
+
+@supports selector(:has(*)) {
+  .group:has(:focus-visible) .media-hover-scrim {
+    background-color: var(--media-targeted-scrim);
+  }
+}
+
+@supports not selector(:has(*)) {
+  .group:focus-within .media-hover-scrim {
+    background-color: var(--media-targeted-scrim);
+  }
 }
 
 /* Touch browsers can keep :hover after a tap. Match Tailwind's hover variants so the
@@ -2159,8 +2180,21 @@ html:is(
       opacity: 0;
 
       &:focus-visible,
-      .group:is(:hover, :focus-visible, :has(:focus-visible)) & {
+      &:focus-within,
+      .group:is(:hover, :focus-visible) & {
         opacity: 1;
+      }
+
+      @supports selector(:has(*)) {
+        .group:has(:focus-visible) & {
+          opacity: 1;
+        }
+      }
+
+      @supports not selector(:has(*)) {
+        .group:focus-within & {
+          opacity: 1;
+        }
       }
     }
   }
@@ -3041,8 +3075,8 @@ html[data-image-hero-transition] [data-image-detail-background-visual] {
    A UA rectangular focus ring then survives only as four corner stubs on rounded thumbs.
    Suppress it for mouse/history focus; keyboard uses an *inset* ring that stays inside the
    paint containment box. */
-a:has([data-image-hero-role='thumbnail']):focus,
-a:has([data-image-hero-role='thumbnail']):-moz-focusring {
+a.image-hero-card-link:focus,
+a.image-hero-card-link:-moz-focusring {
   outline: none !important;
   outline-offset: 0 !important;
   box-shadow: none !important;
@@ -3062,7 +3096,7 @@ a:has([data-image-hero-role='thumbnail']):-moz-focusring {
  * alone vanishes against a pale sky — two pixels of white and one of the scrim hold on light and
  * dark pictures alike, the same pairing the lightbox's controls rely on. Inward, as every ring in
  * a paint-contained box must be. */
-a:has([data-image-hero-role='thumbnail']):focus-visible::after {
+a.image-hero-card-link:focus-visible::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -3796,6 +3830,10 @@ html[data-image-hero-transition] :is([data-image-detail-zoom], [data-image-detai
  */
 .image-detail-clip {
   overflow: clip;
+  /* Creates a stacking context so Safari 16.4+ clips composited `.image-detail-unclip`
+     layers cleanly to the animated border-radius without introducing a `fixed` containing
+     block (unlike a resting `transform`). */
+  isolation: isolate;
   transform-origin: 0 0;
 }
 
@@ -4669,7 +4707,7 @@ html:is(
   --os-padding-axis: 12px;
 }
 
-.m3-field[data-multiline]:has(> textarea.resize-y) > .os-scrollbar-vertical.os-theme-picpony {
+.m3-field[data-multiline][data-resizable] > .os-scrollbar-vertical.os-theme-picpony {
   bottom: 14px;
 }
 
@@ -4813,6 +4851,32 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
   transition-duration:
     calc(var(--motion-base-spring-layout) * var(--motion-scale-list)),
     calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-list));
+}
+
+/* Preserve 4px clip clearance for edge focus rings while open without inflating closed panels or
+   introducing negative-margin scroll overflow on engines that support `overflow-clip-margin`
+   (Chrome 109+ and Firefox 115+). Safari 16.4–18.x uses padding + negative margin only while open. */
+@supports (overflow-clip-margin: 4px) {
+  .m3-collapse[data-open='true'] > div {
+    overflow-clip-margin: 4px;
+  }
+}
+
+@supports not (overflow-clip-margin: 4px) {
+  .m3-collapse[data-open='true'] > div {
+    padding: 0.25rem;
+    margin: -0.25rem;
+  }
+}
+
+/* Suppress iOS Safari's native long-press callout on non-link tooltip anchors so the 500ms
+   touch tooltip appears cleanly, while links keep their native long-press menu. */
+[data-tooltip-anchor]:not(a[href]) {
+  -webkit-touch-callout: none;
+}
+
+a[href] [data-tooltip-anchor] {
+  -webkit-touch-callout: default;
 }
 
 /* A newly portalled tooltip has no previous style for a transition to start from.
@@ -5429,8 +5493,7 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
 }
 
 @media (hover: hover) {
-  .m3-field:not([data-labelled]):hover:not(:focus-within):not(:has(> :is(input, textarea):disabled))
-    > fieldset::before {
+  .m3-field:not([data-labelled]):hover:not(:focus-within):not([data-disabled]) > fieldset::before {
     opacity: var(--md-sys-state-hover-opacity);
   }
 }
@@ -5624,7 +5687,7 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
    `<legend>` notch always match. */
 .m3-field:focus-within > label,
 .m3-field[data-filled] > label,
-.m3-field:has(> :is(input, textarea):not(:placeholder-shown)) > label {
+.m3-field > :is(input, textarea):not(:placeholder-shown) ~ label {
   grid-column: 1 / -1;
   max-width: calc((100% - var(--field-lead) - 1rem) / 0.75);
   transform: translateY(-50%) scale(0.75);
@@ -5632,7 +5695,7 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
 
 .m3-field:focus-within > fieldset > legend,
 .m3-field[data-filled] > fieldset > legend,
-.m3-field:has(> :is(input, textarea):not(:placeholder-shown)) > fieldset > legend {
+.m3-field > :is(input, textarea):not(:placeholder-shown) ~ fieldset > legend {
   max-width: 100%;
 }
 
@@ -5654,10 +5717,7 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
    this control's focus indicator (see `Input.tsx`). Scoped to the labelled variant — these
    three rules *are* the outlined language, and an unlabelled field no longer speaks it. */
 @media (hover: hover) {
-  .m3-field[data-labelled]:hover:not(:focus-within):not([data-invalid]):not(
-      :has(> :is(input, textarea, button):disabled)
-    )
-    > fieldset {
+  .m3-field[data-labelled]:hover:not(:focus-within):not([data-invalid]):not([data-disabled]) > fieldset {
     border-color: var(--md-sys-color-on-surface);
   }
 }
@@ -5687,21 +5747,27 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
    container 0.04, because they start at different strengths. Fading everything at 0.38 left
    a disabled outlined field three times too heavy on the border. Split out, each part fades
    from its own resting value, which also keeps both variants correct without a second rule. */
-.m3-field:has(> :is(input, textarea, button):disabled) > label,
-.m3-field:has(> :is(input, textarea, button):disabled) > input,
-.m3-field:has(> :is(input, textarea, button):disabled) > textarea,
-.m3-field:has(> :is(input, textarea, button):disabled) > button,
-.m3-field:has(> :is(input, textarea, button):disabled) > .m3-field-lead,
-.m3-field:has(> :is(input, textarea, button):disabled) > .m3-field-trail {
+.m3-field[data-disabled] > label,
+.m3-field[data-disabled] > input,
+.m3-field[data-disabled] > textarea,
+.m3-field[data-disabled] > button,
+.m3-field[data-disabled] > .m3-field-lead,
+.m3-field[data-disabled] > .m3-field-trail {
   opacity: 0.38;
 }
 
-.m3-field[data-labelled]:has(> :is(input, textarea, button):disabled) > fieldset {
+.m3-field[data-labelled][data-disabled] > fieldset {
   border-color: rgb(var(--md-sys-color-on-surface-rgb) / 12%);
 }
 
-.m3-field:not([data-labelled]):has(> :is(input, textarea):disabled) > fieldset {
+.m3-field:not([data-labelled])[data-disabled] > fieldset {
   background-color: rgb(var(--md-sys-color-on-surface-rgb) / 4%);
+}
+
+/* Selection controls (`Checkbox`, `Radio`, `ToggleSwitch`): drive the 40dp focus state-layer
+   halo from the sibling `.peer` input without `:has()` so Firefox 115–120 match it cleanly. */
+.peer:focus-visible:not(:disabled) ~ * [data-selection-tint] {
+  opacity: var(--md-sys-state-focus-opacity);
 }
 
 /* A textarea's label belongs on its first line, not in the middle of the box, and the box
@@ -5795,7 +5861,7 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
      floor above (paint containment would clip it to corner stubs) and draws its ring on an
      after-pseudo-element instead — a shadow, which this mode drops. The pseudo-element takes
      the outline, inside the card where the containment cannot clip it. */
-  a:has([data-image-hero-role='thumbnail']):focus-visible::after {
+  a.image-hero-card-link:focus-visible::after {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

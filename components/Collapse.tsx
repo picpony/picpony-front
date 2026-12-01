@@ -22,8 +22,10 @@ interface CollapseProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children'>
  * row instead of scrolling inside it.
  *
  * Closed, it is inert: out of the tab order and out of the accessibility tree together, rather
- * than focusable inside `aria-hidden`. The clip keeps a 4px margin, so a focused control at the
- * row's edge keeps its whole ring; the caller holds the content while it closes.
+ * than focusable inside `aria-hidden`. When open, `.m3-collapse` preserves 4px of clip clearance
+ * for edge focus rings (native clip margin where supported, padding paired with a negative margin
+ * fallback on Safari 16.4–18.x) while keeping closed panels strictly zero-height with no overflow;
+ * the caller holds the content while it closes.
  */
 export default function Collapse({
   open,
@@ -41,7 +43,7 @@ export default function Collapse({
       data-open={open}
       className={cn('m3-collapse grid grid-cols-1', className)}
     >
-      <div className="min-h-0 min-w-0 overflow-clip [overflow-clip-margin:4px]">{children}</div>
+      <div className="min-h-0 min-w-0 overflow-clip">{children}</div>
     </div>
   );
 }

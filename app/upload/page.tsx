@@ -152,6 +152,7 @@ function measureMedia(file: File, url: string): Promise<MediaSize | null> {
       const video = document.createElement('video');
       video.preload = 'metadata';
       video.muted = true;
+      video.playsInline = true;
       release = () => {
         video.removeAttribute('src');
         video.load();
@@ -198,14 +199,18 @@ function FilePreview({
   dragging?: boolean;
   onRemove: () => void;
 }) {
+  const [failedVideoUrl, setFailedVideoUrl] = useState<string | null>(null);
   const video = file.type.startsWith('video/');
+  const isWebm = file.type === 'video/webm' || /\.webm$/i.test(file.name);
+  const videoUnplayable = Boolean(preview && video && failedVideoUrl === preview.url);
   const size = preview?.size ?? null;
-  const box = size
-    ? {
-        aspectRatio: `${size.width} / ${size.height}`,
-        width: `min(100%, ${size.width}px, calc(${video ? 40 : 50}vh * ${size.width / size.height}))`,
-      }
-    : undefined;
+  const box =
+    size && !videoUnplayable
+      ? {
+          aspectRatio: `${size.width} / ${size.height}`,
+          width: `min(100%, ${size.width}px, calc(${video ? 40 : 50}vh * ${size.width / size.height}))`,
+        }
+      : undefined;
   let media: ReactNode;
   if (preview === null) {
     media = (
@@ -215,6 +220,16 @@ function FilePreview({
         className="relative h-48 w-64 max-w-full rounded-md bg-surface-container-highest"
       />
     );
+  } else if (video && videoUnplayable) {
+    media = (
+      <div className="flex h-48 w-72 max-w-full flex-col items-center justify-center gap-1.5 rounded-md bg-surface-container-highest px-4 text-center text-on-surface-variant forced-boundary">
+        <MdBrokenImage size={ICON.large} aria-hidden="true" />
+        <p className="text-body-m text-on-surface">
+          {isWebm ? '当前浏览器不支持预览 WebM 视频' : '当前浏览器无法预览此视频'}
+        </p>
+        <p className="text-body-s">仍可正常上传并发布</p>
+      </div>
+    );
   } else if (video) {
     /* The video takes its own pointer events back from the zone (whose target lies behind the
        content): its controls play, pause and seek, and never open the picker (R7-007). */
@@ -222,7 +237,9 @@ function FilePreview({
       <video
         src={preview.url}
         controls
+        playsInline
         preload="metadata"
+        onError={() => setFailedVideoUrl(preview.url)}
         className={cn('pointer-events-auto rounded-md', size ? 'block size-full' : 'max-h-[40vh] max-w-full')}
       />
     );
@@ -257,7 +274,7 @@ function FilePreview({
       </div>
       <p className={cn('max-w-full text-body-s tabular-nums', !dragging && 'text-on-surface-variant')}>
         <span className="break-all">{file.name || '未命名文件'}</span> · {megabytes(file.size)} MB
-        <span className="block">{video ? '点击视频以外区域更换文件' : '点击此区域更换文件'}</span>
+        <span className="block">{video && !videoUnplayable ? '点击视频以外区域更换文件' : '点击此区域更换文件'}</span>
       </p>
     </div>
   );

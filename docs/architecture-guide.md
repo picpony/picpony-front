@@ -62,7 +62,7 @@ Choose checks for the affected area; run `bun run check` before every commit.
 | Image detail, Hero and overlays | `bun run test:hero`, `bun run test:overlays` |
 | Reads and prefetch | `bun run net:audit` |
 
-Windows browser tests require Edge and the Python packages in [tests/browser/requirements.txt](../tests/browser/requirements.txt). CI uses [.github/workflows/browser.yml](../.github/workflows/browser.yml). A dependency graph check does not measure production script weight.
+Windows browser tests use Edge by default with the Python packages in [tests/browser/requirements.txt](../tests/browser/requirements.txt); set `PICPONY_ENGINE=firefox` or `webkit` (or pass `--engine=<name>` to `tests/browser/run.mjs`) to run Playwright Firefox or WebKit after installing those binaries. CI runs Edge on Windows alongside Playwright Firefox and WebKit compatibility jobs on Ubuntu ([.github/workflows/browser.yml](../.github/workflows/browser.yml)). A dependency graph check does not measure production script weight.
 
 ## Deployment
 

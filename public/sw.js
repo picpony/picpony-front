@@ -150,12 +150,22 @@ self.addEventListener('fetch', (event) => {
 
   /* Lower-cased, because Next's route matching is case-insensitive by default
      (`caseSensitiveRoutes` is false) while `startsWith` is not — so `/API/V1/me`, `/API/RELAY`,
-     and `/S/<id>` still reach the handlers and must bypass the worker completely (including direct
-     navigations to `/s/<id>` short-link redirects or `/api/...` downloads). */
+     `/S/<id>`, and `/companions/ponies-frame` still reach the handlers and must bypass the worker
+     completely (preventing direct navigations to `/s/<id>` short links, `/api/...` downloads, or
+     the fullscreen transparent Desktop Ponies iframe from receiving `/offline.html`). */
   const path = url.pathname.toLowerCase();
-  if (path === '/api' || path.startsWith('/api/') || path === '/s' || path.startsWith('/s/')) return;
+  if (
+    path === '/api' ||
+    path.startsWith('/api/') ||
+    path === '/s' ||
+    path.startsWith('/s/') ||
+    path === '/companions/ponies-frame' ||
+    path.startsWith('/companions/ponies-frame/')
+  ) {
+    return;
+  }
 
-  if (request.mode === 'navigate') {
+  if (request.mode === 'navigate' && request.destination !== 'iframe') {
     event.respondWith(
       fetch(request).catch(() =>
         caches

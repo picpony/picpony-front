@@ -16,6 +16,7 @@ import { sendReply } from '@/components/forum/threadActions';
 import { bbcodeToPlainText } from '@/lib/bbcode';
 import { isBlankRichText, replyQuote } from '@/lib/forumText';
 import { readToken, useSession } from '@/lib/hooks';
+import { isImeEvent } from '@/lib/ime';
 import { useScreenStateFor } from '@/lib/screenState';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import { ICON } from '@/lib/icons';
@@ -134,7 +135,7 @@ export default function ReplyComposer({
 
   /* Ctrl/⌘+Enter sends, as in every composer; plain Enter is a new paragraph. */
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return;
+    if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || isImeEvent(event)) return;
     event.preventDefault();
     void submit();
   };

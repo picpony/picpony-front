@@ -28,13 +28,64 @@ export interface JournalEntry {
   acknowledged?: boolean;
 }
 export const JOURNAL_EVENT = 'picpony-assistant-storage';
+const STORAGE_BLOCKED = '浏览器未能保存操作记录，请允许本地存储后再试';
 export const journalKey = (accountId: string, suffix: string) =>
   `${LS_KEYS.assistantStoragePrefix}:${accountId}:${suffix}`;
 export const newRequestId = () => randomId();
 
+function resolveBrowserStorage(): JournalStorage | null {
+  try {
+    if (typeof window !== 'undefined' && 'localStorage' in window) {
+      return window.localStorage;
+    }
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lazy `localStorage` wrapper for `createReceiptJournal`. Accessing `window.localStorage` itself
+ * throws a synchronous `SecurityError` in Firefox and Safari when site storage is blocked, so
+ * lookup and every operation stay inside `try/catch`.
+ */
+export function browserJournalStorage(): JournalStorage {
+  return {
+    getItem(key) {
+      try {
+        return resolveBrowserStorage()?.getItem(key) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    setItem(key, value) {
+      try {
+        const store = resolveBrowserStorage();
+        if (!store) throw new Error(STORAGE_BLOCKED);
+        store.setItem(key, value);
+      } catch (error) {
+        throw error instanceof Error && error.message === STORAGE_BLOCKED
+          ? error
+          : new Error(STORAGE_BLOCKED, { cause: error });
+      }
+    },
+    removeItem(key) {
+      try {
+        const store = resolveBrowserStorage();
+        if (!store) throw new Error(STORAGE_BLOCKED);
+        store.removeItem(key);
+      } catch (error) {
+        throw error instanceof Error && error.message === STORAGE_BLOCKED
+          ? error
+          : new Error(STORAGE_BLOCKED, { cause: error });
+      }
+    },
+  };
+}
+
 export function readJournalText(accountId: string, suffix: string): string | null {
   try {
-    return localStorage.getItem(journalKey(accountId, suffix));
+    return resolveBrowserStorage()?.getItem(journalKey(accountId, suffix)) ?? null;
   } catch {
     return null;
   }
@@ -42,10 +93,14 @@ export function readJournalText(accountId: string, suffix: string): string | nul
 export function writeJournalText(accountId: string, suffix: string, value: string | null): void {
   const key = journalKey(accountId, suffix);
   try {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
-  } catch {
-    throw new Error('浏览器未能保存操作记录，请允许本地存储后再试');
+    const store = resolveBrowserStorage();
+    if (!store) throw new Error(STORAGE_BLOCKED);
+    if (value === null) store.removeItem(key);
+    else store.setItem(key, value);
+  } catch (error) {
+    throw error instanceof Error && error.message === STORAGE_BLOCKED
+      ? error
+      : new Error(STORAGE_BLOCKED, { cause: error });
   }
   window.dispatchEvent(new Event(JOURNAL_EVENT));
 }
@@ -99,10 +154,19 @@ export function parsePendingChat(text: string | null): PendingChat | null {
 export function createReceiptJournal(storage: JournalStorage, accountId: string) {
   const key = journalKey(accountId, 'receipts');
   function read(): Record<string, JournalEntry> {
-    const text = storage.getItem(key);
+    let text: string | null;
+    try {
+      text = storage.getItem(key);
+    } catch {
+      return {};
+    }
     if (!text) return {};
     if (text.length > 2_000_000) throw new Error('操作记录过大，请先核对未完成任务');
-    return obj(JSON.parse(text)) as Record<string, JournalEntry>;
+    try {
+      return obj(JSON.parse(text)) as Record<string, JournalEntry>;
+    } catch {
+      return {};
+    }
   }
   function put(id: string, entry: JournalEntry) {
     const entries = read();
@@ -114,7 +178,13 @@ export function createReceiptJournal(storage: JournalStorage, accountId: string)
     if (Object.keys(entries).length > 128) {
       throw new Error('操作记录已满，请先核对历史任务');
     }
-    storage.setItem(key, JSON.stringify(entries));
+    try {
+      storage.setItem(key, JSON.stringify(entries));
+    } catch (error) {
+      throw error instanceof Error && error.message === STORAGE_BLOCKED
+        ? error
+        : new Error(STORAGE_BLOCKED, { cause: error });
+    }
   }
   return {
     get: (taskId: string, callId: string) => read()[`${taskId}:${callId}`],
