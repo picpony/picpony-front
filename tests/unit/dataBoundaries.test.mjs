@@ -1961,7 +1961,7 @@ test('all five route handlers emit full SANDBOX_HEADERS (nosniff, SANDBOX_CSP, X
   }
 });
 
-test('next.config.ts hardens /_next/image and removes the raw /search-api rewrite; robots.ts blocks internal surfaces', () => {
+test('next.config.ts hardens /_next/image and removes the raw /search-api rewrite; robots.ts blocks internal surfaces while allowing share previews', () => {
   const images = structuredClone(nextConfig.images);
   assert.deepEqual(images.localPatterns, [{ pathname: '/api/v1/media/**', search: '' }]);
   assert.equal(images.maximumRedirects, 0);
@@ -1972,11 +1972,11 @@ test('next.config.ts hardens /_next/image and removes the raw /search-api rewrit
 
   const robotRules = robots();
   assert.equal(robotRules.rules.userAgent, '*');
-  assert.equal(robotRules.rules.allow, '/');
+  assert.deepEqual(robotRules.rules.allow, ['/', '/s/', '/api/v1/share-links/']);
+  assert.equal(robotRules.rules.disallow.includes('/s/'), false, '/s/ stays crawlable for share-link previews');
   assert.deepEqual(robotRules.rules.disallow, [
     '/_next/image',
     '/api/',
-    '/s/',
     '/admin',
     '/perf',
     '/settings',
