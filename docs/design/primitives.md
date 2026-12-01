@@ -297,13 +297,13 @@ PresenceList snapshots focus before the removal commit on every tier.
 - Preserve newer user focus over later dialog restoration.
 - PresenceBlock also accepts a fallback. Last-row removal, clear and undo must provide their landing in the relevant commit.
 
-DataTable owns its subgrid presence. It shares one column grid, switches to labelled pairs by container width, keeps departing rows in flow and holds an auto-track width until list replacement. Pass `listKey` from `usePagedRows` / `useShownListKey` so paging replaces rows rather than treating them as individual deletions, and pass `surface="dialog"` when hosted inside a modal.
+DataTable owns its subgrid presence. It shares one column grid, switches to labelled pairs by container width, keeps departing rows in flow and holds an auto-track width until list replacement. Its named `table` query container (`.m3-table-container`) is declared only under `@supports (grid-template-columns: subgrid)`, so Chrome 109–116 stay in the labelled narrow card-row layout. Pass `listKey` from `usePagedRows` / `useShownListKey` so paging replaces rows rather than treating them as individual deletions, and pass `surface="dialog"` when hosted inside a modal.
 
 ## Tooltips and action feedback
 
 IconButton derives its tooltip from its accessible label; other elements use `useTooltip`. Keep one bubble, hoverable under a pointer, and preserve the touch long-press cancellation/click-suppression rules. Links retain their native long-press menu.
 
-The first portal appearance uses `@starting-style`; later transitions reverse from the current pose. Native `title` is only a supplementary hint on text already shown, such as a truncated name.
+The first portal appearance uses `@starting-style` (falling back to a pre-paint closed pose when `CSSStartingStyleRule` is absent; see [Browser compatibility](../motion-system.md#browser-compatibility)); later transitions reverse from the current pose. Native `title` is only a supplementary hint on text already shown, such as a truncated name.
 
 Press feedback is `data-ripple` plus `state-layer`. Touch waits for the tap timeout, quick taps flush it and scrolling cancels it. Use an inner ripple host where clipping would otherwise remove the hit region.
 

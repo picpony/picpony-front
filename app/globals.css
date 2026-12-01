@@ -703,7 +703,8 @@ body {
    OKLCH), hue and chroma kept: a colour stays that colour and stays legible. A highlight is a
    tint of the chosen colour under the scheme's own ink, so neither scheme turns it into text on
    an opaque swatch it cannot be read on. Engines without relative colour keep the colour as
-   written. */
+   written; engines without `color-mix()` (Chrome 109–110) fall back to the pre-blended
+   `--rt-highlight-fallback` value emitted alongside `--rt-highlight`. */
 .bbcode-content [data-ink],
 .rich-text-content [data-ink] {
   color: var(--rt-ink);
@@ -716,13 +717,18 @@ body {
   }
 }
 
+.bbcode-content [data-highlight],
+.rich-text-content [data-highlight] {
+  background-color: var(--rt-highlight-fallback);
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
 @supports (background-color: color-mix(in oklab, red 35%, transparent)) {
   .bbcode-content [data-highlight],
   .rich-text-content [data-highlight] {
     background-color: color-mix(in oklab, var(--rt-highlight) 35%, transparent);
-    border-radius: 2px;
-    box-decoration-break: clone;
-    -webkit-box-decoration-break: clone;
   }
 }
 
@@ -1679,6 +1685,14 @@ html[data-motion='custom'][data-motion-overlay='reduced'] [data-motion-spring='o
       border-color var(--duration-spring-fast-effects) var(--ease-spring-effects),
       box-shadow var(--duration-spring-fast-effects) var(--ease-spring-effects),
       background-color var(--duration-spring-fast-effects) var(--ease-spring-effects);
+  }
+
+  /* Tailwind v4 preflight styles `::placeholder` with `color-mix()` (Chrome 111+), leaving
+     raw inputs at full `currentColor` on Chrome 109. Supplying the owned variant role in
+     `base` keeps any unstyled field legible while `placeholder:*` utilities and `.m3-field`
+     still win outright. */
+  ::placeholder {
+    color: var(--md-sys-color-on-surface-variant);
   }
 
   /* The same fallback for anything else that takes keyboard focus and names no transition of
@@ -5072,11 +5086,29 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
   border-start-end-radius: var(--radius-xs);
 }
 
-/* `DataTable`'s header row exists only in its wide layout; below that width it is not
-   displayed but is still the run's first row as far as the sibling rules can tell, so
-   the first data row is given the run's opening shape (and no seam above it) here. The
-   width is the table's own `@2xl` container step. */
+/* `DataTable`'s wide grid relies on `grid-template-columns: subgrid` (Chrome 117+); engines
+   without subgrid skip the named `table` query container so every `@2xl/table:*` query
+   evaluates false and rows remain in the labelled narrow card layout. */
+@supports (grid-template-columns: subgrid) {
+  .m3-table-container {
+    container: table / inline-size;
+  }
+}
+
+/* `DataTable`'s header row exists only in its wide layout; below that width (or where
+   subgrid is absent and the `table` container is never established) it is not displayed
+   but is still the run's first row as far as the sibling rules can tell, so the first data
+   row is given the run's opening shape (and no seam above it) here. The width is the
+   table's own `@2xl` container step. */
 @container table (width < 42rem) {
+  [data-table-header] + .m3-row {
+    margin-top: 0;
+    border-start-start-radius: var(--radius-lg);
+    border-start-end-radius: var(--radius-lg);
+  }
+}
+
+@supports not (grid-template-columns: subgrid) {
   [data-table-header] + .m3-row {
     margin-top: 0;
     border-start-start-radius: var(--radius-lg);
@@ -5098,6 +5130,30 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
 .sidebar-run > .sidebar-row:nth-last-child(1 of .sidebar-row) {
   border-end-start-radius: var(--radius-lg);
   border-end-end-radius: var(--radius-lg);
+}
+
+/* Chrome 109–110 lack `An+B of S` selector filtering (Chrome 111+). Gate the `:has()` / sibling
+   equivalents behind `@supports not selector(...)` so Chrome 111+ pays zero `:has()` cost. */
+@supports not selector(:nth-child(1 of .a)) {
+  .m3-row:not(:has(~ .m3-row)) {
+    border-end-start-radius: var(--radius-lg);
+    border-end-end-radius: var(--radius-lg);
+  }
+
+  .sidebar-run > .sidebar-row {
+    border-start-start-radius: var(--radius-lg);
+    border-start-end-radius: var(--radius-lg);
+  }
+
+  .sidebar-run > .sidebar-row ~ .sidebar-row {
+    border-start-start-radius: var(--radius-xs);
+    border-start-end-radius: var(--radius-xs);
+  }
+
+  .sidebar-run > .sidebar-row:not(:has(~ .sidebar-row)) {
+    border-end-start-radius: var(--radius-lg);
+    border-end-end-radius: var(--radius-lg);
+  }
 }
 
 /* ---------------------------------------------------------------------------

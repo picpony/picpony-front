@@ -23,7 +23,7 @@ Use the role's token. The radius scale is 0 / 4 / 8 / 12 / 16 / 20 / 28 / 32 / 4
 
 A docked drawer has no rounded docking edge. Use explicit steps rather than bare `rounded`. Skeletons inherit the replaced object's radius. Keep the Hero target radius consistent with `HERO_TARGET_RADIUS_PX`.
 
-A grouped run — a list's rows, a drawer section's rows — takes `rounded-lg` on its own outer ends and `rounded-xs` on every seam inside. It is one block of material cut apart, not a stack of capsules: `.m3-row` for lists, `.sidebar-run` for the drawer.
+A grouped run — a list's rows, a drawer section's rows — takes `rounded-lg` on its own outer ends and `rounded-xs` on every seam inside. It is one block of material cut apart, not a stack of capsules: `.m3-row` for lists, `.sidebar-run` for the drawer. Chrome 111+ matches the outer ends with positional `of` selectors; an `@supports not selector(:nth-child(1 of .a))` fallback in `app/globals.css` preserves those corners on Chrome 109–110.
 
 ### Nested surfaces
 

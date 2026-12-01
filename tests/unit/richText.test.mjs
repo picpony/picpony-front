@@ -34,7 +34,7 @@ test('the original front end’s alignment and highlight render, and a colour is
   );
   assert.equal(
     bb.bbcodeToSafeHtml('[bg=rgba(216, 68, 147, 0.5)]mark[/bg]'),
-    '<p><span data-highlight="" style="--rt-highlight:rgba(216, 68, 147, 0.5);">mark</span></p>',
+    '<p><span data-highlight="" style="--rt-highlight:rgba(216, 68, 147, 0.5);--rt-highlight-fallback:rgba(216, 68, 147, 0.175);">mark</span></p>',
   );
   /* The editor is handed one span per run, carrying both. */
   assert.equal(
@@ -60,6 +60,45 @@ test('a colour is a colour: functional forms pass, a bare function name and anyt
     assert.equal(bb.safeColor(value), null, value);
   }
   assert.equal(bb.bbcodeToSafeHtml('[color=rgba]lost colour[/color]'), '<p>lost colour</p>');
+});
+
+test('[data-highlight] emits a pre-blended 35%-alpha fallback across all safeColor formats for Chrome 109', () => {
+  const cases = [
+    ['#f0a', 'rgba(255, 0, 170, 0.35)'],
+    ['#f0a8', 'rgba(255, 0, 170, 0.1867)'],
+    ['#d84493', 'rgba(216, 68, 147, 0.35)'],
+    ['#d8449380', 'rgba(216, 68, 147, 0.1757)'],
+    ['#d84493ff', 'rgba(216, 68, 147, 0.35)'],
+    ['#d8449300', 'rgba(216, 68, 147, 0)'],
+    ['yellow', 'rgba(255, 255, 0, 0.35)'],
+    ['ReBeCcApUrPlE', 'rgba(102, 51, 153, 0.35)'],
+    ['cornflowerblue', 'rgba(100, 149, 237, 0.35)'],
+    ['transparent', 'rgba(0, 0, 0, 0)'],
+    ['rgb(255, 235, 59)', 'rgba(255, 235, 59, 0.35)'],
+    ['rgba(216, 68, 147, 0.5)', 'rgba(216, 68, 147, 0.175)'],
+    ['rgb(216 68 147 / 50%)', 'rgba(216, 68, 147, 0.175)'],
+    ['rgb(100%, 0%, 50%)', 'rgba(255, 0, 128, 0.35)'],
+    ['hsl(120deg, 50%, 50%)', 'rgba(64, 191, 64, 0.35)'],
+    ['hsla(120, 50%, 50%, .5)', 'rgba(64, 191, 64, 0.175)'],
+    ['hsl(240 100% 50% / 50%)', 'rgba(0, 0, 255, 0.175)'],
+    ['hsl(0, 100%, 50%)', 'rgba(255, 0, 0, 0.35)'],
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(bb.highlightFallback(input), expected, input);
+    assert.equal(
+      bb.bbcodeToSafeHtml(`[bg=${input}]x[/bg]`),
+      `<p><span data-highlight="" style="--rt-highlight:${input};--rt-highlight-fallback:${expected};">x</span></p>`,
+      input,
+    );
+  }
+  for (const unknown of ['notacolor', 'constructor', 'toString', '#12345', 'rgb(1, 2)', 'rgb(1, 2, 3 / 0.5)']) {
+    assert.equal(bb.highlightFallback(unknown), 'transparent', unknown);
+  }
+  assert.equal(
+    bb.bbcodeToSafeHtml('[bg=notacolor]x[/bg]'),
+    '<p><span data-highlight="" style="--rt-highlight:notacolor;--rt-highlight-fallback:transparent;">x</span></p>',
+  );
+  assert.equal(bb.bbcodeToSafeHtml('[bg=red;position:fixed]x[/bg]'), '<p>x</p>');
 });
 
 test('pictures: responsive sources from the hook, a zoom button outside links, lazy and marked loading', () => {

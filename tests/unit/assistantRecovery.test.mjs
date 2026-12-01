@@ -237,6 +237,19 @@ test('route allowlist, bounded drafts and redaction preserve the account boundar
   }
   assert.equal(assistantHref('/pic/123'), '/pic/123');
   assert.equal(assistantHref('/settings?tab=account'), '/settings?tab=account');
+  const sizeDescriptor = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, 'size');
+  delete URLSearchParams.prototype.size;
+  try {
+    assert.equal(
+      assistantHref('/settings?tab=account'),
+      '/settings?tab=account',
+      'Chrome 109 lacks URLSearchParams.prototype.size',
+    );
+    assert.equal(assistantHref('/search?q=pony&page=2'), '/search?q=pony&page=2');
+    assert.equal(assistantHref('/pic/123'), '/pic/123');
+  } finally {
+    if (sizeDescriptor) Object.defineProperty(URLSearchParams.prototype, 'size', sizeDescriptor);
+  }
   assert.equal(parsePendingChat(JSON.stringify({ requestId: 'id', message: 'x'.repeat(2001) })), null);
   assert.equal(
     parseExchange(JSON.stringify({ requestId: 'stable-id', coins: 3, pointsPerCoin: 2 })),

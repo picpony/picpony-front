@@ -34,6 +34,8 @@ Exact versions and script definitions are in [package.json](package.json).
 | `bun run architecture:check` | After changing import directions between `lib/`, `components/` and `app/` |
 | `bun run colors:write`, `bun run motion:write`, `bun run emoji:write`, `bun run icons:write` | Regenerate owned output; never hand-edit it (`colors`, `motion`, `emoji`, `icons` run read-only checks) |
 | `bun run test:hero`, `bun run test:overlays` | After changing image detail, Hero or overlays |
+| `bun run compat:audit` | After `bun run build` to verify emitted CSS/JS and inline boot scripts against Chrome 109 |
+| `bun run test:compat`, `bun run test:motion` | Chrome 109 compatibility (including JS-fallback emulation) and motion browser regressions |
 | `bun run net:audit` | After changing screen reads or prefetch |
 | `bun run test:browser`, `bun run test:profile-gallery`, `bun run test:card-video` | Production route, profile-gallery and video-card browser regressions |
 | `bun run test:favorites`, `bun run test:security`, `bun run test:sanitize` | Favourites, BBCode/HTML security and sanitizer browser checks |

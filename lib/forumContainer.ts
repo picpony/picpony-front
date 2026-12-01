@@ -46,7 +46,14 @@ import {
   HERO_REVERSE_MIN_DURATION_MS,
   HERO_REVERSE_TRAVEL_RATIO,
 } from '@/lib/hero/constants';
-import { FLIGHT_SPRING, springDurationMs, springEase, springToLinear } from '@/lib/spring';
+import {
+  FLIGHT_SPRING,
+  SPRING_BEZIER,
+  springDurationMs,
+  springEase,
+  springToLinear,
+  supportsLinearEasing,
+} from '@/lib/spring';
 
 /** A rectangle, in the overlay's coordinates (px). */
 export interface Box {
@@ -63,8 +70,17 @@ export type Radii = readonly [number, number, number, number];
  *  settle time, the flight's own (`HERO_DURATIONS`). */
 export const FORUM_TRANSFORM_MS = springDurationMs(FLIGHT_SPRING);
 
-/** Its shape: the layout spring, as a Web Animations easing for the legs' keyframes. */
-export const FORUM_TRANSFORM_EASING = springToLinear(FLIGHT_SPRING);
+/**
+ * Its shape: the flight spring as a browser-compatible Web Animations easing.
+ * Returns `linear()` when supported, or the monotone `SPRING_BEZIER.effects` fit on Chrome 109
+ * so no caller can hand raw `linear()` to WAAPI.
+ */
+export function forumTransformEasing(): string {
+  return supportsLinearEasing() ? springToLinear(FLIGHT_SPRING) : SPRING_BEZIER.effects;
+}
+
+/** Browser-compatible flight-spring easing (matches `REVEAL_EASING` in `lib/hero/constants.ts`). */
+export const FORUM_TRANSFORM_EASING = forumTransformEasing();
 
 /** Progress over a leg's own time, `t ∈ [0, 1]` → `[0, 1]`: the closed form the easing samples. */
 export const forumTransformProgress = springEase(FLIGHT_SPRING);

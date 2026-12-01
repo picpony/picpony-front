@@ -45,7 +45,7 @@ The host names a type role: post body `body-l`, reply `body-m`. Keep first/last-
 ### Colour, media and links
 
 - Writer-selected colour uses `data-ink` and `--rt-ink`, with stylesheet lightness adjustment under `@supports`; never direct inline `color`.
-- Background highlights use `data-highlight` at the shared mix.
+- Background highlights use `data-highlight`, `--rt-highlight` and a pre-blended `--rt-highlight-fallback` (35% of the input alpha) for Chrome 109, upgraded by `color-mix(in oklab, ...)` under `@supports`.
 - Supported uploaded images use the optimizer, load lazily and retain a placeholder until `complete && naturalWidth > 0`.
 - An image outside a link is a real `.rt-image` button opening `PicLightbox`. Inside a link, the link owns activation.
 - Canonical in-app PicPony links route through `lib/richTextLinks.ts`; external links open separately.

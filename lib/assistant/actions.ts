@@ -77,7 +77,8 @@ export function assistantHref(value: unknown): string | null {
       const v = url.searchParams.get(key);
       if (v && v.length <= 800) params.set(key, v);
     }
-    return url.pathname + (params.size ? `?${params}` : '');
+    const query = params.toString();
+    return url.pathname + (query ? `?${query}` : '');
   } catch {
     return null;
   }

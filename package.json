@@ -7,7 +7,7 @@
   },
   "browserslist": [
     "chrome 109",
-    "edge 111",
+    "edge 109",
     "firefox 111",
     "safari 16.4"
   ],
@@ -57,6 +57,7 @@
     "test:editor": "node tests/browser/run.mjs --editor",
     "test:compat": "node tests/browser/run.mjs --compat",
     "test:motion": "node tests/browser/run.mjs --motion",
+    "compat:audit": "node scripts/audit/compatAudit.mjs",
     "net:audit": "node scripts/audit/netAudit.mjs",
     "net:scroll": "node scripts/audit/netAuditScroll.mjs",
     "net:tabs": "node scripts/audit/netAuditTabHeight.mjs",

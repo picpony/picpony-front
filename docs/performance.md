@@ -4,13 +4,13 @@ React Compiler constraints and the repository's measurement tools. Dependency up
 
 ## Browser support
 
-Chrome 109 is the minimum Chrome target. `package.json` retains Next's other browser targets. Next's Lightning CSS pass handles nesting, static colour fallbacks and prefixes using that Browserslist; Tailwind's separate optimizer is disabled so it cannot lower CSS against a different target first.
+Chrome 109 and Edge 109 are the minimum Chromium targets (matching the last release supported on Windows 7/8). `package.json` retains Next's Firefox 111 and Safari 16.4 targets. Next's Lightning CSS pass handles nesting, static colour fallbacks and prefixes using that Browserslist; Tailwind's separate optimizer is disabled so it cannot lower CSS against a different target first.
 
 `scripts/build/postcssChrome109.cjs` guards Tailwind's registrations that omit an initial value. Chrome 109 otherwise invalidates empty `var()` fallbacks, breaking rings and filters. On that browser the same properties are reset in Tailwind's lowest layer to preserve their non-inheriting behaviour. Modern browsers keep the registrations.
 
 Runtime alpha colours use the [owned RGB channels](design/colour.md#alpha-and-disabled-content). Dynamic animation and mask values follow [Motion system](motion-system.md#browser-compatibility) and [CSS verification](css-traps.md#inline-masks). View Transitions retain the existing immediate theme-change fallback when the API is absent; scroll-following retains its event-driven fallback.
 
-Use a real browser executable for compatibility checks. Changing only the user agent does not test CSS or API support. After `bun run build`, set `PICPONY_BROWSER` to its absolute executable path and run `bun run test:compat`, `bun run test:browser`, `bun run test:hero` and `bun run test:overlays`. Omit it for the usual Edge test run. All business traffic uses the existing fixtures.
+After `bun run build`, run `bun run compat:audit` to verify every emitted CSS/JS chunk, static browser script and inline boot script against Chrome 109 syntax and API rules. For browser verification, run `bun run test:compat` (which includes an emulated Chrome 109 JS-fallback pass on Edge CI) and `bun run test:motion`. For full Blink 109 CSS engine checks, set `PICPONY_BROWSER` to a real Chrome 109 executable's absolute path and run `bun run test:compat`, `bun run test:browser`, `bun run test:hero` and `bun run test:overlays`. Changing only the user agent does not test CSS or API support. All business traffic uses the existing fixtures.
 
 ## React Compiler
 

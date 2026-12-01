@@ -28,7 +28,13 @@ Tailwind 4 implements `space-y-*` with low-specificity child margins. A child's 
 
 ## Inline masks
 
-Inline styles bypass Lightning CSS. Use `maskProperty` from `lib/maskStyle.ts` for runtime mask image, size, position and repeat writes; Chrome 109 needs the prefixed family. Restore the same properties after a transition. Stylesheet masks receive prefixes from the build.
+Inline styles bypass Lightning CSS. Use `maskProperty` from `lib/maskStyle.ts` for runtime mask image, size, position and repeat writes; Chrome 109 needs the prefixed family. Static JSX `style` objects may instead set both `maskImage` and `WebkitMaskImage` directly so SSR and Chrome 109 stay aligned. Restore the same properties after a transition. Stylesheet masks receive prefixes from the build.
+
+## Selector list filtering and subgrid
+
+`:nth-child(An+B of S)` and `:nth-last-child(An+B of S)` require Chrome 111+ and are not lowered by Lightning CSS. Pair every `of S` rule with an `@supports not selector(:nth-child(1 of .a))` fallback (using `:not(:has(~ ...))` or general-sibling resets) so Chrome 109–110 keep outer corners while Chrome 111+ avoids `:has()` invalidation.
+
+`grid-template-columns: subgrid` requires Chrome 117+. Declare any named query container that activates subgrid utilities (such as `.m3-table-container` for `@container table`) exclusively inside `@supports (grid-template-columns: subgrid)`, and mirror its narrow-layout rules under `@supports not (grid-template-columns: subgrid)`.
 
 ## Whitespace
 
@@ -38,4 +44,4 @@ Inspect the parent's display and white-space context before removing `{' '}`. Do
 
 ## Verification
 
-Run `bun run build` for CSS changes, inspect the emitted selector, then check the affected layout in the browser. Follow the relevant [primitive](design/primitives.md), [colour](design/colour.md) and [surface](design/surfaces.md) contracts.
+Run `bun run build` and `bun run compat:audit` for CSS changes, inspect the emitted selector, then check the affected layout in the browser. Follow the relevant [primitive](design/primitives.md), [colour](design/colour.md) and [surface](design/surfaces.md) contracts.

@@ -103,6 +103,9 @@ jobs:
           NEXT_PUBLIC_BUILD_ID: ${{ github.sha }}
         run: bun run build
 
+      - name: Chrome 109 bundle compatibility
+        run: bun run compat:audit
+
       # `next build` alone is not a deployment: the standalone trace leaves out `.next/static` and
       # `public/`. The script copies both in and writes `run.sh` and a README, so
       # `dist/picpony-front-linux-x64/` is the whole thing.

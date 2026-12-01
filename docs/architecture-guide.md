@@ -53,7 +53,8 @@ Choose checks for the affected area; run `bun run check` before every commit.
 | Area | Command |
 | --- | --- |
 | Dependency directions | `bun run architecture:check` |
-| Production build and lazy loading | `bun run build`, `bun run perf:weight` |
+| Production build and lazy loading | `bun run build`, `bun run compat:audit`, `bun run perf:weight` |
+| Browser compatibility and motion | `bun run test:compat`, `bun run test:motion` |
 | Drawer gestures | `bun run test:drawer` |
 | Tabs, scroll and Back | `bun run net:tabs`, `bun run net:tabnav` |
 | Controls and screen interaction | `bun run test:ui`, `bun run test:browser`, `bun run test:profile-gallery`, `bun run test:card-video` |

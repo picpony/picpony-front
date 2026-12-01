@@ -32,7 +32,7 @@ def run():
                           }
                         }
                         for (const property of el.style) {
-                          if (!['color', 'background-color', 'text-align', '--rt-ink', '--rt-highlight'].includes(property)) {
+                          if (!['color', 'background-color', 'text-align', '--rt-ink', '--rt-highlight', '--rt-highlight-fallback'].includes(property)) {
                             throw new Error('Injected style: ' + input);
                           }
                         }

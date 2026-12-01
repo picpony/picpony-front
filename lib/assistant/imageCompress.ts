@@ -262,7 +262,8 @@ interface DecodedImage {
 async function decodeImageFile(file: File): Promise<DecodedImage> {
   if (typeof createImageBitmap === 'function') {
     try {
-      const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      /* EXIF orientation is honored by default in Chrome 109 and newer; avoid Chrome 112+'s `from-image`. */
+      const bitmap = await createImageBitmap(file);
       return {
         width: bitmap.width,
         height: bitmap.height,
@@ -270,7 +271,7 @@ async function decodeImageFile(file: File): Promise<DecodedImage> {
         close: () => bitmap.close(),
       };
     } catch {
-      /* Fall back to HTMLImageElement below for engines rejecting `imageOrientation` or codec edge cases. */
+      /* Fall back to HTMLImageElement below for codec or decode edge cases. */
     }
   }
   const objectUrl = URL.createObjectURL(file);

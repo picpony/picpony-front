@@ -359,10 +359,12 @@ export default async function RootLayout({
             `:not([data-motion])` rule could never match. "The OS asks for less and nothing
             asks for even less than that." One blunt rule rather than a copy of the tier
             block: without JS there is no hero flight, shared axis or theme wipe to degrade,
-            so what is left to stop is the CSS. And no splash: there is no mark to write on
-            without a script, so holding the page back would hold it for nothing. */}
+            so what is left to stop is the CSS. And no splash or held footer: there is no
+            mark to write on and no hold controller without a script, so holding the page or
+            footer back would hold it for nothing (also covers engines without `@media
+            (scripting: none)` such as Chrome 109–119). */}
         <noscript>
-          <style>{`@media (prefers-reduced-motion: reduce){html[data-motion='standard'] *,html[data-motion='standard'] *::before,html[data-motion='standard'] *::after{animation-duration:1ms!important;animation-delay:0ms!important;transition-duration:1ms!important;transition-delay:0ms!important}}.app-splash{display:none!important}`}</style>
+          <style>{`@media (prefers-reduced-motion: reduce){html[data-motion='standard'] *,html[data-motion='standard'] *::before,html[data-motion='standard'] *::after{animation-duration:1ms!important;animation-delay:0ms!important;transition-duration:1ms!important;transition-delay:0ms!important}}.app-splash{display:none!important}.page-chrome[data-page-held]{opacity:1!important;visibility:visible!important}`}</style>
         </noscript>
         {/* `type` spelled out on both: something in the document (Next's SSR stream or, more
             likely, a script-management extension) hands the server HTML a

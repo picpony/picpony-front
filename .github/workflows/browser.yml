@@ -116,6 +116,9 @@ jobs:
       - name: Routes and profiles
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bun run test:browser
+      - name: Browser compatibility
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bun run test:compat
       # Review P6-O12: its own cases (the profile gallery's grid, paging and empty states) only ran
       # as a module the hero suite imports.
       - name: Profile gallery
