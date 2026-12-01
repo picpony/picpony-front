@@ -19,6 +19,7 @@ import { forumTeaser } from '@/lib/forumText';
 import { formatCompactDate, formatCount, formatDate, formatDateTime } from '@/lib/format';
 import { useNow } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { cn, getAssetUrl } from '@/lib/utils';
 
 /**
@@ -126,7 +127,7 @@ function ForumRow({ post, token, now }: { post: ForumPost; token: string | null;
             alt=""
             width={56}
             height={56}
-            sizes="56px"
+            sizes={MEDIA_SIZES.micro}
             /* 56dp and an 8dp corner (`ListTokens.ItemLeadingImageWidth` / `-ExpressiveShape`):
                a list image, not a card. Decorative here — the title names the row. */
             className="size-14 rounded-sm object-cover"

@@ -11,6 +11,8 @@ import { useFolderLongPress } from '@/lib/favoritesSelection';
 import { rememberFolderOrigin, warmFolderTransit } from '@/lib/folderTransit';
 import { ANIMATED_MAX_DENSITY, cardImageSource, imageFormatOf, isAnimatedImage } from '@/lib/imageLoader';
 import { estimateCardWidth, MASONRY_CARD_SIZES } from '@/lib/masonry';
+import { IMAGE_QUALITY, shouldBypassGalleryOptimizer, type GalleryImageSize } from '@/lib/mediaSize';
+import { useGalleryImageSize } from '@/lib/mediaSizeStore';
 import { useMounted } from '@/lib/overlay';
 import { prefetchRoutePayload } from '@/lib/routePayload';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
@@ -39,12 +41,13 @@ export function folderCoverSource(
   image: PonyImage | undefined,
   spoilered: boolean,
   targetWidth?: number,
+  size?: GalleryImageSize,
 ): string | null {
   if (!image || spoilered) return null;
   const format = imageFormatOf(image);
   if (format === 'WEBM' || format === 'MP4') return null;
   const animated = isAnimatedImage(image, format);
-  return cardImageSource(image, { animated, targetWidth }) || null;
+  return cardImageSource(image, { animated, targetWidth, size }) || null;
 }
 
 export interface FolderCardSelection {
@@ -97,15 +100,20 @@ export const FolderCard = memo(function FolderCard({
 }) {
   const router = useRouter();
   const mounted = useMounted();
+  const gallerySize = useGalleryImageSize();
   const spoilers = useSpoilerMatch(cover?.tags);
   const format = cover ? imageFormatOf(cover) : '';
   const animated = cover ? isAnimatedImage(cover, format) : false;
+  const bypassOptimizer = shouldBypassGalleryOptimizer(animated, gallerySize);
+  const useProxyThumb = gallerySize !== 'large';
   const animatedTargetWidth =
     animated && mounted
       ? estimateCardWidth(window.innerWidth) * Math.min(window.devicePixelRatio || 1, ANIMATED_MAX_DENSITY)
       : undefined;
   const waitingForAnimatedRendition = animated && !mounted && spoilers.length === 0;
-  const src = waitingForAnimatedRendition ? '' : folderCoverSource(cover, spoilers.length > 0, animatedTargetWidth);
+  const src = waitingForAnimatedRendition
+    ? ''
+    : folderCoverSource(cover, spoilers.length > 0, animatedTargetWidth, gallerySize);
   const name = folderLabel(folder);
   const linkRef = useRef<HTMLAnchorElement>(null);
   const checkboxRef = useRef<HTMLButtonElement>(null);
@@ -149,7 +157,17 @@ export const FolderCard = memo(function FolderCard({
     event.preventDefault();
     const card = event.currentTarget.closest<HTMLElement>('[data-folder-card]');
     const seed =
-      cover && src ? { id: cover.id, src, width: cover.width || 1, height: cover.height || 1, animated } : undefined;
+      cover && src
+        ? {
+            id: cover.id,
+            src,
+            width: cover.width || 1,
+            height: cover.height || 1,
+            animated,
+            unoptimized: bypassOptimizer,
+            proxyThumb: useProxyThumb,
+          }
+        : undefined;
     if (card) rememberFolderOrigin(href, card, seed);
     router.push(href, { scroll: false });
   };
@@ -192,9 +210,9 @@ export const FolderCard = memo(function FolderCard({
               alt=""
               fill
               sizes={MASONRY_CARD_SIZES}
-              quality={82}
-              unoptimized={animated}
-              proxyThumb
+              quality={IMAGE_QUALITY}
+              unoptimized={bypassOptimizer}
+              proxyThumb={useProxyThumb}
               className="object-cover"
             />
           ) : coverPending || waitingForAnimatedRendition ? (

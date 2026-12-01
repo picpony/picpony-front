@@ -8,6 +8,7 @@ import Card from '@/components/Card';
 import FadeInImage from '@/components/FadeInImage';
 import { shareHref, type ShareTarget } from '@/lib/api/messages';
 import { ICON } from '@/lib/icons';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { shareThumbSrc } from './messageText';
 
 /**
@@ -59,7 +60,7 @@ export default function ShareCard({ target }: { target: ShareTarget; own?: boole
               src={thumb}
               alt={`图片 #${target.imageId}`}
               fill
-              sizes="224px"
+              sizes={MEDIA_SIZES.shareCard}
               resilient
               proxyThumb
               className="object-cover"

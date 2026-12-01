@@ -9,6 +9,7 @@ import {
 import { HERO_GALLERY_ANCHOR_SELECTOR } from './constants';
 import { motionTier } from '@/lib/appearance';
 import { isVideoMediaUrl, toCurrentImageLine } from '@/lib/imageLoader';
+import { detailImageSource, galleryVideoSource, microImageSource, originalMediaSource } from '@/lib/mediaSize';
 import { derpiVideoPosterUrl } from '@/lib/videoFormat';
 import {
   findImageHeroThumbnail,
@@ -87,9 +88,7 @@ const MAX_WARMED_DETAIL_FRAMES = 4;
  * The same URL becomes the step's `previewSrc`, so it is one fetch for two consumers.
  */
 function previewRungFor(image: ImagePreview): string {
-  return (
-    image.representations?.medium || image.representations?.large || image.representations?.full || image.view_url || ''
-  );
+  return detailImageSource(image, 'medium');
 }
 
 /**
@@ -100,7 +99,7 @@ function previewRungFor(image: ImagePreview): string {
  * repeated on every arrival beside a video.
  */
 function isVideoRecord(image: ImagePreview): boolean {
-  const source = image.representations?.full || image.view_url || '';
+  const source = originalMediaSource(image);
   const format = (image.format || source.split(/[?#]/)[0].split('.').pop() || '').toUpperCase();
   return format === 'WEBM' || format === 'MP4';
 }
@@ -182,18 +181,7 @@ export function prepareImageHero(
       visual?.currentSrc ||
       visual?.getAttribute('src') ||
       previewSrcOverride ||
-      (mediaType === 'video'
-        ? image.representations?.thumb ||
-          image.representations?.thumb_small ||
-          image.representations?.thumb_tiny ||
-          image.representations?.small ||
-          image.representations?.full
-        : image.representations?.small) ||
-      image.representations?.thumb ||
-      image.representations?.small ||
-      image.representations?.full ||
-      image.view_url ||
-      '',
+      (mediaType === 'video' ? galleryVideoSource(image) : microImageSource(image)),
   );
   if (captured && mediaType === 'image' && previewSrc) rememberPressFrame(image.id, previewSrc, captured);
   const rect = getHeroRect(source);
@@ -234,7 +222,7 @@ export function prepareImageHeroStep(image: ImagePreview): ImageHeroSnapshot {
       toCurrentImageLine(
         [image.representations?.thumb, image.representations?.small].find((u) => u && !isVideoMediaUrl(u)) || '',
       ))
-    : toCurrentImageLine(previewRungFor(image) || image.representations?.small || '');
+    : toCurrentImageLine(previewRungFor(image) || microImageSource(image));
   const previewSrc = normalizeHeroSrc(
     (usedWarmed ? warmed!.src : undefined) || visual?.currentSrc || visual?.getAttribute('src') || fallback,
   );

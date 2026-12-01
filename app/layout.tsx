@@ -8,12 +8,13 @@ import { AuthProvider } from '@/components/AuthModal';
 import { ToastContainer } from '@/components/Toast';
 import RippleLayer from '@/components/RippleLayer';
 import SplashScreen from '@/components/SplashScreen';
-import { ImageLineProvider, SpoilerTagsProvider } from '@/components/ImageLineProvider';
+import { ImageLineProvider, MediaSizeProvider, SpoilerTagsProvider } from '@/components/ImageLineProvider';
 import ServiceWorker from '@/components/ServiceWorker';
 import SettingsSync from '@/components/SettingsSync';
 import TagSubscriptionSync from '@/components/subscriptions/TagSubscriptionSync';
 import VisitorTracker from '@/components/VisitorTracker';
 import { COOKIE_KEYS } from '@/lib/constants';
+import { parseDetailImageSize, parseGalleryImageSize } from '@/lib/mediaSize';
 import { parseSidebarMode } from '@/lib/sidebarMode';
 import {
   MOTION_SPEEDS,
@@ -265,6 +266,10 @@ export default async function RootLayout({
      mismatch React does not patch, fifty downloads through the line the policy forbids, and a
      degrade ladder reasoning about URLs that were not in the DOM. See `lib/imageLine.server.ts`. */
   const imageLine = ssrImageLine(routePolicy, cookieStore.get(COOKIE_KEYS.imageLine)?.value);
+  const mediaSizes = {
+    gallery: parseGalleryImageSize(cookieStore.get(COOKIE_KEYS.galleryImageSize)?.value),
+    detail: parseDetailImageSize(cookieStore.get(COOKIE_KEYS.detailImageSize)?.value),
+  };
   const motion = MOTION_TIERS.includes(motionCookie ?? '') ? motionCookie! : 'standard';
   const speedCookie = cookieStore.get(COOKIE_KEYS.motionSpeed)?.value;
   const motionSpeed = MOTION_SPEEDS.find((speed) => speed === speedCookie) ?? 'default';
@@ -390,26 +395,28 @@ export default async function RootLayout({
       <body className="h-full flex flex-col overflow-hidden">
         {entrance !== 'off' && entranceTier === 'standard' && !maintenanceLocked && <SplashScreen />}
         <ImageLineProvider value={imageLine}>
-          <SpoilerTagsProvider value={spoilerTags}>
-            <AuthProvider>
-              {maintenanceLocked ? (
-                /* Neither the page nor the image slot is rendered, so no route starts a read
-                   the backend is refusing. */
-                <MaintenanceScreen message={maintenance.message} />
-              ) : (
-                <AppLayout
-                  initialSidebarMode={sidebarMode}
-                  initialScheme={effectiveDarkMode ? 'dark' : 'light'}
-                  initialPalette={paletteId}
-                  devBannerVisible={devBannerVisible}
-                  maintenance={maintenance.active}
-                  overlay={imageDetail}
-                >
-                  {children}
-                </AppLayout>
-              )}
-            </AuthProvider>
-          </SpoilerTagsProvider>
+          <MediaSizeProvider value={mediaSizes}>
+            <SpoilerTagsProvider value={spoilerTags}>
+              <AuthProvider>
+                {maintenanceLocked ? (
+                  /* Neither the page nor the image slot is rendered, so no route starts a read
+                     the backend is refusing. */
+                  <MaintenanceScreen message={maintenance.message} />
+                ) : (
+                  <AppLayout
+                    initialSidebarMode={sidebarMode}
+                    initialScheme={effectiveDarkMode ? 'dark' : 'light'}
+                    initialPalette={paletteId}
+                    devBannerVisible={devBannerVisible}
+                    maintenance={maintenance.active}
+                    overlay={imageDetail}
+                  >
+                    {children}
+                  </AppLayout>
+                )}
+              </AuthProvider>
+            </SpoilerTagsProvider>
+          </MediaSizeProvider>
         </ImageLineProvider>
         <ToastContainer />
         <RippleLayer />

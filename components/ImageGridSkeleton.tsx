@@ -67,10 +67,9 @@ export default function ImageGridSkeleton({
                   alt=""
                   width={seedW}
                   height={seedH}
-                  quality={82}
                   sizes={MASONRY_CARD_SIZES}
-                  unoptimized={Boolean(seedCover.animated)}
-                  proxyThumb
+                  unoptimized={Boolean(seedCover.unoptimized ?? seedCover.animated)}
+                  proxyThumb={seedCover.proxyThumb ?? true}
                   eager
                   shimmer={false}
                   className={seedCroppedTall ? 'size-full object-cover object-top' : 'size-full object-cover'}

@@ -19,6 +19,7 @@ import { getHeroMediaResponsiveSizes } from '@/lib/hero/geometry';
 import { HERO_PREVIEW_FALLBACK_MS } from '@/lib/hero/constants';
 import { isDetailFinalOptimized, shouldBypassImageOptimization } from '@/lib/detailFinalSource';
 import { getRawImageUrl, resolveNextAttempt, type ImageTier, type LoadAttempt } from '@/lib/imageLoader';
+import { IMAGE_QUALITY } from '@/lib/mediaSize';
 import { IMAGE_CDN_BASE, IMAGE_WORKER_BASE } from '@/lib/constants';
 import { SPRING_MS } from '@/lib/spring';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
@@ -426,7 +427,7 @@ export default function DetailImage({
       width: Math.max(1, width),
       height: Math.max(1, height),
       sizes: responsiveSizes,
-      quality: 82,
+      quality: IMAGE_QUALITY,
       loading: 'eager',
       unoptimized: shouldBypassImageOptimization(finalSrc),
     });
@@ -598,7 +599,7 @@ export default function DetailImage({
           width={Math.max(1, width)}
           height={Math.max(1, height)}
           sizes={responsiveSizes}
-          quality={82}
+          quality={IMAGE_QUALITY}
           loading="eager"
           // A confirmed detail route owns the final image request even while
           // its preview is still the visual authority. Deferring this behind

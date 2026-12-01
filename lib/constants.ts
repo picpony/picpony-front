@@ -100,6 +100,10 @@ export const LS_KEYS = {
   detailMobileSwipeStep: 'picpony_detail_mobile_swipe_step',
   /** 窄屏详情页顶部左右切换按钮: `false` hides narrow-screen step arrows and shifts the detail up; absent or `true` shows them. */
   detailMobileStepButtons: 'picpony_detail_mobile_step_buttons',
+  /** 瀑布流图片大小（仅本设备）: `small` / `medium`（默认） / `large`. */
+  galleryImageSize: 'picpony_gallery_image_size',
+  /** 详情页图片大小（仅本设备）: `medium` / `large`（默认） / `full`. */
+  detailImageSize: 'picpony_detail_image_size',
   showUploads: 'picpony_show_uploads',
   showFaves: 'picpony_show_faves',
   showPosts: 'picpony_show_posts',
@@ -232,6 +236,10 @@ export const COOKIE_KEYS = {
    * cookie is its output, so there is no second copy of the ladder to drift.
    */
   imageLine: 'imageLine',
+  /** 瀑布流图片大小（仅本设备，SSR 首屏镜像）: `small` / `medium` / `large`. */
+  galleryImageSize: 'galleryImageSize',
+  /** 详情页图片大小（仅本设备，SSR 首屏镜像）: `medium` / `large` / `full`. */
+  detailImageSize: 'detailImageSize',
   /**
    * The dev banner's dismissal, so the server can leave the banner out of — or put it
    * into — the first byte. Rendered only after mount, it pushed the whole shell down 44px

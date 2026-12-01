@@ -161,10 +161,14 @@ const nextConfig: NextConfig = {
     ];
   },
   images: {
-    qualities: [75, 82, 88],
-    /* Cap generated widths to 1920px (skip 2048/3840) to bound optimizer CPU and cache variants
-       when `/_next/image` is allowlisted at the WAF. */
-    deviceSizes: [640, 750, 828, 1080, 1200, 1920],
+    /* Single quality tier across the app (`IMAGE_QUALITY` in `lib/mediaSize.ts`) so the
+       optimizer cache and browser cache never split across 75/82/88 variants. */
+    qualities: [82],
+    /* 8 well-spaced widths total (4 imageSizes + 4 deviceSizes, capped at 1920px): covers
+       32–128px avatars/micro thumbs, 308px gallery cards at 1×–3× DPR, 900px reading columns
+       and 1280px banners while keeping `.next/cache/images` and cold-encode CPU bounded. */
+    imageSizes: [64, 128, 256, 384],
+    deviceSizes: [640, 960, 1280, 1920],
     /**
      * 31 days. The default (4 hours) is written for images that might change under a stable URL;
      * nothing here does — every optimized variant is keyed on a Derpibooru CDN URL carrying the
@@ -176,7 +180,7 @@ const nextConfig: NextConfig = {
     /*
      * The optimizer's disk cache (`.next/cache/images`) defaults to **half of the free disk**
      * (Next 16 `disk-lru-cache`): `remotePatterns` admits every path under derpicdn's `/img/`,
-     * so anyone can mint new variants (widths × 3 qualities × any picture) and grow it until
+     * so anyone can mint new variants (8 widths × 1 quality × any picture) and grow it until
      * the panel's disk alarm fires. 4GB holds ~200k thumbnails at ~20KB — every realistic
      * working set — and evicts least-recently-used past that.
      */

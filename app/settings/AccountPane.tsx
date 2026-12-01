@@ -26,6 +26,7 @@ import {
 import { apiErrorMessage, isAborted } from '@/lib/api/errors';
 import { readToken, writeDerpiApiKey, type StoredUserInfo } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
 import { getAssetUrl, validateImageFile } from '@/lib/utils';
 import ApiKeyDialog from './ApiKeyDialog';
@@ -323,7 +324,7 @@ function AccountSections({ account }: { account: Account }) {
                     src={getAssetUrl(banner)}
                     alt="主页横幅"
                     fill
-                    sizes="128px"
+                    sizes={MEDIA_SIZES.accountPreview}
                     className="object-cover"
                   />
                 </div>

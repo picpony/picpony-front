@@ -4,6 +4,8 @@ import { getImageProps } from 'next/image';
 import { mediaFacts } from '@/lib/detail';
 import { isDetailFinalOptimized } from '@/lib/detailFinalSource';
 import { toCurrentImageLine } from '@/lib/imageLoader';
+import { IMAGE_QUALITY } from '@/lib/mediaSize';
+import { readDetailImageSize } from '@/lib/mediaSizeStore';
 import type { ImagePreview } from '@/lib/types/image';
 import { getHeroMediaRenderedWidth, getHeroMediaResponsiveSizes } from './geometry';
 
@@ -34,7 +36,7 @@ export function getDetailFinalCandidate(srcSet: string | undefined, fallback: st
 
 /** The URL the detail's final `<img>` will request for this picture, or `''` for none. */
 export function detailFinalRequestUrl(image: ImagePreview): string {
-  const facts = mediaFacts(image);
+  const facts = mediaFacts(image, { detailSize: readDetailImageSize() });
   if (facts.isVideo || !facts.imageSrc) return '';
   /* The record the detail renders is put on the current image line (`applyImageLine`), and the
      final layer's first attempt is that URL exactly (`DetailImage`'s `firstAttempt`). */
@@ -47,7 +49,7 @@ export function detailFinalRequestUrl(image: ImagePreview): string {
     width,
     height,
     sizes: getHeroMediaResponsiveSizes({ width, height }),
-    quality: 82,
+    quality: IMAGE_QUALITY,
     loading: 'eager',
     unoptimized: !isDetailFinalOptimized(src),
   });

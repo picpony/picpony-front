@@ -23,6 +23,8 @@ import {
   isAnimatedImage,
   saveDataRequested,
 } from '@/lib/imageLoader';
+import { galleryVideoSource, IMAGE_QUALITY, shouldBypassGalleryOptimizer } from '@/lib/mediaSize';
+import { useGalleryImageSize } from '@/lib/mediaSizeStore';
 import { useMotionTier } from '@/lib/appearance';
 import { MEDIA } from '@/lib/constants';
 import { useMediaQuery } from '@/lib/hooks';
@@ -55,17 +57,14 @@ const SERVER_PAINTED_CARDS = 8;
 export default memo(function ImageCard({ image, index, sequence, siteComments }: ImageCardProps) {
   const heroElementRef = useRef<HTMLDivElement>(null);
   const linkRef = useRef<HTMLAnchorElement>(null);
-  const fullUrl = image.representations?.full || image.view_url || '';
-  const thumbUrl = cardStillSource(image);
-  const mediaUrl =
-    image.representations?.small ||
-    image.representations?.thumb ||
-    image.representations?.thumb_small ||
-    image.representations?.thumb_tiny ||
-    fullUrl;
+  const gallerySize = useGalleryImageSize();
+  const thumbUrl = cardStillSource(image, gallerySize);
+  const mediaUrl = galleryVideoSource(image, gallerySize);
   const format = imageFormatOf(image);
   const isVideo = format === 'WEBM' || format === 'MP4';
   const animated = !isVideo && isAnimatedImage(image, format);
+  const bypassOptimizer = shouldBypassGalleryOptimizer(animated, gallerySize);
+  const useProxyThumb = gallerySize !== 'large';
   const name = describeImage(image);
 
   /* **Covered from the very first render when the server knew to cover it** — the cookie
@@ -115,7 +114,9 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
       ? estimateCardWidth(window.innerWidth) * Math.min(window.devicePixelRatio || 1, ANIMATED_MAX_DENSITY)
       : 0;
   const animatedSrc =
-    animated && hydrated ? cardImageSource(image, { animated: true, targetWidth: animatedTargetWidth }) : thumbUrl;
+    animated && hydrated
+      ? cardImageSource(image, { animated: true, targetWidth: animatedTargetWidth, size: gallerySize })
+      : thumbUrl;
 
   const {
     sourceKey: heroSourceKey,
@@ -200,7 +201,7 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
                   alt={name}
                   width={aspectW}
                   height={aspectH}
-                  quality={82}
+                  quality={IMAGE_QUALITY}
                   className={croppedTall ? 'size-full object-cover object-top' : 'size-full object-cover'}
                   draggable={false}
                   sizes={MASONRY_CARD_SIZES}
@@ -238,16 +239,15 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
                  height on some records. */
               width={aspectW}
               height={aspectH}
-              quality={82}
+              quality={IMAGE_QUALITY}
               className={croppedTall ? 'size-full object-cover object-top' : 'size-full object-cover'}
               draggable={false}
               sizes={MASONRY_CARD_SIZES}
               /* Below the first row the picture is not what the page is waiting for. */
               fetchPriority={index < 4 ? undefined : 'low'}
-              /* Animated renditions are already sized for the card; the optimizer would pass
-                 them through untouched anyway. */
-              unoptimized={animated}
-              proxyThumb
+              /* Animated renditions and `large` (高清) cards bypass the optimizer directly. */
+              unoptimized={bypassOptimizer}
+              proxyThumb={useProxyThumb}
               onGiveUp={markFailed}
             />
           ) : (

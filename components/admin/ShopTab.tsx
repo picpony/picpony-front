@@ -14,6 +14,7 @@ import SectionHeading from '@/components/SectionHeading';
 import { showToast } from '@/components/Toast';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { ICON } from '@/lib/icons';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { getAssetUrl } from '@/lib/utils';
 import { shopItems } from '@/lib/resources';
 import * as adminApi from '@/lib/api/admin';
@@ -48,7 +49,7 @@ function ItemThumb({ url }: { url?: string | null }) {
   return (
     <span className="relative grid size-14 shrink-0 place-items-center overflow-hidden rounded-sm bg-surface-container-highest text-on-surface-variant">
       {src ? (
-        <FadeInImage src={src} unoptimized alt="" fill sizes="56px" className="object-cover" />
+        <FadeInImage src={src} unoptimized alt="" fill sizes={MEDIA_SIZES.micro} className="object-cover" />
       ) : (
         <MdCardGiftcard size={ICON.standard} aria-hidden="true" />
       )}

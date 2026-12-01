@@ -18,6 +18,7 @@ requireTypeStripping('videoCompat.test');
 const env = installBrowserEnv();
 
 const loader = await import('@/lib/imageLoader.ts');
+const mediaSize = await import('@/lib/mediaSize.ts');
 const videoFormat = await import('@/lib/videoFormat.ts');
 const detail = await import('@/lib/detail.ts');
 const { IMAGE_CDN_BASE, IMAGE_WORKER_BASE, LS_KEYS } = await import('@/lib/constants.ts');
@@ -392,6 +393,7 @@ test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video ste
         isVideoMediaUrl: loader.isVideoMediaUrl,
         toCurrentImageLine: (u) => u,
       },
+      '@/lib/mediaSize': mediaSize,
       '@/lib/videoFormat': {
         derpiVideoPosterUrl: (img) => videoFormat.derpiVideoPosterUrl(img, { raw: true }),
       },

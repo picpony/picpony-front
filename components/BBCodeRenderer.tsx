@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { getImageProps } from 'next/image';
 import { useRouter } from 'next/navigation';
 import { bbcodeToSafeHtml, type RichImageAttributes } from '@/lib/bbcode';
+import { IMAGE_QUALITY, MEDIA_SIZES } from '@/lib/mediaSize';
 import { useRichTextScrollbars } from '@/lib/overlayScrollbar';
 import { inAppHref, isInternalHref, isPlainActivation } from '@/lib/richTextLinks';
 import { cn } from '@/lib/utils';
@@ -20,9 +21,6 @@ interface BBCodeRendererProps {
   content: string;
   className?: string;
 }
-
-/** The widest a rendered picture gets: the reading column. */
-const RICH_IMAGE_SIZES = '(max-width: 960px) 100vw, 900px';
 
 /**
  * A picture through the optimizer when the optimizer may fetch it — a Derpibooru image path with
@@ -44,8 +42,8 @@ function richImage(src: string): RichImageAttributes {
     src,
     alt: '',
     fill: true,
-    sizes: RICH_IMAGE_SIZES,
-    quality: 75,
+    sizes: MEDIA_SIZES.content,
+    quality: IMAGE_QUALITY,
   });
   return { src: props.src, srcSet: props.srcSet, sizes: props.sizes };
 }

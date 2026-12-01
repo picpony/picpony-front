@@ -10,6 +10,7 @@ import Skeleton from '@/components/Skeleton';
 import ToggleSwitch from '@/components/ToggleSwitch';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { showToast } from '@/components/Toast';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { getAssetUrl } from '@/lib/utils';
 import * as api from '@/lib/api/adminCatalogTools';
 import { mascotPayload, mascotProblems, tipCount, type Mascot } from '@/lib/adminCatalogTools/model';
@@ -60,7 +61,7 @@ export default function MascotsTab({ token }: AdminPanelProps) {
               alt=""
               unoptimized
               fill
-              sizes="56px"
+              sizes={MEDIA_SIZES.micro}
               className="object-contain"
             />
           </span>

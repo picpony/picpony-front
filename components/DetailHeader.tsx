@@ -8,6 +8,7 @@ import Skeleton from '@/components/Skeleton';
 import { ICON } from '@/lib/icons';
 import { formatBytes, formatCompactDateTime, formatDate, formatDateTime } from '@/lib/format';
 import { describeImage } from '@/lib/imageDescription';
+import { originalMediaSource } from '@/lib/mediaSize';
 import { useNow } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { useTooltip } from '@/components/Tooltip';
@@ -31,7 +32,7 @@ type DetailHeaderProps = {
 };
 
 function getImageFormat(image: ImagePreview) {
-  const source = image.format || (image.representations?.full || image.view_url || '').split(/[?#]/)[0];
+  const source = image.format || originalMediaSource(image).split(/[?#]/)[0];
   return source.split('.').pop()?.toUpperCase() || '未知';
 }
 

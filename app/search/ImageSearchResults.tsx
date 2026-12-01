@@ -9,6 +9,7 @@ import FadeInImage from '@/components/FadeInImage';
 import IconButton from '@/components/IconButton';
 import MasonryGrid from '@/components/MasonryGrid';
 import { ICON } from '@/lib/icons';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { useBrowsingFingerprint } from '@/lib/resources';
 import { currentBlockFilters, currentPublicBlacklist } from '@/lib/blockFilters';
 import { imageFilterFor, parseBrowsingFingerprint } from '@/lib/searchQuery';
@@ -58,7 +59,13 @@ export default function ImageSearchResults({
       <div className="mb-6 flex items-center gap-3 sm:gap-4">
         {result.preview && (
           <div className="relative size-14 shrink-0 overflow-hidden rounded-md bg-surface-container-high">
-            <FadeInImage src={result.preview} alt="用于搜索的图片" fill sizes="56px" className="object-cover" />
+            <FadeInImage
+              src={result.preview}
+              alt="用于搜索的图片"
+              fill
+              sizes={MEDIA_SIZES.micro}
+              className="object-cover"
+            />
           </div>
         )}
         <div className="min-w-0 flex-1">

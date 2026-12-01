@@ -86,6 +86,8 @@ import {
 import { downloadCandidates, downloadOriginal } from '@/lib/download';
 import { describeImage } from '@/lib/imageDescription';
 import { getRawImageUrl, isVideoMediaUrl } from '@/lib/imageLoader';
+import { microImageSource } from '@/lib/mediaSize';
+import { useDetailImageSize } from '@/lib/mediaSizeStore';
 import { sourceLinksOf } from '@/lib/imageSources';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
 import { useDetailStep } from '@/lib/hero/useDetailStep';
@@ -773,10 +775,9 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     const token = session.token;
     if (!token || !record || recordedVisitRef.current === record.id) return;
     recordedVisitRef.current = record.id;
-    const reps = record.representations ?? {};
     void addBrowsingHistory(token, {
       image_id: record.id,
-      preview_url: getRawImageUrl(reps.thumb || reps.small || reps.large || record.view_url || ''),
+      preview_url: getRawImageUrl(microImageSource(record)),
       uploader: record.uploader || '匿名用户',
     }).catch(() => {});
   }, [record, session.token]);
@@ -1074,9 +1075,10 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   // ---- The one-click image translation (decision 15) ----
   const mounted = useMounted();
   const ssrLine = useSsrImageLine();
+  const detailSize = useDetailImageSize();
   const preferWebm = !mounted || supportsWebmVideo();
   const videoLine = mounted ? undefined : (ssrLine ?? 'picpony');
-  const facts = image ? mediaFacts(image, { preferWebm, line: videoLine }) : null;
+  const facts = image ? mediaFacts(image, { preferWebm, line: videoLine, detailSize }) : null;
   /* The service keys its cache on the original's raw URL — the same string on every line. */
   const translationSource = facts && !facts.isVideo && image?.view_url ? getRawImageUrl(image.view_url) : null;
   const translationEnabled = useSyncExternalStore(

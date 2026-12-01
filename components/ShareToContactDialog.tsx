@@ -20,6 +20,7 @@ import { sendInLine } from '@/app/messages/outbox';
 import { readToken, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
 import { isImeEvent } from '@/lib/ime';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { SKIP, useResource } from '@/lib/resource';
 import { conversationPage, recentContacts, userSearch } from '@/lib/resources';
 import { cn } from '@/lib/utils';
@@ -231,7 +232,15 @@ function SharePreview({ target }: { target: ShareTarget }) {
         className="relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-secondary-container text-on-secondary-container"
       >
         {target.kind === 'image' && target.thumbUrl ? (
-          <FadeInImage src={target.thumbUrl} alt="" fill sizes="48px" resilient proxyThumb className="object-cover" />
+          <FadeInImage
+            src={target.thumbUrl}
+            alt=""
+            fill
+            sizes={MEDIA_SIZES.micro}
+            resilient
+            proxyThumb
+            className="object-cover"
+          />
         ) : (
           <Glyph size={ICON.standard} />
         )}

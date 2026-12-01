@@ -1,0 +1,154 @@
+'use client';
+
+/**
+ * Device-only preferences for gallery and detail image sizes (`LS_KEYS.galleryImageSize`,
+ * `LS_KEYS.detailImageSize`), mirrored into cookies so SSR first paint matches the browser
+ * without hydration drift. Intentionally NOT in `SYNCED_SETTINGS`: a phone and a desktop can
+ * keep independent clarity vs bandwidth choices.
+ */
+
+import { useSyncExternalStore } from 'react';
+import { COOKIE_KEYS, LS_KEYS } from '@/lib/constants';
+import {
+  DEFAULT_DETAIL_IMAGE_SIZE,
+  DEFAULT_GALLERY_IMAGE_SIZE,
+  parseDetailImageSize,
+  parseGalleryImageSize,
+  type DetailImageSize,
+  type GalleryImageSize,
+} from '@/lib/mediaSize';
+import { useSsrMediaSizes } from '@/lib/mediaSizeContext';
+
+const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
+
+const mirrored = new Map<string, string | null>();
+const listeners = new Set<() => void>();
+let galleryFallback: GalleryImageSize = DEFAULT_GALLERY_IMAGE_SIZE;
+let detailFallback: DetailImageSize = DEFAULT_DETAIL_IMAGE_SIZE;
+let galleryStorageFailed = false;
+let detailStorageFailed = false;
+
+function readStorage(key: string): string | null | undefined {
+  if (typeof window === 'undefined') return null;
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return undefined;
+  }
+}
+
+function writeStorage(key: string, value: string | null): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+    return true;
+  } catch {
+    /* Storage disabled or quota exceeded: in-memory fallback governs this session. */
+    return false;
+  }
+}
+
+function mirrorCookie(name: string, value: string | null) {
+  if (typeof document === 'undefined') return;
+  if (mirrored.get(name) === value) return;
+  mirrored.set(name, value);
+  try {
+    document.cookie =
+      value === null
+        ? `${name}=;path=/;max-age=0;samesite=lax`
+        : `${name}=${encodeURIComponent(value)};path=/;max-age=${COOKIE_MAX_AGE};samesite=lax`;
+  } catch {
+    /* Cookies blocked: live client reads still govern every render after hydration. */
+  }
+}
+
+function notify() {
+  for (const listener of listeners) listener();
+}
+
+function onStorage(event: StorageEvent) {
+  if (event.key === null || event.key === LS_KEYS.galleryImageSize || event.key === LS_KEYS.detailImageSize) {
+    if (event.key === null || event.key === LS_KEYS.galleryImageSize) galleryStorageFailed = false;
+    if (event.key === null || event.key === LS_KEYS.detailImageSize) detailStorageFailed = false;
+    /* Keep the SSR cookie in step when another tab changes the preference. */
+    readGalleryImageSize();
+    readDetailImageSize();
+    notify();
+  }
+}
+
+/** Subscribe to gallery/detail image size changes (same-tab writes and cross-tab storage events). */
+export function subscribeMediaSize(listener: () => void): () => void {
+  if (listeners.size === 0 && typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && typeof window !== 'undefined') {
+      window.removeEventListener('storage', onStorage);
+    }
+  };
+}
+
+/** Live gallery image size on this device, mirroring into the SSR cookie if needed. */
+export function readGalleryImageSize(): GalleryImageSize {
+  if (typeof window === 'undefined') return DEFAULT_GALLERY_IMAGE_SIZE;
+  const raw = galleryStorageFailed ? undefined : readStorage(LS_KEYS.galleryImageSize);
+  const value = raw === undefined ? galleryFallback : parseGalleryImageSize(raw);
+  galleryFallback = value;
+  mirrorCookie(COOKIE_KEYS.galleryImageSize, value === DEFAULT_GALLERY_IMAGE_SIZE ? null : value);
+  return value;
+}
+
+/** Live detail image size on this device, mirroring into the SSR cookie if needed. */
+export function readDetailImageSize(): DetailImageSize {
+  if (typeof window === 'undefined') return DEFAULT_DETAIL_IMAGE_SIZE;
+  const raw = detailStorageFailed ? undefined : readStorage(LS_KEYS.detailImageSize);
+  const value = raw === undefined ? detailFallback : parseDetailImageSize(raw);
+  detailFallback = value;
+  mirrorCookie(COOKIE_KEYS.detailImageSize, value === DEFAULT_DETAIL_IMAGE_SIZE ? null : value);
+  return value;
+}
+
+/** Persist gallery image size on this device, mirror to cookie, and notify subscribers. */
+export function changeGalleryImageSize(next: GalleryImageSize): void {
+  const value = parseGalleryImageSize(next);
+  const stored = value === DEFAULT_GALLERY_IMAGE_SIZE ? null : value;
+  galleryFallback = value;
+  galleryStorageFailed = !writeStorage(LS_KEYS.galleryImageSize, stored);
+  mirrorCookie(COOKIE_KEYS.galleryImageSize, stored);
+  notify();
+}
+
+/** Persist detail image size on this device, mirror to cookie, and notify subscribers. */
+export function changeDetailImageSize(next: DetailImageSize): void {
+  const value = parseDetailImageSize(next);
+  const stored = value === DEFAULT_DETAIL_IMAGE_SIZE ? null : value;
+  detailFallback = value;
+  detailStorageFailed = !writeStorage(LS_KEYS.detailImageSize, stored);
+  mirrorCookie(COOKIE_KEYS.detailImageSize, stored);
+  notify();
+}
+
+/** Reactive gallery image size — matches SSR cookie on hydration, live localStorage afterwards. */
+export function useGalleryImageSize(): GalleryImageSize {
+  const ssr = useSsrMediaSizes().gallery;
+  return useSyncExternalStore(subscribeMediaSize, readGalleryImageSize, () => ssr);
+}
+
+/** Reactive detail image size — matches SSR cookie on hydration, live localStorage afterwards. */
+export function useDetailImageSize(): DetailImageSize {
+  const ssr = useSsrMediaSizes().detail;
+  return useSyncExternalStore(subscribeMediaSize, readDetailImageSize, () => ssr);
+}
+
+/** For tests: reset the cached cookie mirror map and in-memory fallbacks between isolated runs. */
+export function resetMediaSizeStoreForTests(): void {
+  mirrored.clear();
+  galleryFallback = DEFAULT_GALLERY_IMAGE_SIZE;
+  detailFallback = DEFAULT_DETAIL_IMAGE_SIZE;
+  galleryStorageFailed = false;
+  detailStorageFailed = false;
+}

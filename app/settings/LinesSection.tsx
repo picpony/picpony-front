@@ -5,10 +5,42 @@ import { MdRefresh } from '@/components/icons/common';
 import { MdSpeed } from '@/components/icons/settings';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
+import Select from '@/components/Select';
 import { ICON } from '@/lib/icons';
+import type { DetailImageSize, GalleryImageSize } from '@/lib/mediaSize';
+import {
+  changeDetailImageSize,
+  changeGalleryImageSize,
+  useDetailImageSize,
+  useGalleryImageSize,
+} from '@/lib/mediaSizeStore';
 import { currentLineLabels, raceImageLines, refreshRoutePolicy, subscribeRouteState } from '@/lib/route';
 import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
 import { SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
+
+const GALLERY_SIZE_OPTIONS: { value: GalleryImageSize; label: string }[] = [
+  { value: 'small', label: '流畅（320px）' },
+  { value: 'medium', label: '标准（800px）' },
+  { value: 'large', label: '高清（1280px）' },
+];
+
+const GALLERY_SIZE_DESCRIPTIONS: Record<GalleryImageSize, string> = {
+  small: '画廊卡片优先加载小图，最省流量、速度最快（仅保存在本设备）',
+  medium: '画廊卡片按屏幕像素自动优化，兼顾清晰度与流量（默认，仅保存在本设备）',
+  large: '画廊卡片直出高清图，减少压缩损失，流量消耗更高（仅保存在本设备）',
+};
+
+const DETAIL_SIZE_OPTIONS: { value: DetailImageSize; label: string }[] = [
+  { value: 'medium', label: '标准（800px）' },
+  { value: 'large', label: '高清（1280px）' },
+  { value: 'full', label: '原图（原始分辨率）' },
+];
+
+const DETAIL_SIZE_DESCRIPTIONS: Record<DetailImageSize, string> = {
+  medium: '详情页优先加载中图，加载更快、更省流量；点开大图仍可看原图（仅保存在本设备）',
+  large: '详情页优先加载高清衍生图，不经二次压缩（默认，仅保存在本设备）',
+  full: '详情页直接加载原始分辨率图片，大文件加载较慢（仅保存在本设备）',
+};
 
 /* What the server renders: `resolveApiLine` answers `direct` there and no policy is ever loaded,
    so `ready` is what keeps the row from claiming a line before the client has read one. */
@@ -46,6 +78,8 @@ export default function LinesSection() {
   const picponyProxy = useSyncedSetting('usePicponyProxy');
   const apiAccel = useSyncedSetting('useApiAccel');
   const relay = useSyncedSetting('useHongKongRelay');
+  const gallerySize = useGalleryImageSize();
+  const detailSize = useDetailImageSize();
 
   /* Re-read the site policy and re-measure the image lines: the policy is fetched once per load,
      so without this the only way to notice an administrator switching lines is to reload. The
@@ -129,6 +163,36 @@ export default function LinesSection() {
           />
         </>
       )}
+      {/* Device-local image clarity presets: stay visible even when an admin pins request lines,
+          and stay off cloud sync so a phone and a desktop can hold independent choices. */}
+      <SettingsRow
+        label="瀑布流图片大小"
+        wrap="sm"
+        supporting={GALLERY_SIZE_DESCRIPTIONS[gallerySize]}
+        action={
+          <Select
+            size="sm"
+            value={gallerySize}
+            onChange={changeGalleryImageSize}
+            aria-label="瀑布流图片大小"
+            options={GALLERY_SIZE_OPTIONS}
+          />
+        }
+      />
+      <SettingsRow
+        label="详情页图片大小"
+        wrap="sm"
+        supporting={DETAIL_SIZE_DESCRIPTIONS[detailSize]}
+        action={
+          <Select
+            size="sm"
+            value={detailSize}
+            onChange={changeDetailImageSize}
+            aria-label="详情页图片大小"
+            options={DETAIL_SIZE_OPTIONS}
+          />
+        }
+      />
     </SettingsSection>
   );
 }

@@ -2,6 +2,14 @@
 
 import { getImage } from '@/lib/api/derpi';
 import { getRawImageUrl } from '@/lib/imageLoader';
+import {
+  DEFAULT_DETAIL_IMAGE_SIZE,
+  detailImageSource,
+  detailVideoSource,
+  microImageSource,
+  originalMediaSource,
+  type DetailImageSize,
+} from '@/lib/mediaSize';
 import type { ImageLine } from '@/lib/route';
 import type { ImagePreview, PonyImage } from '@/lib/types/image';
 import { derpiMp4Url, derpiVideoPosterUrl } from '@/lib/videoFormat';
@@ -463,22 +471,23 @@ export interface MediaFactsOptions {
   preferWebm?: boolean;
   /** Pin an image line (e.g. `ssrLine` during hydration) for derived `.mp4`/`.gif` URLs. */
   line?: ImageLine | null;
+  /** Device preference for the detail page's image/video rendition (`medium` / `large` / `full`). */
+  detailSize?: DetailImageSize;
 }
 
 /** The picture's own record over the list's row, and a row that is a video over one that is not. */
 export function mediaFacts(image: ImagePreview, options: MediaFactsOptions = {}) {
   const reps = image.representations ?? {};
-  const preferMedium = (image.size || 0) > 16 * 1024 * 1024 || (image.width || 0) * (image.height || 0) > 40_000_000;
-  const imageSrc =
-    (preferMedium ? reps.medium : undefined) || reps.large || reps.medium || reps.full || image.view_url || '';
+  const detailSize = options.detailSize ?? DEFAULT_DETAIL_IMAGE_SIZE;
+  const imageSrc = detailImageSource(image, detailSize);
   const format = (image.format || getRawImageUrl(imageSrc).split(/[?#]/)[0].split('.').pop() || '').toLowerCase();
   const isVideo = format === 'webm' || format === 'mp4';
-  const rawVideoSrc = reps.medium || reps.large || reps.full || image.view_url || '';
+  const rawVideoSrc = detailVideoSource(image, detailSize);
   const preferWebm = options.preferWebm ?? true;
   const videoFallbackSrc = isVideo ? derpiMp4Url(rawVideoSrc, { line: options.line }) : null;
   const videoSrc = isVideo && !preferWebm && videoFallbackSrc ? videoFallbackSrc : rawVideoSrc;
   const videoPosterSrc = isVideo ? derpiVideoPosterUrl(image, { line: options.line }) : null;
-  const fullSrc = reps.full || image.view_url || '';
+  const fullSrc = originalMediaSource(image);
   return { reps, imageSrc, format, isVideo, videoSrc, videoFallbackSrc, videoPosterSrc, fullSrc };
 }
 
@@ -514,5 +523,5 @@ export function decodeDetailStill(url: string | undefined) {
  */
 export function detailStillPreview(image: ImagePreview): string | undefined {
   const facts = mediaFacts(image);
-  return !facts.isVideo && facts.format !== 'gif' && !image.animated ? facts.reps.thumb || undefined : undefined;
+  return !facts.isVideo && facts.format !== 'gif' && !image.animated ? microImageSource(image) || undefined : undefined;
 }

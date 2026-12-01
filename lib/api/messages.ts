@@ -1,5 +1,6 @@
 import { sharedFolderHref } from '@/lib/favorites';
 import { getRawImageUrl } from '@/lib/imageLoader';
+import { shareImageSource } from '@/lib/mediaSize';
 import type {
   Announcement,
   AnnouncementPage,
@@ -330,8 +331,7 @@ function safeDecode(value: string): string {
  * the recipient's own line is applied when the card is drawn.
  */
 export function shareThumbUrl(representations: Partial<ImageRepresentation> | null | undefined): string {
-  const chosen = representations?.small || representations?.thumb || representations?.medium || '';
-  return absoluteImageUrl(chosen);
+  return absoluteImageUrl(shareImageSource(representations));
 }
 
 function absoluteImageUrl(url: string): string {

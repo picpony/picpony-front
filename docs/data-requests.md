@@ -136,7 +136,7 @@ Each entry declares storage keys, cloud keys, fallback and scope. Account reads 
 - Persist pending changes per account in `LS_KEYS.settingsSyncPending`. Older cloud responses must not overwrite newer local edits.
 - A failed write retains the local setting, reports once and offers a retry action. Retry on reconnect, tab return or the next change, backing off to five minutes.
 - `device` scope survives logout and can fill a missing cloud key. `account` scope resets on logout and never takes its initial value from another account's device state.
-- Scheme, motion tier, speed and custom motion maps stay device-only.
+- Scheme, motion tier, speed, custom motion maps and image size preferences (`galleryImageSize`, `detailImageSize` in `lib/mediaSizeStore.ts`, mirrored into `COOKIE_KEYS` for SSR first paint) stay device-only.
 - Palette sync uses `theme`, `themeCustomSeed`, `themeCustomAccent` and `themeHues`. Write `null` for an automatic custom accent.
 - Entrance mode also syncs, through `introAnimationEnabled` and `introAnimationBlocking`. Its `device` scope controls logout retention, not whether it synchronizes.
 - Image detail layout (`detailLayout`: `stacked` / `split`) uses `device` scope, mirrors into `COOKIE_KEYS.detailLayout` and `html[data-detail-layout]` (reconciled in the pre-paint script and cross-tab `storage` listener) so direct `/pic/[id]` SSR and overlays render the active geometry on first paint.

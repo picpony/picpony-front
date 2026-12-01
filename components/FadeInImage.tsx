@@ -13,6 +13,7 @@ import {
   type LoadAttempt,
 } from '@/lib/imageLoader';
 import { forgetLoadedImageSrc, getLoadedImageSrc, loadedImageKey, rememberLoadedImageSrc } from '@/lib/loadedImages';
+import { IMAGE_QUALITY } from '@/lib/mediaSize';
 import {
   MediaLoadingPlaceholder,
   type LoadingIndicatorSize,
@@ -117,12 +118,19 @@ interface FadeInImageProps extends ImageProps {
  * never the alt text, which for a Derpibooru row was the upload's file name. A given-up image
  * tries again from the top when the device comes back online.
  *
- * The outer component keys the inner on the source, so a new picture starts a new ladder.
+ * The outer component keys the inner on the source and delivery flags (`unoptimized`, `proxyThumb`),
+ * so a new picture or delivery mode starts a fresh ladder and cache lookup.
  */
 export default function FadeInImage({ resilient = true, ...props }: FadeInImageProps) {
   const src = typeof props.src === 'string' ? props.src : '';
   const useLayers = resilient && !!src && isResilientImageUrl(src);
-  return <FadeInImageInner key={src || 'static'} useLayers={useLayers} {...props} />;
+  return (
+    <FadeInImageInner
+      key={`${src || 'static'}:${props.unoptimized ? 'd' : 'o'}:${props.proxyThumb ? 't' : 'n'}`}
+      useLayers={useLayers}
+      {...props}
+    />
+  );
 }
 
 /** What is on screen right now, and what the ladder has decided to try next. */
@@ -165,6 +173,7 @@ function FadeInImageInner({
   proxyThumb = false,
   onGiveUp,
   unoptimized,
+  quality = IMAGE_QUALITY,
   ...props
 }: FadeInImageProps & { useLayers: boolean }) {
   /* **A picture the server rendered is shown as it decodes, not after hydration.** The fade
@@ -185,7 +194,7 @@ function FadeInImageInner({
   const cacheKey = isStatic
     ? ''
     : loadedImageKey(rawUrl, !unoptimized, {
-        quality: props.quality,
+        quality,
         sizes: props.sizes,
         width: props.width,
         proxyThumb: useLayers && proxyThumb,
@@ -424,6 +433,7 @@ function FadeInImageInner({
       )}
       <Image
         {...props}
+        quality={quality}
         key={displayKey}
         src={displaySrc}
         unoptimized={displayUnoptimized}

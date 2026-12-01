@@ -24,6 +24,17 @@
 import type { ImageLine } from '@/lib/route';
 import { IMAGE_CDN_BASE, IMAGE_WORKER_BASE, MEDIA } from '@/lib/constants';
 import {
+  ANIMATED_MAX_DENSITY,
+  galleryImageSource,
+  galleryStillSource,
+  originalMediaSource,
+  pickRendition,
+  renditionWidth,
+  type GalleryImageSize,
+  type MediaImageCandidate,
+  type RenditionName,
+} from '@/lib/mediaSize';
+import {
   isImageForced,
   recordCdnFailure,
   raceImageLines,
@@ -267,54 +278,17 @@ export function resolveNextAttempt(rawUrl: string, attempt: LoadAttempt, thumb =
 }
 
 // ---------------------------------------------------------------------------
-// Derpibooru renditions, for a picture the optimizer cannot resize
+// Derpibooru renditions — re-exported from `lib/mediaSize.ts` so all callers
+// share one rendition table and fallback order.
 // ---------------------------------------------------------------------------
 
-/**
- * Derpibooru's renditions and the box each is fitted into (never upscaled past the original).
- * `tall` is left out: it is a long-strip format, not a thumbnail.
- */
-const RENDITION_BOXES = [
-  ['thumb_small', 150, 150],
-  ['thumb', 250, 250],
-  ['small', 320, 240],
-  ['medium', 800, 600],
-  ['large', 1280, 1024],
-] as const;
-
-export type RenditionName = (typeof RENDITION_BOXES)[number][0];
-
-/** The width a rendition comes out at for a `width` × `height` original. */
-export function renditionWidth(name: RenditionName, width: number, height: number): number {
-  const box = RENDITION_BOXES.find(([n]) => n === name);
-  if (!box || !(width > 0) || !(height > 0)) return 0;
-  const scale = Math.min(1, box[1] / width, box[2] / height);
-  return Math.round(width * scale);
-}
-
-/** A still frame at this density does not read soft in motion; past it the bytes are wasted. */
-export const ANIMATED_MAX_DENSITY = 1.5;
-
-export interface CardImageCandidate {
-  format?: string;
-  animated?: unknown;
-  width?: number;
-  height?: number;
-  view_url?: string;
-  representations?: {
-    full?: string;
-    large?: string;
-    medium?: string;
-    small?: string;
-    thumb?: string;
-    thumb_small?: string;
-    thumb_tiny?: string;
-  };
-}
+export { ANIMATED_MAX_DENSITY, pickRendition, renditionWidth };
+export type { RenditionName };
+export type CardImageCandidate = MediaImageCandidate;
 
 /** Upper-case format string for a Derpibooru image record. */
 export function imageFormatOf(image: CardImageCandidate): string {
-  const fullUrl = image.representations?.full || image.view_url || '';
+  const fullUrl = originalMediaSource(image);
   return (image.format || fullUrl.split(/[?#]/)[0].split('.').pop() || 'UNKNOWN').toUpperCase();
 }
 
@@ -328,47 +302,18 @@ export function isAnimatedImage(image: CardImageCandidate, format = imageFormatO
 }
 
 /** Best still thumbnail URL for a gallery or folder card, shared so cached covers never reload. */
-export function cardStillSource(image: CardImageCandidate): string {
-  const r = image.representations;
-  return r?.medium || r?.small || r?.thumb || r?.thumb_small || r?.thumb_tiny || r?.full || image.view_url || '';
+export function cardStillSource(image: CardImageCandidate, size?: GalleryImageSize): string {
+  return galleryStillSource(image, size);
 }
 
 /**
  * Card image URL shared by `ImageCard` and `FolderCard`: identical still fallback and identical
- * animated rendition selection (for `targetCssWidth > 0`) so opening/closing a folder hands off
+ * animated rendition selection (for `targetWidth > 0`) so opening/closing a folder hands off
  * the exact same browser-cached bitmap without re-fetching.
  */
 export function cardImageSource(
   image: CardImageCandidate,
-  { animated, targetWidth }: { animated: boolean; targetWidth?: number },
+  options: { animated: boolean; targetWidth?: number; size?: GalleryImageSize },
 ): string {
-  const still = cardStillSource(image);
-  if (!animated) return still;
-  if (typeof targetWidth === 'number' && targetWidth > 0) {
-    return pickRendition(image.representations, image.width || 0, image.height || 0, targetWidth) || still;
-  }
-  return image.representations?.thumb || still;
-}
-
-/**
- * The smallest rendition at least `targetWidth` wide (10% short still counts — a slightly soft
- * frame does not read in motion), from those the row carries; the largest available if none is
- * wide enough. For an animated picture: the optimizer passes animations through unresized, so a
- * card that asked it for the 800px `medium.gif` downloaded all of it (3.4MB for a 256px card,
- * R12-001).
- */
-export function pickRendition(
-  representations: Partial<Record<RenditionName, string>> | undefined,
-  width: number,
-  height: number,
-  targetWidth: number,
-): string {
-  let best = '';
-  for (const [name] of RENDITION_BOXES) {
-    const url = representations?.[name];
-    if (typeof url !== 'string' || !url) continue;
-    best = url;
-    if (renditionWidth(name, width, height) >= targetWidth * 0.9) return url;
-  }
-  return best;
+  return galleryImageSource(image, options);
 }

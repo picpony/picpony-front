@@ -2,6 +2,8 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { ImageLine } from '@/lib/route';
+import type { MediaSizePreferences } from '@/lib/mediaSize';
+import { MediaSizeContext } from '@/lib/mediaSizeContext';
 import { SpoilerTagsContext } from '@/lib/spoilerContext';
 
 /**
@@ -49,6 +51,14 @@ export function ImageLineProvider({ value, children }: { value: ImageLine | null
  */
 export function SpoilerTagsProvider({ value, children }: { value: readonly string[]; children: ReactNode }) {
   return <SpoilerTagsContext.Provider value={value}>{children}</SpoilerTagsContext.Provider>;
+}
+
+/**
+ * The device's gallery and detail image size cookies as read on the server, so SSR and the
+ * hydrating render select the exact same rendition before `localStorage` takes over.
+ */
+export function MediaSizeProvider({ value, children }: { value: MediaSizePreferences; children: ReactNode }) {
+  return <MediaSizeContext.Provider value={value}>{children}</MediaSizeContext.Provider>;
 }
 
 /**

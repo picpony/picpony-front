@@ -15,6 +15,7 @@ import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { formatCompactDateTime } from '@/lib/format';
 import { cn, getAssetUrl } from '@/lib/utils';
 import { ICON } from '@/lib/icons';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 import type { UserPost } from '@/lib/types/user';
 import FadeInImage from '@/components/FadeInImage';
 import Pagination from '@/components/Pagination';
@@ -68,7 +69,13 @@ function PostRow({ post, token, now }: { post: UserPost; token: string | null; n
       <div className="flex items-start gap-3">
         {post.cover_image ? (
           <div className="relative size-14 shrink-0 overflow-hidden rounded-sm bg-surface-container-highest">
-            <FadeInImage src={getAssetUrl(post.cover_image)} alt="" fill sizes="56px" className="object-cover" />
+            <FadeInImage
+              src={getAssetUrl(post.cover_image)}
+              alt=""
+              fill
+              sizes={MEDIA_SIZES.micro}
+              className="object-cover"
+            />
           </div>
         ) : null}
         <div className="min-w-0 flex-1">

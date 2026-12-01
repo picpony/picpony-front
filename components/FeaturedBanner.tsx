@@ -23,6 +23,7 @@ import { useSpoilerMatch } from '@/lib/spoilers';
 import { describeImage } from '@/lib/imageDescription';
 import { descriptionTeaser } from '@/lib/plainText';
 import { saveDataRequested } from '@/lib/imageLoader';
+import { IMAGE_QUALITY, originalMediaSource, stageImageSource, stageVideoSource } from '@/lib/mediaSize';
 import { derpiMp4Url, derpiVideoPosterUrl, isVideoCodecError, supportsWebmVideo } from '@/lib/videoFormat';
 import { clearImageSequence } from '@/lib/imageSequence';
 import { GALLERY_BLOCK_SIZES } from '@/lib/masonry';
@@ -147,21 +148,11 @@ export default function FeaturedBanner({
      hydrating render: the server renders the still, like a device that asked for less. */
   const playAllowed = mounted && tier === 'standard' && !saveDataRequested();
 
-  const fullUrl = featured?.representations?.full || featured?.view_url || '';
+  const fullUrl = originalMediaSource(featured);
   const imgFormat = (featured?.format || fullUrl.split(/[?#]/)[0].split('.').pop() || '').toLowerCase();
   const isVideo = imgFormat === 'webm' || imgFormat === 'mp4';
-  const displayImageUrl =
-    featured?.representations?.large ||
-    featured?.representations?.medium ||
-    featured?.representations?.small ||
-    featured?.representations?.thumb_small ||
-    fullUrl;
-  const displayVideoUrl =
-    featured?.representations?.medium ||
-    featured?.representations?.small ||
-    featured?.representations?.thumb_small ||
-    featured?.representations?.thumb ||
-    fullUrl;
+  const displayImageUrl = stageImageSource(featured);
+  const displayVideoUrl = stageVideoSource(featured);
   const videoLine = mounted ? undefined : (ssrLine ?? 'picpony');
   const posterRawUrl = isVideo ? derpiVideoPosterUrl(featured, { raw: true }) : null;
   const mp4VideoUrl = isVideo ? derpiMp4Url(displayVideoUrl, { line: videoLine }) : null;
@@ -306,7 +297,7 @@ export default function FeaturedBanner({
                   fetchPriority="high"
                   width={featured.width || 1}
                   height={featured.height || 1}
-                  quality={88}
+                  quality={IMAGE_QUALITY}
                   draggable={false}
                   className="h-full w-full object-cover"
                   sizes={GALLERY_BLOCK_SIZES}
@@ -360,7 +351,7 @@ export default function FeaturedBanner({
                         fetchPriority="high"
                         width={featured.width || 1}
                         height={featured.height || 1}
-                        quality={88}
+                        quality={IMAGE_QUALITY}
                         draggable={false}
                         className="h-full w-full object-cover"
                         sizes={GALLERY_BLOCK_SIZES}
@@ -386,7 +377,7 @@ export default function FeaturedBanner({
                 fetchPriority="high"
                 width={featured.width || 1}
                 height={featured.height || 1}
-                quality={88}
+                quality={IMAGE_QUALITY}
                 draggable={false}
                 className="w-full h-full object-cover"
                 sizes={GALLERY_BLOCK_SIZES}

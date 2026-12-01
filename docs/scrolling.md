@@ -73,15 +73,18 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 
 ## Image delivery and SSR
 
-`COOKIE_KEYS.imageLine` mirrors the resolved image line. `ImageLineProvider` makes server markup and the client's first attempt agree. Later retries read live policy; a stale cookie may cost one corrected attempt.
+`COOKIE_KEYS.imageLine` mirrors the resolved image line, and `COOKIE_KEYS.galleryImageSize` / `COOKIE_KEYS.detailImageSize` mirror the device-local image size preferences. `ImageLineProvider` and `MediaSizeProvider` make server markup and the client's first attempt agree. Later retries read live policy; a stale cookie may cost one corrected attempt.
+
+`lib/mediaSize.ts` owns the Derpibooru rendition selection rules, `IMAGE_QUALITY` (`82`) and semantic `MEDIA_SIZES` presets; `lib/mediaSizeStore.ts` owns the device-local gallery (`small` / `medium` default / `large`) and detail (`medium` / `large` default / `full`) size preferences exposed under `性能与加速`.
 
 | Image | Delivery |
 | --- | --- |
-| Still gallery card | Raw Derpibooru URL through the optimizer once, then the visitor's browser-direct line with backoff |
-| Animated gallery card | Bypass optimizer; `pickRendition` uses card width at up to 1.5× density |
-| Detail final | Original CDN rendition via `shouldBypassImageOptimizer(true)` |
+| Still gallery card (`small` / `medium`) | Raw Derpibooru rendition through the optimizer once (`q=82`), then the visitor's browser-direct line with backoff |
+| Still gallery card (`large`) | Bypass optimizer and `_thumb=1`; direct `large` CDN rendition on the visitor's line |
+| Animated gallery card | Bypass optimizer; `pickRendition` uses card width at up to 1.5× density, capped by `galleryImageSize` |
+| Detail final (`medium` / `large` / `full`) | Original CDN rendition or original file (`shouldBypassImageOptimization()` returns `true`), never re-encoded through `/_next/image` |
 
-Do not send line-wrapped open proxy URLs into Next's optimizer. `next.config.ts` restricts `localPatterns` to `/api/v1/media/**` (empty query), disables redirects (`maximumRedirects: 0`), caps `maximumResponseBody` at 15 MB and caps `deviceSizes` at `1920`. `MASONRY_CARD_SIZES` comes from the actual drawer, gutters and column cap. Development bypasses optimization, so verify production too.
+Do not send line-wrapped open proxy URLs into Next's optimizer. `next.config.ts` restricts `localPatterns` to `/api/v1/media/**` (empty query), disables redirects (`maximumRedirects: 0`), caps `maximumResponseBody` at 15 MB, uses a single quality (`qualities: [82]`), and narrows widths to `imageSizes: [64, 128, 256, 384]` and `deviceSizes: [640, 960, 1280, 1920]`. `MASONRY_CARD_SIZES` comes from the actual drawer, gutters and column cap. Development bypasses optimization, so verify production too.
 
 ## Video cards
 

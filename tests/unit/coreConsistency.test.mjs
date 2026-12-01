@@ -826,6 +826,7 @@ for (const kind of ['Image', 'Video']) {
           shouldBypassImageOptimization: () => true,
         },
         '@/lib/imageLoader': {},
+        '@/lib/mediaSize': { IMAGE_QUALITY: 82 },
         '@/lib/constants': {
           IMAGE_CDN_BASE: 'https://cdn.invalid',
           IMAGE_WORKER_BASE: 'https://worker.invalid',

@@ -12,6 +12,7 @@ import { showToast } from '@/components/Toast';
 import { formatDateTime } from '@/lib/format';
 import { ICON } from '@/lib/icons';
 import { isVideoMediaUrl } from '@/lib/imageLoader';
+import { MEDIA_SIZES, microImageSource } from '@/lib/mediaSize';
 import { defineResource, SKIP, useResource } from '@/lib/resource';
 import type { PonyImage } from '@/lib/types/image';
 import { derpiVideoPosterUrl } from '@/lib/videoFormat';
@@ -131,7 +132,7 @@ export default function ReportsTab({ token }: AdminPanelProps) {
       className: 'inline-flex items-center gap-1 @2xl/table:block tabular-nums',
       render: (report) => {
         const image = images.data?.get(report.image_id);
-        const rawThumb = image?.representations?.thumb_small || '';
+        const rawThumb = microImageSource(image);
         const isVideoThumb =
           Boolean(image) &&
           (image?.format?.toLowerCase() === 'webm' ||
@@ -146,7 +147,9 @@ export default function ReportsTab({ token }: AdminPanelProps) {
             className="prose-link inline-flex items-center gap-2 focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
           >
             <span className="relative block size-12 shrink-0 overflow-hidden rounded-sm bg-surface-container-highest">
-              {thumbSrc && <FadeInImage src={thumbSrc} alt="" fill sizes="48px" className="object-cover" />}
+              {thumbSrc && (
+                <FadeInImage src={thumbSrc} alt="" fill sizes={MEDIA_SIZES.micro} proxyThumb className="object-cover" />
+              )}
             </span>
             {`#${report.image_id}`}
             <MdOpenInNew size={ICON.dense} aria-hidden="true" />

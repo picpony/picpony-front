@@ -33,6 +33,7 @@ import { copyPostLink, removeComment, removePost, sendLike, sharePostNatively } 
 import { findForumReplyPage, FORUM_STAFF_ROLES } from '@/lib/api/forum';
 import { apiErrorMessage, isNotFound, isRetryable } from '@/lib/api/errors';
 import { getAppScroller } from '@/lib/appScroller';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { useBackOrParent } from '@/lib/backNavigation';
 import { focusLanding } from '@/lib/focusLanding';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
@@ -613,7 +614,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
                   alt=""
                   fill
                   className="object-cover"
-                  sizes="(max-width: 768px) 100vw, 848px"
+                  sizes={MEDIA_SIZES.content}
                 />
               </div>
             )}

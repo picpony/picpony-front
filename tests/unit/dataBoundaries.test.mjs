@@ -1966,7 +1966,9 @@ test('next.config.ts hardens /_next/image and removes the raw /search-api rewrit
   assert.deepEqual(images.localPatterns, [{ pathname: '/api/v1/media/**', search: '' }]);
   assert.equal(images.maximumRedirects, 0);
   assert.equal(images.maximumResponseBody, 15_000_000);
-  assert.deepEqual(images.deviceSizes, [640, 750, 828, 1080, 1200, 1920]);
+  assert.deepEqual(images.qualities, [82]);
+  assert.deepEqual(images.imageSizes, [64, 128, 256, 384]);
+  assert.deepEqual(images.deviceSizes, [640, 960, 1280, 1920]);
   assert.ok(images.deviceSizes.every((size) => size <= 1920));
   assert.equal(nextConfig.rewrites, undefined, 'no raw /search-api rewrite remains');
 
