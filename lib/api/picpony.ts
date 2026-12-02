@@ -1,5 +1,5 @@
 import { SEARCH_IMAGE_API } from '@/lib/constants';
-import type { Announcement, UnreadCountsResponse } from '@/lib/types/message';
+import type { Announcement, BannerAnnouncement, UnreadCountsResponse } from '@/lib/types/message';
 import type {
   DeveloperState,
   MeUser,
@@ -447,6 +447,12 @@ export async function getAnnouncement(
   const { created_at, ...rest } = data.announcement;
   const [announcement] = await sanitizeAnnouncements([{ ...rest, date: created_at }]);
   return announcement;
+}
+
+/** `GET /banner-announcements` — the active banner notices, newest first (public). */
+export async function getBannerAnnouncements(signal?: AbortSignal): Promise<BannerAnnouncement[]> {
+  const data = await api<{ banners: BannerAnnouncement[] }>('GET', '/banner-announcements', { signal });
+  return data.banners;
 }
 
 // ---------------------------------------------------------------------------

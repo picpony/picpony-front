@@ -77,6 +77,8 @@ export const LS_KEYS = {
   /** /search's recent queries, newest first. */
   searchHistory: 'trixie_search_history',
   devBannerDismissed: 'picpony_dev_banner_dismissed',
+  /** Banner announcements the visitor dismissed, as `id:revision` entries. */
+  bannerAnnouncementsDismissed: 'picpony_banner_announcements_dismissed',
   /** The last /perf run's report (`lib/perf/report.ts`), so the page shows it again. */
   perfReport: 'picpony_perf_report',
   /** /perf's 设备备注 (CPU model etc.), kept between runs. */

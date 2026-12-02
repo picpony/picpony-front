@@ -34,6 +34,7 @@ import Avatar from './Avatar';
 import { CountBadge } from './Badge';
 import DevBanner from './DevBanner';
 import OfflineBanner from './OfflineBanner';
+import BannerAnnouncementBar from './BannerAnnouncementBar';
 import CompanionHost from './mascot/CompanionHost';
 import { MaintenanceNotice, useStaleStaffHintCleanup } from './MaintenanceScreen';
 import SidebarNav from './SidebarNav';
@@ -1192,6 +1193,7 @@ export default function AppLayout({
               {messagesTooltip}
             </span>
           </header>
+          <BannerAnnouncementBar inert={chromeInert} />
           {maintenance && <MaintenanceNotice inert={chromeInert} />}
           <OfflineBanner inert={chromeInert} />
         </div>

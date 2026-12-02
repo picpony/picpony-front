@@ -59,6 +59,28 @@ export interface Announcement {
   date: string;
 }
 
+/** A site-wide banner announcement, shown above the app (`GET /banner-announcements`). */
+export type BannerTone = 'info' | 'success' | 'warning' | 'error';
+
+export interface BannerAnnouncement {
+  id: number;
+  title: string;
+  content: string;
+  tone: BannerTone;
+  link_url: string | null;
+  link_text: string;
+  /** Changes when an administrator edits the banner; dismissal is per revision. */
+  revision: number;
+  created_at: string;
+}
+
+/** The administrator's view of a banner (`GET /admin/banner-announcements`). */
+export interface AdminBannerAnnouncement extends BannerAnnouncement {
+  active: boolean;
+  updated_at: string;
+  creator_username: string | null;
+}
+
 /*
  * The inbox reads, as the strict adapters in `lib/api/messages.ts` resolve them: a page of rows
  * or an `ApiError` — never a failure dressed as an empty list. The backend pages these lists by
