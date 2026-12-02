@@ -882,7 +882,7 @@ test('session.cancel() stops a streaming turn via /me/assistant/tasks/cancellati
   }
 });
 
-test('all 9 backend tools, 8 reward tasks, and 22 call_site_api endpoints have clean Chinese labels with zero snake_case leaks', async () => {
+test('all 10 backend tools, 8 reward tasks, and 22 call_site_api endpoints have clean Chinese labels with zero snake_case leaks', async () => {
   assert.equal(READ_ENDPOINTS.size, 12);
   assert.equal(WRITE_ENDPOINTS.size, 10);
   const backendTools = [
@@ -895,6 +895,7 @@ test('all 9 backend tools, 8 reward tasks, and 22 call_site_api endpoints have c
     'call_site_api',
     'get_page_controls',
     'interact_page',
+    'search_by_image',
   ];
   for (const name of backendTools) {
     const label = toolLabel(name, {});

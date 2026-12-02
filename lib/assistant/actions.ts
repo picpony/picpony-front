@@ -5,8 +5,9 @@ import { obj, positiveId, str, type AssistantAction, type JsonObject } from './p
  * backend's `pg::assistant_site_api` executable allowlist: `mode:"read"` rows are dispatched
  * without confirmation, `mode:"write_confirm"` rows only after user confirmation (or under a
  * current full grant). Any other endpoint receives an honest `unsupported_action` receipt.
- * `account_summary`, `my_collections`, `assistant_quota_status`, `my_task_status` and
- * `claim_task_reward` are server-owned specialized tools.
+ * `account_summary`, `my_collections`, `assistant_quota_status`, `my_task_status`,
+ * `claim_task_reward` and `search_by_image` are server-owned specialized tools; `search_by_image`
+ * uploads a picture the user attached through this front end's own 以图搜图 route.
  */
 export const READ_ENDPOINTS = new Set([
   'get_faves',
@@ -224,6 +225,7 @@ const TOOL_LABELS: Record<string, string> = {
   call_site_api: '执行站内操作',
   get_page_controls: '查看页面控件',
   interact_page: '操作页面控件',
+  search_by_image: '以图搜图',
 };
 const CATALOG_DOMAIN_LABELS: Record<string, string> = {
   account: '账号与设置',
