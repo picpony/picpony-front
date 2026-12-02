@@ -2777,7 +2777,14 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
 }
 
 /* The top safe-area inset is paid by whichever chrome row is on top: the dev banner while it
- * is shown, the app bar otherwise. */
+ * is shown, the app bar otherwise. The banner opens and closes through `Collapse`, so the
+ * attribute below flips as that run starts. The app bar takes the inset over on the collapse's
+ * own clock, and the two rows together change height by the banner's content alone: on one
+ * clock the strip's top inset is traded for the bar's without a step at either end. */
+[data-app-bar] {
+  transition: padding-top calc(var(--motion-base-spring-layout) * var(--motion-scale-list)) var(--ease-spring-effects);
+}
+
 [data-dev-banner] + [data-app-bar] {
   padding-top: 0;
 }
@@ -4854,6 +4861,17 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
   .m3-collapse[data-open='true'] > div {
     padding: 0.25rem;
     margin: -0.25rem;
+  }
+}
+
+/* A panel marked `data-collapse-enter` mounts already open and has no earlier style to start
+   from — the banner announcement rows, which arrive with their data. Supply the closed pose for
+   its first frame only; the transitions above then own the entry. Engines without
+   `@starting-style` (Chrome 109, Firefox 115, Safari 16.4) paint it open at once. */
+@starting-style {
+  .m3-collapse[data-collapse-enter][data-open='true'] {
+    grid-template-rows: 0fr;
+    opacity: 0;
   }
 }
 

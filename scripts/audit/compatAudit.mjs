@@ -587,11 +587,18 @@ export function auditCssText(css, options = {}) {
       atRule.walkRules((r) => childSelectors.push(...splitTopLevelCommas(r.selector)));
       const isAllowedTooltip =
         childSelectors.length > 0 && childSelectors.every((s) => /^\.m3-tooltip\b/.test(s.trim()));
-      if (isAllowedTooltip) {
+      /* Progressive only: an engine without `@starting-style` paints the row open at once, which
+         is the pre-animation answer, so no runtime guard is needed (BannerAnnouncementBar.tsx). */
+      const isEnterCollapse =
+        childSelectors.length > 0 &&
+        childSelectors.every((s) => /^\.m3-collapse\[data-collapse-enter\]/.test(s.trim()));
+      if (isAllowedTooltip || isEnterCollapse) {
         allowlisted.push({
           file,
           rule: 'css-starting-style',
-          detail: `@starting-style on ${childSelectors.join(', ')} (runtime-guarded by CSSStartingStyleRule in Tooltip.tsx)`,
+          detail: isAllowedTooltip
+            ? `@starting-style on ${childSelectors.join(', ')} (runtime-guarded by CSSStartingStyleRule in Tooltip.tsx)`
+            : `@starting-style on ${childSelectors.join(', ')} (progressive entry in BannerAnnouncementBar.tsx; unsupported engines paint the row open)`,
         });
       } else {
         push(

@@ -26,6 +26,9 @@ interface CollapseProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children'>
  * for edge focus rings (native clip margin where supported, padding paired with a negative margin
  * fallback on Safari 16.4–18.x) while keeping closed panels strictly zero-height with no overflow;
  * the caller holds the content while it closes.
+ *
+ * `data-collapse-enter` makes a panel that mounts already open arrive from the closed pose
+ * (`@starting-style`, `app/globals.css`). Leave it off a panel the server renders open.
  */
 export default function Collapse({
   open,

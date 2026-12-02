@@ -56,6 +56,8 @@ CSS transitions and ordinary two-keyframe effects use the three `SPRING_BEZIER` 
 
 Tooltip first entry establishes its closed style before paint when `@starting-style` (`CSSStartingStyleRule`) is unavailable (Chrome 109, Firefox 115 and Safari 16.4). The existing CSS transitions then own entry, exit and interruption. Measure its untransformed dimensions so scale animation cannot feed back into placement.
 
+A `Collapse` marked `data-collapse-enter` uses `@starting-style` as progressive enhancement only: engines without it paint the row open at once, with no runtime fallback.
+
 ## Tiers, speed and categories
 
 `lib/appearance.ts` owns storage, cookies and resolved root attributes. Read the current attribute-backed value rather than interpreting storage at a call site.

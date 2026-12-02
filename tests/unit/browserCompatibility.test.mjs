@@ -427,6 +427,7 @@ test('compatAudit auditCssText rejects unguarded Chrome 109 / FF 115 / Safari 16
       .tbl::-webkit-scrollbar { height: 6px; }
     }
     @starting-style { .m3-tooltip[data-open=true] { opacity: 0; } }
+    @starting-style { .m3-collapse[data-collapse-enter][data-open=true] { grid-template-rows: 0fr; opacity: 0; } }
     .\\[field-sizing\\:content\\] { field-sizing: content; }
     html[data-theme-vt]::view-transition-old(root) { animation: none; }
     @media (scripting: none) { .page-chrome[data-page-held] { opacity: 1; } }
@@ -434,7 +435,7 @@ test('compatAudit auditCssText rejects unguarded Chrome 109 / FF 115 / Safari 16
     { hasNoscriptPageHeld: true },
   );
   assert.deepEqual(goodCss.violations, []);
-  assert.equal(goodCss.allowlisted.length, 4);
+  assert.equal(goodCss.allowlisted.length, 5);
 
   // Unconditional layer-0 reset in `@layer properties` also satisfies Chrome 109, FF 115, and Safari 16.4.
   const goodUnconditionalLayer0 = auditCssText(`
