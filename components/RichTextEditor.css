@@ -163,6 +163,19 @@
     scrollbar-color: rgb(var(--md-sys-color-on-surface-rgb) / 0.32) transparent;
   }
 
+  .rich-text-editor .tableWrapper::-webkit-scrollbar {
+    height: 6px;
+  }
+
+  .rich-text-editor .tableWrapper::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .rich-text-editor .tableWrapper::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background: rgb(var(--md-sys-color-on-surface-rgb) / 0.32);
+  }
+
   .rich-text-editor .ProseMirror table {
     margin-block: 0;
   }

@@ -1,8 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { MdCampaign } from 'react-icons/md';
-import { MdClose } from '@/components/icons/shell';
+import { MdCampaign, MdClose } from '@/components/icons/shell';
 import IconButton from '@/components/IconButton';
 import Collapse from '@/components/Collapse';
 import { bannerAnnouncements } from '@/lib/resources';
