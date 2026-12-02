@@ -2,8 +2,6 @@ import { LS_KEYS } from '@/lib/constants';
 import { buildSearchQueryFrom, parseContentFilter, parseSortField, withDerpiContentFilter } from '@/lib/searchQuery';
 import { defaultSearchSort, searchSort } from '@/lib/searchState';
 import { currentBlockFilters, currentPublicBlacklist } from '@/lib/blockFilters';
-import { toCurrentImageLine } from '@/lib/imageLoader';
-import type { PonyImage } from '@/lib/types/image';
 import { ApiError, toApiError } from './errors';
 import { deadlineSignal } from './http';
 import {
@@ -17,7 +15,7 @@ import {
 } from '@/lib/route';
 
 /**
- * What the user asked to *see*. The four line preferences are not here — `lib/route.ts`
+ * What the user asked to *see*. The API line preferences are not here — `lib/route.ts`
  * owns those; which host answers is a different question from what the answer contains.
  */
 export interface BrowsingSettings {
@@ -51,28 +49,6 @@ export function getBrowsingSettings(): BrowsingSettings {
     onlyPony: ls(LS_KEYS.onlyPony, 'false') === 'true',
     homeSort: parseSortField(ls(LS_KEYS.homeSort, 'created_at')),
     searchSort: defaultSearchSort(ls(LS_KEYS.searchSort, 'created_at')),
-  };
-}
-
-/**
- * Put a whole search result on the current image line.
- *
- * Applied centrally in `lib/api/derpi.ts` so it reaches every image consumer — the featured
- * banner, the opened picture and the profile grids render URLs directly and would otherwise
- * miss the policy. Idempotent (`toCurrentImageLine` strips before it wraps), so screens that
- * also map are no-ops.
- */
-export function applyImageLine<T extends PonyImage>(image: T): T {
-  /* Tolerant of a partial row: a merged duplicate can arrive with no representations or a
-     null URL, and one such row must not take the whole page down with it. */
-  const representations =
-    image.representations && typeof image.representations === 'object' ? image.representations : {};
-  return {
-    ...image,
-    representations: Object.fromEntries(
-      Object.entries(representations).map(([k, v]) => [k, typeof v === 'string' ? toCurrentImageLine(v) : v]),
-    ) as unknown as PonyImage['representations'],
-    view_url: typeof image.view_url === 'string' ? toCurrentImageLine(image.view_url) : image.view_url,
   };
 }
 

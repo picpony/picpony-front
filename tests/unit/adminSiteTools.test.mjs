@@ -78,8 +78,6 @@ function fixture(reply = () => ({}), { fetchPayload = { total: 1 }, fetchStatus 
       '@/lib/hooks': { readToken: () => currentToken, readDerpiApiKey: () => null },
       '@/lib/constants': {
         DERPIBOORU_API_BASE: 'https://fixture.test/api/v1/json',
-        IMAGE_CDN_BASE: 'https://cdn.fixture.test/?url=',
-        IMAGE_WORKER_BASE: 'https://worker.fixture.test/?url=',
         IMAGE_PROBE_URL: 'https://images.fixture.test/probe.png',
         SITE_ORIGIN: 'https://site.fixture.test',
       },
@@ -89,7 +87,7 @@ function fixture(reply = () => ({}), { fetchPayload = { total: 1 }, fetchStatus 
         buildApiLineUrl: (url) => url,
         resolveApiLine: () => 'direct',
         apiPolicy: () => 'auto',
-        /* The real `probeImage` decodes a bitmap, which is the only evidence an image proxy is up. */
+        /* The real `probeImage` decodes a bitmap so direct `derpicdn.net` reachability is verified rather than an opaque fetch. */
         probeImage: async (url) => {
           images.push(String(url));
           if (!imageOk) throw new Error('probe failed');
@@ -233,9 +231,8 @@ test('URL, origin, IP and date validation fails before submitting any setting', 
     }),
   );
 });
-test('the route editors offer auto on both lines, and the candidates are deduplicated in order', () => {
+test('the API route editor offers auto, and candidates are deduplicated in order', () => {
   assert.ok(model.apiRouteFields[0].options.some((o) => o.value === 'auto'));
-  assert.ok(model.imageRouteFields[0].options.some((o) => o.value === 'auto'));
   assert.deepEqual(
     plain(model.routePayload({ policy: 'auto', third_party_urls: '', third_party_pass_api_key: false })),
     { policy: 'auto', third_party_urls: '', third_party_pass_api_key: false },
@@ -380,7 +377,6 @@ const mutations = [
     '/admin/api-route-policy',
     { policy: 'auto', third_party_urls: [], third_party_pass_api_key: false },
   ],
-  ['saveImageRoute', [{ policy: 'auto' }], 'PUT', '/admin/image-route-policy', { policy: 'auto' }],
   [
     'saveRelayConfig',
     [
@@ -530,28 +526,24 @@ test('feedback pagination sends the exact filter and cursor, and forwards cancel
     counts: { all: 0, new: 0, archived: 0 },
   })).api.readFeedback('fixture-token', { status: 'new', q: '  ' });
 });
-test('the route panel reads both stored lines, with candidates, history and one revision', async () => {
-  const f = fixture((call) =>
-    call.path === '/admin/api-route-policy'
-      ? {
-          global_api_route_policy: 'third_party',
-          global_api_third_party_url: 'https://one.test',
-          global_api_third_party_urls: ['https://one.test', 'https://two.test'],
-          global_api_third_party_pass_api_key: true,
-          relay_origin_previous_policy: 'auto',
-          global_api_third_party_history: [
-            { time: '2026-10-18 10:00:00', url: 'https://one.test', reason: 'timeout' },
-            { url: 7 },
-          ],
-          revision: 12,
-        }
-      : { global_image_route_policy: 'auto', revision: 12 },
-  );
+test('the route panel reads the stored API line, with candidates, history and revision', async () => {
+  const f = fixture(() => ({
+    global_api_route_policy: 'third_party',
+    global_api_third_party_url: 'https://one.test',
+    global_api_third_party_urls: ['https://one.test', 'https://two.test'],
+    global_api_third_party_pass_api_key: true,
+    relay_origin_previous_policy: 'auto',
+    global_api_third_party_history: [
+      { time: '2026-10-18 10:00:00', url: 'https://one.test', reason: 'timeout' },
+      { url: 7 },
+    ],
+    revision: 12,
+  }));
   const routes = await f.api.readSiteRoutes('fixture-token');
-  assert.deepEqual(f.calls.map((c) => `${c.method} ${c.path}`).sort(), [
-    'GET /admin/api-route-policy',
-    'GET /admin/image-route-policy',
-  ]);
+  assert.deepEqual(
+    f.calls.map((c) => `${c.method} ${c.path}`),
+    ['GET /admin/api-route-policy'],
+  );
   assert.ok(
     f.calls.every((c) => c.write === false && c.options.json === undefined),
     'a GET carries no body',
@@ -561,7 +553,6 @@ test('the route panel reads both stored lines, with candidates, history and one 
     third_party_urls: 'https://one.test\nhttps://two.test',
     third_party_pass_api_key: true,
   });
-  assert.deepEqual(plain(routes.image), { policy: 'auto' });
   assert.equal(routes.revision, 12);
   assert.equal(routes.currentUrl, 'https://one.test');
   assert.equal(routes.previousPolicy, 'auto');
@@ -740,15 +731,14 @@ test('a probe re-sends the same body while the backend says running, and ends on
   assert.equal(refused.calls.length, 1);
   assert.equal(refused.calls[0].options.json.model, 'pony');
 });
-test('manual accelerator checks judge an image line by a decode and an API line by its status', async () => {
-  /* The three image lines are proxies: an opaque `fetch` resolves on a 500 as readily as on a 200,
-     so only a decoded bitmap answers "does this line work" (docs/request-lines.md#failure-and-recovery). They must make
-     no `fetch` at all; the four API/site lines still report their HTTP status. */
+test('manual accelerator checks judge direct images by a decode and API lines by their status', async () => {
+  /* The direct image probe decodes a bitmap (`probeImage`), never an opaque `fetch` (which
+     resolves on a 500 as readily as on a 200); the four API/site probes still report HTTP status. */
   const f = fixture(undefined, { fetchStatus: 503 }),
     reports = [];
   await f.api.checkServiceLines('fixture-token', new AbortController().signal, (row) => reports.push(row));
-  assert.equal(reports.length, 7);
-  assert.equal(f.images.length, 3, 'three image lines are decoded, not fetched');
+  assert.equal(reports.length, 5);
+  assert.equal(f.images.length, 1, 'direct image reachability is decoded, not fetched');
   assert.ok(
     f.images.every((url) => /[?&]_t=\d+/.test(url)),
     'an image probe must not be answered from cache',
@@ -756,7 +746,7 @@ test('manual accelerator checks judge an image line by a decode and an API line 
   assert.equal(f.fetches.length, 4);
   assert.deepEqual(
     reports.filter((r) => r.status === 'decoded').map((r) => r.name),
-    ['图片加速服务器', '图片 CDN', '图片直连'],
+    ['图片直连'],
   );
   assert.ok(reports.filter((r) => r.status !== 'decoded').every((r) => r.status === 503 && !r.error));
   assert.ok(f.fetches.every((r) => r.options.credentials === 'omit' && r.options.signal));
@@ -765,7 +755,7 @@ test('manual accelerator checks judge an image line by a decode and an API line 
   const failing = fixture(undefined, { imageOk: false }),
     failed = [];
   await failing.api.checkServiceLines('fixture-token', new AbortController().signal, (row) => failed.push(row));
-  const image = failed.find((r) => r.name === '图片 CDN');
+  const image = failed.find((r) => r.name === '图片直连');
   assert.equal(image.status, null);
   assert.equal(image.error, '无法加载图片');
 
@@ -775,8 +765,8 @@ test('manual accelerator checks judge an image line by a decode and an API line 
     stopped.api.checkServiceLines('fixture-token', controller.signal, () => controller.abort()),
     (e) => e.name === 'AbortError',
   );
-  assert.equal(stopped.images.length, 1, 'cancellation is observed between probes');
-  assert.equal(stopped.fetches.length, 0);
+  assert.equal(stopped.fetches.length, 1, 'cancellation is observed between probes');
+  assert.equal(stopped.images.length, 0);
 });
 test('site-stat collection completes all totals and abandons stale account before any subsequent request', async () => {
   const f = fixture(undefined, { fetchPayload: () => ({ total: 42 }) });
@@ -903,7 +893,14 @@ test('G2-009: a write nobody heard the answer to is outcome-unknown, held withou
     const f = fixture(() => {
       throw failure(f);
     });
-    await assert.rejects(f.api.saveImageRoute('fixture-token', { policy: 'cdn' }), unknown);
+    await assert.rejects(
+      f.api.saveApiRoute('fixture-token', {
+        policy: 'direct',
+        third_party_urls: '',
+        third_party_pass_api_key: false,
+      }),
+      unknown,
+    );
     assert.equal(f.calls.length, 1, 'never retried');
   }
   /* Answers: a refusal and a refusal by status. Neither is unknown. */

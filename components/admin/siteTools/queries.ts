@@ -7,7 +7,7 @@ import * as api from '@/lib/api/adminSiteTools';
 import { defineAdminQuery } from '../queries';
 import { useShownListKey } from '../paging';
 
-/** 全站线路: the stored API and image lines (`GET /admin/api-route-policy`, `/admin/image-route-policy`). */
+/** 全站线路: the stored API line (`GET /admin/api-route-policy`). */
 export const routesQuery = defineAdminQuery('site-routes', api.readSiteRoutes);
 /** 智能搜索: the stored mode and cloud model (`GET /admin/semantic-search`, `/admin/semantic-cloud`). */
 export const semanticConfigQuery = defineAdminQuery('semantic-config', api.readSemanticConfig);

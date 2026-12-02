@@ -83,11 +83,10 @@ import {
   seedImageDetail,
   subscribeImageDetail,
 } from '@/lib/detail';
-import { downloadCandidates, downloadOriginal } from '@/lib/download';
+import { downloadOriginal } from '@/lib/download';
 import { describeImage } from '@/lib/imageDescription';
-import { getRawImageUrl, isVideoMediaUrl } from '@/lib/imageLoader';
 import { microImageSource } from '@/lib/mediaSize';
-import { useDetailImageSize } from '@/lib/mediaSizeStore';
+import { useDetailImageSize, useDetailVideoSize } from '@/lib/mediaSizeStore';
 import { sourceLinksOf } from '@/lib/imageSources';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
 import { useDetailStep } from '@/lib/hero/useDetailStep';
@@ -113,11 +112,10 @@ import {
 } from '@/lib/hero';
 import { heroProbeMark } from '@/lib/hero/probe';
 import { readToken, useEscapeBack, useHashEntityId, useSession, useStoredBoolean } from '@/lib/hooks';
-import { useSsrImageLine } from '@/components/ImageLineProvider';
 import { ICON } from '@/lib/icons';
 import { isImeEvent } from '@/lib/ime';
 import { useMounted, useOverlayLayer } from '@/lib/overlay';
-import { buildVideoSources, derpiMp4Url, supportsWebmVideo } from '@/lib/videoFormat';
+import { buildVideoSources, supportsWebmVideo } from '@/lib/videoFormat';
 import { SKIP, useResource } from '@/lib/resource';
 import { faveFolders, faveIds as faveIdsResource, translateSwitch } from '@/lib/resources';
 import { warmMarkdownDocument } from '@/components/MarkdownRenderer';
@@ -155,8 +153,8 @@ function warmLightbox() {
 type PicDetailProps = {
   presentation?: 'page' | 'overlay';
   /**
-   * A direct load's record, read on the server (`lib/detail.server.ts`) and already on the
-   * document's image line — `null` when that read did not land in time. Page presentation only.
+   * A direct load's record, read on the server (`lib/detail.server.ts`) — `null` when that read
+   * did not land in time. Page presentation only.
    */
   seed?: DetailSeed | null;
 };
@@ -572,9 +570,6 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const isHeroPreview = Boolean(
     heroSeed?.image.id === imageId && heroSeed.createdAt !== revealedHeroSeedAt && !previewFailed,
   );
-  // A Hero snapshot is already a confirmed navigation intent. Start the final
-  // request on the first route render; input activity only controls publishing.
-  const preloadFinal = Boolean(heroSeed);
   const finalReady = finalReadyId === imageId;
   const deferredBodyReady = deferredBodyId === imageId;
   const visibleTagLimits = visibleTags.imageId === imageId ? visibleTags : initialTagLimits(imageId);
@@ -777,7 +772,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     recordedVisitRef.current = record.id;
     void addBrowsingHistory(token, {
       image_id: record.id,
-      preview_url: getRawImageUrl(microImageSource(record)),
+      preview_url: microImageSource(record),
       uploader: record.uploader || '匿名用户',
     }).catch(() => {});
   }, [record, session.token]);
@@ -1074,13 +1069,12 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
 
   // ---- The one-click image translation (decision 15) ----
   const mounted = useMounted();
-  const ssrLine = useSsrImageLine();
   const detailSize = useDetailImageSize();
+  const detailVideoSize = useDetailVideoSize();
   const preferWebm = !mounted || supportsWebmVideo();
-  const videoLine = mounted ? undefined : (ssrLine ?? 'picpony');
-  const facts = image ? mediaFacts(image, { preferWebm, line: videoLine, detailSize }) : null;
-  /* The service keys its cache on the original's raw URL — the same string on every line. */
-  const translationSource = facts && !facts.isVideo && image?.view_url ? getRawImageUrl(image.view_url) : null;
+  const facts = image ? mediaFacts(image, { preferWebm, detailSize, detailVideoSize }) : null;
+  /* The service keys its cache on the original's canonical URL. */
+  const translationSource = facts && !facts.isVideo && image?.view_url ? image.view_url : null;
   const translationEnabled = useSyncExternalStore(
     (listener) => translateSwitch.subscribe({}, listener),
     () => translateSwitch.peek({}).data,
@@ -1232,14 +1226,8 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       showToast('原图下载失败', 'error', {
         action: {
           label: '在新标签页打开',
-          /* The visitor's own line first (review P3-O4): with an image line forced site-wide
-             the raw derpicdn address is the one this visitor cannot reach. */
-          onClick: () =>
-            window.open(
-              downloadCandidates(source.url)[0] ?? getRawImageUrl(source.url),
-              '_blank',
-              'noopener,noreferrer',
-            ),
+          /* Open the canonical original URL directly in a new tab on a fresh gesture. */
+          onClick: () => window.open(source.url, '_blank', 'noopener,noreferrer'),
         },
       });
     });
@@ -1279,7 +1267,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const lightboxSlides: PicLightboxSlide[] = [];
   if (image && facts?.fullSrc) {
     if (facts.isVideo) {
-      const sources = buildVideoSources(facts.fullSrc, facts.format, { preferWebm, line: videoLine });
+      const sources = buildVideoSources(facts.fullSrc, facts.format, { preferWebm });
       if (sources.length > 0) {
         lightboxSlides.push({
           type: 'video' as const,
@@ -1506,20 +1494,9 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
      the full picture is decoded (a still — an animated thumbnail would restart the animation). */
   const directPreview = heroSeed ? undefined : detailStillPreview(image);
   const previewSrc = heroSeed?.previewSrc ?? directPreview;
-  const usableHeroVideoPreview =
-    heroSeed?.previewSrc && !(heroSeed.mediaType === 'image' && isVideoMediaUrl(heroSeed.previewSrc))
-      ? heroSeed.previewSrc
-      : undefined;
-  const heroVideoPreviewSrc =
-    usableHeroVideoPreview && heroSeed?.mediaType === 'video' && !preferWebm
-      ? (derpiMp4Url(usableHeroVideoPreview, { line: videoLine }) ?? usableHeroVideoPreview)
-      : usableHeroVideoPreview;
+  const heroVideoPreviewSrc = heroSeed?.previewSrc || undefined;
   const videoPreviewSrc = heroVideoPreviewSrc ?? (facts.isVideo ? (facts.videoPosterSrc ?? undefined) : undefined);
-  const videoPreviewKind: 'image' | 'video' = usableHeroVideoPreview ? heroSeed!.mediaType : 'image';
-  const videoPreviewFallbackSrc =
-    usableHeroVideoPreview && heroSeed?.mediaType === 'video'
-      ? (derpiMp4Url(usableHeroVideoPreview, { line: videoLine }) ?? undefined)
-      : undefined;
+  const videoPreviewKind: 'image' | 'video' = heroVideoPreviewSrc ? heroSeed!.mediaType : 'image';
   const canTranslate = Boolean(translationSource) && !translateOff;
   const detailSources = sourceLinksOf(image);
   const infoReady = bodyTailReady && !recordPending;
@@ -1583,11 +1560,9 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                 posterSrc={facts.videoPosterSrc ?? undefined}
                 finalSrc={facts.videoSrc}
                 fallbackSrc={facts.videoFallbackSrc ?? undefined}
-                previewFallbackSrc={videoPreviewFallbackSrc}
                 alt={describeImage(image)}
                 style={MEDIA_FILL}
                 heroActive={isHeroPreview}
-                preloadFinal={preloadFinal}
                 surfaceId={presentation === 'overlay' ? surfaceId : undefined}
                 onTargetChange={handleDetailTargetChange}
                 onPreviewReady={handlePreviewPaintable}
@@ -1606,7 +1581,6 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                 height={image.height}
                 style={MEDIA_FILL}
                 heroActive={isHeroPreview}
-                preloadFinal={preloadFinal}
                 surfaceId={presentation === 'overlay' ? surfaceId : undefined}
                 onTargetChange={handleDetailTargetChange}
                 onPreviewReady={handlePreviewPaintable}

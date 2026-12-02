@@ -115,14 +115,7 @@ function HistoryRow({
         <span className="relative size-14 shrink-0 overflow-hidden rounded-sm bg-surface-container-high">
           {entry.previewUrl ? (
             /* The box is 56px; without `sizes`, `fill` resolves to the viewport's width. */
-            <FadeInImage
-              src={entry.previewUrl}
-              alt=""
-              fill
-              sizes={MEDIA_SIZES.micro}
-              proxyThumb
-              className="object-cover"
-            />
+            <FadeInImage src={entry.previewUrl} alt="" fill sizes={MEDIA_SIZES.micro} className="object-cover" />
           ) : (
             <span className="flex size-full items-center justify-center text-on-surface-variant">
               <MdImage size={ICON.standard} aria-hidden="true" />

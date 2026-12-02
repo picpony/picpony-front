@@ -1,6 +1,6 @@
 'use client';
 
-import { isAnimatedVisualSource, isVolatileVisualMedia } from './dom';
+import { isVolatileVisualMedia } from './dom';
 import { repaintHeroFrame } from './frameCache';
 
 /**
@@ -43,7 +43,7 @@ export function watchImageHeroFlightUpgrade(canvas: HTMLCanvasElement, imageId: 
 
   const upgrade = (media: HTMLImageElement) => {
     if (disposed || !canvas.isConnected) return;
-    if (isVolatileVisualMedia(media) || isAnimatedVisualSource(media.currentSrc || media.src)) return;
+    if (isVolatileVisualMedia(media)) return;
     repaintHeroFrame(canvas, media);
   };
 

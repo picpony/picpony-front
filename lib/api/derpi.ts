@@ -2,7 +2,7 @@ import { DERPIBOORU_API_BASE } from '@/lib/constants';
 import { currentPublicBlacklist } from '@/lib/blockFilters';
 import type { PonyImage, ApiResponse, FeaturedImage, Comment } from '@/lib/types/image';
 import type { DerpiProfileResponse } from '@/lib/types/user';
-import { proxyFetch, fetchDerpiImages, applyImageLine, buildSearchQuery } from './client';
+import { proxyFetch, fetchDerpiImages, buildSearchQuery } from './client';
 import { listOf, readObject } from './http';
 import { ApiError } from './errors';
 import { withoutOverflowBlacklisted } from '@/lib/searchQuery';
@@ -22,11 +22,11 @@ function isImage(value: unknown): value is PonyImage {
   return typeof image.id === 'number' && Number.isSafeInteger(image.id);
 }
 
-/** Map an `{ total, images }` envelope onto the current image line, dropping malformed rows. */
-function withImageLine(data: { total?: unknown; images?: unknown }): ApiResponse {
+/** Validate an `{ total, images }` envelope, dropping malformed and overflow-blacklisted rows. */
+function withNormalizedImages(data: { total?: unknown; images?: unknown }): ApiResponse {
   if (!Array.isArray(data.images)) throw new ApiError('invalid');
   /* A query carries the newest hundred blacklisted ids; the rest are filtered here (review P3-O3). */
-  const images = withoutOverflowBlacklisted(data.images.filter(isImage), currentPublicBlacklist()).map(applyImageLine);
+  const images = withoutOverflowBlacklisted(data.images.filter(isImage), currentPublicBlacklist());
   const total = Number(data.total);
   return { total: Number.isFinite(total) && total >= 0 ? total : images.length, images };
 }
@@ -36,12 +36,9 @@ export async function getImage(id: string, signal?: AbortSignal): Promise<{ imag
     cache: 'no-store',
     signal,
   });
-  /* Every image-bearing response is put on the current image line here rather than at the
-     screens, whose featured banner, opened picture and profile grids render URLs directly.
-     `applyImageLine` is idempotent, so screens that still map are no-ops. */
   const data = await readObject<{ image?: unknown }>(res);
   if (!isImage(data.image)) throw new ApiError('invalid');
-  return { image: applyImageLine(data.image) };
+  return { image: data.image };
 }
 
 /** A page of a picture's Derpibooru comments: 50, Philomena's maximum. */
@@ -113,7 +110,7 @@ export async function getImages(
     signal,
     contentFilter,
   );
-  return withImageLine(await readObject(res));
+  return withNormalizedImages(await readObject(res));
 }
 
 /**
@@ -127,7 +124,7 @@ export async function getFeatured(key?: string, signal?: AbortSignal): Promise<F
   const data = await readObject<{ image?: unknown; interactions?: unknown }>(res);
   if (data.image === undefined || data.image === null) return null;
   if (!isImage(data.image)) throw new ApiError('invalid');
-  return { image: applyImageLine(data.image), interactions: [] };
+  return { image: data.image, interactions: [] };
 }
 
 /**
@@ -150,7 +147,7 @@ export async function searchDerpiImages(
     { signal },
     contentFilter,
   );
-  return withImageLine(await readObject(res));
+  return withNormalizedImages(await readObject(res));
 }
 
 /**
@@ -176,7 +173,7 @@ export async function searchImagesByIds(
     `${DERPIBOORU_API_BASE}/search/images?q=${encodeURIComponent(query)}&page=${page}&per_page=${perPage}`,
     { cache: 'no-store', signal },
   );
-  return withImageLine(await readObject(res));
+  return withNormalizedImages(await readObject(res));
 }
 
 /** A Derpibooru tag row, normalised: `category` is always a string (`''` when Derpibooru sends

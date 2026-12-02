@@ -17,7 +17,7 @@ import { upstreamOrigin } from '@/lib/upstream.server';
  * layout names it; and `null` for anything else (a timeout, an outage), when the island falls
  * back to the client read, which reports the failure itself. Bounded by a timeout, and direct to
  * the origin rather than through `proxyFetch`, whose retry ladder and `ensureRoutePolicy()` await
- * are written for the browser — the rules `lib/route.server.ts` states.
+ * are written for the browser — the rules `lib/bootstrap.server.ts` follows.
  */
 
 const TIMEOUT_MS = 2500;

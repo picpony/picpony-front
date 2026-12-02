@@ -65,7 +65,7 @@ Keys are pure and identical on server and client. `lib/feedKeys.ts` supplies sha
 
 The home feed uses one 120-second process memo with an inner `no-store` fetch. Expired entries await a real upstream response. A 429 or 5xx pauses SSR Derpibooru reads across fingerprints for 15 seconds, honouring `Retry-After` up to 60 seconds.
 
-Do not seed random sorting, `本站讨论` or an unmirrorable browsing fingerprint. A forum deep link leaves the hidden gallery to its idle read. Apply the document's image line through `seedOnImageLine` and `featuredOnImageLine`.
+Do not seed random sorting, `本站讨论` or an unmirrorable browsing fingerprint. A forum deep link leaves the hidden gallery to its idle read. Seeded rows trim unused upstream fields before entering the memo and keep canonical `derpicdn.net` URLs.
 
 The public blacklist applies to every Derpibooru image search, including `developer` mode. `buildSearchQuery` excludes the newest hundred IDs and `searchImagesByIds` filters them. The anonymous five-minute server cache is invalidated after accepted admin changes and included in the browsing fingerprint.
 
@@ -136,7 +136,7 @@ Each entry declares storage keys, cloud keys, fallback and scope. Account reads 
 - Persist pending changes per account in `LS_KEYS.settingsSyncPending`. Older cloud responses must not overwrite newer local edits.
 - A failed write retains the local setting, reports once and offers a retry action. Retry on reconnect, tab return or the next change, backing off to five minutes.
 - `device` scope survives logout and can fill a missing cloud key. `account` scope resets on logout and never takes its initial value from another account's device state.
-- Scheme, motion tier, speed, custom motion maps and image size preferences (`galleryImageSize`, `detailImageSize` in `lib/mediaSizeStore.ts`, mirrored into `COOKIE_KEYS` for SSR first paint) stay device-only.
+- Scheme, motion tier, speed, custom motion maps and media size preferences (`galleryImageSize`, `detailImageSize`, `detailVideoSize` in `lib/mediaSizeStore.ts`, mirrored into `COOKIE_KEYS` for SSR first paint) stay device-only.
 - Palette sync uses `theme`, `themeCustomSeed`, `themeCustomAccent` and `themeHues`. Write `null` for an automatic custom accent.
 - Entrance mode also syncs, through `introAnimationEnabled` and `introAnimationBlocking`. Its `device` scope controls logout retention, not whether it synchronizes.
 - Image detail layout (`detailLayout`: `stacked` / `split`) uses `device` scope, mirrors into `COOKIE_KEYS.detailLayout` and `html[data-detail-layout]` (reconciled in the pre-paint script and cross-tab `storage` listener) so direct `/pic/[id]` SSR and overlays render the active geometry on first paint.

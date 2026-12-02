@@ -9,8 +9,6 @@ import {
 } from '@/lib/searchQuery';
 import type { ApiResponse, PonyImage } from '@/lib/types/image';
 import { featuredKey, homeFeedKey } from '@/lib/feedKeys';
-import type { ImageLine } from '@/lib/route';
-import { buildImageUrl, getRawImageUrl } from '@/lib/imageLoader';
 import { createServerMemo } from '@/lib/serverMemo';
 import { readBlockFilters, readPublicBlacklist } from '@/lib/blockFilters.server';
 import { withBlockFiltersFingerprint, type BlockFilters, type PublicBlacklist } from '@/lib/blockFilters';
@@ -29,17 +27,15 @@ import { isWithheldBy } from '@/lib/imageFilters';
  * string: a shared cache of it would leak one visitor's keyed results to another, so the banner
  * stays a client read.
  *
- * Not `proxyFetch`, for the same reasons `lib/route.server.ts` gives: it awaits the client-side
+ * Not `proxyFetch`, for the same reasons `lib/bootstrap.server.ts` avoids it: it awaits the client-side
  * `ensureRoutePolicy()` and then runs a retry ladder across line switches, and a server read may
  * not slow the document down; it reads `localStorage` through `buildSearchQuery` (the pure half,
  * `lib/searchQuery.ts`, is what this uses); and the API lines route around the visitor's network,
  * which the server does not have — it goes direct.
  *
- * **The rows come back on no image line** — raw `derpicdn.net` URLs — because the line is the
- * visitor's, not the server's, and this memo is shared. The page puts them on the line the
- * document renders with (`seedOnImageLine`), per request and after the memo read; nothing on the
- * client re-applies it to a seed. (Cards re-derive their own URLs either way; everything that
- * renders a row's URL directly — a WEBM card's `<video>`, a download — takes it as it is.)
+ * **The rows keep canonical `derpicdn.net` URLs** — matching browser-direct delivery on every
+ * visitor — and are trimmed to `ROW_FIELDS` once before entering the shared memo so unused
+ * upstream fields never ride in the RSC payload.
  *
  * Two feeds get no seed at all, and render the gallery skeleton instead: a fingerprint the
  * device could not mirror into its cookie (`UNMIRRORABLE_FINGERPRINT` — the *default* feed in its
@@ -150,8 +146,10 @@ const read = createServerMemo<[string, string, number, BlockFilters, PublicBlack
       }
       const data = (await res.json()) as ApiResponse;
       if (!Array.isArray(data?.images)) return null;
-      /* The ids the query could not carry (review P3-O3), filtered the way the client does. */
-      data.images = withoutOverflowBlacklisted(data.images, blacklist);
+      /* The ids the query could not carry (review P3-O3), filtered the way the client does,
+         and trimmed once before entering the shared memo so unused upstream fields never ride
+         in the RSC payload. */
+      data.images = withoutOverflowBlacklisted(data.images, blacklist).map(trimRow);
       return { key, data, generatedAt: Date.now(), fp, sort };
     } catch {
       /* Timeout, offline upstream, HTML error page — all mean "no seed", which the island already
@@ -219,7 +217,7 @@ const readFeaturedMemo = createServerMemo<[string], Omit<FeaturedSeed, 'hidden'>
       if (image === null || image === undefined) return { key, data: null, generatedAt: Date.now(), contentFilter };
       const row = image as PonyImage;
       if (typeof row !== 'object' || !Number.isSafeInteger(row.id)) return null;
-      return { key, data: row, generatedAt: Date.now(), contentFilter };
+      return { key, data: trimRow(row), generatedAt: Date.now(), contentFilter };
     } catch {
       return null;
     }
@@ -241,12 +239,6 @@ export async function readFeatured(fp: string): Promise<FeaturedSeed | null> {
      picture rather than one the user may have hidden, and let the browser decide. */
   const hidden = unknownDevice || (seed.data ? isWithheldBy(seed.data.tags, settings, filters) : false);
   return { ...seed, hidden };
-}
-
-const TIER_OF = { picpony: 0, cdn: 1, direct: 2 } as const;
-
-function onLine(url: string | null | undefined, tier: 0 | 1 | 2): string {
-  return typeof url === 'string' && url ? buildImageUrl(getRawImageUrl(url), tier) : (url ?? '');
 }
 
 /**
@@ -290,34 +282,4 @@ function trimRow(image: PonyImage): PonyImage {
   const source = image as unknown as Record<string, unknown>;
   for (const field of ROW_FIELDS) if (field in source) row[field] = source[field];
   return row as unknown as PonyImage;
-}
-
-function rowOnLine(image: PonyImage, tier: 0 | 1 | 2): PonyImage {
-  return {
-    ...trimRow(image),
-    representations: Object.fromEntries(
-      Object.entries(image.representations ?? {}).map(([name, url]) => [name, onLine(url as string, tier)]),
-    ) as unknown as PonyImage['representations'],
-    view_url: onLine(image.view_url, tier),
-  };
-}
-
-/** The featured seed with its row on the document's image line — see `seedOnImageLine`. */
-export function featuredOnImageLine(seed: FeaturedSeed | null, line: ImageLine | null): FeaturedSeed | null {
-  if (!seed?.data) return seed;
-  return { ...seed, data: rowOnLine(seed.data, TIER_OF[line ?? 'picpony']) };
-}
-
-/**
- * A seed with its rows on the image line the document renders with — the same URLs
- * `applyImageLine` gives rows the browser fetches itself, so a server-rendered `<video src>` and
- * its hydration agree. `line` is the page's resolved line (a forced policy first, then the
- * device's cookie); `null` means the defaults, which resolve to the PicPony worker on both sides.
- * Per request and after the memo read: the memo is shared across visitors on every line.
- */
-export function seedOnImageLine(seed: FeedSeed | null, line: ImageLine | null): FeedSeed | null {
-  if (!seed) return seed;
-  const tier = TIER_OF[line ?? 'picpony'];
-  const images = seed.data.images.map((image) => rowOnLine(image, tier));
-  return { ...seed, data: { ...seed.data, images } };
 }

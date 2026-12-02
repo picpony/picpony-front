@@ -134,7 +134,7 @@ before relying on variants, comment removal, inline transforms or stack margins.
 | Motion | [Motion system](docs/motion-system.md), then [Component motion](docs/motion.md) |
 | Routes, Back, tabs, container transforms, lightbox | [Transitions](docs/transitions.md) |
 | Image detail or `lib/hero/` | [Transitions](docs/transitions.md), then [Hero engine](docs/hero.md) |
-| Scroll, paging, image lines and sharpness | [Scrolling](docs/scrolling.md) |
+| Scroll, paging, image delivery and sharpness | [Scrolling](docs/scrolling.md) |
 | Mascot and desktop ponies | [Companions](docs/companions.md) |
 | Service Worker, offline, PWA | [Offline](docs/offline.md) |
 | Bundles, React Compiler, Next upgrades, probes | [Performance](docs/performance.md) |

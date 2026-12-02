@@ -7,7 +7,7 @@ import { installBrowserEnv } from '../helpers/env.mjs';
 requireTypeStripping('apiTransport.test');
 
 const env = installBrowserEnv({
-  routePolicy: { api: 'direct', image: 'direct' },
+  routePolicy: { api: 'direct' },
   fetch: async () => {
     throw new Error('Unexpected request during API initialization');
   },

@@ -17,7 +17,6 @@ import { parseEquippedBadges, parseHeldBadges, type EquippedBadge, type HeldBadg
 import type { Comment, PonyImage } from '@/lib/types/image';
 import type { TeamMember } from '@/lib/types/site';
 import type { CaptchaChallenge, CaptchaProof, CaptchaPoint } from '@/lib/types/captcha';
-import { applyImageLine } from './client';
 import { recordBrowsingHistory } from './history';
 import { decodeSanitizedText } from '@/lib/sanitizedText';
 import { ApiError, isApiError, toApiError } from './errors';
@@ -568,8 +567,7 @@ export async function reportImage(token: string, imageId: number, reason: string
 
 /**
  * 以图搜图, through the search engine's own endpoint (not PicPony's API). Its results are
- * Derpibooru rows, so they are put on the current image line like every other image-bearing
- * response — the forced line reached every list except this one.
+ * Derpibooru rows using canonical `derpicdn.net` URLs.
  */
 export async function searchImage(imageFile: File, distance: number, signal?: AbortSignal) {
   const formData = new FormData();
@@ -589,7 +587,7 @@ export async function searchImage(imageFile: File, distance: number, signal?: Ab
   }
   const data = await readObject<Record<string, unknown>>(response);
   if (Array.isArray(data.images)) {
-    data.images = (data.images as PonyImage[]).filter((row) => row && typeof row === 'object').map(applyImageLine);
+    data.images = (data.images as PonyImage[]).filter((row) => row && typeof row === 'object');
   }
   return data;
 }

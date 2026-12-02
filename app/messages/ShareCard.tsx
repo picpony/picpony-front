@@ -20,9 +20,9 @@ import { shareThumbSrc } from './messageText';
  * on its own, with no list to step through. The folder's page is `/favorites/shared/<ownerId>/
  * <folderId>` and the privacy space's `/favorites/privacy/<ownerId>`, the favourites screens'.
  *
- * The thumbnail goes through the viewer's own image line (`FadeInImage resilient`), with the
- * give-up plate when every line fails; the URL in the message is the raw one — drawn only from
- * Derpibooru's hosts (`shareThumbSrc`), since the sender wrote it.
+ * The thumbnail loads through `FadeInImage` (optimizer then browser-direct `derpicdn.net` with
+ * backoff, and the give-up plate if retries exhaust); the URL in the message is the canonical
+ * one — drawn only from Derpibooru's hosts (`shareThumbSrc`), since the sender wrote it.
  */
 export default function ShareCard({ target }: { target: ShareTarget; own?: boolean }) {
   const router = useRouter();
@@ -61,8 +61,6 @@ export default function ShareCard({ target }: { target: ShareTarget; own?: boole
               alt={`图片 #${target.imageId}`}
               fill
               sizes={MEDIA_SIZES.shareCard}
-              resilient
-              proxyThumb
               className="object-cover"
             />
           ) : (

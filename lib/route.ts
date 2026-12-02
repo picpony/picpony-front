@@ -1,27 +1,18 @@
 /**
- * Request lines: which host answers a Derpibooru request, and who decides.
+ * Request lines: which host answers a Derpibooru API request, and who decides.
  *
- * Two independent axes: the **API line** rewrites Derpibooru `/api/` calls, the **image line**
- * rewrites derpicdn images; PicPony's own API base, avatars and banners are not part of it. A
- * line is a server-pushed policy, not a user preference: only when it says `auto` do the user's
- * own toggles get a vote — and when it is forced, their toggles report the forced value and go
- * disabled; that is the feature working, not a bug. The line is applied per request over the
- * canonical URL (the base constants stay immutable string literals — a bundler folds an `export
- * const` into every call site, so reassigning the module binding changes nothing), and the
- * policy is inlined into the document (see `lib/route.server.ts`) so `proxyFetch` never waits
+ * Applies only to Derpibooru `/api/` calls; PicPony's own API base, avatars, banners and
+ * Derpibooru media (`derpicdn.net`, direct) are not part of it. A line is a server-pushed
+ * policy, not a user preference: only when it says `auto` do the user's own toggles get a
+ * vote — and when it is forced, settings hide the API switches and report the forced value.
+ * The line is applied per request over the canonical URL (the base constants stay immutable
+ * string literals — a bundler folds an `export const` into every call site, so reassigning
+ * the module binding changes nothing), and the policy is inlined into the document (read by
+ * `lib/bootstrap.server.ts` and serialized by `lib/route.server.ts`) so `proxyFetch` never waits
  * on a client round trip for it.
  */
 
-import {
-  COOKIE_KEYS,
-  DERPIBOORU_API_BASE,
-  IMAGE_CDN_BASE,
-  IMAGE_PROBE_URL,
-  IMAGE_WORKER_BASE,
-  LS_KEYS,
-  PICPONY_RELAY_PATH,
-  PROXY_API_BASE,
-} from '@/lib/constants';
+import { DERPIBOORU_API_BASE, LS_KEYS, PICPONY_RELAY_PATH, PROXY_API_BASE } from '@/lib/constants';
 import type { SiteStatusResponse, WebsiteRoutingPolicy } from '@/lib/types/site';
 import {
   installBlockFilters,
@@ -35,12 +26,9 @@ import {
 // --- The catalogue ----------------------------------------------------------
 
 export type ApiLine = 'direct' | 'api_accel' | 'picpony_api' | 'third_party';
-export type ImageLine = 'direct' | 'cdn' | 'picpony';
 export type ApiPolicy = 'auto' | ApiLine;
-export type ImagePolicy = 'auto' | ImageLine;
 
 const API_POLICIES: readonly string[] = ['auto', 'direct', 'api_accel', 'picpony_api', 'third_party'];
-const IMAGE_POLICIES: readonly string[] = ['auto', 'direct', 'cdn', 'picpony'];
 
 const API_LINE_LABELS: Record<ApiLine, string> = {
   direct: '直连',
@@ -49,22 +37,13 @@ const API_LINE_LABELS: Record<ApiLine, string> = {
   third_party: '第三方 API',
 };
 
-const IMAGE_LINE_LABELS: Record<ImageLine, string> = {
-  direct: '直连',
-  cdn: 'CDN 加速',
-  picpony: 'PicPony 加速服务器',
-};
-
 // --- The user's own line preferences ----------------------------------------
 
 /**
  * Read straight from `localStorage` per call, like `getBrowsingSettings` does. These live here
- * rather than in `BrowsingSettings` because they are the line axis; `usePicponyProxy` is the
- * *image* worker, and using it to gate the API proxy is the defect this module exists to undo.
+ * rather than in `BrowsingSettings` because they steer which host answers the Derpibooru API.
  */
 interface LinePrefs {
-  useCdn: boolean;
-  usePicponyProxy: boolean;
   useApiAccel: boolean;
   useHongKongRelay: boolean;
 }
@@ -78,8 +57,6 @@ function readLinePrefs(): LinePrefs {
     }
   };
   return {
-    useCdn: ls(LS_KEYS.useCdn, 'false') === 'true',
-    usePicponyProxy: ls(LS_KEYS.usePicponyProxy, 'true') !== 'false',
     useApiAccel: ls(LS_KEYS.useApiAccel, 'true') !== 'false',
     useHongKongRelay: ls(LS_KEYS.useHongKongRelay, 'true') !== 'false',
   };
@@ -89,7 +66,6 @@ function readLinePrefs(): LinePrefs {
 
 const policy = {
   api: 'auto' as ApiPolicy,
-  image: 'auto' as ImagePolicy,
   thirdPartyUrl: '',
   thirdPartyPassApiKey: false,
 };
@@ -105,40 +81,11 @@ const apiState = {
   revertTimer: 0,
 };
 
-/** Shared image-line health. `lib/imageLoader.ts` owns the probes that move it. */
-const imageState = {
-  workerAvailable: true,
-  cdnAvailable: true,
-  raceWinner: null as 'cdn' | 'direct' | null,
-};
-
 // --- Subscription, for /settings' picker and status line --------------------
 
-let version = 0;
 const listeners = new Set<() => void>();
 
-/**
- * Mirror the resolved image line into a cookie so SSR renders the same `<img src>` the client is
- * about to want — identical resolution on both sides, no hydration mismatch. Rewritten on every
- * change (the line moves during a session) and read only at SSR, so a value one navigation stale
- * costs a single corrected `src`, not a wrong one.
- */
-function mirrorImageLineCookie() {
-  if (typeof document === 'undefined') return;
-  const line = resolveImageLine();
-  try {
-    document.cookie = `${COOKIE_KEYS.imageLine}=${line};path=/;max-age=${IMAGE_LINE_COOKIE_MAX_AGE};samesite=lax`;
-  } catch {
-    /* A blocked cookie must not prevent the request policy from becoming ready. */
-  }
-}
-
-/** A year, matching the appearance cookies. */
-const IMAGE_LINE_COOKIE_MAX_AGE = 31_536_000;
-
 function emit() {
-  version += 1;
-  mirrorImageLineCookie();
   for (const fn of listeners) fn();
 }
 
@@ -147,11 +94,6 @@ export function subscribeRouteState(onChange: () => void) {
   return () => {
     listeners.delete(onChange);
   };
-}
-
-/** A counter rather than the state itself, so `useSyncExternalStore` sees a change. */
-export function routeStateVersion() {
-  return version;
 }
 
 /** How a switch announces itself. Registered by `AppLayout`, so `lib/` keeps out of `components/`. */
@@ -218,9 +160,6 @@ function applyRoutePolicy(status: SiteStatusResponse) {
   policy.thirdPartyUrl = thirdParty;
   policy.thirdPartyPassApiKey = status.global_api_third_party_pass_api_key === true;
 
-  const image = status.global_image_route_policy ?? 'auto';
-  policy.image = IMAGE_POLICIES.includes(image) ? (image as ImagePolicy) : 'auto';
-
   syncLinePrefs();
 }
 
@@ -252,7 +191,6 @@ declare global {
   interface Window {
     __picponyRoutePolicy?: {
       api?: string;
-      image?: string;
       thirdPartyUrl?: string;
       thirdPartyPassApiKey?: boolean;
       blockFilters?: BlockFilters;
@@ -267,9 +205,9 @@ declare global {
  *
  * `proxyFetch` awaits this on every call — that await is what stops the first cold-load request
  * going out on the wrong host, and it cannot be left to a boundary whose mount order varies.
- * The document normally already carries the answer (`lib/route.server.ts` reads it during SSR
- * and `app/layout.tsx` inlines it), in which case this sends nothing; the client fetch is the
- * fallback for a server read that timed out or failed.
+ * The document normally already carries the answer (`lib/bootstrap.server.ts` reads it during SSR
+ * and `app/layout.tsx` inlines it via `lib/route.server.ts`), in which case this sends nothing;
+ * the client fetch is the fallback for a server read that timed out or failed.
  *
  * **It never rejects**: any failure leaves the `auto` defaults in place, because a rejection
  * would lock every Derpibooru request behind one dead fetch. And it never holds a request longer
@@ -291,7 +229,6 @@ function adoptInlinePolicy(): Promise<void> | null {
   if (!inline.api) return null;
   applyRoutePolicy({
     global_api_route_policy: inline.api,
-    global_image_route_policy: inline.image,
     global_api_third_party_url: inline.thirdPartyUrl,
     global_api_third_party_pass_api_key: inline.thirdPartyPassApiKey,
   });
@@ -299,28 +236,26 @@ function adoptInlinePolicy(): Promise<void> | null {
 }
 
 /** Re-read the policy for /settings' refresh control — always a real request, since the inlined
- *  document is up to `SERVER_POLICY_REVALIDATE_S` old. The global is dropped so nothing can
- *  later adopt the value this call just superseded. */
+ *  document is up to `BOOTSTRAP_REVALIDATE_S` old (`lib/bootstrap.server.ts`). The global is
+ *  dropped so nothing can later adopt the value this call just superseded. */
 export function refreshRoutePolicy(): Promise<void> {
   if (typeof window !== 'undefined') delete window.__picponyRoutePolicy;
   ready = loadRoutePolicy();
   return ready;
 }
 
-/** Apply only the acknowledged fields, preserving the other axis and superseding older reads. */
+/** Apply only the acknowledged fields, superseding older reads. */
 export function applySavedRoutePolicy(patch: Partial<SiteStatusResponse>): void {
   if (typeof window === 'undefined') return;
-  // A save may precede the first request: the document still supplies the untouched axis.
   if (!ready) adoptInlinePolicy();
   delete window.__picponyRoutePolicy;
   policyReadGeneration += 1;
   const merged: SiteStatusResponse = {
     global_api_route_policy: policy.api,
-    global_image_route_policy: policy.image,
     global_api_third_party_url: policy.thirdPartyUrl,
     global_api_third_party_pass_api_key: policy.thirdPartyPassApiKey,
   };
-  for (const key of ['global_api_route_policy', 'global_image_route_policy', 'global_api_third_party_url'] as const) {
+  for (const key of ['global_api_route_policy', 'global_api_third_party_url'] as const) {
     if (typeof patch[key] === 'string') merged[key] = patch[key];
   }
   if (typeof patch.global_api_third_party_pass_api_key === 'boolean') {
@@ -347,7 +282,6 @@ function timeout(ms: number): AbortSignal | undefined {
 export function routePolicyFromWire(data: WebsiteRoutingPolicy): SiteStatusResponse {
   return {
     global_api_route_policy: data.policy.api_policy,
-    global_image_route_policy: data.policy.media_policy,
     global_api_third_party_url: data.policy.third_party_url ?? '',
     global_api_third_party_pass_api_key: data.policy.third_party_pass_api_key,
   };
@@ -406,9 +340,7 @@ async function loadRoutePolicy(): Promise<void> {
 // --- Resolution -------------------------------------------------------------
 
 export const apiPolicy = () => policy.api;
-export const imagePolicy = () => policy.image;
 export const isApiForced = () => policy.api !== 'auto';
-export const isImageForced = () => policy.image !== 'auto';
 
 /**
  * Bring the runtime line back in step with the stored preferences; called after a policy lands
@@ -436,44 +368,12 @@ export function resolveApiLine(): ApiLine {
   return 'direct';
 }
 
-/**
- * Priority: a forced policy, then the worker, then whichever host won the latency race, then the
- * plain CDN preference. The race is what makes `cdn` beatable by `direct` where the CDN is the
- * slower of the two.
- */
-export function resolveImageLine(): ImageLine {
-  if (policy.image !== 'auto') return policy.image;
-  const prefs = readLinePrefs();
-  if (prefs.usePicponyProxy && imageState.workerAvailable) return 'picpony';
-  if (imageState.raceWinner === 'cdn' && prefs.useCdn && imageState.cdnAvailable) return 'cdn';
-  if (imageState.raceWinner === 'direct') return 'direct';
-  if (prefs.useCdn && imageState.cdnAvailable) return 'cdn';
-  return 'direct';
-}
-
-/**
- * Where an image goes when the worker has just failed it — the same ladder minus the worker
- * rung. The worker only leaves the running after the failure threshold, so until then
- * `resolveImageLine` would keep naming the line that just failed.
- */
-export function resolveImageFallbackLine(): 'cdn' | 'direct' {
-  if (policy.image !== 'auto') return policy.image === 'cdn' ? 'cdn' : 'direct';
-  const prefs = readLinePrefs();
-  if (imageState.raceWinner === 'direct') return 'direct';
-  if (prefs.useCdn && imageState.cdnAvailable) return 'cdn';
-  return 'direct';
-}
-
-/** The two labels /settings shows. `raceWon` marks a CDN chosen by measurement. */
+/** The active API line label `/settings` shows. */
 export function currentLineLabels() {
   const api = resolveApiLine();
-  const image = resolveImageLine();
   return {
     api: API_LINE_LABELS[api],
-    image: IMAGE_LINE_LABELS[image],
     apiForced: isApiForced(),
-    imageForced: isImageForced(),
-    raceWon: !isImageForced() && image === 'cdn' && imageState.raceWinner === 'cdn',
   };
 }
 
@@ -718,42 +618,13 @@ export function stepApiFailover(status?: number): boolean {
   return false;
 }
 
-// --- Image line health: degrade, recover, race ------------------------------
+// --- Image reachability probe (used by admin service-line checks) -----------
 
-/** Three failures on *distinct* URLs inside this window take a host out for everyone — one
- *  deleted picture (404 on every line) must not take a line down for the session. */
-const DEGRADE_WINDOW = 10_000;
-const DEGRADE_COUNT = 3;
-const WORKER_RECOVERY_MS = 30_000;
-const CDN_RECOVERY_MS = 15_000;
-/** One probe's own ceiling, and the whole race's. */
 const PROBE_TIMEOUT_MS = 8_000;
-const RACE_DEADLINE_MS = 5_000;
-const NOTIFY_COOLDOWN_MS = 5_000;
-
-type FailureLog = { time: number; url: string }[];
-
-const health = {
-  workerRecovering: false,
-  cdnRecovering: false,
-  raceRunning: false,
-  workerFailures: [] as FailureLog,
-  cdnFailures: [] as FailureLog,
-  lastNotifiedAt: 0,
-};
-
-/** A recovery is good news that can arrive several times a minute; throttle it. */
-function announceThrottled(message: string, tone: LineNotice = 'success') {
-  const now = Date.now();
-  if (now - health.lastNotifiedAt < NOTIFY_COOLDOWN_MS) return;
-  health.lastNotifiedAt = now;
-  announce(message, tone);
-}
 
 /**
- * Probe with an `Image()` (a decoded bitmap), never a `fetch` — these hosts are image proxies,
- * and a `no-cors` fetch yields an opaque response that resolves on a 500 as readily as a 200,
- * so only a decoded bitmap is evidence the line actually works.
+ * Probe an image host with a decoded `Image()`, never an opaque `no-cors` `fetch` (which resolves
+ * on a 500 as readily as a 200). Used by admin service-line checks for direct `derpicdn.net`.
  */
 export function probeImage(url: string, timeout = PROBE_TIMEOUT_MS): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -777,125 +648,4 @@ export function probeImage(url: string, timeout = PROBE_TIMEOUT_MS): Promise<voi
     img.onerror = () => finish(false);
     img.src = url;
   });
-}
-
-const probeUrl = (base: string) => `${base}${encodeURIComponent(IMAGE_PROBE_URL)}&_t=${Date.now()}`;
-
-/**
- * Race the CDN against a direct fetch and keep the winner.
- *
- * Lazy on purpose: it runs when an image has actually failed, and after a worker recovery
- * probe comes back down — never at boot, where it would spend two requests measuring a line
- * the visitor may never need. First success wins; if neither answers inside the deadline the
- * preference decides, so the race can delay a choice but never block one.
- */
-export function raceImageLines() {
-  if (health.raceRunning || typeof window === 'undefined') return;
-  health.raceRunning = true;
-  let decided = false;
-  const settle = (winner: 'cdn' | 'direct') => {
-    if (decided) return;
-    decided = true;
-    health.raceRunning = false;
-    imageState.raceWinner = winner;
-    emit();
-  };
-  probeImage(probeUrl(IMAGE_CDN_BASE))
-    .then(() => settle('cdn'))
-    .catch(() => {});
-  probeImage(`${IMAGE_PROBE_URL}?_t=${Date.now()}`)
-    .then(() => settle('direct'))
-    .catch(() => {});
-  window.setTimeout(() => {
-    if (decided) return;
-    const prefs = readLinePrefs();
-    settle(prefs.useCdn && imageState.cdnAvailable ? 'cdn' : 'direct');
-  }, RACE_DEADLINE_MS);
-}
-
-/**
- * Note one failure on a host, and report whether that host is now out.
- *
- * **Distinct** URLs: one broken image retried three times says nothing about the line — the
- * counter exists to tell "this picture is missing" from "this host is down". One deleted
- * picture 404s on every line and must not take a line out of the session.
- */
-function noteFailure(log: FailureLog, rawUrl: string): { log: FailureLog; tripped: boolean } {
-  const now = Date.now();
-  const clean = rawUrl.replace(/[&?]retry=\d+/g, '');
-  const kept = log.filter((f) => now - f.time < DEGRADE_WINDOW);
-  if (!kept.some((f) => f.url === clean)) kept.push({ time: now, url: clean });
-  return kept.length >= DEGRADE_COUNT ? { log: [], tripped: true } : { log: kept, tripped: false };
-}
-
-export function recordWorkerFailure(rawUrl: string) {
-  const { log, tripped } = noteFailure(health.workerFailures, rawUrl);
-  health.workerFailures = log;
-  if (tripped && imageState.workerAvailable) {
-    imageState.workerAvailable = false;
-    emit();
-    startWorkerRecovery();
-  }
-}
-
-export function recordCdnFailure(rawUrl: string) {
-  const { log, tripped } = noteFailure(health.cdnFailures, rawUrl);
-  health.cdnFailures = log;
-  if (tripped && imageState.cdnAvailable) {
-    imageState.cdnAvailable = false;
-    emit();
-    startCdnRecovery();
-  }
-}
-
-function startWorkerRecovery() {
-  if (health.workerRecovering || typeof window === 'undefined') return;
-  health.workerRecovering = true;
-  window.setTimeout(probeWorkerRecovery, WORKER_RECOVERY_MS);
-}
-
-function probeWorkerRecovery() {
-  /* A hidden tab does not need a line; retry when it comes back rather than probing three
-     images every thirty seconds forever in every tab the user has left open. */
-  if (typeof document !== 'undefined' && document.hidden) {
-    window.setTimeout(probeWorkerRecovery, WORKER_RECOVERY_MS);
-    return;
-  }
-  probeImage(probeUrl(IMAGE_WORKER_BASE))
-    .then(() => {
-      imageState.workerAvailable = true;
-      imageState.raceWinner = null;
-      health.workerRecovering = false;
-      emit();
-      announceThrottled('已恢复至 PicPony 加速服务器');
-    })
-    .catch(() => {
-      /* Still down. Measure the two lines that are left while we wait. */
-      raceImageLines();
-      window.setTimeout(probeWorkerRecovery, WORKER_RECOVERY_MS);
-    });
-}
-
-function startCdnRecovery() {
-  if (health.cdnRecovering || typeof window === 'undefined') return;
-  health.cdnRecovering = true;
-  window.setTimeout(probeCdnRecovery, CDN_RECOVERY_MS);
-}
-
-function probeCdnRecovery() {
-  if (typeof document !== 'undefined' && document.hidden) {
-    window.setTimeout(probeCdnRecovery, CDN_RECOVERY_MS);
-    return;
-  }
-  probeImage(probeUrl(IMAGE_CDN_BASE))
-    .then(() => {
-      imageState.cdnAvailable = true;
-      imageState.raceWinner = null;
-      health.cdnRecovering = false;
-      emit();
-      announceThrottled('CDN 加速已恢复');
-    })
-    .catch(() => {
-      window.setTimeout(probeCdnRecovery, CDN_RECOVERY_MS);
-    });
 }

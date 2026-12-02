@@ -13,7 +13,7 @@ requireTypeStripping('messages.test');
 
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;
-globalThis.window = { __picponyRoutePolicy: { api: 'direct', image: 'direct' } };
+globalThis.window = { __picponyRoutePolicy: { api: 'direct' } };
 
 const text = await import('@/app/messages/messageText');
 const sanitized = await import('@/lib/sanitizedText');
@@ -301,7 +301,7 @@ test('share cards use canonical wire formats (numeric ownerId for folders)', () 
   assert.equal(messaging.shareSummary(folder), '[收藏夹] 最爱:第一');
 });
 
-test('a card’s thumbnail is the small rendition, absolute and off any image line', () => {
+test('a card’s thumbnail is the small rendition as an absolute URL', () => {
   assert.equal(
     messaging.shareThumbUrl({
       small: '//derpicdn.net/a/small.png',
@@ -309,13 +309,8 @@ test('a card’s thumbnail is the small rendition, absolute and off any image li
     }),
     'https://derpicdn.net/a/small.png',
   );
-  assert.equal(messaging.shareThumbUrl({ thumb: '/img/a/thumb.png' }), 'https://derpibooru.org/img/a/thumb.png');
-  assert.equal(
-    messaging.shareThumbUrl({
-      medium: `https://wsrv.nl/?url=${encodeURIComponent('https://derpicdn.net/a/medium.png')}`,
-    }),
-    'https://derpicdn.net/a/medium.png',
-  );
+  assert.equal(messaging.shareThumbUrl({ small: '/img/a/small.png' }), 'https://derpibooru.org/img/a/small.png');
+  assert.equal(messaging.shareThumbUrl({ thumb: '//derpicdn.net/a/thumb.png' }), '');
   assert.equal(messaging.shareThumbUrl(null), '');
 });
 
@@ -646,15 +641,13 @@ test('the emoji table has unique names and Chinese labels', () => {
   );
 });
 
-test("P4-F7: a share card's thumbnail is drawn only from Derpibooru's and PicPony's hosts", () => {
+test("P4-F7: a share card's thumbnail is drawn only from Derpibooru's hosts", () => {
   const real = 'https://derpicdn.net/img/2026/1/1/123/small.png';
   assert.equal(text.shareThumbSrc(real), real);
-  assert.equal(
-    text.shareThumbSrc(`https://picponyapi.147052.xyz/?url=${encodeURIComponent(real)}`),
-    real,
-    'a wrapped one is unwrapped',
-  );
   for (const hostile of [
+    `https://picponyapi.147052.xyz/?url=${encodeURIComponent(real)}`,
+    `https://147052.xyz/?url=${encodeURIComponent(real)}`,
+    `https://wsrv.nl/?url=${encodeURIComponent(real)}`,
     'https://tracker.example/pixel.gif',
     'https://derpicdn.net.example/a.png',
     'http://derpicdn.net/img/a.png',

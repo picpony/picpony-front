@@ -121,8 +121,8 @@ function CookiePolicy() {
           </li>
           <li>
             <strong>界面与线路偏好（本地存储）：</strong>
-            包括「显示标签数量」、「显示中文标签」、「启用图片 CDN 加速」、「启用 PicPony 加速服务器」、「启用 PicPony
-            API」、「启用 API 加速」等设置项。
+            包括「显示标签数量」、「显示中文标签」、「瀑布流图片大小」、「详情页图片大小」、「详情页视频大小」、「启用
+            PicPony API」、「启用 API 加速」等设置项。
           </li>
           <li>
             <strong>历史与缓存（本地存储）：</strong>
@@ -137,9 +137,8 @@ function CookiePolicy() {
             <strong>轨迹数据完成核验后即刻丢弃，不在服务端持久化保存。</strong>
           </li>
           <li>
-            <strong>图片与资源加速服务：</strong>在设置中开启「启用图片 CDN 加速」或「启用 PicPony
-            加速服务器」后，站点通过加速节点与代理服务（如 <Code>wsrv.nl</Code>
-            ）拉取资源，不会写入追踪 Cookie。
+            <strong>API 中转与加速服务：</strong>在设置中开启「启用 PicPony API」或「启用 API
+            加速」后，站点通过中转节点与备用加速服务转发 Derpibooru 数据请求，不会写入追踪 Cookie。
           </li>
           <li>
             <strong>第三方翻译引擎：</strong>评论翻译通过第三方翻译接口（如 Lingva API 或 MyMemory API）完成，不使用追踪
@@ -362,8 +361,8 @@ function PrivacyPolicy() {
             Key 核验及图片上传均直接与原站服务器交互。
           </li>
           <li>
-            <strong>图片与资源加速服务：</strong>开启「启用图片 CDN 加速」或「启用 PicPony
-            加速服务器」时，通过加速节点与代理服务（如 <Code>wsrv.nl</Code>）拉取图片资源。
+            <strong>API 中转与加速服务：</strong>开启「启用 PicPony API」或「启用 API
+            加速」时，通过中转节点与备用加速服务拉取图库列表与详情数据（图片与视频直连原站 CDN）。
           </li>
           <li>
             <strong>大语言模型服务：</strong>彩彩 AI
@@ -459,7 +458,7 @@ function Faq() {
     },
     {
       q: '图片加载很慢怎么办？',
-      a: '由于原站服务器位于海外，可在「设置」中开启「启用图片 CDN 加速」或「启用 PicPony 加速服务器」，通过加速节点拉取资源。',
+      a: '由于原站媒体服务器位于海外，可在「设置 → 性能与加速」中将「瀑布流图片大小」「详情页图片大小」或「详情页视频大小」调低为「流畅」或「标准」以加快加载；若列表或详情数据加载缓慢，可开启「启用 PicPony API」或「启用 API 加速」。',
     },
     {
       q: '如何举报违规内容？',

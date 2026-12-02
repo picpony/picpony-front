@@ -3,7 +3,7 @@ import type { AdminBannerAnnouncement, BannerTone } from '@/lib/types/message';
 import { DERPIBOORU_API_BASE } from '@/lib/constants';
 import { beijingDateKey } from '@/lib/format';
 import { adminWrite, requestUuid, type AdminRow } from '@/lib/adminMutations';
-import { applyImageLine, proxyFetch } from './client';
+import { proxyFetch } from './client';
 import { api, readObject, seg } from './http';
 import { ApiError } from './errors';
 
@@ -1053,5 +1053,5 @@ export async function adminReportedImages(
   );
   const data = await readObject<{ images?: unknown }>(res);
   if (!Array.isArray(data.images)) throw new ApiError('invalid');
-  return new Map(data.images.filter(isImage).map((image) => [image.id, applyImageLine(image)] as const));
+  return new Map(data.images.filter(isImage).map((image) => [image.id, image] as const));
 }

@@ -11,8 +11,7 @@ import SearchInput from '@/components/SearchInput';
 import { showToast } from '@/components/Toast';
 import { formatDateTime } from '@/lib/format';
 import { ICON } from '@/lib/icons';
-import { isVideoMediaUrl } from '@/lib/imageLoader';
-import { MEDIA_SIZES, microImageSource } from '@/lib/mediaSize';
+import { isVideoImage, MEDIA_SIZES, microImageSource } from '@/lib/mediaSize';
 import { defineResource, SKIP, useResource } from '@/lib/resource';
 import type { PonyImage } from '@/lib/types/image';
 import { derpiVideoPosterUrl } from '@/lib/videoFormat';
@@ -132,13 +131,8 @@ export default function ReportsTab({ token }: AdminPanelProps) {
       className: 'inline-flex items-center gap-1 @2xl/table:block tabular-nums',
       render: (report) => {
         const image = images.data?.get(report.image_id);
-        const rawThumb = microImageSource(image);
-        const isVideoThumb =
-          Boolean(image) &&
-          (image?.format?.toLowerCase() === 'webm' ||
-            image?.format?.toLowerCase() === 'mp4' ||
-            isVideoMediaUrl(rawThumb));
-        const thumbSrc = !image ? null : isVideoThumb ? derpiVideoPosterUrl(image) : rawThumb || null;
+        const isVideoThumb = isVideoImage(image);
+        const thumbSrc = !image ? null : isVideoThumb ? derpiVideoPosterUrl(image) : microImageSource(image) || null;
         return (
           <a
             href={`/pic/${report.image_id}`}
@@ -148,7 +142,14 @@ export default function ReportsTab({ token }: AdminPanelProps) {
           >
             <span className="relative block size-12 shrink-0 overflow-hidden rounded-sm bg-surface-container-highest">
               {thumbSrc && (
-                <FadeInImage src={thumbSrc} alt="" fill sizes={MEDIA_SIZES.micro} proxyThumb className="object-cover" />
+                <FadeInImage
+                  src={thumbSrc}
+                  alt=""
+                  fill
+                  sizes={MEDIA_SIZES.micro}
+                  unoptimized={isVideoThumb}
+                  className="object-cover"
+                />
               )}
             </span>
             {`#${report.image_id}`}

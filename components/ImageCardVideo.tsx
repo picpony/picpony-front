@@ -12,24 +12,15 @@ import {
 import { MdPlayArrow } from '@/components/icons/common';
 import { MediaLoadingPlaceholder } from '@/components/LoadingIndicator';
 import { ICON } from '@/lib/icons';
-import { useSsrImageLine } from '@/components/ImageLineProvider';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { SPRING_MS } from '@/lib/spring';
-import {
-  createInitialAttempt,
-  getRawImageUrl,
-  isResilientImageUrl,
-  LOAD_TIMEOUT_MS,
-  resolveNextAttempt,
-  toCurrentImageLine,
-  type LoadAttempt,
-} from '@/lib/imageLoader';
+import { createInitialAttempt, LOAD_TIMEOUT_MS, resolveNextAttempt, type LoadAttempt } from '@/lib/imageLoader';
 import { derpiMp4Url, supportsWebmVideo } from '@/lib/videoFormat';
 import { startCardVideoPreview } from '@/lib/cardVideoPreview';
 
 type ImageCardVideoProps = {
   src: string;
-  /** Optional Derpicdn `.gif` poster thumbnail (raw or line-wrapped) shown while the frame decodes or under Low Power Mode. */
+  /** Optional Derpicdn `.gif` poster thumbnail shown while the frame decodes or under Low Power Mode. */
   poster?: string;
   /** Every attempt failed: the card draws its failure plate. */
   onGiveUp: () => void;
@@ -74,17 +65,17 @@ function ImageCardVideoInner({ src, poster, onGiveUp }: ImageCardVideoProps) {
   const [placeholderGone, setPlaceholderGone] = useState(false);
   const [hoverPlaying, setHoverPlaying] = useState(false);
   const preview = useRef<(() => void) | null>(null);
-  const ssrLine = useSsrImageLine();
-  const rawWebmUrl = getRawImageUrl(src).split('#')[0];
-  const rawMp4Url = derpiMp4Url(rawWebmUrl, { raw: true });
-  const resilient = isResilientImageUrl(src);
+  const rawWebmUrl = src.split('#', 1)[0];
+  const rawMp4Url = derpiMp4Url(rawWebmUrl);
   const [load, setLoad] = useState<VideoLoadState>(() => {
-    const attempt: LoadAttempt = resilient
-      ? createInitialAttempt(rawWebmUrl, { line: ssrLine, optimize: false })
-      : { url: src, optimized: false, tier: 2, retries: 0, giveUp: false, delayMs: 0 };
+    /* `ImageCard` only mounts `ImageCardVideo` after client mount (`mounted === true`), so we
+       can resolve WebM vs MP4 directly in initial state without a post-mount state transition. */
+    const preferMp4 = Boolean(rawMp4Url && !supportsWebmVideo());
+    const initialUrl = preferMp4 ? rawMp4Url! : rawWebmUrl;
+    const attempt = createInitialAttempt(initialUrl, { optimize: false });
     return {
-      rawUrl: rawWebmUrl,
-      mp4FallbackTried: !rawMp4Url,
+      rawUrl: initialUrl,
+      mp4FallbackTried: !rawMp4Url || preferMp4,
       singleShot: false,
       attempt,
       shown: attempt,
@@ -92,11 +83,11 @@ function ImageCardVideoInner({ src, poster, onGiveUp }: ImageCardVideoProps) {
     };
   });
   const { attempt, shown, generation } = load;
-  const displayKey = `${generation}:${shown.tier}:${shown.retries}:${shown.url}`;
+  const displayKey = `${generation}:${shown.retries}:${shown.url}`;
   const [heldOffline, setHeldOffline] = useState(false);
   const timerRef = useRef(0);
   const reportedRef = useRef(false);
-  const resolvedPosterUrl = near && poster ? toCurrentImageLine(poster) : undefined;
+  const resolvedPosterUrl = near && poster ? poster : undefined;
   const posterLoaded = Boolean(resolvedPosterUrl && loadedPoster === resolvedPosterUrl);
   const visualReady = !heldOffline && (frameReady || posterLoaded || posterSettled);
 
@@ -120,11 +111,9 @@ function ImageCardVideoInner({ src, poster, onGiveUp }: ImageCardVideoProps) {
       /* Runtime codec failure on `.webm`:
          - `MEDIA_ERR_DECODE` (3): bytes arrived and failed to decode — switch to `.mp4` immediately.
          - `MEDIA_ERR_SRC_NOT_SUPPORTED` (4): HTTP 503 also surfaces as code 4 in Chromium, so let
-           the retry/line ladder run first and try `.mp4` once right before giving up. */
+           the retry ladder run first and try `.mp4` once right before giving up. */
       if (errorCode === 3 && !state.mp4FallbackTried && rawMp4Url && state.rawUrl !== rawMp4Url) {
-        const mp4Attempt: LoadAttempt = resilient
-          ? createInitialAttempt(rawMp4Url, { optimize: false })
-          : { url: rawMp4Url, optimized: false, tier: 2, retries: 0, giveUp: false, delayMs: 0 };
+        const mp4Attempt = createInitialAttempt(rawMp4Url, { optimize: false });
         return {
           rawUrl: rawMp4Url,
           mp4FallbackTried: true,
@@ -134,11 +123,9 @@ function ImageCardVideoInner({ src, poster, onGiveUp }: ImageCardVideoProps) {
           generation: state.generation + 1,
         };
       }
-      const next = resilient ? resolveNextAttempt(state.rawUrl, state.attempt) : { ...state.attempt, giveUp: true };
+      const next = resolveNextAttempt(state.rawUrl, state.attempt);
       if (next.giveUp && errorCode === 4 && !state.mp4FallbackTried && rawMp4Url && state.rawUrl !== rawMp4Url) {
-        const mp4Attempt: LoadAttempt = resilient
-          ? createInitialAttempt(rawMp4Url, { optimize: false })
-          : { url: rawMp4Url, optimized: false, tier: 2, retries: 0, giveUp: false, delayMs: 0 };
+        const mp4Attempt = createInitialAttempt(rawMp4Url, { optimize: false });
         return {
           rawUrl: rawMp4Url,
           mp4FallbackTried: true,
@@ -191,32 +178,11 @@ function ImageCardVideoInner({ src, poster, onGiveUp }: ImageCardVideoProps) {
   }, [resolvedPosterUrl]);
 
   /* Attach the source once the card is within a screen of the viewport — the app scroller,
-     or the overlay's own scroller when the grid sits behind an open picture. Resolve `.webm` →
-     `.mp4` here (post-mount) so SSR and hydrating markup never mismatch. */
+     or the overlay's own scroller when the grid sits behind an open picture. */
   useEffect(() => {
     const video = videoRef.current;
     if (!video || near) return;
-    const activate = () => {
-      startTransition(() => {
-        if (rawMp4Url && !supportsWebmVideo()) {
-          setLoad((state) => {
-            if (state.rawUrl === rawMp4Url) return state;
-            const mp4Attempt: LoadAttempt = resilient
-              ? createInitialAttempt(rawMp4Url, { line: ssrLine, optimize: false })
-              : { url: rawMp4Url, optimized: false, tier: 2, retries: 0, giveUp: false, delayMs: 0 };
-            return {
-              rawUrl: rawMp4Url,
-              mp4FallbackTried: true,
-              singleShot: false,
-              attempt: mp4Attempt,
-              shown: mp4Attempt,
-              generation: state.generation + 1,
-            };
-          });
-        }
-        setNear(true);
-      });
-    };
+    const activate = () => startTransition(() => setNear(true));
     if (typeof IntersectionObserver === 'undefined') {
       queueMicrotask(activate);
       return;
@@ -232,7 +198,7 @@ function ImageCardVideoInner({ src, poster, onGiveUp }: ImageCardVideoProps) {
     );
     observer.observe(video);
     return () => observer.disconnect();
-  }, [near, rawMp4Url, resilient, ssrLine]);
+  }, [near]);
 
   useLayoutEffect(() => {
     /* Cached frames may precede the listener; a new attempt must clear the old frame's latch. */
@@ -335,7 +301,7 @@ function ImageCardVideoInner({ src, poster, onGiveUp }: ImageCardVideoProps) {
         /* A fresh element clears the browser's sticky media error, including an offline retry. */
         key={displayKey}
         ref={videoRef}
-        src={near ? `${shown.url.split('#')[0]}#t=0.1` : undefined}
+        src={near ? `${shown.url}#t=0.1` : undefined}
         poster={resolvedPosterUrl}
         preload={near ? 'metadata' : 'none'}
         muted

@@ -47,7 +47,6 @@ export interface FolderSeedCover {
   height: number;
   animated?: boolean;
   unoptimized?: boolean;
-  proxyThumb?: boolean;
 }
 
 /**

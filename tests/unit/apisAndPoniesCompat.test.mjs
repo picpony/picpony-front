@@ -20,7 +20,7 @@ installNextStubs();
 const require = createRequire(import.meta.url);
 
 const env = installBrowserEnv({
-  routePolicy: { api: 'direct', image: 'direct' },
+  routePolicy: { api: 'direct' },
 });
 
 const poniesRoute = await import('@/app/companions/ponies-frame/route.ts');

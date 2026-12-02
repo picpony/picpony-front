@@ -58,9 +58,8 @@ import { showToast } from '@/lib/toast';
  *
  * One entry in `SYNCED_SETTINGS` below — `storedBoolean` / `storedChoice` cover a value kept in
  * `localStorage` — and the screen that shows it reads `useSyncedSetting(id)` and writes
- * `changeSyncedSetting(id, value)`. A value its own module writes calls `noteSettingChanged(id)`
- * after writing it (the palette and 配色方案 are noticed through `lib/appearance`'s subscription instead).
- * Nothing in /settings, the shell or the resource layer changes.
+ * `changeSyncedSetting(id, value)` (the palette and 配色方案 are noticed through `lib/appearance`'s
+ * subscription instead). Nothing in /settings, the shell or the resource layer changes.
  */
 
 import { useMemo, useSyncExternalStore } from 'react';
@@ -594,8 +593,6 @@ export const SYNCED_SETTINGS: readonly SyncedSetting<unknown>[] = [
   storedChoice('defaultSearchSort', LS_KEYS.searchSort, 'created_at', (raw) =>
     typeof raw === 'string' && raw ? defaultSearchSort(raw) : undefined,
   ),
-  storedBoolean('useCdn', LS_KEYS.useCdn, false, { effects: ['lines'] }),
-  storedBoolean('usePicponyProxy', LS_KEYS.usePicponyProxy, true, { effects: ['lines'] }),
   storedBoolean('useApiAccel', LS_KEYS.useApiAccel, true, { effects: ['lines'] }),
   storedBoolean('useHongKongRelay', LS_KEYS.useHongKongRelay, true, { effects: ['lines'] }),
   paletteSetting,
@@ -634,8 +631,6 @@ export interface SyncedValues {
   detailMobileStepButtons: boolean;
   defaultHomeSort: string;
   defaultSearchSort: string;
-  useCdn: boolean;
-  usePicponyProxy: boolean;
   useApiAccel: boolean;
   useHongKongRelay: boolean;
   palette: PaletteChoice;
@@ -1039,11 +1034,6 @@ export function changeSyncedSetting<K extends SyncedId>(id: K, value: SyncedValu
   entry.write(value);
   markChanged(id);
   publish(entry.effects ?? []);
-}
-
-/** A synced value its own module has already written (the palette, through the theme wipe). */
-export function noteSettingChanged(id: SyncedId) {
-  markChanged(id);
 }
 
 function schedule(delay: number) {

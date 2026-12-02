@@ -2,11 +2,10 @@ import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import HomeContent from './HomeContent';
-import { featuredOnImageLine, readFeatured, readHomeFeed, seedOnImageLine } from '@/lib/feed.server';
+import { readFeatured, readHomeFeed } from '@/lib/feed.server';
 import { COOKIE_KEYS } from '@/lib/constants';
 import { parseFingerprintCookie, parseSortField } from '@/lib/searchQuery';
 import { searchPage } from '@/lib/searchState';
-import { readRoutePolicyOnce, ssrImageLine } from '@/lib/imageLine.server';
 import { FeaturedBannerSkeleton } from '@/components/FeaturedBanner';
 import ImageGridSkeleton from '@/components/ImageGridSkeleton';
 import HomeTabSkeleton from '@/components/forum/HomeTabSkeleton';
@@ -81,7 +80,7 @@ async function SeededHome({ searchParams }: { searchParams: HomeSearchParams }) 
   if (isForumTab(params)) {
     return <HomeContent seed={null} featured={null} forumSeed={await readForumFirstPage()} />;
   }
-  const [jar, policy] = await Promise.all([cookies(), readRoutePolicyOnce()]);
+  const jar = await cookies();
   /* The *default* fingerprint when the cookie is absent, not an empty string: a first-time
      visitor's browser computes `safe|-|d|-|` for the identical query, and the seed only
      applies when the two keys match — keying an absent cookie on `''` made every first
@@ -97,13 +96,9 @@ async function SeededHome({ searchParams }: { searchParams: HomeSearchParams }) 
   const sort = parseSortField(jar.get(COOKIE_KEYS.homeSort)?.value);
   const discussed = first(params.view) === 'discussed';
   const page = searchPage(first(params.page) ?? null);
-  /* The seeds go out on the line this document renders with (a forced policy, else the
-     device's cookie) — per request, after the shared memo read — so every URL a row carries
-     (a WEBM card's `<video src>`, the banner's, a download) matches what the client renders. */
-  const line = ssrImageLine(policy, jar.get(COOKIE_KEYS.imageLine)?.value);
   const [feed, featured] = await Promise.all([
     discussed ? Promise.resolve(null) : readHomeFeed(fp, sort, page),
     readFeatured(fp),
   ]);
-  return <HomeContent seed={seedOnImageLine(feed, line)} featured={featuredOnImageLine(featured, line)} />;
+  return <HomeContent seed={feed} featured={featured} />;
 }

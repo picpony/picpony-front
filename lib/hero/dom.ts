@@ -354,10 +354,7 @@ export function isAnimatedVisualSource(src: string) {
   if (/(?:\.gif|\.apng)(?:[?#]|$)/i.test(decoded)) return true;
   try {
     const base = typeof window === 'undefined' ? 'http://localhost/' : window.location.href;
-    const url = new URL(decoded, base);
-    const format = url.searchParams.get('format') ?? url.searchParams.get('ext');
-    if (format && /^(?:gif|apng)$/i.test(format)) return true;
-    const nested = url.searchParams.get('url');
+    const nested = new URL(decoded, base).searchParams.get('url');
     if (!nested || nested === src) return false;
     let decodedNested = nested;
     try {
@@ -367,7 +364,7 @@ export function isAnimatedVisualSource(src: string) {
     }
     return /(?:\.gif|\.apng)(?:[?#]|$)/i.test(decodedNested);
   } catch {
-    return /[?&](?:format|ext)=(?:gif|apng)(?:&|$)/i.test(decoded);
+    return false;
   }
 }
 

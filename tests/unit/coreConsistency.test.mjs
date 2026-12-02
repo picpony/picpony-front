@@ -816,25 +816,13 @@ for (const kind of ['Image', 'Video']) {
         './IconButton': { default: 'IconButton' },
         './LoadingIndicator': { MediaLoadingPlaceholder: 'MediaLoadingPlaceholder' },
         './ErrorRetry': { default: 'ErrorRetry' },
-        '@/lib/hero/geometry': {
-          getHeroMediaResponsiveSizes: () => '',
-          getHeroMediaPreviewSizes: () => '',
-        },
         '@/lib/hero/constants': { HERO_PREVIEW_FALLBACK_MS: 1000 },
-        '@/lib/detailFinalSource': {
-          isDetailFinalOptimized: () => false,
-          shouldBypassImageOptimization: () => true,
-        },
-        '@/lib/imageLoader': {},
-        '@/lib/mediaSize': { IMAGE_QUALITY: 82 },
-        '@/lib/constants': {
-          IMAGE_CDN_BASE: 'https://cdn.invalid',
-          IMAGE_WORKER_BASE: 'https://worker.invalid',
+        '@/lib/imageLoader': {
+          createInitialAttempt: (url) => ({ url, optimized: false, retries: 0, giveUp: false, delayMs: 0 }),
         },
         '@/lib/spring': { SPRING_MS: {} },
         '@/lib/appearance': { MOTION_SPEED_SCALE: {} },
         '@/lib/hero': {},
-        '@/lib/hero/finalWarm': {},
         '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
       };
       const { default: Detail } = load(`components/Detail${kind}.tsx`, dependencies, {
@@ -860,7 +848,6 @@ for (const kind of ['Image', 'Video']) {
         alt: 'fixture',
         style: {},
         heroActive: true,
-        preloadFinal: true,
         // Intentionally leave React's state update pending, as a busy commit can do.
         onPreviewFailed: () => {
           failed++;

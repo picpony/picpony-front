@@ -201,8 +201,7 @@ export const cloudFields: FieldSpec[] = [
   { key: 'semantic_cloud_clear_key', label: '清除已保存的密钥', kind: 'boolean' },
 ];
 /* The policy field is 线路规则 — the original console's own word for it — under the editor's API 线路
-   / 图片线路 heading: as 全站 API 线路 and 全站图片线路 the field repeated the heading directly above it
-   (G2-016, as 搜索解析方式 did). */
+   heading: as 全站 API 线路 the field repeated the heading directly above it (G2-016, as 搜索解析方式 did). */
 export const apiRouteFields: FieldSpec[] = [
   {
     key: 'policy',
@@ -227,18 +226,6 @@ export const apiRouteFields: FieldSpec[] = [
     label: '向第三方线路传递用户的 API Key',
     kind: 'boolean',
     helper: '开启后，所选第三方服务可接收到用户绑定的密钥',
-  },
-];
-export const imageRouteFields: FieldSpec[] = [
-  {
-    key: 'policy',
-    label: '线路规则',
-    options: [
-      { value: 'auto', label: '按用户设置' },
-      { value: 'direct', label: '图片直连' },
-      { value: 'cdn', label: '图片 CDN' },
-      { value: 'picpony', label: 'PicPony 加速' },
-    ],
   },
 ];
 export const relayFields: FieldSpec[] = [

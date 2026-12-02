@@ -40,6 +40,6 @@ Start with the [project README](../README.md) for setup and deployment. Read [AG
 | --- | --- |
 | [Backend API](backend-api.md) | Rust protocol, sessions, transport and the same-origin proxy |
 | [Data requests](data-requests.md) | Resources, caching, SSR, prefetch and settings synchronization |
-| [Request lines](request-lines.md) | API/image routing, maintenance, relay and response boundaries |
+| [Request lines](request-lines.md) | Derpibooru API routing, maintenance, relay and response boundaries |
 | [Offline and PWA](offline.md) | Service Worker, offline navigation, installation and updates |
 | [Asset provenance](../public/companions/ORIGIN.md) | Companion asset sources and licence boundaries |

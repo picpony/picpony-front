@@ -1,16 +1,16 @@
 # Request lines and maintenance
 
-Server-pushed Derpibooru API/image routing and maintenance state. [lib/route.ts](../lib/route.ts) owns policy; PicPony's own backend protocol is covered by [Backend API](backend-api.md).
+Server-pushed Derpibooru API routing and maintenance state. [lib/route.ts](../lib/route.ts) owns policy; PicPony's own backend protocol is covered by [Backend API](backend-api.md).
 
 ## Policy and maintenance
 
-API and image lines are independent. They do not change PicPony's `/api/v1`, avatars, banners or asset origin.
+API lines apply only to Derpibooru `/api/` calls. They do not change PicPony's `/api/v1`, avatars, banners, asset origin or Derpibooru media (`derpicdn.net` is always loaded directly by the browser or through `/_next/image`).
 
-A forced server policy overrides local switches. Settings show the named line with a forced-policy badge and hide switches for that axis.
+A forced server policy overrides local switches. Settings show the named API line with a forced-policy badge and hide API switches.
 
 `app/layout.tsx` renders `MaintenanceScreen` before route reads when maintenance is enabled. Staff retain the shell with a notice. `COOKIE_KEYS.maintenanceStaff` is an SSR hint corrected from the backend's `is_admin` answer in both directions, not authorization.
 
-`lib/bootstrap.server.ts` consolidates cold SSR reads for routing policy, maintenance, system block tags and the public image blocklist into one `GET /api/v1/bootstrap` request tagged with all three invalidation tags, failing open with safe defaults when the backend is unreachable. The development-only `devMaintenancePreview` cookie previews the screen without changing the backend switch.
+`lib/bootstrap.server.ts` consolidates cold SSR reads for routing policy, maintenance, system block tags and the public image blocklist into one `GET /api/v1/bootstrap` request tagged with all three invalidation tags, failing open with safe defaults when the backend is unreachable (omitting `blockFilters` and `blacklist` on the inlined fallback so the browser fetches live policy, filters and blocklist through `ensureRoutePolicy()`). The development-only `devMaintenancePreview` cookie previews the screen without changing the backend switch.
 
 ## Line mapping
 
@@ -21,17 +21,9 @@ A forced server policy overrides local switches. Settings show the named line wi
 | `picpony_api` | Same-origin `/api/relay?url=…&xp_user=…` |
 | `third_party` | Admin-supplied origin with the Derpibooru path and query |
 
-| Image line | Destination |
-| --- | --- |
-| `direct` | Canonical `derpicdn.net` URL |
-| `cdn` | `IMAGE_CDN_BASE` plus encoded URL (images and GIFs only; `.webm`/`.mp4` video URLs bypass `cdn` to `direct`) |
-| `picpony` | `IMAGE_WORKER_BASE` plus encoded URL and thumbnail marker |
-
 Apply policy per request over a canonical URL. Do not mutate exported base constants.
 
 `proxyFetch` awaits `ensureRoutePolicy()` on every call. The policy promise never rejects and waits at most two seconds when the document has no policy. A failure retains `auto`; a later answer governs subsequent requests.
-
-`applyImageLine` runs in `lib/api/derpi.ts` for every image-bearing response. It strips an existing wrapper before applying the current policy, including forced direct.
 
 ## API keys and rate limits
 
@@ -47,7 +39,7 @@ The current caches and rate limits are process-local. Multi-instance deployment 
 
 ## Failure and recovery
 
-Forced API lines and `picpony_api` retry in place under the existing three-attempt policy; they do not silently change origin. Forced image lines also stay on the selected line, correcting a pre-policy URL if necessary (except `.webm`/`.mp4` video URLs under forced `cdn`, which step to `direct` because `wsrv.nl` is image-only).
+Forced API lines and `picpony_api` retry in place under the existing three-attempt policy; they do not silently change origin.
 
 Under `auto`, `useHongKongRelay` defaults on. The relay has no failover. For users who disable it, the reachable ladder is direct → acceleration → direct with cooldown.
 
@@ -61,7 +53,7 @@ Under `auto`, `useHongKongRelay` defaults on. The relay has no failover. For use
 
 Only network failures and designated proxy statuses retry. Cancellation, 429 and keyed-request 403 must not trigger failover. A GET resolves only with an OK response; exhausted failures retain their last status in `ApiError`. A user search's 400 is `kind: 'syntax'` and does not offer a retry action.
 
-Image probes use a decoded `Image()`, not an opaque no-CORS fetch. Probing starts after an actual image failure or a recovery probe, not at boot. Both hosts use three distinct failed URLs within ten seconds before degrading.
+Admin service-line checks probe direct `derpicdn.net` reachability with a decoded `Image()` (`probeImage`), not an opaque `no-cors` fetch.
 
 ## Relay and response boundaries
 

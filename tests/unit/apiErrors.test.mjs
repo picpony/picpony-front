@@ -12,7 +12,7 @@ import { flush, installBrowserEnv } from '../helpers/env.mjs';
 requireTypeStripping('apiErrors.test');
 
 const env = installBrowserEnv({
-  routePolicy: { api: 'direct', image: 'direct' },
+  routePolicy: { api: 'direct' },
   fetch: async () => {
     throw new Error('Unexpected request during initialisation');
   },

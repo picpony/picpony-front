@@ -36,8 +36,8 @@ import { useHistoryLayer } from '@/lib/historyLayers';
  * back into its bundle.
  *
  * **Its download is the detail's** (`onDownload`, `lib/download.ts`): one path for one action.
- * The library's own saved whatever the URL answered — an error page included — under the last
- * path segment of a line-wrapped URL, which was the proxy's query string.
+ * The library's own saved whatever the URL answered — an error page included — without checking
+ * the media content type or giving cross-origin originals a clean `<id>.<format>` file name.
  */
 export type PicLightboxSlide = Slide;
 

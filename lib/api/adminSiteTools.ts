@@ -12,7 +12,7 @@ import {
   refreshRoutePolicy,
   resolveApiLine,
 } from '@/lib/route';
-import { DERPIBOORU_API_BASE, IMAGE_CDN_BASE, IMAGE_PROBE_URL, IMAGE_WORKER_BASE, SITE_ORIGIN } from '@/lib/constants';
+import { DERPIBOORU_API_BASE, IMAGE_PROBE_URL, SITE_ORIGIN } from '@/lib/constants';
 import {
   record,
   rows,
@@ -26,7 +26,6 @@ import {
   fieldsPayload,
   modeFields,
   cloudPayload,
-  imageRouteFields,
   routePayload,
   relayFields,
   quotaFields,
@@ -202,11 +201,11 @@ export function deleteFeedback(token: string, targets: number[]) {
 // ---- 全站线路 ----------------------------------------------------------------
 
 /**
- * The site-wide lines, one stored row (`website_routing_policy`) that every browser applies
+ * The site-wide API line, one stored row (`website_routing_policy`) that every browser applies
  * (`GET /routing-policy`), the APP's follow-website mode reads, and the relay's origin alert
  * switches to a third-party candidate and back. `GET /admin/api-route-policy` reads the API line
- * with its candidates and failover history, `GET /admin/image-route-policy` the image line; each
- * `PUT` answers what it stored and the row's new `revision`.
+ * with its candidates and failover history; `PUT` answers what it stored and the row's new
+ * `revision`.
  */
 export interface RouteHistory {
   time: string;
@@ -215,7 +214,6 @@ export interface RouteHistory {
 }
 export interface SiteRoutes {
   api: Values;
-  image: Values;
   revision: number;
   /** The third-party address in use (the first candidate, or the one the alert switched to). */
   currentUrl: string;
@@ -233,22 +231,14 @@ interface WireApiRoute {
   revision: number;
 }
 export async function readSiteRoutes(token: string, signal?: AbortSignal): Promise<SiteRoutes> {
-  const [apiLine, image] = await Promise.all([
-    api<WireApiRoute>('GET', '/admin/api-route-policy', { token, signal, ...READ }),
-    api<{ global_image_route_policy: string; revision: number }>('GET', '/admin/image-route-policy', {
-      token,
-      signal,
-      ...READ,
-    }),
-  ]);
+  const apiLine = await api<WireApiRoute>('GET', '/admin/api-route-policy', { token, signal, ...READ });
   return {
     api: {
       policy: apiLine.global_api_route_policy,
       third_party_urls: apiLine.global_api_third_party_urls.join('\n'),
       third_party_pass_api_key: apiLine.global_api_third_party_pass_api_key,
     },
-    image: { policy: image.global_image_route_policy },
-    revision: Math.max(apiLine.revision, image.revision),
+    revision: apiLine.revision,
     currentUrl: apiLine.global_api_third_party_url,
     previousPolicy: apiLine.relay_origin_previous_policy,
     /* The history is a stored JSON list the alert appends to (`{ time, url, reason }`, Beijing
@@ -272,8 +262,6 @@ export const saveApiRoute = (token: string, values: Values) => {
     third_party_pass_api_key: body.third_party_pass_api_key,
   });
 };
-export const saveImageRoute = (token: string, values: Values) =>
-  write<SavedRoute>(token, 'PUT', '/admin/image-route-policy', fieldsPayload(imageRouteFields, values));
 
 // ---- 中转服务 ----------------------------------------------------------------
 
@@ -874,35 +862,26 @@ export interface LineCheck {
   error?: string;
 }
 /**
- * The original console's manual accelerator probes, mapped to this app's shared line catalogue.
+ * Manual connectivity probes for the admin console's service-status panel.
  *
- * **An image line is probed with an `Image()`, never a `fetch`** (`probeImage` in `lib/route.ts`,
- * the same mechanism the degrade ladder uses): these hosts are image proxies, so a decoded bitmap is
- * the only evidence that means "this line works". An API line stays a `fetch`: it answers JSON, and
- * `picpony_api` is CORS-capable so its real status is readable. For the lines that remain opaque, an
- * opaque response proves reachability only, never an HTTP success or an unbanned upstream.
+ * **Direct `derpicdn.net` reachability is probed with an `Image()`, never a `fetch`**
+ * (`probeImage` in `lib/route.ts`): an opaque `no-cors` fetch resolves on a 500 as readily as a
+ * 200, so a decoded bitmap is the only reliable signal that images load. API lines stay a `fetch`:
+ * they answer JSON, and `picpony_api` is CORS-capable so its real status is readable. For lines
+ * that remain opaque, an opaque response proves reachability only, never an HTTP success or an
+ * unbanned upstream.
  */
 export async function checkServiceLines(token: string, signal: AbortSignal, report: (row: LineCheck) => void) {
   await ensureRoutePolicy();
   signal.throwIfAborted();
   const url = `${DERPIBOORU_API_BASE}/images?per_page=1`;
-  const probes: { name: string; url: string; opaque: boolean; image?: boolean }[] = [
-    {
-      name: '图片加速服务器',
-      url: IMAGE_WORKER_BASE + encodeURIComponent(IMAGE_PROBE_URL),
-      opaque: true,
-      image: true,
-    },
-    {
-      name: '图片 CDN',
-      url: IMAGE_CDN_BASE + encodeURIComponent(IMAGE_PROBE_URL),
-      opaque: true,
-      image: true,
-    },
+  const probes: (
+    { name: string; url: string; image: true } | { name: string; url: string; opaque: boolean; image?: false }
+  )[] = [
     { name: 'API 加速服务器', url: buildApiLineUrl(url, 'api_accel'), opaque: true },
     { name: '图库 API 直连', url, opaque: true },
     { name: 'PicPony API 中转', url: buildApiLineUrl(url, 'picpony_api'), opaque: false },
-    { name: '图片直连', url: IMAGE_PROBE_URL, opaque: true, image: true },
+    { name: '图片直连', url: IMAGE_PROBE_URL, image: true },
     { name: 'PicPony 主站', url: `${SITE_ORIGIN}/favicon.ico`, opaque: true },
     ...(apiPolicy() === 'third_party'
       ? [{ name: '全站第三方 API', url: buildApiLineUrl(url, 'third_party'), opaque: true }]
@@ -917,9 +896,9 @@ export async function checkServiceLines(token: string, signal: AbortSignal, repo
     try {
       if (probe.image) {
         /* A decode is the answer, so there is no status to report — `decoded` is what the cell
-           prints for these lines. `probeImage` owns its own 5s timer and takes no signal. */
+           prints for the image probe. `probeImage` owns its own 5s timer and takes no signal. */
         try {
-          await probeImage(`${probe.url}${probe.url.includes('?') ? '&' : '?'}_t=${Date.now()}`, PROBE_MS);
+          await probeImage(`${probe.url}?_t=${Date.now()}`, PROBE_MS);
           row = { name: probe.name, latency: Date.now() - started, status: 'decoded' };
         } catch {
           const latency = Date.now() - started;

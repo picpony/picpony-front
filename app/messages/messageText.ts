@@ -1,7 +1,6 @@
 import { SITE_HOSTS } from '@/lib/constants';
 import { PONY_EMOJI, type PonyEmoji } from '@/lib/generated/emoji';
 import { parseShare, shareSummary } from '@/lib/api/messages';
-import { getRawImageUrl } from '@/lib/imageLoader';
 import { inAppHref, isAppPath } from '@/lib/richTextLinks';
 import { decodeSanitizedText, stripTruncatedSanitizedEntity } from '@/lib/sanitizedText';
 
@@ -122,13 +121,12 @@ const SHARE_THUMB_HOSTS = /^(?:[a-z0-9-]+\.)*(?:derpicdn\.net|derpibooru\.org|tr
  * The picture a share card may draw, or `''` for none (the card then shows its placeholder).
  *
  * The thumbnail rides in the message itself (`[image_share:<id>:<url>]`), so it is whatever the
- * sender wrote — and the card draws it through the reader's image line: a sender could make every
- * reader's browser fetch an address of their choosing, directly or through PicPony's worker and
- * CDN, the moment the conversation opened (review P4-F7). A real card's picture is a Derpibooru
- * rendition of the shared picture (`shareThumbUrl`), so only those hosts are drawn.
+ * sender wrote — a sender could otherwise make every reader's browser fetch an address of their
+ * choosing the moment the conversation opened (review P4-F7). A real card's picture is a
+ * Derpibooru rendition of the shared picture (`shareThumbUrl`), so only those hosts are drawn.
  */
 export function shareThumbSrc(url: string): string {
-  const raw = getRawImageUrl(url.trim());
+  const raw = url.trim();
   try {
     const parsed = new URL(raw);
     return parsed.protocol === 'https:' &&

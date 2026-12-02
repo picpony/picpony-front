@@ -1,7 +1,5 @@
 import { DERPIBOORU_API_BASE } from '@/lib/constants';
 import type { DetailSeed, PonyImage } from '@/lib/types/image';
-import type { ImageLine } from '@/lib/route';
-import { buildImageUrl, getRawImageUrl } from '@/lib/imageLoader';
 import { createServerMemo } from '@/lib/serverMemo';
 import { tagTranslationKey } from '@/lib/tagTranslations';
 import { upstreamOrigin } from '@/lib/upstream.server';
@@ -19,10 +17,9 @@ import { upstreamOrigin } from '@/lib/upstream.server';
  * a moment later.
  *
  * Safe to share across visitors: an `images/<id>` read is anonymous and the same for everyone,
- * and so is the glossary. The rows come back on no image line (raw derpicdn URLs); the page puts
- * them on the document's line, per request (`detailSeedOnImageLine`), exactly as the home page
- * does with its feed. Not `proxyFetch`, for `lib/feed.server.ts`'s reasons: the server goes
- * direct, and a server read may not wait on the browser's line policy.
+ * and so is the glossary. Rows keep canonical `derpicdn.net` URLs so the server and browser
+ * always agree. Not `proxyFetch`, for `lib/feed.server.ts`'s reasons: the server goes direct,
+ * and a server read may not wait on the browser's line policy.
  *
  * Only the page presentation reads this. The overlay (an intercepted navigation from a list)
  * already has the list's row, and a server read in its RSC payload would sit inside the hero
@@ -180,31 +177,4 @@ export async function readImageDetailSeed(rawId: string | number): Promise<Detai
   const id = typeof rawId === 'number' ? rawId : Number(rawId);
   if (!Number.isSafeInteger(id) || id <= 0 || id > MAX_ID || String(id) !== String(rawId).trim()) return null;
   return read(id);
-}
-
-const TIER_OF = { picpony: 0, cdn: 1, direct: 2 } as const;
-
-function onLine(url: unknown, tier: 0 | 1 | 2): string {
-  return typeof url === 'string' && url ? buildImageUrl(getRawImageUrl(url), tier) : '';
-}
-
-/**
- * The seed with its URLs on the image line the document renders with — the same URLs the
- * browser's own read gets from `applyImageLine`, so a server-rendered `<img src>` and its
- * hydration agree. `null` line means the defaults (the PicPony worker), as on the home page.
- */
-export function detailSeedOnImageLine(seed: DetailSeed | null, line: ImageLine | null): DetailSeed | null {
-  if (!seed?.image) return seed;
-  const tier = TIER_OF[line ?? 'picpony'];
-  const image = seed.image;
-  return {
-    ...seed,
-    image: {
-      ...image,
-      representations: Object.fromEntries(
-        Object.entries(image.representations ?? {}).map(([name, url]) => [name, onLine(url, tier)]),
-      ) as unknown as PonyImage['representations'],
-      view_url: onLine(image.view_url, tier),
-    },
-  };
 }

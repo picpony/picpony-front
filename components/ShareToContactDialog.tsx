@@ -232,15 +232,7 @@ function SharePreview({ target }: { target: ShareTarget }) {
         className="relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-secondary-container text-on-secondary-container"
       >
         {target.kind === 'image' && target.thumbUrl ? (
-          <FadeInImage
-            src={target.thumbUrl}
-            alt=""
-            fill
-            sizes={MEDIA_SIZES.micro}
-            resilient
-            proxyThumb
-            className="object-cover"
-          />
+          <FadeInImage src={target.thumbUrl} alt="" fill sizes={MEDIA_SIZES.micro} className="object-cover" />
         ) : (
           <Glyph size={ICON.standard} />
         )}

@@ -7,7 +7,6 @@ import { featuredImage, useBrowsingFingerprint } from '@/lib/resources';
 import { MdPerson, MdVisibilityOff, MdBrokenImage } from '@/components/icons/shell';
 import { MdThumbUp, MdComment, MdRefresh } from '@/components/icons/common';
 import FadeInImage from '@/components/FadeInImage';
-import { useSsrImageLine } from '@/components/ImageLineProvider';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import { MediaLoadingPlaceholder } from '@/components/LoadingIndicator';
@@ -23,7 +22,14 @@ import { useSpoilerMatch } from '@/lib/spoilers';
 import { describeImage } from '@/lib/imageDescription';
 import { descriptionTeaser } from '@/lib/plainText';
 import { saveDataRequested } from '@/lib/imageLoader';
-import { IMAGE_QUALITY, originalMediaSource, stageImageSource, stageVideoSource } from '@/lib/mediaSize';
+import {
+  IMAGE_QUALITY,
+  imageFormatOf,
+  isAnimatedImage,
+  isVideoImage,
+  stageImageSource,
+  stageVideoSource,
+} from '@/lib/mediaSize';
 import { derpiMp4Url, derpiVideoPosterUrl, isVideoCodecError, supportsWebmVideo } from '@/lib/videoFormat';
 import { clearImageSequence } from '@/lib/imageSequence';
 import { GALLERY_BLOCK_SIZES } from '@/lib/masonry';
@@ -139,7 +145,6 @@ export default function FeaturedBanner({
   const [settledVideoUrl, setSettledVideoUrl] = useState<string | null>(null);
   const [loadedPosterUrl, setLoadedPosterUrl] = useState<string | null>(null);
   const [mp4FallbackFor, setMp4FallbackFor] = useState<string | null>(null);
-  const ssrLine = useSsrImageLine();
   const bannerTags = useMemo(() => (featured?.tags ?? []).slice(0, 6), [featured?.tags]);
   const tagName = useTagNames(bannerTags);
   const covered = spoilers.length > 0 && revealed !== featured?.id;
@@ -148,14 +153,13 @@ export default function FeaturedBanner({
      hydrating render: the server renders the still, like a device that asked for less. */
   const playAllowed = mounted && tier === 'standard' && !saveDataRequested();
 
-  const fullUrl = originalMediaSource(featured);
-  const imgFormat = (featured?.format || fullUrl.split(/[?#]/)[0].split('.').pop() || '').toLowerCase();
-  const isVideo = imgFormat === 'webm' || imgFormat === 'mp4';
+  const format = imageFormatOf(featured);
+  const isVideo = isVideoImage(featured, format);
+  const isAnimated = isAnimatedImage(featured, format);
   const displayImageUrl = stageImageSource(featured);
   const displayVideoUrl = stageVideoSource(featured);
-  const videoLine = mounted ? undefined : (ssrLine ?? 'picpony');
-  const posterRawUrl = isVideo ? derpiVideoPosterUrl(featured, { raw: true }) : null;
-  const mp4VideoUrl = isVideo ? derpiMp4Url(displayVideoUrl, { line: videoLine }) : null;
+  const posterRawUrl = isVideo ? derpiVideoPosterUrl(featured) : null;
+  const mp4VideoUrl = isVideo ? derpiMp4Url(displayVideoUrl) : null;
   const useMp4 = Boolean(mp4VideoUrl && ((mounted && !supportsWebmVideo()) || mp4FallbackFor === displayVideoUrl));
   const resolvedVideoUrl = useMp4 && mp4VideoUrl ? mp4VideoUrl : displayVideoUrl;
   const usePosterOnly = isVideo && !playAllowed && Boolean(posterRawUrl);
@@ -166,7 +170,6 @@ export default function FeaturedBanner({
   } = useHeroLink({
     image: featured,
     sourceRef: heroElementRef,
-    previewSrc: isVideo ? (usePosterOnly && posterRawUrl ? posterRawUrl : resolvedVideoUrl) : displayImageUrl,
     canAnimate: !covered,
     kind: 'featured',
     onActivate: () => clearImageSequence(),
@@ -297,7 +300,7 @@ export default function FeaturedBanner({
                   fetchPriority="high"
                   width={featured.width || 1}
                   height={featured.height || 1}
-                  quality={IMAGE_QUALITY}
+                  unoptimized
                   draggable={false}
                   className="h-full w-full object-cover"
                   sizes={GALLERY_BLOCK_SIZES}
@@ -351,7 +354,7 @@ export default function FeaturedBanner({
                         fetchPriority="high"
                         width={featured.width || 1}
                         height={featured.height || 1}
-                        quality={IMAGE_QUALITY}
+                        unoptimized
                         draggable={false}
                         className="h-full w-full object-cover"
                         sizes={GALLERY_BLOCK_SIZES}
@@ -378,6 +381,7 @@ export default function FeaturedBanner({
                 width={featured.width || 1}
                 height={featured.height || 1}
                 quality={IMAGE_QUALITY}
+                unoptimized={isAnimated}
                 draggable={false}
                 className="w-full h-full object-cover"
                 sizes={GALLERY_BLOCK_SIZES}

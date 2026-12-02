@@ -16,7 +16,7 @@ requireTypeStripping('subscriptions.test');
 
 const env = installBrowserEnv({
   sessionStorage: true,
-  routePolicy: { api: 'direct', image: 'direct' },
+  routePolicy: { api: 'direct' },
 });
 
 /** Derpibooru's tags, as the stub answers them: name → record. */

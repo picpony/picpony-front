@@ -733,16 +733,44 @@ test('leanPlan ignores zero-height sticky slots while still descending through d
   assert.ok(plan.blocks[0].depth < plan.blocks[1].depth && plan.blocks[1].depth < plan.blocks[2].depth);
 });
 
-// --- lib/maintenance.server.ts ------------------------------------------------------------
+// --- lib/bootstrap.server.ts --------------------------------------------------------------
 
-function loadMaintenance({ respond, env = {}, cookie } = {}) {
+function bootstrapPayload(maintenance = { maintenance_mode: false, maintenance_message: '' }) {
+  return {
+    routing_policy: {
+      policy: {
+        api_policy: 'auto',
+        third_party_url: null,
+        third_party_pass_api_key: false,
+      },
+      revision: 1,
+    },
+    maintenance,
+    block_tags: {
+      tags: [],
+      filters: { safe: [], spoilers: [], banAnthro: [], banDiscomfort: [], onlyPony: [] },
+    },
+    image_blocklist: {
+      revision: 1,
+      blocks: [],
+      page: 1,
+      limit: 1000,
+      total_count: 0,
+      total_pages: 0,
+      has_more: false,
+    },
+  };
+}
+
+function loadBootstrap({ respond, env = {}, cookie } = {}) {
   const requests = [];
   const fetch = async (url, init) => {
     requests.push({ url, revalidate: init?.next?.revalidate, hasSignal: Boolean(init?.signal) });
     return respond();
   };
+  const blockFilters = load('lib/blockFilters.ts');
   const mod = load(
-    'lib/maintenance.server.ts',
+    'lib/bootstrap.server.ts',
     {
       react: { cache: (fn) => fn },
       'next/headers': {
@@ -753,31 +781,38 @@ function loadMaintenance({ respond, env = {}, cookie } = {}) {
       '@/lib/constants': { SITE_STATUS_CACHE_TAG: 'site-status' },
       '@/lib/serverMemo': { cacheSeconds: (s) => s },
       '@/lib/upstream.server': { upstreamOrigin: () => 'https://picpony.top' },
+      '@/lib/blockFilters': blockFilters,
+      '@/lib/blockFilters.server': {
+        BLOCK_FILTERS_CACHE_TAG: 'block-filters',
+        PUBLIC_BLACKLIST_CACHE_TAG: 'public-blacklist',
+        setRequestBootstrap: () => {},
+      },
     },
     { fetch, process: { env: { NODE_ENV: 'production', ...env } } },
   );
-  return { readMaintenance: mod.readMaintenance, requests };
+  return { readSiteBootstrap: mod.readSiteBootstrap, requests };
 }
 
 const json = (body, ok = true) => ({ ok, json: async () => body });
 
-test('the maintenance read reports the switch and the trimmed message', async () => {
-  const { readMaintenance, requests } = loadMaintenance({
-    respond: () => json({ maintenance_mode: true, maintenance_message: '  正在维护……  ' }),
+test('the bootstrap read reports the maintenance switch and the trimmed message', async () => {
+  const { readSiteBootstrap, requests } = loadBootstrap({
+    respond: () => json(bootstrapPayload({ maintenance_mode: true, maintenance_message: '  正在维护……  ' })),
   });
-  assert.deepEqual(plain(await readMaintenance()), { active: true, message: '正在维护……' });
+  const boot = await readSiteBootstrap();
+  assert.deepEqual(plain(boot.maintenance), { active: true, message: '正在维护……' });
   assert.equal(
     requests[0].url,
-    'https://picpony.top/api/v1/maintenance-status',
-    'the public status (`site::public_maintenance`): the server has no session',
+    'https://picpony.top/api/v1/bootstrap',
+    'the consolidated public bootstrap (`site::bootstrap`): the server has no session',
   );
   assert.equal(requests[0].revalidate, 30);
   assert.ok(requests[0].hasSignal, 'bounded by a timeout');
 });
 
-test('the maintenance read fails open', async () => {
+test('the bootstrap read fails open', async () => {
   const cases = [
-    () => json({ maintenance_mode: false, maintenance_message: '' }),
+    () => json(bootstrapPayload({ maintenance_mode: false, maintenance_message: '' })),
     () => json({ error: { code: 'DATABASE_UNAVAILABLE', message: '数据库暂时不可用' } }, false),
     () => json({}, false),
     () => {
@@ -791,30 +826,29 @@ test('the maintenance read fails open', async () => {
     }),
   ];
   for (const respond of cases) {
-    const { readMaintenance } = loadMaintenance({ respond });
-    assert.deepEqual(plain(await readMaintenance()), { active: false, message: '' });
+    const { readSiteBootstrap } = loadBootstrap({ respond });
+    assert.deepEqual(plain((await readSiteBootstrap()).maintenance), { active: false, message: '' });
   }
 });
 
 test('the development preview cookie is honoured in development only', async () => {
-  const dev = loadMaintenance({
+  const dev = loadBootstrap({
     env: { NODE_ENV: 'development' },
     cookie: encodeURIComponent('预计 30 分钟'),
-    respond: () => json({}),
+    respond: () => json(bootstrapPayload()),
   });
-  assert.deepEqual(plain(await dev.readMaintenance()), { active: true, message: '预计 30 分钟' });
-  assert.equal(dev.requests.length, 0);
-  const malformed = loadMaintenance({
+  assert.deepEqual(plain((await dev.readSiteBootstrap()).maintenance), { active: true, message: '预计 30 分钟' });
+  const malformed = loadBootstrap({
     env: { NODE_ENV: 'development' },
     cookie: '%E4%',
-    respond: () => json({}),
+    respond: () => json(bootstrapPayload()),
   });
-  assert.equal((await malformed.readMaintenance()).message, '%E4%');
-  const prod = loadMaintenance({
+  assert.equal((await malformed.readSiteBootstrap()).maintenance.message, '%E4%');
+  const prod = loadBootstrap({
     cookie: '1',
-    respond: () => json({ maintenance_mode: false, maintenance_message: '' }),
+    respond: () => json(bootstrapPayload({ maintenance_mode: false, maintenance_message: '' })),
   });
-  assert.equal((await prod.readMaintenance()).active, false);
+  assert.equal((await prod.readSiteBootstrap()).maintenance.active, false);
 });
 
 // --- lib/overlayScrollbar.ts --------------------------------------------------------------

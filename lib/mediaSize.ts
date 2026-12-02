@@ -1,25 +1,34 @@
 /**
  * Unified media sizing rules, optimizer presets, and Derpibooru rendition selection.
  *
- * Plain isomorphic module (safe in Server Components, Client Components and Node tests):
- * every gallery card, banner, detail surface, thumbnail and share preview derives its
- * rendition and CSS `sizes` from this single table instead of hand-rolling fallback chains.
+ * Plain isomorphic module (safe in Server Components, Client Components and Node tests).
+ *
+ * Upstream contract (`derpibooru/philomena`, `PhilomenaWeb.ImageView.thumb_urls/2`):
+ * Every visible image/video record (JPEG, PNG/APNG, GIF, SVG, WebM) always populates all 8
+ * standard `representations` keys (`thumb_tiny`, `thumb_small`, `thumb`, `small`, `medium`,
+ * `large`, `tall`, `full`). Whenever the original already fits inside a rendition box, the
+ * server fills that key directly with `full.<ext>`. Therefore selectors read their single
+ * standard slot directly with no multi-slot fallback chain (`full` also accepts `view_url`).
  */
 
 export type GalleryImageSize = 'small' | 'medium' | 'large';
 export type DetailImageSize = 'medium' | 'large' | 'full';
+export type DetailVideoSize = 'follow' | DetailImageSize;
 
 export interface MediaSizePreferences {
   gallery: GalleryImageSize;
   detail: DetailImageSize;
+  detailVideo: DetailVideoSize;
 }
 
 export const DEFAULT_GALLERY_IMAGE_SIZE: GalleryImageSize = 'medium';
 export const DEFAULT_DETAIL_IMAGE_SIZE: DetailImageSize = 'large';
+export const DEFAULT_DETAIL_VIDEO_SIZE: DetailVideoSize = 'follow';
 
 export const DEFAULT_MEDIA_SIZE_PREFERENCES: MediaSizePreferences = {
   gallery: DEFAULT_GALLERY_IMAGE_SIZE,
   detail: DEFAULT_DETAIL_IMAGE_SIZE,
+  detailVideo: DEFAULT_DETAIL_VIDEO_SIZE,
 };
 
 /** Single optimizer quality across the entire app (configured in `next.config.ts`). */
@@ -52,13 +61,22 @@ export function parseDetailImageSize(raw: unknown): DetailImageSize {
   return raw === 'medium' || raw === 'large' || raw === 'full' ? raw : DEFAULT_DETAIL_IMAGE_SIZE;
 }
 
+export function parseDetailVideoSize(raw: unknown): DetailVideoSize {
+  return raw === 'follow' || raw === 'medium' || raw === 'large' || raw === 'full' ? raw : DEFAULT_DETAIL_VIDEO_SIZE;
+}
+
+/** Resolve `'follow'` to the active detail image size; explicit video sizes stay independent. */
+export function resolveDetailVideoSize(videoSize: DetailVideoSize, imageSize: DetailImageSize): DetailImageSize {
+  return videoSize === 'follow' ? imageSize : videoSize;
+}
+
 // ---------------------------------------------------------------------------
 // Derpibooru renditions
 // ---------------------------------------------------------------------------
 
 /**
- * Derpibooru's renditions and the box each is fitted into (never upscaled past the original).
- * `tall` is left out: it is a long-strip format, not a general-purpose thumbnail.
+ * Derpibooru's rendition boxes (`Philomena.Images.Thumbnailer.@versions`, never upscaled past the
+ * original). `tall` (1024×4096) is omitted: it is a long-strip format, not a general thumbnail.
  */
 const RENDITION_BOXES = [
   ['thumb_small', 150, 150],
@@ -99,8 +117,6 @@ export const ANIMATED_MAX_DENSITY = 1.5;
 const DETAIL_LARGE_MAX_BYTES = 16 * 1024 * 1024;
 const DETAIL_LARGE_MAX_PIXELS = 40_000_000;
 
-const RENDITION_ORDER: readonly RenditionName[] = ['thumb_small', 'thumb', 'small', 'medium', 'large'];
-
 /** The width a rendition comes out at for a `width` × `height` original. */
 export function renditionWidth(name: RenditionName, width: number, height: number): number {
   const box = RENDITION_BOXES.find(([n]) => n === name);
@@ -111,8 +127,7 @@ export function renditionWidth(name: RenditionName, width: number, height: numbe
 
 /**
  * The smallest rendition at least `targetWidth` wide (10% short still counts — a slightly soft
- * frame does not read in motion), capped at `maxRendition` when specified; falls back to the
- * largest available within the cap (or any available if the cap is absent).
+ * frame does not read in motion), capped at `maxRendition` when specified.
  */
 export function pickRendition(
   representations: Partial<Record<RenditionName, string>> | undefined,
@@ -121,7 +136,7 @@ export function pickRendition(
   targetWidth: number,
   maxRendition: RenditionName = 'large',
 ): string {
-  const maxIndex = RENDITION_ORDER.indexOf(maxRendition);
+  const maxIndex = RENDITION_BOXES.findIndex(([name]) => name === maxRendition);
   const limit = maxIndex >= 0 ? maxIndex : RENDITION_BOXES.length - 1;
   let best = '';
   for (let i = 0; i <= limit; i += 1) {
@@ -131,122 +146,45 @@ export function pickRendition(
     best = url;
     if (renditionWidth(name, width, height) >= targetWidth * 0.9) return url;
   }
-  if (best) return best;
-  for (let i = limit + 1; i < RENDITION_BOXES.length; i += 1) {
-    const [name] = RENDITION_BOXES[i];
-    const url = representations?.[name];
-    if (typeof url === 'string' && url) return url;
-  }
-  return '';
+  return best;
 }
 
-function selectRendition(image: MediaImageCandidate | null | undefined, order: readonly RenditionSlot[]): string {
+/**
+ * Read one standard Philomena rendition slot directly (no multi-slot fallback: Philomena always
+ * populates all eight standard keys on visible media, and omits `representations` altogether on
+ * hidden/deleted records). `full` also accepts `view_url`.
+ */
+function readSlot(image: MediaImageCandidate | null | undefined, slot: RenditionSlot): string {
   if (!image) return '';
-  const reps = image.representations;
-  for (const slot of order) {
-    const url = slot === 'full' ? reps?.full || image.view_url : reps?.[slot];
-    if (typeof url === 'string' && url) return url;
-  }
-  return image.view_url || '';
+  const url = slot === 'full' ? image.representations?.full || image.view_url : image.representations?.[slot];
+  return typeof url === 'string' && url ? url : '';
 }
 
-function selectFromRepresentations(
-  representations: Partial<MediaRepresentations> | null | undefined,
-  order: readonly RenditionSlot[],
-): string {
-  if (!representations) return '';
-  for (const slot of order) {
-    const url = representations[slot];
-    if (typeof url === 'string' && url) return url;
-  }
-  return '';
-}
-
-const MICRO_ORDER: readonly RenditionSlot[] = [
-  'thumb',
-  'small',
-  'thumb_small',
-  'medium',
-  'thumb_tiny',
-  'large',
-  'full',
-];
-const SHARE_ORDER: readonly RenditionSlot[] = [
-  'small',
-  'thumb',
-  'medium',
-  'thumb_small',
-  'thumb_tiny',
-  'large',
-  'full',
-];
-const STAGE_IMAGE_ORDER: readonly RenditionSlot[] = [
-  'large',
-  'medium',
-  'small',
-  'thumb',
-  'thumb_small',
-  'thumb_tiny',
-  'full',
-];
-const STAGE_VIDEO_ORDER: readonly RenditionSlot[] = [
-  'medium',
-  'large',
-  'small',
-  'thumb',
-  'thumb_small',
-  'thumb_tiny',
-  'full',
-];
-
-const GALLERY_STILL_ORDERS: Record<GalleryImageSize, readonly RenditionSlot[]> = {
-  small: ['small', 'thumb', 'medium', 'thumb_small', 'thumb_tiny', 'large', 'full'],
-  medium: ['medium', 'small', 'thumb', 'thumb_small', 'thumb_tiny', 'large', 'full'],
-  large: ['large', 'medium', 'small', 'thumb', 'thumb_small', 'thumb_tiny', 'full'],
-};
-
-const GALLERY_VIDEO_ORDERS: Record<GalleryImageSize, readonly RenditionSlot[]> = {
-  small: ['small', 'thumb', 'thumb_small', 'thumb_tiny', 'medium', 'large', 'full'],
-  medium: ['small', 'thumb', 'thumb_small', 'thumb_tiny', 'medium', 'large', 'full'],
-  large: ['medium', 'small', 'thumb', 'thumb_small', 'thumb_tiny', 'large', 'full'],
-};
-
-const DETAIL_IMAGE_ORDERS: Record<DetailImageSize, readonly RenditionSlot[]> = {
-  medium: ['medium', 'large', 'full', 'small', 'thumb', 'thumb_small', 'thumb_tiny'],
-  large: ['large', 'medium', 'full', 'small', 'thumb', 'thumb_small', 'thumb_tiny'],
-  full: ['full', 'large', 'medium', 'small', 'thumb', 'thumb_small', 'thumb_tiny'],
-};
-
-const DETAIL_VIDEO_ORDERS: Record<DetailImageSize, readonly RenditionSlot[]> = {
-  medium: ['medium', 'small', 'large', 'full', 'thumb', 'thumb_small', 'thumb_tiny'],
-  large: ['medium', 'large', 'full', 'small', 'thumb', 'thumb_small', 'thumb_tiny'],
-  full: ['full', 'large', 'medium', 'small', 'thumb', 'thumb_small', 'thumb_tiny'],
-};
-
-/** Compact thumbnail for list rows, browsing history, moderation reports and direct detail previews. */
+/** Compact thumbnail (`thumb`) for list rows, browsing history, moderation reports and direct detail previews. */
 export function microImageSource(image: MediaImageCandidate | null | undefined): string {
-  return selectRendition(image, MICRO_ORDER);
+  return readSlot(image, 'thumb');
 }
 
-/** Thumbnail embedded into message share cards (`small` preferred, then `thumb`, then `medium`). */
+/** Thumbnail embedded into message share cards (`small`). */
 export function shareImageSource(representations: Partial<MediaRepresentations> | null | undefined): string {
-  return selectFromRepresentations(representations, SHARE_ORDER);
+  const url = representations?.small;
+  return typeof url === 'string' && url ? url : '';
 }
 
-/** Best still source for a gallery card or folder cover at the requested gallery size. */
+/** Still source for a gallery card or folder cover at the requested gallery size. */
 export function galleryStillSource(
   image: MediaImageCandidate,
   size: GalleryImageSize = DEFAULT_GALLERY_IMAGE_SIZE,
 ): string {
-  return selectRendition(image, GALLERY_STILL_ORDERS[size]);
+  return readSlot(image, size);
 }
 
-/** Best video stream for a gallery card hover preview at the requested gallery size. */
+/** Video stream for a gallery card hover preview (`small` for small/medium, `medium` for large). */
 export function galleryVideoSource(
   image: MediaImageCandidate,
   size: GalleryImageSize = DEFAULT_GALLERY_IMAGE_SIZE,
 ): string {
-  return selectRendition(image, GALLERY_VIDEO_ORDERS[size]);
+  return readSlot(image, size === 'large' ? 'medium' : 'small');
 }
 
 /**
@@ -265,7 +203,7 @@ export function shouldBypassGalleryOptimizer(
 
 /**
  * Shared card image URL for `ImageCard`, `FolderCard` and `ImageGridSkeleton`: identical still
- * fallback and animated rendition selection so folder handoffs reuse the exact cached bitmap.
+ * slot and animated rendition selection so folder handoffs reuse the exact cached bitmap.
  */
 export function galleryImageSource(
   image: MediaImageCandidate,
@@ -275,22 +213,21 @@ export function galleryImageSource(
     size = DEFAULT_GALLERY_IMAGE_SIZE,
   }: { animated: boolean; targetWidth?: number; size?: GalleryImageSize },
 ): string {
-  const still = galleryStillSource(image, size);
-  if (!animated) return still;
+  if (!animated) return galleryStillSource(image, size);
   if (typeof targetWidth === 'number' && targetWidth > 0) {
-    return pickRendition(image.representations, image.width || 0, image.height || 0, targetWidth, size) || still;
+    return pickRendition(image.representations, image.width || 0, image.height || 0, targetWidth, size);
   }
-  return (size === 'small' ? image.representations?.thumb_small : undefined) || image.representations?.thumb || still;
+  return readSlot(image, size === 'small' ? 'thumb_small' : 'thumb');
 }
 
-/** Stage still source for large showcase surfaces such as the 近日推荐 banner. */
+/** Stage still source (`large`) for large showcase surfaces such as the 近日推荐 banner. */
 export function stageImageSource(image: MediaImageCandidate | null | undefined): string {
-  return selectRendition(image, STAGE_IMAGE_ORDER);
+  return readSlot(image, 'large');
 }
 
-/** Stage video source for large showcase surfaces such as the 近日推荐 banner. */
+/** Stage video source (`medium`) for large showcase surfaces such as the 近日推荐 banner. */
 export function stageVideoSource(image: MediaImageCandidate | null | undefined): string {
-  return selectRendition(image, STAGE_VIDEO_ORDER);
+  return readSlot(image, 'medium');
 }
 
 /** Detail-page still image source honoring the device's `detailImageSize` preference. */
@@ -302,20 +239,53 @@ export function detailImageSource(
   if (size === 'large') {
     const oversized =
       (image.size || 0) > DETAIL_LARGE_MAX_BYTES || (image.width || 0) * (image.height || 0) > DETAIL_LARGE_MAX_PIXELS;
-    if (oversized) return selectRendition(image, DETAIL_IMAGE_ORDERS.medium);
+    if (oversized) return readSlot(image, 'medium');
   }
-  return selectRendition(image, DETAIL_IMAGE_ORDERS[size]);
+  return readSlot(image, size);
 }
 
-/** Detail-page video source honoring the device's `detailImageSize` preference. */
+/** Detail-page video source at the resolved video size (`medium` / `large` / `full`). */
 export function detailVideoSource(
   image: MediaImageCandidate | null | undefined,
   size: DetailImageSize = DEFAULT_DETAIL_IMAGE_SIZE,
 ): string {
-  return selectRendition(image, DETAIL_VIDEO_ORDERS[size]);
+  return readSlot(image, size);
 }
 
 /** Unscaled original file (`full` or `view_url`) for the fullscreen lightbox, slideshows and downloads. */
 export function originalMediaSource(image: MediaImageCandidate | null | undefined): string {
-  return selectRendition(image, ['full']);
+  return readSlot(image, 'full');
+}
+
+function urlExtension(url: string): string {
+  const segment = url.split(/[?#]/, 1)[0].split('/').pop() ?? '';
+  const dot = segment.lastIndexOf('.');
+  return dot > 0 ? segment.slice(dot + 1) : '';
+}
+
+/** Upper-case format string for a Derpibooru image record (`'UNKNOWN'` when absent). */
+export function imageFormatOf(image: MediaImageCandidate | null | undefined): string {
+  if (!image) return 'UNKNOWN';
+  if (image.format) return image.format.toUpperCase();
+  const url =
+    originalMediaSource(image) ||
+    image.representations?.large ||
+    image.representations?.medium ||
+    image.representations?.thumb ||
+    '';
+  return (urlExtension(url) || 'UNKNOWN').toUpperCase();
+}
+
+/** Whether a Derpibooru image record is a video (`WEBM` or `MP4`). */
+export function isVideoImage(image: MediaImageCandidate | null | undefined, format = imageFormatOf(image)): boolean {
+  return format === 'WEBM' || format === 'MP4';
+}
+
+/**
+ * An animated non-video picture: the optimizer passes animations through unresized, so cards
+ * pick a Derpibooru rendition sized for the card instead (R12-001).
+ */
+export function isAnimatedImage(image: MediaImageCandidate | null | undefined, format = imageFormatOf(image)): boolean {
+  if (!image || isVideoImage(image, format)) return false;
+  return image.animated === true || format === 'GIF';
 }

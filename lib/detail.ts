@@ -1,16 +1,20 @@
 'use client';
 
 import { getImage } from '@/lib/api/derpi';
-import { getRawImageUrl } from '@/lib/imageLoader';
 import {
   DEFAULT_DETAIL_IMAGE_SIZE,
+  DEFAULT_DETAIL_VIDEO_SIZE,
   detailImageSource,
   detailVideoSource,
+  imageFormatOf,
+  isAnimatedImage,
+  isVideoImage,
   microImageSource,
   originalMediaSource,
+  resolveDetailVideoSize,
   type DetailImageSize,
+  type DetailVideoSize,
 } from '@/lib/mediaSize';
-import type { ImageLine } from '@/lib/route';
 import type { ImagePreview, PonyImage } from '@/lib/types/image';
 import { derpiMp4Url, derpiVideoPosterUrl } from '@/lib/videoFormat';
 import { promoteLaneJob, scheduleLaneJob, unscheduleLaneJob } from '@/lib/resource';
@@ -469,26 +473,27 @@ export interface MediaFactsOptions {
    * mount so Safari 16.4–17.3 receives Derpicdn's pre-transcoded `.mp4`.
    */
   preferWebm?: boolean;
-  /** Pin an image line (e.g. `ssrLine` during hydration) for derived `.mp4`/`.gif` URLs. */
-  line?: ImageLine | null;
-  /** Device preference for the detail page's image/video rendition (`medium` / `large` / `full`). */
+  /** Device preference for the detail page's image rendition (`medium` / `large` / `full`). */
   detailSize?: DetailImageSize;
+  /** Device preference for the detail page's video rendition (`follow` / `medium` / `large` / `full`). */
+  detailVideoSize?: DetailVideoSize;
 }
 
 /** The picture's own record over the list's row, and a row that is a video over one that is not. */
 export function mediaFacts(image: ImagePreview, options: MediaFactsOptions = {}) {
-  const reps = image.representations ?? {};
   const detailSize = options.detailSize ?? DEFAULT_DETAIL_IMAGE_SIZE;
+  const videoSize = resolveDetailVideoSize(options.detailVideoSize ?? DEFAULT_DETAIL_VIDEO_SIZE, detailSize);
   const imageSrc = detailImageSource(image, detailSize);
-  const format = (image.format || getRawImageUrl(imageSrc).split(/[?#]/)[0].split('.').pop() || '').toLowerCase();
-  const isVideo = format === 'webm' || format === 'mp4';
-  const rawVideoSrc = detailVideoSource(image, detailSize);
+  const upperFormat = imageFormatOf(image);
+  const format = upperFormat === 'UNKNOWN' ? '' : upperFormat.toLowerCase();
+  const isVideo = isVideoImage(image, upperFormat);
+  const rawVideoSrc = detailVideoSource(image, videoSize);
   const preferWebm = options.preferWebm ?? true;
-  const videoFallbackSrc = isVideo ? derpiMp4Url(rawVideoSrc, { line: options.line }) : null;
+  const videoFallbackSrc = isVideo ? derpiMp4Url(rawVideoSrc) : null;
   const videoSrc = isVideo && !preferWebm && videoFallbackSrc ? videoFallbackSrc : rawVideoSrc;
-  const videoPosterSrc = isVideo ? derpiVideoPosterUrl(image, { line: options.line }) : null;
+  const videoPosterSrc = isVideo ? derpiVideoPosterUrl(image) : null;
   const fullSrc = originalMediaSource(image);
-  return { reps, imageSrc, format, isVideo, videoSrc, videoFallbackSrc, videoPosterSrc, fullSrc };
+  return { imageSrc, format, isVideo, videoSrc, videoFallbackSrc, videoPosterSrc, fullSrc };
 }
 
 /**
@@ -510,18 +515,20 @@ export function decodeDetailStill(url: string | undefined) {
       if (decodedStills.length > MAX_DECODED_STILLS) decodedStills.shift();
     },
     () => {
-      /* A dead line or a 404: the overlay asks for it again, and shows its placeholder meanwhile. */
+      /* A network failure or a 404: the overlay asks for it again, and shows its placeholder meanwhile. */
     },
   );
 }
 
 /**
- * The still the detail shows first when no card lent it a bitmap: the record's thumbnail, already
- * on the visitor's image line — never for a video, a GIF or an animated picture, whose thumbnail
- * would restart the motion. One rule for `PicDetail` and for a row that opens the picture, which
- * decodes it ahead of the open so the overlay mounts with it painted (`app/history/page.tsx`).
+ * The still the detail shows first when no card lent it a bitmap: the record's canonical
+ * thumbnail — never for a video, a GIF or an animated picture, whose thumbnail would restart
+ * the motion. One rule for `PicDetail` and for a row that opens the picture, which decodes it
+ * ahead of the open so the overlay mounts with it painted (`app/history/page.tsx`).
  */
 export function detailStillPreview(image: ImagePreview): string | undefined {
-  const facts = mediaFacts(image);
-  return !facts.isVideo && facts.format !== 'gif' && !image.animated ? microImageSource(image) || undefined : undefined;
+  const format = imageFormatOf(image);
+  return !isVideoImage(image, format) && !isAnimatedImage(image, format)
+    ? microImageSource(image) || undefined
+    : undefined;
 }

@@ -1,59 +1,13 @@
 'use client';
 
-import { getImageProps } from 'next/image';
 import { mediaFacts } from '@/lib/detail';
-import { isDetailFinalOptimized } from '@/lib/detailFinalSource';
-import { toCurrentImageLine } from '@/lib/imageLoader';
-import { IMAGE_QUALITY } from '@/lib/mediaSize';
 import { readDetailImageSize } from '@/lib/mediaSizeStore';
 import type { ImagePreview } from '@/lib/types/image';
-import { getHeroMediaRenderedWidth, getHeroMediaResponsiveSizes } from './geometry';
-
-/**
- * The `w`-descriptor candidate `next/image` will pick for the detail's final at this viewport —
- * shared by the detail's own prefetch lease (`DetailImage`) and the press-time warm below, so
- * both ask for the file the final layer is going to request.
- */
-export function getDetailFinalCandidate(srcSet: string | undefined, fallback: string, width: number, height: number) {
-  if (!srcSet || typeof window === 'undefined') return fallback;
-
-  const renderedWidth = getHeroMediaRenderedWidth(
-    { width, height },
-    { width: window.innerWidth, height: window.innerHeight },
-  );
-  const targetWidth = renderedWidth * Math.max(1, window.devicePixelRatio || 1);
-  const candidates = srcSet
-    .split(',')
-    .map((candidate) => {
-      const match = candidate.trim().match(/^(.*)\s+(\d+)w$/);
-      return match ? { url: match[1], width: Number(match[2]) } : null;
-    })
-    .filter((candidate): candidate is { url: string; width: number } => Boolean(candidate))
-    .sort((a, b) => a.width - b.width);
-
-  return candidates.find((candidate) => candidate.width >= targetWidth)?.url ?? candidates.at(-1)?.url ?? fallback;
-}
 
 /** The URL the detail's final `<img>` will request for this picture, or `''` for none. */
 export function detailFinalRequestUrl(image: ImagePreview): string {
   const facts = mediaFacts(image, { detailSize: readDetailImageSize() });
-  if (facts.isVideo || !facts.imageSrc) return '';
-  /* The record the detail renders is put on the current image line (`applyImageLine`), and the
-     final layer's first attempt is that URL exactly (`DetailImage`'s `firstAttempt`). */
-  const src = toCurrentImageLine(facts.imageSrc);
-  const width = Math.max(1, image.width || 1);
-  const height = Math.max(1, image.height || 1);
-  const { props } = getImageProps({
-    src,
-    alt: '',
-    width,
-    height,
-    sizes: getHeroMediaResponsiveSizes({ width, height }),
-    quality: IMAGE_QUALITY,
-    loading: 'eager',
-    unoptimized: !isDetailFinalOptimized(src),
-  });
-  return getDetailFinalCandidate(props.srcSet, props.src, width, height);
+  return facts.isVideo ? '' : facts.imageSrc;
 }
 
 /** Requests in flight, held so they are not collected (and cancelled) before they land. */

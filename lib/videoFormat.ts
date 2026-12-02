@@ -8,39 +8,17 @@
  * transcoding while keeping smaller `.webm` streams on Chrome, Firefox >= 115, and Safari >= 17.4.
  */
 
-import type { ImageLine } from '@/lib/route';
-import {
-  buildImageUrl,
-  getRawImageUrl,
-  isResilientImageUrl,
-  toCurrentImageLine,
-  type CardImageCandidate,
-  type ImageTier,
-} from '@/lib/imageLoader';
+import type { MediaImageCandidate } from '@/lib/mediaSize';
 
 export interface VideoSource {
   src: string;
   type: 'video/mp4' | 'video/webm';
 }
 
-export interface VideoUrlOptions {
-  /** Return the canonical unwrapped `derpicdn.net` URL instead of applying an image line. */
-  raw?: boolean;
-  /** Pin an explicit image line (e.g. `ssrLine` during hydration) rather than reading live policy. */
-  line?: ImageLine | null;
-}
-
 const DERPICDN_WEBM_RE = /^https:\/\/derpicdn\.net\/img\/.+\.webm$/i;
 const DERPICDN_THUMB_WEBM_RE = /^https:\/\/derpicdn\.net\/img\/.+\/thumb(?:_small|_tiny)?\.webm$/i;
-const TIER_OF: Record<ImageLine, ImageTier> = { picpony: 0, cdn: 1, direct: 2 };
 
 let webmSupportCache: boolean | null = null;
-
-function applyVideoLine(rawUrl: string, options?: VideoUrlOptions): string {
-  if (options?.raw) return rawUrl;
-  if (options?.line) return buildImageUrl(rawUrl, TIER_OF[options.line]);
-  return toCurrentImageLine(rawUrl);
-}
 
 /**
  * Whether this browser natively plays Derpibooru WebM videos (both VP9+Opus and VP8+Vorbis).
@@ -77,19 +55,18 @@ export function isVideoCodecError(code: number | null | undefined): boolean {
 }
 
 /**
- * Rewrites a Derpicdn `.webm` representation URL (raw or line-wrapped, with optional `#t=` hash)
- * to its pre-transcoded `.mp4` twin on the requested/current image line (skipping `wsrv.nl`).
+ * Rewrites a Derpicdn `.webm` representation URL (with optional `#t=` hash or `?retry=` query)
+ * to its pre-transcoded `.mp4` twin on `derpicdn.net`.
  *
  * Returns `null` for non-Derpicdn hosts, `blob:` URLs, or URLs that do not end in `.webm`.
  * Never synthesizes rendition paths from scratch (Derpibooru omits intermediate sizes when `full`
  * already fits).
  */
-export function derpiMp4Url(url: string | null | undefined, options?: VideoUrlOptions): string | null {
+export function derpiMp4Url(url: string | null | undefined): string | null {
   if (!url) return null;
-  const raw = getRawImageUrl(url).split('#')[0];
+  const raw = url.split(/[?#]/, 1)[0];
   if (!DERPICDN_WEBM_RE.test(raw)) return null;
-  const mp4Raw = raw.replace(/\.webm$/i, '.mp4');
-  return applyVideoLine(mp4Raw, options);
+  return raw.replace(/\.webm$/i, '.mp4');
 }
 
 /**
@@ -101,18 +78,16 @@ export function derpiMp4Url(url: string | null | undefined, options?: VideoUrlOp
  * returns 404 on Derpicdn).
  */
 export function derpiVideoPosterUrl(
-  image: Pick<CardImageCandidate, 'representations'> | null | undefined,
-  options?: VideoUrlOptions,
+  image: Pick<MediaImageCandidate, 'representations'> | null | undefined,
 ): string | null {
   const reps = image?.representations;
   if (!reps) return null;
   const candidates = [reps.thumb, reps.thumb_small, reps.thumb_tiny];
   for (const candidate of candidates) {
     if (typeof candidate !== 'string' || !candidate) continue;
-    const raw = getRawImageUrl(candidate).split('#')[0];
+    const raw = candidate.split(/[?#]/, 1)[0];
     if (!DERPICDN_THUMB_WEBM_RE.test(raw)) continue;
-    const gifRaw = raw.replace(/\.webm$/i, '.gif');
-    return applyVideoLine(gifRaw, options);
+    return raw.replace(/\.webm$/i, '.gif');
   }
   return null;
 }
@@ -122,27 +97,26 @@ export function derpiVideoPosterUrl(
  * `.webm` and Derpicdn's pre-transcoded `.mp4` twin.
  *
  * Ordered by `preferWebm` (defaults to `supportsWebmVideo()`): WebM-capable browsers keep the
- * smaller `.webm` first with `.mp4` fallback; Safari 16.4–17.3 receives `.mp4` first. Resilient
- * video URLs are re-applied onto the active line so `wsrv.nl` is always skipped.
+ * smaller `.webm` first with `.mp4` fallback; Safari 16.4–17.3 receives `.mp4` first.
  */
 export function buildVideoSources(
   url: string | null | undefined,
   format?: string | null,
-  options?: { preferWebm?: boolean; line?: ImageLine | null },
+  options?: { preferWebm?: boolean },
 ): VideoSource[] {
   if (!url) return [];
-  const raw = getRawImageUrl(url).split('#')[0];
-  const ext = (format || raw.split(/[?#]/)[0].split('.').pop() || '').toLowerCase();
-  const normalizedSrc = isResilientImageUrl(url) ? applyVideoLine(raw, { line: options?.line }) : url;
-  const mp4Src = derpiMp4Url(url, { line: options?.line });
+  const basePath = url.split(/[?#]/, 1)[0];
+  const mp4Src = derpiMp4Url(basePath);
 
   if (mp4Src) {
-    const webmSource: VideoSource = { src: normalizedSrc, type: 'video/webm' };
+    const webmSource: VideoSource = { src: basePath, type: 'video/webm' };
     const mp4Source: VideoSource = { src: mp4Src, type: 'video/mp4' };
     const preferWebm = options?.preferWebm ?? supportsWebmVideo();
     return preferWebm ? [webmSource, mp4Source] : [mp4Source, webmSource];
   }
 
+  const ext = (format || basePath.split('.').pop() || '').toLowerCase();
+  const normalizedSrc = url.split('#', 1)[0];
   if (ext === 'mp4') return [{ src: normalizedSrc, type: 'video/mp4' }];
   if (ext === 'webm') return [{ src: normalizedSrc, type: 'video/webm' }];
   return [];

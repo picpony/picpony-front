@@ -6,7 +6,7 @@
  *
  * Client navigations unmount and remount route trees (e.g. `FolderCard` ⇄
  * `ImageGridSkeleton` ⇄ `ImageCard`). Remembering the winning `currentSrc` —
- * whether it came from `/_next/image`, a proxy/CDN line or direct — lets
+ * whether it came from `/_next/image` or browser-direct — lets
  * client-mounted instances render that concrete URL directly (`unoptimized`,
  * no `srcset`, `loading="eager"`, `decoding="sync"`), hitting the browser
  * memory cache synchronously on Frame 1 without re-running `srcset` selection
@@ -22,28 +22,24 @@ export interface LoadedImageKeyOptions {
   quality?: number | `${number}`;
   sizes?: string;
   width?: number | `${number}`;
-  proxyThumb?: boolean;
-  forcedLine?: string;
 }
 
 /**
  * Canonical cache key for one logical `<FadeInImage>` request.
  * Optimized requests include `quality`, `sizes` (or `width` when `sizes` is absent) and
  * display DPR because `/_next/image` picks its width candidate from those; direct/unoptimized
- * requests depend on the raw URL and `proxyThumb`. When an administrator forces a specific
- * image line, `forcedLine` scopes entries to that policy.
+ * requests depend solely on the canonical URL.
  */
 export function loadedImageKey(rawUrl: string, allowOptimize: boolean, options: LoadedImageKeyOptions = {}): string {
   if (!rawUrl || rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) return '';
-  const { quality, sizes, width, proxyThumb, forcedLine } = options;
-  const scope = `${proxyThumb ? '|t' : ''}${forcedLine ? `|f:${forcedLine}` : ''}`;
-  if (!allowOptimize) return `d|${rawUrl}${scope}`;
+  const { quality, sizes, width } = options;
+  if (!allowOptimize) return `d|${rawUrl}`;
   const dpr =
     typeof window !== 'undefined' && typeof window.devicePixelRatio === 'number' && window.devicePixelRatio > 0
       ? Math.round(window.devicePixelRatio * 10)
       : 10;
   const sizing = sizes ? `s:${sizes}` : width ? `w:${width}` : '';
-  return `o|${rawUrl}|${quality ?? ''}|${sizing}|${dpr}${scope}`;
+  return `o|${rawUrl}|${quality ?? ''}|${sizing}|${dpr}`;
 }
 
 export function getLoadedImageSrc(key: string): string | undefined {

@@ -2,7 +2,7 @@
  * Video & media compatibility contracts (P0-4, P0-5, P2-2, ReportsTab WebM poster, PicDetail IME Escape):
  * - WebM codec probing (`supportsWebmVideo`), SSR safety, and caching
  * - Exact Derpicdn `.mp4` twin and `.gif` poster derivation
- * - Skipping `wsrv.nl` (tier 1) for `.webm`/`.mp4` video URLs in `lib/imageLoader.ts`
+ * - Direct `derpicdn.net` loading and retry cache-buster stripping in `lib/imageLoader.ts`
  * - `mediaFacts` MP4/poster resolution and `DetailVideo` runtime codec-error fallback
  * - Component contracts across `ImageCard`, `ImageCardVideo`, `FeaturedBanner`, `PicDetail`,
  *   `FolderSlideshow`, `app/upload/page.tsx`, and `ReportsTab`
@@ -21,7 +21,6 @@ const loader = await import('@/lib/imageLoader.ts');
 const mediaSize = await import('@/lib/mediaSize.ts');
 const videoFormat = await import('@/lib/videoFormat.ts');
 const detail = await import('@/lib/detail.ts');
-const { IMAGE_CDN_BASE, IMAGE_WORKER_BASE, LS_KEYS } = await import('@/lib/constants.ts');
 
 const RAW_WEBM = 'https://derpicdn.net/img/2026/1/1/3940885/medium.webm';
 const RAW_MP4 = 'https://derpicdn.net/img/2026/1/1/3940885/medium.mp4';
@@ -80,36 +79,24 @@ test('supportsWebmVideo returns true during SSR and caches browser codec probes'
   assert.equal(modern.getCreateCalls(), 1);
 });
 
-test('derpiMp4Url rewrites only Derpicdn .webm URLs and skips wsrv.nl', () => {
-  assert.equal(videoFormat.derpiMp4Url(RAW_WEBM, { raw: true }), RAW_MP4);
+test('derpiMp4Url rewrites only canonical Derpicdn .webm URLs (stripping #t= and ?retry=)', () => {
+  assert.equal(videoFormat.derpiMp4Url(RAW_WEBM), RAW_MP4);
+  assert.equal(videoFormat.derpiMp4Url(`${RAW_WEBM}#t=0.1`), RAW_MP4);
+  assert.equal(videoFormat.derpiMp4Url(`${RAW_WEBM}?retry=42`), RAW_MP4);
   assert.equal(
-    videoFormat.derpiMp4Url(`${IMAGE_WORKER_BASE}${encodeURIComponent(RAW_WEBM)}#t=0.1`, { raw: true }),
-    RAW_MP4,
-  );
-  assert.equal(
-    videoFormat.derpiMp4Url(`${IMAGE_CDN_BASE}${encodeURIComponent(RAW_WEBM)}&retry=42`, { raw: true }),
-    RAW_MP4,
-  );
-  assert.equal(
-    videoFormat.derpiMp4Url('https://derpicdn.net/img/view/2026/1/1/3940885__safe_pony.webm', { raw: true }),
+    videoFormat.derpiMp4Url('https://derpicdn.net/img/view/2026/1/1/3940885__safe_pony.webm'),
     'https://derpicdn.net/img/view/2026/1/1/3940885__safe_pony.mp4',
   );
 
-  /* Image line re-application: picpony wraps, cdn skips wsrv.nl to direct, direct stays raw. */
-  assert.equal(
-    videoFormat.derpiMp4Url(RAW_WEBM, { line: 'picpony' }),
-    `${IMAGE_WORKER_BASE}${encodeURIComponent(RAW_MP4)}`,
-  );
-  assert.equal(videoFormat.derpiMp4Url(RAW_WEBM, { line: 'cdn' }), RAW_MP4);
-  assert.equal(videoFormat.derpiMp4Url(RAW_WEBM, { line: 'direct' }), RAW_MP4);
-
-  /* Non-Derpicdn, blob:, non-webm, and spoofing URLs are never rewritten. */
+  /* Non-Derpicdn, retired proxy hosts, blob:, non-webm, and spoofing URLs are never rewritten. */
   for (const invalid of [
     '',
     null,
     undefined,
     RAW_MP4,
     RAW_PNG,
+    `https://147052.xyz/?url=${encodeURIComponent(RAW_WEBM)}`,
+    `https://wsrv.nl/?url=${encodeURIComponent(RAW_WEBM)}`,
     'blob:https://picpony.top/1234-5678',
     'https://example.com/img/video.webm',
     'https://derpicdn.net.evil.com/img/2026/1/1/1/full.webm',
@@ -120,48 +107,39 @@ test('derpiMp4Url rewrites only Derpicdn .webm URLs and skips wsrv.nl', () => {
 });
 
 test('derpiVideoPosterUrl picks the first thumb*.webm derivative and never swaps full.webm', () => {
-  /* Normal video: thumb.webm -> thumb.gif. */
+  /* Normal video: canonical thumb.webm -> direct thumb.gif. */
   assert.equal(
-    videoFormat.derpiVideoPosterUrl(
-      {
-        representations: {
-          thumb: `${IMAGE_WORKER_BASE}${encodeURIComponent(RAW_THUMB_WEBM)}`,
-          thumb_small: 'https://derpicdn.net/img/2026/1/1/3940885/thumb_small.webm',
-          thumb_tiny: 'https://derpicdn.net/img/2026/1/1/3940885/thumb_tiny.webm',
-        },
+    videoFormat.derpiVideoPosterUrl({
+      representations: {
+        thumb: RAW_THUMB_WEBM,
+        thumb_small: 'https://derpicdn.net/img/2026/1/1/3940885/thumb_small.webm',
+        thumb_tiny: 'https://derpicdn.net/img/2026/1/1/3940885/thumb_tiny.webm',
       },
-      { raw: true },
-    ),
+    }),
     RAW_THUMB_GIF,
   );
 
   /* Tiny video (like Derpibooru #3853083): thumb is full.webm -> skips to thumb_small.gif. */
   assert.equal(
-    videoFormat.derpiVideoPosterUrl(
-      {
-        representations: {
-          thumb: 'https://derpicdn.net/img/2026/1/1/3853083/full.webm',
-          thumb_small: 'https://derpicdn.net/img/2026/1/1/3853083/thumb_small.webm',
-          thumb_tiny: 'https://derpicdn.net/img/2026/1/1/3853083/thumb_tiny.webm',
-        },
+    videoFormat.derpiVideoPosterUrl({
+      representations: {
+        thumb: 'https://derpicdn.net/img/2026/1/1/3853083/full.webm',
+        thumb_small: 'https://derpicdn.net/img/2026/1/1/3853083/thumb_small.webm',
+        thumb_tiny: 'https://derpicdn.net/img/2026/1/1/3853083/thumb_tiny.webm',
       },
-      { raw: true },
-    ),
+    }),
     'https://derpicdn.net/img/2026/1/1/3853083/thumb_small.gif',
   );
 
   /* Only thumb_tiny is a generated derivative -> thumb_tiny.gif. */
   assert.equal(
-    videoFormat.derpiVideoPosterUrl(
-      {
-        representations: {
-          thumb: 'https://derpicdn.net/img/2026/1/1/1/full.webm',
-          thumb_small: 'https://derpicdn.net/img/2026/1/1/1/full.webm',
-          thumb_tiny: 'https://derpicdn.net/img/2026/1/1/1/thumb_tiny.webm',
-        },
+    videoFormat.derpiVideoPosterUrl({
+      representations: {
+        thumb: 'https://derpicdn.net/img/2026/1/1/1/full.webm',
+        thumb_small: 'https://derpicdn.net/img/2026/1/1/1/full.webm',
+        thumb_tiny: 'https://derpicdn.net/img/2026/1/1/1/thumb_tiny.webm',
       },
-      { raw: true },
-    ),
+    }),
     'https://derpicdn.net/img/2026/1/1/1/thumb_tiny.gif',
   );
 
@@ -186,100 +164,45 @@ test('derpiVideoPosterUrl picks the first thumb*.webm derivative and never swaps
     videoFormat.derpiVideoPosterUrl({ representations: { thumb: 'https://example.com/img/1/thumb.webm' } }),
     null,
   );
-
-  /* GIF posters CAN travel through wsrv.nl (tier 1). */
-  assert.equal(
-    videoFormat.derpiVideoPosterUrl({ representations: { thumb: RAW_THUMB_WEBM } }, { line: 'cdn' }),
-    `${IMAGE_CDN_BASE}${encodeURIComponent(RAW_THUMB_GIF)}`,
-  );
 });
 
-test('buildVideoSources orders webm/mp4 by codec support and strips wsrv.nl', () => {
-  const webmFirst = videoFormat.buildVideoSources(RAW_WEBM, 'webm', { preferWebm: true, line: 'cdn' });
+test('buildVideoSources orders webm/mp4 by codec support and strips retry parameters', () => {
+  const webmFirst = videoFormat.buildVideoSources(`${RAW_WEBM}?retry=1`, 'webm', {
+    preferWebm: true,
+  });
   assert.deepEqual(webmFirst, [
     { src: RAW_WEBM, type: 'video/webm' },
     { src: RAW_MP4, type: 'video/mp4' },
   ]);
 
-  const mp4First = videoFormat.buildVideoSources(RAW_WEBM, 'webm', { preferWebm: false, line: 'picpony' });
+  const mp4First = videoFormat.buildVideoSources(`${RAW_WEBM}#t=0.1`, 'webm', {
+    preferWebm: false,
+  });
   assert.deepEqual(mp4First, [
-    { src: `${IMAGE_WORKER_BASE}${encodeURIComponent(RAW_MP4)}`, type: 'video/mp4' },
-    { src: `${IMAGE_WORKER_BASE}${encodeURIComponent(RAW_WEBM)}`, type: 'video/webm' },
+    { src: RAW_MP4, type: 'video/mp4' },
+    { src: RAW_WEBM, type: 'video/webm' },
   ]);
 
   /* Non-Derpicdn or already-MP4 URLs emit a single source without fabricating .mp4. */
   assert.deepEqual(videoFormat.buildVideoSources('https://cdn.example/clip.webm', 'webm', { preferWebm: false }), [
     { src: 'https://cdn.example/clip.webm', type: 'video/webm' },
   ]);
-  assert.deepEqual(videoFormat.buildVideoSources(RAW_MP4, 'mp4', { line: 'cdn' }), [
-    { src: RAW_MP4, type: 'video/mp4' },
-  ]);
+  assert.deepEqual(videoFormat.buildVideoSources(RAW_MP4, 'mp4'), [{ src: RAW_MP4, type: 'video/mp4' }]);
 });
 
-test('lib/imageLoader skips wsrv.nl (tier 1) for .webm/.mp4 videos while keeping it for images/GIFs', () => {
-  assert.equal(loader.isVideoMediaUrl(RAW_WEBM), true);
-  assert.equal(loader.isVideoMediaUrl(`${RAW_MP4}#t=0.1`), true);
-  assert.equal(loader.isVideoMediaUrl(`${IMAGE_CDN_BASE}${encodeURIComponent(RAW_WEBM)}`), true);
-  assert.equal(loader.isVideoMediaUrl(RAW_THUMB_GIF), false);
-  assert.equal(loader.isVideoMediaUrl(RAW_PNG), false);
+test('lib/imageLoader delivers media directly from derpicdn.net with exponential-backoff retries', () => {
+  assert.equal(mediaSize.isVideoImage({ format: 'webm' }), true);
+  assert.equal(mediaSize.isVideoImage({ representations: { thumb: RAW_THUMB_WEBM } }), true);
+  assert.equal(mediaSize.isVideoImage({ format: 'gif', representations: { thumb: RAW_THUMB_GIF } }), false);
+  assert.equal(mediaSize.isVideoImage({ format: 'png', representations: { medium: RAW_PNG } }), false);
 
-  /* buildImageUrl tier 1 steps straight to direct for videos, preserves wsrv.nl for images/GIFs. */
-  assert.equal(loader.buildImageUrl(RAW_WEBM, 1), RAW_WEBM);
-  assert.equal(loader.buildImageUrl(RAW_MP4, 1), RAW_MP4);
-  assert.equal(loader.buildImageUrl(RAW_THUMB_GIF, 1), `${IMAGE_CDN_BASE}${encodeURIComponent(RAW_THUMB_GIF)}`);
-  assert.equal(loader.buildImageUrl(RAW_PNG, 1), `${IMAGE_CDN_BASE}${encodeURIComponent(RAW_PNG)}`);
-
-  /* Initial attempt on cdn line starts at tier 2 (direct) for video. */
-  const videoInit = loader.createInitialAttempt(RAW_WEBM, { line: 'cdn', optimize: false });
-  assert.equal(videoInit.tier, 2);
+  const videoInit = loader.createInitialAttempt(`${RAW_WEBM}?retry=7`, { optimize: false });
+  assert.equal(videoInit.optimized, false);
   assert.equal(videoInit.url, RAW_WEBM);
 
-  /* Worker failover skips tier 1 (wsrv.nl) even when useCdn is enabled. */
-  localStorage.setItem(LS_KEYS.useCdn, 'true');
-  localStorage.setItem(LS_KEYS.usePicponyProxy, 'true');
-  let attempt = loader.createInitialAttempt(RAW_WEBM, { line: 'picpony', optimize: false });
-  assert.equal(attempt.tier, 0);
-  attempt = loader.resolveNextAttempt(RAW_WEBM, attempt);
-  assert.equal(attempt.tier, 0, 'first retry stays in place on worker');
-  attempt = loader.resolveNextAttempt(RAW_WEBM, attempt);
-  assert.equal(attempt.tier, 2, 'video steps straight from worker to direct, skipping wsrv.nl');
-  assert.ok(attempt.url.startsWith(RAW_WEBM));
-  assert.equal(attempt.url.includes('wsrv.nl'), false);
-
-  /* A legacy tier 1 attempt for a video immediately steps to tier 2 without retrying wsrv.nl. */
-  const fromLegacyCdn = loader.resolveNextAttempt(RAW_WEBM, {
-    url: `${IMAGE_CDN_BASE}${encodeURIComponent(RAW_WEBM)}`,
-    optimized: false,
-    tier: 1,
-    retries: 0,
-    giveUp: false,
-    delayMs: 0,
-  });
-  assert.equal(fromLegacyCdn.tier, 2);
-  assert.ok(fromLegacyCdn.url.startsWith(RAW_WEBM));
-
-  /* Forced `cdn` policy: videos step to direct while images remain forced on wsrv.nl. */
-  const forcedLoad = createTsLoader({
-    jsx: false,
-    globals: {
-      window: {
-        __picponyRoutePolicy: { api: 'auto', image: 'cdn' },
-        setTimeout,
-        clearTimeout,
-      },
-      localStorage: { getItem: () => null },
-    },
-  });
-  const forcedRoute = forcedLoad('lib/route.ts');
-  forcedRoute.ensureRoutePolicy();
-  const forcedLoader = forcedLoad('lib/imageLoader.ts');
-  assert.equal(forcedLoader.toCurrentImageLine(RAW_WEBM), RAW_WEBM);
-  assert.equal(forcedLoader.toCurrentImageLine(RAW_MP4), RAW_MP4);
-  assert.equal(forcedLoader.toCurrentImageLine(RAW_THUMB_GIF), `${IMAGE_CDN_BASE}${encodeURIComponent(RAW_THUMB_GIF)}`);
-  const forcedStart = forcedLoader.createInitialAttempt(RAW_WEBM, { line: 'picpony', optimize: false });
-  const forcedSnapped = forcedLoader.resolveNextAttempt(RAW_WEBM, forcedStart);
-  assert.equal(forcedSnapped.tier, 2);
-  assert.ok(forcedSnapped.url.startsWith(RAW_WEBM));
+  const retried = loader.resolveNextAttempt(RAW_WEBM, videoInit);
+  assert.equal(retried.retries, 1);
+  assert.ok(retried.url.startsWith(`${RAW_WEBM}?retry=`));
 });
 
 test('mediaFacts exposes poster and MP4 resolution without SSR hydration drift', () => {
@@ -302,17 +225,42 @@ test('mediaFacts exposes poster and MP4 resolution without SSR hydration drift',
     },
   };
 
-  /* SSR default (`preferWebm` omitted -> true) keeps canonical .webm and exposes poster + .mp4 fallback. */
-  const ssrFacts = detail.mediaFacts(sample, { line: 'direct' });
+  const RAW_LARGE_WEBM = 'https://derpicdn.net/img/2026/1/1/3940885/large.webm';
+  const RAW_LARGE_MP4 = 'https://derpicdn.net/img/2026/1/1/3940885/large.mp4';
+  const RAW_FULL_WEBM = 'https://derpicdn.net/img/2026/1/1/3940885/full.webm';
+  const RAW_FULL_MP4 = 'https://derpicdn.net/img/2026/1/1/3940885/full.mp4';
+
+  /* SSR default (`preferWebm` omitted -> true, `detailVideoSize`='follow' -> `detailSize`='large')
+     keeps canonical .webm and exposes poster + .mp4 fallback. */
+  const ssrFacts = detail.mediaFacts(sample);
   assert.equal(ssrFacts.isVideo, true);
-  assert.equal(ssrFacts.videoSrc, RAW_WEBM);
-  assert.equal(ssrFacts.videoFallbackSrc, RAW_MP4);
+  assert.equal(ssrFacts.videoSrc, RAW_LARGE_WEBM);
+  assert.equal(ssrFacts.videoFallbackSrc, RAW_LARGE_MP4);
   assert.equal(ssrFacts.videoPosterSrc, RAW_THUMB_GIF);
 
   /* Client non-WebM (`preferWebm: false`) resolves videoSrc directly to .mp4. */
-  const safari16Facts = detail.mediaFacts(sample, { preferWebm: false, line: 'direct' });
-  assert.equal(safari16Facts.videoSrc, RAW_MP4);
+  const safari16Facts = detail.mediaFacts(sample, { preferWebm: false });
+  assert.equal(safari16Facts.videoSrc, RAW_LARGE_MP4);
   assert.equal(safari16Facts.videoPosterSrc, RAW_THUMB_GIF);
+
+  /* Explicit detailVideoSize overrides detailSize independently; follow tracks detailSize. */
+  const mediumVideoFacts = detail.mediaFacts(sample, { detailSize: 'full', detailVideoSize: 'medium' });
+  assert.equal(mediumVideoFacts.videoSrc, RAW_WEBM);
+  assert.equal(mediumVideoFacts.videoFallbackSrc, RAW_MP4);
+
+  const fullVideoFacts = detail.mediaFacts(sample, {
+    preferWebm: false,
+    detailSize: 'medium',
+    detailVideoSize: 'full',
+  });
+  assert.equal(fullVideoFacts.videoSrc, RAW_FULL_MP4);
+  assert.equal(fullVideoFacts.fullSrc, RAW_FULL_WEBM);
+
+  const followMediumFacts = detail.mediaFacts(sample, {
+    detailSize: 'medium',
+    detailVideoSize: 'follow',
+  });
+  assert.equal(followMediumFacts.videoSrc, RAW_WEBM);
 });
 
 test('DetailVideo retries fallbackSrc once on codec error (code 3/4) and attaches posterSrc', () => {
@@ -325,7 +273,6 @@ test('DetailVideo retries fallbackSrc once on codec error (code 3/4) and attache
       'next/image': { default: 'Image' },
       './LoadingIndicator': { MediaLoadingPlaceholder: 'MediaLoadingPlaceholder' },
       './ErrorRetry': { default: 'ErrorRetry' },
-      '@/lib/hero/geometry': { getHeroMediaPreviewSizes: () => '' },
       '@/lib/hero/constants': { HERO_PREVIEW_FALLBACK_MS: 1000 },
       '@/lib/spring': { SPRING_MS: { defaultEffects: 200 } },
       '@/lib/appearance': { MOTION_SPEED_SCALE: { slow: 1.4 } },
@@ -389,13 +336,9 @@ test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video ste
       },
       './constants': { HERO_GALLERY_ANCHOR_SELECTOR: 'a' },
       '@/lib/appearance': { motionTier: () => 'standard' },
-      '@/lib/imageLoader': {
-        isVideoMediaUrl: loader.isVideoMediaUrl,
-        toCurrentImageLine: (u) => u,
-      },
       '@/lib/mediaSize': mediaSize,
       '@/lib/videoFormat': {
-        derpiVideoPosterUrl: (img) => videoFormat.derpiVideoPosterUrl(img, { raw: true }),
+        derpiVideoPosterUrl: (img) => videoFormat.derpiVideoPosterUrl(img),
       },
       './dom': {
         findImageHeroThumbnail: () => null,
@@ -450,8 +393,8 @@ test('component video & IME compatibility contracts are wired at all target call
   assert.match(picDetail, /!isImeEvent\(event\)/, 'P0-3 IME Escape guard');
   assert.match(
     picDetail,
-    /heroSeed\.mediaType === 'image' && isVideoMediaUrl\(heroSeed\.previewSrc\)/,
-    'PicDetail ignores video URLs when heroSeed.mediaType is image so facts.videoPosterSrc is not shadowed',
+    /heroVideoPreviewSrc \?\? \(facts\.isVideo \? \(facts\.videoPosterSrc \?\? undefined\) : undefined\)/,
+    'PicDetail falls back to facts.videoPosterSrc when Hero snapshot has no previewSrc',
   );
   assert.match(picDetail, /buildVideoSources\(/, 'PicDetail lightbox emits mp4+webm sources');
   assert.match(picDetail, /muted:\s*true/, 'P2-2 lightbox video autoplay is muted');

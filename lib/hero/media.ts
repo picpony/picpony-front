@@ -8,8 +8,7 @@ import {
 } from '@/lib/detail';
 import { HERO_GALLERY_ANCHOR_SELECTOR } from './constants';
 import { motionTier } from '@/lib/appearance';
-import { isVideoMediaUrl, toCurrentImageLine } from '@/lib/imageLoader';
-import { detailImageSource, galleryVideoSource, microImageSource, originalMediaSource } from '@/lib/mediaSize';
+import { detailImageSource, isVideoImage } from '@/lib/mediaSize';
 import { derpiVideoPosterUrl } from '@/lib/videoFormat';
 import {
   findImageHeroThumbnail,
@@ -26,12 +25,12 @@ let detailComponentWarmup: Promise<unknown> | null = null;
 
 /**
  * The last frame a press captured for each picture, so **a card that cannot be captured right
- * now still flies**. `captureHeroFrame` needs the card's `<img>` decoded; one that is reloading —
- * the image line switching after a failure re-points every card's `src`, a retry re-requests one
- * with a cache-busting query — reads `complete === false` for that while, and a press then got no
- * snapshot: the open fell through to an ordinary navigation, a cut with no flight, at random and
- * most often on a flaky line. The picture was decoded a moment ago; its frame is still good.
- * A few entries, each a canvas the frame cache already budgets; checked alive before use.
+ * now still flies**. `captureHeroFrame` needs the card's `<img>` decoded; one that is reloading
+ * — e.g. a retry re-requesting with a cache-busting query or a media-size preference change —
+ * reads `complete === false` for that while, and a press then got no snapshot: the open fell
+ * through to an ordinary navigation, a cut with no flight. The picture was decoded a moment ago;
+ * its frame is still good. A few entries, each a canvas the frame cache already budgets; checked
+ * alive before use.
  */
 const lastPressFrames = new Map<number, { src: string; asset: FrameAsset }>();
 const MAX_LAST_PRESS_FRAMES = 6;
@@ -82,28 +81,6 @@ const warmedDetailFrames = new Map<number, { src: string; asset: FrameAsset }>()
  */
 const MAX_WARMED_DETAIL_FRAMES = 4;
 
-/**
- * The rung a step's preview paints: `medium`, the smallest rung that reads at the detail's
- * size (800px against the ~944px well), falling back to whatever the detail itself would show.
- * The same URL becomes the step's `previewSrc`, so it is one fetch for two consumers.
- */
-function previewRungFor(image: ImagePreview): string {
-  return detailImageSource(image, 'medium');
-}
-
-/**
- * A record whose `medium` is a *video file*, which must never be handed to an `Image()`.
- * `representations.medium` is the same expression `PicDetail` passes to `<DetailVideo>`, and
- * `isAnimatedVisualSource` does not catch it — so without this the warm issued an
- * `Accept: image/*` request for a file that can never yield a frame, recorded nothing, and
- * repeated on every arrival beside a video.
- */
-function isVideoRecord(image: ImagePreview): boolean {
-  const source = originalMediaSource(image);
-  const format = (image.format || source.split(/[?#]/)[0].split('.').pop() || '').toUpperCase();
-  return format === 'WEBM' || format === 'MP4';
-}
-
 /** In-flight probes, so arriving on the same neighbourhood twice is one download per picture. */
 const warmingDetail = new Set<number>();
 
@@ -114,15 +91,14 @@ const warmingDetail = new Set<number>();
  * Steps only. The opening flight no longer warms anything: it takes off from the card's own
  * frame and sharpens in the air from the detail's final `<img>` (`lib/hero/upgrade.ts`).
  * Runs in every motion tier, because a step paints this rung as its preview in all of them.
- *
- * `toCurrentImageLine`, so the warmed URL is the one the detail view will request — warming the
- * raw host while the visitor is on a proxy line downloads the bytes twice.
  */
 export function warmImageHeroSource(image: ImagePreview | null | undefined) {
   if (!image || typeof window === 'undefined') return;
   if (warmedDetailFrames.has(image.id) || warmingDetail.has(image.id)) return;
-  if (isVideoRecord(image)) return;
-  const url = toCurrentImageLine(previewRungFor(image));
+  if (isVideoImage(image)) return;
+  /* `medium` is the smallest rung that reads at the detail's size (800px against the ~944px well);
+     the same URL becomes the step's `previewSrc`, so it is one fetch for two consumers. */
+  const url = detailImageSource(image, 'medium');
   /* An animated source is excluded rather than captured: a freshly decoded copy is at frame 0,
      and a still canvas of it would freeze the preview on a frame nobody chose. */
   if (!url || isAnimatedVisualSource(url)) return;
@@ -142,8 +118,8 @@ export function warmImageHeroSource(image: ImagePreview | null | undefined) {
       warmedDetailFrames.set(image.id, { src: url, asset });
     })
     .catch(() => {
-      /* A dead line, a 404, a format the browser will not decode. The step falls back to the
-         card's frame or the preview URL, which is what it had before this existed. */
+      /* A network failure, a 404, or a format the browser will not decode. The step falls back to
+         the card's frame or the preview URL, which is what it had before this existed. */
     })
     .finally(() => {
       warmingDetail.delete(image.id);
@@ -163,7 +139,6 @@ export function prepareImageHero(
   image: ImagePreview,
   source: HTMLElement | null,
   canAnimate: boolean,
-  previewSrcOverride?: string,
 ): ImageHeroSnapshot | null {
   if (!source) return null;
   const visual = getVisualMedia(source);
@@ -176,13 +151,7 @@ export function prepareImageHero(
   const fallback = captured ? null : fallbackPressFrame(image.id);
   const previewFrame = captured ?? fallback?.asset ?? null;
   if (!previewFrame) return null;
-  const previewSrc = normalizeHeroSrc(
-    fallback?.src ||
-      visual?.currentSrc ||
-      visual?.getAttribute('src') ||
-      previewSrcOverride ||
-      (mediaType === 'video' ? galleryVideoSource(image) : microImageSource(image)),
-  );
+  const previewSrc = normalizeHeroSrc(fallback?.src || visual?.currentSrc || visual?.getAttribute('src') || '');
   if (captured && mediaType === 'image' && previewSrc) rememberPressFrame(image.id, previewSrc, captured);
   const rect = getHeroRect(source);
   return {
@@ -215,14 +184,9 @@ export function prepareImageHeroStep(image: ImagePreview): ImageHeroSnapshot {
   );
   const previewFrame = usedWarmed ? warmed!.asset : cardFrame;
   /* With nothing decoded to show, the smallest rung that reads at the detail's size: `medium` for
-     a still, and a still poster thumbnail for a video (Derpicdn's `.gif` poster when available,
-     never a `.webm`/`.mp4` video URL because the offscreen step uses `mediaType: 'image'`). */
-  const fallback = isVideoRecord(image)
-    ? (derpiVideoPosterUrl(image) ??
-      toCurrentImageLine(
-        [image.representations?.thumb, image.representations?.small].find((u) => u && !isVideoMediaUrl(u)) || '',
-      ))
-    : toCurrentImageLine(previewRungFor(image) || microImageSource(image));
+     a still, and Derpicdn's `.gif` poster when available for a video (never a `.webm`/`.mp4` video
+     URL because the offscreen step uses `mediaType: 'image'`). */
+  const fallback = isVideoImage(image) ? (derpiVideoPosterUrl(image) ?? '') : detailImageSource(image, 'medium');
   const previewSrc = normalizeHeroSrc(
     (usedWarmed ? warmed!.src : undefined) || visual?.currentSrc || visual?.getAttribute('src') || fallback,
   );

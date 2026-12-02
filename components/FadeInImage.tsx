@@ -5,10 +5,8 @@ import { startTransition, useEffect, useEffectEvent, useLayoutEffect, useRef, us
 import { MdBrokenImage } from '@/components/icons/shell';
 import {
   createInitialAttempt,
-  getRawImageUrl,
   isResilientImageUrl,
   LOAD_TIMEOUT_MS,
-  OPTIMIZER_ACTIVE,
   resolveNextAttempt,
   type LoadAttempt,
 } from '@/lib/imageLoader';
@@ -21,9 +19,7 @@ import {
 } from '@/components/LoadingIndicator';
 import { SPRING_MS } from '@/lib/spring';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
-import { useSsrImageLine } from '@/components/ImageLineProvider';
 import { useMounted } from '@/lib/overlay';
-import { isImageForced, resolveImageLine, type ImageLine } from '@/lib/route';
 import { ICON } from '@/lib/icons';
 import { cn } from '@/lib/utils';
 
@@ -82,16 +78,6 @@ interface FadeInImageProps extends ImageProps {
   /** Override the inner M3E indicator size (omit for 2D `@container` responsive sizing). */
   placeholderSize?: LoadingIndicatorSize;
   /**
-   * The layered ladder for a Derpibooru-family URL (derpicdn / trixiebooru, or one already
-   * wrapped by the worker or the CDN): the optimizer on the raw URL, then the visitor's image
-   * line browser-direct — see `lib/imageLoader.ts`. On by default: a Derpibooru URL handed to
-   * the optimizer as it came would be line-wrapped, which is exactly what the optimizer may no
-   * longer fetch. Other URLs ignore it.
-   */
-  resilient?: boolean;
-  /** 走 PicPony 加速代理时附带缩略图优化参数（_thumb=1） */
-  proxyThumb?: boolean;
-  /**
    * Called once when every attempt has failed. When given, the caller draws the failure plate
    * itself (a gallery card puts a 重试 control beside its link, which a plate inside the link
    * could not hold) and this renders only the quiet surface under it.
@@ -118,18 +104,14 @@ interface FadeInImageProps extends ImageProps {
  * never the alt text, which for a Derpibooru row was the upload's file name. A given-up image
  * tries again from the top when the device comes back online.
  *
- * The outer component keys the inner on the source and delivery flags (`unoptimized`, `proxyThumb`),
+ * The outer component keys the inner on the source and delivery flag (`unoptimized`),
  * so a new picture or delivery mode starts a fresh ladder and cache lookup.
  */
-export default function FadeInImage({ resilient = true, ...props }: FadeInImageProps) {
+export default function FadeInImage(props: FadeInImageProps) {
   const src = typeof props.src === 'string' ? props.src : '';
-  const useLayers = resilient && !!src && isResilientImageUrl(src);
+  const useLayers = Boolean(src) && isResilientImageUrl(src);
   return (
-    <FadeInImageInner
-      key={`${src || 'static'}:${props.unoptimized ? 'd' : 'o'}:${props.proxyThumb ? 't' : 'n'}`}
-      useLayers={useLayers}
-      {...props}
-    />
+    <FadeInImageInner key={`${src || 'static'}:${props.unoptimized ? 'd' : 'o'}`} useLayers={useLayers} {...props} />
   );
 }
 
@@ -142,23 +124,8 @@ interface LoadState {
   generation: number;
 }
 
-function initialState(
-  src: string,
-  useLayers: boolean,
-  optimize: boolean,
-  thumb: boolean,
-  line: ImageLine | null,
-): LoadState {
-  const attempt: LoadAttempt = useLayers
-    ? createInitialAttempt(getRawImageUrl(src), { thumb, line, optimize })
-    : {
-        url: src,
-        optimized: optimize && OPTIMIZER_ACTIVE,
-        tier: 2,
-        retries: 0,
-        giveUp: false,
-        delayMs: 0,
-      };
+function initialState(src: string, optimize: boolean): LoadState {
+  const attempt = createInitialAttempt(src, { optimize });
   return { attempt, shown: attempt, generation: 0 };
 }
 
@@ -170,7 +137,6 @@ function FadeInImageInner({
   placeholderVariant = 'default',
   placeholderSize,
   useLayers,
-  proxyThumb = false,
   onGiveUp,
   unoptimized,
   quality = IMAGE_QUALITY,
@@ -189,16 +155,12 @@ function FadeInImageInner({
   const imgRef = useRef<HTMLImageElement>(null);
   const src = typeof props.src === 'string' ? props.src : '';
   const isStatic = typeof props.src !== 'string';
-  const rawUrl = useLayers ? getRawImageUrl(src) : src;
-  const forcedLine = useLayers && isImageForced() ? resolveImageLine() : undefined;
   const cacheKey = isStatic
     ? ''
-    : loadedImageKey(rawUrl, !unoptimized, {
+    : loadedImageKey(src, !unoptimized, {
         quality,
         sizes: props.sizes,
         width: props.width,
-        proxyThumb: useLayers && proxyThumb,
-        forcedLine,
       });
   /* Client-mounted instances of an image already decoded in this session render the exact
      `img.currentSrc` directly (`unoptimized`, no `srcset`), hitting the browser memory cache
@@ -206,14 +168,7 @@ function FadeInImageInner({
   const [cachedSrc, setCachedSrc] = useState<string | undefined>(() =>
     mounted && cacheKey ? getLoadedImageSrc(cacheKey) : undefined,
   );
-  /* The line the *server* used, when there is one. Without it this component resolves the
-     line itself on both sides of hydration and every server-rendered `<img>` mismatches for
-     anyone who changed the setting — and React leaves a mismatched attribute alone, so the
-     preference was ignored for the whole first screen. See `components/ImageLineProvider.tsx`.
-     (Only a browser-direct first attempt depends on it: the optimizer's is line-free.) */
-  const ssrLine = useSsrImageLine();
-  const [load, setLoad] = useState<LoadState>(() => initialState(src, useLayers, !unoptimized, proxyThumb, ssrLine));
-  const rawUrlRef = useRef(getRawImageUrl(src));
+  const [load, setLoad] = useState<LoadState>(() => initialState(src, !unoptimized));
   const timerRef = useRef(0);
   const { attempt, shown, generation } = load;
   const displaySrc = isStatic ? props.src : (cachedSrc ?? shown.url);
@@ -248,7 +203,7 @@ function FadeInImageInner({
       const next: LoadAttempt = isStatic
         ? { ...state.attempt, giveUp: true }
         : useLayers
-          ? resolveNextAttempt(rawUrlRef.current, state.attempt, proxyThumb)
+          ? resolveNextAttempt(src, state.attempt)
           : state.attempt.optimized
             ? { ...state.attempt, optimized: false }
             : { ...state.attempt, giveUp: true };
@@ -333,7 +288,7 @@ function FadeInImageInner({
       setLoad((state) =>
         state.attempt.giveUp
           ? {
-              ...initialState(src, useLayers, !unoptimized, proxyThumb, null),
+              ...initialState(src, !unoptimized),
               generation: state.generation + 1,
             }
           : { ...state, generation: state.generation + 1 },
@@ -341,7 +296,7 @@ function FadeInImageInner({
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
-  }, [heldOffline, givenUp, src, useLayers, unoptimized, proxyThumb]);
+  }, [heldOffline, givenUp, src, unoptimized]);
 
   const reportedRef = useRef(false);
   useEffect(() => {

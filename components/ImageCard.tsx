@@ -15,15 +15,18 @@ import Badge, { MediaBadge } from './Badge';
 import { useSpoilerMatch } from '@/lib/spoilers';
 import { describeImage } from '@/lib/imageDescription';
 import { openFromSequence, type ImageSequenceSource } from '@/lib/imageSequence';
+import { saveDataRequested } from '@/lib/imageLoader';
 import {
   ANIMATED_MAX_DENSITY,
-  cardImageSource,
-  cardStillSource,
+  galleryImageSource,
+  galleryStillSource,
+  galleryVideoSource,
+  IMAGE_QUALITY,
   imageFormatOf,
   isAnimatedImage,
-  saveDataRequested,
-} from '@/lib/imageLoader';
-import { galleryVideoSource, IMAGE_QUALITY, shouldBypassGalleryOptimizer } from '@/lib/mediaSize';
+  isVideoImage,
+  shouldBypassGalleryOptimizer,
+} from '@/lib/mediaSize';
 import { useGalleryImageSize } from '@/lib/mediaSizeStore';
 import { useMotionTier } from '@/lib/appearance';
 import { MEDIA } from '@/lib/constants';
@@ -58,13 +61,12 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
   const heroElementRef = useRef<HTMLDivElement>(null);
   const linkRef = useRef<HTMLAnchorElement>(null);
   const gallerySize = useGalleryImageSize();
-  const thumbUrl = cardStillSource(image, gallerySize);
+  const thumbUrl = galleryStillSource(image, gallerySize);
   const mediaUrl = galleryVideoSource(image, gallerySize);
   const format = imageFormatOf(image);
-  const isVideo = format === 'WEBM' || format === 'MP4';
-  const animated = !isVideo && isAnimatedImage(image, format);
+  const isVideo = isVideoImage(image, format);
+  const animated = isAnimatedImage(image, format);
   const bypassOptimizer = shouldBypassGalleryOptimizer(animated, gallerySize);
-  const useProxyThumb = gallerySize !== 'large';
   const name = describeImage(image);
 
   /* **Covered from the very first render when the server knew to cover it** — the cookie
@@ -88,7 +90,7 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
   const pointerCoarse = useMediaQuery(MEDIA.pointerCoarse, false);
   const pointerFine = useMediaQuery(MEDIA.pointerFine, true);
   const motionImageTier = useMotionTier('image');
-  const videoPosterUrl = isVideo ? derpiVideoPosterUrl(image, { raw: true }) : null;
+  const videoPosterUrl = isVideo ? derpiVideoPosterUrl(image) : null;
   const hoverVideoAllowed =
     mounted && !pointerCoarse && pointerFine && motionImageTier === 'standard' && !saveDataRequested();
   const usePosterCard = isVideo && mounted && !hoverVideoAllowed && Boolean(videoPosterUrl);
@@ -115,7 +117,7 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
       : 0;
   const animatedSrc =
     animated && hydrated
-      ? cardImageSource(image, { animated: true, targetWidth: animatedTargetWidth, size: gallerySize })
+      ? galleryImageSource(image, { animated: true, targetWidth: animatedTargetWidth, size: gallerySize })
       : thumbUrl;
 
   const {
@@ -125,7 +127,6 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
   } = useHeroLink({
     image,
     sourceRef: heroElementRef,
-    previewSrc: isVideo ? (usePosterCard && videoPosterUrl ? videoPosterUrl : mediaUrl) : animatedSrc,
     canAnimate: !covered,
     kind: 'card',
     onActivate: () => openFromSequence(sequence),
@@ -201,12 +202,11 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
                   alt={name}
                   width={aspectW}
                   height={aspectH}
-                  quality={IMAGE_QUALITY}
+                  unoptimized
                   className={croppedTall ? 'size-full object-cover object-top' : 'size-full object-cover'}
                   draggable={false}
                   sizes={MASONRY_CARD_SIZES}
                   fetchPriority={index < 4 ? undefined : 'low'}
-                  proxyThumb
                   onLoad={() => setPosterLoadedKey(posterCardKey)}
                   onGiveUp={markFailed}
                 />
@@ -247,7 +247,6 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
               fetchPriority={index < 4 ? undefined : 'low'}
               /* Animated renditions and `large` (高清) cards bypass the optimizer directly. */
               unoptimized={bypassOptimizer}
-              proxyThumb={useProxyThumb}
               onGiveUp={markFailed}
             />
           ) : (

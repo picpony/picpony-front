@@ -9,6 +9,13 @@ export interface MaintenanceStatus {
   maintenance_message: string;
 }
 
+/** Resolved maintenance state consumed by `app/layout.tsx` (`lib/bootstrap.server.ts`). */
+export interface MaintenanceState {
+  active: boolean;
+  /** The administrator's message, or `''` for the screen's own default. */
+  message: string;
+}
+
 /**
  * `GET /api/v1/routing-policy` (`app_config::website_get`) — the public site-wide line policy,
  * already sanitised by the backend (`Website::safe`): an unknown or unusable value reads as
@@ -19,8 +26,6 @@ export interface WebsiteRoutingPolicy {
   policy: {
     /** `auto` | `direct` | `api_accel` | `picpony_api` | `third_party` */
     api_policy: string;
-    /** `auto` | `direct` | `cdn` | `picpony` */
-    media_policy: string;
     third_party_url: string | null;
     /** Whether the visitor's own Derpibooru key is forwarded to the third-party line. */
     third_party_pass_api_key: boolean;
@@ -31,8 +36,8 @@ export interface WebsiteRoutingPolicy {
 /**
  * The site-wide request-line policy as the front end keeps it — `lib/route.ts`'s internal policy
  * record (from `GET /api/v1/routing-policy`, `routePolicyFromWire`) and the patch the admin
- * console's route save publishes (the `global_*` keys `PUT /admin/api-route-policy` and
- * `/admin/image-route-policy` answer, applied by `applySavedRoutePolicy`).
+ * console's route save publishes (the `global_*` keys `PUT /admin/api-route-policy` answers,
+ * applied by `applySavedRoutePolicy`).
  * Not a wire format: its fields are merged from `GET /api/v1/routing-policy` and admin route
  * saves; maintenance (`MaintenanceStatus`), semantic search (`GET /semantic-searches/settings`,
  * `lib/semanticConfig.ts`) and translation (`GET /translations/settings`, `lib/api/translate.ts`)
@@ -45,8 +50,6 @@ export interface SiteStatusResponse {
   global_api_third_party_url?: string;
   /** When false the user's Derpibooru key is stripped from the forwarded query. */
   global_api_third_party_pass_api_key?: boolean;
-  /** `auto` | `direct` | `cdn` | `picpony` */
-  global_image_route_policy?: string;
 }
 
 /** A row of /about's roster: `GET /api/v1/team-members` → `members[]` (`team::list`). */

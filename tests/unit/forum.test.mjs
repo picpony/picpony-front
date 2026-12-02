@@ -12,7 +12,7 @@ import { createReactHarness, loadTsModule } from '../helpers/vmLoader.mjs';
 requireTypeStripping('forum.test');
 
 const env = installBrowserEnv({
-  routePolicy: { api: 'direct', image: 'direct' },
+  routePolicy: { api: 'direct' },
   fetch: async () => {
     throw new Error('Unexpected request during initialization');
   },

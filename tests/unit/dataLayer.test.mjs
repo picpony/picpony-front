@@ -6,11 +6,15 @@
  */
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
+import vm from 'node:vm';
 import { blockFiltersFixture, publicBlacklistPage } from '../../scripts/lib/fixtures.mjs';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { flush, installBrowserEnv } from '../helpers/env.mjs';
+import { installNextStubs } from '../helpers/nextStubs.mjs';
+import { createTsLoader } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('dataLayer.test');
+installNextStubs();
 
 /* No inline policy: the first test is the document that arrived without one. */
 const env = installBrowserEnv();
@@ -32,11 +36,11 @@ env.defineGlobal('HTMLSelectElement', FakeSelect);
 const route = await import('@/lib/route.ts');
 const hooks = await import('@/lib/hooks.ts');
 const catalogue = await import('@/lib/resources.ts');
-const { readHomeFeed, seedOnImageLine } = await import('@/lib/feed.server.ts');
-const { applyImageLine } = await import('@/lib/api/client.ts');
-const { readRoutePolicy } = await import('@/lib/route.server.ts');
+const { readHomeFeed } = await import('@/lib/feed.server.ts');
+const { readSiteBootstrap } = await import('@/lib/bootstrap.server.ts');
+const { inlineRoutePolicyScript } = await import('@/lib/route.server.ts');
 const { clearBlockFiltersMemo, clearPublicBlacklistMemo } = await import('@/lib/blockFilters.server.ts');
-const { COOKIE_KEYS, LS_KEYS, IMAGE_CDN_BASE, IMAGE_WORKER_BASE } = await import('@/lib/constants.ts');
+const { COOKIE_KEYS, LS_KEYS } = await import('@/lib/constants.ts');
 const { UNMIRRORABLE_FINGERPRINT } = await import('@/lib/searchQuery.ts');
 
 const json = (data, init) => Response.json(data, init);
@@ -160,42 +164,55 @@ test('the SSR feed seeds nothing it must not share and backs off the upstream af
   assert.equal(reads.length, 2);
 });
 
-test('the SSR seed goes on the image line of the document exactly as the browser puts its own rows', () => {
-  const thumb = 'https://derpicdn.net/img/2024/1/1/7/thumb.png';
-  const row = {
-    id: 7,
-    view_url: 'https://derpicdn.net/img/view/2024/1/1/7.png',
-    representations: { thumb, large: thumb.replace('thumb', 'large') },
-  };
-  const seed = {
-    key: 'k',
-    fp: 'f',
-    sort: 'created_at',
-    generatedAt: 1,
-    data: { total: 1, images: [row] },
-  };
-  assert.equal(seedOnImageLine(null, 'direct'), null);
-  assert.deepEqual(seedOnImageLine(seed, 'direct').data.images[0], row, 'direct is the raw row');
-  const byDefault = seedOnImageLine(seed, null).data.images[0];
-  assert.deepEqual(byDefault, applyImageLine(row), 'no line named means the line the browser resolves by default');
-  assert.ok(byDefault.representations.thumb.startsWith(IMAGE_WORKER_BASE));
-  assert.ok(seedOnImageLine(seed, 'cdn').data.images[0].view_url.startsWith(IMAGE_CDN_BASE));
-  assert.equal(seed.data.images[0], row, 'the shared memo entry is never rewritten');
-  assert.equal(row.representations.thumb, thumb);
-});
-
-test('a failed policy read still inlines the public rules and leaves the rest to the browser', async () => {
+test('a failed SSR bootstrap omits inline filters/blacklist so the browser fetches live policy and public rules', async () => {
   clearBlockFiltersMemo();
   clearPublicBlacklistMemo();
-  env.setFetch(async (url) => {
-    if (String(url).includes('/api/v1/filters/block-tags')) return json(blockFiltersFixture());
-    if (String(url).includes('/api/v1/image-blocklist')) return json(publicBlacklistPage([5, 3]));
-    return new Response('<html>down</html>', { status: 502 });
+  env.setFetch(async () => new Response('<html>down</html>', { status: 502 }));
+  const failed = await readSiteBootstrap();
+  assert.equal(failed.routePolicy.api, '', 'an empty API policy asks the browser to load it');
+  assert.equal(failed.routePolicy.blockFilters, undefined, 'omitted so loadRoutePolicy fetches live block tags');
+  assert.equal(failed.routePolicy.blacklist, undefined, 'omitted so loadRoutePolicy fetches live image blocklist');
+  assert.deepEqual(failed.maintenance, { active: false, message: '' });
+
+  const win = {
+    setTimeout,
+    clearTimeout,
+    dispatchEvent() {},
+  };
+  vm.runInNewContext(inlineRoutePolicyScript(failed.routePolicy), { window: win });
+  assert.equal(win.__picponyRoutePolicy.api, '');
+  assert.equal(win.__picponyRoutePolicy.blockFilters, undefined);
+  assert.equal(win.__picponyRoutePolicy.blacklist, undefined);
+
+  const fetched = [];
+  const loadFresh = createTsLoader({
+    jsx: false,
+    globals: {
+      window: win,
+      Event,
+      localStorage: env.localStorage,
+      fetch: async (url) => {
+        const pathname = new URL(String(url), 'https://app.invalid').pathname;
+        fetched.push(pathname);
+        if (pathname === '/api/v1/routing-policy') {
+          return json({
+            policy: { api_policy: 'direct', third_party_url: null, third_party_pass_api_key: false },
+            revision: 1,
+          });
+        }
+        if (pathname === '/api/v1/filters/block-tags') return json(blockFiltersFixture());
+        if (pathname === '/api/v1/image-blocklist') return json(publicBlacklistPage([5, 3]));
+        return new Response('unexpected', { status: 500 });
+      },
+    },
   });
-  const inline = await readRoutePolicy();
-  assert.equal(inline.api, '', 'an empty API policy asks the browser to load it');
-  assert.deepEqual(inline.blacklist, [3, 5]);
-  assert.ok(inline.blockFilters.safe.length > 0);
+  const freshRoute = loadFresh('lib/route.ts');
+  const freshBlockFilters = loadFresh('lib/blockFilters.ts');
+  await freshRoute.ensureRoutePolicy();
+  assert.deepEqual(fetched.sort(), ['/api/v1/filters/block-tags', '/api/v1/image-blocklist', '/api/v1/routing-policy']);
+  assert.equal(freshRoute.apiPolicy(), 'direct');
+  assert.deepEqual(Array.from(freshBlockFilters.currentPublicBlacklist()), [3, 5]);
+  assert.ok(freshBlockFilters.currentBlockFilters().safe.length > 0);
 });
 
 test('a fingerprint too long for a cookie is mirrored as the unmirrorable marker', () => {

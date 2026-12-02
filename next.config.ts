@@ -20,8 +20,9 @@ const BUILD_ID = process.env.NEXT_PUBLIC_BUILD_ID ?? Date.now().toString(36);
  * another type; `strict-origin-when-cross-origin` sends other sites the origin only (what
  * browsers default to, stated so an older one cannot leak a full URL with a query in it).
  *
- * Deliberately not a full CSP: the app talks to four image hosts, Derpibooru, the relay and
- * reCAPTCHA, and a policy that drifts from that list fails as broken pictures and a dead sign-in.
+ * Deliberately not a full CSP: the app talks to `derpicdn.net`, Derpibooru API /
+ * `picponyapi.147052.xyz`, the relay and reCAPTCHA, and a policy that drifts from that list fails
+ * as broken pictures and a dead sign-in.
  */
 const SECURITY_HEADERS = [
   { key: 'Content-Security-Policy', value: "frame-ancestors 'self'" },
@@ -206,15 +207,10 @@ const nextConfig: NextConfig = {
       },
     ],
     /*
-     * **No image line is on this list, and that is the security of the optimizer** (R8-026).
-     * The PicPony worker (147052.xyz) and the CDN (wsrv.nl) are open `?url=` image proxies, and
-     * `search` is an exact match, so allowing their hosts at all let
-     * `/_next/image?url=https://wsrv.nl/?url=<anything>` make this server fetch, re-encode and
-     * keep (for `minimumCacheTTL`) any image on the internet. The optimizer runs on the server's
-     * network, where the visitor's line means nothing, so `FadeInImage` hands it the picture's
-     * raw Derpibooru URL (`lib/imageLoader.ts`) and a line is only ever used browser-direct.
-     * Derpibooru is pinned to its image paths with no query string (a retry's cache-bust only
-     * ever goes browser-direct).
+     * **Only Derpibooru's own CDN is allowed here, and that is the security of the optimizer**
+     * (R8-026). Allowing any open `?url=` proxy host would let `/_next/image` fetch, re-encode
+     * and cache arbitrary images from the internet. Derpibooru is pinned to its `/img/**` paths
+     * with no query string (direct retry `?retry=` parameters only ever go browser-direct).
      */
     remotePatterns: [
       {

@@ -35,7 +35,7 @@ const UPSTREAM_ORIGIN = upstreamOrigin();
 const UPSTREAM_PATH = '/api/v1';
 
 /**
- * Upstream timeout. Generous by design, unlike `lib/route.server.ts`'s 1500ms: that one
+ * Upstream timeout. Generous by design, unlike `lib/bootstrap.server.ts`'s 1500ms: that one
  * bounds a *document* every visitor pays for; this bounds a request the client is
  * explicitly waiting on, where the guarded failure is a connection that never closes.
  * The backend's observed latency is ~9s under load, so anything much under 20s would
@@ -77,7 +77,6 @@ const BODY_TOO_LARGE = 'request body too large';
 const STATUS_RESOURCES = new Set([
   '/admin/routing-policy',
   '/admin/api-route-policy',
-  '/admin/image-route-policy',
   '/admin/maintenance',
   '/admin/translation',
   '/admin/semantic-search',

@@ -14,7 +14,7 @@ import { createReactHarness, loadTsModule } from '../helpers/vmLoader.mjs';
 requireTypeStripping('profiles.test');
 
 const env = installBrowserEnv({
-  routePolicy: { api: 'direct', image: 'direct' },
+  routePolicy: { api: 'direct' },
   /* `app/settings/tabs.ts` imports `lib/historyLayers.ts`, which wraps the history writers on load. */
   history: { state: null, length: 1, pushState() {}, replaceState() {}, back() {}, go() {} },
 });

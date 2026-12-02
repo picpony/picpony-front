@@ -7,14 +7,16 @@ import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import Select from '@/components/Select';
 import { ICON } from '@/lib/icons';
-import type { DetailImageSize, GalleryImageSize } from '@/lib/mediaSize';
+import type { DetailImageSize, DetailVideoSize, GalleryImageSize } from '@/lib/mediaSize';
 import {
   changeDetailImageSize,
+  changeDetailVideoSize,
   changeGalleryImageSize,
   useDetailImageSize,
+  useDetailVideoSize,
   useGalleryImageSize,
 } from '@/lib/mediaSizeStore';
-import { currentLineLabels, raceImageLines, refreshRoutePolicy, subscribeRouteState } from '@/lib/route';
+import { currentLineLabels, refreshRoutePolicy, subscribeRouteState } from '@/lib/route';
 import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
 import { SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
 
@@ -42,15 +44,33 @@ const DETAIL_SIZE_DESCRIPTIONS: Record<DetailImageSize, string> = {
   full: '详情页直接加载原始分辨率图片，大文件加载较慢（仅保存在本设备）',
 };
 
+const DETAIL_IMAGE_SHORT_LABELS: Record<DetailImageSize, string> = {
+  medium: '标准 800px',
+  large: '高清 1280px',
+  full: '原图',
+};
+
+const DETAIL_VIDEO_SIZE_OPTIONS: { value: DetailVideoSize; label: string }[] = [
+  { value: 'follow', label: '跟随图片规格' },
+  { value: 'medium', label: '标准（800px）' },
+  { value: 'large', label: '高清（1280px）' },
+  { value: 'full', label: '原画（原始分辨率）' },
+];
+
+const DETAIL_VIDEO_SIZE_DESCRIPTIONS: Record<Exclude<DetailVideoSize, 'follow'>, string> = {
+  medium: '详情页视频固定加载中清晰度，缓冲更快、更省流量（仅保存在本设备）',
+  large: '详情页视频固定加载高清规格，画质与流畅度均衡（仅保存在本设备）',
+  full: '详情页视频直接加载原始分辨率视频，大文件缓冲较慢（仅保存在本设备）',
+};
+
 /* What the server renders: `resolveApiLine` answers `direct` there and no policy is ever loaded,
    so `ready` is what keeps the row from claiming a line before the client has read one. */
-const INITIAL = { ready: false, api: '直连', image: '直连', apiForced: false, imageForced: false };
+const INITIAL = { ready: false, api: '直连', apiForced: false };
 
 /**
- * 性能与加速. The line in force is not only this user's business: an administrator can pin the
- * whole site to one per axis (`lib/route.ts`). A pinned axis shows no switches at all — four
- * permanently disabled switches were noise on every visit — and the section says who decided;
- * 当前线路 still reports what is in use, and 重新检测 re-reads the policy either way.
+ * 性能与加速. The API line in force is not only this user's business: an administrator can pin
+ * the whole site (`lib/route.ts`). When pinned, the API switches hide and the section says who
+ * decided; 当前线路 still reports what is in use, and 重新检测 re-reads the policy either way.
  *
  * Subscribed rather than read once, because a failover can move the line while this is open; state
  * plus an effect rather than `useSyncExternalStore`, whose client snapshot is read during hydration
@@ -64,9 +84,7 @@ export default function LinesSection() {
       setLines({
         ready: true,
         api: labels.api,
-        image: labels.raceWon ? `${labels.image}（竞速优选）` : labels.image,
         apiForced: labels.apiForced,
-        imageForced: labels.imageForced,
       });
     };
     read();
@@ -74,31 +92,21 @@ export default function LinesSection() {
   }, []);
   const [refreshing, setRefreshing] = useState(false);
 
-  const cdn = useSyncedSetting('useCdn');
-  const picponyProxy = useSyncedSetting('usePicponyProxy');
   const apiAccel = useSyncedSetting('useApiAccel');
   const relay = useSyncedSetting('useHongKongRelay');
   const gallerySize = useGalleryImageSize();
   const detailSize = useDetailImageSize();
+  const detailVideoSize = useDetailVideoSize();
 
-  /* Re-read the site policy and re-measure the image lines: the policy is fetched once per load,
-     so without this the only way to notice an administrator switching lines is to reload. The
-     race reports through the same subscription, not this promise — it can take five seconds. */
+  /* Re-read the site policy: the policy is fetched once per load, so without this the only way to
+     notice an administrator switching lines is to reload. */
   const refresh = async () => {
     setRefreshing(true);
-    raceImageLines();
     await refreshRoutePolicy();
     setRefreshing(false);
   };
 
-  const forced =
-    lines.apiForced && lines.imageForced
-      ? '线路已由管理员统一指定'
-      : lines.apiForced
-        ? 'API 线路已由管理员统一指定'
-        : lines.imageForced
-          ? '图片线路已由管理员统一指定'
-          : undefined;
+  const forced = lines.apiForced ? 'API 线路已由管理员统一指定' : undefined;
 
   return (
     <SettingsSection
@@ -116,33 +124,14 @@ export default function LinesSection() {
       <SettingsRow
         label="当前线路"
         badge={
-          lines.apiForced || lines.imageForced ? (
+          lines.apiForced ? (
             <Badge tone="warning" size="sm">
               全站强制
             </Badge>
           ) : undefined
         }
-        supporting={lines.ready ? `API：${lines.api} · 图片：${lines.image}` : '检测中…'}
+        supporting={lines.ready ? `API：${lines.api}` : '检测中…'}
       />
-      {!lines.imageForced && (
-        <>
-          <SwitchRow
-            label="启用图片 CDN 加速"
-            description="通过 wsrv.nl 加速图片加载"
-            checked={cdn}
-            onChange={(on) => changeSyncedSetting('useCdn', on)}
-          />
-          <SwitchRow
-            label="启用 PicPony 加速服务器（Beta）"
-            description="通过 PicPony 代理服务器加载图片，开启后同时启用 CDN"
-            checked={picponyProxy}
-            onChange={(on) => {
-              changeSyncedSetting('usePicponyProxy', on);
-              if (on) changeSyncedSetting('useCdn', true);
-            }}
-          />
-        </>
-      )}
       {!lines.apiForced && (
         <>
           <SwitchRow
@@ -190,6 +179,24 @@ export default function LinesSection() {
             onChange={changeDetailImageSize}
             aria-label="详情页图片大小"
             options={DETAIL_SIZE_OPTIONS}
+          />
+        }
+      />
+      <SettingsRow
+        label="详情页视频大小"
+        wrap="sm"
+        supporting={
+          detailVideoSize === 'follow'
+            ? `当前跟随详情页图片规格（${DETAIL_IMAGE_SHORT_LABELS[detailSize]}）；视频无灯箱放大，可按需单独设置（仅保存在本设备）`
+            : DETAIL_VIDEO_SIZE_DESCRIPTIONS[detailVideoSize]
+        }
+        action={
+          <Select
+            size="sm"
+            value={detailVideoSize}
+            onChange={changeDetailVideoSize}
+            aria-label="详情页视频大小"
+            options={DETAIL_VIDEO_SIZE_OPTIONS}
           />
         }
       />

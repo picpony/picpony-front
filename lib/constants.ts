@@ -19,9 +19,7 @@ export const DERPIBOORU_API_BASE = 'https://trixiebooru.org/api/v1/json';
 /**
  * The `api_accel` line: a Cloudflare Worker that fetches a Derpibooru URL for you —
  * one of the four API lines in `lib/route.ts`. It answers `GET`/`HEAD`/`OPTIONS`
- * only, so a POST to Derpibooru can never be wrapped in it. Note the host is
- * `picponyapi.147052.xyz` while the *image* worker at `lib/imageLoader.ts` is the
- * bare `147052.xyz`: two hostnames, two pipelines.
+ * only, so a POST to Derpibooru can never be wrapped in it.
  */
 export const PROXY_API_BASE = 'https://picponyapi.147052.xyz/?url=';
 
@@ -35,16 +33,7 @@ export const PROXY_API_BASE = 'https://picponyapi.147052.xyz/?url=';
 export const PICPONY_RELAY_UPSTREAM = 'https://cdn.picpony.top/relay';
 export const PICPONY_RELAY_PATH = '/api/relay';
 
-/**
- * The two non-direct image lines, shared by `lib/route.ts` (which decides which
- * line is in force) and `lib/imageLoader.ts` (where the retry ladder lives).
- * The worker is the bare `147052.xyz` while the API line's worker is
- * `picponyapi.147052.xyz` — `getRawImageUrl` is the one place that knows both.
- */
-export const IMAGE_WORKER_BASE = 'https://147052.xyz/?url=';
-export const IMAGE_CDN_BASE = 'https://wsrv.nl/?url=';
-
-/** The fixed thumbnail every image-line probe and the CDN/direct race fetches. */
+/** The fixed Derpicdn thumbnail used by the admin service-line health probe. */
 export const IMAGE_PROBE_URL = 'https://derpicdn.net/img/2017/12/27/1617129/thumb.png';
 
 /** 搜索引擎图片搜索 API（由 `app/api/search/[...path]/route.ts` 代理至上游 `search-api`） */
@@ -56,7 +45,7 @@ export const SEARCH_IMAGE_API = '/api/search/api/upload-search';
  * Complete, and it has to stay that way: no call site may restate a key
  * literal — new keys go in this table.
  */
-/** One backend status document feeds global lines, maintenance and semantic search. */
+/** Cache invalidation tag for `GET /api/v1/bootstrap` (API routing policy and maintenance) and `/semantic-searches/settings`. */
 export const SITE_STATUS_CACHE_TAG = 'site-status';
 
 export const LS_KEYS = {
@@ -65,11 +54,7 @@ export const LS_KEYS = {
   banAnthro: 'trixie_ban_anthro',
   banDiscomfort: 'trixie_ban_discomfort',
   onlyPony: 'trixie_only_pony',
-  /* The four line preferences sit on *two* axes — `lib/route.ts` owns the split:
-     `useCdn`/`usePicponyProxy` steer images; `useApiAccel`/`useHongKongRelay`
-     steer the Derpibooru API. */
-  useCdn: 'trixie_use_cdn',
-  usePicponyProxy: 'picpony_use_proxy',
+  /* The two API line preferences — `lib/route.ts` owns resolution and failover. */
   useApiAccel: 'picpony_api_accel',
   useHongKongRelay: 'picpony_hk_relay',
   homeSort: 'picpony_default_home_sort',
@@ -106,6 +91,8 @@ export const LS_KEYS = {
   galleryImageSize: 'picpony_gallery_image_size',
   /** 详情页图片大小（仅本设备）: `medium` / `large`（默认） / `full`. */
   detailImageSize: 'picpony_detail_image_size',
+  /** 详情页视频大小（仅本设备）: `follow`（默认，跟随图片规格） / `medium` / `large` / `full`. */
+  detailVideoSize: 'picpony_detail_video_size',
   showUploads: 'picpony_show_uploads',
   showFaves: 'picpony_show_faves',
   showPosts: 'picpony_show_posts',
@@ -157,7 +144,6 @@ export const LS_KEYS = {
   mascotSizeMobile: 'picpony_mascot_size_mobile',
   mascotCollapsed: 'picpony_mascot_collapsed',
   assistantStoragePrefix: 'picpony_assistant',
-  adminImportPrefix: 'picpony_admin_import',
   /** A forum post being written: the prefix of one key per account and per post (`lib/forumDraft.ts`). */
   forumDraft: 'forum_post_draft',
   /**
@@ -184,9 +170,9 @@ export const COOKIE_KEYS = {
   /**
    * The active spoiler tags, so the server can draw the cover. A spoiler is a
    * per-tag cover, not a query exclusion, so the server must know it before it
-   * renders the `<img>` tags. Same shape as `browsing`/`imageLine`: the device
-   * mirrors its preference into a cookie and the first render asks the same
-   * question the client-side effect will.
+   * renders the `<img>` tags. Same shape as `browsing`: the device mirrors its
+   * preference into a cookie and the first render asks the same question the
+   * client-side effect will.
    */
   spoilerTags: 'spoilerTags',
   sidebarCollapsed: 'sidebarCollapsed',
@@ -228,20 +214,12 @@ export const COOKIE_KEYS = {
    */
   browsing: 'browsing',
   homeSort: 'homeSort',
-  /**
-   * Which image line this device is on: `picpony` / `cdn` / `direct`. The line is
-   * chosen by `resolveImageLine()` from `localStorage` and the fetched route policy,
-   * neither of which the server can see — without the cookie the server falls back
-   * to the defaults and a visitor's preference is ignored, as a hydration mismatch
-   * React does not patch (it keeps the server's attributes). Mirrored rather than
-   * derived, like `browsing`: the decision has one owner (`lib/route.ts`) and the
-   * cookie is its output, so there is no second copy of the ladder to drift.
-   */
-  imageLine: 'imageLine',
   /** 瀑布流图片大小（仅本设备，SSR 首屏镜像）: `small` / `medium` / `large`. */
   galleryImageSize: 'galleryImageSize',
   /** 详情页图片大小（仅本设备，SSR 首屏镜像）: `medium` / `large` / `full`. */
   detailImageSize: 'detailImageSize',
+  /** 详情页视频大小（仅本设备，SSR 首屏镜像）: `follow` / `medium` / `large` / `full`. */
+  detailVideoSize: 'detailVideoSize',
   /**
    * The dev banner's dismissal, so the server can leave the banner out of — or put it
    * into — the first byte. Rendered only after mount, it pushed the whole shell down 44px

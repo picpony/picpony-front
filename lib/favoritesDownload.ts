@@ -5,18 +5,11 @@
  * JSZip: the pictures are already compressed, so a store-only archive (`lib/zip.ts`) holds them as
  * they are.
  *
- * - **Through the image line**, as every picture in the app is fetched, in the original front
- *   end's order (`$t`): on the PicPony line the worker and then the source, on the CDN line the
- *   source and then the worker, on the direct line the source alone. Before the first picture each
- *   line is asked once whether it answers this origin at all — one read-only GET of a small known
- *   thumbnail with CORS — and a line that does not is tried last rather than first. The probe
- *   orders the lines and never removes the last of them: one dead probe picture (or a transient
- *   5xx on it) once left no line at all, and every picture of the batch "failed" without a single
- *   fetch (G3-008).
- * - **One picture at a time**, so a slow line holds one transfer, and the caller can stop between
+ * - **Direct from `derpicdn.net`**: canonical original URLs.
+ * - **One picture at a time**, so a slow transfer holds one connection, and the caller can stop between
  *   any two. A transfer that stalls fails (no bytes for 20 s), and so does one that crawls: past
  *   45 s, one averaging under 128 KiB/s (review P4-F6 — a flat 45 s failed every original over
- *   ~30MB on a 5 Mbit/s line however steadily it arrived, then fetched it again on the next line).
+ *   ~30MB on a 5 Mbit/s line however steadily it arrived).
  * - **At most a page an archive** (`ARCHIVE_LIMIT`): a whole privacy space is several archives,
  *   each saved as it is finished, so what a download holds in memory is bounded by one archive of
  *   originals rather than by the size of the space — a phone tab packing a few hundred pictures
@@ -27,10 +20,8 @@
  *   made safe and de-duplicated, `pony_<id>.png` when nothing is left.
  */
 
-import { IMAGE_PROBE_URL } from '@/lib/constants';
 import { FAVE_PAGE_SIZE } from '@/lib/favorites';
-import { buildImageUrl, getRawImageUrl } from '@/lib/imageLoader';
-import { ensureRoutePolicy, isImageForced, resolveImageLine } from '@/lib/route';
+import { originalMediaSource } from '@/lib/mediaSize';
 import type { PonyImage } from '@/lib/types/image';
 import { ZipWriter, uniqueEntryName } from '@/lib/zip';
 
@@ -38,67 +29,6 @@ const STALL_MS = 20_000;
 const TRANSFER_MS = 45_000;
 /** The slowest average a transfer may keep once past `TRANSFER_MS`: each byte buys this much time. */
 const MIN_RATE_BYTES_PER_MS = (128 * 1024) / 1000;
-const PROBE_MS = 8_000;
-
-type Line = 'worker' | 'cdn' | 'direct';
-
-/** The lines to try for a picture, in the original front end's order for the visitor's line. */
-export function linesFor(current: 'picpony' | 'cdn' | 'direct'): Line[] {
-  if (current === 'picpony') return ['worker', 'direct'];
-  if (current === 'cdn') return ['direct', 'worker'];
-  return ['direct'];
-}
-
-function onLine(raw: string, line: Line): string {
-  return buildImageUrl(raw, line === 'worker' ? 0 : line === 'cdn' ? 1 : 2);
-}
-
-async function fetchWithin(url: string, ms: number, signal?: AbortSignal): Promise<Response> {
-  signal?.throwIfAborted();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new DOMException('timeout', 'TimeoutError')), ms);
-  const forward = () => controller.abort(signal?.reason);
-  signal?.addEventListener('abort', forward, { once: true });
-  try {
-    return await fetch(url, { mode: 'cors', credentials: 'omit', signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', forward);
-  }
-}
-
-/**
- * The lines to fetch a batch through, best first: the ones that answered the probe, in their
- * order, then the ones that did not. The probe is an optimisation and never a gate — a line it
- * could not reach is tried after the others, never left out.
- */
-export async function batchLines(signal?: AbortSignal): Promise<Line[]> {
-  await ensureRoutePolicy();
-  const line = resolveImageLine();
-  const preferred: Line[] = isImageForced() ? [line === 'picpony' ? 'worker' : line] : linesFor(line);
-  const answering = await probeLines(preferred, signal);
-  return [...answering, ...preferred.filter((each) => !answering.includes(each))];
-}
-
-/** Which of `lines` answer this origin with a readable body: one small GET each, in parallel. */
-export async function probeLines(lines: readonly Line[], signal?: AbortSignal): Promise<Line[]> {
-  const answers = await Promise.all(
-    lines.map(async (line) => {
-      try {
-        const response = await fetchWithin(
-          `${onLine(IMAGE_PROBE_URL, line)}${line === 'direct' ? '?' : '&'}_t=${Date.now()}`,
-          PROBE_MS,
-          signal,
-        );
-        void response.body?.cancel().catch(() => {});
-        return response.ok ? line : null;
-      } catch {
-        return null;
-      }
-    }),
-  );
-  return answers.filter((line): line is Line => line !== null);
-}
 
 function isMedia(response: Response): boolean {
   const type = (response.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
@@ -161,11 +91,6 @@ async function readBytes(url: string, signal?: AbortSignal): Promise<Uint8Array>
   }
 }
 
-/** The original's URL, raw — the record's `view_url`, else its `full` rendition. */
-export function originalUrl(image: Pick<PonyImage, 'view_url' | 'representations'>): string {
-  return getRawImageUrl(image.view_url || image.representations?.full || '');
-}
-
 export interface ZipOutcome {
   packed: number;
   failed: number;
@@ -178,38 +103,32 @@ export interface ZipOutcome {
 /**
  * Fetch `images` and pack them. `onProgress` hears each picture's end, fetched or not. Resolves
  * with what was packed; a cancel keeps what had arrived (the caller decides whether to save it).
- * `lines` is a batch's already probed (`batchLines`), so its archives share one probe.
  */
 export async function packFavourites(
   images: readonly Pick<PonyImage, 'id' | 'view_url' | 'representations'>[],
   {
     signal,
     onProgress,
-    lines: given,
   }: {
     signal?: AbortSignal;
     onProgress?: (done: number, failed: number, total: number) => void;
-    lines?: readonly Line[];
   } = {},
 ): Promise<ZipOutcome> {
   signal?.throwIfAborted();
   if (images.length === 0) return { packed: 0, failed: 0, cancelled: false, archive: null };
-  const lines = given ?? (await batchLines(signal));
   const zip = new ZipWriter();
   const taken = new Set<string>();
   let failed = 0;
   let done = 0;
   for (const image of images) {
     if (signal?.aborted) break;
-    const raw = originalUrl(image);
+    const raw = originalMediaSource(image);
     let bytes: Uint8Array | null = null;
-    for (const line of raw ? lines : []) {
-      if (signal?.aborted) break;
+    if (raw) {
       try {
-        bytes = await readBytes(onLine(raw, line), signal);
-        break;
+        bytes = await readBytes(raw, signal);
       } catch {
-        /* The next line, if any. */
+        /* Counted as failed below unless cancelled. */
       }
     }
     if (bytes && bytes.length > 0) zip.add(uniqueEntryName(raw, `pony_${image.id}.png`, taken), bytes);
@@ -285,7 +204,6 @@ export async function packArchives(
   signal?.throwIfAborted();
   const result: ArchivesOutcome = { packed: 0, failed: 0, cancelled: false, archives: 0 };
   if (images.length === 0) return result;
-  const lines = await batchLines(signal);
   const plan = planArchives(images);
   const parts = plan.length;
   let doneBefore = 0;
@@ -295,7 +213,6 @@ export async function packArchives(
     doneBefore += slice.length;
     const outcome = await packFavourites(slice, {
       signal,
-      lines,
       onProgress: (done, failed) => onProgress?.(before.done + done, before.failed + failed, images.length),
     });
     result.failed += outcome.failed;
