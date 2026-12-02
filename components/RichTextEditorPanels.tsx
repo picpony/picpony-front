@@ -10,6 +10,8 @@ import {
   useState,
   type Ref,
   type RefObject,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { MdClose, MdFormatColorReset, MdImage, MdUpload } from 'react-icons/md';
 import Button from '@/components/Button';
@@ -20,6 +22,10 @@ import Modal from '@/components/Modal';
 import Popover, { type PopoverHandle } from '@/components/Popover';
 import { safeUrl } from '@/lib/bbcode';
 import { ICON } from '@/lib/icons';
+import { cn } from '@/lib/utils';
+
+/** The insertion grid answers the toolbar's former row/column form: 10 is its old maximum. */
+const TABLE_PICKER_SIZE = 10;
 
 interface PanelBase {
   key: string;
@@ -63,12 +69,20 @@ export interface EditorContextMenu extends PanelBase {
   dismiss: () => void;
 }
 
-export type EditorPanelRequest = EditorColorPanel | EditorImageMenu | EditorFormPanel;
+export interface EditorTableMenu extends PanelBase {
+  kind: 'table';
+  rows: number;
+  cols: number;
+  submit: (rows: number, cols: number) => void;
+}
+
+export type EditorPanelRequest = EditorColorPanel | EditorImageMenu | EditorFormPanel | EditorTableMenu;
 type Entry<T> = { request: T; open: boolean; revision: number };
 type PanelState = {
   color?: Entry<EditorColorPanel>;
   image?: Entry<EditorImageMenu>;
   form?: Entry<EditorFormPanel>;
+  table?: Entry<EditorTableMenu>;
   context?: Entry<EditorContextMenu>;
 };
 
@@ -115,6 +129,137 @@ function ImageMenu({ entry, close }: { entry: Entry<EditorImageMenu>; close: () 
       ]}
       onSelect={(key) => request.select(key as 'uploadImage' | 'insertImage')}
     />
+  );
+}
+
+/**
+ * The insert-table control's dropdown: a grid whose hovered cell is the table's bottom-right
+ * corner. Hover previews, a press-and-drag extends the selection, and release inserts; the arrow
+ * keys do the same from the keyboard, with Enter inserting. It replaces the old row/column form.
+ */
+function TableMenu({ entry, close }: { entry: Entry<EditorTableMenu>; close: () => void }) {
+  const { request, open } = entry;
+  const anchorRef = useMemo(() => ({ current: request.anchor }), [request.anchor]);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const dragging = useRef(false);
+  const [cursor, setCursor] = useState({ row: request.rows - 1, col: request.cols - 1 });
+  const rows = cursor.row + 1;
+  const cols = cursor.col + 1;
+  useEffect(() => {
+    request.anchor.setAttribute('aria-haspopup', 'dialog');
+    request.anchor.setAttribute('aria-expanded', String(open));
+    return () => request.anchor.setAttribute('aria-expanded', 'false');
+  }, [request.anchor, open]);
+  useEffect(() => {
+    if (!open) return;
+    const frame = requestAnimationFrame(() => gridRef.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [open, request]);
+  const aim = (row: number, col: number) => {
+    setCursor({
+      row: Math.max(0, Math.min(TABLE_PICKER_SIZE - 1, row)),
+      col: Math.max(0, Math.min(TABLE_PICKER_SIZE - 1, col)),
+    });
+  };
+  /* The pointer may leave the pressed cell, so the grid owns the gesture: the cell under the
+     pointer is found from the viewport, not from the event target. */
+  const aimAt = (event: ReactPointerEvent) => {
+    const cell = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-table-cell]');
+    if (!cell) return null;
+    const row = Number(cell.dataset.row);
+    const col = Number(cell.dataset.col);
+    if (!Number.isInteger(row) || !Number.isInteger(col)) return null;
+    aim(row, col);
+    return { row, col };
+  };
+  const insert = (row: number, col: number) => {
+    request.submit(row + 1, col + 1);
+    close();
+  };
+  return (
+    <Popover
+      open={open}
+      anchorRef={anchorRef}
+      matchAnchorWidth={false}
+      inset={false}
+      role="dialog"
+      aria-label={request.title}
+      className="w-64"
+      estimatedHeight={272}
+      onClose={(refocus) => {
+        if (refocus) request.anchor.focus({ preventScroll: true });
+        close();
+      }}
+    >
+      <div className="flex flex-col gap-2 p-2">
+        <div
+          ref={gridRef}
+          role="group"
+          tabIndex={0}
+          aria-label="选择表格大小，方向键调整，回车插入"
+          className="grid touch-none select-none grid-cols-10 gap-0.5 rounded-sm p-1 focus-visible:ring-2 focus-ring focus-visible:outline-hidden"
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            dragging.current = true;
+            aimAt(event);
+          }}
+          onPointerMove={(event) => {
+            aimAt(event);
+          }}
+          onPointerUp={(event) => {
+            if (!dragging.current) return;
+            dragging.current = false;
+            const cell = aimAt(event);
+            insert(cell?.row ?? cursor.row, cell?.col ?? cursor.col);
+          }}
+          onPointerCancel={() => {
+            dragging.current = false;
+          }}
+          onKeyDown={(event: ReactKeyboardEvent) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              insert(cursor.row, cursor.col);
+              return;
+            }
+            const offsets: Record<string, [number, number]> = {
+              ArrowLeft: [0, -1],
+              ArrowRight: [0, 1],
+              ArrowUp: [-1, 0],
+              ArrowDown: [1, 0],
+            };
+            const offset = offsets[event.key];
+            if (!offset) return;
+            event.preventDefault();
+            aim(cursor.row + offset[0], cursor.col + offset[1]);
+          }}
+        >
+          {Array.from({ length: TABLE_PICKER_SIZE * TABLE_PICKER_SIZE }, (_, index) => {
+            const row = Math.floor(index / TABLE_PICKER_SIZE);
+            const col = index % TABLE_PICKER_SIZE;
+            return (
+              <span
+                key={index}
+                data-table-cell=""
+                data-row={row}
+                data-col={col}
+                aria-hidden="true"
+                className={cn(
+                  'size-5 rounded-xs border',
+                  row <= cursor.row && col <= cursor.col
+                    ? 'border-primary bg-primary'
+                    : 'border-outline-variant bg-surface-container-low',
+                )}
+              />
+            );
+          })}
+        </div>
+        <p className="px-1 text-label-m text-on-surface-variant" aria-live="polite">
+          拖动或点击选择 · {rows} 行 × {cols} 列
+        </p>
+      </div>
+    </Popover>
   );
 }
 
@@ -346,7 +491,9 @@ export default function RichTextEditorPanels({
     () => ({ current: state.context?.request.anchor ?? null }),
     [state.context?.request.anchor],
   );
-  const panelOpen = Boolean(state.image?.open || state.color?.open || state.form?.open || state.context?.open);
+  const panelOpen = Boolean(
+    state.image?.open || state.color?.open || state.form?.open || state.table?.open || state.context?.open,
+  );
   useLayoutEffect(() => {
     const owner = ownerRef.current;
     owner?.toggleAttribute('data-panel-open', panelOpen);
@@ -364,17 +511,21 @@ export default function RichTextEditorPanels({
           if (request.kind === 'image' && current.image?.open && current.image.request.anchor === request.anchor) {
             return { ...current, image: { ...current.image, open: false } };
           }
+          if (request.kind === 'table' && current.table?.open && current.table.request.anchor === request.anchor) {
+            return { ...current, table: { ...current.table, open: false } };
+          }
           return { ...closeAll(current), [request.kind]: { request, open: true, revision: next } };
         });
       },
       context(request) {
         setState((current) => {
-          if (!request || current.color?.open || current.image?.open || current.form?.open) {
+          if (!request || current.color?.open || current.image?.open || current.form?.open || current.table?.open) {
             if (
               !request &&
               !current.color?.open &&
               !current.image?.open &&
               !current.form?.open &&
+              !current.table?.open &&
               contextRef.current?.element?.contains(document.activeElement)
             )
               return current;
@@ -400,6 +551,9 @@ export default function RichTextEditorPanels({
       {state.image && <ImageMenu entry={state.image} close={() => close('image', state.image!.revision)} />}
       {state.color && <ColorPanel entry={state.color} close={() => close('color', state.color!.revision)} />}
       {state.form && <FormPanel entry={state.form} close={() => close('form', state.form!.revision)} />}
+      {state.table && (
+        <TableMenu key={state.table.revision} entry={state.table} close={() => close('table', state.table!.revision)} />
+      )}
       {state.context && (
         <Menu
           open={state.context.open}

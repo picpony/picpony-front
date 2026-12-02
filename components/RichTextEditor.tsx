@@ -493,22 +493,14 @@ function openEditorPanel(
       return;
     }
     panels.open({
-      kind: 'form',
+      kind: 'table',
       key,
       title: MENU_LABELS.insertTable,
       anchor,
-      returnFocus,
-      restore,
-      fields: [
-        { label: '行数', value: '3', max: 10, required: true },
-        { label: '列数', value: '3', max: 10, required: true },
-      ],
-      submit: (values) => {
-        current
-          .chain()
-          .focus()
-          .insertTable({ rows: Number(values[0]), cols: Number(values[1]), withHeaderRow: true })
-          .run();
+      rows: 3,
+      cols: 3,
+      submit: (rows, cols) => {
+        current.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run();
       },
     });
   }
