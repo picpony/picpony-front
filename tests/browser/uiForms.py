@@ -17,7 +17,7 @@ def run(origin):
             page.goto(origin, wait_until='networkidle')
             assert not errors, errors
 
-            editor = page.locator('[data-slate-editor]')
+            editor = page.locator('[role=textbox]')
             expect(editor).to_have_attribute('contenteditable', 'false')
             expect(editor).to_have_attribute('role', 'textbox')
             expect(editor).to_have_attribute('aria-multiline', 'true')
@@ -35,7 +35,7 @@ def run(origin):
             for _ in range(3):
                 page.evaluate('window.updateEditor({show:false})')
                 page.evaluate('window.updateEditor({show:true})')
-                expect(page.locator('[data-slate-editor]')).to_have_count(1)
+                expect(page.locator('[role=textbox]')).to_have_count(1)
 
             field = page.get_by_role('textbox', name='Fixture field', exact=True)
             assert (

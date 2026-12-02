@@ -28,7 +28,7 @@ def run(origin):
             page.evaluate(
                 "window.realEditor=wangEditor.createEditor({selector:'#real-editor',config:{autoFocus:false},mode:'simple'})"
             )
-            editor = page.locator('[data-slate-editor]')
+            editor = page.locator('[role=textbox]')
             assert editor.evaluate('(el)=>el.tabIndex') == -1
             editor.focus()
             page.keyboard.press('Tab')

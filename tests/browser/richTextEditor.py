@@ -67,7 +67,7 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
     try:
         page.goto(base + '/forum/create', wait_until='networkidle')
         editor = page.locator('.rich-text-editor:not([aria-hidden])')
-        text = editor.locator('[data-slate-editor]')
+        text = editor.locator('[role=textbox]')
         expect(text).to_be_visible()
         text.click()
         more = editor.get_by_role('button', name='更多格式', exact=True)
@@ -333,7 +333,7 @@ def picture_commands(browser, base, fixtures_url, results, failures):
     try:
         page.goto(base + '/forum/create', wait_until='networkidle')
         editor = page.locator('.rich-text-editor:not([aria-hidden])')
-        text = editor.locator('[data-slate-editor]')
+        text = editor.locator('[role=textbox]')
         text.fill('图片说明')
         text.press('End')
         trigger = editor.get_by_role('button', name='插入图片', exact=True)
@@ -355,7 +355,7 @@ def picture_commands(browser, base, fixtures_url, results, failures):
         expect(image).to_have_attribute('src', address)
         expect(image).to_have_attribute('alt', '图片预览')
         page.wait_for_function(
-            '(address)=>{const img=document.querySelector(`[data-slate-editor] img`);return img?.src===address&&img.complete&&img.naturalWidth>0}',
+            '(address)=>{const img=document.querySelector(`[role=textbox] img`);return img?.src===address&&img.complete&&img.naturalWidth>0}',
             arg=address,
         )
         image.click()

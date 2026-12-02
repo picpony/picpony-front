@@ -63,17 +63,17 @@ The editor and its placeholder share the outlined field's 12 dp corners, toolbar
 minimum height. Editing uses `body-l` at both sizes; `.rich-text-content` supplies the same
 paragraph, heading, list, link, quote and table treatment as published content (with a CJK-friendly
 `0.2em` underline offset and `1px` thickness on prose links).
-Adapt the package's flat list rows to that rhythm without replacing Slate's DOM.
+The engine is Tiptap (`components/richTextExtensions.ts` owns the one schema the editor, the
+published post and the test fixtures speak); the toolbar, its panels and every command are this
+repository's own DOM, so nothing of the engine's interface ships.
 
-`components/RichTextEditor.css` scopes the package adapter to the editor and loads its base
-stylesheet in the component cascade layer. Keep this stylesheet behind the editor's lazy
-boundary. Toolbar controls use the shared state layer, ripple, focus ring and disabled ink;
+`components/RichTextEditor.css` scopes the editor to the field and stays behind the editor's
+lazy boundary. Toolbar controls use the shared state layer, ripple, focus ring and disabled ink;
 format toggles expose `aria-pressed`.
 
 `RichTextEditorPanels` uses `Popover`, `Menu`, `Modal`, `Input`, `Button` and `IconButton` for
-every editor panel, including contextual link, image and table actions. WangEditor's panels
-supply command data only; their native surfaces remain hidden. Shared components own motion,
-placement, scrolling, focus, Escape/outside dismissal and dialog history.
+every editor panel, including contextual link, image and table actions. Shared components own
+motion, placement, scrolling, focus, Escape/outside dismissal and dialog history.
 
 The image menu opens on click, tap or keyboard activation, never on hover. It stays open
 when the pointer leaves; selection, trigger activation, Escape or outside dismissal closes it. Colour

@@ -4711,17 +4711,6 @@ html:is(
   bottom: 14px;
 }
 
-/* Rich-text editor body: clears focus outline and the 19dp rounded bottom-right corner. */
-.rich-text-editor .w-e-text-container > .os-scrollbar-vertical.os-theme-picpony {
-  --os-size: 14px;
-  --os-padding-perpendicular: 4px;
-  --os-handle-perpendicular-size: 4px;
-  --os-handle-perpendicular-size-hover: 6px;
-  --os-handle-perpendicular-size-active: 6px;
-  padding-top: 8px;
-  padding-bottom: 14px;
-}
-
 /* Horizontal rich-text code listings and tables: clear `rounded-xs` corners cleanly. */
 :is(
     .os-rich-block,
@@ -4746,8 +4735,7 @@ html:is(
     --os-track-bg-active: transparent;
   }
 
-  .m3-field[data-multiline] > .os-scrollbar-vertical.os-theme-picpony,
-  .rich-text-editor .w-e-text-container > .os-scrollbar-vertical.os-theme-picpony {
+  .m3-field[data-multiline] > .os-scrollbar-vertical.os-theme-picpony {
     --os-size: 12px;
     --os-padding-perpendicular: 4px;
     --os-handle-perpendicular-size: 4px;

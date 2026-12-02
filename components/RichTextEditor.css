@@ -1,25 +1,9 @@
-/* Keep the package below the shared control utilities. See docs/css-traps.md. */
-@import '@wangeditor/editor/dist/css/style.css' layer(components);
-
+/* The editor's own stylesheet: the field frame from the shared tokens, the toolbar's geometry and
+   the editing surface. The rendered document's typography comes from `.rich-text-content` in
+   `app/globals.css`, so the editing area and the published post read the same. */
 @layer components {
-  /* Third-party DOM is adapted here; colour and geometry follow the same tokens as
-     the other fields and popovers. See docs/design/typography-and-copy.md#editor. */
   .rich-text-editor {
     --editor-tool-size: max(40px, var(--touch-floor));
-    --w-e-textarea-bg-color: var(--md-sys-color-surface);
-    --w-e-textarea-color: var(--md-sys-color-on-surface);
-    --w-e-textarea-border-color: var(--md-sys-color-outline-variant);
-    --w-e-textarea-slight-border-color: var(--md-sys-color-outline-variant);
-    --w-e-textarea-slight-color: var(--md-sys-color-on-surface-variant);
-    --w-e-textarea-slight-bg-color: var(--md-sys-color-surface-container);
-    --w-e-textarea-selected-border-color: var(--md-sys-color-primary-ink);
-    --w-e-textarea-handler-bg-color: var(--md-sys-color-primary-ink);
-    --w-e-toolbar-color: var(--md-sys-color-on-surface-variant);
-    --w-e-toolbar-bg-color: var(--md-sys-color-surface-container-low);
-    --w-e-toolbar-active-color: var(--md-sys-color-on-surface-variant);
-    --w-e-toolbar-active-bg-color: transparent;
-    --w-e-toolbar-disabled-color: var(--md-sys-color-on-surface-variant);
-    --w-e-toolbar-border-color: var(--md-sys-color-outline-variant);
     isolation: isolate;
     border-color: var(--md-sys-color-outline);
     outline: 2px solid transparent;
@@ -49,26 +33,22 @@
   }
 
   .rich-text-editor [data-editor-host],
-  .rich-text-editor .w-e-text-container,
-  .rich-text-editor [data-slate-editor] {
+  .rich-text-editor .ProseMirror {
     min-height: var(--editor-min-phone);
   }
 
   @media (min-width: 640px) {
     .rich-text-editor [data-editor-host],
-    .rich-text-editor .w-e-text-container,
-    .rich-text-editor [data-slate-editor] {
+    .rich-text-editor .ProseMirror {
       min-height: var(--editor-min-wide);
     }
   }
 
-  .rich-text-editor .w-e-text-container {
-    height: auto !important;
+  .rich-text-editor .rich-text-body {
     border-radius: 0 0 calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px);
   }
 
-  .rich-text-editor [data-slate-editor] {
-    border-top: 0;
+  .rich-text-editor .ProseMirror {
     padding: 16px;
     font-size: var(--text-body-l);
     font-weight: var(--text-body-l--font-weight);
@@ -78,97 +58,28 @@
     overflow-wrap: anywhere;
   }
 
-  .rich-text-editor .w-e-text-container [data-slate-editor] :is(p, li, blockquote, td, th) {
-    line-height: inherit;
+  .rich-text-editor .ProseMirror:focus {
+    outline: none;
   }
 
-  /* Simple mode's list markers are reserved spans in flat rows. The package
-     writes margins inline, so these scoped overrides keep the published rhythm. */
-  .rich-text-editor [data-editor-list] {
-    display: flex;
-    align-items: baseline;
-    margin-block: 0.25em !important;
-  }
-
-  .rich-text-editor [data-editor-list-start] {
-    margin-top: 0.75em !important;
-  }
-
-  .rich-text-editor [data-editor-list-end] {
-    margin-bottom: 0.75em !important;
-  }
-
-  .rich-text-editor [data-editor-list]:first-child {
-    margin-top: 0 !important;
-  }
-
-  .rich-text-editor [data-editor-list]:last-child {
-    margin-bottom: 0 !important;
-  }
-
-  .rich-text-editor [data-editor-list] > [data-w-e-reserve] {
-    flex: 0 0 1.5em;
-    margin: 0 !important;
-    padding-inline-end: 0.5em;
+  /* The empty field's sentence, drawn where the first line will be. */
+  .rich-text-editor .ProseMirror p.is-empty:first-child::before {
+    content: attr(data-placeholder);
+    float: left;
+    height: 0;
+    pointer-events: none;
     color: var(--md-sys-color-on-surface-variant);
-    text-align: end;
-  }
-
-  .rich-text-editor [data-editor-list] > span:not([data-w-e-reserve]) {
-    flex: 1;
-    min-width: 0;
-  }
-
-  /* Slate keeps its image selection wrapper; the shared prose stylesheet owns
-     paragraphs, headings, links, lists, quotes, media sizing and table cells.
-     `.table-container` lives inside Slate's unmanaged `contentEditable` DOM, so it
-     cannot be wrapped by OverlayScrollbars and uses a thin token-coloured native track. */
-  .rich-text-editor [data-slate-editor] .table-container {
-    margin-block: 1em;
-    border: 0;
-    border-radius: 0;
-    padding: 0;
-    scrollbar-width: thin;
-    scrollbar-color: rgb(var(--md-sys-color-on-surface-rgb) / 0.32) transparent;
-  }
-
-  @supports not (scrollbar-width: thin) {
-    .rich-text-editor [data-slate-editor] .table-container::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
-    }
-
-    .rich-text-editor [data-slate-editor] .table-container::-webkit-scrollbar-thumb {
-      border-radius: 9999px;
-      background-color: rgb(var(--md-sys-color-on-surface-rgb) / 0.32);
-    }
-
-    .rich-text-editor [data-slate-editor] .table-container::-webkit-scrollbar-track {
-      background-color: transparent;
-    }
-  }
-
-  .rich-text-editor [data-slate-editor] pre > code {
-    border: 0;
-    margin: 0;
-    text-shadow: none;
-    font-family: var(--font-mono);
-  }
-
-  .rich-text-editor .w-e-text-placeholder {
-    inset: 16px 16px auto;
-    width: auto;
-    font-size: var(--text-body-l);
-    line-height: var(--text-body-l--line-height);
-    letter-spacing: var(--text-body-l--letter-spacing);
-    font-style: normal;
   }
 
   .rich-text-editor [data-toolbar-row] {
     align-items: flex-start;
   }
 
-  .rich-text-editor .w-e-bar {
+  .rich-text-editor .rich-text-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
     padding: 6px;
     border-radius: calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px) 0 0;
     font-size: var(--text-label-l);
@@ -177,17 +88,7 @@
     letter-spacing: var(--text-label-l--letter-spacing);
   }
 
-  .rich-text-editor .w-e-bar-show {
-    flex-wrap: wrap;
-    gap: 2px;
-  }
-
-  .rich-text-editor .w-e-bar-item {
-    height: auto;
-    padding: 0;
-  }
-
-  .rich-text-editor .w-e-bar-item button,
+  .rich-text-editor [data-toolbar-tool],
   .rich-text-editor [data-toolbar-toggle] {
     display: inline-flex;
     align-items: center;
@@ -208,12 +109,11 @@
 
   /* Only toolbar toggles and panel triggers fill into `secondary-container` when active;
      one-shot commands (undo, redo, clearStyle) stay neutral grey. */
-  .rich-text-editor .w-e-bar-item button:is([aria-pressed], [aria-haspopup]),
-  .rich-text-editor [data-toolbar-toggle] {
+  .rich-text-editor [data-toolbar-tool]:is([aria-pressed], [aria-haspopup]) {
     --ripple-color: var(--md-sys-color-secondary-ink);
   }
 
-  .rich-text-editor .w-e-bar svg,
+  .rich-text-editor [data-toolbar-tool] svg,
   .rich-text-editor [data-toolbar-toggle] svg {
     width: var(--editor-icon-size);
     height: var(--editor-icon-size);
@@ -221,13 +121,19 @@
     fill: currentColor;
   }
 
+  .rich-text-editor .rich-text-tool-letter {
+    font-size: var(--text-label-l);
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+
   .rich-text-editor [data-toolbar-toggle] {
     flex-shrink: 0;
     margin: 6px 6px 6px 0;
   }
 
-  .rich-text-editor .w-e-bar-item button.active,
-  .rich-text-editor .w-e-bar-item button[aria-expanded='true'],
+  .rich-text-editor [data-toolbar-tool][aria-pressed='true'],
+  .rich-text-editor [data-toolbar-tool][aria-expanded='true'],
   .rich-text-editor [data-toolbar-toggle][aria-expanded='true'] {
     background-color: var(--md-sys-color-secondary-container);
     color: var(--md-sys-color-on-secondary-container);
@@ -235,31 +141,43 @@
     border-radius: var(--radius-sm);
   }
 
-  .rich-text-editor .w-e-bar-item button[data-pressed],
-  .rich-text-editor [data-toolbar-toggle][data-pressed] {
-    border-radius: var(--radius-sm);
-  }
-
-  .rich-text-editor .w-e-bar-item button:is(.disabled, :disabled) {
+  .rich-text-editor [data-toolbar-tool]:disabled {
     background: transparent;
     color: var(--md-sys-color-on-surface-variant);
     cursor: not-allowed;
   }
 
-  .rich-text-editor .w-e-bar-divider {
+  .rich-text-editor [data-toolbar-divider] {
+    width: 1px;
     height: 24px;
     align-self: center;
     margin: 0 4px;
+    background-color: var(--md-sys-color-outline-variant);
   }
 
-  .rich-text-editor .w-e-menu-tooltip-v5::before,
-  .rich-text-editor .w-e-menu-tooltip-v5::after {
-    display: none;
+  /* A wide table scrolls inside the field; the published one keeps its own treatment. */
+  .rich-text-editor .tableWrapper {
+    margin-block: 1em;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--md-sys-color-on-surface-rgb) / 0.32) transparent;
   }
 
-  /* Native menus remain command adapters; shared React surfaces own their UI. */
-  .rich-text-editor :is(.w-e-bar-item-menus-container, .w-e-hover-bar, .w-e-drop-panel, .w-e-select-list, .w-e-modal) {
-    display: none !important;
+  .rich-text-editor .ProseMirror table {
+    margin-block: 0;
+  }
+
+  .rich-text-editor .ProseMirror .selectedCell::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: rgb(var(--md-sys-color-on-surface-rgb) / 0.24);
+  }
+
+  .rich-text-editor .ProseMirror img.ProseMirror-selectednode {
+    outline: 2px solid var(--md-sys-color-primary-ink);
+    outline-offset: 2px;
   }
 
   @media (forced-colors: active) {
@@ -269,6 +187,10 @@
 
     .rich-text-editor[data-invalid] {
       border-color: Mark;
+    }
+
+    .rich-text-editor .ProseMirror .selectedCell::after {
+      background: Highlight;
     }
   }
 }

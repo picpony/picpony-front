@@ -505,7 +505,7 @@ def run_readonly_editor_check(browser, base, fixtures_url, engine):
         )
         page.goto(base + '/forum/create', wait_until='networkidle')
         editor = page.locator('.rich-text-editor:not([aria-hidden])')
-        slate = editor.locator('[data-slate-editor]')
+        slate = editor.locator('[role=textbox]')
         expect(slate).to_be_visible()
         slate.click()
         slate.fill('兼容性检查')

@@ -48,20 +48,16 @@ def run():
                 data,
             )
             page.set_content('<div id="editor"></div>')
-            page.add_script_tag(path=data['editorPath'])
+            page.add_script_tag(content=data['editorBundle'])
             editor = page.evaluate(
                 """async (data) => {
                   const convert = (0, eval)('(' + data.converter + ')');
                   const cases = [];
                   for (const {input, html} of data.editorSources) {
-                    const host = document.createElement('div');
-                    document.body.append(host);
-                    const ed = window.wangEditor.createEditor({selector: host, config: {autoFocus: false}, mode: 'simple'});
-                    ed.setHtml(html);
+                    const ed = window.createRichEditor(html);
                     await new Promise((resolve) => setTimeout(resolve, 20));
-                    const normalizedHtml = ed.getHtml();
+                    const normalizedHtml = ed.getHTML();
                     ed.destroy();
-                    host.remove();
                     cases.push({input, normalizedHtml, bbcode: convert(normalizedHtml)});
                   }
                   return cases;
