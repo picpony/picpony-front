@@ -3,16 +3,16 @@
  *
  * Applies only to Derpibooru `/api/` calls; PicPony's own API base, avatars, banners and
  * Derpibooru media (`derpicdn.net`, direct) are not part of it. A line is a server-pushed
- * policy, not a user preference: only when it says `auto` do the user's own toggles get a
- * vote — and when it is forced, settings hide the API switches and report the forced value.
- * The line is applied per request over the canonical URL (the base constants stay immutable
- * string literals — a bundler folds an `export const` into every call site, so reassigning
- * the module binding changes nothing), and the policy is inlined into the document (read by
+ * policy, not a user preference: only when it says `auto` does the visitor's own PicPony API
+ * toggle get a vote — and when it is forced, settings hide the API switch and report the forced
+ * value. The line is applied per request over the canonical URL (the base constants stay immutable
+ * string literals — a bundler folds an `export const` into every call site, so reassigning the
+ * module binding changes nothing), and the policy is inlined into the document (read by
  * `lib/bootstrap.server.ts` and serialized by `lib/route.server.ts`) so `proxyFetch` never waits
  * on a client round trip for it.
  */
 
-import { DERPIBOORU_API_BASE, LS_KEYS, PICPONY_RELAY_PATH, PROXY_API_BASE } from '@/lib/constants';
+import { LS_KEYS, PICPONY_RELAY_PATH } from '@/lib/constants';
 import type { SiteStatusResponse, WebsiteRoutingPolicy } from '@/lib/types/site';
 import {
   installBlockFilters,
@@ -25,60 +25,36 @@ import {
 
 // --- The catalogue ----------------------------------------------------------
 
-export type ApiLine = 'direct' | 'api_accel' | 'picpony_api' | 'third_party';
+export type ApiLine = 'direct' | 'picpony_api' | 'third_party';
 export type ApiPolicy = 'auto' | ApiLine;
 
-const API_POLICIES: readonly string[] = ['auto', 'direct', 'api_accel', 'picpony_api', 'third_party'];
+const API_POLICIES: readonly string[] = ['auto', 'direct', 'picpony_api', 'third_party'];
 
 const API_LINE_LABELS: Record<ApiLine, string> = {
   direct: '直连',
-  api_accel: 'API 加速（Derpibooru）',
   picpony_api: 'PicPony API',
   third_party: '第三方 API',
 };
 
-// --- The user's own line preferences ----------------------------------------
+// --- The user's own line preference -----------------------------------------
 
-/**
- * Read straight from `localStorage` per call, like `getBrowsingSettings` does. These live here
- * rather than in `BrowsingSettings` because they steer which host answers the Derpibooru API.
- */
-interface LinePrefs {
-  useApiAccel: boolean;
-  useHongKongRelay: boolean;
+/** Read straight from `localStorage` per call, like `getBrowsingSettings` does. */
+function readUseHongKongRelay(): boolean {
+  try {
+    return typeof localStorage === 'undefined'
+      ? true
+      : (localStorage.getItem(LS_KEYS.useHongKongRelay) ?? 'true') !== 'false';
+  } catch {
+    return true;
+  }
 }
 
-function readLinePrefs(): LinePrefs {
-  const ls = (k: string, def: string) => {
-    try {
-      return typeof localStorage === 'undefined' ? def : (localStorage.getItem(k) ?? def);
-    } catch {
-      return def;
-    }
-  };
-  return {
-    useApiAccel: ls(LS_KEYS.useApiAccel, 'true') !== 'false',
-    useHongKongRelay: ls(LS_KEYS.useHongKongRelay, 'true') !== 'false',
-  };
-}
-
-// --- State: the server's policy, and the health `auto` resolves against -----
+// --- State: the server's policy ---------------------------------------------
 
 const policy = {
   api: 'auto' as ApiPolicy,
   thirdPartyUrl: '',
   thirdPartyPassApiKey: false,
-};
-
-/**
- * Which API line `auto` is currently on, plus the cooldown that keeps a failed one out. The
- * runtime flags are moved by failover alone, so resolution and announcement always agree.
- */
-const apiState = {
-  hongKong: true,
-  derpi: false,
-  cooldownUntil: 0,
-  revertTimer: 0,
 };
 
 // --- Subscription, for /settings' picker and status line --------------------
@@ -94,33 +70,6 @@ export function subscribeRouteState(onChange: () => void) {
   return () => {
     listeners.delete(onChange);
   };
-}
-
-/** How a switch announces itself. Registered by `AppLayout`, so `lib/` keeps out of `components/`. */
-export type LineNotice = 'warning' | 'success';
-
-let notifier: ((message: string, tone: LineNotice) => void) | null = null;
-
-export function setLineNotifier(fn: (message: string, tone: LineNotice) => void) {
-  notifier = fn;
-}
-
-/* One severity per direction — a recovery arriving as a warning misreports itself. */
-function announce(message: string | null, tone: LineNotice = 'warning') {
-  if (message) notifier?.(message, tone);
-}
-
-/**
- * The API line's notices, each at most once per session. A visitor whose direct line is blocked
- * used to get a pair of snackbars every forty seconds for as long as they browsed — the switch
- * is worth saying once; after that it is the app's business, and /settings shows the live line.
- */
-const announcedOnce = new Set<string>();
-
-function announceOnce(message: string, tone: LineNotice = 'warning') {
-  if (announcedOnce.has(message)) return;
-  announcedOnce.add(message);
-  announce(message, tone);
 }
 
 // --- The policy, from the server --------------------------------------------
@@ -332,8 +281,7 @@ async function loadRoutePolicy(): Promise<void> {
     /* Offline or an unreadable body — all mean "no policy", which is what the defaults already
        say. Swallowed rather than logged loudly; this runs on every cold load. */
   }
-  /* Unconditional, so the failure path still brings the runtime line into step with what the
-     device has stored; the emit also wakes /settings. */
+  /* Unconditional, so the failure path still notifies `/settings` to re-read stored prefs. */
   if (generation === policyReadGeneration) syncLinePrefs();
 }
 
@@ -342,18 +290,8 @@ async function loadRoutePolicy(): Promise<void> {
 export const apiPolicy = () => policy.api;
 export const isApiForced = () => policy.api !== 'auto';
 
-/**
- * Bring the runtime line back in step with the stored preferences; called after a policy lands
- * and whenever /settings writes a toggle. Preferring the relay takes the accel line out of the
- * running — which is also why /settings shows 启用 API 加速 disabled while it is on.
- */
+/** Notify subscribers (such as `/settings`) after the policy or stored preference changes. */
 export function syncLinePrefs() {
-  const prefs = readLinePrefs();
-  apiState.hongKong = prefs.useHongKongRelay;
-  if (prefs.useHongKongRelay) {
-    apiState.derpi = false;
-    cancelApiRevert();
-  }
   emit();
 }
 
@@ -362,10 +300,7 @@ export function resolveApiLine(): ApiLine {
      `fetch` rejects outright, and a *forced* `picpony_api` would otherwise slip past it. */
   if (typeof window === 'undefined') return 'direct';
   if (policy.api !== 'auto') return policy.api;
-  const prefs = readLinePrefs();
-  if (prefs.useHongKongRelay && apiState.hongKong) return 'picpony_api';
-  if (prefs.useApiAccel && apiState.derpi) return 'api_accel';
-  return 'direct';
+  return readUseHongKongRelay() ? 'picpony_api' : 'direct';
 }
 
 /** The active API line label `/settings` shows. */
@@ -414,19 +349,11 @@ export function canonicalDerpiUrl(url: string): string {
 
 /**
  * Rewrite a Derpibooru URL for one line. Every line starts from the canonical `derpibooru.org`
- * spelling: `trixiebooru.org` is the same site, and the accel worker and the relay both key
- * their caches on the canonical one.
+ * spelling: `trixiebooru.org` is the same site, and the relay keys its cache on the canonical one.
  */
 export function buildApiLineUrl(url: string, line: ApiLine): string {
   const derpiUrl = canonicalDerpiUrl(url);
   switch (line) {
-    case 'api_accel':
-      /* Key policy (review P1-F11 / P2-O1): the accel worker is a third party's, so a user's
-         Derpibooru key never travels through it. A keyed read takes our own relay instead — the
-         same `?url=` shape, operated by PicPony — so the answer is still the user's own (their
-         filter, `my:faves`) rather than an anonymous one. */
-      if (carriesApiKey(derpiUrl)) return buildApiLineUrl(derpiUrl, 'picpony_api');
-      return PROXY_API_BASE + encodeURIComponent(derpiUrl);
     case 'picpony_api': {
       /* Our own path, not `cdn.picpony.top` — `app/api/relay/route.ts` explains why the browser
          cannot reach the relay directly. `xp_user` is the relay's per-user accounting,
@@ -455,9 +382,8 @@ export function buildApiLineUrl(url: string, line: ApiLine): string {
 }
 
 /**
- * The write path's line, deliberately narrower: a POST cannot travel through a
- * `?url=`-style worker — the accel line answers `GET`/`HEAD`/`OPTIONS` only — so an upload has
- * exactly two possibilities, a third-party origin that speaks the whole Philomena API, or
+ * The write path's line: a POST cannot travel through the GET-only relay, so an upload has
+ * exactly two possibilities — a third-party origin that speaks the whole Philomena API, or
  * Derpibooru itself.
  */
 export function applyApiLineToWrite(url: string): string {
@@ -478,145 +404,15 @@ export function carriesApiKey(url: string): boolean {
   }
 }
 
-// --- API failover — `auto` only ---------------------------------------------
+// --- Retryable API statuses -------------------------------------------------
 
 /**
- * Statuses that mean "this line is not working", rather than "this request was wrong".
+ * Statuses that indicate a transient upstream or relay failure worth retrying in place.
  *
- * 429 is deliberately excluded: a rate limit is counted against the caller, so failover does
- * not escape it — it spreads one visitor's limit onto every visitor of the line, and a 429
- * surfaces as itself. A 403 stays, because a proxy legitimately 403s when *it* is the problem —
- * but `proxyFetch` never fails over a 403 on a request that carried a key: that is a credential
- * answer, and no other host will answer it differently.
+ * 429 is deliberately excluded (rate limits surface immediately), and `proxyFetch` never retries
+ * a 403 on a request that carried an API key (a revoked credential will not change on retry).
  */
-export const API_FAILOVER_STATUSES: readonly number[] = [500, 502, 504, 403, 503, 501];
-
-const COOLDOWN_MS = 30_000;
-/** A backup line answering 403/503 is overloaded, not broken; keep off it for longer. */
-const COOLDOWN_BUSY_MS = 600_000;
-/** How long `auto` first sits on the backup line before checking whether home works again. */
-const BACKUP_TTL_MS = 10_000;
-/** Each failed check doubles the wait, up to this. */
-const BACKUP_TTL_MAX_MS = 600_000;
-/** The check's own ceiling. */
-const DIRECT_PROBE_TIMEOUT_MS = 5_000;
-
-let backupTtl = BACKUP_TTL_MS;
-
-function cancelApiRevert() {
-  if (apiState.revertTimer) {
-    clearTimeout(apiState.revertTimer);
-    apiState.revertTimer = 0;
-  }
-}
-
-/**
- * Whether the direct line answers at all — one tiny tag search, which any working route to
- * Derpibooru returns in milliseconds.
- */
-async function probeDirectApi(): Promise<boolean> {
-  try {
-    const response = await fetch(`${DERPIBOORU_API_BASE}/search/tags?q=name:safe&per_page=1`, {
-      cache: 'no-store',
-      signal: timeout(DIRECT_PROBE_TIMEOUT_MS),
-    });
-    void response.body?.cancel().catch(() => {});
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Leave the backup line only once home is proven to work. The timed revert it replaces switched
- * back blind every ten seconds, so a visitor whose direct line was blocked spent the next thirty
- * seconds of every cycle on failing requests — and got a snackbar pair each time. Now a failed
- * check doubles the wait (10s, 20s, 40s … 10min) and nothing the user asked for is spent on it.
- */
-function scheduleApiRevert() {
-  cancelApiRevert();
-  if (typeof window === 'undefined') return;
-  apiState.revertTimer = window.setTimeout(() => {
-    apiState.revertTimer = 0;
-    void checkDirectThenRevert();
-  }, backupTtl);
-}
-
-async function checkDirectThenRevert() {
-  if (!apiState.derpi || policy.api !== 'auto') return;
-  /* A hidden tab does not need a line; check when it is looked at again. */
-  if (typeof document !== 'undefined' && document.hidden) {
-    scheduleApiRevert();
-    return;
-  }
-  const home = await probeDirectApi();
-  if (!apiState.derpi || policy.api !== 'auto') return;
-  if (!home) {
-    backupTtl = Math.min(backupTtl * 2, BACKUP_TTL_MAX_MS);
-    scheduleApiRevert();
-    return;
-  }
-  apiState.derpi = false;
-  backupTtl = BACKUP_TTL_MS;
-  emit();
-  announceOnce('直连已恢复', 'success');
-}
-
-/**
- * Move `auto` off the line that just failed; returns whether there was anywhere to go (`false`
- * means fall back on plain retries — every allowed line has been tried or is cooling down).
- * Under a **forced** policy this does nothing: a line the administrator pinned is not ours to
- * leave, and quietly reverting to direct is what would make 全站强制 meaningless.
- */
-export function stepApiFailover(status?: number): boolean {
-  if (policy.api !== 'auto') return false;
-  const prefs = readLinePrefs();
-  const busy = status === 403 || status === 503;
-
-  /* Restore the invariant first: a runtime flag must never be set for a line the preference
-     forbids. `syncLinePrefs` normally keeps it, but a preference written in another tab reaches
-     `readLinePrefs` without reaching this state — the branches below would then announce leaving
-     a line this session was never on, while resolving to the same host it just failed on. */
-  if (!prefs.useHongKongRelay) apiState.hongKong = false;
-  if (!prefs.useApiAccel) apiState.derpi = false;
-
-  if (apiState.derpi) {
-    apiState.derpi = false;
-    cancelApiRevert();
-    if (prefs.useHongKongRelay) {
-      apiState.hongKong = true;
-      emit();
-      announceOnce('API 加速异常，已切换至 PicPony 代理中转');
-      return true;
-    }
-    apiState.cooldownUntil = Date.now() + (busy ? COOLDOWN_BUSY_MS : COOLDOWN_MS);
-    emit();
-    announceOnce(busy ? '备用 API 压力过大，已切回直连' : '备用 API 异常，已切回直连');
-    return true;
-  }
-
-  if (apiState.hongKong) {
-    /* Unreachable: `hongKong` implies the preference is on (the invariant above), which implies
-       `resolveApiLine` returned `picpony_api` and `proxyFetch` took its retry-in-place path. If
-       the relay is ever allowed to fail over, this is where its step goes. */
-    return false;
-  }
-
-  if (prefs.useApiAccel && Date.now() >= apiState.cooldownUntil) {
-    apiState.derpi = true;
-    /* A fresh stay on the backup line starts the home check from its first step. The doubling
-       belongs to one stay: left by a failure of the backup itself, the wait it had reached (up
-       to ten minutes) used to carry into the next stay, which then sat on the backup that long
-       before checking home even once (review P2-F4). */
-    backupTtl = BACKUP_TTL_MS;
-    scheduleApiRevert();
-    emit();
-    announceOnce('直连异常，已切换至备用 API');
-    return true;
-  }
-
-  return false;
-}
+export const API_RETRY_STATUSES: readonly number[] = [500, 502, 504, 403, 503, 501];
 
 // --- Image reachability probe (used by admin service-line checks) -----------
 

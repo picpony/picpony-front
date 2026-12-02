@@ -39,7 +39,7 @@ const UPSTREAM_PATH = '/api/v1';
  * bounds a *document* every visitor pays for; this bounds a request the client is
  * explicitly waiting on, where the guarded failure is a connection that never closes.
  * The backend's observed latency is ~9s under load, so anything much under 20s would
- * turn a slow answer into a failover.
+ * turn a slow answer into an upstream timeout.
  */
 const UPSTREAM_TIMEOUT_MS = 30_000;
 
@@ -399,10 +399,10 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     if (reason instanceof DOMException && reason.message === BODY_STALLED) {
       return sandboxJsonError(408, 'BODY_STALLED', '上传中断，请检查网络后重试');
     }
-    /* Same shape `app/api/relay/route.ts` returns for the same condition: `proxyFetch`
-       (lib/api/client.ts) treats 502 as a failover trigger, which is exactly what it
-       would have concluded from the network throw this is standing in for. A timeout
-       and a refused connection are one answer here — the line is not answering. */
+    /* Same shape `app/api/relay/route.ts` returns for the same condition: 502 marks
+       an unreachable upstream, matching the network failure this response stands in
+       for. A timeout and a refused connection are one answer here — the backend is
+       not answering. */
     return sandboxJsonError(502, 'UPSTREAM_UNAVAILABLE', 'PicPony 接口暂时不可用');
   }
 

@@ -6,7 +6,7 @@ Server-pushed Derpibooru API routing and maintenance state. [lib/route.ts](../li
 
 API lines apply only to Derpibooru `/api/` calls. They do not change PicPony's `/api/v1`, avatars, banners, asset origin or Derpibooru media (`derpicdn.net` is always loaded directly by the browser or through `/_next/image`).
 
-A forced server policy overrides local switches. Settings show the named API line with a forced-policy badge and hide API switches.
+A forced server policy overrides the local switch. Settings show the named API line with a forced-policy badge and hide the API switch.
 
 `app/layout.tsx` renders `MaintenanceScreen` before route reads when maintenance is enabled. Staff retain the shell with a notice. `COOKIE_KEYS.maintenanceStaff` is an SSR hint corrected from the backend's `is_admin` answer in both directions, not authorization.
 
@@ -17,8 +17,7 @@ A forced server policy overrides local switches. Settings show the named API lin
 | API line | Destination |
 | --- | --- |
 | `direct` | Canonical `trixiebooru.org/api/v1/json/...` |
-| `api_accel` | `PROXY_API_BASE` plus encoded Derpibooru URL; GET / HEAD / OPTIONS only |
-| `picpony_api` | Same-origin `/api/relay?url=…&xp_user=…` |
+| `picpony_api` | Same-origin `/api/relay?url=…&xp_user=…` (`cdn.picpony.top/relay`) |
 | `third_party` | Admin-supplied origin with the Derpibooru path and query |
 
 Apply policy per request over a canonical URL. Do not mutate exported base constants.
@@ -27,7 +26,6 @@ Apply policy per request over a canonical URL. Do not mutate exported base const
 
 ## API keys and rate limits
 
-- A keyed read on `api_accel` uses the same-origin relay so the third-party acceleration Worker does not receive the key.
 - `third_party` strips `key=` unless `global_api_third_party_pass_api_key` is enabled.
 - A write on a third-party line goes directly to Derpibooru through `applyApiLineToWrite`.
 - `xp_user` is an untrusted accounting label, never identity or authorization.
@@ -39,19 +37,15 @@ The current caches and rate limits are process-local. Multi-instance deployment 
 
 ## Failure and recovery
 
-Forced API lines and `picpony_api` retry in place under the existing three-attempt policy; they do not silently change origin.
-
-Under `auto`, `useHongKongRelay` defaults on. The relay has no failover. For users who disable it, the reachable ladder is direct → acceleration → direct with cooldown.
+Under `auto`, `useHongKongRelay` defaults on (`picpony_api`); turning it off uses `direct`. Every API line retries in place up to three attempts and never silently changes origin on the client — server-side Relay origin alerts (`/relay/origin-alert` / `/relay/origin-recovered`) handle switching the whole site to a configured `third_party` fallback and back.
 
 | Rule | Value or behaviour |
 | --- | --- |
-| API cooldown | 30 seconds; ten minutes after 403 / 503 |
-| Direct recovery probe | After ten seconds, then exponential backoff up to ten minutes |
+| In-place retries | Up to 3 attempts (300 ms / 600 ms backoff) |
 | API attempt deadline | 12 seconds |
 | Whole retry ladder | 25 seconds, including pauses |
-| Line notices | Once per line notice per session |
 
-Only network failures and designated proxy statuses retry. Cancellation, 429 and keyed-request 403 must not trigger failover. A GET resolves only with an OK response; exhausted failures retain their last status in `ApiError`. A user search's 400 is `kind: 'syntax'` and does not offer a retry action.
+Only network failures, timeouts and designated transient statuses (`500`/`501`/`502`/`503`/`504`/`403`) retry. Cancellation, 429 and keyed-request 403 must not retry. A GET resolves only with an OK response; exhausted failures retain their last status in `ApiError`. A user search's 400 is `kind: 'syntax'` and does not offer a retry action.
 
 Admin service-line checks probe direct `derpicdn.net` reachability with a decoded `Image()` (`probeImage`), not an opaque `no-cors` fetch.
 

@@ -518,9 +518,9 @@ export const PIXEL_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/58BAwAI/AL+4d0hFQAAAABJRU5ErkJggg==';
 
 /**
- * The inner URL of a line wrapper, or the URL itself. The accel worker and the relay both carry
- * their target in `?url=`, so dispatching on the outer URL would answer every Derpibooru read
- * with one response — and unwrapping keeps the fixtures independent of the chosen line.
+ * The inner URL of a line wrapper, or the URL itself. The relay carries its target in `?url=`,
+ * so dispatching on the outer URL would answer every Derpibooru read with one response — and
+ * unwrapping keeps the fixtures independent of the chosen line.
  */
 export function unwrapLine(url) {
   const inner = url.searchParams.get('url');

@@ -593,7 +593,6 @@ export const SYNCED_SETTINGS: readonly SyncedSetting<unknown>[] = [
   storedChoice('defaultSearchSort', LS_KEYS.searchSort, 'created_at', (raw) =>
     typeof raw === 'string' && raw ? defaultSearchSort(raw) : undefined,
   ),
-  storedBoolean('useApiAccel', LS_KEYS.useApiAccel, true, { effects: ['lines'] }),
   storedBoolean('useHongKongRelay', LS_KEYS.useHongKongRelay, true, { effects: ['lines'] }),
   paletteSetting,
   paletteHuesSetting,
@@ -631,7 +630,6 @@ export interface SyncedValues {
   detailMobileStepButtons: boolean;
   defaultHomeSort: string;
   defaultSearchSort: string;
-  useApiAccel: boolean;
   useHongKongRelay: boolean;
   palette: PaletteChoice;
   paletteHues: PaletteHues;

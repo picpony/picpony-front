@@ -81,7 +81,7 @@ const CLOUD = {
   contentFilter: 'spoilers',
   banAnthro: true,
   onlyPony: true,
-  useApiAccel: false,
+  useHongKongRelay: false,
   theme: 'rarity',
   showFaves: false,
   hideIpLocation: true,
@@ -147,7 +147,7 @@ test('signing in restores the account: device values replaced, account values fr
   setupSignedIn();
   assert.equal(values.get(LS_KEYS.contentFilter), 'spoilers', 'a 26-year-old account keeps 中等限制');
   assert.equal(values.get(LS_KEYS.banAnthro), 'true');
-  assert.equal(values.get(LS_KEYS.useApiAccel), 'false');
+  assert.equal(values.get(LS_KEYS.useHongKongRelay), 'false');
   assert.equal(values.get(LS_KEYS.showFaves), 'false');
   assert.equal(values.get(LS_KEYS.hideIpLocation), 'true');
   assert.equal(values.has(LS_KEYS.showUploads), false, 'an account key the copy lacks is the backend default');
@@ -194,26 +194,26 @@ test('a failed write keeps the local value, says so once, and is retried', async
   setupSignedIn();
   const before = writes.length;
   failNext = 2;
-  sync.changeSyncedSetting('useApiAccel', true);
+  sync.changeSyncedSetting('useHongKongRelay', true);
   await settle(t);
-  assert.equal(values.get(LS_KEYS.useApiAccel), 'true');
+  assert.equal(values.get(LS_KEYS.useHongKongRelay), 'true');
   assert.equal(sync.settingsSyncSnapshot().state, 'failed');
   assert.deepEqual(notices, [sync.SYNC_FAILED_MESSAGE]);
-  assert.ok(sync.settingsSyncSnapshot().pending.useApiAccel, 'still pending');
-  assert.ok(JSON.parse(values.get(LS_KEYS.settingsSyncPending)).pending.useApiAccel, 'and persisted');
+  assert.ok(sync.settingsSyncSnapshot().pending.useHongKongRelay, 'still pending');
+  assert.ok(JSON.parse(values.get(LS_KEYS.settingsSyncPending)).pending.useHongKongRelay, 'and persisted');
   /* A read while pending cannot undo it. */
   sync.adoptCloudSettings(
     'token-a',
-    { ...ACCOUNT, settings: { ...serverUser.settings, useApiAccel: false } },
+    { ...ACCOUNT, settings: { ...serverUser.settings, useHongKongRelay: false } },
     Date.now(),
   );
-  assert.equal(values.get(LS_KEYS.useApiAccel), 'true');
+  assert.equal(values.get(LS_KEYS.useHongKongRelay), 'true');
   await settle(t); // the read scheduled a retry, which fails again
   assert.equal(notices.length, 1, 'one notice per run of failures');
   win.dispatchEvent(new Event('online'));
   await settle(t);
   assert.equal(writes.length, before + 1);
-  assert.equal(writes.at(-1).useApiAccel, true);
+  assert.equal(writes.at(-1).useHongKongRelay, true);
   assert.equal(sync.settingsSyncSnapshot().state, 'idle');
   assert.equal(values.has(LS_KEYS.settingsSyncPending), false);
 });

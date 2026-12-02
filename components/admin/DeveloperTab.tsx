@@ -15,7 +15,6 @@ import { useConfirm, usePrompt } from '@/components/ConfirmDialog';
 import { formatDateTime, parseBackendTime } from '@/lib/format';
 import { copyText } from '@/lib/utils';
 import * as adminApi from '@/lib/api/admin';
-import DeveloperSiteTools from './siteTools/DeveloperSiteTools';
 import SectionHeader from './SectionHeader';
 import { AdminForm, AdminNote } from './AdminForm';
 import { AdminListAnchor, AdminPager, usePagedRows } from './paging';
@@ -68,7 +67,7 @@ const named = (user: DeveloperUser) => `「${user.username}」（#${user.id}）`
  * real form (Enter submits), the password has a copy control, and rotating it asks first — the
  * current password stops working at once.
  */
-export default function DeveloperTab({ token, viewerId, role, openTab }: AdminPanelProps) {
+export default function DeveloperTab({ token, viewerId, role }: AdminPanelProps) {
   const password = useAdminQuery(passwordQuery, token);
   const users = useAdminQuery(usersQuery, token);
   const rotateMutation = useAdminMutation(token);
@@ -412,7 +411,6 @@ export default function DeveloperTab({ token, viewerId, role, openTab }: AdminPa
           />
         </AdminListAnchor>
       </section>
-      <DeveloperSiteTools token={token} viewerId={viewerId} role={role} openTab={openTab} />
       {confirmDialog}
       {promptDialog}
     </div>

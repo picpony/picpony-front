@@ -5,13 +5,11 @@ import { currentBlockFilters, currentPublicBlacklist } from '@/lib/blockFilters'
 import { ApiError, toApiError } from './errors';
 import { deadlineSignal } from './http';
 import {
-  API_FAILOVER_STATUSES,
+  API_RETRY_STATUSES,
   applyApiLineToWrite,
   buildApiLineUrl,
   ensureRoutePolicy,
-  isApiForced,
   resolveApiLine,
-  stepApiFailover,
 } from '@/lib/route';
 
 /**
@@ -123,16 +121,15 @@ function getSortParams(isSearch: boolean): string {
   return sortQuery(isSearch ? s.searchSort : s.homeSort);
 }
 
-/** In-place retries per line, and how many times the line itself may change. */
+/** In-place attempts per request on the active API line. */
 const MAX_ATTEMPTS = 3;
-const MAX_SWITCHES = 3;
 
 /**
  * One attempt's ceiling, and the whole request's. There were none: the only bounds were the
- * route handlers' 30s, so the relay line's three in-place attempts could hold a skeleton — and a
- * scheduler slot — for ~91s, and a blocked direct connection hung for the OS's TCP timeout. An
- * attempt that times out is treated like a network failure (retried, or failed over on `auto`);
- * the budget stops the ladder from spending more than this in total, pauses included.
+ * route handlers' 30s, so three in-place attempts could hold a skeleton — and a scheduler slot —
+ * for ~91s, and a blocked direct connection hung for the OS's TCP timeout. An attempt that times
+ * out is treated like a network failure; the budget stops retries from spending more than this in
+ * total, pauses included.
  */
 export const DERPI_ATTEMPT_DEADLINE_MS = 12_000;
 export const DERPI_TOTAL_BUDGET_MS = 25_000;
@@ -184,21 +181,15 @@ function waitForRoutePolicy(signal?: AbortSignal | null): Promise<void> {
  * resolved, that await costs a microtask; before then it is what keeps the first request of a
  * cold load off the default host while an administrator has the site pinned elsewhere.
  *
- * Failover is asymmetric by design: under a forced policy or on the PicPony relay, retry in
- * place and never change line — an admin's choice is not ours to leave, and the relay exists
- * for the visitor whose direct connection does not work. On `auto` over direct or accel, one
- * plain retry then `stepApiFailover` (the reachable cascade is direct → accel → direct with
- * cooldown; the relay step is unreachable because the relay is the default preference).
- * 429 never fails over: a rate limit is counted against the caller, so moving lines spreads
- * one visitor's limit onto everyone who shares the next one. Cancellation is not a failure:
- * retrying would re-fetch an aborted signal and announce two line switches on the `auto`
- * cascade. A 403 that carried a key is about the key — no other line answers it differently,
- * so failing over spends six requests and two snackbars on a revoked credential. 404/400 are
- * answers, not broken lines.
+ * Every line (`picpony_api`, `direct`, `third_party`) retries in place up to `MAX_ATTEMPTS` times
+ * and never silently changes origin on the client — server-side Relay origin alerts own switching
+ * the site to a `third_party` fallback. 429 never retries (rate limits surface immediately), a
+ * caller's cancellation is rethrown as it came, a 403 carrying a key is a credential failure, and
+ * 400/404 are answers rather than transport failures.
  *
  * A GET resolves only with an OK response. Every failure is an `ApiError` carrying the last
- * status, including when the ladder runs out — so a screen can tell a rate limit from an outage
- * from a missing record. The caller's own abort is rethrown as it came.
+ * status, including when retries run out — so a screen can tell a rate limit from an outage from
+ * a missing record.
  */
 export async function proxyFetch(url: string, options?: RequestInit, contentFilter?: string): Promise<Response> {
   const callerSignal = options?.signal;
@@ -208,9 +199,9 @@ export async function proxyFetch(url: string, options?: RequestInit, contentFilt
 
   const method = (options?.method ?? 'GET').toUpperCase();
   if (method !== 'GET' && method !== 'HEAD') {
-    /* A body cannot travel through a `?url=` worker; `applyApiLineToWrite` picks between
-       the two possibilities a write has. No deadline: aborting an upload does not stop the
-       server accepting it. */
+    /* A body cannot travel through the GET-only relay; `applyApiLineToWrite` picks between
+       a key-approved third-party origin and Derpibooru itself. No deadline: aborting an upload
+       does not stop the server accepting it. */
     try {
       return await fetch(applyApiLineToWrite(url), options);
     } catch (error) {
@@ -225,8 +216,6 @@ export async function proxyFetch(url: string, options?: RequestInit, contentFilt
   const startedAt = Date.now();
 
   let attempts = 0;
-  let switches = 0;
-  let directRetried = false;
   let lastError: ApiError = new ApiError('network');
 
   const remaining = () => DERPI_TOTAL_BUDGET_MS - (Date.now() - startedAt);
@@ -239,7 +228,6 @@ export async function proxyFetch(url: string, options?: RequestInit, contentFilt
 
   for (;;) {
     const line = resolveApiLine();
-    const forced = isApiForced();
     const target = buildApiLineUrl(url, line);
     const deadline = deadlineSignal(callerSignal, Math.min(DERPI_ATTEMPT_DEADLINE_MS, Math.max(remaining(), 1_000)));
 
@@ -258,9 +246,7 @@ export async function proxyFetch(url: string, options?: RequestInit, contentFilt
     } catch (err) {
       deadline.dispose();
       /* A cancellation is not a failure of anything. Retrying re-`fetch`es an already-aborted
-         signal, so the loop just burns its budget and then throws something that is no longer
-         an `AbortError` — and on the `auto` cascade it would announce two line switches
-         because the pointer left a gallery card. */
+         signal, so the loop would just burn its budget and throw something other than AbortError. */
       if (callerSignal?.aborted) throw err;
       const failure = toApiError(err, deadline.timedOut());
       if (!(failure instanceof ApiError)) throw failure;
@@ -268,30 +254,11 @@ export async function proxyFetch(url: string, options?: RequestInit, contentFilt
     }
 
     /* A 404 or a 400 is an answer, not a broken line. Only a network throw, our own timeout
-       and the statuses a proxy emits when it cannot reach its upstream are worth another go. */
-    if (status !== undefined && !API_FAILOVER_STATUSES.includes(status)) throw lastError;
+       and transient upstream/relay statuses are worth another attempt. */
+    if (status !== undefined && !API_RETRY_STATUSES.includes(status)) throw lastError;
     if (status === 403 && carriesKey) throw lastError;
 
     attempts += 1;
-
-    if (forced || line === 'picpony_api') {
-      if (attempts >= MAX_ATTEMPTS) throw lastError;
-      await pause(300 * attempts);
-      continue;
-    }
-
-    if (line === 'direct' && !directRetried) {
-      directRetried = true;
-      await pause(300);
-      continue;
-    }
-
-    if (switches < MAX_SWITCHES && remaining() > 1_000 && stepApiFailover(status)) {
-      switches += 1;
-      attempts = 0;
-      continue;
-    }
-
     if (attempts >= MAX_ATTEMPTS) throw lastError;
     await pause(300 * attempts);
   }

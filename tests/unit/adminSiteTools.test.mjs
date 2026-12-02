@@ -404,8 +404,6 @@ const mutations = [
     { rules: { search: { max: 30, window: 60, key_type: 'user' } } },
   ],
   ['releaseLock', [9], 'POST', '/admin/temporary-locks/9/release', undefined],
-  ['toggleAccelerationBan', [9, true], 'POST', '/admin/api-accel-bans', { id: 9, banned: true }],
-  ['toggleAccelerationBan', [9, false], 'POST', '/admin/api-accel-bans', { id: 9, banned: false }],
   [
     'saveAiQuota',
     [3, { enabled: false, daily_points: '0', points_per_coin: '7' }],
@@ -415,7 +413,7 @@ const mutations = [
   ],
 ];
 for (const [method, args, verb, route, body] of mutations)
-  test(`wire contract: ${method} → ${verb} ${route}${method === 'toggleAccelerationBan' || method === 'saveApiRoute' ? ` (${JSON.stringify(args.at(-1))})` : ''}`, async () => {
+  test(`wire contract: ${method} → ${verb} ${route}${method === 'saveApiRoute' ? ` (${JSON.stringify(args.at(-1))})` : ''}`, async () => {
     const f = fixture(() => ({ ok: true }));
     await f.api[method]('fixture-token', ...args);
     assert.equal(f.calls.length, 1);
@@ -626,22 +624,6 @@ test('访问统计 joins registrations and visitors by day and keeps the 30-minu
     ],
   });
 });
-test('API 加速 reads the whole ban list by cursor, and one account from its own record', async () => {
-  const f = fixture((call) =>
-    call.options.query.after === undefined
-      ? { users: [{ id: 2 }, { id: 5 }], total: 3, next_cursor: 5 }
-      : { users: [{ id: 9 }], total: 3, next_cursor: null },
-  );
-  const banned = await f.api.readAccelerationBans('fixture-token');
-  assert.deepEqual([...banned], [2, 5, 9]);
-  assert.deepEqual(
-    f.calls.map((c) => plain(c.options.query)),
-    [{ limit: 200 }, { after: 5, limit: 200 }],
-  );
-  const one = fixture(() => ({ user: { id: 9, api_accel_banned: true } }));
-  assert.equal(await one.api.readAccelerationBan('fixture-token', 9), true);
-  assert.equal(one.calls[0].path, '/admin/users/9');
-});
 test('typed reads map the handler DTOs without fallbacks', async () => {
   const quota = await fixture(() => ({
     enabled: true,
@@ -733,17 +715,17 @@ test('a probe re-sends the same body while the backend says running, and ends on
 });
 test('manual accelerator checks judge direct images by a decode and API lines by their status', async () => {
   /* The direct image probe decodes a bitmap (`probeImage`), never an opaque `fetch` (which
-     resolves on a 500 as readily as on a 200); the four API/site probes still report HTTP status. */
+     resolves on a 500 as readily as on a 200); the three API/site probes still report HTTP status. */
   const f = fixture(undefined, { fetchStatus: 503 }),
     reports = [];
   await f.api.checkServiceLines('fixture-token', new AbortController().signal, (row) => reports.push(row));
-  assert.equal(reports.length, 5);
+  assert.equal(reports.length, 4);
   assert.equal(f.images.length, 1, 'direct image reachability is decoded, not fetched');
   assert.ok(
     f.images.every((url) => /[?&]_t=\d+/.test(url)),
     'an image probe must not be answered from cache',
   );
-  assert.equal(f.fetches.length, 4);
+  assert.equal(f.fetches.length, 3);
   assert.deepEqual(
     reports.filter((r) => r.status === 'decoded').map((r) => r.name),
     ['图片直连'],
@@ -907,11 +889,18 @@ test('G2-009: a write nobody heard the answer to is outcome-unknown, held withou
   const refused = fixture(() => {
     throw refusal(refused, 403, '权限不足');
   });
-  await assert.rejects(refused.api.toggleAccelerationBan('fixture-token', 9, true), (error) => {
-    assert.doesNotMatch(error.message, /未能确认/);
-    assert.equal(error.message, '权限不足');
-    return true;
-  });
+  await assert.rejects(
+    refused.api.saveApiRoute('fixture-token', {
+      policy: 'direct',
+      third_party_urls: '',
+      third_party_pass_api_key: false,
+    }),
+    (error) => {
+      assert.doesNotMatch(error.message, /未能确认/);
+      assert.equal(error.message, '权限不足');
+      return true;
+    },
+  );
   /* The class is the catalogue's own, so `useCatalogMutation` holds it: one rule, not two. */
   const f = fixture(() => {
     throw new TypeError('offline');

@@ -491,41 +491,6 @@ export async function readStatistics(token: string, signal?: AbortSignal): Promi
   };
 }
 
-// ---- 开发者 -------------------------------------------------------------------
-
-/** Every account barred from API acceleration (`GET /admin/api-accel-bans`, an id cursor). */
-export async function readAccelerationBans(token: string, signal?: AbortSignal): Promise<Set<number>> {
-  const banned = new Set<number>();
-  let after: number | undefined;
-  for (let n = 0; n < 500; n += 1) {
-    const d = await api<{ users: { id: number }[]; total: number; next_cursor: number | null }>(
-      'GET',
-      '/admin/api-accel-bans',
-      { token, signal, ...READ, query: { after, limit: 200 } },
-    );
-    for (const u of d.users) banned.add(u.id);
-    if (d.next_cursor == null) break;
-    after = d.next_cursor;
-  }
-  return banned;
-}
-/** One account's flag, re-read from `GET /admin/users/{id}`. */
-export async function readAccelerationBan(token: string, target: number, signal?: AbortSignal): Promise<boolean> {
-  return (
-    await api<{ user: { api_accel_banned: boolean } }>('GET', `/admin/users/${seg(id(target))}`, {
-      token,
-      signal,
-      ...READ,
-    })
-  ).user.api_accel_banned;
-}
-/** Answers `{ id, banned }`. */
-export const toggleAccelerationBan = (token: string, target: number, banned: boolean) =>
-  write<{ id: number; banned: boolean }>(token, 'POST', '/admin/api-accel-bans', {
-    id: id(target),
-    banned,
-  });
-
 // ---- 文本翻译（Azure） -----------------------------------------------------------
 
 /** `GET /admin/text-translation`: the saved settings; the key only as `has_key` and its mask. */
@@ -878,7 +843,6 @@ export async function checkServiceLines(token: string, signal: AbortSignal, repo
   const probes: (
     { name: string; url: string; image: true } | { name: string; url: string; opaque: boolean; image?: false }
   )[] = [
-    { name: 'API 加速服务器', url: buildApiLineUrl(url, 'api_accel'), opaque: true },
     { name: '图库 API 直连', url, opaque: true },
     { name: 'PicPony API 中转', url: buildApiLineUrl(url, 'picpony_api'), opaque: false },
     { name: '图片直连', url: IMAGE_PROBE_URL, image: true },

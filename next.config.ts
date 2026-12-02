@@ -20,9 +20,8 @@ const BUILD_ID = process.env.NEXT_PUBLIC_BUILD_ID ?? Date.now().toString(36);
  * another type; `strict-origin-when-cross-origin` sends other sites the origin only (what
  * browsers default to, stated so an older one cannot leak a full URL with a query in it).
  *
- * Deliberately not a full CSP: the app talks to `derpicdn.net`, Derpibooru API /
- * `picponyapi.147052.xyz`, the relay and reCAPTCHA, and a policy that drifts from that list fails
- * as broken pictures and a dead sign-in.
+ * Deliberately not a full CSP: the app talks to `derpicdn.net`, Derpibooru API, the relay and
+ * reCAPTCHA, and a policy that drifts from that list fails as broken pictures and a dead sign-in.
  */
 const SECURITY_HEADERS = [
   { key: 'Content-Security-Policy', value: "frame-ancestors 'self'" },

@@ -240,7 +240,7 @@ function escapePhilomenaTerm(tag: string): string {
  * 一次拿回一批标签的收录量，键为小写标签名；没查到的标签不在返回的 map 里。
  *
  * 走常规 `proxyFetch`，与老前端不同：老前端对该查询显式 `directOnly`，但直连
- * 未必通——加速服务器默认开着正是为此，直连专用意味着连不上的用户永远看不到计数。
+ * 未必通——PicPony API 中转默认开着正是为此，直连专用意味着连不上的用户永远看不到计数。
  */
 export async function getDerpiTagCounts(tags: string[], signal?: AbortSignal): Promise<Record<string, number>> {
   if (tags.length === 0) return {};

@@ -625,7 +625,7 @@ test('relay passes an upstream client error through as its status, never its bod
     const text = await response.text();
     assert.equal(text.includes(body), false, 'the upstream body is not served');
   }
-  /* A server error in a non-JSON body is still a bad line, which `proxyFetch` fails over from. */
+  /* A server error in a non-JSON body is still a bad upstream response that `proxyFetch` retries. */
   env.setFetch(
     async () => new Response('<html>down</html>', { status: 503, headers: { 'Content-Type': 'text/html' } }),
   );
@@ -1038,7 +1038,7 @@ test('third-party key forwarding honors policy and an older policy refresh canno
   await latest;
   first.resolve(
     json({
-      policy: { api_policy: 'api_accel', third_party_url: null },
+      policy: { api_policy: 'picpony_api', third_party_url: null },
       revision: 2,
     }),
   );

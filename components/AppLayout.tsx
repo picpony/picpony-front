@@ -111,8 +111,7 @@ import {
   useMediaQuery,
   useSession,
 } from '@/lib/hooks';
-import { ensureRoutePolicy, setLineNotifier } from '@/lib/route';
-import { showToast } from '@/components/Toast';
+import { ensureRoutePolicy } from '@/lib/route';
 import { cn, runWhenIdle } from '@/lib/utils';
 import { COOKIE_KEYS, LS_KEYS, MEDIA } from '@/lib/constants';
 import { hasModalLayer, skipCoveredTabStops, useOverlayLayer, useScrollLock } from '@/lib/overlay';
@@ -772,12 +771,8 @@ export default function AppLayout({
      (see `recoverCustomPalette`); nothing happens, and nothing loads, otherwise. */
   useEffect(() => recoverCustomPalette(), []);
 
-  /* The request line's two shell-level chores: `setLineNotifier` is a seam (a line that
-     switches under you has to say so, but `lib/route.ts` must not reach into
-     `components/`), and `ensureRoutePolicy` is kicked here only to overlap the fetch
-     with the first render. */
+  /* Kick `ensureRoutePolicy` from the shell so any fallback fetch overlaps the first render. */
   useEffect(() => {
-    setLineNotifier((message, tone) => showToast(message, tone));
     void ensureRoutePolicy();
   }, []);
 

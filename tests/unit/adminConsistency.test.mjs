@@ -137,7 +137,6 @@ const detailOf = (user) => ({
   race: '',
   birthday: null,
   active_sessions: 0,
-  api_accel_banned: false,
   badges: [],
   account_revision: 3,
   upstream_credential: { revision: 2, has_key: false, key_hint: null, state: 'unbound' },

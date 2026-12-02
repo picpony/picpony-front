@@ -69,12 +69,13 @@ const INITIAL = { ready: false, api: '直连', apiForced: false };
 
 /**
  * 性能与加速. The API line in force is not only this user's business: an administrator can pin
- * the whole site (`lib/route.ts`). When pinned, the API switches hide and the section says who
+ * the whole site (`lib/route.ts`). When pinned, the API switch hides and the section says who
  * decided; 当前线路 still reports what is in use, and 重新检测 re-reads the policy either way.
  *
- * Subscribed rather than read once, because a failover can move the line while this is open; state
- * plus an effect rather than `useSyncExternalStore`, whose client snapshot is read during hydration
- * and would report the device's real line against server HTML built from the SSR fallback.
+ * Subscribed rather than read once, because a policy refresh or preference change can move the
+ * line while this is open; state plus an effect rather than `useSyncExternalStore`, whose client
+ * snapshot is read during hydration and would report the device's real line against server HTML
+ * built from the SSR fallback.
  */
 export default function LinesSection() {
   const [lines, setLines] = useState(INITIAL);
@@ -92,7 +93,6 @@ export default function LinesSection() {
   }, []);
   const [refreshing, setRefreshing] = useState(false);
 
-  const apiAccel = useSyncedSetting('useApiAccel');
   const relay = useSyncedSetting('useHongKongRelay');
   const gallerySize = useGalleryImageSize();
   const detailSize = useDetailImageSize();
@@ -119,8 +119,8 @@ export default function LinesSection() {
         </Button>
       }
     >
-      {/* Which line is actually in use — not always what the switches say: an administrator can
-          pin one, and a failover can move it mid-session. The row reports; the switches ask. */}
+      {/* Which line is actually in use — not always what the switch says: an administrator can
+          pin one, and a policy refresh can update it mid-session. The row reports; the switch asks. */}
       <SettingsRow
         label="当前线路"
         badge={
@@ -133,24 +133,12 @@ export default function LinesSection() {
         supporting={lines.ready ? `API：${lines.api}` : '检测中…'}
       />
       {!lines.apiForced && (
-        <>
-          <SwitchRow
-            label="启用 PicPony API"
-            description="通过 PicPony 中转访问 Derpibooru，直连不通时的首选线路"
-            checked={relay}
-            onChange={(on) => changeSyncedSetting('useHongKongRelay', on)}
-          />
-          {/* Disabled while the relay is on rather than hidden: with the relay preferred this has
-              nothing left to select, and a vanished row would have to be rediscovered. No API-key
-              gate (a divergence from the original front end): the accel line needs no credential. */}
-          <SwitchRow
-            label="启用 API 加速"
-            description={relay ? '已优先使用 PicPony API，关闭后此项可选' : '通过备用 API 代理提升请求稳定性'}
-            checked={apiAccel}
-            onChange={(on) => changeSyncedSetting('useApiAccel', on)}
-            disabled={relay}
-          />
-        </>
+        <SwitchRow
+          label="启用 PicPony API"
+          description="通过 PicPony 中转访问 Derpibooru，关闭则直连原站"
+          checked={relay}
+          onChange={(on) => changeSyncedSetting('useHongKongRelay', on)}
+        />
       )}
       {/* Device-local image clarity presets: stay visible even when an admin pins request lines,
           and stay off cloud sync so a phone and a desktop can hold independent choices. */}

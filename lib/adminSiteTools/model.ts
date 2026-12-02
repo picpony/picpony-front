@@ -209,7 +209,6 @@ export const apiRouteFields: FieldSpec[] = [
     options: [
       { value: 'auto', label: '按用户设置' },
       { value: 'direct', label: '直连' },
-      { value: 'api_accel', label: 'API 加速' },
       { value: 'picpony_api', label: 'PicPony API' },
       { value: 'third_party', label: '第三方线路' },
     ],

@@ -18,9 +18,9 @@ export interface AdminUsers {
 
 /**
  * Every account, read once for every panel that shows any of it: 用户管理 the accounts, 经验与金币
- * the same rows' two figures, 开发者's API 加速 table their names. It was a resource per panel —
- * three reads in one visit, each with its own invalidation, so a write in one left the others stale
- * (G4-020, G2-019). Each panel shapes the rows itself (`useAdminSelect`).
+ * the same rows' two figures. It was a resource per panel — two reads in one visit, each with its
+ * own invalidation, so a write in one left the other stale (G4-020, G2-019). Each panel shapes the
+ * rows itself (`useAdminSelect`).
  */
 export const usersQuery = defineAdminQuery<AdminUsers>('users', async (token, signal) => ({
   rows: await adminApi.adminGetUsers(token, signal),

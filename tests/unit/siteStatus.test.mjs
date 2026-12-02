@@ -269,7 +269,7 @@ test('a route save preserves untouched API fields and defeats an old in-flight p
   route.applySavedRoutePolicy({ global_api_route_policy: 'picpony_api' });
   release(
     Response.json({
-      policy: { api_policy: 'api_accel', third_party_url: null },
+      policy: { api_policy: 'direct', third_party_url: null },
       revision: 2,
     }),
   );

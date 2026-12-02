@@ -68,7 +68,6 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const API_PATTERNS = [
   { label: 'derpi', test: (u) => /(^|\.)(derpibooru\.org|trixiebooru\.org)$/.test(u.hostname) },
-  { label: 'accel', test: (u) => u.hostname === 'picponyapi.147052.xyz' },
   { label: 'picpony', test: (u) => isPicponyApi(u) && !isPicponyMedia(u) },
   { label: 'relay', test: (u) => u.pathname === '/api/relay' },
   { label: 'searchapi', test: (u) => u.pathname.startsWith('/api/search/') },
@@ -99,7 +98,7 @@ function classify(rawUrl) {
 function requestName(entry, method = 'GET') {
   const { url, label } = entry;
   if (label === 'picpony') return opOf(method, url.href) ?? `${method} ${url.pathname}`;
-  if (label === 'relay' || label === 'accel') {
+  if (label === 'relay') {
     const inner = url.searchParams.get('url');
     if (inner) {
       try {

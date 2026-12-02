@@ -17,13 +17,6 @@ export const SITE_HOSTS: ReadonlySet<string> = new Set([
 export const DERPIBOORU_API_BASE = 'https://trixiebooru.org/api/v1/json';
 
 /**
- * The `api_accel` line: a Cloudflare Worker that fetches a Derpibooru URL for you —
- * one of the four API lines in `lib/route.ts`. It answers `GET`/`HEAD`/`OPTIONS`
- * only, so a POST to Derpibooru can never be wrapped in it.
- */
-export const PROXY_API_BASE = 'https://picponyapi.147052.xyz/?url=';
-
-/**
  * The `picpony_api` line, and the path our own handler answers on. The upstream
  * enforces an `Origin` allowlist of `picpony.top` / `www.picpony.top` and 403s
  * everything else, so the browser cannot reach it at all — `app/api/relay/route.ts`
@@ -54,8 +47,7 @@ export const LS_KEYS = {
   banAnthro: 'trixie_ban_anthro',
   banDiscomfort: 'trixie_ban_discomfort',
   onlyPony: 'trixie_only_pony',
-  /* The two API line preferences — `lib/route.ts` owns resolution and failover. */
-  useApiAccel: 'picpony_api_accel',
+  /* The API line preference — `lib/route.ts` owns resolution. */
   useHongKongRelay: 'picpony_hk_relay',
   homeSort: 'picpony_default_home_sort',
   searchSort: 'picpony_default_search_sort',

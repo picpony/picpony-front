@@ -98,8 +98,6 @@ export interface AdminUserDetail extends AdminUserRow {
   race: string;
   birthday: string | null;
   active_sessions: number;
-  /** Barred from API acceleration (`POST /admin/api-accel-bans`). */
-  api_accel_banned: boolean;
   upstream_credential: AdminCredential;
   badges: AdminUserBadgeRow[];
 }

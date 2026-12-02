@@ -89,7 +89,7 @@ def image_record(image_id):
 
 
 def unwrap(raw, base='http://127.0.0.1'):
-    """Unwrap a `?url=` relay, API-accel, or `/_next/image` parameter to its target URL."""
+    """Unwrap a `?url=` relay or `/_next/image` parameter to its target URL."""
     parsed = urllib.parse.urlparse(raw)
     inner = urllib.parse.parse_qs(parsed.query).get('url', [None])[0]
     if not inner:

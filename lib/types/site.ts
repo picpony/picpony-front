@@ -24,7 +24,7 @@ export interface MaintenanceState {
  */
 export interface WebsiteRoutingPolicy {
   policy: {
-    /** `auto` | `direct` | `api_accel` | `picpony_api` | `third_party` */
+    /** `auto` | `direct` | `picpony_api` | `third_party` */
     api_policy: string;
     third_party_url: string | null;
     /** Whether the visitor's own Derpibooru key is forwarded to the third-party line. */
@@ -44,7 +44,7 @@ export interface WebsiteRoutingPolicy {
  * are separate resources.
  */
 export interface SiteStatusResponse {
-  /** `auto` | `direct` | `api_accel` | `picpony_api` | `third_party` */
+  /** `auto` | `direct` | `picpony_api` | `third_party` */
   global_api_route_policy?: string;
   /** Only meaningful when the policy is `third_party`; validated before use. */
   global_api_third_party_url?: string;

@@ -645,7 +645,7 @@ test("P4-F7: a share card's thumbnail is drawn only from Derpibooru's hosts", ()
   const real = 'https://derpicdn.net/img/2026/1/1/123/small.png';
   assert.equal(text.shareThumbSrc(real), real);
   for (const hostile of [
-    `https://picponyapi.147052.xyz/?url=${encodeURIComponent(real)}`,
+    `https://proxy.example/?url=${encodeURIComponent(real)}`,
     `https://147052.xyz/?url=${encodeURIComponent(real)}`,
     `https://wsrv.nl/?url=${encodeURIComponent(real)}`,
     'https://tracker.example/pixel.gif',
