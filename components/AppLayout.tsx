@@ -1467,6 +1467,16 @@ export default function AppLayout({
                       <div className="text-body-s">
                         <p>© 2026 PicPony. All rights reserved. @黄昏夜雨</p>
                         <p>本站为 Derpibooru 第三方镜像站点</p>
+                        <p>
+                          <a
+                            href="https://github.com/picpony"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="touch-target rounded-xs transition-ui focus-visible:outline-hidden hover:text-on-surface hover:underline focus-visible:ring-2 focus-ring"
+                          >
+                            在 GitHub 查看源代码
+                          </a>
+                        </p>
                       </div>
                     </footer>
                   </div>
