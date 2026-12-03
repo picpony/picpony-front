@@ -33,6 +33,7 @@ Exact versions and script definitions are in [package.json](package.json).
 | `bun run check` | Before every commit: whitespace, Prettier, lint, types, unit suites and generated-output checks |
 | `bun run architecture:check` | After changing import directions between `lib/`, `components/` and `app/` |
 | `bun run colors:write`, `bun run motion:write`, `bun run emoji:write`, `bun run icons:write` | Regenerate owned output; never hand-edit it (`colors`, `motion`, `emoji`, `icons` run read-only checks) |
+| `bun run readme:screenshots` | After `bun run build` to regenerate `assets/readme/{showcase,detail,themes}.webp` from live captures |
 | `bun run test:hero`, `bun run test:overlays` | After changing image detail, Hero or overlays |
 | `bun run compat:audit` | After `bun run build` to verify emitted CSS/JS and inline boot scripts against Chrome 109, Firefox 115 ESR and Safari 16.4 |
 | `bun run test:compat`, `bun run test:motion` | Browser-floor compatibility (Chrome 109 / Firefox 115 / Safari 16.4, including JS-fallback emulation and `PICPONY_ENGINE`) and motion browser regressions |

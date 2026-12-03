@@ -16,8 +16,8 @@ PicPony 是小马图片浏览与社区站点的前端。图库、论坛与个人
 <p align="center">
   <img src="./assets/readme/showcase.webp" width="100%" alt="PicPony 桌面与手机首页：顶部为近日推荐，下方为瀑布流图库。">
   <img src="./assets/readme/detail.webp" width="100%" alt="桌面与手机上的图片详情页。">
-  <img src="./assets/readme/themes.webp" width="100%" alt="暮光闪闪、小蝶、瑞瑞、天琴与云宝黛西主题。">
-  <img src="./assets/readme/features.svg" width="100%" alt="以图搜图、中文标签、论坛、收藏夹、标签订阅、彩彩 AI、内容分级、线路加速与 PWA。">
+  <img src="./assets/readme/themes.webp" width="100%" alt="十一种内置主题配色（十套角色主题与动态「天空」，支持从图片取色），展示暮光闪闪、小蝶、瑞瑞、天琴与云宝黛西主题。">
+  <img src="./assets/readme/features.svg" width="100%" alt="以图搜图、中文标签、论坛、收藏夹、标签订阅、彩彩 AI、内容分级、线路与画质及 PWA。">
 </p>
 
 </details>
@@ -54,7 +54,7 @@ bun run dev
 | 界面 | React 19、TypeScript 5.9、Tailwind CSS 4 |
 | 设计系统 | Material 3，配色由 `@material/material-color-utilities` 生成 |
 | 动效 | GSAP、共享弹簧系统、Lottie |
-| 富文本 | remark / rehype、`rehype-sanitize`、wangEditor |
+| 富文本 | remark / rehype、`rehype-sanitize`、Tiptap |
 | 图片 | `sharp` 服务端优化、Service Worker 缓存 |
 
 目录职责与修改入口见[架构导读](docs/architecture-guide.md)。
@@ -97,7 +97,7 @@ node server.js
 
 部署新版 `picpony-front` 到测试环境后：
 
-1. 移除临时覆盖 `/robots.txt` 的 Nginx 配置（`robots.conf`），改由内置 [app/robots.ts](app/robots.ts) 提供规则（已包含 `/_next/image` 及内部路径限制）。
+1. 移除临时覆盖 `/robots.txt` 的 Nginx 配置（`robots.conf`），改由内置 [app/robots.ts](app/robots.ts) 提供规则（已包含 `/_next/image` 及内部路径限制，并放行 `/s/` 与 `/api/v1/share-links/` 分享预览抓取）。
 2. 确认流量完全切换至 `/api/*` 后，收紧对应 WAF 路径放行规则，移除旧路径兼容别名（`/relay`、`/upload/submit`、`/search-api/*`）。
 3. 明确以图搜图（`/api/search/*` 转发至后端 `/search-api/*`）方案：若继续提供服务，在后端入口补齐上游代理；若已下线，则移除前端入口。
 

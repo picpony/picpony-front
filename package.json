@@ -34,6 +34,7 @@
     "icons": "node scripts/gen/pwaIcons.mjs",
     "icons:write": "node scripts/gen/pwaIcons.mjs --write",
     "hero:path": "node scripts/gen/heroPath.mjs",
+    "readme:screenshots": "node scripts/gen/readmeScreenshots.mjs",
     "test": "node --test \"tests/unit/*.test.mjs\"",
     "test:primitives": "node tests/browser/primitives.mjs",
     "test:presence": "node tests/browser/presenceFocus.mjs",
