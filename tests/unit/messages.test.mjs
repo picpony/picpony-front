@@ -161,6 +161,35 @@ test('notificationTokens turns canonical bare Rust notification paths into inter
   }
 });
 
+test('remarkNotificationLinks makes a notification’s bare in-app paths links inside Markdown, and leaves a link alone', () => {
+  const tree = {
+    type: 'root',
+    children: [
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'text', value: '用户 #42 回复或提及了你：' },
+          { type: 'strong', children: [{ type: 'text', value: '/forum/100#reply-55' }] },
+          { type: 'link', url: 'https://example.com', children: [{ type: 'text', value: '/pic/42#comment-99' }] },
+          { type: 'inlineCode', value: '/subscriptions' },
+        ],
+      },
+    ],
+  };
+  text.remarkNotificationLinks()(tree);
+  assert.deepEqual(tree.children[0].children, [
+    { type: 'text', value: '用户 #42 回复或提及了你：' },
+    {
+      type: 'strong',
+      children: [
+        { type: 'link', url: '/forum/100#reply-55', children: [{ type: 'text', value: '/forum/100#reply-55' }] },
+      ],
+    },
+    { type: 'link', url: 'https://example.com', children: [{ type: 'text', value: '/pic/42#comment-99' }] },
+    { type: 'inlineCode', value: '/subscriptions' },
+  ]);
+});
+
 test('emoji markers draw as pictures; a marker naming no picture stays text', () => {
   const name = PONY_EMOJI[0].name;
   const tokens = text.messageTokens(`你好$emoji_${name}$$emoji_nosuchface$`, ORIGIN);

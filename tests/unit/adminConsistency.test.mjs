@@ -783,10 +783,7 @@ test('notification failure retains the broadcast draft and HTTP errors cannot an
   assert.equal(audience('all').props.checked, false, 'a broadcast is never the default audience');
   assert.equal(audience('user').props.checked, false);
   change(input(fx.render(), 'label', '通知标题'), ' 标题 ');
-  change(
-    find(fx.render(), (node) => node.type === '@/components/Input:Textarea'),
-    ' 正文 ',
-  );
+  byType(fx.render(), 'MarkdownEditor').props.onChange(' 正文 ');
   adminForm(fx.render()).props.onSubmit();
   assert.equal(requests.length, 0, 'no audience chosen, nothing sent');
   assert.ok(find(fx.render(), (node) => node.props?.id === 'notifications-audience-error'));
@@ -853,10 +850,7 @@ test('a notification to one user names the recipient in its confirm and sends th
   assert.equal(field.props.helper, '将发送给「小马」');
   assert.equal(fx.reads.filter((read) => read.name === 'user-profile' && read.args !== SKIP).at(-1).args.id, '42');
   change(input(fx.render(), 'label', '通知标题'), '审核通过');
-  change(
-    find(fx.render(), (node) => node.type === '@/components/Input:Textarea'),
-    '您的稿件已通过',
-  );
+  byType(fx.render(), 'MarkdownEditor').props.onChange('您的稿件已通过');
   find(fx.render(), (node) => node.type === '@/components/ToggleSwitch:default').props.onChange(true);
   adminForm(fx.render()).props.onSubmit();
   assert.deepEqual(fx.asked.at(-1), {

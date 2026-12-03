@@ -3,7 +3,7 @@
    `app/globals.css`, so the editing area and the published post read the same. */
 @layer components {
   .rich-text-editor {
-    --editor-tool-size: max(40px, var(--touch-floor));
+    --editor-tool-size: max(32px, var(--touch-floor));
     isolation: isolate;
     border-color: var(--md-sys-color-outline);
     outline: 2px solid transparent;
@@ -80,7 +80,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 2px;
-    padding: 6px;
+    padding: 4px;
     border-radius: calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px) 0 0;
     font-size: var(--text-label-l);
     font-weight: var(--text-label-l--font-weight);
@@ -96,7 +96,7 @@
     gap: 4px;
     height: var(--editor-tool-size);
     min-width: var(--editor-tool-size);
-    padding: 0 8px;
+    padding: 0 6px;
     border: 0;
     border-radius: calc(var(--editor-tool-size) / 2);
     background: transparent;
@@ -129,7 +129,7 @@
 
   .rich-text-editor [data-toolbar-toggle] {
     flex-shrink: 0;
-    margin: 6px 6px 6px 0;
+    margin: 4px 4px 4px 0;
   }
 
   .rich-text-editor [data-toolbar-tool][aria-pressed='true'],
@@ -149,9 +149,9 @@
 
   .rich-text-editor [data-toolbar-divider] {
     width: 1px;
-    height: 24px;
+    height: 20px;
     align-self: center;
-    margin: 0 4px;
+    margin: 0 2px;
     background-color: var(--md-sys-color-outline-variant);
   }
 

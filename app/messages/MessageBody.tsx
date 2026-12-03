@@ -4,8 +4,9 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { Fragment, type ReactNode } from 'react';
 import { parseShare } from '@/lib/api/messages';
-import { messageTokens, notificationTokens, type MessageToken } from './messageText';
+import { messageTokens, remarkNotificationLinks, type MessageToken } from './messageText';
 import ShareCard from './ShareCard';
+import MarkdownRenderer from '@/components/MarkdownRenderer';
 
 /** A run of tokens as inline content: text, links and emoji pictures. */
 export function MessageTokens({ tokens }: { tokens: readonly MessageToken[] }) {
@@ -89,8 +90,9 @@ export function renderMessageBody(content: string, own: boolean): { attachment: 
   return { attachment: false, node: <MessageTokens tokens={tokens} /> };
 }
 
-/** A notification's body: its URLs and canonical in-app paths clickable, its line breaks kept. */
+const NOTIFICATION_PLUGINS = [remarkNotificationLinks];
+
+/** A notification's body: Markdown, with its bare URLs and canonical in-app paths clickable too. */
 export function NotificationBody({ content }: { content: string }) {
-  const origin = typeof window === 'undefined' ? undefined : window.location.origin;
-  return <MessageTokens tokens={notificationTokens(content, origin)} />;
+  return <MarkdownRenderer content={content} remarkPlugins={NOTIFICATION_PLUGINS} />;
 }

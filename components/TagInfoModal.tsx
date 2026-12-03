@@ -12,6 +12,7 @@ import { Textarea } from '@/components/Input';
 import { showToast } from '@/components/Toast';
 import { useAuthModal } from '@/components/AuthModal';
 import FollowHeight from '@/components/FollowHeight';
+import MarkdownRenderer from '@/components/MarkdownRenderer';
 import SubscribeButton from '@/components/subscriptions/SubscribeButton';
 import { submitTagFeedback } from '@/lib/api/picpony';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
@@ -278,9 +279,9 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
               {entry.description && (
                 <div>
                   <p className="text-label-m text-on-surface-variant">标签简介</p>
-                  <p className="mt-1 whitespace-pre-wrap text-body-m text-on-surface wrap-anywhere">
-                    {entry.description}
-                  </p>
+                  <div className="mt-1 text-body-m text-on-surface">
+                    <MarkdownRenderer content={entry.description} />
+                  </div>
                 </div>
               )}
               {entry.category && (

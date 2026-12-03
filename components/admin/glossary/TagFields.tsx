@@ -3,7 +3,8 @@
 import { MdArrowDownward } from 'react-icons/md';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
-import { Input, Textarea } from '@/components/Input';
+import { Input } from '@/components/Input';
+import MarkdownEditor from '@/components/MarkdownEditor';
 import Select from '@/components/Select';
 import ToggleSwitch from '@/components/ToggleSwitch';
 import { FormGrid } from '../AdminForm';
@@ -74,16 +75,22 @@ export default function TagFields({
         helper="第一个是主译名，其余为别名，用逗号分隔"
         onChange={(event) => onChange({ translations: event.target.value })}
       />
-      <Textarea
-        id={`${prefix}-description`}
-        label="标签简介"
-        rows={3}
-        className="resize-none"
-        value={form.description}
-        readOnly={busy}
-        placeholder="例如：该角色首次登场于第一季…"
-        onChange={(event) => onChange({ description: event.target.value })}
-      />
+      {/* Markdown, rendered by `MarkdownRenderer` wherever the entry is read. */}
+      <div>
+        <p className="mb-2 text-body-m text-on-surface">标签简介</p>
+        <MarkdownEditor
+          size="compact"
+          label="标签简介"
+          describedBy={`${prefix}-description-helper`}
+          value={form.description}
+          disabled={busy}
+          placeholder="例如：该角色首次登场于第一季…"
+          onChange={(description) => onChange({ description })}
+        />
+        <p id={`${prefix}-description-helper`} className="mt-1 text-body-s text-on-surface-variant">
+          支持 Markdown 格式
+        </p>
+      </div>
       {/* 限制级 (review P6-O6) — the one mark the backend's dictionary row keeps (`restricted`). */}
       {form.flags && (
         <ToggleSwitch

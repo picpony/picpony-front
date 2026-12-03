@@ -61,3 +61,28 @@ export function richTextExtensions(placeholder: () => string) {
     Placeholder.configure({ placeholder }),
   ];
 }
+
+/**
+ * The Markdown editor's schema: what `MarkdownRenderer` renders and `lib/markdown.ts` can write
+ * back — headings, lists, quotes, code, links, images and tables — and none of the marks Markdown
+ * has no form for (colour, alignment, underline).
+ */
+export function markdownExtensions(placeholder: () => string) {
+  return [
+    StarterKit.configure({
+      heading: { levels: [2, 3] },
+      underline: false,
+      link: {
+        openOnClick: false,
+        autolink: true,
+        defaultProtocol: 'https',
+        HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' },
+      },
+    }),
+    Image.configure({ inline: false, allowBase64: false }),
+    TableKit.configure({
+      table: { renderWrapper: true, resizable: false, lastColumnResizable: false },
+    }),
+    Placeholder.configure({ placeholder }),
+  ];
+}

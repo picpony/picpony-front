@@ -164,6 +164,36 @@ export function notificationTokens(content: string, origin?: string): MessageTok
   return linkify(content, origin, { allowAppPaths: true });
 }
 
+/** An mdast node, as far as the linkifier reads one. */
+interface MarkdownNode {
+  type: string;
+  value?: string;
+  children?: MarkdownNode[];
+}
+
+/**
+ * A remark plugin for a notification's Markdown body: the URLs and canonical in-app paths of its
+ * running text become links — what `notificationTokens` finds — so 「/forum/100#reply-55」 stays
+ * clickable now that the body is Markdown. Text already inside a link is left alone.
+ */
+export function remarkNotificationLinks() {
+  const walk = (node: MarkdownNode) => {
+    if (node.type === 'link' || !node.children) return;
+    node.children = node.children.flatMap((child) => {
+      if (child.type !== 'text') {
+        walk(child);
+        return [child];
+      }
+      return notificationTokens(child.value ?? '').map((token) =>
+        token.type === 'link'
+          ? { type: 'link', url: token.href, children: [{ type: 'text', value: token.text }] }
+          : { type: 'text', value: 'text' in token ? token.text : '' },
+      );
+    });
+  };
+  return (tree: MarkdownNode) => walk(tree);
+}
+
 /** Text into text, emoji and link tokens. */
 function plainTokens(text: string, origin?: string): MessageToken[] {
   const tokens: MessageToken[] = [];

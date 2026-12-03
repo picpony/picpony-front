@@ -1288,7 +1288,7 @@ test('AnnouncementModal formats RFC3339 announcement timestamps instead of print
       '@/lib/constants': { LS_KEYS: { readAnnouncementVersion: 'read_announcement_version' } },
       '@/lib/format': format,
       '@/lib/overlay': { isScreenQuiet: () => true, subscribeScreenQuiet: () => () => {} },
-      '@/lib/overlayScrollbar': { useRichTextScrollbars() {} },
+      './AnnouncementBody': { default: 'AnnouncementBody' },
       '@/lib/utils': {
         runWhenIdle: (fn) => {
           fn();
@@ -1344,7 +1344,7 @@ test('AnnouncementModal forwards saved readAnnouncementVersion as skipVersion to
       '@/lib/constants': { LS_KEYS: { readAnnouncementVersion: 'read_announcement_version' } },
       '@/lib/format': format,
       '@/lib/overlay': { isScreenQuiet: () => true, subscribeScreenQuiet: () => () => {} },
-      '@/lib/overlayScrollbar': { useRichTextScrollbars() {} },
+      './AnnouncementBody': { default: 'AnnouncementBody' },
       '@/lib/utils': {
         runWhenIdle: (fn) => {
           fn();
@@ -1366,6 +1366,31 @@ test('AnnouncementModal forwards saved readAnnouncementVersion as skipVersion to
   assert.equal(after.props.isOpen, false);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].options?.skipVersion, 'v2.4.0');
+  hooks.dispose();
+});
+
+test('AnnouncementBody renders Markdown through the shared renderer and HTML written before as it was', async () => {
+  const hooks = createReactHarness();
+  const scrolled = [];
+  const isLegacyAnnouncementHtml = (content) => /<(?:br|p|b)\b/i.test(content);
+  const { default: AnnouncementBody } = load(
+    'components/AnnouncementBody.tsx',
+    {
+      ...hooks.dependencies,
+      '@/components/MarkdownRenderer': { default: 'MarkdownRenderer' },
+      '@/lib/api/picpony': { isLegacyAnnouncementHtml },
+      '@/lib/overlayScrollbar': { useRichTextScrollbars: (_ref, key) => scrolled.push(key) },
+    },
+    {},
+  );
+  const markdown = '## 更新\n\n- **新增** [链接](https://example.com)';
+  const rendered = AnnouncementBody({ content: markdown });
+  assert.equal(rendered.type, 'MarkdownRenderer', 'a Markdown body is the shared renderer');
+  assert.equal(rendered.props.content, markdown, 'as written, for the renderer to sanitise');
+  const html = '<p>旧公告<br><b>保留</b></p>';
+  const legacy = AnnouncementBody({ content: html });
+  assert.equal(legacy.props.dangerouslySetInnerHTML.__html, html, 'an HTML body is rendered as it was');
+  assert.deepEqual(scrolled, [null, html], 'only the HTML path mounts the rich-text scrollbars');
   hooks.dispose();
 });
 

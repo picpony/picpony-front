@@ -1,9 +1,12 @@
 'use client';
 
 import { lazy, Suspense } from 'react';
+import type { PluggableList } from 'unified';
 
 /**
- * A Markdown text — a Derpibooru description or comment, a tag's description.
+ * A Markdown text — a Derpibooru description or comment, a tag's description, an announcement's
+ * or a notice's body. `remarkPlugins` is for a text whose own words must still mean something —
+ * a notification's in-app paths, kept clickable (`remarkNotificationLinks`).
  *
  * **The renderer is loaded where a Markdown text is on screen, and nowhere else** (R12-005). It
  * was a static import, so its ~28KB brotli (remark, micromark, the sanitiser) was in the first
@@ -29,10 +32,16 @@ function Placeholder({ content }: { content: string }) {
   );
 }
 
-export default function MarkdownRenderer({ content }: { content: string }) {
+interface MarkdownRendererProps {
+  content: string;
+  /** Extra remark plugins, after GFM and the hard breaks. */
+  remarkPlugins?: PluggableList;
+}
+
+export default function MarkdownRenderer({ content, remarkPlugins }: MarkdownRendererProps) {
   return (
     <Suspense fallback={<Placeholder content={content} />}>
-      <MarkdownDocument content={content} />
+      <MarkdownDocument content={content} remarkPlugins={remarkPlugins} />
     </Suspense>
   );
 }

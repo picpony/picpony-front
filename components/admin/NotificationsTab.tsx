@@ -7,7 +7,8 @@ import Button from '@/components/Button';
 import Collapse from '@/components/Collapse';
 import DataTable, { type Column } from '@/components/DataTable';
 import IconButton from '@/components/IconButton';
-import { Input, Textarea } from '@/components/Input';
+import { Input } from '@/components/Input';
+import MarkdownEditor from '@/components/MarkdownEditor';
 import Radio from '@/components/Radio';
 import SearchInput from '@/components/SearchInput';
 import SectionHeading from '@/components/SectionHeading';
@@ -345,19 +346,29 @@ ${currentPage}`,
             clear('title');
           }}
         />
-        <Textarea
-          label="通知正文"
-          rows={4}
-          className="resize-none"
-          value={content}
-          readOnly={sending}
-          error={errors.content}
-          placeholder="通知的详细内容…"
-          onChange={(event) => {
-            setContent(event.target.value);
-            clear('content');
-          }}
-        />
+        <div>
+          <p id="notification-content-label" className="mb-2 text-body-m text-on-surface">
+            通知正文
+          </p>
+          <MarkdownEditor
+            size="compact"
+            label="通知正文"
+            value={content}
+            disabled={sending}
+            invalid={Boolean(errors.content)}
+            describedBy={errors.content ? 'notification-content-error' : 'notification-content-label'}
+            placeholder="通知的详细内容…"
+            onChange={(next) => {
+              setContent(next);
+              clear('content');
+            }}
+          />
+          {errors.content && (
+            <p id="notification-content-error" role="alert" className="mt-2 text-body-s text-error">
+              {errors.content}
+            </p>
+          )}
+        </div>
         <ToggleSwitch
           layout="row"
           checked={important}

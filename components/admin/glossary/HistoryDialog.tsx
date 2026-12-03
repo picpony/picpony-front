@@ -5,6 +5,7 @@ import Badge from '@/components/Badge';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import FollowHeight from '@/components/FollowHeight';
+import MarkdownRenderer from '@/components/MarkdownRenderer';
 import Modal from '@/components/Modal';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { SKIP, useResource } from '@/lib/resource';
@@ -122,8 +123,8 @@ export default function HistoryDialog({
                 </div>
                 <div className="sm:col-span-2">
                   <dt className="text-label-l text-on-surface-variant">简介</dt>
-                  <dd className="whitespace-pre-wrap text-on-surface-variant wrap-anywhere">
-                    {selected.description || '—'}
+                  <dd className="text-on-surface-variant wrap-anywhere">
+                    {selected.description ? <MarkdownRenderer content={selected.description} /> : '—'}
                   </dd>
                 </div>
               </dl>

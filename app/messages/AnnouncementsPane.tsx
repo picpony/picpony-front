@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { MdCampaign } from '@/components/icons/messages';
+import AnnouncementBody from '@/components/AnnouncementBody';
 import Badge from '@/components/Badge';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
@@ -10,7 +11,6 @@ import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { formatDateTime, formatDayLabel, parseBackendTime } from '@/lib/format';
 import { useNow } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
-import { useRichTextScrollbars } from '@/lib/overlayScrollbar';
 import { useResource } from '@/lib/resource';
 import { announcementHistory } from '@/lib/resources';
 import { useScreenState } from '@/lib/screenState';
@@ -19,17 +19,14 @@ import { ListRowsSkeleton } from './Skeletons';
 /**
  * 公告: every release note, newest first, ten to a page. Public.
  *
- * The bodies are the backend's HTML, **sanitised by the adapter** (`readAnnouncementHistory`),
- * the same way the pop-up's are — this pane was the one unsanitised server-HTML sink in the app.
- * They render in the shared rich-text container, so a link looks like a link and a list has its
- * markers, in the app's paragraph rhythm.
+ * Each body is Markdown through the shared renderer — or, for one written as HTML before bodies
+ * were Markdown, that markup sanitised by the adapter (`readAnnouncementHistory`), the same way the
+ * pop-up's are. A link looks like a link and a list has its markers, in the app's paragraph rhythm.
  */
 export default function AnnouncementsPane({ active }: { active: boolean }) {
   const [page, setPage] = useScreenState('messages:announcement-page', 1);
   const read = useResource(announcementHistory, { page }, { keepPrevious: true });
   const now = useNow();
-  const listRef = useRef<HTMLDivElement>(null);
-  useRichTextScrollbars(listRef, read.data?.announcements);
 
   /* Shown again after a while away: re-read underneath if the answer has gone stale. */
   useEffect(() => {
@@ -55,7 +52,7 @@ export default function AnnouncementsPane({ active }: { active: boolean }) {
   }
 
   return (
-    <div ref={listRef} data-pagination-anchor aria-busy={read.isLoading || undefined}>
+    <div data-pagination-anchor aria-busy={read.isLoading || undefined}>
       {read.isPrevious && read.error !== undefined && (
         <ErrorRetry
           size="inline"
@@ -87,10 +84,9 @@ export default function AnnouncementsPane({ active }: { active: boolean }) {
                   {now === null ? formatDateTime(item.date) : formatDayLabel(item.date, now)}
                 </time>
               </div>
-              <div
-                className="rich-text-content text-body-m text-on-surface-variant wrap-anywhere"
-                dangerouslySetInnerHTML={{ __html: item.content }}
-              />
+              <div className="text-body-m text-on-surface-variant">
+                <AnnouncementBody content={item.content} />
+              </div>
             </li>
           );
         })}

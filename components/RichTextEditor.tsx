@@ -25,8 +25,10 @@ import {
   MdFormatItalic,
   MdFormatListBulleted,
   MdFormatListNumbered,
+  MdFormatQuote,
   MdFormatStrikethrough,
   MdFormatUnderlined,
+  MdCode,
   MdImage,
   MdInsertLink,
   MdRedo,
@@ -48,7 +50,7 @@ import { ICON } from '@/lib/icons';
 import { useTooltip } from '@/components/Tooltip';
 import RichTextEditorPanels, { type RichTextEditorPanelsHandle } from '@/components/RichTextEditorPanels';
 import FollowHeight from '@/components/FollowHeight';
-import { richTextExtensions } from '@/components/richTextExtensions';
+import { richTextExtensions, markdownExtensions } from '@/components/richTextExtensions';
 import { uploadForumPicture } from '@/lib/forumImages';
 import {
   EDITOR_MIN_HEIGHT,
@@ -72,6 +74,11 @@ interface RichTextEditorProps {
   label?: string;
   /** The editing area's height — see `RichTextEditorSize`. */
   size?: RichTextEditorSize;
+  /**
+   * What `value` is written in and read back as: BBCode, the forum posts' format, or Markdown,
+   * which `MarkdownRenderer` reads. Defaults to `bbcode`.
+   */
+  format?: RichTextEditorFormat;
   /** The field is in error: the boundary takes the error role, as an outlined field's does. */
   invalid?: boolean;
   /** The id of the line that describes the field — its error, usually. */
@@ -111,7 +118,49 @@ const FULL_TOOLBAR = [
   'redo',
 ] as const;
 
-/** Which tools stay on the row when it cannot hold them all, most wanted first (R6-044). */
+/** The Markdown tools: what Markdown has — quotes and code, no colour, alignment or underline. */
+const MARKDOWN_TOOLBAR = [
+  'bold',
+  'italic',
+  'through',
+  '|',
+  'header2',
+  'header3',
+  '|',
+  'bulletedList',
+  'numberedList',
+  'blockquote',
+  'codeBlock',
+  '|',
+  'insertLink',
+  'group-image',
+  'insertTable',
+  '|',
+  'undo',
+  'redo',
+] as const;
+
+/** Which Markdown tools stay on the row when it cannot hold them all, most wanted first. */
+const MARKDOWN_PRIORITY = [
+  'bold',
+  'group-image',
+  'insertLink',
+  'italic',
+  'bulletedList',
+  'through',
+  'undo',
+  'numberedList',
+  'header2',
+  'blockquote',
+  'insertTable',
+  'redo',
+  'header3',
+  'codeBlock',
+];
+
+export type RichTextEditorFormat = 'bbcode' | 'markdown';
+
+/** Which BBCode tools stay on the row when it cannot hold them all, most wanted first (R6-044). */
 const PRIORITY = [
   'bold',
   'group-image',
@@ -134,6 +183,12 @@ const PRIORITY = [
   'clearStyle',
 ];
 
+/** Each format's toolbar and the tools it keeps first, in reading order. */
+const TOOLBARS = {
+  bbcode: { keys: FULL_TOOLBAR, priority: PRIORITY },
+  markdown: { keys: MARKDOWN_TOOLBAR, priority: MARKDOWN_PRIORITY },
+};
+
 /** What each tool is announced and labelled by. */
 const MENU_LABELS: Record<string, string> = {
   bold: '加粗',
@@ -150,6 +205,8 @@ const MENU_LABELS: Record<string, string> = {
   justifyLeft: '左对齐',
   justifyCenter: '居中',
   justifyRight: '右对齐',
+  blockquote: '引用',
+  codeBlock: '代码块',
   insertLink: '插入链接',
   'group-image': '插入图片',
   uploadImage: '上传图片',
@@ -182,6 +239,8 @@ const TOGGLES = new Set([
   'justifyLeft',
   'justifyCenter',
   'justifyRight',
+  'blockquote',
+  'codeBlock',
 ]);
 
 const PANEL_TOOLS = new Set(['color', 'bgColor', 'group-image', 'insertTable', 'insertLink']);
@@ -216,12 +275,12 @@ const EDITOR_COLORS = [
   '#ffadd2',
 ];
 
-/* Geometry shared with RichTextEditor.css: a tool is a max(40px, touch floor) square — one that
-   opens a panel carries an arrow and is at least 60px wide — 2px apart; a divider is 1px with 4px
-   either side; the bar sits 6px in from its edges. */
+/* Geometry shared with RichTextEditor.css: a tool is a max(32px, touch floor) square — one that
+   opens a panel carries an arrow and is at least 60px wide — 2px apart; a divider is 1px with 2px
+   either side; the bar sits 4px in from its edges. */
 const TOOL_GAP = 2;
-const DIVIDER = 9;
-const BAR_PADDING = 12;
+const DIVIDER = 5;
+const BAR_PADDING = 8;
 const PANEL_TOOL_MIN = 60;
 
 interface ToolbarPlan {
@@ -249,15 +308,21 @@ function runWidth(keys: readonly string[], tool: number): number {
  * without them; else — collapsed — the most wanted that fit beside the 更多 toggle, in reading
  * order, and — expanded — everything, wrapping onto as many rows as it takes.
  */
-function planToolbar(width: number, tool: number, expanded: boolean): ToolbarPlan {
-  const buttons = FULL_TOOLBAR.filter((key) => key !== '|');
+function planToolbar(
+  keys: readonly string[],
+  priority: readonly string[],
+  width: number,
+  tool: number,
+  expanded: boolean,
+): ToolbarPlan {
+  const buttons = keys.filter((key) => key !== '|');
   const inner = width - BAR_PADDING;
-  if (runWidth(FULL_TOOLBAR, tool) <= inner) return { keys: FULL_TOOLBAR, overflow: false };
+  if (runWidth(keys, tool) <= inner) return { keys, overflow: false };
   if (runWidth(buttons, tool) <= inner) return { keys: buttons, overflow: false };
-  if (expanded) return { keys: FULL_TOOLBAR, overflow: true };
+  if (expanded) return { keys, overflow: true };
   const room = inner - (tool + BAR_PADDING / 2 + TOOL_GAP);
   const chosen = new Set<string>();
-  for (const key of PRIORITY) {
+  for (const key of priority) {
     const next = [...chosen, key];
     if (chosen.size > 0 && runWidth(next, tool) > room) break;
     chosen.add(key);
@@ -265,10 +330,10 @@ function planToolbar(width: number, tool: number, expanded: boolean): ToolbarPla
   return { keys: buttons.filter((key) => chosen.has(key)), overflow: true };
 }
 
-/** The tool size in px: 40dp, or the touch floor under a finger. */
+/** The tool size in px: 32dp, or the touch floor under a finger. */
 function toolSize(shell: HTMLElement): number {
   const floor = parseFloat(getComputedStyle(shell).getPropertyValue('--touch-floor'));
-  return Math.max(40, Number.isFinite(floor) ? floor : 0);
+  return Math.max(32, Number.isFinite(floor) ? floor : 0);
 }
 
 const GLYPHS: Record<string, ReactNode> = {
@@ -286,6 +351,8 @@ const GLYPHS: Record<string, ReactNode> = {
   justifyLeft: <MdFormatAlignLeft />,
   justifyCenter: <MdFormatAlignCenter />,
   justifyRight: <MdFormatAlignRight />,
+  blockquote: <MdFormatQuote />,
+  codeBlock: <MdCode />,
   insertLink: <MdInsertLink />,
   'group-image': <MdImage />,
   insertTable: <MdTableChart />,
@@ -293,9 +360,11 @@ const GLYPHS: Record<string, ReactNode> = {
   redo: <MdRedo />,
 };
 
-/** The editor's content as BBCode, each picture's Blob URL preview back to its stored path. */
-function editorValue(editor: Editor): string {
-  return htmlToBBCode(storedMediaText(editor.getHTML()));
+type MarkdownConverter = typeof import('@/lib/markdown');
+
+/** The editor's content in its format: BBCode, each picture's Blob URL preview back to its stored path; Markdown, from the document itself. */
+function editorValue(editor: Editor, markdown: MarkdownConverter | null): string {
+  return markdown ? markdown.docToMarkdown(editor.getJSON()) : htmlToBBCode(storedMediaText(editor.getHTML()));
 }
 
 /**
@@ -668,6 +737,8 @@ interface ToolState {
   justifyLeft: boolean;
   justifyCenter: boolean;
   justifyRight: boolean;
+  blockquote: boolean;
+  codeBlock: boolean;
 }
 
 /** One toolbar tool, subscribing to the editor's state rather than re-rendering the shell. */
@@ -697,6 +768,8 @@ function ToolControls({
         justifyLeft: !current.isActive({ textAlign: 'center' }) && !current.isActive({ textAlign: 'right' }),
         justifyCenter: current.isActive({ textAlign: 'center' }),
         justifyRight: current.isActive({ textAlign: 'right' }),
+        blockquote: current.isActive('blockquote'),
+        codeBlock: current.isActive('codeBlock'),
       } satisfies ToolState;
     },
   });
@@ -728,7 +801,27 @@ export default function RichTextEditor({
   handleRef,
   onUploaded,
   onUploadingChange,
+  format = 'bbcode',
 }: RichTextEditorProps) {
+  const markdown = format === 'markdown';
+  const toolbar = TOOLBARS[format];
+  /* The Markdown converter arrives in its own chunk, so the forum's editor never carries it; the
+     text is not editable, and its value not read, until it has. */
+  const [converter, setConverter] = useState<MarkdownConverter | null>(null);
+  const ready = !markdown || converter !== null;
+  useEffect(() => {
+    if (!markdown) return;
+    let alive = true;
+    void import('@/lib/markdown').then((module) => {
+      if (alive) setConverter(module);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [markdown]);
+  /* An upload is the uploader's alone until a post, a comment or a profile references it, so a
+     Markdown text — a tag's description, a notice — has no way to publish one. */
+  const canUpload = enableImageUpload && !markdown;
   const toolbarId = useId();
   const panelsRef = useRef<RichTextEditorPanelsHandle | null>(null);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -745,19 +838,20 @@ export default function RichTextEditor({
   const [overflow, setOverflow] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const expandedRef = useRef(expanded);
-  const [plan, setPlan] = useState<ToolbarPlan>({ keys: FULL_TOOLBAR, overflow: false });
+  const [plan, setPlan] = useState<ToolbarPlan>({ keys: toolbar.keys, overflow: false });
   const latest = useRef({
     value,
     onChange,
     placeholder,
     label,
     disabled,
-    enableImageUpload,
+    enableImageUpload: canUpload,
     getToken,
     invalid,
     describedBy,
     onUploaded,
     onUploadingChange,
+    converter,
   });
 
   useLayoutEffect(() => {
@@ -767,12 +861,13 @@ export default function RichTextEditor({
       placeholder,
       label,
       disabled,
-      enableImageUpload,
+      enableImageUpload: canUpload,
       getToken,
       invalid,
       describedBy,
       onUploaded,
       onUploadingChange,
+      converter,
     };
     expandedRef.current = expanded;
   });
@@ -820,8 +915,8 @@ export default function RichTextEditor({
 
   const editor = useEditor({
     immediatelyRender: false,
-    editable: !disabled,
-    extensions: richTextExtensions(() => placeholder),
+    editable: !disabled && ready,
+    extensions: (markdown ? markdownExtensions : richTextExtensions)(() => placeholder),
     editorProps: {
       attributes: {
         class: 'rich-text-content focus-visible:outline-hidden',
@@ -855,7 +950,7 @@ export default function RichTextEditor({
     },
     onUpdate: ({ editor: current }) => {
       if (isUpdatingRef.current) return;
-      latest.current.onChange(editorValue(current));
+      latest.current.onChange(editorValue(current, latest.current.converter));
     },
   });
 
@@ -874,34 +969,43 @@ export default function RichTextEditor({
     [],
   );
 
-  /** Replaces the document with `next`, then reads the pictures it names that have no preview. */
-  const writeValue = useCallback((current: Editor, next: string) => {
-    const redraw = () => {
-      isUpdatingRef.current = true;
-      try {
-        current.commands.setContent(previewMediaText(bbcodeToHtml(next)), { emitUpdate: false });
-      } finally {
-        isUpdatingRef.current = false;
-      }
-    };
-    const focused = current.isFocused;
-    redraw();
-    if (focused) queueMicrotask(() => current.commands.focus());
-    const token = (latest.current.getToken ?? readToken)();
-    const missing = token ? mediaWithoutPreview(next) : [];
-    if (!token || missing.length === 0) return;
-    void Promise.all(missing.map((path) => mediaPreview(token, path))).then((previews) => {
-      if (!previews.some(Boolean) || current.isDestroyed || current.isFocused) return;
-      if (editorValue(current) === next) redraw();
-    });
-  }, []);
+  /** Replaces the document with `next`, then — in BBCode — reads the pictures it names that have no preview. */
+  const writeValue = useCallback(
+    (current: Editor, next: string) => {
+      const redraw = () => {
+        isUpdatingRef.current = true;
+        try {
+          current.commands.setContent(
+            converter ? converter.markdownToHtml(next) : previewMediaText(bbcodeToHtml(next)),
+            {
+              emitUpdate: false,
+            },
+          );
+        } finally {
+          isUpdatingRef.current = false;
+        }
+      };
+      const focused = current.isFocused;
+      redraw();
+      if (focused) queueMicrotask(() => current.commands.focus());
+      if (converter) return;
+      const token = (latest.current.getToken ?? readToken)();
+      const missing = token ? mediaWithoutPreview(next) : [];
+      if (!token || missing.length === 0) return;
+      void Promise.all(missing.map((path) => mediaPreview(token, path))).then((previews) => {
+        if (!previews.some(Boolean) || current.isDestroyed || current.isFocused) return;
+        if (editorValue(current, null) === next) redraw();
+      });
+    },
+    [converter],
+  );
 
   /* Controlled resets (a draft restored, a post opened for editing) land here; ordinary typing
      already carries the same value back, so this compares before it writes. */
   useEffect(() => {
-    if (!editor || isUpdatingRef.current) return;
-    if (editorValue(editor) !== value) writeValue(editor, value);
-  }, [editor, value, writeValue]);
+    if (!editor || isUpdatingRef.current || !ready) return;
+    if (editorValue(editor, converter) !== value) writeValue(editor, value);
+  }, [editor, value, writeValue, converter, ready]);
 
   /* The contextual panel follows the selection, the way the field's own actions do: into a
      link, onto a picture, into a table. It is not opened while the writer cannot edit. */
@@ -935,13 +1039,13 @@ export default function RichTextEditor({
 
   useEffect(() => {
     if (!editor) return;
-    editor.setEditable(!disabled);
+    editor.setEditable(!disabled && ready);
     if (disabled) panelsRef.current?.close();
-    if (pendingFocusRef.current && !disabled) {
+    if (pendingFocusRef.current && !disabled && ready) {
       pendingFocusRef.current = false;
       editor.chain().focus('end').run();
     }
-  }, [editor, disabled]);
+  }, [editor, disabled, ready]);
 
   useEffect(
     () => () => {
@@ -961,7 +1065,7 @@ export default function RichTextEditor({
     const shell = shellRef.current;
     if (!row || !shell) return;
     const apply = () => {
-      const next = planToolbar(row.clientWidth, toolSize(shell), expandedRef.current);
+      const next = planToolbar(toolbar.keys, toolbar.priority, row.clientWidth, toolSize(shell), expandedRef.current);
       setPlan((previous) =>
         previous.overflow === next.overflow && previous.keys.join() === next.keys.join() ? previous : next,
       );
@@ -971,7 +1075,7 @@ export default function RichTextEditor({
     const observer = new ResizeObserver(apply);
     observer.observe(shell);
     return () => observer.disconnect();
-  }, []);
+  }, [toolbar]);
 
   const openPanel = useCallback(
     (key: string, anchor: HTMLElement) => {
@@ -1023,6 +1127,8 @@ export default function RichTextEditor({
       else if (key === 'justifyLeft') chain.setTextAlign('left').run();
       else if (key === 'justifyCenter') chain.setTextAlign('center').run();
       else if (key === 'justifyRight') chain.setTextAlign('right').run();
+      else if (key === 'blockquote') chain.toggleBlockquote().run();
+      else if (key === 'codeBlock') chain.toggleCodeBlock().run();
       else if (key === 'undo') chain.undo().run();
       else if (key === 'redo') chain.redo().run();
     },
@@ -1036,7 +1142,7 @@ export default function RichTextEditor({
     const row = rowRef.current;
     const shell = shellRef.current;
     if (row && shell) {
-      const planned = planToolbar(row.clientWidth, toolSize(shell), next);
+      const planned = planToolbar(toolbar.keys, toolbar.priority, row.clientWidth, toolSize(shell), next);
       setPlan(planned);
       setOverflow(planned.overflow);
     }

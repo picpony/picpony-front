@@ -5,6 +5,7 @@ import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
+import type { PluggableList } from 'unified';
 import { remarkHardBreaks } from '@/lib/markdownBreaks';
 import { inAppHref, isInternalHref } from '@/lib/richTextLinks';
 import ScrollArea from '@/components/ScrollArea';
@@ -54,11 +55,17 @@ function MarkdownLink({ href, children }: { href?: string; children?: ReactNode 
   );
 }
 
-export default function MarkdownDocument({ content }: { content: string }) {
+export interface MarkdownDocumentProps {
+  content: string;
+  /** Extra remark plugins, after GFM and the hard breaks. */
+  remarkPlugins?: PluggableList;
+}
+
+export default function MarkdownDocument({ content, remarkPlugins }: MarkdownDocumentProps) {
   return (
     <div className="rich-text-content wrap-anywhere">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkHardBreaks]}
+        remarkPlugins={[remarkGfm, remarkHardBreaks, ...(remarkPlugins ?? [])]}
         rehypePlugins={[rehypeSanitize]}
         components={{
           a: ({ href, children }) => <MarkdownLink href={href}>{children}</MarkdownLink>,

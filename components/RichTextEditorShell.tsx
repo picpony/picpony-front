@@ -19,9 +19,10 @@ export interface RichTextEditorHandle {
 /**
  * The editing area's height, by what is being written. `post` is an article's body, `reply` a
  * remark under one; phones get a shorter box either way, since the toolbar and the keyboard share
- * the rest of the screen (R6-044). Without a size the editor keeps the fixed 300px it always had.
+ * the rest of the screen (R6-044). `compact` is a short text — a tag's description, a notice.
+ * Without a size the editor keeps the fixed 300px it always had.
  */
-export type RichTextEditorSize = 'post' | 'reply';
+export type RichTextEditorSize = 'post' | 'reply' | 'compact';
 
 /**
  * The editing area's minimum height in px: [phone, from `sm` up]. The editor's stylesheet and
@@ -30,13 +31,14 @@ export type RichTextEditorSize = 'post' | 'reply';
 export const EDITOR_MIN_HEIGHT: Record<RichTextEditorSize | 'default', readonly [number, number]> = {
   post: [200, 300],
   reply: [120, 160],
+  compact: [120, 160],
   default: [300, 300],
 };
 
 /** Shared geometry for the loaded field and its lazy placeholder. */
 export const EDITOR_FRAME_CLASS_NAME = 'rich-text-editor relative w-full min-w-0 rounded-md border bg-surface';
 export const EDITOR_TOOLBAR_CLASS_NAME =
-  'flex min-h-[calc(max(40px,var(--touch-floor))+13px)] rounded-t-[calc(var(--radius-md)-1px)] border-b border-outline-variant bg-surface-container-low';
+  'flex min-h-[calc(max(32px,var(--touch-floor))+9px)] rounded-t-[calc(var(--radius-md)-1px)] border-b border-outline-variant bg-surface-container-low';
 
 /**
  * The editor's footprint while its chunk loads: preserves the exact toolbar and editing-area

@@ -290,16 +290,16 @@ test('accepted cloud timing shares the public rule, handles key clearing, and ca
     { estimateMs: 1234, timeoutMs: 8000 },
   );
 });
-test('announcement preserves original HTML/newline contract and rejects incomplete drafts', () => {
+test('announcement keeps its Markdown as typed and rejects incomplete drafts', () => {
   assert.deepEqual(
     plain(
       model.announcementPayload({
         version: ' v1 ',
         title: ' 更新 ',
-        content: '<b>你好</b>\r\n第二行',
+        content: '  ## 标题\r\n\r\n- **新增**  ',
       }),
     ),
-    { version: 'v1', title: '更新', content: '<b>你好</b><br>第二行' },
+    { version: 'v1', title: '更新', content: '## 标题\r\n\r\n- **新增**' },
   );
   assert.throws(() => model.announcementPayload({ version: '', title: '更新', content: '内容' }));
 });
@@ -930,11 +930,13 @@ test('G2-019: a view keeps its identity per answer, and a failure is remembered 
   assert.equal(runs, 3, 'a failure is remembered too');
 });
 
-test('review P6-O3: announcement breaks are kept in text and left out beside block tags', () => {
-  assert.equal(model.announcementHtml('第一行\n第二行'), '第一行<br>第二行');
+test('an announcement body is Markdown, sent as the editor wrote it', () => {
+  const markdown = '## 更新\n\n- **新增** 词库简介\n\n> 引用\n\n```\n<not markup>\n```';
+  assert.equal(model.announcementPayload({ version: '1.2', title: '标题', content: markdown }).content, markdown);
   assert.equal(
-    model.announcementHtml('<ul>\n<li>一</li>\n<li>二</li>\n</ul>\n结尾'),
-    '<ul>\n<li>一</li>\n<li>二</li>\n</ul>\n结尾',
+    model.announcementPayload({ version: '1.2', title: '标题', content: `  ${markdown}\n` }).content,
+    markdown,
+    'trimmed as every field is',
   );
-  assert.equal(model.announcementHtml('a\r\nb'), 'a<br>b');
+  assert.equal(model.announcementHtml, undefined, 'the HTML converter is gone');
 });
