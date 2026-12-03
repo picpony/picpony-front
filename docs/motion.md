@@ -17,6 +17,7 @@ Role assignments for shared components. Selection rules and preferences are defi
 | Captcha handle reset | `fastSpatial`; refresh after completion with the shared watchdog | No additional puzzle motion | Control feedback |
 | Icon rotation, including dismiss | `fastSpatial` | `fastSpatial` | Project mapping |
 | Grid selection mark | Box `fastSpatial`, colour `fastEffects` | `fastEffects` | Project mapping |
+| Chip selected | Fill `fastEffects`; a filter chip's leading check opens its slot and steps the label padding on `fastSpatial`, the glyph grows on `fastSpatial` and fades on `fastEffects` | Same split | `Chip.tsx` |
 | Field label and notch | Bounds `layout`, ink `fastEffects` | Same split | `.m3-field` |
 | Tab indicator / content colour | Indicator `defaultSpatial`, colour `defaultEffects` | Colour `fastEffects` | `TabRow.kt`, `Tab.kt` |
 

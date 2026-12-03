@@ -193,6 +193,7 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
         useResource: (resource, args) => {
           reads[resource.name] = args;
           if (resource.name === 'semantic') return { ...semanticAnswer, isPrevious: false, refresh: () => {} };
+          if (resource.name === 'tagEntry') return { data: undefined, error: undefined, refresh: () => {} };
           return {
             data: args === 'SKIP' ? undefined : { images: [{ id: 1 }], total: 1 },
             error: undefined,
@@ -204,6 +205,7 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
       '@/lib/resources': {
         searchFeed: resourceStub('feed'),
         semanticQuery: resourceStub('semantic'),
+        tagEntry: resourceStub('tagEntry'),
         syncBrowsingCookie: () => {},
         useBrowsingFingerprint: () => browsingFp,
       },
