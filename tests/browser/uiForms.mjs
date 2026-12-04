@@ -28,6 +28,8 @@ const virtual = {
 exports.CAPTCHA_RETRY_CODES=['CAPTCHA_REQUIRED','CAPTCHA_SESSION_REQUIRED','CAPTCHA_EXPIRED'];
 exports.isRefusal=(error,...codes)=>!!error&&error.kind==='http'&&(codes.length?codes.includes(error.code):error.status>=400&&error.status<500&&![401,408,429].includes(error.status));`,
   '@/lib/api/semantic': `exports.searchImageByUrl=(...args)=>window.fixtureRequest('searchImageByUrl',args);`,
+  /* The fixture mounts RichTextEditor in its default BBCode mode; Markdown conversion is lazy-loaded. */
+  '@/lib/markdown': `exports.markdownToHtml=(s)=>s;exports.htmlToMarkdown=(s)=>s;`,
 };
 
 const entry = `

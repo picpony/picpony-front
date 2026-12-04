@@ -448,7 +448,7 @@ export function useOverlayLayer(isOpen: boolean, panelRef: ElementRef, options: 
     else layers.splice(childIndex, 0, layer);
     if (layers.length === 1) {
       // Bubble lets the focused control consume its own keys first. In
-      // particular, WangEditor handles Tab as indentation with preventDefault.
+      // particular, the rich-text editor handles Tab inside lists and tables with preventDefault.
       document.addEventListener('keydown', onOverlayKeyDown);
       document.addEventListener('focusin', onOverlayFocus, true);
     }

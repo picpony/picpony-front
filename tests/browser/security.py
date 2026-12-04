@@ -1,4 +1,4 @@
-"""Playwright DOM & WangEditor roundtrip verification for `tests/browser/security.mjs`."""
+"""Playwright DOM & Tiptap roundtrip verification for `tests/browser/security.mjs`."""
 import json
 import sys
 

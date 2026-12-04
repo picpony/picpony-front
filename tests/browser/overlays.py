@@ -13,7 +13,6 @@ def run(origin):
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error) + '\n' + (error.stack or '')))
             page.goto(origin, wait_until='networkidle')
-            page.add_script_tag(url=origin + '/editor.js')
 
             page.get_by_role('button', name='Open modal', exact=True).click()
             outer = page.get_by_role('dialog', name='Outer', exact=True)
@@ -26,17 +25,19 @@ def run(origin):
             expect(outer).to_be_focused()
 
             page.evaluate(
-                "window.realEditor=wangEditor.createEditor({selector:'#real-editor',config:{autoFocus:false},mode:'simple'})"
+                "window.realEditor=window.createRealEditor('#real-editor','<ul><li><p>First item</p></li><li><p>Second item</p></li></ul>')"
             )
             editor = page.locator('[role=textbox]')
-            assert editor.evaluate('(el)=>el.tabIndex') == -1
-            editor.focus()
+            assert editor.evaluate('(el)=>el.tabIndex') == 0
+            editor.get_by_text('Second item').click()
             page.keyboard.press('Tab')
             expect(editor).to_be_focused()
-            assert '    ' in editor.text_content(), 'The editor must receive Tab as indentation'
+            assert editor.locator('li ul li').count() == 1, 'The editor must receive Tab as list indentation'
+            page.evaluate("window.realEditor.commands.setContent('<p>Plain paragraph</p>')")
+            editor.get_by_text('Plain paragraph').click()
+            page.keyboard.press('Tab')
+            expect(page.get_by_role('button', name='Last', exact=True)).to_be_focused()
             page.get_by_role('combobox').focus()
-            # WangEditor's selectionchange handler is debounced by 100 ms.
-            page.wait_for_timeout(150)
             page.evaluate('window.realEditor.destroy()')
 
             page.get_by_role('combobox').click()

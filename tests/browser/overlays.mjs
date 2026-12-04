@@ -3,6 +3,7 @@
  * Modal, Select, Popover, Menu, CaptchaModal, SliderCaptcha, overlay hooks and track encoding are real. */
 import path from 'node:path';
 import { runComponentBrowserTest } from './lib/harness.mjs';
+import { EDITOR_PACKAGES } from './lib/editorPackages.mjs';
 
 const virtual = {
   'next/dynamic': `module.exports=()=>()=>null;`,
@@ -27,7 +28,15 @@ import Modal from '@/components/Modal';
 import Select from '@/components/Select';
 import Menu from '@/components/Menu';
 import CaptchaModal from '@/components/CaptchaModal';
+import { Editor } from '@tiptap/core';
+import { richTextExtensions } from '@/components/richTextExtensions';
 import {useOverlayLayer} from '@/lib/overlay';
+window.createRealEditor=(selector,content)=>new Editor({
+  element:document.querySelector(selector),
+  extensions:richTextExtensions(()=>''),
+  content,
+  editorProps:{attributes:{role:'textbox','aria-multiline':'true'}},
+});
 window.calls=[]; window.getCalls=0; window.failGet=true; window.verifySuccess=true; window.resetRuns=[];
 window.captchaGet=async()=>{
   window.getCalls++;
@@ -86,7 +95,7 @@ const html = `<!doctype html><html><body><style>
 await runComponentBrowserTest({
   entry,
   virtual,
-  packages: { overlayscrollbars: 'overlayscrollbars/overlayscrollbars.cjs.js' },
+  packages: { overlayscrollbars: 'overlayscrollbars/overlayscrollbars.cjs.js', ...EDITOR_PACKAGES },
   ignoreCssAndJson: false,
   html,
   pyScript: path.join(import.meta.dirname, 'overlays.py'),

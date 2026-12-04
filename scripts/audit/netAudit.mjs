@@ -240,6 +240,7 @@ const CHROME_READS = new Set([
   'GET /me/badges',
   'GET /me/unread-counts',
   'GET /announcements/latest',
+  'GET /banner-announcements',
   'GET /me/tag-subscriptions',
   'GET /me/mascot-config',
   'GET /mascots',

@@ -46,7 +46,7 @@ export const BBCODE_SAMPLES = [
 ];
 
 /**
- * Inputs exercised through wangEditor normalization -> `htmlToBBCode` -> renderer roundtrips.
+ * Inputs exercised through Tiptap normalization -> `htmlToBBCode` -> renderer roundtrips.
  * Covers every toolbar construct (R6-043): alignment, highlight, colour+highlight, table, both
  * list types, heading, image, link, and quote.
  */

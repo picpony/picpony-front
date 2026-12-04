@@ -780,16 +780,15 @@ function renderNodes(nodes: BBNode[], inLink: boolean, presentation: Presentatio
     if (inlineTag) return wrapInline(content, `<${inlineTag}>`, `</${inlineTag}>`);
     if (tag === 'quote') {
       const who = parameter?.replace(/^"|"$/g, '').trim();
-      /* wangEditor's existing quote parser accepts inline content. A nested <p>
-         makes it flatten the whole blockquote, concatenating <cite> into the
-         body. Keep its supported shape while the published view retains real
-         paragraphs. The editor still does not preserve citation metadata. */
+      /* Citation metadata (`<cite>`) belongs to the published view. The rich-text editor's
+         schema has no citation node, so emitting `<cite>` into editor HTML lets ProseMirror
+         unwrap it and glue the author's name onto the quoted text. */
       const body = flow(content, !editor);
-      if (!body && !who) return [];
+      if (!body && (editor || !who)) return [];
       return [
         {
           kind: 'block',
-          html: `<blockquote>${who ? `<cite>${escapeHTML(who)}</cite>` : ''}${body}</blockquote>`,
+          html: `<blockquote>${!editor && who ? `<cite>${escapeHTML(who)}</cite>` : ''}${body}</blockquote>`,
         },
       ];
     }
@@ -862,7 +861,7 @@ export function bbcodeToSafeHtml(bbcode: string | null | undefined, options: BBC
   return renderBBCode(bbcode, { editor: false, options });
 }
 
-/** The editor's presentation — the HTML shapes wangEditor parses back into its own model. */
+/** The editor's presentation — the HTML shapes the rich-text editor parses back into its own model. */
 export function bbcodeToHtml(bbcode: string | null | undefined): string {
   return renderBBCode(bbcode, { editor: true, options: {} }) || '<p><br></p>';
 }

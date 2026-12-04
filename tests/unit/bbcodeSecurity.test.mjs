@@ -1,7 +1,7 @@
 /**
  * Pure-Node regression checks for BBCode attribute/URL injection, nesting, literal code blocks,
  * protocol-relative URL handling, and the public badge-claim request contract.
- * Browser DOM parsing & wangEditor roundtrips live in `tests/browser/security.mjs`.
+ * Browser DOM parsing & Tiptap roundtrips live in `tests/browser/security.mjs`.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -36,6 +36,7 @@ test('BBCode attacks and samples render safely without injected tags, styles, or
   assert.doesNotMatch(bbcodeToSafeHtml('[color=red;position:fixed]safe[/color]'), /style=/);
   assert.doesNotThrow(() => bbcodeToSafeHtml('[quote]'.repeat(10_000) + 'text' + '[/quote]'.repeat(10_000)));
   assert.match(bbcodeToSafeHtml('[quote="Alice"]body[/quote]'), /<cite>Alice<\/cite><p>body<\/p>/);
+  assert.equal(bbcodeToHtml('[quote="Alice"]body[/quote]'), '<blockquote>body</blockquote>');
 });
 
 test('P2-F5 follow-up: a backslash-led address is emitted as the protocol-relative one it is', () => {

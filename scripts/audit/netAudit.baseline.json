@@ -2,7 +2,7 @@
   "cold home": [
     {
       "label": "GET /",
-      "api": 5,
+      "api": 6,
       "media": 39,
       "serverApi": 3,
       "contentRound": 0
@@ -11,8 +11,8 @@
   "home → forum tab": [
     {
       "label": "GET /",
-      "api": 5,
-      "media": 40,
+      "api": 6,
+      "media": 39,
       "serverApi": 3,
       "contentRound": 0
     },
@@ -27,15 +27,15 @@
   "home → search → back": [
     {
       "label": "GET /",
-      "api": 5,
-      "media": 40,
+      "api": 6,
+      "media": 39,
       "serverApi": 3,
       "contentRound": 0
     },
     {
       "label": "→ /search",
       "api": 1,
-      "media": 6,
+      "media": 3,
       "serverApi": 1,
       "contentRound": null
     },
@@ -50,7 +50,7 @@
   "cold profile": [
     {
       "label": "GET /user/1",
-      "api": 4,
+      "api": 5,
       "media": 12,
       "serverApi": 2,
       "contentRound": 1
@@ -59,7 +59,7 @@
   "profile → back → profile": [
     {
       "label": "GET /user/1",
-      "api": 4,
+      "api": 5,
       "media": 12,
       "serverApi": 2,
       "contentRound": 1
@@ -74,7 +74,7 @@
     {
       "label": "← back",
       "api": 0,
-      "media": 18,
+      "media": 15,
       "serverApi": 0,
       "contentRound": null
     }
@@ -82,7 +82,7 @@
   "cold about": [
     {
       "label": "GET /about",
-      "api": 2,
+      "api": 3,
       "media": 0,
       "serverApi": 2,
       "contentRound": 0
@@ -91,7 +91,7 @@
   "cold policy": [
     {
       "label": "GET /policy",
-      "api": 2,
+      "api": 3,
       "media": 0,
       "serverApi": 1,
       "contentRound": null
@@ -100,7 +100,7 @@
   "cold favorites": [
     {
       "label": "GET /favorites",
-      "api": 10,
+      "api": 11,
       "media": 2,
       "serverApi": 2,
       "contentRound": 2
@@ -109,22 +109,22 @@
   "favorites → back → favorites": [
     {
       "label": "GET /favorites",
-      "api": 10,
+      "api": 11,
       "media": 2,
       "serverApi": 2,
       "contentRound": 2
     },
     {
       "label": "→ /",
-      "api": 4,
-      "media": 31,
+      "api": 3,
+      "media": 30,
       "serverApi": 3,
       "contentRound": 0
     },
     {
       "label": "→ /favorites",
       "api": 0,
-      "media": 8,
+      "media": 5,
       "serverApi": 0,
       "contentRound": null
     },
@@ -139,7 +139,7 @@
   "cold history": [
     {
       "label": "GET /history",
-      "api": 7,
+      "api": 8,
       "media": 12,
       "serverApi": 2,
       "contentRound": 1
@@ -148,7 +148,7 @@
   "cold tasks": [
     {
       "label": "GET /tasks",
-      "api": 7,
+      "api": 8,
       "media": 0,
       "serverApi": 2,
       "contentRound": 1
@@ -157,7 +157,7 @@
   "cold messages": [
     {
       "label": "GET /messages",
-      "api": 7,
+      "api": 8,
       "media": 0,
       "serverApi": 2,
       "contentRound": 1
@@ -166,7 +166,7 @@
   "cold shop": [
     {
       "label": "GET /shop",
-      "api": 3,
+      "api": 4,
       "media": 0,
       "serverApi": 1,
       "contentRound": 1
@@ -175,7 +175,7 @@
   "cold subscriptions": [
     {
       "label": "GET /subscriptions",
-      "api": 6,
+      "api": 7,
       "media": 0,
       "serverApi": 2,
       "contentRound": null
@@ -184,7 +184,7 @@
   "cold tag groups": [
     {
       "label": "GET /tag-groups",
-      "api": 7,
+      "api": 8,
       "media": 0,
       "serverApi": 2,
       "contentRound": 1
@@ -193,7 +193,7 @@
   "cold coin ledger": [
     {
       "label": "GET /tasks/coins",
-      "api": 7,
+      "api": 8,
       "media": 0,
       "serverApi": 2,
       "contentRound": 1

@@ -160,6 +160,11 @@ export const ROUTES = [
   'GET /announcements/latest',
   'POST /admin/announcements',
   'DELETE /admin/announcements/:id',
+  'GET /banner-announcements',
+  'GET /admin/banner-announcements',
+  'POST /admin/banner-announcements',
+  'PUT /admin/banner-announcements/:id',
+  'DELETE /admin/banner-announcements/:id',
 
   // Tasks, shop & badges
   'GET /me/tasks',

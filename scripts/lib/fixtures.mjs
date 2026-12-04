@@ -267,6 +267,8 @@ const PICPONY = {
   /* No announcement, so the modal stays shut and does not add a paint to every journey. */
   'GET /announcements/latest': () => ({ announcement: null }),
   'GET /announcements': () => ({ announcements: [], next_cursor: null }),
+  'GET /banner-announcements': () => ({ banners: [] }),
+  'GET /admin/banner-announcements': () => ({ banners: [], next_cursor: null }),
   /* The empty /search screen's own first read, and what a `<Link>` to it warms (`prefetchRoute`).
      With no fixture here the warm failed, and a failure is not a cached answer — the screen read
      again and the step cost two requests, which the ledger read as speculation adding one. */

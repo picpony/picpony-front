@@ -478,8 +478,17 @@ def run_surface_checks(page, base):
     expect(lightbox).to_have_count(0)
 
 
+# WebKit does not implement the standard `interactive-widget` viewport key
+# (used for Android on-screen keyboards in `app/layout.tsx`) and logs that
+# parser notice at console `error` severity.
+def ignored_console_errors(engine: str) -> set[str]:
+    if engine == 'webkit':
+        return {'Viewport argument key "interactive-widget" not recognized and ignored.'}
+    return set()
+
+
 def run_readonly_editor_check(browser, base, fixtures_url, engine):
-    """Verify wangEditor mounts and edits cleanly on /forum/create with zero backend write requests."""
+    """Verify the rich-text editor mounts and edits cleanly on /forum/create with zero backend write requests."""
     context = create_context(
         browser,
         base,
@@ -495,8 +504,14 @@ def run_readonly_editor_check(browser, base, fixtures_url, engine):
     try:
         page = context.new_page()
         errors, console_errors, writes = [], [], []
+        ignored_console = ignored_console_errors(engine)
         page.on('pageerror', lambda error: errors.append(str(error)))
-        page.on('console', lambda msg: console_errors.append(msg.text) if msg.type == 'error' else None)
+        page.on(
+            'console',
+            lambda msg: console_errors.append(msg.text)
+            if msg.type == 'error' and msg.text not in ignored_console
+            else None,
+        )
         page.on(
             'request',
             lambda req: writes.append(f'{req.method} {req.url}')
@@ -573,9 +588,12 @@ def main():
                     errors = []
                     console_errors = []
                     page.on('pageerror', lambda error: errors.append(str(error)))
+                    ignored_console = ignored_console_errors(engine)
                     page.on(
                         'console',
-                        lambda msg: console_errors.append(msg.text) if msg.type == 'error' else None,
+                        lambda msg: console_errors.append(msg.text)
+                        if msg.type == 'error' and msg.text not in ignored_console
+                        else None,
                     )
                     page.goto(base, wait_until='networkidle')
                     page.wait_for_timeout(600)
