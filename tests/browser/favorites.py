@@ -95,7 +95,33 @@ class FavoritesFixtures:
             self._json(
                 route,
                 {
-                    'folders': [self._folder_row()],
+                    'folders': [
+                        self._folder_row(),
+                        {
+                            'id': 2,
+                            'name': '插图（场景）',
+                            'is_main': False,
+                            'created_at': '2024-01-01T00:00:00Z',
+                            'image_count': 28,
+                            'latest_image_id': 2001,
+                        },
+                        {
+                            'id': 3,
+                            'name': '参考（正剧相关，设定图、分镜与场景配色汇总）',
+                            'is_main': False,
+                            'created_at': '2024-01-01T00:00:00Z',
+                            'image_count': 1,
+                            'latest_image_id': 2002,
+                        },
+                        {
+                            'id': 4,
+                            'name': '单体，非场景插图',
+                            'is_main': False,
+                            'created_at': '2024-01-01T00:00:00Z',
+                            'image_count': 14,
+                            'latest_image_id': 2003,
+                        },
+                    ],
                     'privacy_space': {
                         'owner_id': 1,
                         'has_password': False,
@@ -193,6 +219,32 @@ def main():
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.goto(base + '/favorites', wait_until='networkidle')
+                # A long folder title must truncate inside its 2-column track rather than widening
+                # its card and cover across the grid gap onto the neighbouring folder.
+                page.set_viewport_size({'width': 390, 'height': 900})
+                expect(page.locator('[data-folder-card]')).to_have_count(4)
+                geometry = page.evaluate(
+                    """() => {
+                      const cards = [...document.querySelectorAll('[data-folder-card]')];
+                      const left = cards[2].getBoundingClientRect();
+                      const right = cards[3].getBoundingClientRect();
+                      const title = cards[2].querySelector('[title]');
+                      return {
+                        leftWidth: left.width,
+                        rightWidth: right.width,
+                        leftHeight: left.height,
+                        rightHeight: right.height,
+                        gap: right.left - left.right,
+                        truncated: title ? title.scrollWidth > title.clientWidth : false,
+                      };
+                    }"""
+                )
+                assert abs(geometry['leftWidth'] - geometry['rightWidth']) <= 1, geometry
+                assert abs(geometry['leftHeight'] - geometry['rightHeight']) <= 1, geometry
+                assert geometry['gap'] >= 6, geometry
+                assert geometry['truncated'], geometry
+                page.set_viewport_size({'width': 1440, 'height': 1000})
+
                 page.locator('a[href="/favorites/folder/1"]').click()
                 cards = page.locator('[data-page-content] a[href^="/pic/"]')
                 expect(cards).to_have_count(50)

@@ -296,7 +296,7 @@ export default function FoldersPane({ token, active }: { token: string; active: 
             {(entries, ref) => (
               <ul ref={ref} className={FOLDER_GRID}>
                 {entries.map(({ item: folder, key }) => (
-                  <li key={key} data-presence-key={key} className="grid min-w-0">
+                  <li key={key} data-presence-key={key} className="grid min-w-0 grid-cols-1">
                     <FolderCard
                       folder={folder}
                       href={faveFolderHref(folder.id)}

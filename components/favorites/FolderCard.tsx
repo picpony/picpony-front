@@ -172,7 +172,7 @@ export const FolderCard = memo(function FolderCard({
   }, [selecting]);
 
   return (
-    <div {...longPress} data-folder-card={href} className="relative flex h-full flex-col">
+    <div {...longPress} data-folder-card={href} className="relative flex h-full w-full min-w-0 flex-col">
       <Card
         ref={linkRef}
         as="a"
@@ -185,7 +185,7 @@ export const FolderCard = memo(function FolderCard({
         variant="filled"
         padding="none"
         interactive
-        className="flex flex-1 flex-col overflow-hidden"
+        className="flex min-w-0 flex-1 flex-col overflow-hidden"
       >
         <span
           data-folder-cover={folder.latestImageId ?? undefined}
@@ -209,7 +209,7 @@ export const FolderCard = memo(function FolderCard({
             </span>
           )}
         </span>
-        <span className={cn('flex flex-1 flex-col gap-0.5 py-2.5 pl-3', menu ? 'pr-12' : 'pr-3')}>
+        <span className={cn('flex min-w-0 flex-1 flex-col gap-0.5 py-2.5 pl-3', menu ? 'pr-12' : 'pr-3')}>
           <span className="truncate text-title-s text-on-surface" title={name}>
             {name}
           </span>
