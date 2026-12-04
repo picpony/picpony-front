@@ -11,8 +11,10 @@ import SearchInput from '@/components/SearchInput';
 import { showToast } from '@/components/Toast';
 import { formatDateTime } from '@/lib/format';
 import { ICON } from '@/lib/icons';
+import { isVideoImage, MEDIA_SIZES, microImageSource } from '@/lib/mediaSize';
 import { defineResource, SKIP, useResource } from '@/lib/resource';
 import type { PonyImage } from '@/lib/types/image';
+import { derpiVideoPosterUrl } from '@/lib/videoFormat';
 import * as adminApi from '@/lib/api/admin';
 import SectionHeader from './SectionHeader';
 import { AdminListAnchor, AdminPager, usePagedRows } from './paging';
@@ -129,6 +131,8 @@ export default function ReportsTab({ token }: AdminPanelProps) {
       className: 'inline-flex items-center gap-1 @2xl/table:block tabular-nums',
       render: (report) => {
         const image = images.data?.get(report.image_id);
+        const isVideoThumb = isVideoImage(image);
+        const thumbSrc = !image ? null : isVideoThumb ? derpiVideoPosterUrl(image) : microImageSource(image) || null;
         return (
           <a
             href={`/pic/${report.image_id}`}
@@ -137,12 +141,13 @@ export default function ReportsTab({ token }: AdminPanelProps) {
             className="prose-link inline-flex items-center gap-2 focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
           >
             <span className="relative block size-12 shrink-0 overflow-hidden rounded-sm bg-surface-container-highest">
-              {image && (
+              {thumbSrc && (
                 <FadeInImage
-                  src={image.representations.thumb_small}
+                  src={thumbSrc}
                   alt=""
                   fill
-                  sizes="48px"
+                  sizes={MEDIA_SIZES.micro}
+                  unoptimized={isVideoThumb}
                   className="object-cover"
                 />
               )}

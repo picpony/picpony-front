@@ -7,6 +7,7 @@ import FadeInImage from '@/components/FadeInImage';
 import type { ShopItem } from '@/lib/api/shop';
 import { formatCount, formatExactCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { cn, getAssetUrl } from '@/lib/utils';
 
 /**
@@ -65,7 +66,7 @@ function ItemPicture({ item, sizes, iconSize = ICON.display }: { item: ShopItem;
 export function ItemThumb({ item }: { item: ShopItem }) {
   return (
     <div className="relative size-12 shrink-0 overflow-hidden rounded-sm bg-surface-container-high">
-      <ItemPicture item={item} sizes="48px" iconSize={ICON.standard} />
+      <ItemPicture item={item} sizes={MEDIA_SIZES.micro} iconSize={ICON.standard} />
     </div>
   );
 }

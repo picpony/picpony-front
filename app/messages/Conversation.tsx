@@ -11,6 +11,7 @@ import ScrollArea from '@/components/ScrollArea';
 import { MEDIA } from '@/lib/constants';
 import { useHistoryLayer, type HistoryLayer } from '@/lib/historyLayers';
 import { useMediaQuery } from '@/lib/hooks';
+import { useKeyboardInset } from '@/lib/keyboardInset';
 import { SKIP, useResource } from '@/lib/resource';
 import { conversationPage } from '@/lib/resources';
 import { cn } from '@/lib/utils';
@@ -205,6 +206,7 @@ export default function Conversation({
   const [initialDraft] = useState(() => readDraft(token, contactId));
   const [blank, setBlank] = useState(() => isBlankValue(initialDraft));
   const finePointer = useMediaQuery(MEDIA.pointerFine);
+  const keyboardInset = useKeyboardInset(layout === 'screen' && active);
 
   const send = () => {
     const value = outgoingValue(composerRef.current?.value() ?? '');
@@ -272,7 +274,10 @@ export default function Conversation({
   const refreshing = first.isLoading && first.data !== undefined;
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      style={keyboardInset > 0 ? { paddingBottom: `${keyboardInset}px` } : undefined}
+    >
       <header className="flex min-w-0 shrink-0 items-center gap-1 bg-surface-container px-2 py-2 sm:px-3">
         {layout === 'screen' && <IconButton onClick={onBack} aria-label="返回联系人列表" icon={<MdArrowBack />} />}
         {/* Who this is, and the way to their profile. */}
@@ -319,7 +324,9 @@ export default function Conversation({
       <div
         className={cn(
           'flex shrink-0 items-end gap-2 bg-surface-container px-2 pt-2 [--touch-floor:48px]',
-          layout === 'screen' && !(docked && emojiOpen) ? 'pb-[max(0.5rem,env(safe-area-inset-bottom))]' : 'pb-2',
+          layout === 'screen' && !(docked && emojiOpen) && keyboardInset === 0
+            ? 'pb-[max(0.5rem,env(safe-area-inset-bottom))]'
+            : 'pb-2',
         )}
       >
         <IconButton

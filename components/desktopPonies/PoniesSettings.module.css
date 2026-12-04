@@ -34,7 +34,8 @@
 }
 
 /* The tick: a selection control's mark at the card's corner, concentric with it (12dp card,
-   12px inset). Empty, a ring on the card's own tone; chosen, the container pair inverted. */
+   12px inset). Empty, a ring on the card's own tone; chosen, the shared `primary-ink` /
+   `on-primary-ink` mark pair (`DetailLayoutSection` cards, `Checkbox`). */
 .mark {
   position: absolute;
   inset-block-start: 12px;
@@ -55,8 +56,8 @@
 
 .choice[aria-pressed='true'] .mark {
   border-color: transparent;
-  background: var(--md-sys-color-on-secondary-container);
-  color: var(--md-sys-color-secondary-container);
+  background: var(--md-sys-color-primary-ink);
+  color: var(--md-sys-color-on-primary-ink);
 }
 
 .preview {

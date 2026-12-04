@@ -22,6 +22,15 @@ import { useSpoilerMatch } from '@/lib/spoilers';
 import { describeImage } from '@/lib/imageDescription';
 import { descriptionTeaser } from '@/lib/plainText';
 import { saveDataRequested } from '@/lib/imageLoader';
+import {
+  IMAGE_QUALITY,
+  imageFormatOf,
+  isAnimatedImage,
+  isVideoImage,
+  stageImageSource,
+  stageVideoSource,
+} from '@/lib/mediaSize';
+import { derpiMp4Url, derpiVideoPosterUrl, isVideoCodecError, supportsWebmVideo } from '@/lib/videoFormat';
 import { clearImageSequence } from '@/lib/imageSequence';
 import { GALLERY_BLOCK_SIZES } from '@/lib/masonry';
 import { formatCount } from '@/lib/format';
@@ -54,7 +63,7 @@ export function FeaturedBannerSkeleton({ paused = false }: { paused?: boolean })
   return (
     <div className="mb-6 sm:mb-8 overflow-hidden rounded-lg" aria-hidden="true">
       <div className="relative w-full" style={{ paddingBottom: BANNER_HEIGHT }}>
-        <MediaLoadingPlaceholder variant="contained" size="md" paused={paused} className="rounded-lg" />
+        <MediaLoadingPlaceholder size="md" paused={paused} className="rounded-lg" />
       </div>
     </div>
   );
@@ -133,6 +142,9 @@ export default function FeaturedBanner({
   const spoilers = useSpoilerMatch(featured?.tags);
   const [revealed, setRevealed] = useState<number | null>(null);
   const [loadedVideoUrl, setLoadedVideoUrl] = useState<string | null>(null);
+  const [settledVideoUrl, setSettledVideoUrl] = useState<string | null>(null);
+  const [loadedPosterUrl, setLoadedPosterUrl] = useState<string | null>(null);
+  const [mp4FallbackFor, setMp4FallbackFor] = useState<string | null>(null);
   const bannerTags = useMemo(() => (featured?.tags ?? []).slice(0, 6), [featured?.tags]);
   const tagName = useTagNames(bannerTags);
   const covered = spoilers.length > 0 && revealed !== featured?.id;
@@ -141,21 +153,16 @@ export default function FeaturedBanner({
      hydrating render: the server renders the still, like a device that asked for less. */
   const playAllowed = mounted && tier === 'standard' && !saveDataRequested();
 
-  const fullUrl = featured?.representations?.full || featured?.view_url || '';
-  const imgFormat = (featured?.format || fullUrl.split(/[?#]/)[0].split('.').pop() || '').toLowerCase();
-  const isVideo = imgFormat === 'webm' || imgFormat === 'mp4';
-  const displayImageUrl =
-    featured?.representations?.large ||
-    featured?.representations?.medium ||
-    featured?.representations?.small ||
-    featured?.representations?.thumb_small ||
-    fullUrl;
-  const displayVideoUrl =
-    featured?.representations?.medium ||
-    featured?.representations?.small ||
-    featured?.representations?.thumb_small ||
-    featured?.representations?.thumb ||
-    fullUrl;
+  const format = imageFormatOf(featured);
+  const isVideo = isVideoImage(featured, format);
+  const isAnimated = isAnimatedImage(featured, format);
+  const displayImageUrl = stageImageSource(featured);
+  const displayVideoUrl = stageVideoSource(featured);
+  const posterRawUrl = isVideo ? derpiVideoPosterUrl(featured) : null;
+  const mp4VideoUrl = isVideo ? derpiMp4Url(displayVideoUrl) : null;
+  const useMp4 = Boolean(mp4VideoUrl && ((mounted && !supportsWebmVideo()) || mp4FallbackFor === displayVideoUrl));
+  const resolvedVideoUrl = useMp4 && mp4VideoUrl ? mp4VideoUrl : displayVideoUrl;
+  const usePosterOnly = isVideo && !playAllowed && Boolean(posterRawUrl);
   const {
     sourceKey: heroSourceKey,
     onClick: heroClick,
@@ -163,24 +170,44 @@ export default function FeaturedBanner({
   } = useHeroLink({
     image: featured,
     sourceRef: heroElementRef,
-    previewSrc: isVideo ? displayVideoUrl : displayImageUrl,
     canAnimate: !covered,
     kind: 'featured',
     onActivate: () => clearImageSequence(),
   });
 
-  const videoSrc = isVideo ? (playAllowed ? displayVideoUrl : `${displayVideoUrl}#t=0.1`) : '';
-  const videoReady = isVideo && loadedVideoUrl === videoSrc;
+  const videoSrc = isVideo ? (playAllowed ? resolvedVideoUrl : `${resolvedVideoUrl}#t=0.1`) : '';
+  const videoFrameReady = isVideo && !usePosterOnly && loadedVideoUrl === videoSrc;
+  const posterReady = Boolean(posterRawUrl && loadedPosterUrl === posterRawUrl);
+  const videoSettled = isVideo && settledVideoUrl === videoSrc;
+  const videoReady = videoFrameReady || posterReady || videoSettled;
 
   useLayoutEffect(() => {
     /* Cached frames may decode before React attaches listeners (or across remounts); check
        synchronously before paint so the video never stays hidden behind its placeholder. */
-    if (!isVideo || !videoSrc) return;
+    if (!isVideo || usePosterOnly || !videoSrc) return;
     const video = videoRef.current;
-    if (video && (video.readyState >= 2 || video.error)) {
+    if (!video) return;
+    if (video.readyState >= 2 && !video.error) {
       setLoadedVideoUrl(videoSrc);
+    } else if (video.error) {
+      setSettledVideoUrl(videoSrc);
     }
-  }, [isVideo, videoSrc]);
+  }, [isVideo, usePosterOnly, videoSrc]);
+
+  useEffect(() => {
+    if (!isVideo || !playAllowed || !videoSrc) return;
+    const video = videoRef.current;
+    if (!video) return;
+    const promise = video.play();
+    if (promise && typeof promise.catch === 'function') {
+      void promise.catch((error: unknown) => {
+        /* iOS Low Power Mode / autoplay policy blocked play(): settle so the poster shows and
+           the loading indicator never spins indefinitely. */
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+        setSettledVideoUrl(videoSrc);
+      });
+    }
+  }, [isVideo, playAllowed, videoSrc]);
 
   if (!enabled && !featured) return <FeaturedBannerSkeleton paused />;
   if (loading) return <FeaturedBannerSkeleton />;
@@ -199,6 +226,19 @@ export default function FeaturedBanner({
     if (video === videoRef.current && video.readyState >= 2) {
       setLoadedVideoUrl(videoSrc);
     }
+  };
+  const handleVideoError = (event: SyntheticEvent<HTMLVideoElement>) => {
+    const code = event.currentTarget.error?.code;
+    if (
+      isVideoCodecError(code) &&
+      mp4VideoUrl &&
+      mp4FallbackFor !== displayVideoUrl &&
+      resolvedVideoUrl !== mp4VideoUrl
+    ) {
+      setMp4FallbackFor(displayVideoUrl);
+      return;
+    }
+    setSettledVideoUrl(videoSrc);
   };
 
   /* Not a list: opening the banner walks no sequence, so a stale one from a grid is dropped. */
@@ -249,42 +289,79 @@ export default function FeaturedBanner({
         >
           <div className="absolute inset-0">
             {isVideo ? (
-              <div className="relative h-full w-full overflow-hidden">
-                {!covered && (
-                  <MediaLoadingPlaceholder
-                    variant="contained"
-                    size="md"
-                    paused={videoReady}
-                    settled={videoReady}
+              usePosterOnly && posterRawUrl ? (
+                <FadeInImage
+                  src={posterRawUrl}
+                  alt={name}
+                  eager
+                  shimmer={!covered}
+                  placeholderSize="md"
+                  fetchPriority="high"
+                  width={featured.width || 1}
+                  height={featured.height || 1}
+                  unoptimized
+                  draggable={false}
+                  className="h-full w-full object-cover"
+                  sizes={GALLERY_BLOCK_SIZES}
+                />
+              ) : (
+                <div className="relative h-full w-full overflow-hidden">
+                  {!covered && (
+                    <MediaLoadingPlaceholder
+                      size="md"
+                      paused={videoReady}
+                      settled={videoReady}
+                      className={cn(
+                        'rounded-lg transition-opacity spring-default-effects',
+                        videoReady ? 'pointer-events-none opacity-0' : 'opacity-100',
+                      )}
+                    />
+                  )}
+                  {/* Kept ahead of the underlay `<img>` in DOM order so `getVisualMedia` captures a
+                      decoded video frame first and falls back to the poster bitmap when blocked. */}
+                  <video
+                    key={`${playAllowed ? 'play' : 'still'}:${videoSrc}`}
+                    ref={videoRef}
+                    src={videoSrc}
+                    autoPlay={playAllowed}
+                    loop={playAllowed}
+                    muted
+                    playsInline
+                    disablePictureInPicture
+                    aria-hidden="true"
+                    tabIndex={-1}
+                    /* The still costs its first frame, not the file. */
+                    preload={playAllowed ? 'auto' : 'metadata'}
+                    onLoadedData={markVideoReady}
+                    onCanPlay={markVideoReady}
+                    onSeeked={markVideoReady}
+                    onLoadedMetadata={playAllowed ? undefined : () => setSettledVideoUrl(videoSrc)}
+                    onError={handleVideoError}
                     className={cn(
-                      'rounded-lg transition-opacity spring-default-effects',
-                      videoReady ? 'pointer-events-none opacity-0' : 'opacity-100',
+                      'relative z-10 h-full w-full object-cover transition-opacity spring-default-effects',
+                      videoFrameReady || (!posterRawUrl && videoSettled) ? 'opacity-100' : 'opacity-0',
                     )}
                   />
-                )}
-                <video
-                  key={`${playAllowed ? 'play' : 'still'}:${videoSrc}`}
-                  ref={videoRef}
-                  src={videoSrc}
-                  autoPlay={playAllowed}
-                  loop={playAllowed}
-                  muted
-                  playsInline
-                  disablePictureInPicture
-                  aria-hidden="true"
-                  tabIndex={-1}
-                  /* The still costs its first frame, not the file. */
-                  preload={playAllowed ? 'auto' : 'metadata'}
-                  onLoadedData={markVideoReady}
-                  onCanPlay={markVideoReady}
-                  onSeeked={markVideoReady}
-                  onError={() => setLoadedVideoUrl(videoSrc)}
-                  className={cn(
-                    'relative h-full w-full object-cover transition-opacity spring-default-effects',
-                    videoReady ? 'opacity-100' : 'opacity-0',
+                  {posterRawUrl && (
+                    <div className="absolute inset-0 z-0">
+                      <FadeInImage
+                        src={posterRawUrl}
+                        alt={name}
+                        eager
+                        shimmer={false}
+                        fetchPriority="high"
+                        width={featured.width || 1}
+                        height={featured.height || 1}
+                        unoptimized
+                        draggable={false}
+                        className="h-full w-full object-cover"
+                        sizes={GALLERY_BLOCK_SIZES}
+                        onLoad={() => setLoadedPosterUrl(posterRawUrl)}
+                      />
+                    </div>
                   )}
-                />
-              </div>
+                </div>
+              )
             ) : (
               <FadeInImage
                 src={displayImageUrl}
@@ -296,12 +373,12 @@ export default function FeaturedBanner({
                    scanner finds the eager `<img>` in the HTML anyway.) */
                 eager
                 shimmer={!covered}
-                placeholderVariant="contained"
                 placeholderSize="md"
                 fetchPriority="high"
                 width={featured.width || 1}
                 height={featured.height || 1}
-                quality={88}
+                quality={IMAGE_QUALITY}
+                unoptimized={isAnimated}
                 draggable={false}
                 className="w-full h-full object-cover"
                 sizes={GALLERY_BLOCK_SIZES}

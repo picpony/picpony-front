@@ -53,7 +53,8 @@ Choose checks for the affected area; run `bun run check` before every commit.
 | Area | Command |
 | --- | --- |
 | Dependency directions | `bun run architecture:check` |
-| Production build and lazy loading | `bun run build`, `bun run perf:weight` |
+| Production build and lazy loading | `bun run build`, `bun run compat:audit`, `bun run perf:weight` |
+| Browser compatibility and motion | `bun run test:compat`, `bun run test:motion` |
 | Drawer gestures | `bun run test:drawer` |
 | Tabs, scroll and Back | `bun run net:tabs`, `bun run net:tabnav` |
 | Controls and screen interaction | `bun run test:ui`, `bun run test:browser`, `bun run test:profile-gallery`, `bun run test:card-video` |
@@ -61,7 +62,7 @@ Choose checks for the affected area; run `bun run check` before every commit.
 | Image detail, Hero and overlays | `bun run test:hero`, `bun run test:overlays` |
 | Reads and prefetch | `bun run net:audit` |
 
-Windows browser tests require Edge and the Python packages in [tests/browser/requirements.txt](../tests/browser/requirements.txt). CI uses [.github/workflows/browser.yml](../.github/workflows/browser.yml). A dependency graph check does not measure production script weight.
+Windows browser tests use Edge by default with the Python packages in [tests/browser/requirements.txt](../tests/browser/requirements.txt); set `PICPONY_ENGINE=firefox` or `webkit` (or pass `--engine=<name>` to `tests/browser/run.mjs`) to run Playwright Firefox or WebKit after installing those binaries. CI runs Edge on Windows alongside Playwright Firefox and WebKit compatibility jobs on Ubuntu ([.github/workflows/browser.yml](../.github/workflows/browser.yml)). A dependency graph check does not measure production script weight.
 
 ## Deployment
 

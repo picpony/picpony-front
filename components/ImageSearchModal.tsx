@@ -15,6 +15,7 @@ import Button from '@/components/Button';
 import DropZone from '@/components/DropZone';
 import { Input } from '@/components/Input';
 import { ICON } from '@/lib/icons';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 
 /** What a search came back with: pictures, or a query the service suggests running instead. */
 export type ImageSearchOutcome =
@@ -203,7 +204,7 @@ export default function ImageSearchModal({ isOpen, onClose, onResult }: ImageSea
                       fill
                       /* The dialog's default width (448px) less its own 24px inset each side and
                          the zone's padding and border. */
-                      sizes="(min-width: 640px) 344px, 100vw"
+                      sizes={MEDIA_SIZES.searchPreview}
                       className="object-contain rounded-md"
                     />
                   </div>

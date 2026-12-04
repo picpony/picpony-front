@@ -124,8 +124,8 @@ export const SKY_PHASES = [
     startHour: 6,
     endHour: 9,
     scheme: 'light',
-    primary: '#fbd6e3',
-    onPrimary: '#4f2137',
+    primary: '#fdccdd',
+    onPrimary: '#4f2136',
   },
   {
     id: 'morning',
@@ -169,7 +169,7 @@ export const SKY_PHASES = [
     startHour: 21,
     endHour: 24,
     scheme: 'dark',
-    primary: '#344c65',
+    primary: '#364f67',
     onPrimary: '#ffffff',
   },
 ] as const satisfies readonly SkyPhaseEntry[];

@@ -133,6 +133,7 @@ export function SwitchRow(props: {
  * row — a status line, a sign-in prompt — goes before the rows or outside the run.
  */
 export function SettingsSection({
+  id,
   title,
   icon,
   subtitle,
@@ -140,6 +141,8 @@ export function SettingsSection({
   status,
   children,
 }: {
+  /** `id` for a link that opens this section by name (`requestSettingsSection`). */
+  id?: string;
   title: string;
   icon: ReactNode;
   subtitle?: ReactNode;
@@ -149,7 +152,7 @@ export function SettingsSection({
   children: ReactNode;
 }) {
   return (
-    <section className="mb-8">
+    <section id={id} className="mb-8">
       <SectionHeading icon={icon} subtitle={subtitle} actions={actions}>
         {title}
       </SectionHeading>

@@ -7,7 +7,7 @@ import { ICON } from '@/lib/icons';
 import CheckGlyph from './CheckGlyph';
 
 export type ChipVariant = 'assist' | 'filter' | 'input';
-export type ChipTone = 'neutral' | 'primary' | 'success' | 'warning' | 'error';
+export type ChipTone = 'neutral' | 'success' | 'warning' | 'error';
 
 interface ChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
   variant?: ChipVariant;
@@ -55,19 +55,15 @@ const TONE_SELECTED: Record<ChipTone, string> = {
      step the tag categories own chip-shaped colour, so an accent never wears a chip. The chip
      pair is TonalSpot's selection in both 配色方案. */
   neutral: 'bg-chip-selected text-on-chip-selected',
-  primary: 'bg-primary-container text-on-primary-container',
   success: 'bg-success-container text-on-success-container',
   warning: 'bg-warning-container text-on-warning-container',
   error: 'bg-error-container text-on-error-container',
 };
 
-/* An unselected chip's ink. `primary` is the neutral ink, not the brand: `primary-ink`
-   is a *mark* role, and as 14px label text on this tone step it measured 2.51:1 (light)
-   and 3.71:1 (dark) on the default palette, 2.41:1 on 露娜's dark one — under the 4.5:1
-   text floor. The tone still decides the selected container pair above. */
+/* An unselected chip's ink: neutral supporting ink for ordinary chips, semantic text roles for
+   severity chips (all clearing 4.5:1 on `surface-container-high` across both schemes). */
 const TONE_TEXT: Record<ChipTone, string> = {
   neutral: 'text-on-surface-variant',
-  primary: 'text-on-surface-variant',
   success: 'text-success',
   warning: 'text-warning',
   error: 'text-error',
@@ -102,6 +98,14 @@ const CHIP_HEIGHT = 'h-8 pointer-coarse:my-1';
 
 /** 16dp with nothing before the label, 8dp with a glyph there. M3's own pair. */
 const LEAD = { bare: 'pl-4', withGlyph: 'gap-2 pl-2' } as const;
+
+/* A filter chip's leading check is *always mounted* and revealed rather than mounted on
+   selection, so selecting is a transition instead of a pop-in: the slot's track opens from
+   `0fr` and the label's leading padding steps 16dp to 8dp, both on the fast spatial spring,
+   while the glyph itself grows on that same spring and fades on the fast effects one. The
+   8dp between glyph and label is the glyph's own margin: as padding on the clipped item it
+   kept the closed track 8dp wide, and an unselected chip sat 8dp wider than a bare one. */
+const CHECK_SLOT = { open: 'grid-cols-[1fr]', closed: 'grid-cols-[0fr]' } as const;
 /** Trailing edge: 16dp to the label; beside a cross, leave 6dp before the cross button. */
 const TRAIL = { bare: 'pr-4', toCross: 'pr-1.5' } as const;
 
@@ -126,8 +130,8 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
   // A chip with no click handler and no remove action is a label, not a
   // control — render it as text so it is neither a tab stop nor a "button".
   const isInteractive = Boolean(onClick) || variant === 'filter';
-  const showsCheck = variant === 'filter' && selected;
-  const hasGlyph = showsCheck || Boolean(icon);
+  const isFilter = variant === 'filter';
+  const hasGlyph = isFilter || Boolean(icon);
   const crossLabel = removeLabel ?? (typeof children === 'string' ? `移除 ${children}` : '移除');
   /* Categorical chips keep `currentColor` (`on-accent-*`, already saturated in the category hue).
      Tone-driven chips (selected, filled or filter) use high-chroma role ink (`primary-ink` /
@@ -145,10 +149,24 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
 
   const inside = (
     <>
-      {showsCheck ? (
+      {isFilter ? (
         /* 18dp, M3's chip icon size. It was 14 at `sm` and 16 at `md` — two
            values, neither on the icon scale, for one glyph. */
-        <CheckGlyph className="size-4.5 shrink-0" />
+        <span
+          aria-hidden="true"
+          className={cn(
+            'grid shrink-0 transition-[grid-template-columns] spring-fast-spatial',
+            selected ? CHECK_SLOT.open : CHECK_SLOT.closed,
+          )}
+        >
+          <span
+            className={cn('min-w-0 overflow-hidden transition-transform spring-fast-spatial', !selected && 'scale-80')}
+          >
+            <CheckGlyph
+              className={cn('mr-2 size-4.5 transition-opacity spring-fast-effects', !selected && 'opacity-0')}
+            />
+          </span>
+        </span>
       ) : (
         icon && (
           <span className="shrink-0 [&>svg]:block [&>svg]:size-4.5" aria-hidden="true">
@@ -168,7 +186,11 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
   const labelClasses = cn(
     'inline-flex min-w-0 items-center self-stretch',
     isInteractive && onRemove ? 'rounded-l-sm rounded-r-xs' : 'rounded-sm',
-    hasGlyph ? LEAD.withGlyph : LEAD.bare,
+    isFilter
+      ? cn('transition-[padding] spring-fast-spatial', selected ? 'pl-2' : 'pl-4')
+      : hasGlyph
+        ? LEAD.withGlyph
+        : LEAD.bare,
     onRemove ? TRAIL.toCross : TRAIL.bare,
   );
 

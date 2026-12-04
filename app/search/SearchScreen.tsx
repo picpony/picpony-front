@@ -55,6 +55,7 @@ import { rememberSearch } from './searchHistory';
 import SearchField from './SearchField';
 import SearchResults, { type EmptyAdvice } from './SearchResults';
 import SearchToolbar from './SearchToolbar';
+import TagInfo from './TagInfo';
 import SemanticFeedback from './SemanticFeedback';
 import SemanticLine, { type SemanticLineState } from './SemanticLine';
 import { ShareSearchButton, SharedByNotice } from './ShareSearch';
@@ -788,6 +789,10 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
         )}
       </div>
 
+      {/* One tag searched: the dictionary's entry for it, full width above the feed. Keyed on
+          the tag, so a new search never shows the previous tag's entry while its own loads. */}
+      {singleTag && !location.image && <TagInfo key={singleTag} tag={singleTag} />}
+
       <div ref={resultsRef} data-search-results>
         {location.image ? (
           <ImageSearchResults
@@ -845,7 +850,6 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
             sequence={sequence}
             gridRef={gridRef}
             gridKey={resultSet}
-            singleTag={singleTag}
             empty={emptyAdvice()}
             footer={feedback}
             captionAction={

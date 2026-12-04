@@ -62,7 +62,7 @@ export function useHistoryDeletes(
   }, []);
 
   const send = useCallback(
-    async ({ keepalive = false }: { keepalive?: boolean } = {}) => {
+    async ({ keepalive = false, unload = false }: { keepalive?: boolean; unload?: boolean } = {}) => {
       clearTimeout(timer.current);
       const batch = [...held.current.values()];
       held.current.clear();
@@ -83,7 +83,7 @@ export function useHistoryDeletes(
             }
           }),
         );
-        if (keepalive) return;
+        if (unload) return;
         const current = readToken();
         const owned = done.filter((item) => item.token === current);
         if (owned.length > 0 && current) {
@@ -166,12 +166,20 @@ export function useHistoryDeletes(
     setHidden(new Set());
   }, []);
 
-  /* Leaving the screen sends what is held; so does the page going away, which cannot wait. */
+  /* Leaving the screen sends what is held; so does hiding or unloading the page. Flushing on
+     `visibilitychange` (hidden) ahead of `pagehide` lets authenticated deletes complete before
+     teardown on Firefox 115–132, where `fetch(..., { keepalive: true })` is ignored on unload,
+     while `held.current.clear()` inside `send` keeps a subsequent `pagehide` idempotent. */
   useEffect(() => {
-    const onHide = () => void send({ keepalive: true });
-    window.addEventListener('pagehide', onHide);
+    const onPageHide = () => void send({ keepalive: true, unload: true });
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') void send({ keepalive: true });
+    };
+    window.addEventListener('pagehide', onPageHide);
+    document.addEventListener?.('visibilitychange', onVisibility);
     return () => {
-      window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener?.('visibilitychange', onVisibility);
       void send();
     };
   }, [send]);

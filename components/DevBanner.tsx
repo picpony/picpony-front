@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { MdClose, MdConstruction } from '@/components/icons/shell';
 import { COOKIE_KEYS, LS_KEYS } from '@/lib/constants';
+import Collapse from './Collapse';
 import IconButton from './IconButton';
 import { ICON } from '@/lib/icons';
 
@@ -29,7 +30,12 @@ function mirrorDismissal(dismissed: boolean) {
  *
  * `data-dev-banner` is what the chrome geometry keys on: the first-paint value of
  * `--app-chrome-bottom` counts this row, and the app bar below it stops paying the top
- * safe-area inset, which this row pays instead.
+ * safe-area inset, which this row pays instead. It sits on the `Collapse` and is present only
+ * while the row is open, so a dismissed row hands the inset back; the app bar takes it over on
+ * the same layout clock (`app/globals.css`), and the chrome changes height by this row alone.
+ *
+ * The row opens and closes through `Collapse` (docs/motion.md#surfaces-and-layout). It is
+ * rendered open on the server, so a cold load does not play the entry.
  *
  * `role="note"`: a static notice, not a live update — a status role announced it on load.
  */
@@ -68,27 +74,25 @@ export default function DevBanner({
     }
   };
 
-  if (!visible) return null;
-
   return (
-    <div
-      role="region"
-      aria-label="开发提示"
-      data-dev-banner
-      inert={inert || undefined}
-      className="bg-warning-container text-on-warning-container flex shrink-0 select-none items-center gap-2 pb-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]"
-    >
-      <MdConstruction size={ICON.dense} className="shrink-0" aria-hidden="true" />
-      <p className="text-body-s-emphasized min-w-0 flex-1 text-center">网站处于开发阶段，不代表最终品质</p>
-      <IconButton
-        variant="on-container"
-        size="sm"
-        dismiss
-        onClick={dismiss}
-        aria-label="不再显示此提示"
-        className="-mr-1.5 ripple-warning"
-        icon={<MdClose />}
-      />
-    </div>
+    <Collapse open={visible} data-dev-banner={visible ? '' : undefined} inert={inert} className="shrink-0">
+      <div
+        role="region"
+        aria-label="开发提示"
+        className="bg-warning-container text-on-warning-container flex select-none items-center gap-2 pb-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]"
+      >
+        <MdConstruction size={ICON.dense} className="shrink-0" aria-hidden="true" />
+        <p className="text-body-s-emphasized min-w-0 flex-1 text-center">网站处于开发阶段，不代表最终品质</p>
+        <IconButton
+          variant="on-container"
+          size="sm"
+          dismiss
+          onClick={dismiss}
+          aria-label="不再显示此提示"
+          className="-mr-1.5 ripple-warning"
+          icon={<MdClose />}
+        />
+      </div>
+    </Collapse>
   );
 }

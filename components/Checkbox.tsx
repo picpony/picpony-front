@@ -113,10 +113,11 @@ export default function Checkbox({
           }`}
         >
           <span
+            data-selection-tint=""
             className={`absolute inset-0 rounded-full bg-current opacity-0 transition-opacity spring-fast-effects ${
               disabled
                 ? ''
-                : 'group-hover/checkbox:opacity-[var(--md-sys-state-hover-opacity)] no-motion:group-active/checkbox:opacity-[var(--md-sys-state-pressed-opacity)] group-has-[:focus-visible]/checkbox:opacity-[var(--md-sys-state-focus-opacity)]'
+                : 'group-hover/checkbox:opacity-[var(--md-sys-state-hover-opacity)] no-motion:group-active/checkbox:opacity-[var(--md-sys-state-pressed-opacity)]'
             }`}
           />
         </span>

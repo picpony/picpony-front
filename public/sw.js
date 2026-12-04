@@ -31,13 +31,11 @@
  *   echoes third-party bytes; `/api/upload/submit` and `/api/search/*` are dynamic API hops.
  * - **`/s/*` and RSC payloads.** Short-link redirects (`/s/<id>`) and RSC payloads are dynamic
  *   handler / data responses that must go straight to the network.
- * - **The three image proxy hosts** (`derpicdn.net`, `wsrv.nl`, `147052.xyz`). Cross-origin, and
- *   the `<img>` tags carry no `crossorigin`, so the responses are **opaque** — a 500 is
- *   indistinguishable from a 200 (docs/request-lines.md#failure-and-recovery).
- *   Caching one would pin a dead line for the session and defeat `lib/imageLoader.ts`'s
- *   degrade ladder, which is the most carefully tuned failure path in the app. Opaque entries
- *   also bill ~7 MB each against the origin quota, and a single gallery page holds 50 thumbnails.
- *   `/_next/image` already covers the gallery.
+ * - **Cross-origin Derpibooru media** (`derpicdn.net`). Cross-origin, and the `<img>` tags carry
+ *   no `crossorigin`, so the responses are **opaque** — a 500 is indistinguishable from a 200.
+ *   Caching one would pin a failed response for the session and defeat `lib/imageLoader.ts`'s
+ *   retry backoff. Opaque entries also bill ~7 MB each against the origin quota, and a single
+ *   gallery page holds 50 thumbnails. `/_next/image` already covers the gallery.
  */
 
 /* The version rides in the registration URL (`/sw.js?v=<buildId>`), because a file in `public/`
@@ -119,12 +117,11 @@ async function trimImages(cache) {
  *
  * Two rules in one helper. **Errors are swallowed**, because a cache write is not part of the
  * response: the image branch used to `await cache.put()` inside the very promise chain it
- * returned, so a `QuotaExceededError` turned a *successful* 200 into `Response.error()` - and a
- * failed image is precisely the signal `lib/imageLoader.ts` reads as "this image line is down",
- * so one storage-full event would have stepped the whole session down the degrade ladder for
- * pictures the server had delivered intact. And the work is handed to **`waitUntil`**, so the
- * browser keeps the worker alive long enough for the write and the trim to finish rather than
- * terminating it the moment the response has been delivered.
+ * returned, so a `QuotaExceededError` turned a *successful* 200 into `Response.error()` — pushing
+ * `lib/imageLoader.ts` into direct retry backoff and failure states for pictures the server had
+ * delivered intact. And the work is handed to **`waitUntil`**, so the browser keeps the worker
+ * alive long enough for the write and the trim to finish rather than terminating it the moment the
+ * response has been delivered.
  */
 function background(event, work) {
   const guarded = work.catch(() => {
@@ -150,12 +147,22 @@ self.addEventListener('fetch', (event) => {
 
   /* Lower-cased, because Next's route matching is case-insensitive by default
      (`caseSensitiveRoutes` is false) while `startsWith` is not — so `/API/V1/me`, `/API/RELAY`,
-     and `/S/<id>` still reach the handlers and must bypass the worker completely (including direct
-     navigations to `/s/<id>` short-link redirects or `/api/...` downloads). */
+     `/S/<id>`, and `/companions/ponies-frame` still reach the handlers and must bypass the worker
+     completely (preventing direct navigations to `/s/<id>` short links, `/api/...` downloads, or
+     the fullscreen transparent Desktop Ponies iframe from receiving `/offline.html`). */
   const path = url.pathname.toLowerCase();
-  if (path === '/api' || path.startsWith('/api/') || path === '/s' || path.startsWith('/s/')) return;
+  if (
+    path === '/api' ||
+    path.startsWith('/api/') ||
+    path === '/s' ||
+    path.startsWith('/s/') ||
+    path === '/companions/ponies-frame' ||
+    path.startsWith('/companions/ponies-frame/')
+  ) {
+    return;
+  }
 
-  if (request.mode === 'navigate') {
+  if (request.mode === 'navigate' && request.destination !== 'iframe') {
     event.respondWith(
       fetch(request).catch(() =>
         caches

@@ -186,12 +186,14 @@ const RETIRED = ['borderRadius', 'marginTop', 'marginBottom', 'height', 'pointer
  *
  * **Two layouts, chosen by the table's own width** (a container query — the admin
  * console's rail and the app drawer take width that the viewport cannot see). Wide,
- * it is a table: one grid for the whole block, every row a subgrid of it, so a
- * header label sits over the values it names and the `auto` tracks (the leading
- * control, the actions) size to the widest cell in the column rather than per row —
- * the header used to be a separate wrap of labels that aligned with nothing. Narrow,
- * a row is a card of its own: the heading, then each detail as a labelled pair
- * (名称：值), then the actions — and the header row, which would label nothing, is gone.
+ * where `subgrid` is supported (Chrome 117+), it is a table: one grid for the whole
+ * block, every row a subgrid of it, so a header label sits over the values it names
+ * and the `auto` tracks (the leading control, the actions) size to the widest cell in
+ * the column rather than per row — the header used to be a separate wrap of labels
+ * that aligned with nothing. Narrow (or on engines without `subgrid`, where the named
+ * `table` container is never established), a row is a card of its own: the heading,
+ * then each detail as a labelled pair (名称：值), then the actions — and the header
+ * row, which would label nothing, is gone.
  *
  * A `primary` column becomes the row heading, an `actions` column renders as a
  * trailing button group, and `leading` columns render as bare leading controls
@@ -601,7 +603,9 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
   /** Each track's laid-out width, or `null` where the table is not a grid (its narrow layout). */
   private trackWidths(): number[] | null {
     if (!this.body) return null;
-    const template = getComputedStyle(this.body).gridTemplateColumns;
+    const style = getComputedStyle(this.body);
+    if (style.display !== 'grid' && style.display !== 'inline-grid') return null;
+    const template = style.gridTemplateColumns;
     if (!template || template === 'none') return null;
     const widths = template.trim().split(/\s+/).map(parseFloat);
     return widths.length && widths.every(Number.isFinite) ? widths : null;
@@ -755,7 +759,7 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
     return (
       <div
         ref={this.setRoot}
-        className={cn('@container/table w-full', className)}
+        className={cn('m3-table-container w-full', className)}
         aria-busy={loading || undefined}
         data-page-loading={loading ? '' : undefined}
       >

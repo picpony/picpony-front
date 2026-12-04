@@ -31,6 +31,7 @@ import ButtonLink from '@/components/ButtonLink';
    偏好 (review P5-F3). */
 import { settingsHref } from '@/app/settings/tabs';
 import { formatDate, lastOnlineStatus } from '@/lib/format';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { genderLabel, normalizeGender, raceLabel } from '@/lib/profileFields';
 import { bioOf, derpiProfileHref, ipLocationOf } from '@/lib/profiles';
 import { parseEquippedBadges, parseHeldBadges, wornBadges } from '@/lib/userBadges';
@@ -65,7 +66,7 @@ function Banner({ profile }: { profile: ProfileUser | undefined }) {
         alt={`${profile.username} 的主页横幅`}
         fill
         /* The detail column is 1024px at most; `fill` alone resolved to `100vw`. */
-        sizes="(min-width: 1024px) 1024px, 100vw"
+        sizes={MEDIA_SIZES.profileBanner}
         eager
         fetchPriority="high"
         className="object-cover"

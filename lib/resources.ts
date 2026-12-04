@@ -65,7 +65,14 @@ import type { ForumPostDetailResponse, ForumPostsResponse } from '@/lib/types/fo
 import * as forum from '@/lib/api/forum';
 import type { ForumListQuery } from '@/lib/api/forum';
 import { forumListKey } from '@/lib/forumKeys';
-import type { AnnouncementPage, ChatUser, Contact, ConversationPage, NotificationPage } from '@/lib/types/message';
+import type {
+  AnnouncementPage,
+  BannerAnnouncement,
+  ChatUser,
+  Contact,
+  ConversationPage,
+  NotificationPage,
+} from '@/lib/types/message';
 import type {
   DerpiProfileUser,
   ProfileFaveFolder,
@@ -323,6 +330,15 @@ export const announcementHistory = /* @__PURE__ */ defineResource<{ page: number
   ttl: 5 * MINUTES,
   maxEntries: 6,
   fetch: ({ page }, signal) => messaging.readAnnouncementHistory(page, signal),
+});
+
+/** 横幅公告, the active notices shown above the app. Public; a minute. */
+export const bannerAnnouncements = /* @__PURE__ */ defineResource<Record<string, never>, BannerAnnouncement[]>({
+  name: 'banner-announcements',
+  key: () => 'active',
+  ttl: 1 * MINUTES,
+  maxEntries: 1,
+  fetch: (_, signal) => picpony.getBannerAnnouncements(signal),
 });
 
 /**

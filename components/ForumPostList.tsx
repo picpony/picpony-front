@@ -19,6 +19,7 @@ import { forumTeaser } from '@/lib/forumText';
 import { formatCompactDate, formatCount, formatDate, formatDateTime } from '@/lib/format';
 import { useNow } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { cn, getAssetUrl } from '@/lib/utils';
 
 /**
@@ -120,13 +121,16 @@ function ForumRow({ post, token, now }: { post: ForumPost; token: string | null;
         <span className="min-w-0 flex-1 truncate text-title-m text-on-surface">{post.title}</span>
       </span>
       {post.cover_image && (
-        <span className="col-start-3 row-span-2 row-start-1">
+        /* The slot carries the corner as well as the image: the loading plate underneath is a
+           square `absolute inset-0` box of its own, so rounding the `<img>` alone left the mask
+           showing square corners until the picture landed. */
+        <span className="col-start-3 row-span-2 row-start-1 overflow-hidden rounded-sm">
           <FadeInImage
             src={getAssetUrl(post.cover_image)}
             alt=""
             width={56}
             height={56}
-            sizes="56px"
+            sizes={MEDIA_SIZES.micro}
             /* 56dp and an 8dp corner (`ListTokens.ItemLeadingImageWidth` / `-ExpressiveShape`):
                a list image, not a card. Decorative here — the title names the row. */
             className="size-14 rounded-sm object-cover"

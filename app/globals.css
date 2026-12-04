@@ -45,8 +45,10 @@
 /* ===========================================================================
  * Material 3 colour system
  *
- * **`scripts/gen/palette.mjs` generates every tonal role below. Run it, don't edit them.**
- * Idempotent against this file — the check that these values are the recipe's output.
+ * **`scripts/gen/palette.mjs` generates every tonal role in `ROLES` below and verifies the
+ * shared scheme-independent roles (`*-fill`, `on-fill`, `scrim-danger-rgb`, `media-stage`,
+ * `on-media`) under ASSERTION 21. Run `bun run colors:write`; don't hand-edit generated hexes.**
+ * Idempotent against this file — `bun run colors` checks that every declaration matches.
  *
  * Ramp seed #E06C9F (the mascot's mane); the basis is HCT (the space M3 quotes its numbers in). Role → tone verbatim
  * from AOSP's `ColorLightTokens.kt` / `ColorDarkTokens.kt` (v0_210).
@@ -130,7 +132,9 @@
      Every selection container reads the secondary family, so it follows the second colour for
      free; the tertiary family is read at a few accent moments only — a favourite or like that is
      on, the level meter, an empty state's glyph. The tertiary tone in light is a *mark* tone,
-     50 rather than M3's 40 (a warm hue turns brown at 40): white on it is not a text pair.
+     48 rather than M3's 40 (a warm hue turns brown at 40, and 48 clears 4.5:1 on white QR paper),
+     with tertiary-container at 86 so narrow-gamut hues stay distinct from Tone-90
+     secondary-container: white on tertiary is not a text pair.
      Under 单色 both families are the primary's hue, TonalSpot's secondary. */
   --md-sys-color-secondary: #575e74;
   /* High-chroma ink of the secondary family (default periwinkle), for anticipatory press waves on
@@ -139,9 +143,9 @@
   --md-sys-color-on-secondary: #ffffff;
   --md-sys-color-secondary-container: #dce1fd;
   --md-sys-color-on-secondary-container: #141b2e;
-  --md-sys-color-tertiary: #5f76ac;
+  --md-sys-color-tertiary: #5a71a7;
   --md-sys-color-on-tertiary: #ffffff;
-  --md-sys-color-tertiary-container: #d9e2ff;
+  --md-sys-color-tertiary-container: #c8d7ff;
   --md-sys-color-on-tertiary-container: #001944;
   /* A selected filter chip: TonalSpot's secondary container pair in both 配色方案. The tag
      categories own chip-shaped colour at this tone step, so an accent never wears a chip. */
@@ -183,6 +187,11 @@
   --md-sys-color-glass-body-b: #f0e8ea;
   --md-sys-color-glass-sheen: #ffffff;
 
+  /* The app bar wordmark's keyline: pure white in both schemes and whatever custom theme,
+     because it is an edge between the colour mark and the brand bar, not ink. The /about plate
+     is the exception and draws its own in the glass (`text-glass-body`). */
+  --md-sys-color-logo-keyline: #ffffff;
+
   --md-sys-color-inverse-surface: #382e29;
   --md-sys-color-inverse-on-surface: #ffede5;
   --md-sys-color-inverse-primary: #ffb1c1;
@@ -209,12 +218,10 @@
      for it; giving it its own name is the point. */
   --md-sys-color-crop-mask: rgb(var(--md-sys-color-scrim-rgb) / 62%);
 
-  /* Something on *top of* a filled track that must read as raised: a switch thumb, a
-     segmented-control pill, a slider knob. Its own token because no single container level
-     reads as "raised" in both schemes. An indirection, not a hex: the lowest container step
-     is the lightest in light, the highest the lightest in dark, so "raised" resolves
-     correctly in both without a dark: variant at any call site. */
-  --md-sys-color-surface-raised: var(--md-sys-color-surface-container-lowest);
+  /* Something on *top of* a filled track (`surface-container-highest`) that must read as raised:
+     `SliderCaptcha`'s resting handle. Generated on the `neutral` ramp at N100 in light and N30 in
+     dark (8 tones above `surface-container-highest`'s T22, where T22/T24 leave no visible lift). */
+  --md-sys-color-surface-raised: #ffffff;
 
   /* — Semantic — success / warning are not M3 slots; generated the same way as the rest
      rather than left as ad-hoc greens and ambers. */
@@ -360,12 +367,10 @@
   --md-sys-color-inverse-surface: #e4e1e9;
   --md-sys-color-inverse-on-surface: #303036;
   --md-sys-color-inverse-primary: #a33857;
-  --md-sys-color-scrim: rgb(var(--md-sys-color-scrim-rgb));
 
-  /* Lighter than every container level, so a thumb still reads as lifted — which
-     in this scheme is the *top* of the tone scale rather than the bottom. See the
-     note on the light value. */
-  --md-sys-color-surface-raised: var(--md-sys-color-surface-container-highest);
+  /* Neutral tone 30 — 8 tones lighter than `surface-container-highest` (T22), so a handle sitting
+     on a highest-container track keeps a distinct raised plane across every theme. */
+  --md-sys-color-surface-raised: #47464c;
 
   --md-sys-color-error: #ffb3ae;
   --md-sys-color-on-error: #68000c;
@@ -703,26 +708,41 @@ body {
    OKLCH), hue and chroma kept: a colour stays that colour and stays legible. A highlight is a
    tint of the chosen colour under the scheme's own ink, so neither scheme turns it into text on
    an opaque swatch it cannot be read on. Engines without relative colour keep the colour as
-   written. */
+   written; engines without `color-mix()` (Chrome 109–110) fall back to the pre-blended
+   `--rt-highlight-fallback` value emitted alongside `--rt-highlight`. */
 .bbcode-content [data-ink],
-.rich-text-content [data-ink] {
+.rich-text-content [data-ink],
+.dark .bbcode-content [data-ink],
+.dark .rich-text-content [data-ink] {
   color: var(--rt-ink);
 }
 
-@supports (color: light-dark(oklch(from red min(l, 0.5) c h), red)) {
+/* Gate on relative OKLCH rather than `light-dark()` so Safari 16.4–17.4 (which support
+   relative colour syntax but not `light-dark()`) also receive lightness clamping. */
+@supports (color: oklch(from red min(l, 0.5) c h)) {
   .bbcode-content [data-ink],
   .rich-text-content [data-ink] {
-    color: light-dark(oklch(from var(--rt-ink) min(l, 0.55) c h), oklch(from var(--rt-ink) max(l, 0.72) c h));
+    color: oklch(from var(--rt-ink) min(l, 0.55) c h);
   }
+
+  .dark .bbcode-content [data-ink],
+  .dark .rich-text-content [data-ink] {
+    color: oklch(from var(--rt-ink) max(l, 0.72) c h);
+  }
+}
+
+.bbcode-content [data-highlight],
+.rich-text-content [data-highlight] {
+  background-color: var(--rt-highlight-fallback);
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 @supports (background-color: color-mix(in oklab, red 35%, transparent)) {
   .bbcode-content [data-highlight],
   .rich-text-content [data-highlight] {
     background-color: color-mix(in oklab, var(--rt-highlight) 35%, transparent);
-    border-radius: 2px;
-    box-decoration-break: clone;
-    -webkit-box-decoration-break: clone;
   }
 }
 
@@ -744,13 +764,20 @@ body {
  * high one read as a lighter hole in it, so a post's quotes step the other way. The leading rule
  * is the brand ink at 4px — a mark, which is what primary-ink is for. No italic: Han glyphs have
  * no true italic, and a sheared glyph reads as a rendering fault.
+ *
+ * The leading rule is a straight edge. A border would be drawn round the corner with the box,
+ * bending through its own 4px at both ends; as the first layer of the background it is painted
+ * flat and then cut to the rounded box, so the corner rounds over it and the edge stays
+ * straight. The 4px it takes is added back to the leading padding, where the border once was.
  */
 .bbcode-content blockquote,
 .rich-text-content blockquote {
-  background: var(--rt-quote-surface, var(--md-sys-color-surface-container-high));
-  border-inline-start: 4px solid var(--md-sys-color-primary-ink);
+  background:
+    linear-gradient(var(--md-sys-color-primary-ink), var(--md-sys-color-primary-ink)) left / 4px 100% no-repeat,
+    var(--rt-quote-surface, var(--md-sys-color-surface-container-high));
   border-radius: var(--radius-sm);
   padding: 0.625rem 0.875rem;
+  padding-inline-start: calc(0.875rem + 4px);
   color: var(--md-sys-color-on-surface-variant);
 }
 
@@ -828,6 +855,12 @@ body {
 .rich-text-content hr {
   border: 0;
   border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+
+/* Reset Tailwind's stock palette (`red-500`, `white`, `black`, …) so only the Material 3
+   tokens declared below compile into utilities; see docs/design/colour.md#token-rules. */
+@theme {
+  --color-*: initial;
 }
 
 @theme inline {
@@ -1540,40 +1573,54 @@ html[data-motion='custom'][data-motion-overlay='reduced'] [data-motion-spring='o
     var(--ease-spring-effects);
 }
 
-/* The hairline keeping the colour mark legible where its hues sit close to what is behind
- * it — the pink brand bar, mainly. See `keyline` in `Logo.tsx`.
+/* The /about plate's keyline: the /about mark's halo, in the plate's own colour. The app bar's
+ * is the SVG filter below, and this is why: four chained drop-shadows end as an eight-point
+ * star — `R`, `L`, `D`, `U`, and each shadow falls on the output of the last, so `D` also
+ * copies `R` to (r, r) and `U` copies both to the other diagonals. Thin on the axes, √2 thick
+ * on the diagonals, and at 3px the points read as jagged. Over a 256px mark on glass the
+ * unevenness is below notice, and a stylesheet rule costs nothing.
  *
- * Chained drop-shadows **compound** (each dilates the previous output), so the reach is the
- * sum of the offsets — and the offset must be a whole *device* pixel: at a fractional one the
- * four copies resample at different subpixel phases and the line visibly thickens and thins
- * (worst at 1x, where a wrong pixel has no neighbour). Pinned to the grid, the result is the
- * mark dilated by exactly one pixel, evenly, at every scale.
- *
- * Ordered so the unqualified value is the retina one: a browser without resolution-query
- * support still gets 0.5px. */
+ * The offset must be a whole *device* pixel: at a fractional one the four copies resample at
+ * different subpixel phases and the line visibly thickens and thins (worst at 1x, where a
+ * wrong pixel has no neighbour). */
 .logo-keyline {
-  --logo-keyline: 0.5px;
-  filter: drop-shadow(var(--logo-keyline) 0 0 currentColor) drop-shadow(calc(-1 * var(--logo-keyline)) 0 0 currentColor)
-    drop-shadow(0 var(--logo-keyline) 0 currentColor) drop-shadow(0 calc(-1 * var(--logo-keyline)) 0 currentColor);
+  --logo-keyline: 1.5px;
+  --logo-keyline-ink: var(--md-sys-color-logo-keyline);
+  filter: drop-shadow(var(--logo-keyline) 0 0 var(--logo-keyline-ink))
+    drop-shadow(calc(-1 * var(--logo-keyline)) 0 0 var(--logo-keyline-ink))
+    drop-shadow(0 var(--logo-keyline) 0 var(--logo-keyline-ink))
+    drop-shadow(0 calc(-1 * var(--logo-keyline)) 0 var(--logo-keyline-ink));
+}
+
+/* The app bar wordmark's keyline: the colour mark grown by a circle, so the line is the same
+ * width in every direction. `Logo.tsx` ships the filter it names — twenty-four copies of the
+ * mark set around a circle and merged, each taken from the mark and not from the copy before
+ * it — and sets the three `url()`s as properties on the trace; this rule only picks the
+ * density's one, so the line is three device pixels thick at 1x, 2x and 3x alike. White, in
+ * both schemes: it is an edge between the colour mark and the pink bar, not ink
+ * (`--md-sys-color-logo-keyline`). See `keyline` in `Logo.tsx`. */
+.logo-keyline-smooth {
+  filter: var(--logo-filter-2x, none);
 }
 
 @media (max-resolution: 1.5dppx) {
-  .logo-keyline {
-    --logo-keyline: 1px;
+  .logo-keyline-smooth {
+    filter: var(--logo-filter-1x, none);
   }
 }
 
 @media (min-resolution: 2.5dppx) {
-  .logo-keyline {
-    --logo-keyline: 0.3334px;
+  .logo-keyline-smooth {
+    filter: var(--logo-filter-3x, none);
   }
 }
 
-/* The plate's copy of the keyline, thicker on purpose: on /about the mark is 256px over a
- * whole card of texture, where a hairline vanishes — the halo has to clear a glyph's stroke
- * (2px ≈ one character cell's stroke weight at the smallest label size). */
+/* The plate's copy of the keyline, thicker on purpose and in the glass's own colour: on /about
+   the mark is 256px over a whole card of texture, where a hairline vanishes — the halo has to
+   clear a glyph's stroke (2px ≈ one character cell's stroke weight at the smallest label size). */
 .logo-keyline-plate {
   --logo-keyline: 2px;
+  --logo-keyline-ink: currentColor;
 }
 
 /* The app bar's hover trace keeps the base underneath and fades back out to it: there is no frame
@@ -1673,6 +1720,14 @@ html[data-motion='custom'][data-motion-overlay='reduced'] [data-motion-spring='o
       border-color var(--duration-spring-fast-effects) var(--ease-spring-effects),
       box-shadow var(--duration-spring-fast-effects) var(--ease-spring-effects),
       background-color var(--duration-spring-fast-effects) var(--ease-spring-effects);
+  }
+
+  /* Tailwind v4 preflight styles `::placeholder` with `color-mix()` (Chrome 111+), leaving
+     raw inputs at full `currentColor` on Chrome 109. Supplying the owned variant role in
+     `base` keeps any unstyled field legible while `placeholder:*` utilities and `.m3-field`
+     still win outright. */
+  ::placeholder {
+    color: var(--md-sys-color-on-surface-variant);
   }
 
   /* The same fallback for anything else that takes keyboard focus and names no transition of
@@ -2064,8 +2119,20 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-page='off']) .pa
   transition: background-color var(--duration-spring-fast-effects) var(--ease-spring-effects);
 }
 
-.group:is(:focus-visible, :has(:focus-visible)) .media-hover-scrim {
+.group:focus-visible .media-hover-scrim {
   background-color: var(--media-targeted-scrim);
+}
+
+@supports selector(:has(*)) {
+  .group:has(:focus-visible) .media-hover-scrim {
+    background-color: var(--media-targeted-scrim);
+  }
+}
+
+@supports not selector(:has(*)) {
+  .group:focus-within .media-hover-scrim {
+    background-color: var(--media-targeted-scrim);
+  }
 }
 
 /* Touch browsers can keep :hover after a tap. Match Tailwind's hover variants so the
@@ -2139,8 +2206,21 @@ html:is(
       opacity: 0;
 
       &:focus-visible,
-      .group:is(:hover, :focus-visible, :has(:focus-visible)) & {
+      &:focus-within,
+      .group:is(:hover, :focus-visible) & {
         opacity: 1;
+      }
+
+      @supports selector(:has(*)) {
+        .group:has(:focus-visible) & {
+          opacity: 1;
+        }
+      }
+
+      @supports not selector(:has(*)) {
+        .group:focus-within & {
+          opacity: 1;
+        }
       }
     }
   }
@@ -2723,7 +2803,14 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
 }
 
 /* The top safe-area inset is paid by whichever chrome row is on top: the dev banner while it
- * is shown, the app bar otherwise. */
+ * is shown, the app bar otherwise. The banner opens and closes through `Collapse`, so the
+ * attribute below flips as that run starts. The app bar takes the inset over on the collapse's
+ * own clock, and the two rows together change height by the banner's content alone: on one
+ * clock the strip's top inset is traded for the bar's without a step at either end. */
+[data-app-bar] {
+  transition: padding-top calc(var(--motion-base-spring-layout) * var(--motion-scale-list)) var(--ease-spring-effects);
+}
+
 [data-dev-banner] + [data-app-bar] {
   padding-top: 0;
 }
@@ -3021,8 +3108,8 @@ html[data-image-hero-transition] [data-image-detail-background-visual] {
    A UA rectangular focus ring then survives only as four corner stubs on rounded thumbs.
    Suppress it for mouse/history focus; keyboard uses an *inset* ring that stays inside the
    paint containment box. */
-a:has([data-image-hero-role='thumbnail']):focus,
-a:has([data-image-hero-role='thumbnail']):-moz-focusring {
+a.image-hero-card-link:focus,
+a.image-hero-card-link:-moz-focusring {
   outline: none !important;
   outline-offset: 0 !important;
   box-shadow: none !important;
@@ -3042,7 +3129,7 @@ a:has([data-image-hero-role='thumbnail']):-moz-focusring {
  * alone vanishes against a pale sky — two pixels of white and one of the scrim hold on light and
  * dark pictures alike, the same pairing the lightbox's controls rely on. Inward, as every ring in
  * a paint-contained box must be. */
-a:has([data-image-hero-role='thumbnail']):focus-visible::after {
+a.image-hero-card-link:focus-visible::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -3776,6 +3863,10 @@ html[data-image-hero-transition] :is([data-image-detail-zoom], [data-image-detai
  */
 .image-detail-clip {
   overflow: clip;
+  /* Creates a stacking context so Safari 16.4+ clips composited `.image-detail-unclip`
+     layers cleanly to the animated border-radius without introducing a `fixed` containing
+     block (unlike a resting `transform`). */
+  isolation: isolate;
   transform-origin: 0 0;
 }
 
@@ -4649,19 +4740,8 @@ html:is(
   --os-padding-axis: 12px;
 }
 
-.m3-field[data-multiline]:has(> textarea.resize-y) > .os-scrollbar-vertical.os-theme-picpony {
+.m3-field[data-multiline][data-resizable] > .os-scrollbar-vertical.os-theme-picpony {
   bottom: 14px;
-}
-
-/* Rich-text editor body: clears focus outline and the 19dp rounded bottom-right corner. */
-.rich-text-editor .w-e-text-container > .os-scrollbar-vertical.os-theme-picpony {
-  --os-size: 14px;
-  --os-padding-perpendicular: 4px;
-  --os-handle-perpendicular-size: 4px;
-  --os-handle-perpendicular-size-hover: 6px;
-  --os-handle-perpendicular-size-active: 6px;
-  padding-top: 8px;
-  padding-bottom: 14px;
 }
 
 /* Horizontal rich-text code listings and tables: clear `rounded-xs` corners cleanly. */
@@ -4688,8 +4768,7 @@ html:is(
     --os-track-bg-active: transparent;
   }
 
-  .m3-field[data-multiline] > .os-scrollbar-vertical.os-theme-picpony,
-  .rich-text-editor .w-e-text-container > .os-scrollbar-vertical.os-theme-picpony {
+  .m3-field[data-multiline] > .os-scrollbar-vertical.os-theme-picpony {
     --os-size: 12px;
     --os-padding-perpendicular: 4px;
     --os-handle-perpendicular-size: 4px;
@@ -4793,6 +4872,43 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
   transition-duration:
     calc(var(--motion-base-spring-layout) * var(--motion-scale-list)),
     calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-list));
+}
+
+/* Preserve 4px clip clearance for edge focus rings while open without inflating closed panels or
+   introducing negative-margin scroll overflow on engines that support `overflow-clip-margin`
+   (Chrome 109+ and Firefox 115+). Safari 16.4–18.x uses padding + negative margin only while open. */
+@supports (overflow-clip-margin: 4px) {
+  .m3-collapse[data-open='true'] > div {
+    overflow-clip-margin: 4px;
+  }
+}
+
+@supports not (overflow-clip-margin: 4px) {
+  .m3-collapse[data-open='true'] > div {
+    padding: 0.25rem;
+    margin: -0.25rem;
+  }
+}
+
+/* A panel marked `data-collapse-enter` mounts already open and has no earlier style to start
+   from — the banner announcement rows, which arrive with their data. Supply the closed pose for
+   its first frame only; the transitions above then own the entry. Engines without
+   `@starting-style` (Chrome 109, Firefox 115, Safari 16.4) paint it open at once. */
+@starting-style {
+  .m3-collapse[data-collapse-enter][data-open='true'] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+/* Suppress iOS Safari's native long-press callout on non-link tooltip anchors so the 500ms
+   touch tooltip appears cleanly, while links keep their native long-press menu. */
+[data-tooltip-anchor]:not(a[href]) {
+  -webkit-touch-callout: none;
+}
+
+a[href] [data-tooltip-anchor] {
+  -webkit-touch-callout: default;
 }
 
 /* A newly portalled tooltip has no previous style for a transition to start from.
@@ -5066,11 +5182,29 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
   border-start-end-radius: var(--radius-xs);
 }
 
-/* `DataTable`'s header row exists only in its wide layout; below that width it is not
-   displayed but is still the run's first row as far as the sibling rules can tell, so
-   the first data row is given the run's opening shape (and no seam above it) here. The
-   width is the table's own `@2xl` container step. */
+/* `DataTable`'s wide grid relies on `grid-template-columns: subgrid` (Chrome 117+); engines
+   without subgrid skip the named `table` query container so every `@2xl/table:*` query
+   evaluates false and rows remain in the labelled narrow card layout. */
+@supports (grid-template-columns: subgrid) {
+  .m3-table-container {
+    container: table / inline-size;
+  }
+}
+
+/* `DataTable`'s header row exists only in its wide layout; below that width (or where
+   subgrid is absent and the `table` container is never established) it is not displayed
+   but is still the run's first row as far as the sibling rules can tell, so the first data
+   row is given the run's opening shape (and no seam above it) here. The width is the
+   table's own `@2xl` container step. */
 @container table (width < 42rem) {
+  [data-table-header] + .m3-row {
+    margin-top: 0;
+    border-start-start-radius: var(--radius-lg);
+    border-start-end-radius: var(--radius-lg);
+  }
+}
+
+@supports not (grid-template-columns: subgrid) {
   [data-table-header] + .m3-row {
     margin-top: 0;
     border-start-start-radius: var(--radius-lg);
@@ -5092,6 +5226,30 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
 .sidebar-run > .sidebar-row:nth-last-child(1 of .sidebar-row) {
   border-end-start-radius: var(--radius-lg);
   border-end-end-radius: var(--radius-lg);
+}
+
+/* Chrome 109–110 lack `An+B of S` selector filtering (Chrome 111+). Gate the `:has()` / sibling
+   equivalents behind `@supports not selector(...)` so Chrome 111+ pays zero `:has()` cost. */
+@supports not selector(:nth-child(1 of .a)) {
+  .m3-row:not(:has(~ .m3-row)) {
+    border-end-start-radius: var(--radius-lg);
+    border-end-end-radius: var(--radius-lg);
+  }
+
+  .sidebar-run > .sidebar-row {
+    border-start-start-radius: var(--radius-lg);
+    border-start-end-radius: var(--radius-lg);
+  }
+
+  .sidebar-run > .sidebar-row ~ .sidebar-row {
+    border-start-start-radius: var(--radius-xs);
+    border-start-end-radius: var(--radius-xs);
+  }
+
+  .sidebar-run > .sidebar-row:not(:has(~ .sidebar-row)) {
+    border-end-start-radius: var(--radius-lg);
+    border-end-end-radius: var(--radius-lg);
+  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -5367,8 +5525,7 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
 }
 
 @media (hover: hover) {
-  .m3-field:not([data-labelled]):hover:not(:focus-within):not(:has(> :is(input, textarea):disabled))
-    > fieldset::before {
+  .m3-field:not([data-labelled]):hover:not(:focus-within):not([data-disabled]) > fieldset::before {
     opacity: var(--md-sys-state-hover-opacity);
   }
 }
@@ -5562,7 +5719,7 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
    `<legend>` notch always match. */
 .m3-field:focus-within > label,
 .m3-field[data-filled] > label,
-.m3-field:has(> :is(input, textarea):not(:placeholder-shown)) > label {
+.m3-field > :is(input, textarea):not(:placeholder-shown) ~ label {
   grid-column: 1 / -1;
   max-width: calc((100% - var(--field-lead) - 1rem) / 0.75);
   transform: translateY(-50%) scale(0.75);
@@ -5570,7 +5727,7 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
 
 .m3-field:focus-within > fieldset > legend,
 .m3-field[data-filled] > fieldset > legend,
-.m3-field:has(> :is(input, textarea):not(:placeholder-shown)) > fieldset > legend {
+.m3-field > :is(input, textarea):not(:placeholder-shown) ~ fieldset > legend {
   max-width: 100%;
 }
 
@@ -5592,10 +5749,7 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
    this control's focus indicator (see `Input.tsx`). Scoped to the labelled variant — these
    three rules *are* the outlined language, and an unlabelled field no longer speaks it. */
 @media (hover: hover) {
-  .m3-field[data-labelled]:hover:not(:focus-within):not([data-invalid]):not(
-      :has(> :is(input, textarea, button):disabled)
-    )
-    > fieldset {
+  .m3-field[data-labelled]:hover:not(:focus-within):not([data-invalid]):not([data-disabled]) > fieldset {
     border-color: var(--md-sys-color-on-surface);
   }
 }
@@ -5625,21 +5779,27 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
    container 0.04, because they start at different strengths. Fading everything at 0.38 left
    a disabled outlined field three times too heavy on the border. Split out, each part fades
    from its own resting value, which also keeps both variants correct without a second rule. */
-.m3-field:has(> :is(input, textarea, button):disabled) > label,
-.m3-field:has(> :is(input, textarea, button):disabled) > input,
-.m3-field:has(> :is(input, textarea, button):disabled) > textarea,
-.m3-field:has(> :is(input, textarea, button):disabled) > button,
-.m3-field:has(> :is(input, textarea, button):disabled) > .m3-field-lead,
-.m3-field:has(> :is(input, textarea, button):disabled) > .m3-field-trail {
+.m3-field[data-disabled] > label,
+.m3-field[data-disabled] > input,
+.m3-field[data-disabled] > textarea,
+.m3-field[data-disabled] > button,
+.m3-field[data-disabled] > .m3-field-lead,
+.m3-field[data-disabled] > .m3-field-trail {
   opacity: 0.38;
 }
 
-.m3-field[data-labelled]:has(> :is(input, textarea, button):disabled) > fieldset {
+.m3-field[data-labelled][data-disabled] > fieldset {
   border-color: rgb(var(--md-sys-color-on-surface-rgb) / 12%);
 }
 
-.m3-field:not([data-labelled]):has(> :is(input, textarea):disabled) > fieldset {
+.m3-field:not([data-labelled])[data-disabled] > fieldset {
   background-color: rgb(var(--md-sys-color-on-surface-rgb) / 4%);
+}
+
+/* Selection controls (`Checkbox`, `Radio`, `ToggleSwitch`): drive the 40dp focus state-layer
+   halo from the sibling `.peer` input without `:has()` so Firefox 115–120 match it cleanly. */
+.peer:focus-visible:not(:disabled) ~ * [data-selection-tint] {
+  opacity: var(--md-sys-state-focus-opacity);
 }
 
 /* A textarea's label belongs on its first line, not in the middle of the box, and the box
@@ -5733,7 +5893,7 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
      floor above (paint containment would clip it to corner stubs) and draws its ring on an
      after-pseudo-element instead — a shadow, which this mode drops. The pseudo-element takes
      the outline, inside the card where the containment cannot clip it. */
-  a:has([data-image-hero-role='thumbnail']):focus-visible::after {
+  a.image-hero-card-link:focus-visible::after {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
@@ -6104,5 +6264,69 @@ html:is([data-motion='reduced'], [data-motion='custom'][data-motion-feedback='re
 @container page (min-width: 86rem) {
   .page-back-room-7xl {
     padding-top: 0;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * /about QR keepsake diptych — unified three-role dark-on-light QR colours.
+ *
+ * Role allocation stays invariant across light, dark, built-in, `sky`, `mono`
+ * and custom palettes: `community` owns `primary` (`link` / `on-primary-container`
+ * in light, `inverse-primary` / `primary-container` in dark) and `patron` owns
+ * `tertiary` (`tertiary` / `on-tertiary-container` in light, `tertiary-container`
+ * / `on-tertiary` in dark), while both cards' secondary copy controls take the
+ * `secondary-container` tonal pair. QR wells keep light paper (`surface-container-lowest`
+ * Tone 100 in light, `inverse-surface` Tone 90 in dark) so scanners always read
+ * dark modules on a light quiet zone above 4.5:1 without call-site `dark:` rules.
+ * --------------------------------------------------------------------------- */
+.about-qr-scope[data-qr-tone='community'] {
+  --qr-paper: var(--md-sys-color-surface-container-lowest);
+  --qr-ink: var(--md-sys-color-link);
+  --qr-eye-ring: var(--md-sys-color-on-primary-container);
+  --qr-eye-core: var(--md-sys-color-link);
+  --qr-badge-bg: var(--md-sys-color-link);
+  --qr-badge-fg: var(--qr-paper);
+}
+
+.about-qr-scope[data-qr-tone='patron'] {
+  --qr-paper: var(--md-sys-color-surface-container-lowest);
+  --qr-ink: var(--md-sys-color-tertiary);
+  --qr-eye-ring: var(--md-sys-color-on-tertiary-container);
+  --qr-eye-core: var(--md-sys-color-tertiary);
+  --qr-badge-bg: var(--md-sys-color-tertiary);
+  --qr-badge-fg: var(--qr-paper);
+}
+
+.dark .about-qr-scope[data-qr-tone='community'] {
+  --qr-paper: var(--md-sys-color-inverse-surface);
+  --qr-ink: var(--md-sys-color-inverse-primary);
+  --qr-eye-ring: var(--md-sys-color-primary-container);
+  --qr-eye-core: var(--md-sys-color-primary-container);
+  --qr-badge-bg: var(--md-sys-color-primary-container);
+  --qr-badge-fg: var(--md-sys-color-on-primary-container);
+}
+
+.dark .about-qr-scope[data-qr-tone='patron'] {
+  --qr-paper: var(--md-sys-color-inverse-surface);
+  --qr-ink: var(--md-sys-color-tertiary-container);
+  --qr-eye-ring: var(--md-sys-color-on-tertiary);
+  --qr-eye-core: var(--md-sys-color-tertiary-container);
+  --qr-badge-bg: var(--md-sys-color-tertiary-container);
+  --qr-badge-fg: var(--md-sys-color-on-tertiary-container);
+}
+
+.about-qr-paper {
+  background-color: var(--qr-paper);
+}
+
+@media (forced-colors: active) {
+  .about-qr-scope {
+    forced-color-adjust: none;
+    --qr-paper: Canvas;
+    --qr-ink: CanvasText;
+    --qr-eye-ring: CanvasText;
+    --qr-eye-core: CanvasText;
+    --qr-badge-bg: CanvasText;
+    --qr-badge-fg: Canvas;
   }
 }

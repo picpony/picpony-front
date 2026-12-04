@@ -225,9 +225,11 @@ export function FieldLabel({
 function shellProps(opts: {
   labelled: boolean;
   invalid: boolean;
+  disabled?: boolean;
   icon?: boolean;
   trailing?: boolean;
   multiline?: boolean;
+  resizable?: boolean;
   hero?: boolean;
   dense?: boolean;
   pill?: boolean;
@@ -239,9 +241,11 @@ function shellProps(opts: {
     // custom property), which a utility cannot express.
     'data-labelled': opts.labelled ? '' : undefined,
     'data-invalid': opts.invalid ? '' : undefined,
+    'data-disabled': opts.disabled ? '' : undefined,
     'data-lead': opts.icon ? '' : undefined,
     'data-trail': opts.trailing ? '' : undefined,
     'data-multiline': opts.multiline ? '' : undefined,
+    'data-resizable': opts.resizable ? '' : undefined,
     'data-size': opts.hero ? 'lg' : opts.dense ? 'sm' : undefined,
     // Its own axis, not a size's: the shape of a search field is the same object
     // at 56dp and at the dense 40dp step, so it cannot hang off `data-size`.
@@ -374,6 +378,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
         {...shellProps({
           labelled,
           invalid: Boolean(error),
+          disabled: Boolean(rest.disabled),
           icon: Boolean(icon),
           trailing: Boolean(trailingSlot),
           hero,
@@ -464,6 +469,9 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
     refreshKey,
   });
 
+  const hasExplicitResize = HAS_RESIZE.test(className);
+  const resizable = !hasExplicitResize || /(?:^|\s)resize(?:-y)?(?:\s|$)/.test(className);
+
   return (
     <Field helper={helper} error={error} count={count} className={fieldClassName} supportId={supportId}>
       <div
@@ -471,8 +479,10 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
         {...shellProps({
           labelled,
           invalid: Boolean(error),
+          disabled: Boolean(rest.disabled),
           trailing: Boolean(trailing) && !dense,
           multiline: true,
+          resizable,
           dense,
         })}
       >
@@ -504,7 +514,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
              lines up at every density. */
           className={cn(
             CONTROL,
-            !HAS_RESIZE.test(className) && 'resize-y',
+            !hasExplicitResize && 'resize-y',
             labelled ? 'pt-4 pb-3' : dense ? 'py-2.5' : 'py-3.5',
             className,
           )}

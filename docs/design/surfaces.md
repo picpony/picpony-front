@@ -23,7 +23,7 @@ Use the role's token. The radius scale is 0 / 4 / 8 / 12 / 16 / 20 / 28 / 32 / 4
 
 A docked drawer has no rounded docking edge. Use explicit steps rather than bare `rounded`. Skeletons inherit the replaced object's radius. Keep the Hero target radius consistent with `HERO_TARGET_RADIUS_PX`.
 
-A grouped run — a list's rows, a drawer section's rows — takes `rounded-lg` on its own outer ends and `rounded-xs` on every seam inside. It is one block of material cut apart, not a stack of capsules: `.m3-row` for lists, `.sidebar-run` for the drawer.
+A grouped run — a list's rows, a drawer section's rows — takes `rounded-lg` on its own outer ends and `rounded-xs` on every seam inside. It is one block of material cut apart, not a stack of capsules: `.m3-row` for lists, `.sidebar-run` for the drawer. Chrome 111+ matches the outer ends with positional `of` selectors; an `@supports not selector(:nth-child(1 of .a))` fallback in `app/globals.css` preserves those corners on Chrome 109–110.
 
 ### Nested surfaces
 
@@ -57,7 +57,7 @@ For a specification claim, consult the [Compose Material 3 token sources](https:
 
 Chat messages are text-width rows with 16 dp outer corners, 4 dp grouped seams and 2 dp gaps within a turn.
 
-Direct messages use the plain model in `app/messages/messageText.ts`: preserve breaks, linkify URLs and render emoji tokens. Do not parse direct messages as BBCode or Markdown.
+Direct messages use the plain model in `app/messages/messageText.ts`: preserve breaks, linkify URLs and render emoji tokens. Do not parse direct messages as BBCode or Markdown. A notification's body is Markdown (`NotificationBody`), with the same linkifier run as a remark plugin so bare in-app paths stay links.
 
 Shared pictures, folders and privacy spaces render as attachment cards without a second bubble fill. One to three standalone emoji also use attachment treatment. Keep the shared wire format in `encodeShare` / `parseShare`.
 
@@ -105,7 +105,7 @@ Ripple paints a soft-feathered radial wave (`radial-gradient`, `--ripple-core`) 
 
 Press-wave colour follows one rule: any control carrying colour within its ripple area — whether an active/filled container, a predicted coloured triggered state, a coloured indicator/border, or coloured text/icon — tints its press wave with a vivid role ink (not low-chroma Tone-10/90 `on-*-container` text ink); only purely neutral controls stay on neutral grey (`on-surface` / `on-surface-variant`).
 
-- `primary` / `primary-container` / `chip-selected` / brand indicators: `Button` / `IconButton` `filled`, active `Pagination` pages and `IconButton variant="on-primary"` keep `on-primary` (`ripple-on-primary` on the app bar); `Button variant="accent"`, dragging `DropZone`, inactive `Pagination` pages, default `underline` tabs, `filter` / primary `Chip`s (both selected and unselected) and selection controls (`Checkbox`, `Radio`, `ToggleSwitch`) use `ripple-primary` (`primary-ink`).
+- `primary` / `primary-container` / `chip-selected` / brand indicators: `Button` / `IconButton` `filled`, active `Pagination` pages and `IconButton variant="on-primary"` keep `on-primary` (`ripple-on-primary` on the app bar); `Button variant="accent"`, dragging `DropZone`, inactive `Pagination` pages, default `underline` tabs, `filter` `Chip`s (both selected and unselected) and selection controls (`Checkbox`, `Radio`, `ToggleSwitch`) use `ripple-primary` (`primary-ink`).
 - `secondary-container` (both active/selected and predicted unselected states): `Button` / `IconButton` `tonal`, `IconButton` `secondary` toggles and hovered `quiet`, hovered collapsed `Mascot`, `SidebarNav` links, `pill` / `rail` tabs, `Select` options, `ContactList` / `HistoryDialog` rows, `DetailLayoutSection` / `PoniesSettings` choices, `ColorPicker` mode tiles, toggle/panel editor toolbar buttons and `on-container` controls inside `secondary-container` use `ripple-secondary` (`secondary-ink`).
 - Accent, semantic, categorical, media and palette tiles: `Button variant="tertiary"` and `selectedTone="tertiary"` `IconButton` toggles (both selected and unselected) use `ripple-tertiary`; `danger` / `success` / `warning` / `on-fill` filled buttons keep `on-fill` highlight over saturated fills; `danger-text` / `danger-quiet` controls, destructive `Menu` items, invalid `DropZone`, warning `underline` tabs, semantic `Chip`s and `on-container` controls in `warning-container` use `ripple-error` / `ripple-success` / `ripple-warning` (or `currentColor` where text already carries that role); categorical and badge chips keep their paired `currentColor`; media overlays use `ripple-on-media`; palette tiles use their own primary bar pair via `tileRippleStyle`.
 - Purely neutral controls (default neutral grey): `surface` / `text` buttons, non-toggle `standard` / `outlined` and resting/touch `quiet` icon buttons, non-href `SidebarNav` actions, one-shot editor toolbar buttons, neutral unfilled `assist` / `input` chips, normal `Menu` items, `DropZone` (`idle` / `filled`), cards, list/suggestion rows, select triggers, pager arrows and resting/touch collapsed `Mascot`.

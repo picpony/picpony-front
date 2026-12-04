@@ -1,8 +1,9 @@
 import type { PonyImage } from '@/lib/types/image';
+import type { AdminBannerAnnouncement, BannerTone } from '@/lib/types/message';
 import { DERPIBOORU_API_BASE } from '@/lib/constants';
 import { beijingDateKey } from '@/lib/format';
 import { adminWrite, requestUuid, type AdminRow } from '@/lib/adminMutations';
-import { applyImageLine, proxyFetch } from './client';
+import { proxyFetch } from './client';
 import { api, readObject, seg } from './http';
 import { ApiError } from './errors';
 
@@ -97,8 +98,6 @@ export interface AdminUserDetail extends AdminUserRow {
   race: string;
   birthday: string | null;
   active_sessions: number;
-  /** Barred from API acceleration (`POST /admin/api-accel-bans`). */
-  api_accel_banned: boolean;
   upstream_credential: AdminCredential;
   badges: AdminUserBadgeRow[];
 }
@@ -413,6 +412,56 @@ export async function saveAnnouncement(token: string, data: { version: string; t
 
 export async function adminDeleteAnnouncement(token: string, id: number) {
   return adminWrite('DELETE', `/admin/announcements/${seg(id)}`, { token });
+}
+
+/** The admin's whole banner-announcement list, newest first. */
+export async function adminGetBannerAnnouncements(
+  token: string,
+  signal?: AbortSignal,
+): Promise<AdminBannerAnnouncement[]> {
+  return everyCursor(async (before) => {
+    const data = await api<{ banners: AdminBannerAnnouncement[]; next_cursor: number | null }>(
+      'GET',
+      '/admin/banner-announcements',
+      { token, signal, query: { before, limit: 500 }, ...READ },
+    );
+    return { rows: data.banners, next: data.next_cursor };
+  });
+}
+
+export interface BannerAnnouncementBody {
+  title: string;
+  content: string;
+  tone: BannerTone;
+  link_url: string | null;
+  link_text: string;
+  active: boolean;
+}
+
+export async function adminCreateBannerAnnouncement(token: string, body: BannerAnnouncementBody) {
+  return adminWrite<{ id: number; revision: number }>('POST', '/admin/banner-announcements', {
+    token,
+    json: body,
+  });
+}
+
+export async function adminUpdateBannerAnnouncement(
+  token: string,
+  id: number,
+  revision: number,
+  body: BannerAnnouncementBody,
+) {
+  return adminWrite<{ id: number; revision: number }>('PUT', `/admin/banner-announcements/${seg(id)}`, {
+    token,
+    json: { ...body, expected_revision: revision },
+  });
+}
+
+export async function adminDeleteBannerAnnouncement(token: string, id: number, revision: number) {
+  return adminWrite('DELETE', `/admin/banner-announcements/${seg(id)}`, {
+    token,
+    json: { expected_revision: revision },
+  });
 }
 
 export interface AuditMessageRow {
@@ -1002,5 +1051,5 @@ export async function adminReportedImages(
   );
   const data = await readObject<{ images?: unknown }>(res);
   if (!Array.isArray(data.images)) throw new ApiError('invalid');
-  return new Map(data.images.filter(isImage).map((image) => [image.id, applyImageLine(image)] as const));
+  return new Map(data.images.filter(isImage).map((image) => [image.id, image] as const));
 }

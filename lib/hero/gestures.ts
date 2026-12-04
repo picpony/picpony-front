@@ -68,6 +68,44 @@ const CLICK_SUPPRESSION_RADIUS_PX = 24;
  */
 const NATIVE_CLICK_SUPPRESSION_MS = 350;
 
+/** Touch-action when `pan-down` is supported and the scroller sits at its top edge. */
+export const HERO_PULL_TOP_TOUCH_ACTION = 'pan-x pan-down pinch-zoom';
+/** Cross-engine touch-action used when `pan-down` is unsupported (Firefox / Safari) or scrolled away from top. */
+export const DETAIL_PULL_TOUCH_ACTION = 'pan-x pan-y pinch-zoom';
+
+let panDownSupport: boolean | null = null;
+
+/**
+ * Whether the engine supports directional `touch-action: pan-down` (Chromium).
+ * Firefox >= 115 and Safari >= 16.4 reject `pan-down` as invalid; those engines keep
+ * `DETAIL_PULL_TOUCH_ACTION` and rely on a non-passive `touchmove` guard at `scrollTop <= 0.5`.
+ */
+export function supportsDirectionalPanDown(): boolean {
+  if (panDownSupport !== null) return panDownSupport;
+  if (typeof CSS === 'undefined' || typeof CSS.supports !== 'function') return false;
+  panDownSupport = CSS.supports('touch-action', 'pan-down');
+  return panDownSupport;
+}
+
+/** Valid `touch-action` string for the image-detail scroller at `scrollTop`. */
+export function resolvePullTouchAction(scrollTop: number): string {
+  return scrollTop <= 0.5 && supportsDirectionalPanDown() ? HERO_PULL_TOP_TOUCH_ACTION : DETAIL_PULL_TOUCH_ACTION;
+}
+
+/** Apply the valid pull-to-dismiss `touch-action` directly to `scroller`, returning the written value. */
+export function applyPullTouchAction(scroller: HTMLElement, scrollTop = scroller.scrollTop): string {
+  const next = resolvePullTouchAction(scrollTop);
+  if (scroller.style.touchAction !== next) scroller.style.touchAction = next;
+  return next;
+}
+
+function findTouchById(touches: TouchList, id: number): Touch | null {
+  for (let index = 0; index < touches.length; index += 1) {
+    if (touches[index].identifier === id) return touches[index];
+  }
+  return null;
+}
+
 /**
  * Pull-to-dismiss recognizer.
  *
@@ -110,15 +148,21 @@ export function bindHeroDismissGesture({
   let pointerWatchdog = 0;
   let settleGeneration = 0;
   let candidateListenersAttached = false;
+  let touchTrackingId: number | null = null;
+  let touchStartX = 0;
+  let touchStartY = 0;
 
-  // At the top edge, scrolling down stays compositor-native (the finger moves
-  // up) while the opposite direction is reserved for dismiss. Declaring this
-  // before pointerdown avoids a device-dependent cancelability race.
+  // At the top edge on engines supporting directional `pan-down` (Chromium),
+  // scrolling down stays compositor-native (the finger moves up) while the opposite
+  // direction is reserved for dismiss. On engines that reject `pan-down` (Firefox /
+  // Safari), keep valid `pan-x pan-y pinch-zoom` and prevent native bounce/scroll
+  // via a non-passive `touchmove` handler once a downward pull begins at `scrollTop <= 0.5`.
+  const supportsPanDown = supportsDirectionalPanDown();
   const originalTouchAction = scroller.style.touchAction;
   let writtenTouchAction = '';
   const syncTouchAction = (scrollTop?: number) => {
     const top = scrollTop ?? scroller.scrollTop;
-    const next = top <= 0.5 ? 'pan-x pan-down pinch-zoom' : 'pan-x pan-y pinch-zoom';
+    const next = resolvePullTouchAction(top);
     if (next === writtenTouchAction) return;
     writtenTouchAction = next;
     scroller.style.touchAction = next;
@@ -199,6 +243,7 @@ export function bindHeroDismissGesture({
     tracking = false;
     dragging = false;
     pointerId = null;
+    touchTrackingId = null;
     tracker.reset();
   };
 
@@ -438,28 +483,112 @@ export function bindHeroDismissGesture({
     if (tracking) handlePointerCancel();
   };
 
+  /* Touch-event fallback for engines without directional `touch-action: pan-down` (Firefox / Safari):
+     prevents native vertical bounce / pull-to-refresh and keeps the gesture from firing `pointercancel`
+     when pulling downward from `scrollTop <= 0.5`, while leaving upward scroll, horizontal swipe stepping,
+     and multi-touch pinch completely native. */
+  const handleTouchStart = (event: TouchEvent) => {
+    touchTrackingId = null;
+    if (disposed || event.touches.length !== 1 || scroller.scrollTop > 0.5 || !canStart()) return;
+    const touch = event.touches[0];
+    const bounds = target.getBoundingClientRect();
+    if (
+      touch.clientX < bounds.left ||
+      touch.clientX > bounds.right ||
+      touch.clientY < bounds.top ||
+      touch.clientY > bounds.bottom
+    ) {
+      return;
+    }
+    touchTrackingId = touch.identifier;
+    touchStartX = touch.clientX;
+    touchStartY = touch.clientY;
+  };
+
+  const handleTouchMove = (event: TouchEvent) => {
+    if (disposed) return;
+    if (event.touches.length !== 1) {
+      touchTrackingId = null;
+      return;
+    }
+    if (dragging) {
+      if (event.cancelable) event.preventDefault();
+      return;
+    }
+    if (touchTrackingId === null) return;
+    const touch = findTouchById(event.touches, touchTrackingId);
+    if (!touch || scroller.scrollTop > 0.5 || !canStart()) {
+      touchTrackingId = null;
+      return;
+    }
+    const deltaX = touch.clientX - touchStartX;
+    const deltaY = touch.clientY - touchStartY;
+    if (deltaY < 0) {
+      touchTrackingId = null;
+      return;
+    }
+    if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) >= TOUCH_AXIS_LOCK_PX && Math.abs(deltaX) >= deltaY) {
+      touchTrackingId = null;
+      return;
+    }
+    if (deltaY > 0 && deltaY >= Math.abs(deltaX) && event.cancelable) {
+      event.preventDefault();
+    }
+  };
+
+  const handleTouchEnd = (event: TouchEvent) => {
+    if (touchTrackingId !== null && !findTouchById(event.touches, touchTrackingId)) {
+      touchTrackingId = null;
+    }
+  };
+
+  const handleTouchCancel = () => {
+    touchTrackingId = null;
+  };
+
   const pointerSurface = listenTarget ?? target;
   /* A caller that already wrote the offset (an adoption) hands it over; the first
      `touch-action` then costs nothing and no frame is spent forcing the new detail's layout. */
   let initialSync = 0;
-  if (typeof initialScrollTop === 'number' && Number.isFinite(initialScrollTop)) {
-    syncTouchAction(initialScrollTop);
-  } else {
-    /* Two frames when the offset is not in hand. The bind lands in the commit that reveals a
-       route (a landing, a step) or mounts one (an open), when the layout is dirty: reading
-       `scrollTop` one frame later still forced a style pass of the fresh detail (7.8ms traced on
-       an open, on the very frame the route mounted). By the second frame the browser has laid
-       the commit out, the read is free, and no touch can begin in between that this surface
-       could have claimed. */
-    initialSync = requestAnimationFrame(() => {
-      initialSync = requestAnimationFrame(() => {
-        initialSync = 0;
-        if (!disposed) syncTouchAction();
-      });
-    });
-  }
   const onScroll = () => syncTouchAction();
-  scroller.addEventListener('scroll', onScroll, { passive: true });
+  if (!supportsPanDown) {
+    /* Constant across scroll positions (`DETAIL_PULL_TOUCH_ACTION`), so apply immediately without reading `scrollTop`. */
+    syncTouchAction(0);
+    pointerSurface.addEventListener('touchstart', handleTouchStart as EventListener, {
+      capture: true,
+      passive: true,
+    });
+    pointerSurface.addEventListener('touchmove', handleTouchMove as EventListener, {
+      capture: true,
+      passive: false,
+    });
+    pointerSurface.addEventListener('touchend', handleTouchEnd as EventListener, {
+      capture: true,
+      passive: true,
+    });
+    pointerSurface.addEventListener('touchcancel', handleTouchCancel as EventListener, {
+      capture: true,
+      passive: true,
+    });
+  } else {
+    if (typeof initialScrollTop === 'number' && Number.isFinite(initialScrollTop)) {
+      syncTouchAction(initialScrollTop);
+    } else {
+      /* Two frames when the offset is not in hand. The bind lands in the commit that reveals a
+         route (a landing, a step) or mounts one (an open), when the layout is dirty: reading
+         `scrollTop` one frame later still forced a style pass of the fresh detail (7.8ms traced on
+         an open, on the very frame the route mounted). By the second frame the browser has laid
+         the commit out, the read is free, and no touch can begin in between that this surface
+         could have claimed. */
+      initialSync = requestAnimationFrame(() => {
+        initialSync = requestAnimationFrame(() => {
+          initialSync = 0;
+          if (!disposed) syncTouchAction();
+        });
+      });
+    }
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+  }
   pointerSurface.addEventListener('pointerdown', handlePointerDown as EventListener, {
     capture: true,
     passive: true,
@@ -478,13 +607,20 @@ export function bindHeroDismissGesture({
     if (initialSync) cancelAnimationFrame(initialSync);
     settleGeneration += 1;
     pointerSurface.removeEventListener('pointerdown', handlePointerDown as EventListener, true);
+    if (!supportsPanDown) {
+      pointerSurface.removeEventListener('touchstart', handleTouchStart as EventListener, { capture: true });
+      pointerSurface.removeEventListener('touchmove', handleTouchMove as EventListener, { capture: true });
+      pointerSurface.removeEventListener('touchend', handleTouchEnd as EventListener, { capture: true });
+      pointerSurface.removeEventListener('touchcancel', handleTouchCancel as EventListener, { capture: true });
+    } else {
+      scroller.removeEventListener('scroll', onScroll);
+    }
     window.removeEventListener('pointerup', handlePostCommitPointerUp, true);
     window.removeEventListener('click', handleDuplicateClick, true);
     detachCandidateListeners();
     target.removeEventListener('click', handleClick, true);
     window.removeEventListener('blur', handlePageExit);
     window.removeEventListener('pagehide', handlePageExit);
-    scroller.removeEventListener('scroll', onScroll);
     if (scroller.style.touchAction === writtenTouchAction) {
       scroller.style.touchAction = originalTouchAction;
     }

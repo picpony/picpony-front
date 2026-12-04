@@ -121,8 +121,8 @@ function CookiePolicy() {
           </li>
           <li>
             <strong>界面与线路偏好（本地存储）：</strong>
-            包括「显示标签数量」、「显示中文标签」、「启用图片 CDN 加速」、「启用 PicPony 加速服务器」、「启用 PicPony
-            API」、「启用 API 加速」等设置项。
+            包括「显示标签数量」、「显示中文标签」、「瀑布流图片大小」、「详情页图片大小」、「详情页视频大小」、「启用
+            PicPony API」等设置项。
           </li>
           <li>
             <strong>历史与缓存（本地存储）：</strong>
@@ -137,9 +137,8 @@ function CookiePolicy() {
             <strong>轨迹数据完成核验后即刻丢弃，不在服务端持久化保存。</strong>
           </li>
           <li>
-            <strong>图片与资源加速服务：</strong>在设置中开启「启用图片 CDN 加速」或「启用 PicPony
-            加速服务器」后，站点通过加速节点与代理服务（如 <Code>wsrv.nl</Code>
-            ）拉取资源，不会写入追踪 Cookie。
+            <strong>PicPony API 中转服务：</strong>在设置中开启「启用 PicPony API」后，站点通过中转节点转发 Derpibooru
+            数据请求，不会写入追踪 Cookie。
           </li>
           <li>
             <strong>第三方翻译引擎：</strong>评论翻译通过第三方翻译接口（如 Lingva API 或 MyMemory API）完成，不使用追踪
@@ -349,7 +348,7 @@ function PrivacyPolicy() {
             使用「以图搜图」上传本地图片时，图片仅用于即时相似度比对，服务器不保留所上传的图片。
           </li>
           <li>
-            <strong>本地偏好与缓存数据：</strong>内容分级、线路加速开关、屏蔽组、标签组、搜索历史及 API Key 历史等偏好以
+            <strong>本地偏好与缓存数据：</strong>内容分级、API 线路开关、屏蔽组、标签组、搜索历史及 API Key 历史等偏好以
             localStorage 保存在浏览器中，不上传至服务器。登录后设置的会话绑定 Cookie <Code>auth_bind</Code>{' '}
             仅用于校验请求来源，登出时清除。
           </li>
@@ -362,8 +361,8 @@ function PrivacyPolicy() {
             Key 核验及图片上传均直接与原站服务器交互。
           </li>
           <li>
-            <strong>图片与资源加速服务：</strong>开启「启用图片 CDN 加速」或「启用 PicPony
-            加速服务器」时，通过加速节点与代理服务（如 <Code>wsrv.nl</Code>）拉取图片资源。
+            <strong>PicPony API 中转服务：</strong>开启「启用 PicPony
+            API」时，通过中转节点拉取图库列表与详情数据（图片与视频直连原站 CDN）。
           </li>
           <li>
             <strong>大语言模型服务：</strong>彩彩 AI
@@ -407,29 +406,11 @@ function Faq() {
   const items: { q: string; a: ReactNode }[] = [
     {
       q: '什么是 PicPony？',
-      a: 'PicPony 是面向《我的小马驹》（My Little Pony）及其同人作品的中文图库站点，经 Derpibooru（Trixiebooru）授权，通过公共 API 同步图库数据，并提供中文标签词库、筛选工具与以图搜图等本地化功能。',
-    },
-    {
-      q: '忘记密码怎么找回？',
-      a: '若账号已绑定有效电子邮箱，可在登录窗口点击「忘记密码」，输入用户名或注册邮箱接收 6 位数字验证码，验证后即可设置新密码。',
+      a: 'PicPony 是面向 MLP:FIM 及其同人作品的中文图库站点，为 Derpibooru（Trixiebooru）镜像站点。',
     },
     {
       q: '绑定 API Key 是否安全？',
-      a: (
-        <>
-          本站对用户绑定的 API Key 在服务端采用对称加密存储，界面与后台均以脱敏形式展示（例如{' '}
-          <Code>abc********rst</Code>），无法查看完整明文。API Key
-          仅用于代表用户向原站（Derpibooru）发起授权请求，不作其他用途。
-        </>
-      ),
-    },
-    {
-      q: '为什么滑块验证提示「检测到异常拖动，请重试」？',
-      a: (
-        <>
-          为防止自动化脚本与爬虫请求，系统会校验滑动轨迹的连续性与自然度。轨迹呈绝对水平直线、完全匀速，或耗时过短与过长均可能触发拦截，请自然拖动滑块完成验证。
-        </>
-      ),
+      a: 'API Key 在后端使用强对称加密算法存储，我们不会也无法查看用户的完整 Key。',
     },
     {
       q: '为什么我的作品会出现在这里？',
@@ -459,7 +440,7 @@ function Faq() {
     },
     {
       q: '图片加载很慢怎么办？',
-      a: '由于原站服务器位于海外，可在「设置」中开启「启用图片 CDN 加速」或「启用 PicPony 加速服务器」，通过加速节点拉取资源。',
+      a: '由于原站媒体服务器位于海外，可在「设置 → 性能与加速」中将「瀑布流图片大小」「详情页图片大小」或「详情页视频大小」调低为「流畅」或「标准」以加快加载；若列表或详情数据加载缓慢，可开启「启用 PicPony API」。',
     },
     {
       q: '如何举报违规内容？',

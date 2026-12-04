@@ -8,12 +8,13 @@ import { AuthProvider } from '@/components/AuthModal';
 import { ToastContainer } from '@/components/Toast';
 import RippleLayer from '@/components/RippleLayer';
 import SplashScreen from '@/components/SplashScreen';
-import { ImageLineProvider, SpoilerTagsProvider } from '@/components/ImageLineProvider';
+import { MediaSizeProvider, SpoilerTagsProvider } from '@/components/SsrMediaProviders';
 import ServiceWorker from '@/components/ServiceWorker';
 import SettingsSync from '@/components/SettingsSync';
 import TagSubscriptionSync from '@/components/subscriptions/TagSubscriptionSync';
 import VisitorTracker from '@/components/VisitorTracker';
 import { COOKIE_KEYS } from '@/lib/constants';
+import { parseDetailImageSize, parseDetailVideoSize, parseGalleryImageSize } from '@/lib/mediaSize';
 import { parseSidebarMode } from '@/lib/sidebarMode';
 import {
   MOTION_SPEEDS,
@@ -31,7 +32,6 @@ import { skyPhaseAtBeijing, skyPhaseEntry, skyPrePaintSchedule } from '@/lib/sky
 import { deriveCustomThemeCached, paletteBlocksCss, paletteTones } from '@/lib/paletteRule';
 import { packTones, parseCustomSpec } from '@/lib/paletteSpec';
 import { inlineRoutePolicyScript } from '@/lib/route.server';
-import { ssrImageLine } from '@/lib/imageLine.server';
 import { readSiteBootstrapOnce } from '@/lib/bootstrap.server';
 
 /* Validation lists for the cookie reads below. Spelled out, not imported from
@@ -258,13 +258,11 @@ export default async function RootLayout({
           .filter((tag) => tag.length > 0 && tag.length <= 64)
           .slice(0, 64);
 
-  /* The image line the fifty `<img>` tags are rendered on — **the same answer the client's
-     first render will give**. A line an administrator forces beats the device's cookie; the
-     cookie decides only under `auto`. With the cookie alone, a forced policy on a first visit
-     rendered every card on the proxy line while the client rendered them direct: a hydration
-     mismatch React does not patch, fifty downloads through the line the policy forbids, and a
-     degrade ladder reasoning about URLs that were not in the DOM. See `lib/imageLine.server.ts`. */
-  const imageLine = ssrImageLine(routePolicy, cookieStore.get(COOKIE_KEYS.imageLine)?.value);
+  const mediaSizes = {
+    gallery: parseGalleryImageSize(cookieStore.get(COOKIE_KEYS.galleryImageSize)?.value),
+    detail: parseDetailImageSize(cookieStore.get(COOKIE_KEYS.detailImageSize)?.value),
+    detailVideo: parseDetailVideoSize(cookieStore.get(COOKIE_KEYS.detailVideoSize)?.value),
+  };
   const motion = MOTION_TIERS.includes(motionCookie ?? '') ? motionCookie! : 'standard';
   const speedCookie = cookieStore.get(COOKIE_KEYS.motionSpeed)?.value;
   const motionSpeed = MOTION_SPEEDS.find((speed) => speed === speedCookie) ?? 'default';
@@ -338,20 +336,15 @@ export default async function RootLayout({
                 : builtIn[effectiveDarkMode ? 'dark' : 'light'].primary
           }
         />
-        {/* The three image hosts, warmed while the HTML parses — `lib/imageLoader.ts`'s ladder
-            in order (PicPony worker, CDN, Derpibooru direct), all three because the ladder can
-            move between them mid-page and reaches the second exactly when the first is already
-            failing. **No `crossOrigin`**: every picture here is a plain no-cors `<img>`, a
-            credentialed request, and a connection opened in anonymous mode is a different pool
-            that such a request cannot reuse — the attribute made each preconnect a socket
-            nothing used. (The optimizer's own fetches are the server's, which no browser hint
-            can warm.)
+        {/* Warm the Derpibooru CDN host while the HTML parses. **No `crossOrigin`**: every
+            picture here is a plain no-cors `<img>`, a credentialed request, and a connection
+            opened in anonymous mode is a different pool that such a request cannot reuse — the
+            attribute made the preconnect a socket nothing used. (The optimizer's own fetches are
+            the server's, which no browser hint can warm.)
 
             No font host — `next/font/google` downloads faces at build time and serves them
             from this origin, so neither `fonts.googleapis.com` nor `fonts.gstatic.com` is
             ever contacted; a preconnect to either would open a socket to an unused host. */}
-        <link rel="preconnect" href="https://147052.xyz" />
-        <link rel="preconnect" href="https://wsrv.nl" />
         <link rel="preconnect" href="https://derpicdn.net" />
         {/* The no-JS floor for the motion preference: with scripting off the OS query is all
             there is. Keys on `data-motion='standard'` (not the attribute's absence) — the
@@ -359,10 +352,12 @@ export default async function RootLayout({
             `:not([data-motion])` rule could never match. "The OS asks for less and nothing
             asks for even less than that." One blunt rule rather than a copy of the tier
             block: without JS there is no hero flight, shared axis or theme wipe to degrade,
-            so what is left to stop is the CSS. And no splash: there is no mark to write on
-            without a script, so holding the page back would hold it for nothing. */}
+            so what is left to stop is the CSS. And no splash or held footer: there is no
+            mark to write on and no hold controller without a script, so holding the page or
+            footer back would hold it for nothing (also covers engines without `@media
+            (scripting: none)` such as Chrome 109–119). */}
         <noscript>
-          <style>{`@media (prefers-reduced-motion: reduce){html[data-motion='standard'] *,html[data-motion='standard'] *::before,html[data-motion='standard'] *::after{animation-duration:1ms!important;animation-delay:0ms!important;transition-duration:1ms!important;transition-delay:0ms!important}}.app-splash{display:none!important}`}</style>
+          <style>{`@media (prefers-reduced-motion: reduce){html[data-motion='standard'] *,html[data-motion='standard'] *::before,html[data-motion='standard'] *::after{animation-duration:1ms!important;animation-delay:0ms!important;transition-duration:1ms!important;transition-delay:0ms!important}}.app-splash{display:none!important}.page-chrome[data-page-held]{opacity:1!important;visibility:visible!important}`}</style>
         </noscript>
         {/* `type` spelled out on both: something in the document (Next's SSR stream or, more
             likely, a script-management extension) hands the server HTML a
@@ -372,10 +367,10 @@ export default async function RootLayout({
         {/* The request-line policy and the public rules. A plain inline script, not a prop
             into a client component: it must be in force before the first *effect* in the tree
             runs, and effect order across a tree is not something a layout can promise — a
-            script in `<head>` runs before hydration. Always present: when the server's policy
-            read fails it still carries the public filter rules and blacklist, with an empty
-            `api` that makes the browser load the policy itself — holding no request more than
-            2s for it (see `lib/route.server.ts` and `ensureRoutePolicy`). */}
+            script in `<head>` runs before hydration. Always present: when the server's bootstrap
+            read fails it carries an empty `api` without `blockFilters`/`blacklist`, telling the
+            browser to load the live policy, filter rules and blacklist itself — holding no request
+            more than 2s for it (see `lib/bootstrap.server.ts` and `ensureRoutePolicy`). */}
         <script type="text/javascript" dangerouslySetInnerHTML={{ __html: inlineRoutePolicyScript(routePolicy) }} />
       </head>
 
@@ -387,7 +382,7 @@ export default async function RootLayout({
           it to enter. */}
       <body className="h-full flex flex-col overflow-hidden">
         {entrance !== 'off' && entranceTier === 'standard' && !maintenanceLocked && <SplashScreen />}
-        <ImageLineProvider value={imageLine}>
+        <MediaSizeProvider value={mediaSizes}>
           <SpoilerTagsProvider value={spoilerTags}>
             <AuthProvider>
               {maintenanceLocked ? (
@@ -408,7 +403,7 @@ export default async function RootLayout({
               )}
             </AuthProvider>
           </SpoilerTagsProvider>
-        </ImageLineProvider>
+        </MediaSizeProvider>
         <ToastContainer />
         <RippleLayer />
         {/* Renders nothing. The worker registers on an idle callback and controls the *next*

@@ -2,7 +2,7 @@
 /* `'use no memo'` for the same reason `Sheet` carries it: this component passes a hand-tuned
    `useGSAP` dependency list and deliberately omits `revertOnUpdate`. */ 'use no memo';
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { MdClose } from 'react-icons/md';
 import { gsap, spring, useGSAP } from '@/lib/motion';
@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import IconButton from './IconButton';
 import ScrollArea from './ScrollArea';
 import { useExitAnimation, useOverlayLayer, useMounted, useScrollLock, OverlayLayerContext } from '@/lib/overlay';
+import { useKeyboardViewport } from '@/lib/keyboardInset';
 
 interface SidePanelProps {
   isOpen: boolean;
@@ -99,6 +100,7 @@ export default function SidePanel({
   const titleId = useId();
 
   useScrollLock(isOpen);
+  const { inset: keyboardInset, offsetTop: keyboardOffsetTop } = useKeyboardViewport(isOpen && mounted && rendering);
   const layer = useOverlayLayer(isOpen && mounted && rendering, panelRef, {
     onClose,
     closeOnEscape,
@@ -170,11 +172,23 @@ export default function SidePanel({
   if (!mounted || !rendering) return null;
 
   const hasHeader = Boolean(title) || !hideCloseButton;
+  const overlayStyle: CSSProperties | undefined =
+    layer.depth || keyboardInset > 0
+      ? {
+          ...(layer.depth ? { zIndex: `calc(var(--z-dialog) + ${layer.depth})` } : null),
+          ...(keyboardInset > 0
+            ? {
+                paddingBottom: `${keyboardInset}px`,
+                ...(keyboardOffsetTop > 0 ? { paddingTop: `${keyboardOffsetTop}px` } : null),
+              }
+            : null),
+        }
+      : undefined;
 
   return createPortal(
     <OverlayLayerContext.Provider value={layer}>
       <div
-        style={layer.depth ? { zIndex: `calc(var(--z-dialog) + ${layer.depth})` } : undefined}
+        style={overlayStyle}
         /* A side sheet is a dialog docked to the right edge, so it shares the dialog
          layer — see the stacking-order block in globals.css. */
         className={cn('fixed inset-0 flex z-dialog')}
@@ -206,6 +220,7 @@ export default function SidePanel({
           aria-labelledby={title ? titleId : undefined}
           aria-label={title ? undefined : (ariaLabel ?? '对话框')}
           tabIndex={-1}
+          style={keyboardInset > 0 ? { height: '100%' } : undefined}
           className={cn(
             'relative ml-auto flex h-dvh w-full max-w-md flex-col overflow-hidden focus-visible:outline-hidden',
             'bg-surface-container-low text-on-surface rounded-l-2xl edge-skirt-r forced-boundary',
@@ -250,7 +265,7 @@ export default function SidePanel({
           </ScrollArea>
           {/* Docked to the screen edge, so the panel owns the home-indicator inset,
             as the bottom sheet's dock does. */}
-          <div className="h-[max(1rem,env(safe-area-inset-bottom))] shrink-0" />
+          <div className={cn(keyboardInset > 0 ? 'h-4' : 'h-[max(1rem,env(safe-area-inset-bottom))]', 'shrink-0')} />
         </div>
       </div>
     </OverlayLayerContext.Provider>,

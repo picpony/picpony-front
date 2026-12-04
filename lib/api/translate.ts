@@ -13,7 +13,7 @@
  *   switched it off and `IMAGE_TRANSLATION_PROVIDER_UNAVAILABLE` when the configured line (Lens)
  *   is not migrated — neither is worth retrying, so both carry the backend's sentence as final.
  *   The `image` is the picture's raw full-size URL — the queue keys its cache on it, so every
- *   visitor on every image line must send the same string.
+ *   visitor must send the same string.
  * - `GET /api/v1/translations/settings` carries `translate_enabled`; `false` hides the image
  *   translation (text translation was never behind the switch).
  */

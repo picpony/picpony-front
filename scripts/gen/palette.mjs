@@ -140,6 +140,8 @@ const {
   HUE_GUARDS,
   SECOND_AREA_CAP,
   SECOND_CLARITY,
+  SPARK_CHROMA,
+  SPARK_CONTAINER_TONE,
   SPARK_TONE,
   FACE_ROLES,
   contrast,
@@ -334,12 +336,12 @@ const SKY_PHASES = [
     startHour: 6,
     endHour: 9,
     scheme: 'light',
-    primary: { hue: 354, chroma: 16.0, tone: 89.0 },
+    primary: { hue: 354, chroma: 21.5, tone: 86.5 },
     rampChromaCap: 31,
     neutral: { hue: 10, chroma: 3.6, variantChroma: 6.0 },
     second: { hue: 230, chroma: 13.5, from: '晨岚微蓝清透天色' },
     spark: { hue: 56, chroma: 30, from: '晨露初金日光' },
-    from: '朝雾绯珠 · 晨露初金：极轻暖樱贝绯白顶栏与微暖宣纸，温柔唤醒双眼',
+    from: '朝雾绯珠 · 晨露初金：轻暖樱贝绯粉顶栏与微暖宣纸，温柔唤醒双眼',
   },
   {
     id: 'morning',
@@ -399,7 +401,7 @@ const SKY_PHASES = [
     startHour: 21,
     endHour: 24,
     scheme: 'dark',
-    primary: { hue: 250, chroma: 23.5, tone: 31.5 },
+    primary: { hue: 250, chroma: 23.5, tone: 32.5 },
     rampChromaCap: 29,
     neutral: { hue: 250, chroma: 4.2, variantChroma: 6.4 },
     second: { hue: 300, chroma: 16, from: '深宵星云淡藤紫选态' },
@@ -593,6 +595,7 @@ const PAIRS = [
   ['on-surface', 'surface', 4.5, 'spread'],
   ['on-surface-variant', 'surface', 4.5, 'spread'],
   ['outline', 'surface', 3, 'spread'],
+  ['outline', 'surface-container-highest', 3, 'spread'],
   ['outline-variant', 'surface', 3, 'spread'],
   ['on-primary-container', 'primary-container', 4.5, 'spread'],
   ['on-secondary-container', 'secondary-container', 4.5, 'spread'],
@@ -630,9 +633,10 @@ const ACCENT_PAIRS = [
 
 const failures = [];
 
-/* ASSERTION 1 — every emitted colour is actually at the tone asked for (skipping the five roles
- * that are literal hexes or contrast solutions rather than ramp positions), in both 配色方案 —
- * 多色 asks for its accent at `SPARK_TONE` in light.
+/* ASSERTION 1 — every emitted colour is actually at the tone asked for (skipping the six roles
+ * that are literal hexes or contrast/chroma solutions rather than ramp positions), in both
+ * 配色方案 — 多色 asks for `tertiary` at `SPARK_TONE` and `tertiary-container` at
+ * `SPARK_CONTAINER_TONE` in light (`MULTI_TONES`).
  *
  * The brand derivation reads three tones per theme by measuring contrast on this palette, so a
  * ramp that misses its own tone would quietly move the brand itself, not just a reported figure. */
@@ -726,7 +730,7 @@ console.log(
   `harmony (单色)  secondary ${HARMONY.secondary.dHue.toFixed(2)}° C${HARMONY.secondary.chroma.toFixed(1)}` +
     `  neutralVariant ${HARMONY.neutralVariant.dHue.toFixed(2)}° C${HARMONY.neutralVariant.chroma.toFixed(1)};` +
     ` tertiary roles read the secondary palette.  多色: each theme's second colour and accent,` +
-    ` the accent at tone ${SPARK_TONE} in light; the second colour's declared chroma is its tint,` +
+    ` the accent at tone ${SPARK_TONE} (container ${SPARK_CONTAINER_TONE}) in light; the second colour's declared chroma is its tint,` +
     ` and its dark containers take the clear shade its hue allows —` +
     ` ${(SECOND_CLARITY * 100).toFixed(0)}% of the deep register, capped at C${SECOND_AREA_CAP}\n`,
 );
@@ -1156,11 +1160,9 @@ for (const theme of THEMES) {
  * (`HUE_GUARDS`); each severity still sits inside its own band, with room, so retuning one cannot
  * slip it out from under its guard; and, measured: the accent mark and every selection container
  * stay `READS_AS_ONE` from every severity role, fill and container — a selected row must not read
- * as a warning. The accent's *container* is held to `SAME_SWATCH` only, and that is a finding
- * rather than a concession: at tone 90 every warm pastel is near every other, and 天琴's and
- * 云宝's orange and 暮光's magenta come within ΔE 4.9–5.3 of error-container. It is one small
- * square — a favourite or a like that is on — always under its own filled glyph in the accent's
- * dark ink, never an area; a severity's container is a banner or a chip with words in it. */
+ * as a warning. The accent's *container* (`SPARK_CONTAINER_TONE` in light, 30 in dark) is held to
+ * `SAME_SWATCH` as well: it is one small control surface — an active favourite/like toggle or
+ * patronage button — under its own filled glyph in the accent's dark ink, never a status banner. */
 const GUARD_MARGIN = 5;
 for (const theme of THEMES) {
   for (const [name, accent] of [
@@ -1301,7 +1303,12 @@ const sweepSeeds = ['#808080', '#1f1f1f', '#f2f2f2'];
 for (let hue = 0; hue < 360; hue += 15) {
   for (const [tone, share] of SWEEP_FILLS) sweepSeeds.push(hexFromHct(hue, share * maxChroma(hue, tone), tone));
 }
+const FIXED_FILL_TOKENS = ['success-fill', 'error-fill', 'warning-fill', 'info-fill'];
+const FIXED_SHARED_TOKENS = [...FIXED_FILL_TOKENS, 'on-fill', 'media-stage'];
+const RAISED_LIFT_FLOOR = 5;
+
 let sweepFailures = 0;
+let customPrimaryContainerMin = { d: Infinity, where: '' };
 for (const sweepSeed of sweepSeeds) {
   for (const accent of SWEEP_ACCENTS) {
     const d = deriveCustomTheme({ seed: sweepSeed, accent });
@@ -1315,6 +1322,44 @@ for (const sweepSeed of sweepSeeds) {
             sweepFailures += 1;
             failures.push(`${where} ${VARIANT_LABEL[variant]} ${scheme} ${a}/${b}: ${v.toFixed(2)} under ${bar}:1`);
           }
+        }
+        for (const fillToken of FIXED_FILL_TOKENS) {
+          const fillHex = current.light[fillToken];
+          if (!fillHex) continue;
+          const v = contrast(fillHex, maps[scheme].surface);
+          if (v < 3) {
+            sweepFailures += 1;
+            failures.push(
+              `${where} ${VARIANT_LABEL[variant]} ${scheme} ${fillToken}/surface: ${v.toFixed(2)} under 3:1`,
+            );
+          }
+        }
+        const raisedInk = contrast(maps[scheme]['on-surface-variant'], maps[scheme]['surface-raised']);
+        if (raisedInk < 3) {
+          sweepFailures += 1;
+          failures.push(
+            `${where} ${VARIANT_LABEL[variant]} ${scheme} on-surface-variant/surface-raised: ${raisedInk.toFixed(2)} under 3:1`,
+          );
+        }
+        const lift = hctOf(maps[scheme]['surface-raised']).tone - hctOf(maps[scheme]['surface-container-highest']).tone;
+        if (lift < RAISED_LIFT_FLOOR) {
+          sweepFailures += 1;
+          failures.push(
+            `${where} ${VARIANT_LABEL[variant]} ${scheme} surface-raised lift ${lift.toFixed(1)} L* < ${RAISED_LIFT_FLOOR}`,
+          );
+        }
+      }
+    }
+    for (const scheme of ['light', 'dark']) {
+      const gap = deltaE(d[scheme].primary, d[scheme]['primary-container']);
+      if (gap < customPrimaryContainerMin.d) customPrimaryContainerMin = { d: gap, where: `${where} ${scheme}` };
+      if (d.meta.accents.spark.chroma >= SPARK_CHROMA - 0.5) {
+        const secTertGap = deltaE(d[scheme]['secondary-container'], d[scheme]['tertiary-container']);
+        if (secTertGap < SAME_SWATCH) {
+          sweepFailures += 1;
+          failures.push(
+            `${where} 多色 ${scheme} secondary-container vs tertiary-container: ΔE ${secTertGap.toFixed(2)} < ${SAME_SWATCH}`,
+          );
         }
       }
     }
@@ -1590,6 +1635,189 @@ console.log('\nSKY PHASES (天空)');
         `  ${multiRoles.primary} (${multiRoles['on-primary']} ${contrast(multiRoles['on-primary'], multiRoles.primary).toFixed(1)}:1)` +
         `  surf ${multiRoles.surface}  sec ${multiRoles['secondary-container']}  tert ${multiRoles.tertiary}  Δnext ${dNext.toFixed(1)}`,
     );
+  }
+}
+
+/* ASSERTION 21 — hand-authored scheme-independent tokens in globals.css hold their contracts.
+ *
+ * `*-fill`, `on-fill`, `scrim-danger-rgb`, `media-stage` and `on-media-rgb` sit outside `ROLES` on
+ * purpose: severities on graphics/toasts and media backdrops must not flip between light and dark.
+ * Holding them here guarantees they stay scheme-invariant, `scrim-danger-rgb` never drifts from
+ * `error-fill`, `on-fill` clears 4.5:1 on every fill, `on-media` clears 4.5:1 on `media-stage`, and
+ * every fill clears 3:1 against every built-in and sky `surface` (custom sweep is checked above). */
+{
+  const lightSlice = css.slice(0, darkAt);
+  const darkSlice = css.slice(darkAt);
+  const channelsToHex = (raw) => {
+    const parts = raw.trim().split(/\s+/).map(Number);
+    if (parts.length !== 3 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    return `#${parts.map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+  };
+
+  for (const token of FIXED_SHARED_TOKENS) {
+    if (!current.light[token]) {
+      failures.push(`app/globals.css :root is missing --md-sys-color-${token}`);
+    }
+    if (new RegExp(`--md-sys-color-${token}\\s*:`).test(darkSlice)) {
+      failures.push(`app/globals.css .dark must not redeclare scheme-independent --md-sys-color-${token}`);
+    }
+  }
+
+  const dangerRgbMatch = lightSlice.match(/--md-sys-color-scrim-danger-rgb:\s*([^;]+);/);
+  if (!dangerRgbMatch) {
+    failures.push('app/globals.css :root is missing --md-sys-color-scrim-danger-rgb');
+  } else if (current.light['error-fill']) {
+    const wantChannels = colorChannels(current.light['error-fill']);
+    const gotChannels = dangerRgbMatch[1].trim().replace(/\s+/g, ' ');
+    if (gotChannels !== wantChannels) {
+      failures.push(
+        `scrim-danger-rgb (${gotChannels}) drifted from error-fill ${current.light['error-fill']} (${wantChannels})`,
+      );
+    }
+  }
+  if (
+    /--md-sys-color-(?:scrim(?:-rgb|-veil|-danger(?:-rgb)?)?|on-media(?:-rgb|-variant)?|media-(?:plate|outline)|crop-mask)\s*:/.test(
+      darkSlice,
+    )
+  ) {
+    failures.push('app/globals.css .dark must not redeclare scheme-independent scrim or media roles');
+  }
+
+  const onMediaRgbMatch = lightSlice.match(/--md-sys-color-on-media-rgb:\s*([^;]+);/);
+  const onMediaHex = onMediaRgbMatch ? channelsToHex(onMediaRgbMatch[1]) : null;
+  if (!onMediaHex) {
+    failures.push('app/globals.css :root has missing or invalid --md-sys-color-on-media-rgb');
+  } else if (current.light['media-stage']) {
+    const stageRatio = contrast(onMediaHex, current.light['media-stage']);
+    if (stageRatio < 4.5) {
+      failures.push(`on-media / media-stage: ${stageRatio.toFixed(2)}:1 under 4.5:1`);
+    }
+  }
+
+  const onFill = current.light['on-fill'];
+  let minOnFill = { ratio: Infinity, token: '' };
+  let minSurfaceFill = { ratio: Infinity, where: '' };
+  for (const fillToken of FIXED_FILL_TOKENS) {
+    const fillHex = current.light[fillToken];
+    if (!fillHex || !onFill) continue;
+    const fgRatio = contrast(onFill, fillHex);
+    if (fgRatio < minOnFill.ratio) minOnFill = { ratio: fgRatio, token: fillToken };
+    if (fgRatio < 4.5) {
+      failures.push(`on-fill / ${fillToken}: ${fgRatio.toFixed(2)}:1 under 4.5:1`);
+    }
+    for (const theme of THEMES) {
+      for (const variant of VARIANTS) {
+        for (const scheme of ['light', 'dark']) {
+          const bg = rolesOf(theme.id, variant)[scheme].surface;
+          const v = contrast(fillHex, bg);
+          if (v < minSurfaceFill.ratio) {
+            minSurfaceFill = { ratio: v, where: `${fillToken} on ${theme.id} ${VARIANT_LABEL[variant]} ${scheme}` };
+          }
+          if (v < 3) {
+            failures.push(
+              `${theme.id} ${VARIANT_LABEL[variant]} ${scheme} ${fillToken}/surface: ${v.toFixed(2)} < 3:1`,
+            );
+          }
+        }
+      }
+    }
+    for (const phase of SKY_PHASES) {
+      for (const variant of VARIANTS) {
+        const bg = skyRolesOf(phase, variant).surface;
+        const v = contrast(fillHex, bg);
+        if (v < minSurfaceFill.ratio) {
+          minSurfaceFill = {
+            ratio: v,
+            where: `${fillToken} on sky:${phase.id} ${VARIANT_LABEL[variant]} ${phase.scheme}`,
+          };
+        }
+        if (v < 3) {
+          failures.push(`sky ${phase.id} ${VARIANT_LABEL[variant]} ${fillToken}/surface: ${v.toFixed(2)} < 3:1`);
+        }
+      }
+    }
+  }
+  console.log(
+    `\nSHARED FILLS — least on-fill/fill ${minOnFill.ratio.toFixed(2)}:1 (${minOnFill.token})  ·  ` +
+      `least fill/surface ${minSurfaceFill.ratio.toFixed(2)}:1 (${minSurfaceFill.where})`,
+  );
+}
+
+/* ASSERTION 22 — distinct roles stay distinct (`primary` vs `primary-container`, 多色
+ * `secondary-container` vs `tertiary-container`, and `surface-raised` vs `surface-container-highest`).
+ *
+ * `Button variant="filled"` (`primary`) and `Button variant="accent"` (`primary-container`), as well
+ * as `Button variant="tonal"` (`secondary-container`) and `Button variant="tertiary"`
+ * (`tertiary-container`) under 多色, are adjacent control emphases and must clear `SAME_SWATCH`
+ * (ΔE00 ≥ 3) across every built-in theme and sky phase. Custom seeds' `primary` vs
+ * `primary-container` is reported rather than rejected because an exact user-chosen hex is installed
+ * verbatim. TonalSpot Tone-90 gamut convergence in 单色 (`primary-container` vs `secondary-container`)
+ * is also reported. */
+{
+  let minPrimaryContainer = { d: Infinity, where: '' };
+  let minMultiSecTert = { d: Infinity, where: '' };
+  let minDarkRaisedLift = { lift: Infinity, where: '' };
+  const checkEnv = (label, scheme, roles) => {
+    const gap = deltaE(roles.primary, roles['primary-container']);
+    if (gap < minPrimaryContainer.d) minPrimaryContainer = { d: gap, where: label };
+    if (gap < SAME_SWATCH) {
+      failures.push(
+        `${label} primary ${roles.primary} vs primary-container ${roles['primary-container']}: ΔE ${gap.toFixed(2)} < ${SAME_SWATCH}`,
+      );
+    }
+    const raisedInk = contrast(roles['on-surface-variant'], roles['surface-raised']);
+    if (raisedInk < 3) {
+      failures.push(`${label} on-surface-variant/surface-raised: ${raisedInk.toFixed(2)}:1 under 3:1`);
+    }
+    const lift = hctOf(roles['surface-raised']).tone - hctOf(roles['surface-container-highest']).tone;
+    if (scheme === 'dark' && lift < minDarkRaisedLift.lift) minDarkRaisedLift = { lift, where: label };
+    if (lift < RAISED_LIFT_FLOOR) {
+      failures.push(`${label} surface-raised lift ${lift.toFixed(1)} L* < ${RAISED_LIFT_FLOOR}`);
+    }
+  };
+
+  const monoConvergedContainers = [];
+  const checkVariantPair = (label, variant, roles) => {
+    if (variant === 'multi') {
+      const d = deltaE(roles['secondary-container'], roles['tertiary-container']);
+      if (d < minMultiSecTert.d) minMultiSecTert = { d, where: label };
+      if (d < SAME_SWATCH) {
+        failures.push(
+          `${label} secondary-container ${roles['secondary-container']} vs tertiary-container ${roles['tertiary-container']}: ΔE ${d.toFixed(2)} < ${SAME_SWATCH}`,
+        );
+      }
+    } else {
+      const d = deltaE(roles['primary-container'], roles['secondary-container']);
+      if (d < SAME_SWATCH) monoConvergedContainers.push(`${label} ${d.toFixed(1)}`);
+    }
+  };
+
+  for (const theme of THEMES) {
+    for (const variant of VARIANTS) {
+      for (const scheme of ['light', 'dark']) {
+        const roles = rolesOf(theme.id, variant)[scheme];
+        const label = `${theme.id} ${VARIANT_LABEL[variant]} ${scheme}`;
+        checkEnv(label, scheme, roles);
+        checkVariantPair(`${theme.id} ${scheme}`, variant, roles);
+      }
+    }
+  }
+  for (const phase of SKY_PHASES) {
+    for (const variant of VARIANTS) {
+      const roles = skyRolesOf(phase, variant);
+      const label = `sky:${phase.id} ${VARIANT_LABEL[variant]} ${phase.scheme}`;
+      checkEnv(label, phase.scheme, roles);
+      checkVariantPair(`sky:${phase.id} ${phase.scheme}`, variant, roles);
+    }
+  }
+  console.log(
+    `\nROLE SEPARATION — least primary/primary-container ΔE ${minPrimaryContainer.d.toFixed(2)} (${minPrimaryContainer.where})` +
+      `  ·  least 多色 secondary/tertiary-container ΔE ${minMultiSecTert.d.toFixed(2)} (${minMultiSecTert.where})` +
+      `  ·  custom sweep min ΔE ${customPrimaryContainerMin.d.toFixed(2)} (${customPrimaryContainerMin.where})` +
+      `  ·  dark surface-raised lift ≥ ${minDarkRaisedLift.lift.toFixed(1)} L* (${minDarkRaisedLift.where})`,
+  );
+  if (monoConvergedContainers.length > 0) {
+    console.log(`  reported 单色 primary/secondary-container < ${SAME_SWATCH}: ${monoConvergedContainers.join(', ')}`);
   }
 }
 

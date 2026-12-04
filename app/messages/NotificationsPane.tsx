@@ -164,10 +164,11 @@ function NotificationRow({ item, now }: { item: Notification; now: number | null
           {now === null ? formatDateTime(item.created_at) : formatRelativeTime(item.created_at, now)}
         </time>
       </div>
-      {/* The body is plain text with clickable URLs and canonical in-app paths; its line breaks are kept. */}
-      <p className="text-body-m whitespace-pre-wrap wrap-anywhere">
+      {/* The body is Markdown — a list or a quote from the admin's editor — with bare URLs and
+          canonical in-app paths clickable; its line breaks are kept. */}
+      <div className="text-body-m wrap-anywhere">
         <NotificationBody content={item.content} />
-      </p>
+      </div>
     </li>
   );
 }

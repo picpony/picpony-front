@@ -12,7 +12,7 @@ import { createReactHarness, loadTsModule } from '../helpers/vmLoader.mjs';
 requireTypeStripping('forum.test');
 
 const env = installBrowserEnv({
-  routePolicy: { api: 'direct', image: 'direct' },
+  routePolicy: { api: 'direct' },
   fetch: async () => {
     throw new Error('Unexpected request during initialization');
   },
@@ -1605,4 +1605,143 @@ test('findForumReplyPage binary-searches comment pages without re-reading the po
   );
   assert.equal(aborted, null);
   assert.deepEqual(pageReads, []);
+});
+
+test('rememberForumOrigin with allowFly: false still warms forumTransitionPlay for cold mobile swipe-back', async () => {
+  const playCalls = [];
+  const expected = [];
+  const location = { pathname: '/user/7' };
+  const scroller = { getBoundingClientRect: () => ({ top: 64, bottom: 844 }) };
+  const transition = loadTsModule('lib/forumTransition.ts', {
+    fallbackProxy: true,
+    overrides: {
+      react: { useLayoutEffect: () => {} },
+      '@/lib/appScroller': {
+        heroOwnsScreen: () => false,
+        getAppScroller: () => scroller,
+      },
+      '@/lib/appearance': { motionTier: () => 'standard' },
+      '@/lib/pageTransit': { expectRouteContainer: (pathname) => expected.push(pathname) },
+      '@/lib/forumTransitionPlay': {
+        forumReturnInFlight: () => false,
+        playForumReturn: (row, origin) => {
+          playCalls.push({ row, origin });
+          return () => {};
+        },
+      },
+    },
+    globals: {
+      performance: { now: () => 2000 },
+      window: { innerHeight: 844, location },
+    },
+  });
+  const row = {
+    getAttribute: (name) => (name === 'data-forum-row' ? 'comment:305' : null),
+    getBoundingClientRect: () => ({ left: 16, top: 200, width: 358, height: 96 }),
+  };
+
+  // Cold mobile tap skips opening fly (allowFly: false) and has no hover warmup.
+  transition.rememberForumOrigin(42, row, undefined, { replyId: 305, allowFly: false });
+  assert.equal(transition.readForumOrigin(42), null);
+  assert.deepEqual(expected, []);
+
+  // Let the dynamic import started during rememberForumOrigin resolve while the user reads the thread.
+  await Promise.resolve();
+  await Promise.resolve();
+
+  // An element tucked completely behind the 64px top app bar (bottom: 48 <= scroller.top: 64) is off-screen.
+  location.pathname = '/forum/42';
+  const tuckedBehindAppBar = { getBoundingClientRect: () => ({ left: 16, top: -60, width: 358, height: 108 }) };
+  transition.rememberForumReturn(42, tuckedBehindAppBar, { replyId: 305 });
+  assert.equal(transition.readForumReturn(), null, 'reply hidden under the app bar must not arm return');
+
+  // Visible reply arms the return and plays immediately on the returning list frame.
+  const visibleReply = { getBoundingClientRect: () => ({ left: 16, top: 220, width: 358, height: 120 }) };
+  transition.rememberForumReturn(42, visibleReply, { replyId: 305 });
+  const ret = transition.readForumReturn();
+  assert.equal(ret?.replyId, 305);
+  assert.equal(ret?.rowKey, 'comment:305');
+  assert.deepEqual(expected, ['/user/7']);
+
+  location.pathname = '/user/7';
+  transition.playForumReturn(row, ret);
+  assert.equal(playCalls.length, 1, 'cold mobile allowFly: false tap must have play loaded for swipe-back');
+  assert.equal(playCalls[0].origin.replyId, 305);
+});
+
+test('useHashEntityId keeps the active pathname hash across async popstate until unmount', () => {
+  const listeners = new Map();
+  const fakeWindow = {
+    location: { pathname: '/forum/42', hash: '#reply-301' },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatch(type) {
+      for (const fn of [...(listeners.get(type) ?? [])]) fn();
+    },
+  };
+
+  let nextId = 1;
+  let currentId = '';
+  let subscribedCleanup = null;
+  let storeNotifies = 0;
+  let latestSnapshot = null;
+  const hooks = loadTsModule('lib/hooks.ts', {
+    fallbackProxy: true,
+    overrides: {
+      react: {
+        useId: () => currentId,
+        useCallback: (fn) => fn,
+        useEffect: () => {},
+        useMemo: (fn) => fn(),
+        useRef: (v) => ({ current: v }),
+        useState: (v) => [v, () => {}],
+        useSyncExternalStore(subscribe, getSnapshot) {
+          if (!subscribedCleanup) {
+            subscribedCleanup = subscribe(() => {
+              storeNotifies += 1;
+              latestSnapshot = getSnapshot();
+            });
+          }
+          latestSnapshot = getSnapshot();
+          return latestSnapshot;
+        },
+      },
+      '@/lib/constants': { LS_KEYS: {}, MEDIA: {} },
+      '@/lib/hero/runtime': { getImageHeroRuntime: () => ({ phase: 'gallery-idle' }), interruptImageHero: () => {} },
+    },
+    globals: { window: fakeWindow },
+  });
+
+  // Mount on /forum/42#reply-301.
+  currentId = `inst-${nextId++}`;
+  assert.equal(hooks.useHashEntityId('reply-', '/forum/42'), 301);
+
+  // Swipe back updates window.location to /user/7 before Next.js unmounts /forum/42:
+  // neither the subscription nor an incidental re-render may drop targetReplyId before unmount.
+  fakeWindow.location.pathname = '/user/7';
+  fakeWindow.location.hash = '';
+  fakeWindow.dispatch('popstate');
+  assert.equal(storeNotifies, 0, 'cross-route popstate does not re-render outgoing thread before unmount');
+  assert.equal(hooks.useHashEntityId('reply-', '/forum/42'), 301);
+
+  // Same-route hash clearing (e.g. pagination replacePage) still clears immediately.
+  fakeWindow.location.pathname = '/forum/42';
+  fakeWindow.location.hash = '';
+  fakeWindow.dispatch('hashchange');
+  assert.equal(storeNotifies, 1);
+  assert.equal(latestSnapshot, null);
+
+  // Unmount deletes per-instance state so a fresh mount on /forum/42 without hash never reads stale state.
+  subscribedCleanup();
+  subscribedCleanup = null;
+  currentId = `inst-${nextId++}`;
+  fakeWindow.location.pathname = '/user/7';
+  fakeWindow.location.hash = '';
+  assert.equal(hooks.useHashEntityId('reply-', '/forum/42'), null);
+  subscribedCleanup?.();
 });

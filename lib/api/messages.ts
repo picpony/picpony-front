@@ -1,5 +1,5 @@
 import { sharedFolderHref } from '@/lib/favorites';
-import { getRawImageUrl } from '@/lib/imageLoader';
+import { shareImageSource } from '@/lib/mediaSize';
 import type {
   Announcement,
   AnnouncementPage,
@@ -324,25 +324,17 @@ function safeDecode(value: string): string {
   }
 }
 
-/**
- * The thumbnail a card carries: the picture's `small` (else `thumb`, else `medium`)
- * representation, absolute, and **raw** — the image line (a proxy wrapper) is the sender's, and
- * the recipient's own line is applied when the card is drawn.
- */
+/** The thumbnail a share card carries: the picture's `small` representation as an absolute URL. */
 export function shareThumbUrl(representations: Partial<ImageRepresentation> | null | undefined): string {
-  const chosen = representations?.small || representations?.thumb || representations?.medium || '';
-  return absoluteImageUrl(chosen);
+  return absoluteImageUrl(shareImageSource(representations));
 }
 
 function absoluteImageUrl(url: string): string {
   const value = url.trim();
   if (!value) return '';
-  const absolute = value.startsWith('//')
-    ? `https:${value}`
-    : value.startsWith('/')
-      ? `https://derpibooru.org${value}`
-      : value;
-  return getRawImageUrl(absolute);
+  if (value.startsWith('//')) return `https:${value}`;
+  if (value.startsWith('/')) return `https://derpibooru.org${value}`;
+  return value;
 }
 
 export function encodeShare(target: ShareTarget): string {

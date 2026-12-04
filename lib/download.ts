@@ -3,13 +3,10 @@
  * lightbox's own download control, which used to disagree about the file's name and about what
  * counted as a success.
  *
- * - **Through the visitor's image line first, then direct** — the original front end's order: a
- *   visitor who cannot reach derpicdn.net gets the file through the line the pictures come by,
- *   and a line that fails falls back to the source only when the site has not forced a line.
+ * - **Direct from `derpicdn.net`** — canonical original URL.
  * - **Only a picture is saved.** A response that is not OK, or whose type is not an image or a
  *   video, is a failure — an error page saved as `123.png` was the old outcome.
- * - **A name that survives the lines**: `<id>.<format>`. The last path segment of a line-wrapped
- *   URL was the proxy's query string.
+ * - **A clean file name**: `<id>.<format>`.
  * - **A stalled transfer fails** rather than spinning for ever: no bytes for `STALL_MS` aborts it.
  *
  * The blob round trip is what lets `download` name a cross-origin file (the attribute is ignored
@@ -18,15 +15,13 @@
  */
 
 import { ApiError, toApiError } from '@/lib/api/errors';
-import { getRawImageUrl, toCurrentImageLine } from '@/lib/imageLoader';
-import { ensureRoutePolicy, isImageForced } from '@/lib/route';
 
 /** No bytes for this long ends a transfer. Large originals are slow, but never silent. */
 const STALL_MS = 20_000;
 
 export interface DownloadSource {
   id: number;
-  /** The original's URL — the record's `full` or `view_url`, on any line. */
+  /** The original's URL — the record's `full` or `view_url`. */
   url: string;
   /** The record's `format`; otherwise read from the URL. */
   format?: string | null;
@@ -37,15 +32,9 @@ const KNOWN_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'w
 /** `3901120.png` — the file name a download is given. */
 export function downloadName({ id, url, format }: DownloadSource): string {
   const fromFormat = (format ?? '').toLowerCase().replace(/^\./, '');
-  const fromUrl = getRawImageUrl(url).split(/[?#]/, 1)[0].split('.').pop()?.toLowerCase() ?? '';
+  const fromUrl = url.split(/[?#]/, 1)[0].split('.').pop()?.toLowerCase() ?? '';
   const extension = KNOWN_EXTENSIONS.has(fromFormat) ? fromFormat : KNOWN_EXTENSIONS.has(fromUrl) ? fromUrl : '';
   return extension ? `${id}.${extension}` : String(id);
-}
-
-/** The URLs to try, in order: the visitor's line, then the source itself. */
-export function downloadCandidates(url: string): string[] {
-  const raw = getRawImageUrl(url);
-  return [...new Set((isImageForced() ? [toCurrentImageLine(raw)] : [toCurrentImageLine(raw), raw]).filter(Boolean))];
 }
 
 function isMedia(response: Response): boolean {
@@ -88,41 +77,35 @@ function save(blob: Blob, name: string) {
 }
 
 /**
- * Download the original. Resolves once the browser has the file; throws `ApiError` when every
- * line failed (the last failure's), or the caller's `AbortError` when it cancelled.
+ * Download the original. Resolves once the browser has the file; throws `ApiError` on failure,
+ * or the caller's `AbortError` when it cancelled.
  */
 export async function downloadOriginal(source: DownloadSource, signal?: AbortSignal): Promise<void> {
-  await ensureRoutePolicy();
-  let lastError: unknown = new ApiError('network');
-  for (const candidate of downloadCandidates(source.url)) {
-    signal?.throwIfAborted();
-    const controller = new AbortController();
-    const forward = () => controller.abort(signal?.reason);
-    signal?.addEventListener('abort', forward, { once: true });
-    const headersTimer = setTimeout(() => controller.abort(new DOMException('stalled', 'TimeoutError')), STALL_MS);
-    try {
-      const response = await fetch(candidate, { signal: controller.signal });
-      clearTimeout(headersTimer);
-      if (!response.ok) {
-        void response.body?.cancel().catch(() => {});
-        lastError = new ApiError('http', { status: response.status });
-        continue;
-      }
-      if (!isMedia(response)) {
-        void response.body?.cancel().catch(() => {});
-        lastError = new ApiError('invalid', { status: response.status });
-        continue;
-      }
-      save(await readBlob(response, controller), downloadName(source));
-      return;
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      const timedOut = error instanceof DOMException && error.name === 'TimeoutError';
-      lastError = timedOut ? new ApiError('timeout', { cause: error }) : toApiError(error);
-    } finally {
-      clearTimeout(headersTimer);
-      signal?.removeEventListener('abort', forward);
+  if (!source.url) throw new ApiError('network');
+  signal?.throwIfAborted();
+  const controller = new AbortController();
+  const forward = () => controller.abort(signal?.reason);
+  signal?.addEventListener('abort', forward, { once: true });
+  const headersTimer = setTimeout(() => controller.abort(new DOMException('stalled', 'TimeoutError')), STALL_MS);
+  try {
+    const response = await fetch(source.url, { signal: controller.signal });
+    clearTimeout(headersTimer);
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw new ApiError('http', { status: response.status });
     }
+    if (!isMedia(response)) {
+      void response.body?.cancel().catch(() => {});
+      throw new ApiError('invalid', { status: response.status });
+    }
+    save(await readBlob(response, controller), downloadName(source));
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    if (error instanceof ApiError) throw error;
+    const timedOut = error instanceof DOMException && error.name === 'TimeoutError';
+    throw timedOut ? new ApiError('timeout', { cause: error }) : toApiError(error);
+  } finally {
+    clearTimeout(headersTimer);
+    signal?.removeEventListener('abort', forward);
   }
-  throw lastError;
 }

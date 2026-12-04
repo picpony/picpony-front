@@ -1,19 +1,21 @@
 'use client';
 
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { getAnnouncement } from '@/lib/api/picpony';
 import type { Announcement } from '@/lib/types/message';
 import Modal from './Modal';
 import Button from './Button';
+import AnnouncementBody from './AnnouncementBody';
 import SectionHeading from '@/components/SectionHeading';
 import { LS_KEYS } from '@/lib/constants';
 import { formatDateTime, parseBackendTime } from '@/lib/format';
 import { isScreenQuiet, subscribeScreenQuiet } from '@/lib/overlay';
-import { useRichTextScrollbars } from '@/lib/overlayScrollbar';
 import { runWhenIdle } from '@/lib/utils';
 
 /**
  * The site announcement, once per version.
+ *
+ * The body is `AnnouncementBody`'s: Markdown, or the HTML it was written as before Markdown.
  *
  * It is the app's own interruption, so it waits its turn: it opens only while the screen is
  * quiet — no dialog, sheet, drawer or open picture, no hero flight, no route transition —
@@ -24,8 +26,6 @@ export default function AnnouncementModal() {
   const [announcement, setAnnouncement] = useState<Announcement | null>(null);
   const [phase, setPhase] = useState<'waiting' | 'open' | 'closed'>('waiting');
   const quiet = useSyncExternalStore(subscribeScreenQuiet, isScreenQuiet, () => false);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  useRichTextScrollbars(bodyRef, phase === 'open' ? announcement?.content : null);
 
   /* Latched in render, not in an effect: the dialog's own layer ends the quiet in the
      commit it opens, and an effect would first render one frame closed again. */
@@ -33,7 +33,7 @@ export default function AnnouncementModal() {
 
   /* On idle, not on mount: this request must not race the feed the visitor came for.
    * Pass the locally dismissed version into `getAnnouncement` so returning visitors who
-   * already read the latest announcement never load or run the HTML sanitiser chunk. */
+   * already read the latest announcement never load the Markdown renderer's chunk. */
   useEffect(() => {
     let cancelled = false;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -49,7 +49,6 @@ export default function AnnouncementModal() {
           const data = await getAnnouncement(controller?.signal, { skipVersion: savedVersion });
           if (!data) return;
           if (savedVersion === data.version || cancelled) return;
-          // Already sanitised by the adapter (`lib/api/picpony.ts`), once for every consumer.
           setAnnouncement(data);
         } catch {
           /* An announcement is optional: a failed read shows nothing and asks again next visit. */
@@ -99,20 +98,19 @@ export default function AnnouncementModal() {
               <time dateTime={stamp?.toISOString()}>{formatDateTime(announcement.date)}</time>
             </p>
           )}
-          {/* The shared rich-text rhythm — links, lists and paragraphs as everywhere else
-              prose is rendered — at the dialog's supporting-text role. Sanitised by the adapter. */}
-          {/* The dialog is surface-container-high, which is the quote's own default step, so a
-              quote here takes the next one up (`--rt-quote-surface`) or it vanishes into the panel. */}
+          {/* Sanitised by the adapter (`lib/api/picpony.ts`): Markdown as written, HTML once for
+              every consumer. The dialog is surface-container-high, which is the quote's own default
+              step, so a quote here takes the next one up (`--rt-quote-surface`) or it vanishes. */}
           <div
-            ref={bodyRef}
-            className="rich-text-content text-body-m text-on-surface-variant"
+            className="text-body-m text-on-surface-variant"
             style={
               {
                 '--rt-quote-surface': 'var(--md-sys-color-surface-container-highest)',
               } as CSSProperties
             }
-            dangerouslySetInnerHTML={{ __html: announcement.content }}
-          />
+          >
+            <AnnouncementBody content={announcement.content} />
+          </div>
         </>
       )}
     </Modal>

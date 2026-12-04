@@ -56,6 +56,7 @@ import Spinner from '@/components/Spinner';
 import { useTooltip } from '@/components/Tooltip';
 import { showToast } from '@/components/Toast';
 import { useConfirm } from '@/components/ConfirmDialog';
+import { settingsHref, requestSettingsSection } from '@/app/settings/tabs';
 import { useSession, useMediaQuery, readToken, updateUserInfo } from '@/lib/hooks';
 import { MEDIA } from '@/lib/constants';
 import { formatExactCount } from '@/lib/format';
@@ -82,6 +83,8 @@ import {
   type AssistantQuota,
 } from '@/lib/assistant/protocol';
 import { ICON } from '@/lib/icons';
+import { isImeEvent } from '@/lib/ime';
+import { useKeyboardViewport } from '@/lib/keyboardInset';
 import { useResource, SKIP } from '@/lib/resource';
 import { settle } from '@/lib/settle';
 import { cn, copyText } from '@/lib/utils';
@@ -545,7 +548,8 @@ function Conversation({
 
   function openAssistantSettings() {
     close();
-    router.push('/settings?tab=account', { scroll: false });
+    requestSettingsSection('assistant');
+    router.push(settingsHref('account'), { scroll: false });
   }
 
   useEffect(() => {
@@ -618,6 +622,28 @@ function Conversation({
     history,
   ]);
 
+  /* A commit cannot know how tall the rows will be: a picture decodes after it, the composer's
+     draft takes lines away from the view, the sheet's keyboard inset changes its height. While
+     the reader is at the end, each of those keeps the end in view. */
+  useLayoutEffect(() => {
+    const node = log.current;
+    const content = node?.firstElementChild;
+    if (!node || !content) return;
+    const observer = new ResizeObserver(() => {
+      if (!nearEnd.current) return;
+      programmaticScroll.current = true;
+      node.scrollTop = node.scrollHeight;
+      lastScrollTop.current = node.scrollTop;
+      setShowScrollDown(false);
+      queueMicrotask(() => {
+        programmaticScroll.current = false;
+      });
+    });
+    observer.observe(content);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [isOpen]);
+
   /* Fallback auto-grow for engines without CSS `field-sizing: content` (Chrome 109, Safari 16.4, Firefox). */
   useLayoutEffect(() => {
     const node = composer.current;
@@ -631,28 +657,18 @@ function Conversation({
     }
   }, [text, isOpen]);
 
+  const { inset: keyboardInset, viewportHeight } = useKeyboardViewport(isOpen && !desktop);
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || desktop || keyboardInset <= 0 || viewportHeight <= 0) return;
     const root = document.documentElement;
-    const sync = () => {
-      const viewport = window.visualViewport;
-      const height = viewport?.height ?? window.innerHeight;
-      const inset = viewport ? Math.max(0, window.innerHeight - height - viewport.offsetTop) : 0;
-      root.style.setProperty('--picpony-assistant-keyboard', `${inset}px`);
-      root.style.setProperty('--picpony-assistant-height', `${height - 16}px`);
-    };
-    sync();
-    window.visualViewport?.addEventListener('resize', sync);
-    window.visualViewport?.addEventListener('scroll', sync);
-    window.addEventListener('resize', sync);
+    /* `Sheet` already owns the bottom keyboard inset on its wrapper, so only mirror the
+       available visual-viewport height for `.sheet`'s `max-height` cap without double-shifting. */
+    root.style.setProperty('--picpony-assistant-height', `${Math.max(160, viewportHeight - 16)}px`);
     return () => {
-      window.visualViewport?.removeEventListener('resize', sync);
-      window.visualViewport?.removeEventListener('scroll', sync);
-      window.removeEventListener('resize', sync);
-      root.style.removeProperty('--picpony-assistant-keyboard');
       root.style.removeProperty('--picpony-assistant-height');
     };
-  }, [isOpen]);
+  }, [isOpen, desktop, keyboardInset, viewportHeight]);
 
   const current = () => readToken() === token;
 
@@ -808,7 +824,7 @@ function Conversation({
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     /* Never intercept IME candidate confirmation, and consume Escape during composition so
        dismissing the candidate bar never closes the enclosing SidePanel or Sheet. */
-    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+    if (isImeEvent(event)) {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();

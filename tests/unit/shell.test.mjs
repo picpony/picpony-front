@@ -733,16 +733,44 @@ test('leanPlan ignores zero-height sticky slots while still descending through d
   assert.ok(plan.blocks[0].depth < plan.blocks[1].depth && plan.blocks[1].depth < plan.blocks[2].depth);
 });
 
-// --- lib/maintenance.server.ts ------------------------------------------------------------
+// --- lib/bootstrap.server.ts --------------------------------------------------------------
 
-function loadMaintenance({ respond, env = {}, cookie } = {}) {
+function bootstrapPayload(maintenance = { maintenance_mode: false, maintenance_message: '' }) {
+  return {
+    routing_policy: {
+      policy: {
+        api_policy: 'auto',
+        third_party_url: null,
+        third_party_pass_api_key: false,
+      },
+      revision: 1,
+    },
+    maintenance,
+    block_tags: {
+      tags: [],
+      filters: { safe: [], spoilers: [], banAnthro: [], banDiscomfort: [], onlyPony: [] },
+    },
+    image_blocklist: {
+      revision: 1,
+      blocks: [],
+      page: 1,
+      limit: 1000,
+      total_count: 0,
+      total_pages: 0,
+      has_more: false,
+    },
+  };
+}
+
+function loadBootstrap({ respond, env = {}, cookie } = {}) {
   const requests = [];
   const fetch = async (url, init) => {
     requests.push({ url, revalidate: init?.next?.revalidate, hasSignal: Boolean(init?.signal) });
     return respond();
   };
+  const blockFilters = load('lib/blockFilters.ts');
   const mod = load(
-    'lib/maintenance.server.ts',
+    'lib/bootstrap.server.ts',
     {
       react: { cache: (fn) => fn },
       'next/headers': {
@@ -753,31 +781,38 @@ function loadMaintenance({ respond, env = {}, cookie } = {}) {
       '@/lib/constants': { SITE_STATUS_CACHE_TAG: 'site-status' },
       '@/lib/serverMemo': { cacheSeconds: (s) => s },
       '@/lib/upstream.server': { upstreamOrigin: () => 'https://picpony.top' },
+      '@/lib/blockFilters': blockFilters,
+      '@/lib/blockFilters.server': {
+        BLOCK_FILTERS_CACHE_TAG: 'block-filters',
+        PUBLIC_BLACKLIST_CACHE_TAG: 'public-blacklist',
+        setRequestBootstrap: () => {},
+      },
     },
     { fetch, process: { env: { NODE_ENV: 'production', ...env } } },
   );
-  return { readMaintenance: mod.readMaintenance, requests };
+  return { readSiteBootstrap: mod.readSiteBootstrap, requests };
 }
 
 const json = (body, ok = true) => ({ ok, json: async () => body });
 
-test('the maintenance read reports the switch and the trimmed message', async () => {
-  const { readMaintenance, requests } = loadMaintenance({
-    respond: () => json({ maintenance_mode: true, maintenance_message: '  正在维护……  ' }),
+test('the bootstrap read reports the maintenance switch and the trimmed message', async () => {
+  const { readSiteBootstrap, requests } = loadBootstrap({
+    respond: () => json(bootstrapPayload({ maintenance_mode: true, maintenance_message: '  正在维护……  ' })),
   });
-  assert.deepEqual(plain(await readMaintenance()), { active: true, message: '正在维护……' });
+  const boot = await readSiteBootstrap();
+  assert.deepEqual(plain(boot.maintenance), { active: true, message: '正在维护……' });
   assert.equal(
     requests[0].url,
-    'https://picpony.top/api/v1/maintenance-status',
-    'the public status (`site::public_maintenance`): the server has no session',
+    'https://picpony.top/api/v1/bootstrap',
+    'the consolidated public bootstrap (`site::bootstrap`): the server has no session',
   );
   assert.equal(requests[0].revalidate, 30);
   assert.ok(requests[0].hasSignal, 'bounded by a timeout');
 });
 
-test('the maintenance read fails open', async () => {
+test('the bootstrap read fails open', async () => {
   const cases = [
-    () => json({ maintenance_mode: false, maintenance_message: '' }),
+    () => json(bootstrapPayload({ maintenance_mode: false, maintenance_message: '' })),
     () => json({ error: { code: 'DATABASE_UNAVAILABLE', message: '数据库暂时不可用' } }, false),
     () => json({}, false),
     () => {
@@ -791,30 +826,29 @@ test('the maintenance read fails open', async () => {
     }),
   ];
   for (const respond of cases) {
-    const { readMaintenance } = loadMaintenance({ respond });
-    assert.deepEqual(plain(await readMaintenance()), { active: false, message: '' });
+    const { readSiteBootstrap } = loadBootstrap({ respond });
+    assert.deepEqual(plain((await readSiteBootstrap()).maintenance), { active: false, message: '' });
   }
 });
 
 test('the development preview cookie is honoured in development only', async () => {
-  const dev = loadMaintenance({
+  const dev = loadBootstrap({
     env: { NODE_ENV: 'development' },
     cookie: encodeURIComponent('预计 30 分钟'),
-    respond: () => json({}),
+    respond: () => json(bootstrapPayload()),
   });
-  assert.deepEqual(plain(await dev.readMaintenance()), { active: true, message: '预计 30 分钟' });
-  assert.equal(dev.requests.length, 0);
-  const malformed = loadMaintenance({
+  assert.deepEqual(plain((await dev.readSiteBootstrap()).maintenance), { active: true, message: '预计 30 分钟' });
+  const malformed = loadBootstrap({
     env: { NODE_ENV: 'development' },
     cookie: '%E4%',
-    respond: () => json({}),
+    respond: () => json(bootstrapPayload()),
   });
-  assert.equal((await malformed.readMaintenance()).message, '%E4%');
-  const prod = loadMaintenance({
+  assert.equal((await malformed.readSiteBootstrap()).maintenance.message, '%E4%');
+  const prod = loadBootstrap({
     cookie: '1',
-    respond: () => json({ maintenance_mode: false, maintenance_message: '' }),
+    respond: () => json(bootstrapPayload({ maintenance_mode: false, maintenance_message: '' })),
   });
-  assert.equal((await prod.readMaintenance()).active, false);
+  assert.equal((await prod.readSiteBootstrap()).maintenance.active, false);
 });
 
 // --- lib/overlayScrollbar.ts --------------------------------------------------------------
@@ -1281,4 +1315,272 @@ test('comfortableAnchorOffset places short rows around the upper third, centers 
   assert.equal(comfortableAnchorOffset(110, 640), 218);
   // Degenerate zero viewport falls back cleanly to minOffset.
   assert.equal(comfortableAnchorOffset(100, 0), 88);
+});
+
+test('captureVisualClone prunes deep off-screen comment rows inside nested scrollers before gating MAX_CLONE_NODES', () => {
+  const DEFAULT_STYLE = {
+    display: 'block',
+    position: 'static',
+    float: 'none',
+    clear: 'none',
+    overflowX: 'visible',
+    overflowY: 'visible',
+    contain: 'none',
+    contentVisibility: 'visible',
+    opacity: '1',
+    containerType: 'normal',
+    containerName: 'none',
+    marginTop: '0px',
+    marginRight: '0px',
+    marginBottom: '0px',
+    marginLeft: '0px',
+    paddingTop: '0px',
+    paddingBottom: '0px',
+    borderTopWidth: '0px',
+    borderBottomWidth: '0px',
+    verticalAlign: 'baseline',
+    gridColumn: 'auto',
+    gridRow: 'auto',
+    alignSelf: 'auto',
+    justifySelf: 'auto',
+  };
+
+  function makeEl(
+    tag,
+    {
+      rect = { left: 0, top: 0, width: 390, height: 844 },
+      style = {},
+      attrs = {},
+      scrollTop = 0,
+      scrollHeight = rect.height,
+      clientHeight = rect.height,
+    } = {},
+  ) {
+    const classSet = new Set();
+    const attrMap = new Map(Object.entries(attrs));
+    let rectReads = 0;
+    const el = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      style: {},
+      scrollTop,
+      scrollLeft: 0,
+      scrollHeight,
+      clientHeight,
+      parentElement: null,
+      children: [],
+      childNodes: [],
+      get firstChild() {
+        return this.childNodes[0] ?? null;
+      },
+      get lastChild() {
+        return this.childNodes.at(-1) ?? null;
+      },
+      get firstElementChild() {
+        return this.children[0] ?? null;
+      },
+      get lastElementChild() {
+        return this.children.at(-1) ?? null;
+      },
+      get nextSibling() {
+        const list = this.parentElement?.childNodes ?? [];
+        return list[list.indexOf(this) + 1] ?? null;
+      },
+      get previousSibling() {
+        const list = this.parentElement?.childNodes ?? [];
+        return list[list.indexOf(this) - 1] ?? null;
+      },
+      get nextElementSibling() {
+        const list = this.parentElement?.children ?? [];
+        return list[list.indexOf(this) + 1] ?? null;
+      },
+      get previousElementSibling() {
+        const list = this.parentElement?.children ?? [];
+        return list[list.indexOf(this) - 1] ?? null;
+      },
+      get className() {
+        return [...classSet].join(' ');
+      },
+      set className(value) {
+        classSet.clear();
+        for (const token of String(value).split(/\s+/).filter(Boolean)) classSet.add(token);
+      },
+      classList: {
+        contains: (name) => classSet.has(name),
+        add: (name) => classSet.add(name),
+        remove: (name) => classSet.delete(name),
+      },
+      get attributes() {
+        return [...attrMap.entries()].map(([name, value]) => ({ name, value }));
+      },
+      getAttribute: (name) => (attrMap.has(name) ? attrMap.get(name) : null),
+      hasAttribute: (name) => attrMap.has(name),
+      setAttribute: (name, value) => attrMap.set(name, String(value)),
+      removeAttribute: (name) => attrMap.delete(name),
+      append(...nodes) {
+        for (const child of nodes) {
+          child.parentElement = this;
+          this.childNodes.push(child);
+          if (child.nodeType === 1) this.children.push(child);
+        }
+        return this;
+      },
+      replaceWith(next) {
+        const parent = this.parentElement;
+        if (!parent) return;
+        next.parentElement = parent;
+        const ci = parent.children.indexOf(this);
+        if (ci >= 0) parent.children.splice(ci, 1, next);
+        const ni = parent.childNodes.indexOf(this);
+        if (ni >= 0) parent.childNodes.splice(ni, 1, next);
+        this.parentElement = null;
+      },
+      contains(target) {
+        let cur = target;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      },
+      getBoundingClientRect() {
+        rectReads += 1;
+        return {
+          left: rect.left,
+          top: rect.top,
+          width: rect.width,
+          height: rect.height,
+          right: rect.left + rect.width,
+          bottom: rect.top + rect.height,
+        };
+      },
+      get rectReads() {
+        return rectReads;
+      },
+      _computed: { ...DEFAULT_STYLE, ...style },
+      getElementsByTagName(selector) {
+        const out = [];
+        const walk = (node) => {
+          for (const child of node.children) {
+            if (selector === '*' || child.tagName === selector.toUpperCase()) out.push(child);
+            walk(child);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      querySelectorAll() {
+        return [];
+      },
+      cloneNode(deep) {
+        const copy = makeEl(this.tagName, {
+          rect,
+          style: this._computed,
+          attrs: Object.fromEntries(attrMap),
+          scrollTop: this.scrollTop,
+          scrollHeight: this.scrollHeight,
+          clientHeight: this.clientHeight,
+        });
+        copy.style = { ...this.style };
+        if (deep) {
+          for (const child of this.children) copy.append(child.cloneNode(true));
+        }
+        return copy;
+      },
+    };
+    return el;
+  }
+
+  const fakeDocument = {
+    createElement: (tag) => makeEl(tag),
+    createTreeWalker(root) {
+      const nodes = [root, ...root.getElementsByTagName('*')];
+      let index = 0;
+      return {
+        get currentNode() {
+          return nodes[index] ?? null;
+        },
+        nextNode() {
+          index += 1;
+          return nodes[index] ?? null;
+        },
+      };
+    },
+  };
+  const { captureVisualClone } = load(
+    'lib/pageSnapshot.ts',
+    {},
+    {
+      document: fakeDocument,
+      NodeFilter: { SHOW_ELEMENT: 1 },
+      getComputedStyle: (el) => el._computed,
+      HTMLElement: Object,
+    },
+  );
+
+  // Mirror `<section data-image-detail-overlay>` nesting: 13 wrappers down to comment list,
+  // with an inner scroll viewport at depth 4 (`scrollHeight > clientHeight`) wrapped by
+  // viewport-sized non-overflowing clip/unclip/ScrollArea boxes.
+  const host = makeEl('div', { rect: { left: 0, top: 0, width: 390, height: 844 } });
+  const overlay = makeEl('section', { rect: { left: 0, top: 0, width: 390, height: 844 } });
+  let cur = overlay;
+  for (let depth = 1; depth <= 13; depth += 1) {
+    const isViewport = depth === 4;
+    const isContent = depth >= 5;
+    const wrapper = makeEl('div', {
+      rect: isContent
+        ? { left: 0, top: -2400, width: 390, height: 6000 }
+        : { left: 0, top: 0, width: 390, height: 844 },
+      scrollTop: isViewport ? 2400 : 0,
+      scrollHeight: isViewport ? 6000 : isContent ? 6000 : 844,
+      clientHeight: isViewport ? 844 : isContent ? 6000 : 844,
+    });
+    cur.append(wrapper);
+    cur = wrapper;
+  }
+
+  // 70 comment rows × 35 descendants = 2,450+ raw nodes (> MAX_CLONE_NODES = 2,000).
+  // Only rows 28..35 sit inside [-200, 1044]; rows 0..27 are above and 36..69 are below.
+  let visibleRowLeaf = null;
+  for (let i = 0; i < 70; i += 1) {
+    const top = -2400 + i * 80;
+    const article = makeEl('article', {
+      rect: { left: 0, top, width: 390, height: 76 },
+      attrs: { 'data-comment-key': `picpony-${500 + i}` },
+    });
+    for (let j = 0; j < 34; j += 1) {
+      const child = makeEl('span', { rect: { left: 0, top, width: 100, height: 18 } });
+      if (i === 32 && j === 0) visibleRowLeaf = child;
+      article.append(child);
+    }
+    cur.append(article);
+  }
+  assert.ok(overlay.getElementsByTagName('*').length > 2000, 'raw tree exceeds MAX_CLONE_NODES');
+
+  const snapshot = captureVisualClone(overlay, host);
+  assert.ok(snapshot, 'deep off-screen comments must be pruned so the exit clone succeeds');
+  const surviving = snapshot.node.getElementsByTagName('*');
+  assert.ok(surviving.length < 1000, `expected pruned clone < 1000 nodes, got ${surviving.length}`);
+  assert.equal(
+    visibleRowLeaf.rectReads,
+    0,
+    'fully-visible non-overflowing comment row skips descending into its leaf spans',
+  );
+  assert.equal(
+    surviving.some((el) => el.getAttribute('data-comment-key') === 'picpony-532'),
+    true,
+    'visible target comment survives in the clone',
+  );
+  assert.equal(
+    surviving.some((el) => el.getAttribute('data-comment-key') === 'picpony-500'),
+    false,
+    'off-screen comment above viewport is replaced by a spacer',
+  );
+
+  // A flat tree with > 2,000 *visible* surviving nodes is still rejected cleanly.
+  const hugeVisible = makeEl('div', { rect: { left: 0, top: 0, width: 390, height: 844 } });
+  for (let i = 0; i < 2050; i += 1) {
+    hugeVisible.append(makeEl('span', { rect: { left: 0, top: 10, width: 20, height: 16 } }));
+  }
+  assert.equal(captureVisualClone(hugeVisible, host), null);
 });

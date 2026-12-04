@@ -1,9 +1,9 @@
 /* Real React + Edge checks for authentication response ownership, controlled
  * editor lifecycle and form/selection semantics. APIs and decorations are local
- * fixtures; the tested components, overlay hooks and WangEditor are unchanged. */
-import { readFileSync } from 'node:fs';
+ * fixtures; the tested components, overlay hooks and the editor engine are unchanged. */
 import path from 'node:path';
-import { REPO_ROOT, runComponentBrowserTest } from './lib/harness.mjs';
+import { runComponentBrowserTest } from './lib/harness.mjs';
+import { EDITOR_PACKAGES } from './lib/editorPackages.mjs';
 
 const virtual = {
   /* ColorSwatch's dialog (components/Input.tsx) loads on demand and carries the HCT tools; no fixture here opens it. */
@@ -24,7 +24,6 @@ const virtual = {
   './Button': `const React=require('react');module.exports=({children,loading,disabled,variant,icon,size,fullWidth,...props})=>React.createElement('button',{type:'button',disabled:disabled||loading,...props},children);`,
   './Toast': `exports.showToast=(message)=>window.toasts.push(message);`,
   '@/components/Toast': `exports.showToast=(message)=>window.toasts.push(message);`,
-  '@wangeditor/editor': `module.exports=window.wangEditor;`,
   '@/lib/api/picpony': `for(const name of ['login','register','confirmRegistration','resendRegistrationCode','resetPasswordRequest','resetPassword','searchImage']) exports[name]=(...args)=>window.fixtureRequest(name,args);
 exports.CAPTCHA_RETRY_CODES=['CAPTCHA_REQUIRED','CAPTCHA_SESSION_REQUIRED','CAPTCHA_EXPIRED'];
 exports.isRefusal=(error,...codes)=>!!error&&error.kind==='http'&&(codes.length?codes.includes(error.code):error.status>=400&&error.status<500&&![401,408,429].includes(error.status));`,
@@ -75,19 +74,14 @@ function App(){
 createRoot(document.getElementById('root')).render(<App/>);`;
 
 const html = `<!doctype html><html><body><style>
-  :root{--z-dialog:100;--z-popover:200}button{padding:8px;margin:2px}.fixed{position:fixed}.inset-0{inset:0}.z-dialog{z-index:100}.z-popover{z-index:200}.bg-scrim-veil{background:#8888}[role=dialog]{background:white;padding:20px;margin:20px;max-height:90vh;overflow:auto}input,textarea{display:block}[data-slate-editor]{min-height:80px}.invisible{visibility:hidden}
-</style><div id="root"></div><script src="/editor.js"></script><script src="/app.js"></script></body></html>`;
-
-const editorBundle = readFileSync(path.join(REPO_ROOT, 'node_modules/@wangeditor/editor/dist/index.js'));
+  :root{--z-dialog:100;--z-popover:200}button{padding:8px;margin:2px}.fixed{position:fixed}.inset-0{inset:0}.z-dialog{z-index:100}.z-popover{z-index:200}.bg-scrim-veil{background:#8888}[role=dialog]{background:white;padding:20px;margin:20px;max-height:90vh;overflow:auto}input,textarea{display:block}.ProseMirror{min-height:80px}.invisible{visibility:hidden}
+</style><div id="root"></div><script src="/app.js"></script></body></html>`;
 
 await runComponentBrowserTest({
   entry,
   virtual,
-  packages: { overlayscrollbars: 'overlayscrollbars/overlayscrollbars.cjs.js' },
+  packages: { overlayscrollbars: 'overlayscrollbars/overlayscrollbars.cjs.js', ...EDITOR_PACKAGES },
   html,
-  routes: {
-    '/editor.js': { contentType: 'text/javascript; charset=utf-8', body: editorBundle },
-  },
   pyScript: path.join(import.meta.dirname, 'uiForms.py'),
   filename: 'ui-forms-bundle',
 });

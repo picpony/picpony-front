@@ -293,7 +293,7 @@ test('getMascotConfig parses valid embedded shape and rejects malformed or absen
     ],
   };
   const originalWindow = globalThis.window;
-  globalThis.window = { __picponyRoutePolicy: { api: 'direct', image: 'direct' } };
+  globalThis.window = { __picponyRoutePolicy: { api: 'direct' } };
   try {
     const withShape = await getMascotConfig('10');
     assert.deepEqual(withShape.shape, validShape);

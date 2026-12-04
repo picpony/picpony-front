@@ -32,10 +32,10 @@ function ChartViewToggle({
 }) {
   return (
     <div role="group" aria-label="图表视图" className="flex shrink-0 items-center gap-1">
-      <Chip variant="filter" tone="primary" selected={value === 'added'} onClick={() => onChange('added')}>
+      <Chip variant="filter" selected={value === 'added'} onClick={() => onChange('added')}>
         {intervalLabel}
       </Chip>
-      <Chip variant="filter" tone="primary" selected={value === 'total'} onClick={() => onChange('total')}>
+      <Chip variant="filter" selected={value === 'total'} onClick={() => onChange('total')}>
         累计
       </Chip>
     </div>

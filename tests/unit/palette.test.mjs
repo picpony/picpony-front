@@ -109,6 +109,12 @@ test('单色 is one hue; 多色 gives the second colour and the accent, and keep
     assert.equal(d[scheme].primary, mono.primary, 'and never the primary');
   }
   assert.equal(Math.round(rule.hctOf(d.light.tertiary).tone), rule.SPARK_TONE, 'the accent is a mark tone in light');
+  assert.equal(
+    Math.round(rule.hctOf(d.light['tertiary-container']).tone),
+    rule.SPARK_CONTAINER_TONE,
+    'the accent container steps to 86 in light 多色 so narrow-gamut hues clear secondary-container',
+  );
+  assert.ok(rule.contrast(d.light.tertiary, d.light['tertiary-container']) >= 3);
 });
 
 test('a tile is drawn from the theme’s own roles, and 单色’s face is one hue', () => {

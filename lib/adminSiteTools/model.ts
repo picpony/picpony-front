@@ -201,8 +201,7 @@ export const cloudFields: FieldSpec[] = [
   { key: 'semantic_cloud_clear_key', label: '清除已保存的密钥', kind: 'boolean' },
 ];
 /* The policy field is 线路规则 — the original console's own word for it — under the editor's API 线路
-   / 图片线路 heading: as 全站 API 线路 and 全站图片线路 the field repeated the heading directly above it
-   (G2-016, as 搜索解析方式 did). */
+   heading: as 全站 API 线路 the field repeated the heading directly above it (G2-016, as 搜索解析方式 did). */
 export const apiRouteFields: FieldSpec[] = [
   {
     key: 'policy',
@@ -210,7 +209,6 @@ export const apiRouteFields: FieldSpec[] = [
     options: [
       { value: 'auto', label: '按用户设置' },
       { value: 'direct', label: '直连' },
-      { value: 'api_accel', label: 'API 加速' },
       { value: 'picpony_api', label: 'PicPony API' },
       { value: 'third_party', label: '第三方线路' },
     ],
@@ -227,18 +225,6 @@ export const apiRouteFields: FieldSpec[] = [
     label: '向第三方线路传递用户的 API Key',
     kind: 'boolean',
     helper: '开启后，所选第三方服务可接收到用户绑定的密钥',
-  },
-];
-export const imageRouteFields: FieldSpec[] = [
-  {
-    key: 'policy',
-    label: '线路规则',
-    options: [
-      { value: 'auto', label: '按用户设置' },
-      { value: 'direct', label: '图片直连' },
-      { value: 'cdn', label: '图片 CDN' },
-      { value: 'picpony', label: 'PicPony 加速' },
-    ],
   },
 ];
 export const relayFields: FieldSpec[] = [
@@ -594,6 +580,7 @@ export function cloudPayload(values: Values): Row {
     throw new FormProblem({ semantic_cloud_base_url: '云端服务地址须以 https:// 开头' });
   return body;
 }
+/** An announcement's body is Markdown, sent as the editor wrote it: every reader renders and sanitises it (`AnnouncementBody`). */
 export function announcementPayload(values: Values): {
   version: string;
   title: string;
@@ -610,29 +597,10 @@ export function announcementPayload(values: Values): {
   return {
     version: text(p.version),
     title: text(p.title),
-    content: announcementHtml(text(p.content)),
+    content: text(p.content),
   };
 }
 
-const BLOCK_TAG = '(?:ul|ol|li|p|div|h[1-6]|table|thead|tbody|tr|td|th|blockquote|pre|hr|br)';
-const AFTER_BLOCK = new RegExp(`<\\/?${BLOCK_TAG}\\b[^>]*>[ \\t]*$`, 'i');
-const BEFORE_BLOCK = new RegExp(`^[ \\t]*<\\/?${BLOCK_TAG}\\b`, 'i');
-
-/**
- * The body's line breaks as `<br>` — except a break beside a block tag (review P6-O3): a list
- * written over several lines became `<ul><br><li>…`, invalid markup that sanitizers and browsers
- * repair differently. Text lines keep their breaks, as 「换行会保留」 promises; markup lines are
- * left to the markup.
- */
-export function announcementHtml(content: string): string {
-  const lines = content.replace(/\r\n?/g, '\n').split('\n');
-  let out = lines[0] ?? '';
-  for (let i = 1; i < lines.length; i += 1) {
-    const beside = AFTER_BLOCK.test(lines[i - 1]) || BEFORE_BLOCK.test(lines[i]);
-    out += (beside ? '\n' : '<br>') + lines[i];
-  }
-  return out;
-}
 export interface RateRule {
   action: string;
   label: string;

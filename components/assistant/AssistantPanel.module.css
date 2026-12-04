@@ -14,7 +14,6 @@
 }
 
 .sheet {
-  margin-bottom: var(--picpony-assistant-keyboard, 0px);
   max-height: min(88dvh, var(--picpony-assistant-height, 88dvh));
 }
 
@@ -79,18 +78,15 @@
 }
 
 /* Inline streaming caret appended directly to the trailing paragraph, heading, list item,
-   blockquote, or code block of the active Markdown block so tokens never leave an orphan cursor. */
+   blockquote, or code block of the active Markdown block so tokens never leave an orphan cursor.
+   Reference `stream-caret-pulse` directly via `animation-name` (not inside a custom property)
+   so CSS Modules hashes both the keyframe definition and its reference identically. */
 .streamingActive {
-  --stream-caret-animation: stream-caret-pulse 1s ease-in-out infinite;
+  --stream-caret-iterations: infinite;
   --stream-caret-opacity: 0.9;
 }
 
 .streamingActive > :last-child :global(.rich-text-content) > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
-.streamingActive
-  > :last-child
-  :global(.rich-text-content)
-  > :is(ul, ol):last-child
-  > li:last-child:not(:has(> p))::after,
 .streamingActive
   > :last-child
   :global(.rich-text-content)
@@ -108,7 +104,35 @@
   border-radius: 9999px;
   background-color: var(--md-sys-color-primary-ink);
   opacity: var(--stream-caret-opacity);
-  animation: var(--stream-caret-animation);
+  animation-name: stream-caret-pulse;
+  animation-duration: 1s;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: var(--stream-caret-iterations);
+}
+
+/* Tight list items lack a `<p>` wrapper. Isolate `:not(:has(> p))` under `@supports selector(:has(*))`
+   so engines without `:has()` (Firefox 115–120) never invalidate the shared selector list above
+   and only omit the trailing caret on tight list items as graceful degradation. */
+@supports selector(:has(*)) {
+  .streamingActive
+    > :last-child
+    :global(.rich-text-content)
+    > :is(ul, ol):last-child
+    > li:last-child:not(:has(> p))::after {
+    content: '';
+    display: inline-block;
+    width: 0.25rem;
+    height: 1em;
+    margin-inline-start: 0.25rem;
+    vertical-align: -0.15em;
+    border-radius: 9999px;
+    background-color: var(--md-sys-color-primary-ink);
+    opacity: var(--stream-caret-opacity);
+    animation-name: stream-caret-pulse;
+    animation-duration: 1s;
+    animation-timing-function: ease-in-out;
+    animation-iteration-count: var(--stream-caret-iterations);
+  }
 }
 
 @keyframes stream-caret-pulse {
@@ -127,6 +151,6 @@
 :global(html[data-motion='off']) .streamingActive,
 :global(html[data-motion='custom'][data-motion-feedback='reduced']) .streamingActive,
 :global(html[data-motion='custom'][data-motion-feedback='off']) .streamingActive {
-  --stream-caret-animation: none;
+  --stream-caret-iterations: 0;
   --stream-caret-opacity: 0.7;
 }

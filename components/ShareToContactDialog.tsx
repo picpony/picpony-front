@@ -19,6 +19,8 @@ import { encodeShare, type ShareTarget } from '@/lib/api/messages';
 import { sendInLine } from '@/app/messages/outbox';
 import { readToken, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
+import { isImeEvent } from '@/lib/ime';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { SKIP, useResource } from '@/lib/resource';
 import { conversationPage, recentContacts, userSearch } from '@/lib/resources';
 import { cn } from '@/lib/utils';
@@ -200,7 +202,7 @@ function ShareToContactDialog({
             placeholder="搜索联系人或用户"
             enterKeyHint="search"
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              if (event.key === 'Enter' && !isImeEvent(event)) {
                 event.preventDefault();
                 search.flush();
               }
@@ -230,7 +232,7 @@ function SharePreview({ target }: { target: ShareTarget }) {
         className="relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-secondary-container text-on-secondary-container"
       >
         {target.kind === 'image' && target.thumbUrl ? (
-          <FadeInImage src={target.thumbUrl} alt="" fill sizes="48px" resilient proxyThumb className="object-cover" />
+          <FadeInImage src={target.thumbUrl} alt="" fill sizes={MEDIA_SIZES.micro} className="object-cover" />
         ) : (
           <Glyph size={ICON.standard} />
         )}

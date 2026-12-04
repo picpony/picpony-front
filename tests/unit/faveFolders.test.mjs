@@ -6,7 +6,7 @@ import { readZipBlob } from '../helpers/zipVerify.mjs';
 
 requireTypeStripping('faveFolders.test');
 
-const env = installBrowserEnv({ routePolicy: { api: 'direct', image: 'direct' } });
+const env = installBrowserEnv({ routePolicy: { api: 'direct' } });
 after(() => env.restore());
 const { values } = env;
 

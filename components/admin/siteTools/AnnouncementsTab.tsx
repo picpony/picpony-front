@@ -1,16 +1,19 @@
 'use client';
 
-import { useRef, useState, type CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { MdDeleteOutline, MdVisibility } from 'react-icons/md';
 import Button from '@/components/Button';
 import DataTable, { type Column } from '@/components/DataTable';
 import IconButton from '@/components/IconButton';
-import { Input, Textarea } from '@/components/Input';
+import { Input } from '@/components/Input';
+import MarkdownEditor from '@/components/MarkdownEditor';
+import AnnouncementBody from '@/components/AnnouncementBody';
 import Modal from '@/components/Modal';
+import Tabs from '@/components/Tabs';
+import { TabPane, TabPanes } from '@/components/TabPanes';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { showToast } from '@/components/Toast';
 import { formatDateTime } from '@/lib/format';
-import { useRichTextScrollbars } from '@/lib/overlayScrollbar';
 import type { Announcement } from '@/lib/types/message';
 import { announcementPayload, type Values } from '@/lib/adminSiteTools/model';
 import * as adminApi from '@/lib/api/admin';
@@ -23,8 +26,12 @@ import { useAdminMutation } from '../useAdminMutation';
 import type { AdminPanelProps } from '../registry';
 import { fieldErrors, protectedPanel } from './common';
 import { announcementsQuery, useToolPage } from './queries';
+import BannerAnnouncementsPane, { bannerAnnouncementsQuery } from './BannerAnnouncementsTab';
+
+type NoticeView = 'notice' | 'banner';
 
 function AnnouncementsTab({ token }: AdminPanelProps) {
+  const [view, setView] = useState<NoticeView>('notice');
   const [draft, setDraft] = useState<Values>({ version: '', title: '', content: '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [page, setPage] = useState(1);
@@ -32,8 +39,6 @@ function AnnouncementsTab({ token }: AdminPanelProps) {
      title and the body hold through the exit rather than turning into 公告 and an empty panel in
      the commit that closes it (M1-009). The next preview replaces it. */
   const [preview, setPreview] = useState<{ announcement: Announcement; open: boolean } | null>(null);
-  const previewRef = useRef<HTMLDivElement>(null);
-  useRichTextScrollbars(previewRef, preview?.open ? preview.announcement.content : null);
   const history = useToolPage(announcementsQuery, token, { page }, 'history');
   if (history.data && !history.isPrevious && !history.isLoading && !history.error && page > history.data.totalPages)
     setPage(history.data.totalPages);
@@ -43,6 +48,11 @@ function AnnouncementsTab({ token }: AdminPanelProps) {
   const refresh = () => {
     announcementsQuery.invalidate();
     announcementHistory.invalidate();
+    bannerAnnouncementsQuery.invalidate();
+  };
+  const refreshCurrent = () => {
+    if (view === 'banner') bannerAnnouncementsQuery.invalidate();
+    else history.refresh();
   };
   const submit = () => {
     if (publish.isPending()) return;
@@ -125,65 +135,98 @@ function AnnouncementsTab({ token }: AdminPanelProps) {
   ];
   return (
     <div className="space-y-6">
-      <SectionHeader section="announcement" onRefresh={history.refresh} isLoading={history.refreshing} />
-      <AdminNote>正文支持 HTML，换行会保留；发布后将推送至全站用户信箱。</AdminNote>
-      <AdminForm aria-label="发布公告" onSubmit={submit}>
-        <FormGrid>
-          {['version', 'title'].map((key) => (
-            <Input
-              key={key}
-              label={key === 'version' ? '版本' : '标题'}
-              value={String(draft[key])}
-              error={errors[key]}
-              readOnly={publish.busy}
-              onChange={(e) => {
-                setDraft({ ...draft, [key]: e.target.value });
-                setErrors({});
-              }}
-            />
-          ))}
-        </FormGrid>
-        <Textarea
-          label="公告正文"
-          rows={7}
-          className="resize-none"
-          value={String(draft.content)}
-          error={errors.content}
-          readOnly={publish.busy}
-          onChange={(e) => {
-            setDraft({ ...draft, content: e.target.value });
-            setErrors({});
-          }}
-        />
-        <FormActions>
-          <Button type="submit" variant="filled" loading={publish.busy}>
-            发布公告
-          </Button>
-        </FormActions>
-      </AdminForm>
-      <AdminListAnchor>
-        <DataTable
-          columns={columns}
-          rows={history.data?.announcements ?? []}
-          listKey={history.listKey}
-          rowKey={(r) => r.id}
-          loading={history.loading}
-          {...tableError(history.isPrevious ? `公告记录第 ${page} 页加载失败` : '公告记录加载失败', history.message)}
-          onRetry={history.retry}
-          empty="暂无公告"
-        />
-        <AdminPager
-          page={page}
-          totalPages={history.data?.totalPages ?? 1}
-          onPageChange={setPage}
-          disabled={history.isLoading}
-        />
-      </AdminListAnchor>
-      {/* The same treatment the readers get, copied from `AnnouncementModal`: this is the only tool
-        for proofreading a site-wide notice, and it was styled `prose-content` — a class defined
-        nowhere, so paragraphs touched and list markers were gone (Tailwind's preflight zeroes both),
-        i.e. the admin saw something no visitor would. `--rt-quote-surface` comes with it because
-        this preview is also inside a `Modal`, the quote's own default step. Already sanitised at
+      <SectionHeader
+        section="announcement"
+        onRefresh={refreshCurrent}
+        isLoading={view === 'banner' ? false : history.refreshing}
+      />
+      <Tabs<NoticeView>
+        label="公告类型"
+        value={view}
+        onChange={setView}
+        tabs={[
+          { value: 'notice', label: '公告' },
+          { value: 'banner', label: '横幅公告' },
+        ]}
+      />
+      <TabPanes<NoticeView> value={view}>
+        <TabPane value="notice">
+          <div className="space-y-6">
+            <AdminNote>正文支持 Markdown，换行会保留；发布后将推送至全站用户信箱。</AdminNote>
+            <AdminForm aria-label="发布公告" onSubmit={submit}>
+              <FormGrid>
+                {['version', 'title'].map((key) => (
+                  <Input
+                    key={key}
+                    label={key === 'version' ? '版本' : '标题'}
+                    value={String(draft[key])}
+                    error={errors[key]}
+                    readOnly={publish.busy}
+                    onChange={(e) => {
+                      setDraft({ ...draft, [key]: e.target.value });
+                      setErrors({});
+                    }}
+                  />
+                ))}
+              </FormGrid>
+              <div>
+                <p id="announcement-content-label" className="mb-2 text-body-m text-on-surface">
+                  公告正文
+                </p>
+                <MarkdownEditor
+                  size="post"
+                  label="公告正文"
+                  value={String(draft.content)}
+                  disabled={publish.busy}
+                  invalid={Boolean(errors.content)}
+                  describedBy={errors.content ? 'announcement-content-error' : 'announcement-content-label'}
+                  onChange={(content) => {
+                    setDraft({ ...draft, content });
+                    setErrors({});
+                  }}
+                />
+                {errors.content && (
+                  <p id="announcement-content-error" role="alert" className="mt-2 text-body-s text-error">
+                    {errors.content}
+                  </p>
+                )}
+              </div>
+              <FormActions>
+                <Button type="submit" variant="filled" loading={publish.busy}>
+                  发布公告
+                </Button>
+              </FormActions>
+            </AdminForm>
+            <AdminListAnchor>
+              <DataTable
+                columns={columns}
+                rows={history.data?.announcements ?? []}
+                listKey={history.listKey}
+                rowKey={(r) => r.id}
+                loading={history.loading}
+                {...tableError(
+                  history.isPrevious ? `公告记录第 ${page} 页加载失败` : '公告记录加载失败',
+                  history.message,
+                )}
+                onRetry={history.retry}
+                empty="暂无公告"
+              />
+              <AdminPager
+                page={page}
+                totalPages={history.data?.totalPages ?? 1}
+                onPageChange={setPage}
+                disabled={history.isLoading}
+              />
+            </AdminListAnchor>
+          </div>
+        </TabPane>
+        <TabPane value="banner">
+          <BannerAnnouncementsPane token={token} />
+        </TabPane>
+      </TabPanes>
+      {/* The same treatment the readers get (`AnnouncementBody`): this is the only tool for
+        proofreading a site-wide notice. `--rt-quote-surface` comes with it because this preview is
+        also inside a `Modal`, the quote's own default step. Markdown as written, HTML sanitised at
         read (`sanitizeAnnouncements`). */}
       <Modal
         maxWidth="lg"
@@ -193,15 +236,15 @@ function AnnouncementsTab({ token }: AdminPanelProps) {
       >
         {preview && (
           <div
-            ref={previewRef}
-            className="rich-text-content wrap-anywhere text-body-m text-on-surface-variant"
+            className="text-body-m text-on-surface-variant"
             style={
               {
                 '--rt-quote-surface': 'var(--md-sys-color-surface-container-highest)',
               } as CSSProperties
             }
-            dangerouslySetInnerHTML={{ __html: preview.announcement.content }}
-          />
+          >
+            <AnnouncementBody content={preview.announcement.content} />
+          </div>
         )}
       </Modal>
       {confirmDialog}

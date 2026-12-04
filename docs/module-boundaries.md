@@ -9,7 +9,7 @@ Dependency directions, lazy loading and shared state ownership. Start with the [
 - Import API functions from their owning `lib/api/*` adapter and types from `lib/types/*`.
 - Public reads belong to public adapters. Admin panels import `* as adminApi from '@/lib/api/admin'` inside the lazy registry.
 - Libraries publish notifications through [lib/toast.ts](../lib/toast.ts). [components/Toast.tsx](../components/Toast.tsx) owns rendering and re-exports `showToast` for UI callers.
-- Subscription addresses belong to `lib/subscriptionHref.ts`; spoiler hydration context belongs to `lib/spoilerContext.ts`.
+- Subscription addresses belong to `lib/subscriptionHref.ts`; spoiler hydration context belongs to `lib/spoilerContext.ts`; media-size hydration context belongs to `lib/mediaSizeContext.ts` (with isomorphic sizing rules in `lib/mediaSize.ts` and the device-local store in `lib/mediaSizeStore.ts`).
 
 `bun run architecture:check` checks aliases, relative imports, re-exports and literal dynamic imports. Runtime cycles, server reachability and the shell's static dependency graph are separate checks.
 

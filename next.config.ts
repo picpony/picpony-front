@@ -20,7 +20,7 @@ const BUILD_ID = process.env.NEXT_PUBLIC_BUILD_ID ?? Date.now().toString(36);
  * another type; `strict-origin-when-cross-origin` sends other sites the origin only (what
  * browsers default to, stated so an older one cannot leak a full URL with a query in it).
  *
- * Deliberately not a full CSP: the app talks to four image hosts, Derpibooru, the relay and
+ * Deliberately not a full CSP: the app talks to `derpicdn.net`, Derpibooru API, the relay and
  * reCAPTCHA, and a policy that drifts from that list fails as broken pictures and a dead sign-in.
  */
 const SECURITY_HEADERS = [
@@ -138,14 +138,16 @@ const nextConfig: NextConfig = {
     return [
       {
         /* Everything except the route handlers that answer with a stricter policy of their
-           own (`sandbox; default-src 'none'; frame-ancestors 'none'`): `/api/v1/*`, `/api/relay`,
-           `/api/upload/submit`, `/api/search/*` and `/s/*`. A policy set here does not add to a
-           handler's own, it replaces it (so a handler left inside it loses its sandbox). Catch-all
-           and dynamic-segment prefixes require a trailing slash so bare `/api/v1`, `/api/search`
-           and `/s` HTML 404s keep the app's `SECURITY_HEADERS`; exact handlers match whole
-           segments (`(?:/|$)`), so `/search`, `/settings`, `/shop`, `/stats`, `/subscriptions`
-           and `/upload` keep the headers too (review P1-F2). */
-        source: '/:path((?!(?:api/v1/|api/relay(?:/|$)|api/upload/submit(?:/|$)|api/search/|s/)).*)',
+           own (`sandbox; default-src 'none'; frame-ancestors 'none'` for `/api/v1/*`, `/api/relay`,
+           `/api/upload/submit`, `/api/search/*` and `/s/*`; and the explicit-origin sandbox CSP
+           for `/companions/ponies-frame`). A policy set here does not add to a handler's own, it
+           replaces it (so a handler left inside it loses its sandbox). Catch-all and
+           dynamic-segment prefixes require a trailing slash so bare `/api/v1`, `/api/search` and
+           `/s` HTML 404s keep the app's `SECURITY_HEADERS`; exact handlers match whole segments
+           (`(?:/|$)`), so `/search`, `/settings`, `/shop`, `/stats`, `/subscriptions`, `/upload`
+           and static `/companions/*.js` assets keep the headers too (review P1-F2). */
+        // prettier-ignore
+        source: '/:path((?!(?:api/v1/|api/relay(?:/|$)|api/upload/submit(?:/|$)|api/search/|s/|companions/ponies-frame(?:/|$))).*)',
         headers: SECURITY_HEADERS,
       },
       {
@@ -159,10 +161,14 @@ const nextConfig: NextConfig = {
     ];
   },
   images: {
-    qualities: [75, 82, 88],
-    /* Cap generated widths to 1920px (skip 2048/3840) to bound optimizer CPU and cache variants
-       when `/_next/image` is allowlisted at the WAF. */
-    deviceSizes: [640, 750, 828, 1080, 1200, 1920],
+    /* Single quality tier across the app (`IMAGE_QUALITY` in `lib/mediaSize.ts`) so the
+       optimizer cache and browser cache never split across 75/82/88 variants. */
+    qualities: [82],
+    /* 8 well-spaced widths total (4 imageSizes + 4 deviceSizes, capped at 1920px): covers
+       32–128px avatars/micro thumbs, 308px gallery cards at 1×–3× DPR, 900px reading columns
+       and 1280px banners while keeping `.next/cache/images` and cold-encode CPU bounded. */
+    imageSizes: [64, 128, 256, 384],
+    deviceSizes: [640, 960, 1280, 1920],
     /**
      * 31 days. The default (4 hours) is written for images that might change under a stable URL;
      * nothing here does — every optimized variant is keyed on a Derpibooru CDN URL carrying the
@@ -174,7 +180,7 @@ const nextConfig: NextConfig = {
     /*
      * The optimizer's disk cache (`.next/cache/images`) defaults to **half of the free disk**
      * (Next 16 `disk-lru-cache`): `remotePatterns` admits every path under derpicdn's `/img/`,
-     * so anyone can mint new variants (widths × 3 qualities × any picture) and grow it until
+     * so anyone can mint new variants (8 widths × 1 quality × any picture) and grow it until
      * the panel's disk alarm fires. 4GB holds ~200k thumbnails at ~20KB — every realistic
      * working set — and evicts least-recently-used past that.
      */
@@ -200,15 +206,10 @@ const nextConfig: NextConfig = {
       },
     ],
     /*
-     * **No image line is on this list, and that is the security of the optimizer** (R8-026).
-     * The PicPony worker (147052.xyz) and the CDN (wsrv.nl) are open `?url=` image proxies, and
-     * `search` is an exact match, so allowing their hosts at all let
-     * `/_next/image?url=https://wsrv.nl/?url=<anything>` make this server fetch, re-encode and
-     * keep (for `minimumCacheTTL`) any image on the internet. The optimizer runs on the server's
-     * network, where the visitor's line means nothing, so `FadeInImage` hands it the picture's
-     * raw Derpibooru URL (`lib/imageLoader.ts`) and a line is only ever used browser-direct.
-     * Derpibooru is pinned to its image paths with no query string (a retry's cache-bust only
-     * ever goes browser-direct).
+     * **Only Derpibooru's own CDN is allowed here, and that is the security of the optimizer**
+     * (R8-026). Allowing any open `?url=` proxy host would let `/_next/image` fetch, re-encode
+     * and cache arbitrary images from the internet. Derpibooru is pinned to its `/img/**` paths
+     * with no query string (direct retry `?retry=` parameters only ever go browser-direct).
      */
     remotePatterns: [
       {

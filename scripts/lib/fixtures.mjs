@@ -150,11 +150,9 @@ const me = () => ({
   created_at: STAMP,
   profile_revision: 1,
   settings: {
-    videoPreview: true,
     showTagCounts: true,
     banAnthro: false,
     onlyPony: false,
-    useCdn: false,
     contentFilter: 'safe',
     theme: 'default',
   },
@@ -231,11 +229,10 @@ const PICPONY = {
   'GET /filters/block-tags': blockFiltersFixture,
   /* The live shape; empty, so no journey's feed query changes. */
   'GET /image-blocklist': () => publicBlacklistPage([]),
-  /* `auto` on both axes — what an administrator who has pinned nothing leaves. */
+  /* `auto` — what an administrator who has pinned nothing leaves. */
   'GET /routing-policy': () => ({
     policy: {
       api_policy: 'auto',
-      media_policy: 'auto',
       third_party_url: null,
       third_party_pass_api_key: false,
     },
@@ -246,7 +243,6 @@ const PICPONY = {
     routing_policy: {
       policy: {
         api_policy: 'auto',
-        media_policy: 'auto',
         third_party_url: null,
         third_party_pass_api_key: false,
       },
@@ -522,9 +518,9 @@ export const PIXEL_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/58BAwAI/AL+4d0hFQAAAABJRU5ErkJggg==';
 
 /**
- * The inner URL of a line wrapper, or the URL itself. The accel worker and the relay both carry
- * their target in `?url=`, so dispatching on the outer URL would answer every Derpibooru read
- * with one response — and unwrapping keeps the fixtures independent of the chosen line.
+ * The inner URL of a line wrapper, or the URL itself. The relay carries its target in `?url=`,
+ * so dispatching on the outer URL would answer every Derpibooru read with one response — and
+ * unwrapping keeps the fixtures independent of the chosen line.
  */
 export function unwrapLine(url) {
   const inner = url.searchParams.get('url');
@@ -597,12 +593,7 @@ export function stubFor(rawUrl, method) {
     return { body: JSON.stringify(build(url)), contentType: 'application/json' };
   }
 
-  if (
-    /(^|\.)derpicdn\.net$/.test(target.hostname) ||
-    target.hostname === 'wsrv.nl' ||
-    target.hostname === '147052.xyz' ||
-    url.pathname === '/_next/image'
-  ) {
+  if (/(^|\.)derpicdn\.net$/.test(target.hostname) || url.pathname === '/_next/image') {
     return { body: PIXEL_PNG_BASE64, contentType: 'image/png', binary: true };
   }
 

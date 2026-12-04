@@ -121,6 +121,16 @@ export function listOf<T>(value: unknown): T[] {
 /** The browser-relative prefix every new-backend call goes through. */
 export const API_V1 = '/api/v1';
 
+/**
+ * Whether the engine supports `fetch(..., { keepalive: true })`.
+ *
+ * Firefox shipped `Request.prototype.keepalive` in version 133 (Chrome 66+, Safari 13+);
+ * Firefox 115–132 silently ignore `keepalive: true` and abort in-flight requests on unload.
+ */
+export function supportsFetchKeepalive(): boolean {
+  return typeof Request !== 'undefined' && 'keepalive' in Request.prototype;
+}
+
 type ApiQueryValue = string | number | boolean | undefined | null;
 
 export interface ApiOptions extends Omit<RequestInit, 'method' | 'body'> {

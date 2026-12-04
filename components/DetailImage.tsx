@@ -1,6 +1,6 @@
 'use client';
 
-import Image, { getImageProps } from 'next/image';
+import Image from 'next/image';
 import {
   startTransition,
   useCallback,
@@ -15,15 +15,11 @@ import { MdFullscreen, MdRefresh } from 'react-icons/md';
 import IconButton from './IconButton';
 import { MediaLoadingPlaceholder } from './LoadingIndicator';
 import ErrorRetry from './ErrorRetry';
-import { getHeroMediaResponsiveSizes } from '@/lib/hero/geometry';
 import { HERO_PREVIEW_FALLBACK_MS } from '@/lib/hero/constants';
-import { isDetailFinalOptimized, shouldBypassImageOptimization } from '@/lib/detailFinalSource';
-import { getRawImageUrl, resolveNextAttempt, type ImageTier, type LoadAttempt } from '@/lib/imageLoader';
-import { IMAGE_CDN_BASE, IMAGE_WORKER_BASE } from '@/lib/constants';
+import { createInitialAttempt, resolveNextAttempt, type LoadAttempt } from '@/lib/imageLoader';
 import { SPRING_MS } from '@/lib/spring';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { warmImageHeroFrame } from '@/lib/hero';
-import { getDetailFinalCandidate } from '@/lib/hero/finalWarm';
 import { cn } from '@/lib/utils';
 
 type DetailMediaTargetCallback = (surfaceId: string, target: HTMLDivElement | null) => void;
@@ -40,11 +36,6 @@ type DetailImageProps = {
   style: CSSProperties;
   /** Preview stays on top until swap (heroActive true). */
   heroActive: boolean;
-  /**
-   * Mount the full-resolution layer under the preview while still heroActive.
-   * Lets decode finish without a mid-scroll mount when preview is cleared.
-   */
-  preloadFinal?: boolean;
   surfaceId?: string;
   onTargetChange?: DetailMediaTargetCallback;
   onPreviewReady?: DetailMediaReadyCallback;
@@ -65,34 +56,6 @@ type DetailImageProps = {
   onTranslationError?: () => void;
 };
 
-type ImagePrefetchLease = {
-  source: string;
-  release: () => void;
-};
-
-/** The line a URL is already on: the worker's, the CDN's, or none (direct). */
-function tierOf(src: string): ImageTier {
-  if (src.startsWith(IMAGE_WORKER_BASE)) return 0;
-  if (src.startsWith(IMAGE_CDN_BASE)) return 1;
-  return 2;
-}
-
-/**
- * The final layer's first attempt is the URL it was handed, exactly — the one the prefetch lease
- * warmed and the one the hero expects — and only a failure walks the image-line ladder from it
- * (`lib/imageLoader.ts`): the line's own retry, then the next line, then direct with a backoff.
- */
-function firstAttempt(src: string): LoadAttempt {
-  return {
-    url: src,
-    optimized: isDetailFinalOptimized(src),
-    tier: tierOf(src),
-    retries: 0,
-    giveUp: false,
-    delayMs: 0,
-  };
-}
-
 interface FinalLadder {
   src: string;
   attempt: LoadAttempt;
@@ -102,28 +65,13 @@ interface FinalLadder {
   generation: number;
 }
 
+/**
+ * The final layer's first attempt is the canonical URL it was handed (unoptimized), and a failure
+ * walks the direct retry ladder in `lib/imageLoader.ts` with exponential backoff.
+ */
 function freshLadder(src: string, generation = 0): FinalLadder {
-  const attempt = firstAttempt(src);
+  const attempt = createInitialAttempt(src, { optimize: false });
   return { src, attempt, shown: attempt, generation };
-}
-
-function createImagePrefetchLease(source: string, href: string): ImagePrefetchLease {
-  const link = document.createElement('link');
-  link.rel = 'prefetch';
-  link.as = 'image';
-  link.fetchPriority = 'low';
-  link.href = href;
-  document.head.appendChild(link);
-
-  let released = false;
-  return {
-    source,
-    release() {
-      if (released) return;
-      released = true;
-      link.remove();
-    },
-  };
 }
 
 /** Decoded and on screen: `complete` alone is also true for an image that failed. */
@@ -140,7 +88,6 @@ export default function DetailImage({
   height,
   style,
   heroActive,
-  preloadFinal = false,
   surfaceId,
   onTargetChange,
   onPreviewReady,
@@ -155,7 +102,6 @@ export default function DetailImage({
   const targetRef = useRef<HTMLDivElement>(null);
   const finalImgRef = useRef<HTMLImageElement>(null);
   const previewImgRef = useRef<HTMLImageElement>(null);
-  const prefetchLeaseRef = useRef<ImagePrefetchLease | null>(null);
   const sourceRef = useRef({ previewSrc, finalSrc });
   const surfaceIdRef = useRef(surfaceId);
   const onPreviewReadyRef = useRef(onPreviewReady);
@@ -170,10 +116,6 @@ export default function DetailImage({
   const publishedPreviewSurfaceRef = useRef<string | null>(null);
   const publishedFinalSurfaceRef = useRef<string | null>(null);
   const hasPreview = Boolean(previewSrc);
-  // Always keep a stable preview on top while heroActive. Optionally preload
-  // final underneath so clearing heroActive is only a CSS swap (no mount jank).
-  const mountFinal = Boolean(finalSrc) && (!heroActive || !hasPreview || preloadFinal);
-  const responsiveSizes = getHeroMediaResponsiveSizes({ width, height });
 
   /* The final layer's ladder, reset when the picture changes (during render, so a new picture
      never paints a frame with the previous one's attempt). */
@@ -205,7 +147,7 @@ export default function DetailImage({
       setPainted((state) => (state?.src === finalSrc ? state : { src: finalSrc, at: 'preview' }));
       setPlaceholderGone(finalSrc);
     }
-  }, [finalSrc, previewSrc, current.generation, current.shown.url, mountFinal]);
+  }, [finalSrc, previewSrc, current.generation, current.shown.url]);
   useEffect(() => {
     if (!isPainted) return;
     const timer = window.setTimeout(
@@ -297,7 +239,7 @@ export default function DetailImage({
     }
   }, [clearPreviewFallback, markPreviewReady]);
 
-  /** Every line has failed. A paintable preview is still a handoff target, so only escalate
+  /** Every retry has failed. A paintable preview is still a handoff target, so only escalate
    *  when there is none. */
   const markFinalFailed = useCallback(() => {
     finalFailedRef.current = true;
@@ -350,13 +292,6 @@ export default function DetailImage({
     sourceRef.current = { previewSrc, finalSrc };
     if (!previewSrc && finalReadyRef.current) previewReadyRef.current = true;
   }, [clearPreviewFallback, finalSrc, previewSrc]);
-
-  useLayoutEffect(() => {
-    if (mountFinal) return;
-    finalReadyRef.current = false;
-    publishedFinalSurfaceRef.current = null;
-    targetRef.current?.removeAttribute('data-image-detail-final-ready');
-  }, [mountFinal]);
 
   useLayoutEffect(() => {
     onPreviewReadyRef.current = onPreviewReady;
@@ -417,28 +352,6 @@ export default function DetailImage({
     };
   }, [finalSrc, heroActive]);
 
-  useEffect(() => {
-    if ((!heroActive && !preloadFinal) || !finalSrc || mountFinal) return;
-
-    const { props } = getImageProps({
-      src: finalSrc,
-      alt,
-      width: Math.max(1, width),
-      height: Math.max(1, height),
-      sizes: responsiveSizes,
-      quality: 82,
-      loading: 'eager',
-      unoptimized: shouldBypassImageOptimization(finalSrc),
-    });
-    const lease = createImagePrefetchLease(finalSrc, getDetailFinalCandidate(props.srcSet, props.src, width, height));
-    prefetchLeaseRef.current = lease;
-
-    return () => {
-      lease.release();
-      if (prefetchLeaseRef.current === lease) prefetchLeaseRef.current = null;
-    };
-  }, [alt, finalSrc, height, heroActive, mountFinal, preloadFinal, responsiveSizes, width]);
-
   /* The backoff: the next attempt goes on screen once its wait has passed. */
   useEffect(() => {
     const { attempt, shown } = current;
@@ -479,7 +392,7 @@ export default function DetailImage({
     }
     setLadder((state) => {
       if (state.src !== finalSrc || state.attempt !== state.shown || state.attempt.giveUp) return state;
-      const next = resolveNextAttempt(getRawImageUrl(state.src), state.attempt);
+      const next = resolveNextAttempt(state.src, state.attempt);
       return {
         ...state,
         attempt: next,
@@ -506,11 +419,6 @@ export default function DetailImage({
         requestAnimationFrame(() => {
           if (sourceRef.current.finalSrc !== finalSrc || !element.isConnected || element.currentSrc !== loadedSrc)
             return;
-          const lease = prefetchLeaseRef.current;
-          if (lease?.source === finalSrc) {
-            prefetchLeaseRef.current = null;
-            lease.release();
-          }
           markFinalReady();
           setPainted({ src: finalSrc, at: 'final' });
         });
@@ -589,7 +497,7 @@ export default function DetailImage({
           )}
         />
       )}
-      {finalSrc && mountFinal && !finalGivenUp && (
+      {finalSrc && !finalGivenUp && (
         <Image
           ref={finalImgRef}
           key={`${current.generation}:${shown.url}`}
@@ -597,17 +505,15 @@ export default function DetailImage({
           alt={alt}
           width={Math.max(1, width)}
           height={Math.max(1, height)}
-          sizes={responsiveSizes}
-          quality={82}
           loading="eager"
           // A confirmed detail route owns the final image request even while
           // its preview is still the visual authority. Deferring this behind
           // input activity made a held touch/wheel appear to stop loading.
           fetchPriority="high"
-          unoptimized={!shown.optimized}
+          unoptimized
           onLoad={markFinalDecoded}
           /* `next/image` re-assigns `src` to itself so a lost error re-fires; this is what
-             walks the ladder, so a final that 404s on one line is asked for on the next. */
+             walks the direct retry ladder with backoff. */
           onError={handleFinalError}
           data-image-detail-layer={translationVisible ? 'original' : 'final'}
           style={originalCovered ? { opacity: 0 } : undefined}
@@ -640,8 +546,8 @@ export default function DetailImage({
       )}
       {translationSrc && (
         /* After the preview in the tree, so at the same layer it paints above it. A plain image:
-           the translation service's own host, delivered as it is — neither a Derpibooru
-           rendition nor on an image line, so there is nothing for the optimizer to do. */
+           the translation service's own host, delivered as it is — not a Derpibooru rendition,
+           so there is nothing for the optimizer to do. */
         /* eslint-disable-next-line @next/next/no-img-element -- see above */
         <img
           src={translationSrc}
@@ -666,7 +572,7 @@ export default function DetailImage({
       {!failedWithNothing && (
         <div className="pointer-events-none absolute inset-x-3 bottom-3 z-30 flex items-center justify-between gap-2">
           {finalGivenUp && isPainted ? (
-            /* The full-size file failed on every line, but a softer version is on screen: say so,
+            /* The full-size file failed after retries, but a softer version is on screen: say so,
                and offer it again, without taking the picture away. */
             <IconButton
               variant="media"

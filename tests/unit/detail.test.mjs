@@ -191,17 +191,13 @@ test("the image translation job reads the queue, the finished picture and the se
   assert.equal(await translate.readTranslateEnabled(), false);
 });
 
-test('a download is named by the picture, whichever line carried it, and falls back to the source', () => {
+test('a download is named by the picture', () => {
   const raw = 'https://derpicdn.net/img/view/2013/2/3/232093__safe_artist-colon-x.gif';
-  const wrapped = `https://147052.xyz/?url=${encodeURIComponent(raw)}`;
+  const retried = `${raw}?retry=1700000000000`;
   assert.equal(download.downloadName({ id: 232093, url: raw, format: 'gif' }), '232093.gif');
-  /* The last path segment of a wrapped URL is the proxy's query string; the name ignores it. */
-  assert.equal(download.downloadName({ id: 232093, url: wrapped }), '232093.gif');
+  assert.equal(download.downloadName({ id: 232093, url: retried }), '232093.gif');
   assert.equal(download.downloadName({ id: 5, url: 'https://example.com/file', format: 'JPEG' }), '5.jpeg');
   assert.equal(download.downloadName({ id: 6, url: 'https://example.com/file' }), '6');
-  const candidates = download.downloadCandidates(wrapped);
-  assert.equal(candidates.at(-1), raw);
-  assert.equal(new Set(candidates).size, candidates.length);
 });
 
 test('P3-F3: a step past an end skips pages that add nothing and stops at the real end', async () => {
@@ -293,9 +289,9 @@ test('P3-F6: 加载更多 is offered by page count, not by rows', () => {
   assert.equal(comments.hasMoreDerpiComments([page(10)], null), false);
 });
 
-test('P3-O2 / P3-O4 / P3-O5: open records refresh, downloads use the primary candidate, comment state is per picture', () => {
+test('P3-O2 / P3-O4 / P3-O5: open records refresh, downloads open canonical URLs, comment state is per picture', () => {
   assert.match(readRepoFile('lib/detail.ts'), /refreshWatchedEntry\(imageId, cached, priority\)/);
-  assert.match(readRepoFile('components/PicDetail.tsx'), /downloadCandidates\(source\.url\)\[0\]/);
+  assert.match(readRepoFile('components/PicDetail.tsx'), /window\.open\(source\.url,/);
   const composer = readRepoFile('components/CommentComposer.tsx');
   assert.match(composer, /submittingFor === imageId/);
   assert.match(composer, /shownImage\.current !== sentFor/);

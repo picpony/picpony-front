@@ -7,7 +7,7 @@ import { installBrowserEnv } from '../helpers/env.mjs';
 requireTypeStripping('apiTransport.test');
 
 const env = installBrowserEnv({
-  routePolicy: { api: 'direct', image: 'direct' },
+  routePolicy: { api: 'direct' },
   fetch: async () => {
     throw new Error('Unexpected request during API initialization');
   },
@@ -391,26 +391,49 @@ test('strict reads throw typed failures and normalise list fields at the boundar
   );
 });
 
-test('announcement HTML is sanitised inside the adapter for every consumer', async () => {
-  const content = '正文<img src="x" onerror="window.__xss=1"><a href="javascript:window.__js=1">链接</a><b>保留</b>';
+test('an announcement written as HTML is sanitised inside the adapter for every consumer; Markdown passes as written', async () => {
+  const html =
+    '正文<img src="x" onerror="window.__xss=1"><a href="javascript:window.__js=1">链接</a><b>保留</b><br>第二行';
+  const markdown = '## 更新\n\n- **新增** <标签> & 更多\n\n> 引用';
   respond = () =>
     Response.json({
-      announcements: [{ id: 1, version: 'V1', title: '标题', content, created_at: '2026-09-18T00:00:00Z' }],
+      announcements: [
+        { id: 1, version: 'V1', title: '标题', content: html, created_at: '2026-09-18T00:00:00Z' },
+        { id: 3, version: 'V3', title: '标题', content: markdown, created_at: '2026-09-18T00:00:00Z' },
+      ],
       next_cursor: 1,
     });
   const history = await messaging.readAnnouncementHistory(1);
   assert.equal(history.totalPages, 2, 'a next cursor is one more page known to exist');
-  assert.equal(history.announcements.length, 1);
+  assert.equal(history.announcements.length, 2);
   const safe = history.announcements[0].content;
   assert.doesNotMatch(safe, /onerror|javascript:/i);
   assert.match(safe, /<b>保留<\/b>/);
+  assert.equal(history.announcements[1].content, markdown, "Markdown is the renderer's to sanitise, not the adapter's");
+  assert.notEqual(history.announcements[1], (await messaging.readAnnouncementHistory(1)).announcements[1]);
+  assert.equal(picpony.isLegacyAnnouncementHtml('1 < 2 且 a & b'), false, 'comparison and ampersand are Markdown text');
+  assert.equal(
+    picpony.isLegacyAnnouncementHtml('\\<b> 是文字'),
+    false,
+    'the editor escapes `<`: an escaped tag is text',
+  );
+  assert.equal(picpony.isLegacyAnnouncementHtml('正文'), false);
+  assert.equal(picpony.isLegacyAnnouncementHtml('第一行<br>第二行'), true);
+  assert.equal(picpony.isLegacyAnnouncementHtml('<a href="/forum/1">帖子</a>'), true);
+  assert.equal(
+    picpony.isLegacyAnnouncementHtml('```html\n<div>示例</div>\n```'),
+    false,
+    'fenced code is an example, not markup',
+  );
+  assert.equal(picpony.isLegacyAnnouncementHtml('`<div>`'), false, 'inline code is an example');
+  assert.equal(picpony.isLegacyAnnouncementHtml('<https://example.com>'), false, 'an autolink is not an HTML tag');
   respond = () =>
     Response.json({
       announcement: {
         id: 2,
         version: 'V2',
         title: '标题',
-        content,
+        content: html,
         created_at: '2026-09-18T00:00:00Z',
       },
     });
@@ -419,9 +442,6 @@ test('announcement HTML is sanitised inside the adapter for every consumer', asy
     null,
     'a dismissed version returns null before loading or running the HTML sanitiser',
   );
-  const latest = await picpony.getAnnouncement(undefined, { skipVersion: 'V1' });
-  assert.doesNotMatch(latest.content, /onerror|javascript:/i);
-  assert.equal(latest.date, '2026-09-18T00:00:00Z');
   respond = () => Response.json({ announcement: null });
   assert.equal(await picpony.getAnnouncement(), null, 'nothing published is no announcement');
   respond = () => Response.json({ error: { code: 'UNAVAILABLE', message: '服务暂时不可用' } }, { status: 503 });

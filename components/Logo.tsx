@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useId, useRef, type CSSProperties } from 'react';
 import { cn } from '@/lib/utils';
 import { motionScale, motionTier, useMotionScale, useMotionTier } from '@/lib/appearance';
 import { loadLottiePlayer } from '@/lib/lottieAssets';
@@ -8,14 +8,19 @@ import { loadLottiePlayer } from '@/lib/lottieAssets';
 interface LogoProps {
   className?: string;
   /**
-   * Draws a hairline in the current colour around the animated mark.
+   * Draws a white line, three device pixels thick, around the animated mark, the same width
+   * in every direction.
    *
    * For the brand bar only: the colour wordmark's own hues sit close to the pink
    * fill and the letterforms lose their edges without it. Elsewhere the mark
    * already contrasts with its surface and the outline only thickens the strokes.
+   * The line is white whatever the scheme — it is an edge, not ink (the /about plate
+   * draws its own in the glass, in globals.css).
    *
-   * Four offset drop-shadows rather than a blur: a blur reads as a glow and
-   * thickens the strokes; the point is for the colour mark to keep exactly the
+   * An SVG filter rather than drop-shadows: each shadow in a chain falls on the output
+   * of the last, so four of them end as an eight-pointed star, and a blur instead reads
+   * as a glow and thickens the strokes. The filter merges copies of the mark taken
+   * around a circle, each from the mark itself, so the colour mark keeps exactly the
    * weight of the base underneath.
    */
   keyline?: boolean;
@@ -99,6 +104,78 @@ export function warmIntro() {
   void loadTrace('intro').catch(() => {});
 }
 
+/** The circle's radius in CSS px at each density, for the same three device pixels: the tiers
+ * `.logo-keyline-smooth` in globals.css picks between. */
+const KEYLINE_RADII = { '1x': 3, '2x': 1.5, '3x': 1 } as const;
+
+/** Unit offsets around a circle. Twenty-four copies leave a 24-gon whose corners sit 2% of the
+ * radius inside the circle — a hundredth of a pixel — so the line reads as round. */
+const KEYLINE_RING = Array.from({ length: 24 }, (_, i) => {
+  const angle = (Math.PI * 2 * i) / 24;
+  return [Number(Math.cos(angle).toFixed(4)), Number(Math.sin(angle).toFixed(4))];
+});
+
+/** The three filters' `url()`s, as the properties `.logo-keyline-smooth` reads. They go on the
+ * trace itself — a property only inherits *down*, so on the `<svg>` beside it the trace saw
+ * none of them and fell back to no filter at all. */
+function logoKeylineStyle(id: string): CSSProperties {
+  return {
+    '--logo-filter-1x': `url(#${id}-1x)`,
+    '--logo-filter-2x': `url(#${id}-2x)`,
+    '--logo-filter-3x': `url(#${id}-3x)`,
+  } as CSSProperties;
+}
+
+/**
+ * The app bar's keyline, as filters: at each density's radius, the mark grown by that circle
+ * and the growth painted white, with the mark back on top. Every copy reads `SourceGraphic`;
+ * chained on one another each would also copy the copy before it, and the sums of neighbouring
+ * offsets reach far past the radius.
+ *
+ * The `<svg>` is zero-sized and positioned, not `display: none` — a filter defined in a hidden
+ * element is not found. It is rendered once per `Logo` that asks for `keyline` (the app bar's),
+ * so its id comes from `useId` in the `Logo` and is shared with the trace's style.
+ */
+function LogoKeyline({ id }: { id: string }) {
+  return (
+    <svg aria-hidden="true" width="0" height="0" className="absolute">
+      {(Object.keys(KEYLINE_RADII) as (keyof typeof KEYLINE_RADII)[]).map((density) => {
+        const radius = KEYLINE_RADII[density];
+        return (
+          /* The box grows by the radius on each side: the default region clips a 3px line on
+             a mark only 35px tall. */
+          <filter
+            key={density}
+            id={`${id}-${density}`}
+            x="-10%"
+            y="-20%"
+            width="120%"
+            height="140%"
+            colorInterpolationFilters="sRGB"
+          >
+            {KEYLINE_RING.map(([dx, dy], i) => (
+              <feOffset key={i} in="SourceGraphic" dx={dx * radius} dy={dy * radius} result={`copy-${i}`} />
+            ))}
+            {/* The copies unioned, then cut out of a white flood: the grown mark's silhouette. */}
+            <feMerge result="grown">
+              {KEYLINE_RING.map((_, i) => (
+                <feMergeNode key={i} in={`copy-${i}`} />
+              ))}
+            </feMerge>
+            <feFlood style={{ floodColor: 'var(--md-sys-color-logo-keyline)' }} result="ink" />
+            <feComposite in="ink" in2="grown" operator="in" result="line" />
+            {/* The mark back on top, its own weight unchanged. */}
+            <feMerge>
+              <feMergeNode in="line" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+        );
+      })}
+    </svg>
+  );
+}
+
 /**
  * The wordmark.
  *
@@ -133,6 +210,7 @@ export default function Logo({
   const tier = useMotionTier(intro ? 'entrance' : 'ambient');
   const speed = useMotionScale(intro ? 'entrance' : 'ambient');
   const traced = interactive || intro;
+  const keylineId = `logo-keyline-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   /* In a ref so the splash's write-on does not restart when its parent re-renders with a new
      closure — that would replay the cut from frame 0. */
   const settledRef = useRef(onIntroSettled);
@@ -304,7 +382,15 @@ export default function Logo({
       onBlur={interactive ? onLeave : undefined}
     >
       <span role="img" aria-label="PicPony" className={cn('logo-mask', className)} />
-      {traced && <span ref={hostRef} aria-hidden="true" className={cn('logo-trace', keyline && 'logo-keyline')} />}
+      {traced && (
+        <span
+          ref={hostRef}
+          aria-hidden="true"
+          className={cn('logo-trace', keyline && 'logo-keyline-smooth')}
+          style={keyline ? logoKeylineStyle(keylineId) : undefined}
+        />
+      )}
+      {traced && keyline && <LogoKeyline id={keylineId} />}
     </span>
   );
 }

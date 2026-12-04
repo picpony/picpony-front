@@ -30,12 +30,7 @@ export type HeroBoxTransform = {
 
 /* The media box sizing lives in `./mediaBox`, which the Stage (rendered by the shell on every
    route) can import without this module's solver. Re-exported for the detail's media. */
-export {
-  getHeroMediaPreviewSizes,
-  getHeroMediaRenderedWidth,
-  getHeroMediaResponsiveSizes,
-  getHeroMediaStyle,
-} from './mediaBox';
+export { getHeroMediaRenderedWidth, getHeroMediaStyle } from './mediaBox';
 
 // ---------------------------------------------------------------------------
 // Flyer geometry

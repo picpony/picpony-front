@@ -48,7 +48,7 @@ const EXTRA_SKIPPED_HEADERS: ReadonlySet<string> = new Set([
 /**
  * Review P1-F11: an anonymous forwarder from this server's address needs a ceiling. Generous — a
  * gallery page is dozens of reads, and a NAT puts many visitors behind one address — so it only
- * stops volume. 429 is a rate limit to `proxyFetch`, never a failover trigger.
+ * stops volume. 429 is a rate limit to `proxyFetch`, never a retry trigger.
  */
 const takeRelay = createRateLimiter({ limit: 600, windowMs: 60_000 });
 
@@ -97,9 +97,9 @@ async function relay(request: NextRequest): Promise<Response> {
   try {
     response = await fetch(upstream, {
       /* Bounded — and this route needs it more than the /api/v1 proxy: `picpony_api`
-         is the *default* line, a forced or defaulted policy has no failover, and
-         `proxyFetch` retries it three times in place, so a wedged upstream holds three
-         Node connections per client request for the platform's socket lifetime. */
+         is the *default* line and `proxyFetch` retries it three times in place, so a
+         wedged upstream holds three Node connections per client request for the
+         platform's socket lifetime. */
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(RELAY_TIMEOUT_MS)]),
       method: request.method,
       headers: {
@@ -113,16 +113,16 @@ async function relay(request: NextRequest): Promise<Response> {
       cache: 'no-store',
     });
   } catch {
-    /* A dead line, reported as one. `proxyFetch` treats 502 as a failover trigger,
-       which is the same thing it would have concluded from a network throw. */
+    /* A dead line, reported as one. `proxyFetch` treats 502 as a retryable transient
+       failure, matching what it would have concluded from a network throw. */
     return sandboxJsonError(502, 'RELAY_UNAVAILABLE', 'PicPony API 线路不可用');
   }
 
   /* A redirect is not passed on: the browser's own fetch would follow it straight to
      `cdn.picpony.top`, whose `Origin` check is the entire reason this handler exists —
      a 403 with no CORS headers, the line reading as dead for an obscure reason.
-     Reported as a bad upstream instead, which `proxyFetch` knows how to fail over
-     from. */
+     Reported as a bad upstream instead, which `proxyFetch` treats as a retryable
+     transient failure. */
   if (response.status >= 300 && response.status < 400) {
     void response.body?.cancel().catch(() => {});
     return sandboxJsonError(502, 'RELAY_REDIRECT', 'PicPony API 线路返回了重定向');

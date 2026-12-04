@@ -1,9 +1,8 @@
 /* Real browser regression checks for overlay keyboard contracts and captcha input.
  * Uses the installed Python Playwright and system Edge; no Next build or real API.
  * Modal, Select, Popover, Menu, CaptchaModal, SliderCaptcha, overlay hooks and track encoding are real. */
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { REPO_ROOT, runComponentBrowserTest } from './lib/harness.mjs';
+import { runComponentBrowserTest } from './lib/harness.mjs';
 
 const virtual = {
   'next/dynamic': `module.exports=()=>()=>null;`,
@@ -84,17 +83,12 @@ const html = `<!doctype html><html><body><style>
   :root{--z-dialog:100;--z-popover:200}body{font-family:sans-serif}button{padding:10px;margin:3px}.fixed{position:fixed}.inset-0{inset:0}.z-dialog{z-index:100}.z-popover{z-index:200}.bg-scrim-veil{background:#8888}[role=dialog]{background:white;padding:20px;max-width:500px;margin:20px}.cursor-grab,.cursor-grabbing{width:50px;height:40px;border:1px solid;position:relative}.max-w-78{width:310px}img{width:310px;height:155px}.relative{position:relative}
 </style><div id="root"></div><script src="/app.js"></script></body></html>`;
 
-const editorBundle = readFileSync(path.join(REPO_ROOT, 'node_modules/@wangeditor/editor/dist/index.js'));
-
 await runComponentBrowserTest({
   entry,
   virtual,
   packages: { overlayscrollbars: 'overlayscrollbars/overlayscrollbars.cjs.js' },
   ignoreCssAndJson: false,
   html,
-  routes: {
-    '/editor.js': { contentType: 'text/javascript; charset=utf-8', body: editorBundle },
-  },
   pyScript: path.join(import.meta.dirname, 'overlays.py'),
   filename: 'overlays-bundle',
 });

@@ -36,7 +36,7 @@ The lease survives Stage removal and visual handoff, without holding detail data
 
 ### Track construction
 
-Scalar tracks use two keyframes plus `linear()` where supported, and the same progress samples as keyframes on Chrome 109. Arc and container tracks retain their samples. Start shared tracks with the flyer, not a frame later. The shared representation is documented in [Motion system](motion-system.md#browser-compatibility).
+Scalar tracks use two keyframes plus `linear()` where supported, and the same progress samples as keyframes when `linear()` is absent (Chrome 109 and Safari 16.4). Arc and container tracks retain their samples. Start shared tracks with the flyer, not a frame later. The shared representation is documented in [Motion system](motion-system.md#browser-compatibility).
 
 Read initial offsets and dimensions before inserting flight DOM and pass `HeroMotionOptions.preread`. Later rebuilds read current geometry. Sample each rectangle arc once through `sampleHeroRectArc` and reuse it across bow solving.
 
@@ -165,7 +165,7 @@ bun run test:browser --mobile --pull
 $env:HERO_SCRIPT = $null
 ```
 
-All Python hero suites and probes share `tests/browser/lib/runtime.py`: `PICPONY_BROWSER` sets an explicit executable, `HERO_BROWSER_CHANNEL=chromium` selects bundled Chromium (default `msedge`), and `PYTHON` overrides the interpreter.
+All Python hero suites and probes share `tests/browser/lib/runtime.py`: `PICPONY_ENGINE` selects the Playwright engine (`chromium` default, `firefox` or `webkit`), `PICPONY_BROWSER` sets an explicit executable, `HERO_BROWSER_CHANNEL=chromium` selects bundled Chromium (default `msedge`), and `PYTHON` overrides the interpreter.
 
 Use input timestamps and renderer draw/presented-frame evidence. Main-thread rAF gaps alone do not measure compositor smoothness; see [Performance](performance.md#measurement-rules).
 

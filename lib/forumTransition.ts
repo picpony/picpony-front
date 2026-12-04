@@ -20,7 +20,7 @@
  */
 
 import { useLayoutEffect, type RefObject } from 'react';
-import { heroOwnsScreen } from '@/lib/appScroller';
+import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
 import { motionTier } from '@/lib/appearance';
 import { expectRouteContainer } from '@/lib/pageTransit';
 import type { ForumPost } from '@/lib/types/forum';
@@ -129,13 +129,14 @@ export function rememberForumOrigin(
   }
   if (preview && !preview.summary) rememberForumPreview(preview);
   if (motionTier('page') !== 'standard') return;
+  /* Warm the playback chunk even when `allowFly: false` skips the opening transform (cold mobile
+     tap or a multi-page reply): touch has no hover intent, so deferring `ensurePlay()` until
+     unmount (`rememberForumReturn`) leaves `play` unloaded on the return's first frame. */
+  ensurePlay();
   if (options?.allowFly === false) {
     pending = null;
     return;
   }
-  /* The gesture-driven warm (see facade). Below the tier guard: on the other tiers the
-     transform never runs, so warming there would fetch a chunk that is unreachable. */
-  ensurePlay();
   pending = boxOf(postId, row, rowKey, pathname, replyId);
   /* The card (or reply) flies only when it opens complete (a non-summary preview): then the
      route's fade runs on the container's clock, and waits past the route's fallback, so the row
@@ -194,7 +195,10 @@ export function rememberForumReturn(id: number | string, card: HTMLElement, opti
   left = { id: postId, rowKey, fromPath, at: performance.now() };
   if (motionTier('page') !== 'standard') return;
   const box = boxOf(postId, card, rowKey, fromPath, options?.replyId);
-  if (box.top >= window.innerHeight || box.top + box.height <= 0) {
+  const view = typeof getAppScroller === 'function' ? getAppScroller()?.getBoundingClientRect() : null;
+  const viewTop = view ? view.top : 0;
+  const viewBottom = view ? view.bottom : window.innerHeight;
+  if (box.top >= viewBottom || box.top + box.height <= viewTop) {
     if (returning?.id === postId && options?.replyId === undefined) returning = null;
     return;
   }

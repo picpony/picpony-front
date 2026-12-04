@@ -9,7 +9,6 @@
  * (`lib/api/assistant.ts`), with an `aiContext`.
  */
 
-import { applyImageLine } from './client';
 import { ApiError, isApiError, toApiError } from './errors';
 import { api } from './http';
 import type { PonyImage } from '@/lib/types/image';
@@ -414,9 +413,9 @@ export async function searchImageByUrl(
   const suggested =
     typeof data.searchQuery === 'string' && data.searchQuery.trim() ? data.searchQuery.trim() : undefined;
   if (!Array.isArray(data.images) && !suggested) throw new ApiError('invalid');
-  const images = (Array.isArray(data.images) ? (data.images as PonyImage[]) : [])
-    .filter((image) => image && typeof image === 'object' && Number.isFinite(Number(image.id)))
-    .map(applyImageLine);
+  const images = (Array.isArray(data.images) ? (data.images as PonyImage[]) : []).filter(
+    (image) => image && typeof image === 'object' && Number.isFinite(Number(image.id)),
+  );
   return {
     images,
     total: Number.isFinite(Number(data.total)) ? Number(data.total) : images.length,

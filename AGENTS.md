@@ -33,7 +33,10 @@ Exact versions and script definitions are in [package.json](package.json).
 | `bun run check` | Before every commit: whitespace, Prettier, lint, types, unit suites and generated-output checks |
 | `bun run architecture:check` | After changing import directions between `lib/`, `components/` and `app/` |
 | `bun run colors:write`, `bun run motion:write`, `bun run emoji:write`, `bun run icons:write` | Regenerate owned output; never hand-edit it (`colors`, `motion`, `emoji`, `icons` run read-only checks) |
+| `bun run readme:screenshots` | After `bun run build` to regenerate `assets/readme/{showcase,detail,themes}.webp` from live captures |
 | `bun run test:hero`, `bun run test:overlays` | After changing image detail, Hero or overlays |
+| `bun run compat:audit` | After `bun run build` to verify emitted CSS/JS and inline boot scripts against Chrome 109, Firefox 115 ESR and Safari 16.4 |
+| `bun run test:compat`, `bun run test:motion` | Browser-floor compatibility (Chrome 109 / Firefox 115 / Safari 16.4, including JS-fallback emulation and `PICPONY_ENGINE`) and motion browser regressions |
 | `bun run net:audit` | After changing screen reads or prefetch |
 | `bun run test:browser`, `bun run test:profile-gallery`, `bun run test:card-video` | Production route, profile-gallery and video-card browser regressions |
 | `bun run test:favorites`, `bun run test:security`, `bun run test:sanitize` | Favourites, BBCode/HTML security and sanitizer browser checks |
@@ -132,7 +135,7 @@ before relying on variants, comment removal, inline transforms or stack margins.
 | Motion | [Motion system](docs/motion-system.md), then [Component motion](docs/motion.md) |
 | Routes, Back, tabs, container transforms, lightbox | [Transitions](docs/transitions.md) |
 | Image detail or `lib/hero/` | [Transitions](docs/transitions.md), then [Hero engine](docs/hero.md) |
-| Scroll, paging, image lines and sharpness | [Scrolling](docs/scrolling.md) |
+| Scroll, paging, image delivery and sharpness | [Scrolling](docs/scrolling.md) |
 | Mascot and desktop ponies | [Companions](docs/companions.md) |
 | Service Worker, offline, PWA | [Offline](docs/offline.md) |
 | Bundles, React Compiler, Next upgrades, probes | [Performance](docs/performance.md) |

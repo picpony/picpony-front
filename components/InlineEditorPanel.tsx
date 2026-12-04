@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode 
 import { flushSync } from 'react-dom';
 import { motionTier, scaledMs, type MotionTier } from '@/lib/appearance';
 import { getAppScroller } from '@/lib/appScroller';
+import { isImeEvent } from '@/lib/ime';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import { springTiming } from '@/lib/springTiming';
 import { TRAVEL_PX } from '@/lib/motionTokens';
@@ -277,7 +278,7 @@ export default function InlineEditorPanel({
   }, [isClosing]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || !onEscape) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || isImeEvent(event) || !onEscape) return;
     event.preventDefault();
     onEscape();
   };

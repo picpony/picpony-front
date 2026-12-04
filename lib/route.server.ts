@@ -1,38 +1,21 @@
-import { SITE_STATUS_CACHE_TAG } from '@/lib/constants';
-import type { WebsiteRoutingPolicy } from '@/lib/types/site';
-import { cacheSeconds } from '@/lib/serverMemo';
-import { readBlockFilters, readPublicBlacklist } from '@/lib/blockFilters.server';
 import type { BlockFilters } from '@/lib/blockFilters';
-import { upstreamOrigin } from '@/lib/upstream.server';
 
 /**
- * The route policy, read on the server so a cold load's first request does not wait for it:
- * `proxyFetch` awaits the policy on every call, so without this read the policy fetch would gate
- * the first Derpibooru request of every screen. Inlined into the document, it costs the client
- * nothing and one fewer request.
+ * Inline serialization for the server-read route policy and public rules (`lib/bootstrap.server.ts`):
+ * `proxyFetch` awaits the policy on every call, so inlining the SSR snapshot into `<head>` keeps
+ * cold-load Derpibooru requests from waiting on a client round trip.
  *
- * Not a preference in `lib/appearance.ts`'s sense — no cookie, no `<html>` attribute, no
- * pre-paint script; the five appearance preferences are the *device's* and travel in a cookie,
- * this is the *server's* and travels one way. And not allowed to slow the document:
- * `app/layout.tsx` awaits this, so the fetch is bounded, and on failure the document still
- * carries the public rules with an empty `api` — which tells the client to fetch the policy
- * itself, without holding any request longer than `POLICY_WAIT_MS` for it (`lib/route.ts`).
+ * Not a preference in `lib/appearance.ts`'s sense — no cookie, no `<html>` attribute, no pre-paint
+ * script; appearance preferences belong to the *device* and travel in cookies, while this belongs
+ * to the *server* and travels one way. When SSR `/bootstrap` fails, `app/layout.tsx` inlines an
+ * empty `api` without `blockFilters` or `blacklist`, telling `ensureRoutePolicy()` (`lib/route.ts`)
+ * to load them on the client without holding any request longer than `POLICY_WAIT_MS`.
  */
 
-/** How long the document may wait for the policy. Short on purpose: missing the policy costs
- *  one client request, while a slow document costs every visitor the wait. */
-const SERVER_POLICY_TIMEOUT_MS = 1500;
-
-/** Normal reuse window across visitors. An accepted admin write through this app expires the
- *  shared status tag immediately; changes made elsewhere are learned on revalidation. The
- *  saving document also commits its acknowledged policy before cached Back navigation. */
-const SERVER_POLICY_REVALIDATE_S = 30;
-
-/** The four fields `lib/route.ts` consumes, plus the public rules every query needs before the
+/** The API policy fields `lib/route.ts` consumes, plus the public rules every query needs before the
  *  first effect runs — the filter definitions and the public image blacklist. */
 export interface InlineRoutePolicy {
   api: string;
-  image: string;
   thirdPartyUrl: string;
   thirdPartyPassApiKey: boolean;
   blockFilters?: BlockFilters;
@@ -41,7 +24,7 @@ export interface InlineRoutePolicy {
 
 /**
  * The inline script, with `<` escaped: `JSON.stringify` does not touch `<`, so a value
- * containing `</script>` would end the element — and three of the four fields come straight off
+ * containing `</script>` would end the element — and all three policy fields come straight off
  * the wire (the third-party URL is admin-typed), a real path from an editable field into the
  * document. `<` is valid in a JS string literal and inert to the HTML parser. Centralised here
  * so the escape cannot be forgotten.
@@ -49,55 +32,4 @@ export interface InlineRoutePolicy {
 export function inlineRoutePolicyScript(policy: InlineRoutePolicy): string {
   const json = JSON.stringify(policy).replace(/</g, '\\u003c');
   return `window.__picponyRoutePolicy=${json};`;
-}
-
-/** Where the server reads the policy from: `upstreamOrigin()` (`https://api.picpony.top` unless
- *  overridden by `PICPONY_UPSTREAM_ORIGIN` for staging or local audits). */
-const UPSTREAM_ORIGIN = upstreamOrigin();
-
-/**
- * Always an object, never `null`: on a failed policy read the document still carries the
- * public rules (an empty `api` asks the browser to load the policy itself — see
- * `ensureRoutePolicy`, which bounds how long a request waits for it).
- */
-export async function readRoutePolicy(): Promise<InlineRoutePolicy> {
-  const filters = readBlockFilters();
-  const blacklist = readPublicBlacklist();
-  const fallback = async (): Promise<InlineRoutePolicy> => ({
-    /* An empty API policy asks the browser to retry policy loading; it can still use the
-       server's public filter definitions for the very first resource key. */
-    api: '',
-    image: 'auto',
-    thirdPartyUrl: '',
-    thirdPartyPassApiKey: false,
-    blockFilters: await filters,
-    blacklist: [...(await blacklist)],
-  });
-  try {
-    /* `GET /api/v1/routing-policy` (`app_config::website_get`): public, already sanitised by the
-       backend — `auto` is a real value and the pass-the-API-key flag is its own field. Same
-       mapping as `routePolicyFromWire` in `lib/route.ts`. */
-    const res = await fetch(`${UPSTREAM_ORIGIN}/api/v1/routing-policy`, {
-      /* Through `cacheSeconds`, like the other server reads, so the memo TTL env knob reaches
-         this one too — without it the Data Cache can warm behind an audit's back and every
-         measured document reads a warm path while the harness reports cold reads. */
-      next: { revalidate: cacheSeconds(SERVER_POLICY_REVALIDATE_S), tags: [SITE_STATUS_CACHE_TAG] },
-      signal: AbortSignal.timeout(SERVER_POLICY_TIMEOUT_MS),
-    });
-    if (!res.ok) return fallback();
-    const { policy } = (await res.json()) as WebsiteRoutingPolicy;
-    return {
-      api: policy.api_policy,
-      image: policy.media_policy,
-      thirdPartyUrl: policy.third_party_url ?? '',
-      thirdPartyPassApiKey: policy.third_party_pass_api_key,
-      blockFilters: await filters,
-      blacklist: [...(await blacklist)],
-    };
-  } catch {
-    /* A timeout, an offline upstream, an unreadable body — all mean "no policy", which the
-       client already treats as "fetch it yourself". Swallowed rather than logged: this runs on
-       every cold load of a site whose backend is briefly unhappy. */
-    return fallback();
-  }
 }

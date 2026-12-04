@@ -230,7 +230,7 @@ export function Tooltip({
 type TooltipAnchorProps = Pick<
   HTMLAttributes<HTMLElement>,
   'aria-describedby' | 'onPointerEnter' | 'onPointerLeave' | 'onPointerDown' | 'onFocus' | 'onBlur' | 'onContextMenu'
->;
+> & { 'data-tooltip-anchor'?: '' };
 
 export function useTooltip(
   label?: string,
@@ -396,6 +396,8 @@ export function useTooltip(
   useLayoutEffect(() => {
     if (!externalTarget || !label) return;
     anchorRef.current = externalTarget;
+    const hadAnchorAttr = externalTarget.hasAttribute('data-tooltip-anchor');
+    if (!hadAnchorAttr) externalTarget.setAttribute('data-tooltip-anchor', '');
     externalTarget.addEventListener('pointerenter', showForPointer);
     externalTarget.addEventListener('pointerleave', leaveForPointer);
     externalTarget.addEventListener('pointerdown', onPress);
@@ -404,6 +406,7 @@ export function useTooltip(
     externalTarget.addEventListener('contextmenu', onContextMenu);
     return () => {
       cancel();
+      if (!hadAnchorAttr) externalTarget.removeAttribute('data-tooltip-anchor');
       externalTarget.removeEventListener('pointerenter', showForPointer);
       externalTarget.removeEventListener('pointerleave', leaveForPointer);
       externalTarget.removeEventListener('pointerdown', onPress);
@@ -458,6 +461,7 @@ export function useTooltip(
     anchorRef,
     anchorProps: {
       'aria-describedby': open ? id : undefined,
+      'data-tooltip-anchor': '',
       onPointerEnter: showForPointer,
       onPointerLeave: leaveForPointer,
       onPointerDown: onPress,

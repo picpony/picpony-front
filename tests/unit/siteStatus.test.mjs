@@ -31,13 +31,10 @@ const { SITE_STATUS_CACHE_TAG } = await import('@/lib/constants');
 const { BLOCK_FILTERS_CACHE_TAG, PUBLIC_BLACKLIST_CACHE_TAG, readBlockFilters, readPublicBlacklist } =
   await import('@/lib/blockFilters.server');
 const { readSiteBootstrap } = await import('@/lib/bootstrap.server');
-const { readRoutePolicyOnce } = await import('@/lib/imageLine.server');
 const { isPublicCacheControl, mergeVary, canForwardPublicCache, resolveProxyCacheControl } =
   await import('@/lib/proxyHeaders');
 const state = await import('@/lib/siteStatus');
 const route = await import('@/lib/route');
-const { readRoutePolicy } = await import('@/lib/route.server');
-const { readMaintenance } = await import('@/lib/maintenance.server');
 
 /** A request to the same-origin `/api/v1` proxy, as Next hands it to the route handler. */
 function request(resource, method = 'PUT', headers = {}) {
@@ -59,7 +56,6 @@ test('all accepted status writes expire the shared server tag without consuming 
   const resources = [
     '/admin/routing-policy',
     '/admin/api-route-policy',
-    '/admin/image-route-policy',
     '/admin/maintenance',
     '/admin/translation',
     '/admin/semantic-search',
@@ -122,61 +118,83 @@ test('the proxy forwards the visitor address it was handed, validated, never as 
   assert.equal(seen[2].get('x-forwarded-for'), null, 'nothing known: nothing forwarded');
 });
 
-test('the server reads the Rust status resources: route policy and maintenance, both tagged', async () => {
+test('the server reads the Rust bootstrap resource: route policy and maintenance, tagged', async () => {
   const calls = [];
   globalThis.fetch = async (url, init) => {
     const { pathname } = new URL(url);
-    if (pathname === '/api/v1/routing-policy') {
+    if (pathname === '/api/v1/bootstrap') {
       calls.push(init);
       return Response.json({
-        policy: {
-          api_policy: 'third_party',
-          media_policy: 'cdn',
-          third_party_url: 'https://relay.example.test',
-          third_party_pass_api_key: true,
+        routing_policy: {
+          policy: {
+            api_policy: 'third_party',
+            third_party_url: 'https://relay.example.test',
+            third_party_pass_api_key: true,
+          },
+          revision: 3,
         },
-        revision: 3,
+        maintenance: { maintenance_mode: true, maintenance_message: ' 暂停更新 ' },
+        block_tags: {
+          tags: [],
+          filters: { safe: [], spoilers: [], banAnthro: [], banDiscomfort: [], onlyPony: [] },
+        },
+        image_blocklist: {
+          revision: 1,
+          blocks: [],
+          page: 1,
+          limit: 1000,
+          total_count: 0,
+          total_pages: 0,
+          has_more: false,
+        },
       });
     }
-    if (pathname === '/api/v1/maintenance-status') {
-      calls.push(init);
-      return Response.json({ maintenance_mode: true, maintenance_message: ' 暂停更新 ' });
-    }
-    /* The block-filter and blacklist reads belong to lib/blockFilters.server.ts. */
     return new Response('not in this fixture', { status: 503 });
   };
-  const policy = await readRoutePolicy();
-  assert.equal(policy.api, 'third_party');
-  assert.equal(policy.image, 'cdn');
-  assert.equal(policy.thirdPartyUrl, 'https://relay.example.test');
-  assert.equal(policy.thirdPartyPassApiKey, true, "the pass-key flag is the routing policy's own field");
-  assert.deepEqual(await readMaintenance(), { active: true, message: '暂停更新' });
-  assert.equal(calls.length, 2);
-  for (const init of calls) assert.deepEqual(init.next.tags, [SITE_STATUS_CACHE_TAG]);
+  const boot = await readSiteBootstrap();
+  assert.equal(boot.routePolicy.api, 'third_party');
+  assert.equal(boot.routePolicy.thirdPartyUrl, 'https://relay.example.test');
+  assert.equal(boot.routePolicy.thirdPartyPassApiKey, true, "the pass-key flag is the routing policy's own field");
+  assert.deepEqual(boot.maintenance, { active: true, message: '暂停更新' });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].next.tags, [SITE_STATUS_CACHE_TAG, BLOCK_FILTERS_CACHE_TAG, PUBLIC_BLACKLIST_CACHE_TAG]);
 });
 
 test('`auto` is a policy of its own, not `direct`', async () => {
   globalThis.fetch = async (url) =>
-    new URL(url).pathname === '/api/v1/routing-policy'
+    new URL(url).pathname === '/api/v1/bootstrap'
       ? Response.json({
-          policy: {
-            api_policy: 'auto',
-            media_policy: 'auto',
-            third_party_url: null,
-            third_party_pass_api_key: false,
+          routing_policy: {
+            policy: {
+              api_policy: 'auto',
+              third_party_url: null,
+              third_party_pass_api_key: false,
+            },
+            revision: 1,
           },
-          revision: 1,
+          maintenance: { maintenance_mode: false, maintenance_message: '' },
+          block_tags: {
+            tags: [],
+            filters: { safe: [], spoilers: [], banAnthro: [], banDiscomfort: [], onlyPony: [] },
+          },
+          image_blocklist: {
+            revision: 1,
+            blocks: [],
+            page: 1,
+            limit: 1000,
+            total_count: 0,
+            total_pages: 0,
+            has_more: false,
+          },
         })
       : new Response('not in this fixture', { status: 503 });
-  const policy = await readRoutePolicy();
-  assert.equal(policy.api, 'auto');
-  assert.equal(policy.image, 'auto');
-  assert.equal(policy.thirdPartyPassApiKey, false);
+  const { routePolicy } = await readSiteBootstrap();
+  assert.equal(routePolicy.api, 'auto');
+  assert.equal(routePolicy.thirdPartyPassApiKey, false);
   assert.deepEqual(
     route.routePolicyFromWire({
       policy: {
         api_policy: 'auto',
-        media_policy: 'picpony',
         third_party_url: null,
         third_party_pass_api_key: false,
       },
@@ -184,17 +202,20 @@ test('`auto` is a policy of its own, not `direct`', async () => {
     }),
     {
       global_api_route_policy: 'auto',
-      global_image_route_policy: 'picpony',
       global_api_third_party_url: '',
       global_api_third_party_pass_api_key: false,
     },
   );
 });
 
-test('maintenance fails open when the status cannot be read', async () => {
+test('maintenance fails open when bootstrap cannot be read', async () => {
   globalThis.fetch = async () =>
     Response.json({ error: { code: 'DATABASE_UNAVAILABLE', message: '数据库暂时不可用' } }, { status: 503 });
-  assert.deepEqual(await readMaintenance(), { active: false, message: '' });
+  const boot = await readSiteBootstrap();
+  assert.deepEqual(boot.maintenance, { active: false, message: '' });
+  assert.equal(boot.routePolicy.api, '');
+  assert.equal(boot.routePolicy.blockFilters, undefined);
+  assert.equal(boot.routePolicy.blacklist, undefined);
 });
 
 test('a confirmed public patch whitelists data, skips unchanged acknowledgements and never affects the server snapshot', () => {
@@ -219,10 +240,9 @@ test('a confirmed public patch whitelists data, skips unchanged acknowledgements
   stop();
 });
 
-test('a route save preserves the other inline axis and defeats an old in-flight policy read', async () => {
+test('a route save preserves untouched API fields and defeats an old in-flight policy read', async () => {
   window.__picponyRoutePolicy = {
     api: 'third_party',
-    image: 'cdn',
     thirdPartyUrl: 'https://example.test',
     thirdPartyPassApiKey: false,
   };
@@ -234,7 +254,6 @@ test('a route save preserves the other inline axis and defeats an old in-flight 
   route.applySavedRoutePolicy({ global_api_route_policy: 'direct' });
   await route.ensureRoutePolicy();
   assert.equal(route.apiPolicy(), 'direct');
-  assert.equal(route.imagePolicy(), 'cdn');
   assert.equal(reads, 0);
   let release;
   globalThis.fetch = async (url) => {
@@ -247,17 +266,15 @@ test('a route save preserves the other inline axis and defeats an old in-flight 
   const older = route.refreshRoutePolicy();
   for (let i = 0; i < 20 && !release; i++) await new Promise((resolve) => setImmediate(resolve));
   assert.ok(release);
-  route.applySavedRoutePolicy({ global_image_route_policy: 'picpony' });
+  route.applySavedRoutePolicy({ global_api_route_policy: 'picpony_api' });
   release(
     Response.json({
-      policy: { api_policy: 'api_accel', media_policy: 'direct', third_party_url: null },
+      policy: { api_policy: 'direct', third_party_url: null },
       revision: 2,
     }),
   );
   await older;
-  assert.equal(route.apiPolicy(), 'direct');
-  assert.equal(route.imagePolicy(), 'picpony');
-  assert.match(cookie, /picpony/);
+  assert.equal(route.apiPolicy(), 'picpony_api');
 });
 
 test('proxy cache-control pass-through enforces all five security boundaries and 304 empty body', async () => {
@@ -437,7 +454,6 @@ test('readSiteBootstrap consolidates SSR startup into one tagged request and fai
         routing_policy: {
           policy: {
             api_policy: 'direct',
-            media_policy: 'cdn',
             third_party_url: null,
             third_party_pass_api_key: false,
           },
@@ -480,14 +496,14 @@ test('readSiteBootstrap consolidates SSR startup into one tagged request and fai
   };
   const boot = await readSiteBootstrap();
   assert.equal(boot.routePolicy.api, 'direct');
-  assert.equal(boot.routePolicy.image, 'cdn');
   assert.deepEqual(boot.maintenance, { active: true, message: '维护中' });
   assert.deepEqual(boot.routePolicy.blockFilters.safe, ['explicit']);
   assert.deepEqual(boot.routePolicy.blacklist, [11, 22, 33]);
   assert.deepEqual(seen[0].tags, [SITE_STATUS_CACHE_TAG, BLOCK_FILTERS_CACHE_TAG, PUBLIC_BLACKLIST_CACHE_TAG]);
   assert.equal(seen.length, 2, 'one bootstrap call plus overflow blacklist page 2');
 
-  // When /bootstrap fails, fail open immediately without cascading to legacy endpoints.
+  // When /bootstrap fails, fail open immediately without cascading to legacy endpoints, and omit
+  // inline `blockFilters`/`blacklist` so the browser fetches live rules via `ensureRoutePolicy()`.
   seen.length = 0;
   globalThis.fetch = async (url) => {
     const { pathname } = new URL(url);
@@ -496,8 +512,8 @@ test('readSiteBootstrap consolidates SSR startup into one tagged request and fai
   };
   const failedBoot = await readSiteBootstrap();
   assert.equal(failedBoot.routePolicy.api, '');
-  assert.equal(failedBoot.routePolicy.image, 'auto');
-  assert.deepEqual(failedBoot.routePolicy.blacklist, []);
+  assert.equal(failedBoot.routePolicy.blockFilters, undefined);
+  assert.equal(failedBoot.routePolicy.blacklist, undefined);
   assert.deepEqual(failedBoot.maintenance, { active: false, message: '' });
   assert.deepEqual(seen, ['/api/v1/bootstrap']);
 
@@ -516,7 +532,6 @@ test('readSiteBootstrap consolidates SSR startup into one tagged request and fai
         routing_policy: {
           policy: {
             api_policy: 'direct',
-            media_policy: 'cdn',
             third_party_url: null,
             third_party_pass_api_key: false,
           },
@@ -586,7 +601,6 @@ test('readSiteBootstrap consolidates SSR startup into one tagged request and fai
         routing_policy: {
           policy: {
             api_policy: 'third_party',
-            media_policy: 'cdn',
             third_party_url: 'https://r.test',
             third_party_pass_api_key: false,
           },
@@ -631,7 +645,6 @@ test('readSiteBootstrap consolidates SSR startup into one tagged request and fai
         routing_policy: {
           policy: {
             api_policy: 'direct',
-            media_policy: 'direct',
             third_party_url: null,
             third_party_pass_api_key: false,
           },
@@ -669,7 +682,6 @@ test('readSiteBootstrap consolidates SSR startup into one tagged request and fai
   assert.equal(capped.routePolicy.blacklist.length, 50);
   void readBlockFilters;
   void readPublicBlacklist;
-  void readRoutePolicyOnce;
 });
 
 test('sessionUser consumes embedded equipped_badges in a single GET /me request', async () => {
@@ -744,7 +756,6 @@ test('P1-F5: the status cache is invalidated by every write to a status field', 
     '/admin/semantic-search',
     '/admin/semantic-cloud',
     '/admin/api-route-policy',
-    '/admin/image-route-policy',
   ]) {
     const route = `PUT ${resourcePath}`;
     assert.equal(opOf('PUT', `/api/v1${resourcePath}`), route, `${route} is matched`);

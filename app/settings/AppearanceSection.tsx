@@ -97,7 +97,7 @@ function MiniatureArtwork() {
   );
 }
 
-/** Miniature replica of `DetailVotes` — quiet neutral ratio track flanked by count dots. */
+/** Schematic vote-meter miniature — deliberately neutral so severity fills do not crowd the layout preview. */
 function MiniatureVotes({ className }: { className?: string }) {
   return (
     <div className={cn('flex items-center gap-1', className)}>

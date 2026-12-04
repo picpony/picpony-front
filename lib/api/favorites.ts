@@ -1,9 +1,8 @@
 import { DERPIBOORU_API_BASE } from '@/lib/constants';
-import { getRawImageUrl } from '@/lib/imageLoader';
 import { randomId } from '@/lib/utils';
 import type { PonyImage } from '@/lib/types/image';
 import type { ProfileFaveFolder } from '@/lib/types/user';
-import { applyImageLine, proxyFetch } from './client';
+import { proxyFetch } from './client';
 import { ApiError } from './errors';
 import { api, readObject, seg } from './http';
 
@@ -385,7 +384,7 @@ interface PrivacyItem {
   created_at: string;
 }
 
-/** The stored picture records, on the current image line. */
+/** The stored picture records, deduplicated by id. */
 function storedImages(items: readonly PrivacyItem[]): PonyImage[] {
   const seen = new Set<number>();
   const images: PonyImage[] = [];
@@ -393,7 +392,7 @@ function storedImages(items: readonly PrivacyItem[]): PonyImage[] {
     /* A picture added while the pages were being read can shift a row onto the next page. */
     if (seen.has(item.image_id)) continue;
     seen.add(item.image_id);
-    images.push(applyImageLine({ ...item.image, id: item.image_id }));
+    images.push({ ...item.image, id: item.image_id });
   }
   return images;
 }
@@ -423,18 +422,12 @@ export function isPrivacyLocked(error: unknown): boolean {
 
 /**
  * `PUT /me/privacy-space/favorites/{image_id} {image}` — the picture's whole record travels with it
- * (the space is read without Derpibooru). Stored as the source gave it: the image line is this
- * device's, so it is taken off before sending.
+ * (the space is read without Derpibooru).
  */
 export async function addPrivacyFave(token: string, image: PonyImage): Promise<void> {
-  const raw = (url: unknown) => (typeof url === 'string' ? getRawImageUrl(url) : url);
-  const representations = Object.fromEntries(
-    Object.entries(image.representations ?? {}).map(([name, url]) => [name, raw(url)]),
-  );
-  const snapshot = { ...image, representations, view_url: raw(image.view_url) };
   await api('PUT', `/me/privacy-space/favorites/${seg(image.id)}`, {
     token,
-    json: { image: snapshot },
+    json: { image },
   });
 }
 
@@ -562,14 +555,12 @@ export function isPasswordMismatch(error: unknown): boolean {
 // Pictures, by id
 // ---------------------------------------------------------------------------
 
-/** Derpibooru's picture rows (a third-party answer, so each row is checked), on the current image line. */
+/** Derpibooru's picture rows (a third-party answer, so each row is checked). */
 function pictureRows(rows: unknown[]): PonyImage[] {
-  return rows
-    .filter((row): row is PonyImage => {
-      const id = (row as { id?: unknown } | null)?.id;
-      return typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
-    })
-    .map((row) => applyImageLine(row));
+  return rows.filter((row): row is PonyImage => {
+    const id = (row as { id?: unknown } | null)?.id;
+    return typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
+  });
 }
 
 /** Derpibooru's Everything filter — the one preset that withholds nothing (`withDerpiContentFilter`). */

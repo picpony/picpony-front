@@ -49,7 +49,6 @@ class VideoFixtures(GalleryFixtures):
             failed = image_id == 3000 and (
                 (self.mode == 'transient' and count == 0)
                 or self.mode == 'permanent'
-                or (self.mode == 'fallback' and urllib.parse.urlparse(route.request.url).hostname != 'derpicdn.net')
             )
             if failed:
                 route.fulfill(status=503, content_type='text/plain', body='Temporary media outage')
@@ -95,6 +94,8 @@ def transient_and_hover(page, context, fixtures, base):
     ready(page)
     requests = requests_for(fixtures)
     assert len(requests) == 2, requests
+    assert all(urllib.parse.urlparse(row['url']).hostname == 'derpicdn.net' for row in requests), requests
+    assert not any('/_next/image' in row['url'] for row in fixtures.requests)
     assert requests[1]['at'] - requests[0]['at'] >= 0.25, 'The media retry did not back off'
     assert 'retry=' in requests[1]['url'], 'The retry reused the failed cache entry'
     assert len(requests_for(fixtures, 3001)) == 1, 'A healthy video was requested again'
@@ -118,15 +119,6 @@ def transient_and_hover(page, context, fixtures, base):
         arg=VIDEO,
         timeout=5000,
     )
-
-
-def fallback(page, context, fixtures, base):
-    del context, base
-    ready(page)
-    requests = requests_for(fixtures)
-    assert len(requests) >= 3, requests
-    assert urllib.parse.urlparse(requests[-1]['url']).hostname == 'derpicdn.net', requests
-    assert not any('/_next/image' in row['url'] for row in fixtures.requests)
 
 
 def suppressed_events(page, context, fixtures, base):
@@ -167,7 +159,8 @@ def exhausted_and_manual_retry(page, context, fixtures, base):
     retry = page.locator(CARD).get_by_role('button', name='重新加载图片', exact=True)
     expect(retry).to_be_visible(timeout=20000)
     count = len(requests_for(fixtures))
-    assert 5 <= count <= 9, f'The retry ladder must be bounded: {count}'
+    assert count == 5, f'Direct retry ladder must be bounded to 5 attempts: {count}'
+    assert all(urllib.parse.urlparse(row['url']).hostname == 'derpicdn.net' for row in requests_for(fixtures))
     page.wait_for_timeout(1000)
     assert len(requests_for(fixtures)) == count
     fixtures.mode = 'healthy'
@@ -194,13 +187,6 @@ def rapid_online_recovery(page, context, fixtures, base):
     assert len(requests_for(fixtures)) == 2, 'An early online event left the video waiting offline'
 
 
-def forced_policy(page, context, fixtures, base):
-    exhausted_and_manual_retry(page, context, fixtures, base)
-    requests = requests_for(fixtures)
-    assert len(requests) == 6, 'Five forced-line attempts, then one manual retry'
-    assert all(urllib.parse.urlparse(row['url']).hostname == '147052.xyz' for row in requests)
-
-
 def cancelled(page, context, fixtures, base):
     del context
     page.wait_for_function('selector => !!document.querySelector(selector)?.currentSrc', arg=VIDEO)
@@ -217,24 +203,13 @@ def main():
     matched = set()
     clip = vp8_fixture_clip()
 
-    def run_case(browser, name, mode, work, suppressed=(), forced_line=None):
+    def run_case(browser, name, mode, work, suppressed=()):
         if requested and name not in requested:
             return
         matched.add(name)
         context = browser.new_context(viewport={'width': 1440, 'height': 1000}, service_workers='block')
         fixtures = VideoFixtures(base, fixtures_url, clip, mode)
         context.route('**/*', fixtures)
-        if forced_line:
-            context.add_init_script(
-                """(() => {
-                  let policy;
-                  Object.defineProperty(window, '__picponyRoutePolicy', {
-                    configurable: true, get: () => policy,
-                    set: value => { policy = {...value, image: %s}; }
-                  });
-                })();"""
-                % json.dumps(forced_line)
-            )
         if suppressed:
             context.add_init_script(
                 """(() => {
@@ -275,7 +250,6 @@ def main():
     with sync_playwright() as playwright:
         with launch_browser(playwright) as browser:
             run_case(browser, 'transient-and-hover', 'transient', transient_and_hover)
-            run_case(browser, 'line-fallback', 'fallback', fallback)
             run_case(browser, 'missing-loadeddata', 'healthy', suppressed_events, ('loadeddata',))
             run_case(
                 browser,
@@ -288,7 +262,6 @@ def main():
             run_case(browser, 'offline-recovery', 'hold', offline)
             run_case(browser, 'rapid-online-recovery', 'healthy', rapid_online_recovery)
             run_case(browser, 'exhaustion-and-manual-retry', 'permanent', exhausted_and_manual_retry)
-            run_case(browser, 'forced-line-policy', 'permanent', forced_policy, forced_line='picpony')
             run_case(browser, 'unmount-cancels-loading', 'hold', cancelled)
             assert not requested - matched, f'Unknown cases: {requested - matched}'
     return 0

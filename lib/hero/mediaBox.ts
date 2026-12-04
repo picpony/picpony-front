@@ -25,17 +25,6 @@ function getHeroMediaDimensions(image: HeroMediaDimensions) {
   return { width, height, aspectRatio: width / height };
 }
 
-export function getHeroMediaResponsiveSizes(image: HeroMediaDimensions) {
-  const { width, aspectRatio } = getHeroMediaDimensions(image);
-  const mobilePaddingRem = HERO_MEDIA_MOBILE_HORIZONTAL_PADDING_PX / 16;
-  const desktopPaddingRem = HERO_MEDIA_DESKTOP_HORIZONTAL_PADDING_PX / 16;
-  return `(max-width: ${HERO_MEDIA_BREAKPOINT_PX - 1}px) min(calc(100vw - ${mobilePaddingRem}rem), ${width}px, calc(${HERO_MAX_HEIGHT_DVH}dvh * ${aspectRatio})), min(calc(100vw - ${desktopPaddingRem}rem), ${HERO_MEDIA_MAX_WIDTH_PX}px, ${width}px, calc(${HERO_MAX_HEIGHT_DVH}dvh * ${aspectRatio}))`;
-}
-
-export function getHeroMediaPreviewSizes() {
-  return `(max-width: ${HERO_MEDIA_BREAKPOINT_PX - 1}px) 100vw, ${HERO_MEDIA_MAX_WIDTH_PX}px`;
-}
-
 export function getHeroMediaRenderedWidth(image: HeroMediaDimensions, viewport: { width: number; height: number }) {
   const { width, aspectRatio } = getHeroMediaDimensions(image);
   const horizontalPadding =

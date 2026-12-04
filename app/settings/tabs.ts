@@ -94,3 +94,33 @@ export function dropQueuedSettingsAddress() {
   stopWaiting?.();
   stopWaiting = null;
 }
+
+/*
+ * A section to bring into view, handed to the 设置 screen — the AI panel's settings button asks for
+ * 「彩彩 AI」. A hand-off rather than a `#fragment`: a push that changes only the fragment re-renders
+ * nothing here, and the screen is often already mounted when the button is pressed.
+ */
+let sectionRequest: string | null = null;
+const sectionListeners = new Set<() => void>();
+
+export function requestSettingsSection(section: string) {
+  sectionRequest = section;
+  for (const listener of sectionListeners) listener();
+}
+
+export function subscribeSettingsSection(listener: () => void) {
+  sectionListeners.add(listener);
+  return () => {
+    sectionListeners.delete(listener);
+  };
+}
+
+/** The section asked for, if any — a `useSyncExternalStore` source beside `subscribeSettingsSection`. */
+export function readSettingsSection(): string | null {
+  return sectionRequest;
+}
+
+/** Taken: a request places the section once, and the screen's own scroll takes it from there. */
+export function clearSettingsSection() {
+  sectionRequest = null;
+}

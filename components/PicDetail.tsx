@@ -83,9 +83,10 @@ import {
   seedImageDetail,
   subscribeImageDetail,
 } from '@/lib/detail';
-import { downloadCandidates, downloadOriginal } from '@/lib/download';
+import { downloadOriginal } from '@/lib/download';
 import { describeImage } from '@/lib/imageDescription';
-import { getRawImageUrl } from '@/lib/imageLoader';
+import { microImageSource } from '@/lib/mediaSize';
+import { useDetailImageSize, useDetailVideoSize } from '@/lib/mediaSizeStore';
 import { sourceLinksOf } from '@/lib/imageSources';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
 import { useDetailStep } from '@/lib/hero/useDetailStep';
@@ -112,7 +113,9 @@ import {
 import { heroProbeMark } from '@/lib/hero/probe';
 import { readToken, useEscapeBack, useHashEntityId, useSession, useStoredBoolean } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
-import { useOverlayLayer } from '@/lib/overlay';
+import { isImeEvent } from '@/lib/ime';
+import { useMounted, useOverlayLayer } from '@/lib/overlay';
+import { buildVideoSources, supportsWebmVideo } from '@/lib/videoFormat';
 import { SKIP, useResource } from '@/lib/resource';
 import { faveFolders, faveIds as faveIdsResource, translateSwitch } from '@/lib/resources';
 import { warmMarkdownDocument } from '@/components/MarkdownRenderer';
@@ -150,8 +153,8 @@ function warmLightbox() {
 type PicDetailProps = {
   presentation?: 'page' | 'overlay';
   /**
-   * A direct load's record, read on the server (`lib/detail.server.ts`) and already on the
-   * document's image line — `null` when that read did not land in time. Page presentation only.
+   * A direct load's record, read on the server (`lib/detail.server.ts`) — `null` when that read
+   * did not land in time. Page presentation only.
    */
   seed?: DetailSeed | null;
 };
@@ -463,7 +466,8 @@ export function DetailPageFallback() {
 export default function PicDetail({ presentation = 'page', seed = null }: PicDetailProps) {
   const params = useParams();
   const routeImageId = Number(params.id);
-  const targetCommentId = useHashEntityId('comment-');
+  const routePathname = typeof params.id === 'string' ? `/pic/${params.id}` : undefined;
+  const targetCommentId = useHashEntityId('comment-', routePathname);
   const [steppedForRoute, setSteppedForRoute] = useState<number | null>(null);
   const router = useRouter();
   const { openAuth } = useAuthModal();
@@ -566,9 +570,6 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const isHeroPreview = Boolean(
     heroSeed?.image.id === imageId && heroSeed.createdAt !== revealedHeroSeedAt && !previewFailed,
   );
-  // A Hero snapshot is already a confirmed navigation intent. Start the final
-  // request on the first route render; input activity only controls publishing.
-  const preloadFinal = Boolean(heroSeed);
   const finalReady = finalReadyId === imageId;
   const deferredBodyReady = deferredBodyId === imageId;
   const visibleTagLimits = visibleTags.imageId === imageId ? visibleTags : initialTagLimits(imageId);
@@ -769,10 +770,9 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     const token = session.token;
     if (!token || !record || recordedVisitRef.current === record.id) return;
     recordedVisitRef.current = record.id;
-    const reps = record.representations ?? {};
     void addBrowsingHistory(token, {
       image_id: record.id,
-      preview_url: getRawImageUrl(reps.thumb || reps.small || reps.large || record.view_url || ''),
+      preview_url: microImageSource(record),
       uploader: record.uploader || '匿名用户',
     }).catch(() => {});
   }, [record, session.token]);
@@ -1052,7 +1052,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   useEffect(() => {
     if (!replyTo || layered) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) setReplyTo(null);
+      if (event.key === 'Escape' && !event.defaultPrevented && !isImeEvent(event)) setReplyTo(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -1068,9 +1068,13 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   };
 
   // ---- The one-click image translation (decision 15) ----
-  const facts = image ? mediaFacts(image) : null;
-  /* The service keys its cache on the original's raw URL — the same string on every line. */
-  const translationSource = facts && !facts.isVideo && image?.view_url ? getRawImageUrl(image.view_url) : null;
+  const mounted = useMounted();
+  const detailSize = useDetailImageSize();
+  const detailVideoSize = useDetailVideoSize();
+  const preferWebm = !mounted || supportsWebmVideo();
+  const facts = image ? mediaFacts(image, { preferWebm, detailSize, detailVideoSize }) : null;
+  /* The service keys its cache on the original's canonical URL. */
+  const translationSource = facts && !facts.isVideo && image?.view_url ? image.view_url : null;
   const translationEnabled = useSyncExternalStore(
     (listener) => translateSwitch.subscribe({}, listener),
     () => translateSwitch.peek({}).data,
@@ -1222,14 +1226,8 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       showToast('原图下载失败', 'error', {
         action: {
           label: '在新标签页打开',
-          /* The visitor's own line first (review P3-O4): with an image line forced site-wide
-             the raw derpicdn address is the one this visitor cannot reach. */
-          onClick: () =>
-            window.open(
-              downloadCandidates(source.url)[0] ?? getRawImageUrl(source.url),
-              '_blank',
-              'noopener,noreferrer',
-            ),
+          /* Open the canonical original URL directly in a new tab on a fresh gesture. */
+          onClick: () => window.open(source.url, '_blank', 'noopener,noreferrer'),
         },
       });
     });
@@ -1268,15 +1266,20 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   // ---- Lightbox slides ----
   const lightboxSlides: PicLightboxSlide[] = [];
   if (image && facts?.fullSrc) {
-    const videoType = facts.format === 'webm' ? 'video/webm' : facts.format === 'mp4' ? 'video/mp4' : null;
-    if (facts.isVideo && videoType) {
-      lightboxSlides.push({
-        type: 'video' as const,
-        sources: [{ src: facts.fullSrc, type: videoType }],
-        autoPlay: true,
-        controls: true,
-        loop: true,
-      });
+    if (facts.isVideo) {
+      const sources = buildVideoSources(facts.fullSrc, facts.format, { preferWebm });
+      if (sources.length > 0) {
+        lightboxSlides.push({
+          type: 'video' as const,
+          sources,
+          poster: facts.videoPosterSrc ?? undefined,
+          autoPlay: true,
+          muted: true,
+          playsInline: true,
+          controls: true,
+          loop: true,
+        });
+      }
     } else {
       /* What is on screen: the translation while it is shown. */
       const translated = imageTranslation.shown ? imageTranslation.url : null;
@@ -1392,7 +1395,10 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
               defer
               className="os-detail-slot absolute inset-0 z-10 flex"
               viewportRef={overlayScrollerRef}
-              viewportClassName="image-detail-overlay-scroll main-scrollbar relative h-full w-full min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              viewportClassName={cn(
+                'image-detail-overlay-scroll main-scrollbar relative h-full w-full min-h-0 flex-1 overflow-y-auto overscroll-contain',
+                mobilePullDismiss && 'touch-pan-x touch-pan-y touch-pinch-zoom',
+              )}
             >
               <div
                 ref={overlayContentRef}
@@ -1488,6 +1494,9 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
      the full picture is decoded (a still — an animated thumbnail would restart the animation). */
   const directPreview = heroSeed ? undefined : detailStillPreview(image);
   const previewSrc = heroSeed?.previewSrc ?? directPreview;
+  const heroVideoPreviewSrc = heroSeed?.previewSrc || undefined;
+  const videoPreviewSrc = heroVideoPreviewSrc ?? (facts.isVideo ? (facts.videoPosterSrc ?? undefined) : undefined);
+  const videoPreviewKind: 'image' | 'video' = heroVideoPreviewSrc ? heroSeed!.mediaType : 'image';
   const canTranslate = Boolean(translationSource) && !translateOff;
   const detailSources = sourceLinksOf(image);
   const infoReady = bodyTailReady && !recordPending;
@@ -1546,13 +1555,14 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
               <DetailVideo
                 key={`${image.id}:${heroSeed?.createdAt ?? 0}`}
                 imageId={image.id}
-                previewSrc={heroSeed?.previewSrc}
-                previewKind={heroSeed?.mediaType}
+                previewSrc={videoPreviewSrc}
+                previewKind={videoPreviewKind}
+                posterSrc={facts.videoPosterSrc ?? undefined}
                 finalSrc={facts.videoSrc}
+                fallbackSrc={facts.videoFallbackSrc ?? undefined}
                 alt={describeImage(image)}
                 style={MEDIA_FILL}
                 heroActive={isHeroPreview}
-                preloadFinal={preloadFinal}
                 surfaceId={presentation === 'overlay' ? surfaceId : undefined}
                 onTargetChange={handleDetailTargetChange}
                 onPreviewReady={handlePreviewPaintable}
@@ -1571,7 +1581,6 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                 height={image.height}
                 style={MEDIA_FILL}
                 heroActive={isHeroPreview}
-                preloadFinal={preloadFinal}
                 surfaceId={presentation === 'overlay' ? surfaceId : undefined}
                 onTargetChange={handleDetailTargetChange}
                 onPreviewReady={handlePreviewPaintable}

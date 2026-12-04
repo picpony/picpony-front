@@ -26,6 +26,7 @@ import {
 import { apiErrorMessage, isAborted } from '@/lib/api/errors';
 import { readToken, writeDerpiApiKey, type StoredUserInfo } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
+import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
 import { getAssetUrl, validateImageFile } from '@/lib/utils';
 import ApiKeyDialog from './ApiKeyDialog';
@@ -191,8 +192,9 @@ function AccountSections({ account }: { account: Account }) {
   const upload = (kind: 'avatar' | 'banner') => async (blob: Blob) => {
     if (uploading) return;
     setUploading(kind);
-    const file = new File([blob], `${kind}.${blob.type === 'image/webp' ? 'webp' : 'jpg'}`, {
-      type: blob.type,
+    const ext = blob.type === 'image/webp' ? 'webp' : blob.type === 'image/png' ? 'png' : 'jpg';
+    const file = new File([blob], `${kind}.${ext}`, {
+      type: blob.type || (ext === 'jpg' ? 'image/jpeg' : `image/${ext}`),
     });
     try {
       const data = await (kind === 'avatar' ? uploadAvatar(token, file) : uploadBanner(token, file));
@@ -322,7 +324,7 @@ function AccountSections({ account }: { account: Account }) {
                     src={getAssetUrl(banner)}
                     alt="主页横幅"
                     fill
-                    sizes="128px"
+                    sizes={MEDIA_SIZES.accountPreview}
                     className="object-cover"
                   />
                 </div>

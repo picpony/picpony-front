@@ -8,7 +8,7 @@ import { loadTsModule } from '../helpers/vmLoader.mjs';
 requireTypeStripping('uploadRecovery.test');
 
 const env = installBrowserEnv({
-  routePolicy: { api: 'direct', image: 'direct' },
+  routePolicy: { api: 'direct' },
 });
 
 const upload = await import('@/lib/api/upload.ts');

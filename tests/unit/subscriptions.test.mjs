@@ -16,7 +16,7 @@ requireTypeStripping('subscriptions.test');
 
 const env = installBrowserEnv({
   sessionStorage: true,
-  routePolicy: { api: 'direct', image: 'direct' },
+  routePolicy: { api: 'direct' },
 });
 
 /** Derpibooru's tags, as the stub answers them: name → record. */
@@ -367,7 +367,7 @@ test('a rate limit surfaces as itself, not as a missing tag', async () => {
   const error = await api.lookupDerpiTag('fluttershy').catch((caught) => caught);
   assert.equal(apiErrorStatus(error), 429);
   assert.equal(error.notFound, false);
-  assert.equal(derpiCalls().length, 1, 'a 429 is not failed over to another line');
+  assert.equal(derpiCalls().length, 1, 'a 429 is not retried');
 });
 
 test('Philomena’s slugs, as a tag’s aliases are listed', () => {

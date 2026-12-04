@@ -9,7 +9,7 @@ requireTypeStripping('faveRecovery.test');
 let clipboard = [];
 let clipboardFails = false;
 const env = installBrowserEnv({
-  routePolicy: { api: 'direct', image: 'direct' },
+  routePolicy: { api: 'direct' },
   window: {
     location: { origin: 'https://fixture.invalid' },
     isSecureContext: true,
@@ -499,10 +499,9 @@ test('an acknowledged response for an old session cannot expire another account�
   assert.equal(expired.mock.callCount(), 0);
 });
 
-test('download skips unreachable lines, rejects error pages and empty bodies, and makes a readable partial ZIP', async () => {
+test('download rejects error pages and empty bodies, and makes a readable partial ZIP', async () => {
   const media = new Uint8Array([137, 80, 78, 71, 9]);
   answer = (_a, _b, u) => {
-    if (u.searchParams.has('_t')) return new Response(media, { headers: { 'content-type': 'image/png' } });
     if (u.pathname.includes('/2/'))
       return new Response('<html>blocked</html>', { headers: { 'content-type': 'text/html' } });
     if (u.pathname.includes('/3/')) return new Response('', { headers: { 'content-type': 'image/png' } });
@@ -517,7 +516,7 @@ test('download skips unreachable lines, rejects error pages and empty bodies, an
   assert.equal(result.packed, 2);
   assert.equal(result.failed, 2);
   assert.equal(result.cancelled, false);
-  assert.equal(sent.filter((r) => r.target.searchParams.has('_t')).length, 1);
+  assert.equal(sent.length, 4);
   assert.deepEqual(progress.at(-1), [4, 2, 4]);
   const parsed = await readZipBlob(result.archive);
   assert.deepEqual(parsed.namelist, ['full.png', 'full_2.png']);
@@ -546,14 +545,19 @@ test('zero successes never produce a ZIP, empty selection does not fetch, and ca
   );
 });
 
-test('unreachable worker probes do not discard a readable direct line', async () => {
+test('batch downloads resolve canonical originals directly from full or view_url', async () => {
+  const raw = 'https://derpicdn.net/img/view/2024/1/1/1.png';
+  const fetched = [];
   answer = (_a, _b, u) => {
-    if (u.hostname !== 'derpicdn.net') throw new TypeError('CORS');
-    return new Response('ok');
+    fetched.push(u.href);
+    return new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/png' } });
   };
-  assert.deepEqual(await download.probeLines(['worker', 'direct']), ['direct']);
-  assert.deepEqual(download.linesFor('picpony'), ['worker', 'direct']);
-  assert.deepEqual(download.linesFor('cdn'), ['direct', 'worker']);
+  const outcome = await download.packFavourites([
+    { id: 1, view_url: raw, representations: {} },
+    { id: 2, view_url: '', representations: { full: raw } },
+  ]);
+  assert.equal(outcome.packed, 2);
+  assert.deepEqual(fetched, [raw, raw]);
 });
 
 test('a folder link is the backend’s short link to the owner’s id, made signed in (the share counts there)', async () => {
@@ -598,18 +602,15 @@ test('shared privacy transport failures stay failures instead of masquerading as
   }
 });
 
-test('a dead probe orders the lines and never empties them: the batch still fetches every picture (G3-008)', async () => {
+test('packFavourites fetches every picture directly without pre-flight line probes (G3-008)', async () => {
   const media = new Uint8Array([137, 80, 78, 71, 7]);
-  answer = (_a, _b, u) =>
-    u.searchParams.has('_t')
-      ? new Response('gone', { status: 404 })
-      : new Response(media, { headers: { 'content-type': 'image/png' } });
-  assert.deepEqual(await download.batchLines(), ['direct']);
+  answer = () => new Response(media, { headers: { 'content-type': 'image/png' } });
   sent = [];
   const result = await download.packFavourites([picture(1), picture(2)]);
   assert.equal(result.packed, 2);
   assert.equal(result.failed, 0);
-  assert.equal(sent.filter((r) => !r.target.searchParams.has('_t')).length, 2);
+  assert.equal(sent.length, 2);
+  assert.ok(sent.every((r) => r.target.hostname === 'derpicdn.net'));
 });
 
 test('下载全部 packs a page an archive, hands each over as it is finished and names them 1of3 (G3-013)', async () => {
@@ -637,7 +638,7 @@ test('下载全部 packs a page an archive, hands each over as it is finished an
     progress.every(([done], at) => at === 0 || done > progress[at - 1][0]),
     'progress counts across the batch',
   );
-  assert.equal(sent.filter((r) => r.target.searchParams.has('_t')).length, 1, 'one probe for the whole batch');
+  assert.equal(sent.length, total, 'every picture fetched directly with no pre-flight probe');
   const parsed = await readZipBlob(handed[0].archive);
   assert.equal(parsed.namelist.length, download.ARCHIVE_LIMIT);
   assert.equal(download.archiveName(1700000000000, 1, 3), 'picpony_batch_1700000000000_1of3.zip');

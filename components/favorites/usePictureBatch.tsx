@@ -20,9 +20,10 @@ import {
   transferFromPrivacy,
   transferPictures,
 } from '@/lib/favoritesActions';
-import { archiveName, packArchives, packedSentence, originalUrl, saveArchive } from '@/lib/favoritesDownload';
+import { archiveName, packArchives, packedSentence, saveArchive } from '@/lib/favoritesDownload';
 import { addPrivacyPictures, reloadPrivacy, removeFromPrivacy, restoreToPrivacy } from '@/lib/favoritesPrivacy';
 import { readToken } from '@/lib/hooks';
+import { originalMediaSource } from '@/lib/mediaSize';
 import { useSyncedSetting } from '@/lib/settingsSync';
 import type { PonyImage } from '@/lib/types/image';
 import ProgressDialog, { completeProgress, progressLanding, runSummary, type ProgressState } from './ProgressDialog';
@@ -322,7 +323,7 @@ export function usePictureBatch({
       const controller = begin('正在下载', '正在下载', 1, false);
       if (!controller) return;
       const outcome = await settled(
-        downloadOriginal({ id: image.id, url: originalUrl(image), format: image.format }, controller.signal),
+        downloadOriginal({ id: image.id, url: originalMediaSource(image), format: image.format }, controller.signal),
       );
       await end(controller, null);
       if (readToken() !== token || controller.signal.aborted) return;

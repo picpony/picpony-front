@@ -13,9 +13,10 @@ import {
   type PublicBlacklistPage,
 } from '@/lib/blockFilters';
 import { BLOCK_FILTERS_CACHE_TAG, PUBLIC_BLACKLIST_CACHE_TAG, setRequestBootstrap } from '@/lib/blockFilters.server';
-import { setRequestRoutePolicy } from '@/lib/imageLine.server';
-import type { MaintenanceState } from '@/lib/maintenance.server';
 import type { InlineRoutePolicy } from '@/lib/route.server';
+import type { MaintenanceState } from '@/lib/types/site';
+
+export type { MaintenanceState };
 
 /**
  * Consolidated SSR public startup read (`GET /api/v1/bootstrap`, `site::bootstrap`): fetches
@@ -33,13 +34,16 @@ const DEV_PREVIEW_COOKIE = 'devMaintenancePreview';
 const UPSTREAM_ORIGIN = upstreamOrigin();
 
 const OPEN_MAINTENANCE: MaintenanceState = { active: false, message: '' };
+/**
+ * Inlined when SSR `/bootstrap` fails: empty `api` tells `adoptInlinePolicy()` to fall back to
+ * `loadRoutePolicy()`, and omitting `blockFilters`/`blacklist` ensures the browser fetches the
+ * live public rules and blacklist rather than treating built-in defaults as authoritative
+ * (`currentBlockFilters()` and `currentPublicBlacklist()` still return defaults before they land).
+ */
 const FALLBACK_ROUTE_POLICY: InlineRoutePolicy = {
   api: '',
-  image: 'auto',
   thirdPartyUrl: '',
   thirdPartyPassApiKey: false,
-  blockFilters: DEFAULT_BLOCK_FILTERS,
-  blacklist: [],
 };
 
 export interface SiteBootstrap {
@@ -53,7 +57,6 @@ interface RawBootstrap {
   routing_policy?: {
     policy?: {
       api_policy?: unknown;
-      media_policy?: unknown;
       third_party_url?: unknown;
       third_party_pass_api_key?: unknown;
     };
@@ -148,7 +151,7 @@ async function fetchSiteBootstrapRaw(): Promise<SiteBootstrap | null> {
     if (!res.ok) return null;
     const raw = (await res.json()) as RawBootstrap;
     const policy = raw?.routing_policy?.policy;
-    if (!policy || typeof policy.api_policy !== 'string' || typeof policy.media_policy !== 'string') {
+    if (!policy || typeof policy.api_policy !== 'string') {
       return null;
     }
     const maint = raw?.maintenance;
@@ -176,7 +179,6 @@ async function fetchSiteBootstrapRaw(): Promise<SiteBootstrap | null> {
       : { active: false, message: '' };
     const routePolicy: InlineRoutePolicy = {
       api: policy.api_policy,
-      image: policy.media_policy,
       thirdPartyUrl: typeof policy.third_party_url === 'string' ? policy.third_party_url : '',
       thirdPartyPassApiKey: policy.third_party_pass_api_key === true,
       blockFilters,
@@ -193,7 +195,7 @@ export async function readSiteBootstrap(): Promise<{
   maintenance: MaintenanceState;
 }> {
   /* Register the shared promises synchronously before awaiting so parallel server children
-     (`readRoutePolicyOnce`, `readBlockFilters`, `readPublicBlacklist`) attach to this single read
+     (`readBlockFilters`, `readPublicBlacklist`) attach to this single read
      instead of launching separate requests, including fail-open defaults on upstream outage. */
   const rawPromise = fetchSiteBootstrapRaw();
   setRequestBootstrap(
@@ -203,7 +205,6 @@ export async function readSiteBootstrap(): Promise<{
         : { blockFilters: DEFAULT_BLOCK_FILTERS, blacklist: [] },
     ),
   );
-  setRequestRoutePolicy(rawPromise.then((boot) => boot?.routePolicy ?? FALLBACK_ROUTE_POLICY));
 
   const [devOverride, boot] = await Promise.all([readDevMaintenanceOverride(), rawPromise]);
   if (boot) {

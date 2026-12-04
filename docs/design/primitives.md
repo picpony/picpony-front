@@ -119,7 +119,7 @@ Pressed corners take precedence over hover and remain unchanged when a held poin
 
 A loading Button/IconButton keeps its footprint, material and focus. It uses `aria-disabled`, `aria-busy` and blocked activation; native `disabled` is for unavailable controls. Loading wins when both props are set. Spinners inherit the intended ink without moving the label.
 
-Spinner takes `tone="primary"`, `"on-primary"` or `"inherit"`. Its primary ink is `primary-ink`, not the pale primary fill.
+Spinner takes `tone="primary"`, `"on-primary"` or `"inherit"`. Its primary ink is `primary-ink`, not the pale primary fill, and its optional `track` renders only for `tone="primary"` (`secondary-container`).
 
 Use `ICON` for standalone icons. Button and Badge size their own icon slots. Delete uses `MdDeleteOutline`; repeated row deletes use `danger-quiet`. Navigation rows use the outlined glyph at rest and the filled glyph on the active row (`MdOutlineHome` / `MdHome`). Pick a pair whose paths actually differ: `storefront`, `edit_note` and `rss_feed` are ink-identical in both Material Icons sets, and the magnifier has no filled form.
 
@@ -286,6 +286,8 @@ Content inserted above masonry must compensate only actual offset movement; brow
 
 `Collapse` owns its layout and opacity transitions on the `list` category. Closing always hides and inerts its contents; an explicit `inert` or `aria-hidden` also applies while open. Its child controls retain their own feedback category.
 
+A panel that mounts already open does not animate unless it carries `data-collapse-enter`: the banner announcement rows arrive from the closed pose through `@starting-style`, and an engine without it paints the row open at once. The dev banner is rendered open on the server and must not carry it, so a cold load does not move the chrome. A caller that drops a closing panel does so on its transition end, never on the state change.
+
 ### Removal and focus
 
 PresenceList snapshots focus before the removal commit on every tier.
@@ -297,13 +299,13 @@ PresenceList snapshots focus before the removal commit on every tier.
 - Preserve newer user focus over later dialog restoration.
 - PresenceBlock also accepts a fallback. Last-row removal, clear and undo must provide their landing in the relevant commit.
 
-DataTable owns its subgrid presence. It shares one column grid, switches to labelled pairs by container width, keeps departing rows in flow and holds an auto-track width until list replacement. Pass `listKey` from `usePagedRows` / `useShownListKey` so paging replaces rows rather than treating them as individual deletions, and pass `surface="dialog"` when hosted inside a modal.
+DataTable owns its subgrid presence. It shares one column grid, switches to labelled pairs by container width, keeps departing rows in flow and holds an auto-track width until list replacement. Its named `table` query container (`.m3-table-container`) is declared only under `@supports (grid-template-columns: subgrid)`, so Chrome 109–116 stay in the labelled narrow card-row layout. Pass `listKey` from `usePagedRows` / `useShownListKey` so paging replaces rows rather than treating them as individual deletions, and pass `surface="dialog"` when hosted inside a modal.
 
 ## Tooltips and action feedback
 
 IconButton derives its tooltip from its accessible label; other elements use `useTooltip`. Keep one bubble, hoverable under a pointer, and preserve the touch long-press cancellation/click-suppression rules. Links retain their native long-press menu.
 
-The first portal appearance uses `@starting-style`; later transitions reverse from the current pose. Native `title` is only a supplementary hint on text already shown, such as a truncated name.
+The first portal appearance uses `@starting-style` (falling back to a pre-paint closed pose when `CSSStartingStyleRule` is absent; see [Browser compatibility](../motion-system.md#browser-compatibility)); later transitions reverse from the current pose. Native `title` is only a supplementary hint on text already shown, such as a truncated name.
 
 Press feedback is `data-ripple` plus `state-layer`. Touch waits for the tap timeout, quick taps flush it and scrolling cancels it. Use an inner ripple host where clipping would otherwise remove the hit region.
 

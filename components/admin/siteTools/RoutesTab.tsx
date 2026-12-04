@@ -2,7 +2,7 @@
 
 import { applySavedRoutePolicy } from '@/lib/route';
 import * as api from '@/lib/api/adminSiteTools';
-import { apiRouteFields, imageRouteFields, fieldsPayload, routePayload } from '@/lib/adminSiteTools/model';
+import { apiRouteFields, routePayload } from '@/lib/adminSiteTools/model';
 import type { SiteStatusResponse } from '@/lib/types/site';
 import SectionHeading from '@/components/SectionHeading';
 import { AdminNote } from '../AdminForm';
@@ -17,10 +17,10 @@ const POLICY_LABELS = Object.fromEntries((apiRouteFields[0].options ?? []).map((
 const HISTORY_SHOWN = 5;
 
 /**
- * 全站线路: the one stored line every browser applies (`GET /routing-policy`), which the relay's
- * origin alert also switches to a third-party candidate and back. Both editors read the stored
- * value (`GET /admin/api-route-policy`, `/admin/image-route-policy`), and a save is applied to this
- * browser at once from the answer (its `global_*` keys are the patch `applySavedRoutePolicy` takes).
+ * 全站线路: the stored API line every browser applies (`GET /routing-policy`), which the relay's
+ * origin alert also switches to a third-party candidate and back (`GET /admin/api-route-policy`).
+ * A save is applied to this browser at once from the answer (its `global_*` keys are the patch
+ * `applySavedRoutePolicy` takes).
  */
 function RoutesTab({ token }: AdminPanelProps) {
   const routes = useAdminQuery(routesQuery, token);
@@ -34,7 +34,7 @@ function RoutesTab({ token }: AdminPanelProps) {
     <div className="space-y-6">
       <SectionHeader section="routes" onRefresh={routes.refresh} isLoading={routes.refreshing} />
       <AdminNote>
-        所有访客与用户按此线路访问图库与图片；原站异常时将自动切换至可用的第三方候选地址，恢复后切回原线路。
+        所有访客与用户按此线路访问图库 API；原站异常时将自动切换至可用的第三方候选地址，恢复后切回原线路。
       </AdminNote>
       <ReadState
         title="全站线路加载失败"
@@ -65,16 +65,6 @@ function RoutesTab({ token }: AdminPanelProps) {
                 </AdminNote>
               )}
             </ConfigEditor>
-            <ConfigEditor
-              title="图片线路"
-              token={token}
-              initial={data.image}
-              fields={imageRouteFields}
-              validate={(v) => fieldsPayload(imageRouteFields, v)}
-              save={(v) => api.saveImageRoute(token, v)}
-              refresh={applied}
-              confirmation={() => '确定要修改全站图片线路吗？所有访客与用户都会受此规则影响。'}
-            />
             {data.history.length > 0 && (
               <section className="space-y-4" aria-labelledby="admin-route-history-heading">
                 <SectionHeading as="h3" id="admin-route-history-heading">

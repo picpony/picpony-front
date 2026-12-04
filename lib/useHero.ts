@@ -152,14 +152,12 @@ const LOCATION_NAVIGATION: HeroNavigation = {
 export function useHeroLink<T extends HTMLElement>({
   image,
   sourceRef,
-  previewSrc,
   canAnimate,
   kind,
   onActivate,
 }: {
   image: ImagePreview | null;
   sourceRef: RefObject<T | null>;
-  previewSrc: string;
   canAnimate: boolean;
   kind: HeroLinkKind;
   /**
@@ -254,7 +252,7 @@ export function useHeroLink<T extends HTMLElement>({
     clearPrepared();
     cancelFrameWarmRef.current?.();
     cancelFrameWarmRef.current = null;
-    const snapshot = heroEngine.prepareImageHero(image, sourceRef.current, canAnimate, previewSrc);
+    const snapshot = heroEngine.prepareImageHero(image, sourceRef.current, canAnimate);
     preparedRef.current = snapshot;
     if (snapshot) {
       expiryTimerRef.current = window.setTimeout(() => {
@@ -263,7 +261,7 @@ export function useHeroLink<T extends HTMLElement>({
       }, SNAPSHOT_REUSE_MS + 100);
     }
     return snapshot;
-  }, [canAnimate, clearPrepared, image, previewSrc, sourceRef]);
+  }, [canAnimate, clearPrepared, image, sourceRef]);
 
   const takePrepared = useCallback(() => {
     const cached = preparedRef.current;

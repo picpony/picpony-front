@@ -21,7 +21,7 @@ export function subscribeSavedSiteStatus(listener: () => void): () => void {
  * whitelisted fields are published: no provider URL, credential, permission or other private data.
  * They keep a cached Back navigation from reinstalling old server props; a new document starts
  * with its server answer (`app/search/semantic.server.ts` reads `GET /semantic-searches/settings`,
- * `lib/maintenance.server.ts` the maintenance status). No storage or polling.
+ * `lib/bootstrap.server.ts` the maintenance status). No storage or polling.
  * Call only after an accepted, session-checked mutation.
  */
 export function publishSavedSiteStatus(patch: SavedSiteStatusPatch): void {

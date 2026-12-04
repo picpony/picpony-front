@@ -1,4 +1,4 @@
-import { apiRequest } from './http';
+import { API_V1, apiRequest, supportsFetchKeepalive } from './http';
 
 /**
  * Anonymous visit counting: `POST /api/v1/site-visits {visitor_id, path?}` → 204
@@ -14,9 +14,20 @@ const TRACK_TIMEOUT_MS = 5000;
 
 /** Fire and forget: resolves once the request settled, and never rejects. */
 export async function trackVisitor(visitorId: string, path: string): Promise<void> {
+  const payload = { visitor_id: visitorId, path };
+  /* Firefox 115–132 ignore `fetch(..., { keepalive: true })` on unload; `sendBeacon` delivers
+     the same unauthenticated same-origin JSON `POST` reliably across page teardown. */
+  if (!supportsFetchKeepalive() && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+    try {
+      const body = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+      if (navigator.sendBeacon(`${API_V1}/site-visits`, body)) return;
+    } catch {
+      /* Fall back to fetch below if sendBeacon is unavailable or refuses the payload. */
+    }
+  }
   try {
     const response = await apiRequest('POST', '/site-visits', {
-      json: { visitor_id: visitorId, path },
+      json: payload,
       keepalive: true,
       cache: 'no-store',
       timeoutMs: TRACK_TIMEOUT_MS,

@@ -18,13 +18,12 @@ import {
   MdMenu,
   MdSearch,
   MdNotifications,
-  MdDarkMode,
-  MdLightMode,
   MdPhotoLibrary,
   MdOutlinePhotoLibrary,
   MdForum,
   MdOutlineForum,
 } from '@/components/icons/shell';
+import { SchemeGlyph } from '@/components/icons/SchemeGlyph';
 
 import dynamic from 'next/dynamic';
 import { ICON } from '@/lib/icons';
@@ -34,6 +33,7 @@ import Avatar from './Avatar';
 import { CountBadge } from './Badge';
 import DevBanner from './DevBanner';
 import OfflineBanner from './OfflineBanner';
+import BannerAnnouncementBar from './BannerAnnouncementBar';
 import CompanionHost from './mascot/CompanionHost';
 import { MaintenanceNotice, useStaleStaffHintCleanup } from './MaintenanceScreen';
 import SidebarNav from './SidebarNav';
@@ -110,8 +110,7 @@ import {
   useMediaQuery,
   useSession,
 } from '@/lib/hooks';
-import { ensureRoutePolicy, setLineNotifier } from '@/lib/route';
-import { showToast } from '@/components/Toast';
+import { ensureRoutePolicy } from '@/lib/route';
 import { cn, runWhenIdle } from '@/lib/utils';
 import { COOKIE_KEYS, LS_KEYS, MEDIA } from '@/lib/constants';
 import { hasModalLayer, skipCoveredTabStops, useOverlayLayer, useScrollLock } from '@/lib/overlay';
@@ -194,7 +193,6 @@ interface UserInfo {
   role: string;
   token: string;
   level?: number;
-  upstream_identity?: { id: number; name: string } | null;
 }
 
 const COOKIE_MAX_AGE = 365 * 24 * 60 * 60;
@@ -487,9 +485,9 @@ export default function AppLayout({
   const schemeSetting = useSchemeSetting();
   const scheme = useScheme(initialScheme);
   const nextScheme: ColorScheme = scheme === 'dark' ? 'light' : 'dark';
-  /* The glyph turns only in answer to a press — never on a load or on a change made from
-     /settings. `swapTo` is the scheme a press asked for; the glyph animates while it is the
-     one shown, and the record is dropped once the scheme moves on. */
+  /* The reduced tier's glyph turns only in answer to a press — never on a load or on a change
+     made from /settings. `swapTo` is the scheme a press asked for; the glyph animates while it is
+     the one shown, and the record is dropped once the scheme moves on. */
   const [swapTo, setSwapTo] = useState<ColorScheme | null>(null);
   const [shownScheme, setShownScheme] = useState(scheme);
   if (shownScheme !== scheme) {
@@ -771,12 +769,8 @@ export default function AppLayout({
      (see `recoverCustomPalette`); nothing happens, and nothing loads, otherwise. */
   useEffect(() => recoverCustomPalette(), []);
 
-  /* The request line's two shell-level chores: `setLineNotifier` is a seam (a line that
-     switches under you has to say so, but `lib/route.ts` must not reach into
-     `components/`), and `ensureRoutePolicy` is kicked here only to overlap the fetch
-     with the first render. */
+  /* Kick `ensureRoutePolicy` from the shell so any fallback fetch overlaps the first render. */
   useEffect(() => {
-    setLineNotifier((message, tone) => showToast(message, tone));
     void ensureRoutePolicy();
   }, []);
 
@@ -1156,10 +1150,11 @@ export default function AppLayout({
               }
               className="ml-1 touch-size"
               icon={
-                <span ref={themeIconRef} key={scheme} className={cn('block', swapTo === scheme && 'animate-icon-swap')}>
-                  {/* The glyph shows the scheme you are *in*, not the one you would switch
-                      to — matching the label beside it. */}
-                  {scheme === 'dark' ? <MdDarkMode size={ICON.standard} /> : <MdLightMode size={ICON.standard} />}
+                /* The glyph shows the scheme you are *in*, not the one you would switch
+                   to — matching the label beside it. It morphs between the two, so the
+                   span only has to stay the box the theme wipe grows out of. */
+                <span ref={themeIconRef} className="block">
+                  <SchemeGlyph scheme={scheme} size={ICON.standard} swapTo={swapTo} />
                 </span>
               }
             />
@@ -1192,6 +1187,7 @@ export default function AppLayout({
               {messagesTooltip}
             </span>
           </header>
+          <BannerAnnouncementBar inert={chromeInert} />
           {maintenance && <MaintenanceNotice inert={chromeInert} />}
           <OfflineBanner inert={chromeInert} />
         </div>
@@ -1307,14 +1303,6 @@ export default function AppLayout({
                         <Badge tone="primary" size="sm">
                           Lv.{userInfo.level ?? '?'}
                         </Badge>
-                        {userInfo.upstream_identity?.name && (
-                          <span
-                            className="text-label-s text-success min-w-0 flex-1 truncate"
-                            title={userInfo.upstream_identity.name}
-                          >
-                            ✓ {userInfo.upstream_identity.name}
-                          </span>
-                        )}
                       </div>
                     </div>
                   </Link>
@@ -1470,6 +1458,16 @@ export default function AppLayout({
                       <div className="text-body-s">
                         <p>© 2026 PicPony. All rights reserved. @黄昏夜雨</p>
                         <p>本站为 Derpibooru 第三方镜像站点</p>
+                        <p>
+                          <a
+                            href="https://github.com/picpony"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="touch-target rounded-xs transition-ui focus-visible:outline-hidden hover:text-on-surface hover:underline focus-visible:ring-2 focus-ring"
+                          >
+                            在 GitHub 查看源代码
+                          </a>
+                        </p>
                       </div>
                     </footer>
                   </div>

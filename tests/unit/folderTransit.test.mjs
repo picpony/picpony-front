@@ -41,7 +41,7 @@ env.root.dataset.motion = 'standard';
 const route = await import('@/lib/routeContainerPlay.ts');
 const transit = await import('@/lib/folderTransit.ts');
 const loadedImages = await import('@/lib/loadedImages.ts');
-const imageLoader = await import('@/lib/imageLoader.ts');
+const mediaSize = await import('@/lib/mediaSize.ts');
 const { MASONRY_CARD_SIZES } = await import('@/lib/masonry.ts');
 const { setHeroBusyCheck } = await import('@/lib/appScroller.ts');
 const pageTransit = await import('@/lib/pageTransit.ts');
@@ -312,37 +312,29 @@ test('a press on a card, and the page left for its list, tell that one route cha
   );
 });
 
-test('loadedImages maps canonical requests to the winning currentSrc, scopes forced lines and evicts on error', () => {
+test('loadedImages maps canonical requests to the winning currentSrc and evicts on error', () => {
   loadedImages.clearLoadedImages();
   const raw = 'https://derpicdn.net/img/2026/1/1/4001/medium.png';
   const prodKey = loadedImages.loadedImageKey(raw, true, { quality: 82, sizes: MASONRY_CARD_SIZES });
   const sameProdKey = loadedImages.loadedImageKey(raw, true, { quality: 82, sizes: MASONRY_CARD_SIZES });
   const diffQualityKey = loadedImages.loadedImageKey(raw, true, { quality: 88, sizes: MASONRY_CARD_SIZES });
-  const forcedKey = loadedImages.loadedImageKey(raw, true, {
-    quality: 82,
-    sizes: MASONRY_CARD_SIZES,
-    forcedLine: 'cdn',
-  });
   const directKey = loadedImages.loadedImageKey(raw, false, { quality: 82, sizes: MASONRY_CARD_SIZES });
   const directNoSizesKey = loadedImages.loadedImageKey(raw, false);
-  const directThumbKey = loadedImages.loadedImageKey(raw, false, { proxyThumb: true });
 
   assert.equal(prodKey, sameProdKey, 'identical optimized params share one cache key');
   assert.notEqual(prodKey, diffQualityKey, 'different optimizer quality gets its own key');
-  assert.notEqual(prodKey, forcedKey, 'forced image line gets its own scoped key');
   assert.equal(directKey, directNoSizesKey, 'direct/unoptimized keys depend on the raw URL alone');
-  assert.notEqual(directKey, directThumbKey, 'proxyThumb gets its own key');
+  assert.notEqual(prodKey, directKey, 'optimized and direct modes get separate keys');
   assert.equal(loadedImages.loadedImageKey('data:image/png;base64,AAA', false), '');
   assert.equal(loadedImages.loadedImageKey('blob:https://example.test/1', false), '');
   assert.equal(loadedImages.getLoadedImageSrc(prodKey), undefined);
 
-  // Whether the optimizer or a fallback rung won, the canonical key records that exact currentSrc.
+  // Whether the optimizer or a direct fallback won, the canonical key records that exact currentSrc.
   loadedImages.rememberLoadedImageSrc(prodKey, '/_next/image?url=x&w=640&q=82', 640, 480);
   assert.equal(loadedImages.getLoadedImageSrc(prodKey), '/_next/image?url=x&w=640&q=82');
 
-  const fallbackUrl = `https://wsrv.nl/?url=${encodeURIComponent(raw)}`;
-  loadedImages.rememberLoadedImageSrc(prodKey, fallbackUrl, 800, 600);
-  assert.equal(loadedImages.getLoadedImageSrc(prodKey), fallbackUrl);
+  loadedImages.rememberLoadedImageSrc(prodKey, raw, 800, 600);
+  assert.equal(loadedImages.getLoadedImageSrc(prodKey), raw);
 
   // Zero-dimension or empty records are ignored.
   const emptyKey = loadedImages.loadedImageKey('https://derpicdn.net/empty.png', false);
@@ -355,7 +347,7 @@ test('loadedImages maps canonical requests to the winning currentSrc, scopes for
   loadedImages.clearLoadedImages();
 });
 
-test('cardImageSource selects identical still and animated renditions for FolderCard and ImageCard', () => {
+test('galleryImageSource selects identical still and animated renditions for FolderCard and ImageCard', () => {
   const gif = {
     format: 'gif',
     animated: true,
@@ -368,14 +360,14 @@ test('cardImageSource selects identical still and animated renditions for Folder
       medium: 'https://derpicdn.net/gif/medium.gif',
     },
   };
-  assert.equal(imageLoader.isAnimatedImage(gif), true);
+  assert.equal(mediaSize.isAnimatedImage(gif), true);
   assert.equal(
-    imageLoader.cardImageSource(gif, { animated: true, targetWidth: 300 }),
+    mediaSize.galleryImageSource(gif, { animated: true, targetWidth: 300 }),
     gif.representations.small,
     'animated GIF picks the same card-sized rendition on both FolderCard and ImageCard',
   );
   assert.equal(
-    imageLoader.cardImageSource(gif, { animated: true, targetWidth: 500 }),
+    mediaSize.galleryImageSource(gif, { animated: true, targetWidth: 500 }),
     gif.representations.medium,
     'high-density animated GIF upgrades to medium consistently',
   );
@@ -391,9 +383,9 @@ test('cardImageSource selects identical still and animated renditions for Folder
       medium: 'https://derpicdn.net/anim/medium.webp',
     },
   };
-  assert.equal(imageLoader.isAnimatedImage(animatedWebp), true);
+  assert.equal(mediaSize.isAnimatedImage(animatedWebp), true);
   assert.equal(
-    imageLoader.cardImageSource(animatedWebp, { animated: true, targetWidth: 300 }),
+    mediaSize.galleryImageSource(animatedWebp, { animated: true, targetWidth: 300 }),
     animatedWebp.representations.small,
   );
 
@@ -406,14 +398,14 @@ test('cardImageSource selects identical still and animated renditions for Folder
       medium: 'https://derpicdn.net/still/medium.png',
     },
   };
-  assert.equal(imageLoader.isAnimatedImage(stillPng), false);
+  assert.equal(mediaSize.isAnimatedImage(stillPng), false);
   assert.equal(
-    imageLoader.cardImageSource(stillPng, { animated: false, targetWidth: 300 }),
+    mediaSize.galleryImageSource(stillPng, { animated: false, targetWidth: 300 }),
     stillPng.representations.medium,
   );
 
   const video = { format: 'webm', animated: true, representations: { medium: 'https://derpicdn.net/v.webm' } };
-  assert.equal(imageLoader.isAnimatedImage(video), false);
+  assert.equal(mediaSize.isAnimatedImage(video), false);
 });
 
 test('rememberFolderOrigin and rememberFolderReturn capture live decoded cover metadata before unmount', () => {

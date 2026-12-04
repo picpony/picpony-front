@@ -9,7 +9,7 @@ import { upstreamOrigin } from '@/lib/upstream.server';
  * so there is no cache-partitioning question and no way for one visitor's answer to reach
  * another.
  *
- * Named `.server.ts` and never imported from a client component, per the `lib/route.server.ts`
+ * Named `.server.ts` and never imported from a client component, per the `lib/bootstrap.server.ts`
  * convention (`server-only` is not a dependency here). Its rules apply verbatim:
  *
  * - **It may not slow the document down.** Bounded by a timeout, and `null` rather than a throw:
@@ -23,7 +23,7 @@ import { upstreamOrigin } from '@/lib/upstream.server';
  */
 
 /**
- * How long the document may wait. Longer than `lib/route.server.ts`'s 1500ms — a missing roster
+ * How long the document may wait. Longer than `lib/bootstrap.server.ts`'s 1500ms — a missing roster
  * falls back to a skeleton plus a client fetch, which is more visible than a missing route
  * policy — but short enough that a wedged upstream cannot hold the document; the cache below
  * means only the first request in each window can ever pay it.

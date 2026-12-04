@@ -8,6 +8,7 @@ import Skeleton from '@/components/Skeleton';
 import { ICON } from '@/lib/icons';
 import { formatBytes, formatCompactDateTime, formatDate, formatDateTime } from '@/lib/format';
 import { describeImage } from '@/lib/imageDescription';
+import { imageFormatOf } from '@/lib/mediaSize';
 import { useNow } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { useTooltip } from '@/components/Tooltip';
@@ -31,8 +32,8 @@ type DetailHeaderProps = {
 };
 
 function getImageFormat(image: ImagePreview) {
-  const source = image.format || (image.representations?.full || image.view_url || '').split(/[?#]/)[0];
-  return source.split('.').pop()?.toUpperCase() || '未知';
+  const format = imageFormatOf(image);
+  return format === 'UNKNOWN' ? '未知' : format;
 }
 
 /** A value the row has; otherwise a placeholder while the record is coming, else a dash. */

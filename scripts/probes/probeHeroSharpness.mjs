@@ -175,7 +175,7 @@ await withNextFixtureServer(
         }
 
         await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-          source: `try{localStorage.setItem('picpony_use_proxy','false');localStorage.setItem('trixie_use_cdn','false');localStorage.setItem('picpony_motion','standard')}catch(e){}`,
+          source: `try{localStorage.setItem('picpony_motion','standard')}catch(e){}`,
         });
         await cdp.send('Page.navigate', { url: `${origin}/` });
         await sleep(9000);

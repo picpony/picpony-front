@@ -237,6 +237,19 @@ test('route allowlist, bounded drafts and redaction preserve the account boundar
   }
   assert.equal(assistantHref('/pic/123'), '/pic/123');
   assert.equal(assistantHref('/settings?tab=account'), '/settings?tab=account');
+  const sizeDescriptor = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, 'size');
+  delete URLSearchParams.prototype.size;
+  try {
+    assert.equal(
+      assistantHref('/settings?tab=account'),
+      '/settings?tab=account',
+      'Chrome 109 lacks URLSearchParams.prototype.size',
+    );
+    assert.equal(assistantHref('/search?q=pony&page=2'), '/search?q=pony&page=2');
+    assert.equal(assistantHref('/pic/123'), '/pic/123');
+  } finally {
+    if (sizeDescriptor) Object.defineProperty(URLSearchParams.prototype, 'size', sizeDescriptor);
+  }
   assert.equal(parsePendingChat(JSON.stringify({ requestId: 'id', message: 'x'.repeat(2001) })), null);
   assert.equal(
     parseExchange(JSON.stringify({ requestId: 'stable-id', coins: 3, pointsPerCoin: 2 })),
@@ -869,7 +882,7 @@ test('session.cancel() stops a streaming turn via /me/assistant/tasks/cancellati
   }
 });
 
-test('all 9 backend tools, 8 reward tasks, and 22 call_site_api endpoints have clean Chinese labels with zero snake_case leaks', async () => {
+test('all 10 backend tools, 8 reward tasks, and 22 call_site_api endpoints have clean Chinese labels with zero snake_case leaks', async () => {
   assert.equal(READ_ENDPOINTS.size, 12);
   assert.equal(WRITE_ENDPOINTS.size, 10);
   const backendTools = [
@@ -882,6 +895,7 @@ test('all 9 backend tools, 8 reward tasks, and 22 call_site_api endpoints have c
     'call_site_api',
     'get_page_controls',
     'interact_page',
+    'search_by_image',
   ];
   for (const name of backendTools) {
     const label = toolLabel(name, {});

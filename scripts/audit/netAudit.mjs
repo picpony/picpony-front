@@ -13,7 +13,7 @@
  * Flags:
  *   --write           Record `scripts/audit/netAudit.baseline.json` (refuses `--live` and `--only`)
  *   --live            Talk to the real upstream instead of fixtures (report only, no baseline compare)
- *   --media           Print per-step media requests grouped by line and path
+ *   --media           Print per-step media requests grouped by source and path
  *   --only=<substr>   Run only journeys whose name includes `<substr>`
  *   --keep            Preserve the temporary browser profile directory on exit
  */
@@ -37,7 +37,7 @@ const KEEP = process.argv.includes('--keep');
  * property of the code. Use for a payload-shape check; never to record a baseline.
  */
 const LIVE = process.argv.includes('--live');
-/** `--media` prints each step's image requests, grouped by line and path with repeats counted. */
+/** `--media` prints each step's image requests, grouped by source and path with repeats counted. */
 const MEDIA_DETAIL = process.argv.includes('--media');
 const ONLY = (() => {
   const flag = process.argv.find((a) => a.startsWith('--only='));
@@ -68,7 +68,6 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const API_PATTERNS = [
   { label: 'derpi', test: (u) => /(^|\.)(derpibooru\.org|trixiebooru\.org)$/.test(u.hostname) },
-  { label: 'accel', test: (u) => u.hostname === 'picponyapi.147052.xyz' },
   { label: 'picpony', test: (u) => isPicponyApi(u) && !isPicponyMedia(u) },
   { label: 'relay', test: (u) => u.pathname === '/api/relay' },
   { label: 'searchapi', test: (u) => u.pathname.startsWith('/api/search/') },
@@ -76,8 +75,6 @@ const API_PATTERNS = [
 
 const MEDIA_PATTERNS = [
   { label: 'derpicdn', test: (u) => /(^|\.)derpicdn\.net$/.test(u.hostname) },
-  { label: 'cdn', test: (u) => u.hostname === 'wsrv.nl' },
-  { label: 'worker', test: (u) => u.hostname === '147052.xyz' },
   { label: 'next-image', test: (u) => u.pathname === '/_next/image' },
   { label: 'asset', test: isPicponyMedia },
 ];
@@ -101,7 +98,7 @@ function classify(rawUrl) {
 function requestName(entry, method = 'GET') {
   const { url, label } = entry;
   if (label === 'picpony') return opOf(method, url.href) ?? `${method} ${url.pathname}`;
-  if (label === 'relay' || label === 'accel') {
+  if (label === 'relay') {
     const inner = url.searchParams.get('url');
     if (inner) {
       try {
@@ -251,8 +248,8 @@ const CHROME_READS = new Set([
 
 const UNCOUNTED = new Set(['POST /site-visits']);
 
-/** Server reads excluded from per-route counts (multi-page blocklist & standalone SSR fallbacks). */
-const SERVER_EVERY_ROUTE = new Set(['GET /maintenance-status', 'GET /routing-policy', 'GET /image-blocklist']);
+/** Server reads excluded from per-route counts (multi-page blocklist pagination). */
+const SERVER_EVERY_ROUTE = new Set(['GET /image-blocklist']);
 
 function computeRounds(entries, beside = NO_SIBLINGS) {
   const outside = (entry) => CHROME_READS.has(entry.name) || beside.has(entry.name);
@@ -365,7 +362,7 @@ async function runStep(cdp, step, origin, serverReads) {
     }
     const byLabel = new Map();
     for (const e of media) byLabel.set(e.label, (byLabel.get(e.label) ?? 0) + 1);
-    console.log(`      media by line: ${[...byLabel].map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    console.log(`      media by source: ${[...byLabel].map(([k, v]) => `${k} ${v}`).join(', ')}`);
     for (const [key, count] of [...groups].sort((a, b) => b[1] - a[1]).slice(0, 12)) {
       console.log(`      ${String(count).padStart(3)}x ${key}`);
     }

@@ -26,7 +26,7 @@ interface SpinnerProps {
   tone?: 'primary' | 'on-primary' | 'inherit';
   /** 0–100. Omit for the indeterminate sweep. */
   value?: number;
-  /** Draw the faint full-circle track behind the arc (M3 Expressive). */
+  /** Draw the faint full-circle track behind the arc (`tone="primary"` only). */
   track?: boolean;
 }
 
@@ -70,13 +70,11 @@ export default function Spinner({
       : tone === 'on-primary'
         ? 'var(--md-sys-color-on-primary)'
         : 'var(--md-sys-color-primary-ink)';
-  /* The track is a *role*, not an alpha of the active indicator (which would
-     have to be eyeballed per scheme and drifts). M3 gives the circular
-     indicator a secondary-container track; over a photograph or a brand fill no
-     surface role applies, so it takes media-outline — this app's role for a
-     rule or track on media. */
-  const trackColor =
-    tone === 'primary' ? 'var(--md-sys-color-secondary-container)' : 'var(--md-sys-color-media-outline)';
+  /* The track is M3's `secondary-container`, drawn only when `tone="primary"` sits on a surface.
+     On a brand fill (`on-primary`) or an arbitrary inherited foreground (`inherit`), neither
+     `secondary-container` nor `media-outline` (28% white: ≤ 1.44:1 on pale brand fills and
+     invisible on light surfaces) guarantees contrast. */
+  const showsTrack = track && tone === 'primary';
 
   const circle = (
     <svg
@@ -102,8 +100,16 @@ export default function Spinner({
           </linearGradient>
         </defs>
       )}
-      {track && (
-        <circle cx="50" cy="50" r={r} fill="none" stroke={trackColor} strokeWidth={(cfg.ring / cfg.width) * 100} />
+      {showsTrack && (
+        <circle
+          cx="50"
+          cy="50"
+          r={r}
+          fill="none"
+          stroke="var(--md-sys-color-secondary-container)"
+          strokeWidth={(cfg.ring / cfg.width) * 100}
+          className="forced-colors:hidden"
+        />
       )}
       <circle
         cx="50"

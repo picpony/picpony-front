@@ -7,14 +7,13 @@ import * as api from '@/lib/api/adminSiteTools';
 import { defineAdminQuery } from '../queries';
 import { useShownListKey } from '../paging';
 
-/** 全站线路: the stored API and image lines (`GET /admin/api-route-policy`, `/admin/image-route-policy`). */
+/** 全站线路: the stored API line (`GET /admin/api-route-policy`). */
 export const routesQuery = defineAdminQuery('site-routes', api.readSiteRoutes);
 /** 智能搜索: the stored mode and cloud model (`GET /admin/semantic-search`, `/admin/semantic-cloud`). */
 export const semanticConfigQuery = defineAdminQuery('semantic-config', api.readSemanticConfig);
 export const relayConfigQuery = defineAdminQuery('relay-config', api.readRelayConfig);
 export const rateQuery = defineAdminQuery('rate-management', api.readRateLimits);
 export const statisticsQuery = defineAdminQuery('site-statistics', api.readStatistics);
-export const accelerationBansQuery = defineAdminQuery('api-accel-bans', api.readAccelerationBans);
 export const quotaQuery = defineAdminQuery('ai-quota', api.readAiQuota);
 export const assistantQuery = defineAdminQuery('ai-assistant', api.readAssistantConfig);
 export const textTranslationQuery = defineAdminQuery('text-translation', api.readTextTranslation);

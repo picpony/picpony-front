@@ -4,9 +4,6 @@
  * Checks whether expected SSR content is present in the first HTML response and reports any
  * React hydration warnings in the browser console.
  * Defaults to `/`, `/about`, `/user/1` when no routes are supplied.
- *
- * Environment:
- *   PROBE_IMAGE_LINE=1   Seed non-default direct image line preferences before measuring
  */
 
 import { withCdpSession } from '../lib/cdpHarness.mjs';
@@ -17,7 +14,6 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const DEFAULT_ROUTES = ['/', '/about', '/user/1'];
 const routes = process.argv.slice(2).filter((arg) => !arg.startsWith('--'));
 const targets = routes.length ? routes : DEFAULT_ROUTES;
-const forceLine = Boolean(process.env.PROBE_IMAGE_LINE);
 
 const PATTERNS = {
   'image cards': /image-card/g,
@@ -39,19 +35,6 @@ await withNextFixtureServer({ label: 'perf:hydration', readyPath: '/' }, async (
     cdp.on('Log.entryAdded', (params) => {
       logs.push(`${params.entry.level}: ${params.entry.text} ${params.entry.url ?? ''}`);
     });
-
-    if (forceLine) {
-      await cdp.send('Page.navigate', { url: `${origin}/` });
-      await sleep(2500);
-      await cdp.evaluate(`(() => {
-        localStorage.setItem('picpony_use_proxy', 'false');
-        localStorage.setItem('trixie_use_cdn', 'false');
-        return 1;
-      })()`);
-      await sleep(1500);
-      const cookie = await cdp.evaluate('document.cookie');
-      console.log('  seeded prefs; cookie =', cookie);
-    }
 
     for (const target of targets) {
       logs.length = 0;

@@ -19,6 +19,7 @@ Palette derivation, token use, focus and forced-colour behaviour. Shape and elev
 | `secondary-container` pair | Tonal controls and committed selections |
 | `secondary-ink` | High-chroma ink in `secondary-container`'s hue family, for secondary-container and anticipatory press ripples |
 | `chip-selected` pair | Selected filter chips |
+| `surface-raised` | Handles resting on a `surface-container-highest` track (`N100` light / `N30` dark) |
 | `outline-variant` | Dividers |
 | `outline` | Field boundaries |
 
@@ -26,7 +27,7 @@ Filled-button labels, selection discs, badges and previews retain `on-primary`; 
 
 ## Source of truth
 
-[scripts/gen/palette.mjs](../../scripts/gen/palette.mjs) generates default declarations in `app/globals.css`, character palettes in `app/theme-palettes.css` and generated theme data in `lib/generated/`.
+[scripts/gen/palette.mjs](../../scripts/gen/palette.mjs) generates every tonal role in `ROLES` across `app/globals.css`, character and sky palettes in `app/theme-palettes.css`, and generated theme data in `lib/generated/`. Shared scheme-independent roles (`*-fill`, `on-fill`, `scrim-danger-rgb`, `media-stage`, `on-media`) are authored once in `app/globals.css` and verified against every theme by ASSERTION 21. `@theme` resets Tailwind's stock colour scale (`--color-*: initial`) so only owned tokens compile into utilities.
 
 Use HCT for M3 tonal palettes. The categorical `accent-*` scale remains in OKLCH. Role-to-tone mappings follow the referenced M3 token sources; project refinements are explicit below.
 
@@ -93,9 +94,9 @@ The generator compares actual library palettes at the used tones. Do not replace
 
 Second colours may coincide between characters. Keep their documented sources rather than inventing separation.
 
-Preserve the generator's hue, semantic-distance and disliked-colour guards. Built-in dark secondary containers use `deepSecondChroma`; that adjustment does not migrate saved custom themes. Light tertiary is a mark tone, not a normal-text `on-tertiary` pair.
+Preserve the generator's hue, semantic-distance and disliked-colour guards. Built-in dark secondary containers use `deepSecondChroma`; that adjustment does not migrate saved custom themes. In light multi-hue harmony, `tertiary` uses `SPARK_TONE` (`48`, a mark tone rather than a normal-text `on-tertiary` pair) and `tertiary-container` steps to `SPARK_CONTAINER_TONE` (`86`) so narrow-gamut hues retain chroma headroom and stay distinct from Tone-90 `secondary-container` across built-in, sky and single-companion custom themes.
 
-Severity roles, categorical accents and media roles do not follow the theme. The unread count keeps its semantic fill; links, switches and checkboxes retain their brand roles. About-page glass material stays fixed while its shader ink follows the palette.
+Severity roles, categorical accents and media roles do not follow the theme. The unread count keeps its semantic fill; links, switches and checkboxes retain their brand roles. About-page glass material stays fixed while its shader ink follows the palette. The `/about` QR diptych assigns the `primary` family to the community card (`link` / `on-primary-container` at `P40` / `P10` in light, `inverse-primary` / `primary-container` in dark, plus `accent` CTA), `tertiary` to the patronage card (`tertiary` / `on-tertiary-container` in light, `tertiary-container` / `on-tertiary` in dark, plus `tertiary` CTA) and `secondary-container` to both cards' tonal copy actions across both schemes, over light QR wells (`surface-container-lowest` in light, `inverse-surface` in dark, with light-mode centre emblems knocked out to `--qr-paper`).
 
 ## Custom themes
 
@@ -211,11 +212,11 @@ Forced colours remove box-shadow rings and flatten container tones. Preserve the
 - `forced-selected` for selected containers.
 - `forced-mark` for paint-only indicators.
 
-Use `focus-visible:outline-hidden`, never `outline-none`. The fallback applies to focused controls, fields and roving cursors.
+Use `focus-visible:outline-hidden`, never `outline-none`. The fallback applies to focused controls, fields and roving cursors. Non-interactive clipping wrappers inside grouped `.m3-row` animations (such as `InlineEditorPanel`) may suppress the inherited resting forced-colours row outline with `forced-colors:outline-none!` when an inner surface carries the boundary.
 
 ## Known contrast exceptions
 
-Exact custom themes retain their established contrast limits. Pale built-in fill boundaries, close-hue character pairs and some small accent-container/severity pairs are reported exceptions in the generator, not claims that every boundary reaches 3:1.
+Exact custom themes retain their established contrast limits. Built-in themes and `sky` phases assert both `primary` against `primary-container` and multi-hue `secondary-container` against `tertiary-container` at `ΔE00 ≥ 3` (`SAME_SWATCH`), and chromatic custom companions assert the same multi-hue container floor. Pale built-in fill boundaries, monochrome TonalSpot Tone-90 gamut convergence (`primary-container` vs `secondary-container`), and some small accent-container/severity pairs remain documented generator reports or `SAME_SWATCH` floors, not claims that every boundary reaches 3:1.
 
 The primary family is not subject to the accent's semantic-distance guard. Severity ramps are tuned as a set rather than copying M3 error chroma while leaving success/warning unrelated. Do not remove these exceptions or tighten a threshold without revisiting the design decision.
 

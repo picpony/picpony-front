@@ -13,7 +13,7 @@ installNextStubs();
 
 const env = installBrowserEnv({
   raf: 'queue',
-  routePolicy: { api: 'direct', image: 'direct' },
+  routePolicy: { api: 'direct' },
 });
 
 const query = await import('@/lib/searchQuery.ts');
@@ -24,7 +24,7 @@ const derpi = await import('@/lib/api/derpi.ts');
 const admin = await import('@/lib/api/admin.ts');
 const catalogue = await import('@/lib/resources.ts');
 const { defineResource, clearAllResources, expireAllResources } = await import('@/lib/resource.ts');
-const { COOKIE_KEYS, LS_KEYS, IMAGE_WORKER_BASE } = await import('@/lib/constants.ts');
+const { COOKIE_KEYS, LS_KEYS } = await import('@/lib/constants.ts');
 const { ApiError } = await import('@/lib/api/errors.ts');
 const relay = await import('@/app/api/relay/route.ts');
 const shareRoute = await import('@/app/s/[id]/route.ts');
@@ -116,14 +116,6 @@ test('a shorter browsing fingerprint replaces the cookie whose value has that pr
   env.cookies.set(COOKIE_KEYS.browsing, `${encodeURIComponent(expected)}old-hidden-tag`);
   catalogue.syncBrowsingCookie();
   assert.equal(env.cookies.get(COOKIE_KEYS.browsing), encodeURIComponent(expected));
-});
-
-test('forced direct image routing unwraps an already proxied response', () => {
-  const raw = 'https://derpicdn.net/img/2026/1/1/123/small.png';
-  const wrapped = IMAGE_WORKER_BASE + encodeURIComponent(raw);
-  const mapped = client.applyImageLine({ representations: { small: wrapped }, view_url: wrapped });
-  assert.equal(mapped.representations.small, raw);
-  assert.equal(mapped.view_url, raw);
 });
 
 test('an unreadable /api/v1 answer is an ApiError, never a value a caller could publish', async () => {
@@ -412,7 +404,7 @@ test('Derpi upload requests retain their filter snapshot while the shared route 
   const developerRead = catalogue.derpiUserUploads.read(developer);
   policyResponse.resolve(
     json({
-      policy: { api_policy: 'direct', media_policy: 'direct', third_party_url: null },
+      policy: { api_policy: 'direct', third_party_url: null },
       revision: 1,
     }),
   );
@@ -633,7 +625,7 @@ test('relay passes an upstream client error through as its status, never its bod
     const text = await response.text();
     assert.equal(text.includes(body), false, 'the upstream body is not served');
   }
-  /* A server error in a non-JSON body is still a bad line, which `proxyFetch` fails over from. */
+  /* A server error in a non-JSON body is still a bad upstream response that `proxyFetch` retries. */
   env.setFetch(
     async () => new Response('<html>down</html>', { status: 503, headers: { 'Content-Type': 'text/html' } }),
   );
@@ -989,7 +981,6 @@ test('resource SSR seeding is isolated and inline route policy escapes script te
   }
   const policy = {
     api: 'third_party',
-    image: 'direct',
     thirdPartyPassApiKey: false,
     thirdPartyUrl: '</script><script>window.stolen=true</script>',
   };
@@ -1009,7 +1000,6 @@ test('third-party key forwarding honors policy and an older policy refresh canno
       ? json({
           policy: {
             api_policy: 'third_party',
-            media_policy: 'direct',
             third_party_url: 'https://third-party.invalid',
           },
           revision: 1,
@@ -1041,14 +1031,14 @@ test('third-party key forwarding honors policy and an older policy refresh canno
   const latest = route.refreshRoutePolicy();
   second.resolve(
     json({
-      policy: { api_policy: 'direct', media_policy: 'direct', third_party_url: null },
+      policy: { api_policy: 'direct', third_party_url: null },
       revision: 3,
     }),
   );
   await latest;
   first.resolve(
     json({
-      policy: { api_policy: 'api_accel', media_policy: 'direct', third_party_url: null },
+      policy: { api_policy: 'picpony_api', third_party_url: null },
       revision: 2,
     }),
   );
@@ -1078,7 +1068,6 @@ test('a cancelled caller stops waiting for the shared policy without cancelling 
     json({
       policy: {
         api_policy: 'direct',
-        media_policy: 'direct',
         third_party_url: null,
         third_party_pass_api_key: false,
       },
@@ -1578,9 +1567,7 @@ test('P2-F7: one parser for the upstream origin, failing loudly on a malformed o
     'lib/bootstrap.server.ts',
     'lib/detail.server.ts',
     'lib/forum.server.ts',
-    'lib/maintenance.server.ts',
     'lib/profile.server.ts',
-    'lib/route.server.ts',
     'lib/stats.server.ts',
     'lib/team.server.ts',
   ];
@@ -1961,22 +1948,24 @@ test('all five route handlers emit full SANDBOX_HEADERS (nosniff, SANDBOX_CSP, X
   }
 });
 
-test('next.config.ts hardens /_next/image and removes the raw /search-api rewrite; robots.ts blocks internal surfaces', () => {
+test('next.config.ts hardens /_next/image and removes the raw /search-api rewrite; robots.ts blocks internal surfaces while allowing share previews', () => {
   const images = structuredClone(nextConfig.images);
   assert.deepEqual(images.localPatterns, [{ pathname: '/api/v1/media/**', search: '' }]);
   assert.equal(images.maximumRedirects, 0);
   assert.equal(images.maximumResponseBody, 15_000_000);
-  assert.deepEqual(images.deviceSizes, [640, 750, 828, 1080, 1200, 1920]);
+  assert.deepEqual(images.qualities, [82]);
+  assert.deepEqual(images.imageSizes, [64, 128, 256, 384]);
+  assert.deepEqual(images.deviceSizes, [640, 960, 1280, 1920]);
   assert.ok(images.deviceSizes.every((size) => size <= 1920));
   assert.equal(nextConfig.rewrites, undefined, 'no raw /search-api rewrite remains');
 
   const robotRules = robots();
   assert.equal(robotRules.rules.userAgent, '*');
-  assert.equal(robotRules.rules.allow, '/');
+  assert.deepEqual(robotRules.rules.allow, ['/', '/s/', '/api/v1/share-links/']);
+  assert.equal(robotRules.rules.disallow.includes('/s/'), false, '/s/ stays crawlable for share-link previews');
   assert.deepEqual(robotRules.rules.disallow, [
     '/_next/image',
     '/api/',
-    '/s/',
     '/admin',
     '/perf',
     '/settings',

@@ -13,13 +13,10 @@ import {
 } from 'react';
 import { MediaLoadingPlaceholder } from './LoadingIndicator';
 import ErrorRetry from './ErrorRetry';
-import { getHeroMediaPreviewSizes } from '@/lib/hero/geometry';
 import { HERO_PREVIEW_FALLBACK_MS } from '@/lib/hero/constants';
 import { SPRING_MS } from '@/lib/spring';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { cn } from '@/lib/utils';
-
-const HERO_MEDIA_PREVIEW_SIZES = getHeroMediaPreviewSizes();
 
 type DetailMediaTargetCallback = (surfaceId: string, target: HTMLDivElement | null) => void;
 
@@ -29,11 +26,14 @@ type DetailVideoProps = {
   imageId: number;
   previewSrc?: string;
   previewKind?: 'image' | 'video';
+  /** Static Derpicdn `.gif` poster URL applied to `<video poster>`. */
+  posterSrc?: string;
   finalSrc: string;
+  /** Optional `.mp4` fallback URL retried once when `finalSrc` fails with a codec error (code 3/4). */
+  fallbackSrc?: string;
   alt: string;
   style: CSSProperties;
   heroActive: boolean;
-  preloadFinal?: boolean;
   surfaceId?: string;
   onTargetChange?: DetailMediaTargetCallback;
   onPreviewReady?: DetailMediaReadyCallback;
@@ -101,11 +101,12 @@ export default function DetailVideo({
   imageId,
   previewSrc,
   previewKind = 'image',
+  posterSrc,
   finalSrc,
+  fallbackSrc,
   alt,
   style,
   heroActive,
-  preloadFinal = false,
   surfaceId,
   onTargetChange,
   onPreviewReady,
@@ -117,7 +118,11 @@ export default function DetailVideo({
   const previewVideoRef = useRef<HTMLVideoElement>(null);
   const previewImgRef = useRef<HTMLImageElement>(null);
   const targetRef = useRef<HTMLDivElement>(null);
-  const sourceRef = useRef({ previewSrc, finalSrc });
+  /* Runtime codec-error fallback (code 3/4) retries Derpicdn's `.mp4` twin once before failing. */
+  const [fallbackForFinal, setFallbackForFinal] = useState<string | null>(null);
+  const activeFinalSrc =
+    fallbackForFinal === finalSrc && fallbackSrc && fallbackSrc !== finalSrc ? fallbackSrc : finalSrc;
+  const sourceRef = useRef({ previewSrc, finalSrc: activeFinalSrc, propFinalSrc: finalSrc });
   const surfaceIdRef = useRef(surfaceId);
   const onPreviewReadyRef = useRef(onPreviewReady);
   const onFinalReadyRef = useRef(onFinalReady);
@@ -133,9 +138,6 @@ export default function DetailVideo({
   const finalFrameLeaseRef = useRef<VideoFrameLease | null>(null);
   const previewFrameLeaseRef = useRef<VideoFrameLease | null>(null);
   const hasPreview = Boolean(previewSrc);
-  // Mirror DetailImage: while the hero flyer owns the screen, do not mount the
-  // final video. Preview alone drives handoff readiness.
-  const mountFinal = !heroActive || !hasPreview || preloadFinal;
   /* A retry is a fresh element: a `<video>` that errored keeps its error state. */
   const [reload, setReload] = useState(0);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -157,7 +159,7 @@ export default function DetailVideo({
       setPaintedSrc(finalSrc);
       setPlaceholderGone(finalSrc);
     }
-  }, [finalSrc, previewSrc, previewKind, mountFinal, reload]);
+  }, [activeFinalSrc, previewSrc, finalSrc, previewKind, reload]);
   useEffect(() => {
     if (!isPainted) return;
     const timer = window.setTimeout(
@@ -244,7 +246,7 @@ export default function DetailVideo({
     clearPreviewFallback();
     previewReadyRef.current = true;
     publishPreviewReady();
-    setPaintedSrc(sourceRef.current.finalSrc);
+    setPaintedSrc(sourceRef.current.propFinalSrc);
   }, [clearPreviewFallback, publishPreviewReady]);
 
   /** Same contract as `DetailImage`'s — see the docstring there. */
@@ -265,11 +267,27 @@ export default function DetailVideo({
   const markFinalFailed = useCallback(() => {
     finalFailedRef.current = true;
     cancelFinalReady();
-    setFailedSrc(sourceRef.current.finalSrc);
+    setFailedSrc(sourceRef.current.propFinalSrc);
     const failedSurfaceId = surfaceIdRef.current;
     if (!failedSurfaceId || previewReadyRef.current) return;
     onMediaUnavailableRef.current?.(failedSurfaceId);
   }, [cancelFinalReady]);
+
+  const handleFinalError = useCallback(
+    (event?: SyntheticEvent<HTMLVideoElement>) => {
+      const code = event?.currentTarget?.error?.code;
+      if ((code === 3 || code === 4) && fallbackSrc && fallbackSrc !== finalSrc && fallbackForFinal !== finalSrc) {
+        cancelFinalReady();
+        finalReadyRef.current = false;
+        publishedFinalSurfaceRef.current = null;
+        targetRef.current?.removeAttribute('data-image-detail-final-ready');
+        setFallbackForFinal(finalSrc);
+        return;
+      }
+      markFinalFailed();
+    },
+    [cancelFinalReady, fallbackForFinal, fallbackSrc, finalSrc, markFinalFailed],
+  );
 
   const retryFinal = useCallback(() => {
     finalFailedRef.current = false;
@@ -283,7 +301,7 @@ export default function DetailVideo({
     finalReadyRef.current = true;
     target.setAttribute('data-image-detail-final-ready', 'true');
     publishFinalReady();
-    setPaintedSrc(sourceRef.current.finalSrc);
+    setPaintedSrc(sourceRef.current.propFinalSrc);
     if (!sourceRef.current.previewSrc || previewFailedRef.current) {
       markPreviewReady();
       return;
@@ -306,7 +324,7 @@ export default function DetailVideo({
       clearPreviewFallback();
       publishedPreviewSurfaceRef.current = null;
     }
-    if (previous.finalSrc !== finalSrc) {
+    if (previous.finalSrc !== activeFinalSrc) {
       cancelFinalReady();
       finalReadyRef.current = false;
       finalFailedRef.current = false;
@@ -317,16 +335,9 @@ export default function DetailVideo({
         publishedPreviewSurfaceRef.current = null;
       }
     }
-    sourceRef.current = { previewSrc, finalSrc };
+    sourceRef.current = { previewSrc, finalSrc: activeFinalSrc, propFinalSrc: finalSrc };
     if (!previewSrc && finalReadyRef.current) previewReadyRef.current = true;
-  }, [cancelFinalReady, cancelPreviewReady, clearPreviewFallback, finalSrc, previewSrc]);
-
-  useLayoutEffect(() => {
-    if (mountFinal) return;
-    finalReadyRef.current = false;
-    publishedFinalSurfaceRef.current = null;
-    targetRef.current?.removeAttribute('data-image-detail-final-ready');
-  }, [mountFinal]);
+  }, [activeFinalSrc, previewSrc, cancelFinalReady, cancelPreviewReady, clearPreviewFallback, finalSrc]);
 
   useLayoutEffect(() => {
     onPreviewReadyRef.current = onPreviewReady;
@@ -342,12 +353,12 @@ export default function DetailVideo({
     if (previewReadyRef.current) publishPreviewReady();
     if (finalReadyRef.current) publishFinalReady();
   }, [
-    finalSrc,
+    activeFinalSrc,
+    previewSrc,
     onFinalReady,
     onMediaUnavailable,
     onPreviewFailed,
     onPreviewReady,
-    previewSrc,
     publishFinalReady,
     publishPreviewReady,
     surfaceId,
@@ -361,7 +372,7 @@ export default function DetailVideo({
 
   const markFinalReady = useCallback(
     (video: HTMLVideoElement) => {
-      if (sourceRef.current.finalSrc !== finalSrc || videoRef.current !== video) return;
+      if (sourceRef.current.finalSrc !== activeFinalSrc || videoRef.current !== video) return;
       if (finalReadyRef.current) {
         publishFinalReady();
         return;
@@ -372,7 +383,7 @@ export default function DetailVideo({
       cancel = afterVideoFrame(video, () => {
         if (finalFrameLeaseRef.current?.cancel === cancel) finalFrameLeaseRef.current = null;
         if (
-          sourceRef.current.finalSrc !== finalSrc ||
+          sourceRef.current.finalSrc !== activeFinalSrc ||
           videoRef.current !== video ||
           !video.isConnected ||
           video.currentSrc !== loadedSrc ||
@@ -384,23 +395,30 @@ export default function DetailVideo({
       });
       finalFrameLeaseRef.current = { video, cancel };
     },
-    [cancelFinalReady, finalSrc, markFinalPaintable, publishFinalReady],
+    [activeFinalSrc, cancelFinalReady, markFinalPaintable, publishFinalReady],
   );
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !mountFinal) return;
+    if (!video) return;
     if (heroActive) {
       video.pause();
     } else {
       if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) markFinalReady(video);
-      void video.play().catch(() => undefined);
+      void video.play().catch((error: unknown) => {
+        /* Low Power Mode / autoplay policy blocked play(): reveal the poster + native controls
+           so the reader can tap Play instead of hitting an invisible `pointer-events: none` layer. */
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+        if (videoRef.current === video && video.isConnected && !video.error) {
+          markFinalPaintable();
+        }
+      });
     }
     return () => {
       cancelFinalReady(video);
       video.pause();
     };
-  }, [cancelFinalReady, finalSrc, heroActive, markFinalReady, mountFinal, reload]);
+  }, [activeFinalSrc, cancelFinalReady, heroActive, markFinalPaintable, markFinalReady, reload]);
 
   useEffect(() => {
     const previewVideo = previewVideoRef.current;
@@ -410,7 +428,7 @@ export default function DetailVideo({
       cancelPreviewReady(previewVideo);
       previewVideo.pause();
     };
-  }, [cancelPreviewReady, heroActive, previewKind, previewSrc]);
+  }, [previewSrc, cancelPreviewReady, heroActive, previewKind]);
 
   const handleFinalLoaded = useCallback(
     (event: SyntheticEvent<HTMLVideoElement>) => {
@@ -441,7 +459,7 @@ export default function DetailVideo({
       });
       previewFrameLeaseRef.current = { video, cancel };
     },
-    [cancelPreviewReady, markPreviewReady, previewSrc],
+    [previewSrc, cancelPreviewReady, markPreviewReady],
   );
 
   const handlePreviewImageLoaded = useCallback(
@@ -464,7 +482,7 @@ export default function DetailVideo({
           });
         });
     },
-    [markPreviewReady, previewSrc],
+    [previewSrc, markPreviewReady],
   );
 
   return (
@@ -488,15 +506,16 @@ export default function DetailVideo({
           )}
         />
       )}
-      {finalSrc && mountFinal && !finalFailed && (
+      {activeFinalSrc && !finalFailed && (
         /* **Muted, on every entry path.** It played with sound after a hero flight (the tap is
            the activation that allows it) and not at all on a direct load, where the autoplay
            policy refuses sound — the same picture behaved two ways depending on how it was
            reached. The controls carry the volume, so sound is one press away. */
         <video
-          key={reload}
+          key={`${reload}:${activeFinalSrc}`}
           ref={setFinalVideoRef}
-          src={finalSrc}
+          src={activeFinalSrc}
+          poster={posterSrc || undefined}
           aria-label={heroActive ? undefined : alt}
           aria-hidden={heroActive ? 'true' : undefined}
           controls={!heroActive}
@@ -504,9 +523,9 @@ export default function DetailVideo({
           loop
           muted
           playsInline
-          preload={heroActive && hasPreview && !preloadFinal ? 'metadata' : 'auto'}
+          preload="auto"
           onLoadedData={handleFinalLoaded}
-          onError={markFinalFailed}
+          onError={handleFinalError}
           data-image-detail-layer="final"
           className={cn(
             'image-detail-final absolute inset-0 z-0 block h-full w-full object-contain',
@@ -515,15 +534,17 @@ export default function DetailVideo({
         />
       )}
       {showFailure && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-auto p-2">
+        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-auto bg-surface-container-low p-2">
           <ErrorRetry size="inline" title="视频加载失败" onRetry={retryFinal} />
         </div>
       )}
       {previewSrc &&
         (previewKind === 'video' ? (
           <video
+            key={previewSrc}
             ref={setPreviewVideoRef}
             src={previewSrc}
+            poster={posterSrc || undefined}
             aria-hidden="true"
             muted
             playsInline
@@ -540,7 +561,6 @@ export default function DetailVideo({
             alt=""
             aria-hidden="true"
             fill
-            sizes={HERO_MEDIA_PREVIEW_SIZES}
             loading="eager"
             fetchPriority={heroActive ? 'low' : 'high'}
             unoptimized

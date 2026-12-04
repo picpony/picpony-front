@@ -30,6 +30,12 @@ Geist supplies Latin glyphs; `--font-han` supplies Han glyphs in both sans and m
 
 PicPony posts, replies and comments use explicit `format="bbcode"`. Derpibooru Markdown uses the Markdown path. Direct messages use the separate plain-text model described in [Surfaces](surfaces.md#chat-content).
 
+A tag's description, a site announcement's body and a system notification's body are Markdown
+written in `MarkdownEditor` and read through `MarkdownRenderer`; banner announcements stay plain.
+An announcement written as HTML before that is still rendered as sanitised markup
+(`AnnouncementBody` tells the two by an unescaped tag outside Markdown code; `sanitizeAnnouncements`
+sanitises only those).
+
 A newline is a line break; a blank line starts a paragraph. `bbcodeToSafeHtml`, `remarkHardBreaks` and `htmlToBBCode` preserve that round trip. Drop break-only paragraphs and line breaks adjacent to block boundaries.
 
 | Element | Block margin |
@@ -45,7 +51,7 @@ The host names a type role: post body `body-l`, reply `body-m`. Keep first/last-
 ### Colour, media and links
 
 - Writer-selected colour uses `data-ink` and `--rt-ink`, with stylesheet lightness adjustment under `@supports`; never direct inline `color`.
-- Background highlights use `data-highlight` at the shared mix.
+- Background highlights use `data-highlight`, `--rt-highlight` and a pre-blended `--rt-highlight-fallback` (35% of the input alpha) for Chrome 109, upgraded by `color-mix(in oklab, ...)` under `@supports`.
 - Supported uploaded images use the optimizer, load lazily and retain a placeholder until `complete && naturalWidth > 0`.
 - An image outside a link is a real `.rt-image` button opening `PicLightbox`. Inside a link, the link owns activation.
 - Canonical in-app PicPony links route through `lib/richTextLinks.ts`; external links open separately.
@@ -55,25 +61,33 @@ The host names a type role: post body `body-l`, reply `body-m`. Keep first/last-
 
 `RichTextEditor` exposes only formats the renderer supports: emphasis, colour/highlight, two heading levels, lists, alignment, links, images and tables.
 
-Do not restore unsupported font size, indent, code-block, image-width or full-width-table controls. The toolbar exposes an overflow menu according to its own width.
+Do not restore unsupported font size, indent, image-width or full-width-table controls. The toolbar exposes an overflow menu according to its own width.
 
-Import through `dynamic()` with `EditorPlaceholder` from `RichTextEditorShell`. The public handle is `focus()`; `size` selects the post/reply editing area.
+`format="markdown"` is the editor for a field stored as Markdown and read back through
+`MarkdownRenderer` — a tag's description, an announcement's or a notice's body. Import it as
+`MarkdownEditor`. It offers what Markdown has: emphasis, two heading levels, lists, quotes, code
+blocks, links, web images and tables — no colour, alignment or underline, and no upload, since an
+upload is published only by a post, a comment or a profile. `lib/markdown.ts` converts between the
+value and the document and loads in its own chunk.
+
+Import through `dynamic()` with `EditorPlaceholder` from `RichTextEditorShell`. The public handle is `focus()`; `size` selects the post/reply/compact editing area.
 
 The editor and its placeholder share the outlined field's 12 dp corners, toolbar surface and
 minimum height. Editing uses `body-l` at both sizes; `.rich-text-content` supplies the same
 paragraph, heading, list, link, quote and table treatment as published content (with a CJK-friendly
 `0.2em` underline offset and `1px` thickness on prose links).
-Adapt the package's flat list rows to that rhythm without replacing Slate's DOM.
+The engine is Tiptap (`components/richTextExtensions.ts` owns the one schema the editor, the
+published post and the test fixtures speak); the toolbar, its panels and every command are this
+repository's own DOM, so nothing of the engine's interface ships.
 
-`components/RichTextEditor.css` scopes the package adapter to the editor and loads its base
-stylesheet in the component cascade layer. Keep this stylesheet behind the editor's lazy
-boundary. Toolbar controls use the shared state layer, ripple, focus ring and disabled ink;
-format toggles expose `aria-pressed`.
+`components/RichTextEditor.css` scopes the editor to the field and stays behind the editor's
+lazy boundary. Toolbar controls use the shared state layer, ripple, focus ring and disabled ink;
+format toggles expose `aria-pressed`. Tools take the 32 dp step under a fine pointer and the
+touch floor under a finger, with 4 dp insets around the bar.
 
 `RichTextEditorPanels` uses `Popover`, `Menu`, `Modal`, `Input`, `Button` and `IconButton` for
-every editor panel, including contextual link, image and table actions. WangEditor's panels
-supply command data only; their native surfaces remain hidden. Shared components own motion,
-placement, scrolling, focus, Escape/outside dismissal and dialog history.
+every editor panel, including contextual link, image and table actions. Shared components own
+motion, placement, scrolling, focus, Escape/outside dismissal and dialog history.
 
 The image menu opens on click, tap or keyboard activation, never on hover. It stays open
 when the pointer leaves; selection, trigger activation, Escape or outside dismissal closes it. Colour

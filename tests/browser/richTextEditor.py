@@ -67,7 +67,7 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
     try:
         page.goto(base + '/forum/create', wait_until='networkidle')
         editor = page.locator('.rich-text-editor:not([aria-hidden])')
-        text = editor.locator('[data-slate-editor]')
+        text = editor.locator('[role=textbox]')
         expect(text).to_be_visible()
         text.click()
         more = editor.get_by_role('button', name='更多格式', exact=True)
@@ -263,17 +263,13 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         settle(editor)
         assert editor.evaluate('el=>getComputedStyle(el).outlineColor') == focused_ink
         table.screenshot(path=str(output / (name + '-table-dialog.png')))
-        table.get_by_role('button', name='取消', exact=True).click()
+        table.get_by_role('group', name='选择表格大小，方向键调整，回车插入').press('Escape')
         expect(table).not_to_be_visible()
-        expect(text).to_be_focused()
+        expect(editor.get_by_role('button', name='插入表格', exact=True)).to_be_focused()
         editor.get_by_role('button', name='插入表格', exact=True).click()
         expect(table).to_be_visible()
-        table.get_by_label('行数', exact=False).fill('0')
-        table.get_by_role('button', name='插入', exact=True).click()
-        expect(table.get_by_text('请输入 1 至 10 的整数', exact=True)).to_be_visible()
-        table.get_by_label('行数', exact=False).fill('2')
-        table.get_by_label('列数', exact=False).fill('3')
-        table.get_by_role('button', name='插入', exact=True).click()
+        table.locator('[data-table-cell][data-row="1"][data-col="2"]').click()
+        expect(table).not_to_be_visible()
         expect(text.locator('table tr')).to_have_count(2)
         expect(text.locator('table tr').first.locator('th,td')).to_have_count(3)
         assert text.evaluate(
@@ -333,7 +329,7 @@ def picture_commands(browser, base, fixtures_url, results, failures):
     try:
         page.goto(base + '/forum/create', wait_until='networkidle')
         editor = page.locator('.rich-text-editor:not([aria-hidden])')
-        text = editor.locator('[data-slate-editor]')
+        text = editor.locator('[role=textbox]')
         text.fill('图片说明')
         text.press('End')
         trigger = editor.get_by_role('button', name='插入图片', exact=True)
@@ -355,7 +351,7 @@ def picture_commands(browser, base, fixtures_url, results, failures):
         expect(image).to_have_attribute('src', address)
         expect(image).to_have_attribute('alt', '图片预览')
         page.wait_for_function(
-            '(address)=>{const img=document.querySelector(`[data-slate-editor] img`);return img?.src===address&&img.complete&&img.naturalWidth>0}',
+            '(address)=>{const img=document.querySelector(`[role=textbox] img`);return img?.src===address&&img.complete&&img.naturalWidth>0}',
             arg=address,
         )
         image.click()

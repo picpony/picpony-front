@@ -219,7 +219,16 @@
   function speechStyle(node) {
     node.style.background = theme.surface || '';
     node.style.color = theme.ink || '';
-    node.style.font = theme.font || '';
+    if (theme.fontStyle || theme.fontWeight || theme.fontSize || theme.lineHeight || theme.fontFamily) {
+      node.style.font = '';
+      node.style.fontStyle = theme.fontStyle || '';
+      node.style.fontWeight = theme.fontWeight || '';
+      node.style.fontSize = theme.fontSize || '';
+      node.style.lineHeight = theme.lineHeight || '';
+      node.style.fontFamily = theme.fontFamily || '';
+    } else {
+      node.style.font = theme.font || '';
+    }
     node.style.letterSpacing = theme.tracking || '';
     node.style.borderRadius = theme.radius || '';
     node.style.boxShadow = 'none';

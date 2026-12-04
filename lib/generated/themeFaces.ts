@@ -12,43 +12,43 @@ import type { BuiltInPaletteId, SkyPhaseId } from './themeColors';
 
 export const THEME_FACES: Record<BuiltInPaletteId, ThemeFace> = {
   default: {
-    light: { page: '#ffffff', pick: '#dce1fd', accent: '#5f76ac', monoPage: '#ffffff', monoPick: '#ffd9df' },
+    light: { page: '#ffffff', pick: '#dce1fd', accent: '#5a71a7', monoPage: '#ffffff', monoPick: '#ffd9df' },
     dark: { page: '#0e0e13', pick: '#3c4665', accent: '#afc6ff', monoPage: '#140c0e', monoPick: '#5b3f45' },
   },
   applejack: {
-    light: { page: '#ffffff', pick: '#dce7c7', accent: '#638039', monoPage: '#ffffff', monoPick: '#fbdebc' },
+    light: { page: '#ffffff', pick: '#dce7c7', accent: '#5e7b34', monoPage: '#ffffff', monoPick: '#fbdebc' },
     dark: { page: '#130d07', pick: '#3f4b2c', accent: '#b1d180', monoPage: '#130d07', monoPick: '#57432b' },
   },
   fluttershy: {
-    light: { page: '#ffffff', pick: '#ffd8e7', accent: '#28847f', monoPage: '#ffffff', monoPick: '#f0e2bb' },
+    light: { page: '#ffffff', pick: '#ffd8e7', accent: '#217f7a', monoPage: '#ffffff', monoPick: '#f0e2bb' },
     dark: { page: '#100e07', pick: '#613b4d', accent: '#80d5cf', monoPage: '#100e07', monoPick: '#4f462a' },
   },
   lyra: {
-    light: { page: '#ffffff', pick: '#ffdbc8', accent: '#af633c', monoPage: '#ffffff', monoPick: '#cee9dc' },
+    light: { page: '#ffffff', pick: '#ffdbc8', accent: '#a95e38', monoPage: '#ffffff', monoPick: '#cee9dc' },
     dark: { page: '#0a0f0d', pick: '#613f2a', accent: '#ffb693', monoPage: '#0a0f0d', monoPick: '#344c42' },
   },
   chrysalis: {
-    light: { page: '#ffffff', pick: '#d0e6f3', accent: '#638039', monoPage: '#ffffff', monoPick: '#cce8e4' },
+    light: { page: '#ffffff', pick: '#d0e6f3', accent: '#5e7b34', monoPage: '#ffffff', monoPick: '#cce8e4' },
     dark: { page: '#090f0f', pick: '#364954', accent: '#b1d180', monoPage: '#090f0f', monoPick: '#324b49' },
   },
   rainbow: {
-    light: { page: '#ffffff', pick: '#f0dcf8', accent: '#b0623f', monoPage: '#ffffff', monoPick: '#d0e6f2' },
+    light: { page: '#ffffff', pick: '#f0dcf8', accent: '#aa5e3b', monoPage: '#ffffff', monoPick: '#d0e6f2' },
     dark: { page: '#0a0f11', pick: '#533f5f', accent: '#ffb596', monoPage: '#0a0f11', monoPick: '#354a53' },
   },
   luna: {
-    light: { page: '#ffffff', pick: '#cde8e2', accent: '#8567bd', monoPage: '#ffffff', monoPick: '#e0e0f9' },
+    light: { page: '#ffffff', pick: '#cde8e2', accent: '#8062b7', monoPage: '#ffffff', monoPick: '#e0e0f9' },
     dark: { page: '#0d0e13', pick: '#334b47', accent: '#d4bbff', monoPage: '#0d0e13', monoPick: '#444559' },
   },
   rarity: {
-    light: { page: '#ffffff', pick: '#d1e6f3', accent: '#2280a1', monoPage: '#ffffff', monoPick: '#e6dff9' },
+    light: { page: '#ffffff', pick: '#d1e6f3', accent: '#187b9b', monoPage: '#ffffff', monoPick: '#e6dff9' },
     dark: { page: '#0f0d13', pick: '#364954', accent: '#7fd1f4', monoPage: '#0f0d13', monoPick: '#484459' },
   },
   twilight: {
-    light: { page: '#ffffff', pick: '#dce1fd', accent: '#b6587b', monoPage: '#ffffff', monoPick: '#f1dcf4' },
+    light: { page: '#ffffff', pick: '#dce1fd', accent: '#b05376', monoPage: '#ffffff', monoPick: '#f1dcf4' },
     dark: { page: '#110d12', pick: '#3c4665', accent: '#ffb0c9', monoPage: '#110d12', monoPick: '#504255' },
   },
   pinkie: {
-    light: { page: '#ffffff', pick: '#cce7f4', accent: '#1e819f', monoPage: '#ffffff', monoPick: '#fed9e6' },
+    light: { page: '#ffffff', pick: '#cce7f4', accent: '#147c9a', monoPage: '#ffffff', monoPick: '#fed9e6' },
     dark: { page: '#130c0f', pick: '#314a55', accent: '#7ed1f3', monoPage: '#130c0f', monoPick: '#593f4a' },
   },
 };
@@ -56,10 +56,10 @@ export const THEME_FACES: Record<BuiltInPaletteId, ThemeFace> = {
 export const SKY_FACES: Record<SkyPhaseId, FaceScheme> = {
   midnight: { page: '#0c0f10', pick: '#3d4565', accent: '#d5bded', monoPage: '#090f11', monoPick: '#334a51' },
   predawn: { page: '#100d11', pick: '#364955', accent: '#f9b3cc', monoPage: '#110d12', monoPick: '#514154' },
-  dawn: { page: '#ffffff', pick: '#d4e5ef', accent: '#a06b42', monoPage: '#ffffff', monoPick: '#fed9e6' },
-  morning: { page: '#ffffff', pick: '#f6dce6', accent: '#6476a3', monoPage: '#ffffff', monoPick: '#cde7eb' },
-  afternoon: { page: '#ffffff', pick: '#fbddc9', accent: '#547f77', monoPage: '#ffffff', monoPick: '#d7e3f7' },
-  sunset: { page: '#ffffff', pick: '#dfe1f7', accent: '#9e6684', monoPage: '#ffffff', monoPick: '#ffdbc9' },
+  dawn: { page: '#ffffff', pick: '#d4e5ef', accent: '#9a663d', monoPage: '#ffffff', monoPick: '#ffd9e5' },
+  morning: { page: '#ffffff', pick: '#f6dce6', accent: '#5f719e', monoPage: '#ffffff', monoPick: '#cde7eb' },
+  afternoon: { page: '#ffffff', pick: '#fbddc9', accent: '#4f7a72', monoPage: '#ffffff', monoPick: '#d7e3f7' },
+  sunset: { page: '#ffffff', pick: '#dfe1f7', accent: '#99617f', monoPage: '#ffffff', monoPick: '#ffdbc9' },
   twilight: { page: '#0d0e12', pick: '#5d3c55', accent: '#feb68f', monoPage: '#0d0e13', monoPick: '#434659' },
-  starlight: { page: '#0c0e11', pick: '#4b4163', accent: '#97d0d6', monoPage: '#0b0e12', monoPick: '#3b4857' },
+  starlight: { page: '#0c0e11', pick: '#4b4163', accent: '#97d0d6', monoPage: '#0b0f12', monoPick: '#3a4857' },
 };

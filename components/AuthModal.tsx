@@ -279,6 +279,10 @@ function AuthModal({
                  so a percentage width on `.logo-mask` resolved to 0px while loading or if
                  loading fails. */
               fallback={<Logo className="h-auto w-56 max-w-full text-on-surface" interactive={false} />}
+              /* The illustration is a chunk away on a cold open, and the wordmark there reads as
+                 the finished artwork. Say "loading" in the meantime: the same morphing shape the
+                 rest of the app waits on, drawn on the pane itself with no disc behind it. */
+              loading={<LoadingIndicator variant="default" size="lg" paused={!isOpen} delay={120} />}
             />
           )}
         </div>

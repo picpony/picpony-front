@@ -12,7 +12,7 @@ import { flush, installBrowserEnv } from '../helpers/env.mjs';
 requireTypeStripping('apiErrors.test');
 
 const env = installBrowserEnv({
-  routePolicy: { api: 'direct', image: 'direct' },
+  routePolicy: { api: 'direct' },
   fetch: async () => {
     throw new Error('Unexpected request during initialisation');
   },
@@ -327,7 +327,87 @@ test('the Derpibooru ladder is bounded and keeps the last status when it runs ou
     client.proxyFetch('https://trixiebooru.org/api/v1/json/images/1'),
     (error) => error instanceof ApiError && error.status === 429 && error.message === '请求过于频繁，请稍后再试',
   );
-  assert.equal(calls, 1, 'a rate limit is never retried or failed over');
+  assert.equal(calls, 1, 'a rate limit is never retried');
+});
+
+test('proxyFetch does not retry 400, 404, or keyed 403, and retries keyless 403 and direct failures in place', async (t) => {
+  t.after(() => {
+    route.applySavedRoutePolicy({ global_api_route_policy: 'direct' });
+    t.mock.timers.reset();
+  });
+
+  // 400 and 404 are answers, not transient transport failures.
+  for (const status of [400, 404]) {
+    let calls = 0;
+    env.setFetch(async () => {
+      calls += 1;
+      return new Response('', { status });
+    });
+    await assert.rejects(
+      client.proxyFetch('https://trixiebooru.org/api/v1/json/images/1'),
+      (error) => error instanceof ApiError && error.status === status,
+    );
+    assert.equal(calls, 1, `${status} must never be retried`);
+  }
+
+  // A 403 carrying an API key is a credential failure and must not be retried.
+  let keyedCalls = 0;
+  env.setFetch(async () => {
+    keyedCalls += 1;
+    return new Response('', { status: 403 });
+  });
+  await assert.rejects(
+    client.proxyFetch('https://trixiebooru.org/api/v1/json/images/1?key=secret'),
+    (error) => error instanceof ApiError && error.status === 403,
+  );
+  assert.equal(keyedCalls, 1, 'keyed 403 must never be retried');
+
+  // A keyless 403 retries in place 3 times.
+  let keylessCalls = 0;
+  env.setFetch(async () => {
+    keylessCalls += 1;
+    return new Response('', { status: 403 });
+  });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let failure;
+  const keylessPending = client.proxyFetch('https://trixiebooru.org/api/v1/json/images/1').catch((error) => {
+    failure = error;
+  });
+  for (let i = 0; i < 20 && !failure; i += 1) {
+    t.mock.timers.tick(500);
+    await flush();
+  }
+  await keylessPending;
+  assert.ok(failure instanceof ApiError && failure.status === 403, String(failure));
+  assert.equal(keylessCalls, 3, 'keyless 403 retries in place 3 times');
+  t.mock.timers.reset();
+
+  // On auto + useHongKongRelay='false' (direct), retries stay on the same direct host across all 3 attempts.
+  route.applySavedRoutePolicy({ global_api_route_policy: 'auto' });
+  env.values.set(LS_KEYS.useHongKongRelay, 'false');
+  assert.equal(route.resolveApiLine(), 'direct');
+  const seen = [];
+  env.setFetch(async (url) => {
+    seen.push(String(url));
+    return new Response('', { status: 503 });
+  });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  failure = undefined;
+  const directPending = client.proxyFetch('https://trixiebooru.org/api/v1/json/images/1').catch((error) => {
+    failure = error;
+  });
+  for (let i = 0; i < 20 && !failure; i += 1) {
+    t.mock.timers.tick(500);
+    await flush();
+  }
+  await directPending;
+  assert.ok(failure instanceof ApiError && failure.status === 503, String(failure));
+  assert.equal(seen.length, 3, 'direct retries in place 3 times');
+  assert.deepEqual(
+    seen.map((u) => new URL(u).host),
+    ['trixiebooru.org', 'trixiebooru.org', 'trixiebooru.org'],
+    'direct never changes host across retry attempts',
+  );
 });
 
 test('a search Derpibooru cannot parse is a syntax error without 重试', async () => {

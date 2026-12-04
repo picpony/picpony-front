@@ -269,7 +269,13 @@ function PonyFrame({ configs, paused }: { configs: PonyConfig[]; paused: boolean
       probe.hidden = true;
       document.body.appendChild(probe);
       const text = getComputedStyle(probe);
-      const font = text.font;
+      /* Read explicit font longhands instead of `text.font`: Firefox returns `""` for the
+         computed `font` shorthand on a hidden element (Gecko Bug 137688). */
+      const fontStyle = text.fontStyle;
+      const fontWeight = text.fontWeight;
+      const fontSize = text.fontSize;
+      const lineHeight = text.lineHeight;
+      const fontFamily = text.fontFamily;
       const tracking = text.letterSpacing;
       probe.remove();
       return {
@@ -277,7 +283,11 @@ function PonyFrame({ configs, paused }: { configs: PonyConfig[]; paused: boolean
         ink: style.getPropertyValue('--md-sys-color-on-surface'),
         radius: style.getPropertyValue('--radius-lg'),
         filter: style.getPropertyValue('--md-sys-elevation-filter-2'),
-        font,
+        fontStyle,
+        fontWeight,
+        fontSize,
+        lineHeight,
+        fontFamily,
         tracking,
         motion: motionScale('ambient'),
       };
@@ -368,7 +378,7 @@ function PonyFrame({ configs, paused }: { configs: PonyConfig[]; paused: boolean
       <iframe
         ref={frame}
         title="桌面小马动画"
-        src="/companions/ponies-frame.html"
+        src="/companions/ponies-frame"
         sandbox="allow-scripts"
         referrerPolicy="no-referrer"
         tabIndex={-1}

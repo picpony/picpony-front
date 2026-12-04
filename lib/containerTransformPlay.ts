@@ -6,7 +6,6 @@ import { springTiming } from '@/lib/springTiming';
 import { supportsLinearEasing } from '@/lib/spring';
 import { sampleEasing } from '@/lib/sampledAnimation';
 import {
-  FORUM_TRANSFORM_EASING,
   FORUM_TRANSFORM_MS,
   boxAt,
   containerPose,
@@ -14,6 +13,7 @@ import {
   coverImageRect,
   fadeAt,
   fadeTrack,
+  forumTransformEasing,
   forumTransformProgress,
   freshContainerLeg,
   legAt,
@@ -514,7 +514,7 @@ export function playContainerRun(run: ContainerRun, stage: ContainerStage): Cont
     ends = { a, b };
     const timing: KeyframeAnimationOptions = {
       duration: leg.duration,
-      easing: legacySamples ? 'linear' : FORUM_TRANSFORM_EASING,
+      easing: legacySamples ? 'linear' : forumTransformEasing(),
       fill: 'both',
     };
     const list: Animation[] = [];

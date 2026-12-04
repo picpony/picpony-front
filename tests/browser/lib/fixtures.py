@@ -50,8 +50,6 @@ FOLDERS = [
 
 DEFAULT_STORAGE = {
     'picpony_dev_banner_dismissed': 'true',
-    'trixie_use_cdn': 'false',
-    'picpony_use_proxy': 'false',
     'picpony_hk_relay': 'false',
 }
 
@@ -91,14 +89,12 @@ def image_record(image_id):
 
 
 def unwrap(raw, base='http://127.0.0.1'):
-    """Unwrap nested `?url=` relay/proxy parameters to the underlying target URL."""
-    for _ in range(5):
-        parsed = urllib.parse.urlparse(raw)
-        inner = urllib.parse.parse_qs(parsed.query).get('url', [None])[0]
-        if not inner:
-            return parsed
-        raw = urllib.parse.urljoin(base, inner)
-    return urllib.parse.urlparse(raw)
+    """Unwrap a `?url=` relay or `/_next/image` parameter to its target URL."""
+    parsed = urllib.parse.urlparse(raw)
+    inner = urllib.parse.parse_qs(parsed.query).get('url', [None])[0]
+    if not inner:
+        return parsed
+    return urllib.parse.urlparse(urllib.parse.urljoin(base, inner))
 
 
 def _origin_of(raw):

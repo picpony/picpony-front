@@ -1,19 +1,20 @@
 /**
- * Browser regression checks for BBCode rendering safety and WangEditor roundtrips.
+ * Browser regression checks for BBCode rendering safety and editor roundtrips.
  * Parses every attack and sample fixture in a real Chromium/Edge DOM and roundtrips
- * toolbar constructs through the installed WangEditor bundle (no Next build or live API).
+ * toolbar constructs through the installed editor engine (no Next build or live API).
  */
 import '../../scripts/lib/tsResolve.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { REPO_ROOT, requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
+import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import {
   BBCODE_ATTACKS,
   BBCODE_EDITOR_SOURCES,
   BBCODE_HTML_CONVERSIONS,
   BBCODE_SAMPLES,
 } from '../helpers/securityFixtures.mjs';
-import { runPythonJson } from './lib/harness.mjs';
+import { bundleComponentEntry, runPythonJson } from './lib/harness.mjs';
+import { EDITOR_PACKAGES } from './lib/editorPackages.mjs';
 
 requireTypeStripping('test:security');
 
@@ -31,7 +32,16 @@ const { data: browser } = await runPythonJson(path.join(import.meta.dirname, 'se
   samples: outputs.slice(BBCODE_ATTACKS.length),
   editorSources: BBCODE_EDITOR_SOURCES.map((input) => ({ input, html: bbcodeToHtml(input) })),
   converter: htmlToBBCode.toString(),
-  editorPath: path.join(REPO_ROOT, 'node_modules/@wangeditor/editor/dist/index.js'),
+  editorBundle: bundleComponentEntry({
+    entry: `
+      import { Editor } from '@tiptap/core';
+      import { richTextExtensions } from '@/components/richTextExtensions';
+      window.createRichEditor = (html) =>
+        new Editor({ extensions: richTextExtensions(() => ''), content: html, editable: true });
+    `,
+    packages: EDITOR_PACKAGES,
+    filename: 'editor-engine-bundle',
+  }),
 });
 
 for (const item of browser.editor.slice(0, -1)) {
@@ -46,8 +56,8 @@ for (const item of browser.editor.slice(0, -1)) {
     `Editor paragraph boundaries survive serialization: ${item.input}`,
   );
 }
-// Citation metadata was already unsupported by wangEditor. Do not turn that
-// existing limitation into the author's name being inserted into quoted text.
+// Citation metadata is outside the editor schema. Do not turn that existing
+// limitation into the author's name being inserted into quoted text.
 assert.equal(browser.editor.at(-1).bbcode, '[quote]body[/quote]');
 assert.match(bbcodeToSafeHtml(BBCODE_EDITOR_SOURCES.at(-1)), /<cite>Alice<\/cite><p>body<\/p>/);
 for (const { html, expected, actual } of browser.conversions) {

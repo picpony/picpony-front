@@ -15,27 +15,44 @@ class RunnerArgs(NamedTuple):
     rest: list[str]
 
 
-def browser_options(**overrides):
-    """Build Playwright `chromium.launch(...)` keyword arguments from environment settings.
+SUPPORTED_ENGINES = ('chromium', 'firefox', 'webkit')
+
+
+def browser_engine(engine=None):
+    """Resolve the Playwright browser engine from an explicit argument or `PICPONY_ENGINE`."""
+    raw = (engine if engine is not None else os.environ.get('PICPONY_ENGINE', 'chromium')).strip().lower()
+    if raw not in SUPPORTED_ENGINES:
+        raise SystemExit(f'Unsupported PICPONY_ENGINE {raw!r}; expected one of: {", ".join(SUPPORTED_ENGINES)}')
+    return raw
+
+
+def browser_options(*, engine=None, **overrides):
+    """Build Playwright `<engine>.launch(...)` keyword arguments from environment settings.
 
     Precedence:
-      1. `PICPONY_BROWSER` — absolute path to a browser executable.
-      2. `HERO_BROWSER_CHANNEL` — Playwright channel name (`msedge` default, `chromium` for bundled).
+      1. `PICPONY_ENGINE` — Playwright engine (`chromium` default, `firefox`, or `webkit`).
+      2. `PICPONY_BROWSER` — absolute path to a browser executable.
+      3. `HERO_BROWSER_CHANNEL` — Chromium channel name (`msedge` default, `chromium` for bundled).
     """
+    selected = browser_engine(engine)
     executable = os.environ.get('PICPONY_BROWSER')
     if executable:
         options = {'executable_path': executable}
-    else:
+    elif selected == 'chromium':
         channel = os.environ.get('HERO_BROWSER_CHANNEL', 'msedge')
         options = {} if channel == 'chromium' else {'channel': channel}
+    else:
+        options = {}
     options.update(overrides)
     return options
 
 
 @contextlib.contextmanager
-def launch_browser(playwright, *, headless=True, **overrides):
-    """Launch a Chromium-family browser via `browser_options()` and always close it on exit."""
-    browser = playwright.chromium.launch(**browser_options(headless=headless, **overrides))
+def launch_browser(playwright, *, headless=True, engine=None, **overrides):
+    """Launch the configured Playwright browser engine via `browser_options()` and close it on exit."""
+    selected = browser_engine(engine)
+    browser_type = getattr(playwright, selected)
+    browser = browser_type.launch(**browser_options(headless=headless, engine=selected, **overrides))
     try:
         yield browser
     finally:
