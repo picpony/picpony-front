@@ -36,13 +36,22 @@ function App() {
   const drawerRef = useRef(null), scrimRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [enabled, setEnabled] = useState(true);
+  const [showSlider, setShowSlider] = useState(false);
   useDrawerSwipe({drawerRef, scrimRef, open, enabled, onOpenChange: (next) => { window.changes.push(next); setOpen(next); }});
   window.setOpen = (value) => flushSync(() => setOpen(value));
   window.setEnabled = (value) => flushSync(() => setEnabled(value));
+  window.setShowSlider = (value) => flushSync(() => setShowSlider(value));
   window.state = () => ({open});
   return <>
     <div ref={scrimRef} className={'scrim' + (open ? ' open' : '')} />
-    <aside ref={drawerRef} className={'drawer' + (open ? ' open' : '')}>drawer</aside>
+    <aside ref={drawerRef} className={'drawer' + (open ? ' open' : '')}>
+      drawer
+      {showSlider && (
+        <div data-no-drawer-swipe="" className="guard" style={{marginTop: 20, padding: 12}}>
+          <div data-slider=""><input type="range" min={0} max={2} defaultValue={1} /></div>
+        </div>
+      )}
+    </aside>
   </>;
 }
 createRoot(document.getElementById('root')).render(<App/>);`;

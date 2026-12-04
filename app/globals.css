@@ -4878,16 +4878,36 @@ html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
    introducing negative-margin scroll overflow on engines that support `overflow-clip-margin`
    (Chrome 109+ and Firefox 115+). Safari 16.4–18.x uses padding + negative margin only while open. */
 @supports (overflow-clip-margin: 4px) {
-  .m3-collapse[data-open='true'] > div {
+  .m3-collapse[data-open='true']:not(.sidebar-filter-collapse) > div {
     overflow-clip-margin: 4px;
   }
 }
 
 @supports not (overflow-clip-margin: 4px) {
-  .m3-collapse[data-open='true'] > div {
+  .m3-collapse[data-open='true']:not(.sidebar-filter-collapse) > div {
     padding: 0.25rem;
     margin: -0.25rem;
   }
+}
+
+/* Sidebar home-gallery filter panel: rides the drawer's overlay clock so collapsing with
+   `expanded -> icons` stays locked to the sidebar width transition and custom `overlay:off`
+   isolation. When open, `margin-bottom: 0.375rem` plus the run's 2dp gap gives 8dp of breathing
+   room beneath the `首页` + filter module; when closed, `-0.125rem` cancels the extra seam. */
+.sidebar-filter-collapse {
+  margin-bottom: 0.375rem;
+  transition:
+    grid-template-rows calc(var(--motion-base-spring-layout) * var(--motion-scale-overlay)) var(--ease-spring-effects),
+    margin-bottom calc(var(--motion-base-spring-layout) * var(--motion-scale-overlay)) var(--ease-spring-effects),
+    opacity calc(var(--motion-base-spring-default-effects) * var(--motion-scale-overlay)) var(--ease-spring-effects);
+}
+
+.sidebar-filter-collapse[data-open='false'] {
+  margin-bottom: -0.125rem;
+  transition-duration:
+    calc(var(--motion-base-spring-layout) * var(--motion-scale-overlay)),
+    calc(var(--motion-base-spring-layout) * var(--motion-scale-overlay)),
+    calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-overlay));
 }
 
 /* A panel marked `data-collapse-enter` mounts already open and has no earlier style to start

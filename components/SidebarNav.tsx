@@ -50,7 +50,9 @@ import {
 import { useBackgroundSearchParams } from './BackgroundLocation';
 import { useSubscriptionUpdates } from './subscriptions/actions';
 import { CountBadge } from './Badge';
+import SidebarContentFilter from './SidebarContentFilter';
 import Spinner from './Spinner';
+import { isSidebarFilterVisible } from '@/lib/contentFilterSlider';
 import { cn } from '@/lib/utils';
 import { isPlainActivation } from '@/lib/richTextLinks';
 import { isStaff } from '@/lib/roles';
@@ -67,6 +69,8 @@ export interface SidebarUser {
 
 interface SidebarNavProps {
   compact?: boolean;
+  /** Whether the sidebar is in its full-width layout (desktop `expanded` or phone modal drawer). */
+  expanded?: boolean;
   user: SidebarUser | null;
   /** Pathname of the page *behind* any image-detail overlay. */
   backgroundPathname: string;
@@ -310,6 +314,7 @@ function Section({ label, children }: { label?: string; children: ReactNode }) {
  */
 export default function SidebarNav({
   compact = false,
+  expanded = !compact,
   user,
   backgroundPathname,
   unread,
@@ -321,6 +326,7 @@ export default function SidebarNav({
   const searchParams = useBackgroundSearchParams();
   const onHome = backgroundPathname === '/';
   const forumTab = searchParams.get('tab') === 'forum';
+  const showHomeFilter = isSidebarFilterVisible({ onHome, forumTab, expanded, compact });
   /* A thread belongs to 论坛: the destination stays lit while you read one. */
   const inThread = backgroundPathname.startsWith('/forum/') && backgroundPathname !== '/forum/create';
   const staff = isStaff(user?.role);
@@ -344,6 +350,7 @@ export default function SidebarNav({
             onClick={onNavigate}
             onReselect={onReselect}
           />
+          <SidebarContentFilter visible={showHomeFilter} />
           <NavItem
             href="/?tab=forum"
             icon={<MdOutlineForum size={ICON.standard} />}

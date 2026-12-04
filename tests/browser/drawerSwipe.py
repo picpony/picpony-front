@@ -16,17 +16,19 @@ STATE = """() => {
   };
 }"""
 
-DRAG = """([x0, dx, steps]) => {
-  const point = (x) => new Touch({identifier: 1, target: document.body, clientX: x, clientY: 420});
-  document.body.dispatchEvent(new TouchEvent('touchstart', {bubbles: true, cancelable: true, touches: [point(x0)], changedTouches: [point(x0)]}));
+DRAG = """([x0, dx, steps, selector]) => {
+  const target = selector ? document.querySelector(selector) : document.body;
+  const point = (x) => new Touch({identifier: 1, target, clientX: x, clientY: 420});
+  target.dispatchEvent(new TouchEvent('touchstart', {bubbles: true, cancelable: true, touches: [point(x0)], changedTouches: [point(x0)]}));
   for (let i = 1; i <= steps; i++) {
     const t = point(x0 + dx * i / steps);
     document.dispatchEvent(new TouchEvent('touchmove', {bubbles: true, cancelable: true, touches: [t], changedTouches: [t]}));
   }
 }"""
 
-END = """(kind) => {
-  const t = new Touch({identifier: 1, target: document.body, clientX: 0, clientY: 420});
+END = """([kind, selector]) => {
+  const target = selector ? document.querySelector(selector) : document.body;
+  const t = new Touch({identifier: 1, target, clientX: 0, clientY: 420});
   document.dispatchEvent(new TouchEvent(kind, {bubbles: true, cancelable: true, touches: [], changedTouches: [t]}));
 }"""
 
@@ -45,12 +47,12 @@ def run(origin):
                 page.wait_for_timeout(250)
                 page.evaluate('() => { window.changes = []; }')
 
-            def drag(x0, dx, steps=8):
-                page.evaluate(DRAG, [x0, dx, steps])
+            def drag(x0, dx, steps=8, selector=None):
+                page.evaluate(DRAG, [x0, dx, steps, selector])
                 page.wait_for_timeout(30)
 
-            def end(kind):
-                page.evaluate(END, kind)
+            def end(kind, selector=None):
+                page.evaluate(END, [kind, selector])
 
             def check(label, expected_open):
                 page.wait_for_timeout(600)
@@ -131,11 +133,25 @@ def run(origin):
             st = check('off: closed during the drag', False)
             assert True not in st['changes'], st
 
+            # Dynamically mounted slider / `[data-no-drawer-swipe]` inside the open drawer must
+            # never initiate a drawer swipe-to-close gesture.
+            start()
+            page.evaluate('window.setShowSlider(true)')
+            drag(240, -200, selector='input[type="range"]')
+            st_mid = page.evaluate(STATE)
+            assert st_mid['right'] == 288 and st_mid['inline'] == '|', ('slider drag moved drawer', st_mid)
+            end('touchend', selector='input[type="range"]')
+            assert check('slider drag ignored', True)['changes'] == []
+            drag(240, -200, selector='[data-no-drawer-swipe]')
+            end('touchend', selector='[data-no-drawer-swipe]')
+            assert check('guard container drag ignored', True)['changes'] == []
+            page.evaluate('window.setShowSlider(false)')
+
             assert not errors, errors
             print(
                 'PASS: drawer swipe - release shut and open, a close during the drag (cancelled, lifted late, '
                 'never lifted), a close during a release, disabled mid-drag (closed and open), disabled during '
-                'a release, off tier'
+                'a release, off tier, slider/guard drag non-interference'
             )
 
 

@@ -1336,6 +1336,7 @@ export default function AppLayout({
               <div className="bg-outline-variant mx-7 my-2 h-px shrink-0" />
               <SidebarNav
                 compact={compactSidebar}
+                expanded={isOverlayDrawer || dockedMode === 'expanded'}
                 user={userInfo}
                 backgroundPathname={backgroundPathname}
                 unread={totalUnread}

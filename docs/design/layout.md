@@ -114,7 +114,7 @@ Keep the M3 Expressive geometry:
 - Reserve a 6 dp gap around the unpressed handle box, including while the ink is narrowed.
 - Track corners: 8 dp at the outer ends, 2 dp towards the handle. The inner corner is a slider-specific shape.
 - The painted track follows handle travel, with the native range's half-thumb inset preserved.
-- Retain the 4 dp inactive-side stop indicator, inset 6 dp from the end.
+- Retain the 4 dp inactive-side stop indicator, inset 6 dp from the end. Discrete stepped sliders (`ticks`) render matching 4 dp stop dots on the active (`on-primary-ink`) and inactive (`primary-ink`) tracks so stops outside the handle gap stay legible.
 - The native input has a 48 dp-high hit region and a fixed 44 dp-wide grab target.
 
 These dimensions and the fixed handle box follow Compose's [SliderTokens](https://android.googlesource.com/platform/frameworks/support/+/refs/heads/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens/SliderTokens.kt) and [Slider.kt](https://android.googlesource.com/platform/frameworks/support/+/refs/heads/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Slider.kt) (`ThumbContent`, `TrackInsideCornerSize`). The inset around the native web thumb is a PicPony adaptation.
@@ -138,6 +138,8 @@ During docked resizing, content lays out once at the destination width. Up to 32
 Desktop mode is remembered in localStorage (`sidebar_collapsed`) and mirrored in the `sidebarCollapsed` cookie for SSR. Values are `expanded`, `icons` and `hidden`; any other value defaults to `expanded`. Below `md`, the sidebar remains an independent open/closed modal drawer, starts closed and never writes the desktop preference.
 
 Drawer rows have 16 dp leading and 24 dp trailing padding, 24 dp icons, 12 dp label gaps and 12 dp outer inset. They use the density-dependent heights above and the grouped-list shape: a section's rows are one run, 2 dp apart, with 16 dp on the run's outer ends and 4 dp on the seams inside.
+
+Between `首页` and `论坛`, `SidebarContentFilter` docks a discrete M3 `Slider` card (`surface-container-lowest`, 4 dp top seam paired with `首页` and 16 dp bottom corners with 8 dp clearance above `论坛`) inside `Collapse` on the drawer's `overlay` clock. It renders only for signed-in accounts that meet `SPOILERS_MIN_AGE` (omitted when signed out or ineligible); for eligible accounts it opens on the home gallery tab (`/` without `tab=forum`) while the sidebar is in its full-width layout (desktop `expanded` or the phone modal drawer), and collapses inertly with `-2 dp` seam compensation on `论坛`, other routes, and desktop `icons` / `hidden` modes. It reads and writes the synced `contentFilter` setting under the same age and developer gates as `/settings`, marks itself `data-no-drawer-swipe` so horizontal touch drags never close the phone drawer, and holds its expanded 264 dp inner width on `md` so narrowing into the 80 dp rail clips cleanly without wrapping.
 
 Icon-only rows retain the leading icon position, use 16 dp trailing padding and omit the label gap. Unread badges sit at the indicator's upper trailing edge. The account block uses 8 dp symmetric padding in the icon rail, keeping its 40 dp avatar centred.
 

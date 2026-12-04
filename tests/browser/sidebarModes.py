@@ -32,18 +32,264 @@ SETTLED = """() => !document.getAnimations().some(a => {
 }) && !document.querySelector('.app-scroller').hasAttribute('data-sidebar-resizing')"""
 
 
-def make_interceptor(proxy):
+def make_interceptor(proxy, *, me_override=None, feed_requests=None):
     def intercepted(route):
         parsed = urllib.parse.urlparse(route.request.url)
+        if feed_requests is not None and '/search/images' in route.request.url:
+            feed_requests.append(route.request.url)
         if parsed.path == '/api/v1/me/unread-counts':
             route.fulfill(
                 content_type='application/json',
                 body=json.dumps({'messages': 12, 'notifications': 3, 'interactions': 1, 'forum': 4}),
             )
             return
+        if me_override is not None and parsed.path == '/api/v1/me':
+            route.fulfill(content_type='application/json', body=json.dumps({'user': me_override}))
+            return
+        if me_override is not None and parsed.path == '/api/v1/me/preferences' and route.request.method == 'PUT':
+            body = json.loads(route.request.post_data or '{}')
+            route.fulfill(
+                content_type='application/json',
+                body=json.dumps({'settings': body.get('settings', {}), 'revision': 2}),
+            )
+            return
         proxy(route)
 
     return intercepted
+
+
+FILTER_STATE = """() => {
+  const collapse = document.querySelector('#app-sidebar .sidebar-filter-collapse');
+  const card = collapse?.querySelector('[data-sidebar-filter]');
+  const input = card?.querySelector('input[type="range"]');
+  const activeStop = card?.querySelector('[data-sidebar-filter-stop][aria-pressed="true"]');
+  const stops = Array.from(card?.querySelectorAll('[data-sidebar-filter-stop]') ?? [], el => el.dataset.sidebarFilterStop);
+  const scroller = document.querySelector('#app-sidebar .popover-scrollbar');
+  const home = document.querySelector('#app-sidebar a[href="/"]');
+  const forum = document.querySelector('#app-sidebar a[href="/?tab=forum"]');
+  const cRect = collapse?.getBoundingClientRect();
+  return {
+    mounted: Boolean(collapse),
+    open: collapse?.dataset.open ?? null,
+    inert: Boolean(collapse?.inert),
+    ariaHidden: collapse?.getAttribute('aria-hidden'),
+    height: cRect ? Math.round(cRect.height) : 0,
+    scrollOverflow: scroller ? scroller.scrollWidth - scroller.clientWidth : -1,
+    gapHomeToForum: home && forum ? Math.round(forum.getBoundingClientRect().top - home.getBoundingClientRect().bottom) : -1,
+    disabled: Boolean(input?.disabled),
+    min: input ? Number(input.min) : null,
+    max: input ? Number(input.max) : null,
+    value: input ? Number(input.value) : null,
+    valueText: input?.getAttribute('aria-valuetext') ?? null,
+    activeStop: activeStop?.dataset.sidebarFilterStop ?? null,
+    activeStopText: activeStop?.textContent ?? null,
+    stops,
+    stored: localStorage.getItem('trixie_content_filter'),
+  };
+}"""
+
+
+def verify_sidebar_content_filter(browser, base, fixtures_url):
+    proxy = FixtureProxy(base, fixtures_url)
+    adult_user = {
+        **ADMIN_USER,
+        'birthday': '1998-05-10',
+        'created_at': '2024-01-01T00:00:00Z',
+        'profile_revision': 1,
+        'settings': {'contentFilter': 'safe'},
+        'settings_revision': 1,
+        'equipped_badges': [],
+    }
+
+    # 1. Signed out, missing birthday and under-16 accounts do not mount the sidebar filter at all.
+    for label, user_record in (
+        ('signed-out', None),
+        ('no-birthday', {**adult_user, 'birthday': None}),
+        ('too-young', {**adult_user, 'birthday': '2016-05-10'}),
+    ):
+        context = create_context(
+            browser,
+            base,
+            route_handler=make_interceptor(proxy, me_override=user_record) if user_record else make_interceptor(proxy),
+            width=1440,
+            height=900,
+            motion='standard',
+            motion_speed='default',
+            entrance_motion='off',
+            reduced_motion='no-preference',
+            user=user_record,
+            storage={'sidebar_collapsed': 'expanded'},
+            preserve_existing_storage=True,
+            cookies={'entranceMotion': 'off', 'motion': 'standard', 'motionSpeed': 'default', 'sidebarCollapsed': 'expanded'},
+        )
+        try:
+            page = ready(context, base)
+            st = page.evaluate(FILTER_STATE)
+            assert st['mounted'] is False and st['height'] == 0, (label, st)
+            assert abs(st['gapHomeToForum'] - 2) <= 1, (label, st)
+        finally:
+            context.close()
+
+    # 2. Eligible adult account: visible on expanded `/`, hidden on forum/routes/icons/hidden,
+    #    switches `safe <-> spoilers` via slider and stop button and refreshes the home gallery feed.
+    feed_requests = []
+    context = create_context(
+        browser,
+        base,
+        route_handler=make_interceptor(proxy, me_override=adult_user, feed_requests=feed_requests),
+        width=1440,
+        height=900,
+        motion='standard',
+        motion_speed='default',
+        entrance_motion='off',
+        reduced_motion='no-preference',
+        user=adult_user,
+        storage={'sidebar_collapsed': 'expanded'},
+        preserve_existing_storage=True,
+        cookies={'entranceMotion': 'off', 'motion': 'standard', 'motionSpeed': 'default', 'sidebarCollapsed': 'expanded'},
+    )
+    try:
+        page = ready(context, base)
+        st = page.evaluate(FILTER_STATE)
+        assert st['open'] == 'true' and not st['inert'] and st['height'] > 60, st
+        assert st['scrollOverflow'] <= 1, st
+        assert st['disabled'] is False and st['min'] == 0 and st['max'] == 1 and st['value'] == 0, st
+        assert st['stops'] == ['safe', 'spoilers'] and st['activeStop'] == 'safe' and st['activeStopText'] == '完全安全', st
+
+        # Switch to 论坛: collapses inertly and restores exact 2dp seam between 首页 and 论坛.
+        page.locator('#app-sidebar a[href="/?tab=forum"]').click()
+        page.wait_for_function(SETTLED)
+        st_forum = page.evaluate(FILTER_STATE)
+        assert st_forum['open'] == 'false' and st_forum['inert'] and st_forum['height'] == 0, st_forum
+        assert abs(st_forum['gapHomeToForum'] - 2) <= 1, st_forum
+
+        # Switch back to 首页: re-expands smoothly.
+        page.locator('#app-sidebar a[href="/"]').click()
+        page.wait_for_function(SETTLED)
+        st_back = page.evaluate(FILTER_STATE)
+        assert st_back['open'] == 'true' and not st_back['inert'] and st_back['height'] > 60, st_back
+
+        # Desktop icons & hidden modes hide the filter cleanly without horizontal overflow.
+        cycle(page, 'icons', True)
+        st_icons = page.evaluate(FILTER_STATE)
+        assert st_icons['open'] == 'false' and st_icons['inert'] and st_icons['height'] == 0, st_icons
+        assert st_icons['scrollOverflow'] <= 1, st_icons
+        assert abs(st_icons['gapHomeToForum'] - 2) <= 1, st_icons
+        cycle(page, 'hidden', True)
+        st_hidden = page.evaluate(FILTER_STATE)
+        assert st_hidden['open'] == 'false' and st_hidden['inert'] and st_hidden['height'] == 0, st_hidden
+        cycle(page, 'expanded', True)
+        st_exp = page.evaluate(FILTER_STATE)
+        assert st_exp['open'] == 'true' and not st_exp['inert'] and st_exp['height'] > 60, st_exp
+
+        # Switch to spoilers via keyboard and verify storage, cookie and home gallery refresh.
+        before_reads = len(feed_requests)
+        slider = page.locator('#app-sidebar [data-sidebar-filter] input[type="range"]')
+        slider.focus()
+        slider.press('ArrowRight')
+        page.wait_for_function("() => localStorage.getItem('trixie_content_filter') === 'spoilers'")
+        page.wait_for_timeout(150)
+        st_spoilers = page.evaluate(FILTER_STATE)
+        assert st_spoilers['value'] == 1 and st_spoilers['valueText'] == '中等限制', st_spoilers
+        assert st_spoilers['activeStop'] == 'spoilers' and st_spoilers['activeStopText'] == '中等限制', st_spoilers
+        assert len(feed_requests) > before_reads, 'switching contentFilter must refresh the home gallery'
+        browsing_cookie = next((c['value'] for c in context.cookies() if c['name'] == 'browsing'), '')
+        assert 'spoilers' in urllib.parse.unquote(browsing_cookie), browsing_cookie
+
+        # Clicking the stop label directly switches back to safe.
+        page.locator('#app-sidebar [data-sidebar-filter-stop="safe"]').click()
+        page.wait_for_function("() => localStorage.getItem('trixie_content_filter') === 'safe'")
+        st_safe = page.evaluate(FILTER_STATE)
+        assert st_safe['value'] == 0 and st_safe['activeStop'] == 'safe', st_safe
+
+        # Navigating to another route hides the filter.
+        page.locator('#app-sidebar a[href="/settings"]').click()
+        page.wait_for_url(base + '/settings')
+        page.wait_for_function(SETTLED)
+        st_settings = page.evaluate(FILTER_STATE)
+        assert st_settings['open'] == 'false' and st_settings['inert'] and st_settings['height'] == 0, st_settings
+    finally:
+        context.close()
+
+    # 3. Developer mode enabled on adult account: 3 stops (`safe`, `spoilers`, `developer`).
+    dev_user = {**adult_user, 'developer_access': {'active': True}}
+    context = create_context(
+        browser,
+        base,
+        route_handler=make_interceptor(proxy, me_override=dev_user),
+        width=1440,
+        height=900,
+        motion='standard',
+        motion_speed='default',
+        entrance_motion='off',
+        reduced_motion='no-preference',
+        user=dev_user,
+        storage={'sidebar_collapsed': 'expanded', 'picpony_developer': 'true'},
+        preserve_existing_storage=True,
+        cookies={'entranceMotion': 'off', 'motion': 'standard', 'motionSpeed': 'default', 'sidebarCollapsed': 'expanded'},
+    )
+    try:
+        page = ready(context, base)
+        st = page.evaluate(FILTER_STATE)
+        assert st['open'] == 'true' and st['disabled'] is False and st['min'] == 0 and st['max'] == 2 and st['value'] == 0, st
+        assert st['stops'] == ['safe', 'spoilers', 'developer'], st
+        slider = page.locator('#app-sidebar [data-sidebar-filter] input[type="range"]')
+        slider.focus()
+        slider.press('End')
+        page.wait_for_function("() => localStorage.getItem('trixie_content_filter') === 'developer'")
+        st_dev = page.evaluate(FILTER_STATE)
+        assert st_dev['value'] == 2 and st_dev['valueText'] == '开发者模式' and st_dev['activeStop'] == 'developer', st_dev
+    finally:
+        context.close()
+
+    # 4. Phone modal drawer on `/`: slider visible and horizontal touch drag must not close the drawer.
+    context = create_context(
+        browser,
+        base,
+        route_handler=make_interceptor(proxy, me_override=adult_user),
+        width=390,
+        height=844,
+        motion='standard',
+        motion_speed='default',
+        entrance_motion='off',
+        reduced_motion='no-preference',
+        user=adult_user,
+        storage={'sidebar_collapsed': 'expanded'},
+        preserve_existing_storage=True,
+        is_mobile=True,
+        has_touch=True,
+        cookies={'entranceMotion': 'off', 'motion': 'standard', 'motionSpeed': 'default', 'sidebarCollapsed': 'expanded'},
+    )
+    try:
+        page = ready(context, base)
+        page.locator(CONTROL).click()
+        expect(page.locator('#app-sidebar')).to_have_attribute('aria-modal', 'true')
+        page.wait_for_function(SETTLED)
+        page.wait_for_timeout(200)
+        st_mobile = page.evaluate(FILTER_STATE)
+        assert st_mobile['open'] == 'true' and not st_mobile['inert'] and st_mobile['height'] > 60, st_mobile
+        assert st_mobile['scrollOverflow'] <= 1, st_mobile
+
+        # Dispatch a strong leftward touch drag across the slider: drawer must remain open at full width.
+        slider_box = page.locator('#app-sidebar [data-sidebar-filter] input[type="range"]').bounding_box()
+        assert slider_box and slider_box['width'] > 120, slider_box
+        cdp = context.new_cdp_session(page)
+        start_x = slider_box['x'] + slider_box['width'] * 0.85
+        end_x = slider_box['x'] + slider_box['width'] * 0.15
+        mid_y = slider_box['y'] + slider_box['height'] / 2
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': start_x, 'y': mid_y, 'id': 1}]})
+        for step in range(1, 9):
+            x = start_x + (end_x - start_x) * step / 8
+            cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': x, 'y': mid_y, 'id': 1}]})
+            page.wait_for_timeout(12)
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        page.wait_for_timeout(450)
+        expect(page.locator('#app-sidebar')).to_have_attribute('aria-modal', 'true')
+        assert page.locator('#app-sidebar').bounding_box()['x'] >= -1
+    finally:
+        context.close()
+
+    print('PASS: sidebar content filter visibility, modes, eligibility gating, feed refresh and mobile drag', flush=True)
 
 
 def context_for(browser, base, handler, tier='standard', speed='default', mode='expanded', signed_in=True, width=1440):
@@ -319,6 +565,7 @@ def main():
                 finally:
                     context.close()
             print('PASS: invalid preference fallback, phone cycle, icon loading and custom motion isolation', flush=True)
+            verify_sidebar_content_filter(browser, base, fixtures_url)
 
             if '--performance' in rest:
                 context = context_for(browser, base, handler, signed_in=False)

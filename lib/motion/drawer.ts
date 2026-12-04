@@ -279,7 +279,15 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
         dragMinimum: 8,
         lockAxis: true,
         tolerance: 4,
-        ignore: '[data-no-drawer-swipe]',
+        // Dynamic check (rather than `ignore`'s mount-time node snapshot) so sliders and
+        // `[data-no-drawer-swipe]` regions mounted inside the drawer never trigger swipe-to-close.
+        ignoreCheck: (event) => {
+          const raw = event.target;
+          const element = raw instanceof Element ? raw : raw instanceof Node ? raw.parentElement : null;
+          return Boolean(
+            element?.closest('[data-no-drawer-swipe], [data-slider], [data-range-slider], input[type="range"]'),
+          );
+        },
         onDragStart: (self) => {
           const startX = self.startX ?? 0;
           // Opening is anchored to the screen edge; closing can start anywhere on

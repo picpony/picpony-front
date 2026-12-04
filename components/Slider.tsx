@@ -12,11 +12,30 @@ interface SliderProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'
   max?: number;
   step?: number;
   disabled?: boolean;
+  /** Render M3 Expressive 4dp stop indicators for discrete stepped sliders. */
+  ticks?: boolean;
   /** Required — a bare track has nothing to name it. */
   'aria-label': string;
   /** The meaning of the current value, instead of a bare number. */
   valueText?: (value: number) => string;
   className?: string;
+}
+
+const MAX_DISCRETE_TICKS = 12;
+
+function discreteTicks(min: number, max: number, step: number): { active: number[]; inactive: number[] } | null {
+  if (!(step > 0 && max > min)) return null;
+  const intervals = Math.round((max - min) / step);
+  if (intervals < 1 || intervals > MAX_DISCRETE_TICKS) return null;
+  if (Math.abs(min + intervals * step - max) > step * 1e-6) return null;
+  const active: number[] = [];
+  const inactive: number[] = [];
+  for (let i = 0; i <= intervals; i += 1) {
+    const position = i / intervals;
+    if (i < intervals) active.push(position);
+    if (i > 0) inactive.push(position);
+  }
+  return { active, inactive };
 }
 
 /**
@@ -32,6 +51,7 @@ export default function Slider({
   max = 100,
   step = 1,
   disabled = false,
+  ticks = false,
   valueText,
   className = '',
   id,
@@ -48,6 +68,7 @@ export default function Slider({
   const generatedId = useId();
   const pointer = useRef<{ id: number; x: number; y: number } | null>(null);
   const fraction = max > min ? clamp01((value - min) / (max - min)) : 0;
+  const stopTicks = ticks ? discreteTicks(min, max, step) : null;
   const { railRef, positionRef, activeRef, inactiveRef, queueJump, stop, pose } = useSliderPaint(fraction, disabled);
 
   function resetPointer(event: PointerEvent<HTMLInputElement>) {
@@ -131,8 +152,14 @@ export default function Slider({
       <SliderPaint nativeFeedback disabled={disabled}>
         {/* Keep the translated paint clipped without clipping the native input's hit region. */}
         <SliderRail ref={railRef}>
-          <SliderTrack ref={activeRef} part="active" clip={pose.active} />
-          <SliderTrack ref={inactiveRef} part="inactive" clip={pose.inactive} stopIndicator />
+          <SliderTrack ref={activeRef} part="active" clip={pose.active} ticks={stopTicks?.active} />
+          <SliderTrack
+            ref={inactiveRef}
+            part="inactive"
+            clip={pose.inactive}
+            stopIndicator={!stopTicks}
+            ticks={stopTicks?.inactive}
+          />
           <SliderHandle ref={positionRef} transform={pose.transform} />
         </SliderRail>
       </SliderPaint>

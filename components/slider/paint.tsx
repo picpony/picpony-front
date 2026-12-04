@@ -75,31 +75,51 @@ export function SliderTrack({
   clip,
   part,
   stopIndicator = false,
+  ticks,
 }: {
   ref: Ref<HTMLSpanElement>;
   clip: string;
   part: 'active' | 'inactive' | 'inactive-start';
   stopIndicator?: boolean | 'start' | 'end';
+  /** Normalized stop positions in `[0, 1]` for discrete M3 Expressive sliders. */
+  ticks?: readonly number[];
 }) {
   const stopEdge = stopIndicator === true ? 'end' : stopIndicator || null;
+  const active = part === 'active';
+  const tickClass = active
+    ? 'bg-on-primary-ink forced-color-adjust-none forced-colors:bg-[color:HighlightText]'
+    : 'bg-primary-ink forced-mark';
   return (
     <span
       ref={ref}
       data-slider-track={part}
       className={cn(
-        part === 'active' ? 'bg-primary-ink forced-mark' : 'bg-secondary-container forced-boundary',
+        active ? 'bg-primary-ink forced-mark' : 'bg-secondary-container forced-boundary',
         'absolute h-4 w-full rounded-sm',
       )}
       style={{ clipPath: clip }}
     >
-      {stopEdge && (
-        <span
-          className={cn(
-            'bg-primary-ink forced-mark absolute top-1/2 size-1 -translate-y-1/2 rounded-full',
-            stopEdge === 'start' ? 'left-1.5' : 'right-1.5',
+      {ticks
+        ? ticks.map((position) => (
+            <span
+              key={position}
+              data-slider-tick=""
+              className={cn(
+                tickClass,
+                'absolute top-1/2 size-1 -translate-y-1/2 rounded-full',
+                position <= 0 ? 'left-1.5' : position >= 1 ? 'right-1.5' : '-translate-x-1/2',
+              )}
+              style={position > 0 && position < 1 ? { left: `${position * 100}%` } : undefined}
+            />
+          ))
+        : stopEdge && (
+            <span
+              className={cn(
+                'bg-primary-ink forced-mark absolute top-1/2 size-1 -translate-y-1/2 rounded-full',
+                stopEdge === 'start' ? 'left-1.5' : 'right-1.5',
+              )}
+            />
           )}
-        />
-      )}
     </span>
   );
 }

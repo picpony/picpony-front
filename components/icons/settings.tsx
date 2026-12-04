@@ -16,7 +16,6 @@ export const MdCreateNewFolder = /*#__PURE__*/ pathIcon(
 export const MdEmojiEmotions = /*#__PURE__*/ pathIcon(
   'M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2M8.5 8c.83 0 1.5.67 1.5 1.5S9.33 11 8.5 11 7 10.33 7 9.5 7.67 8 8.5 8M12 18c-2.28 0-4.22-1.66-5-4h10c-.78 2.34-2.72 4-5 4m3.5-7c-.83 0-1.5-.67-1.5-1.5S14.67 8 15.5 8s1.5.67 1.5 1.5-.67 1.5-1.5 1.5',
 );
-export const MdFilterList = /*#__PURE__*/ pathIcon('M10 18h4v-2h-4zM3 6v2h18V6zm3 7h12v-2H6z');
 export const MdImageNotSupported = /*#__PURE__*/ pathIcon(
   'm21.9 21.9-8.49-8.49-9.82-9.82L2.1 2.1.69 3.51 3 5.83V19c0 1.1.9 2 2 2h13.17l2.31 2.31zM5 18l3.5-4.5 2.5 3.01L12.17 15l3 3zm16 .17L5.83 3H19c1.1 0 2 .9 2 2z',
 );
