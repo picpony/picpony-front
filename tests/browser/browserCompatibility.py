@@ -401,37 +401,51 @@ def run_desktop_interactions(page, base, *, expect_legacy_tracks=False):
     assert any(t['id'] == 'tab-strip' and t['frames'] >= expected for t in tracks), tracks
 
     theme = page.get_by_role('button', name=re.compile('切换为'))
-    page.evaluate(
-        """() => {
-          window.__tooltipExit = {done: false, before: null, closed: []};
-          const result = window.__tooltipExit;
-          const deadline = performance.now() + 4000;
-          let born = null, dismissed = null;
-          const record = now => {
-            const el = document.querySelector('[role=tooltip]');
-            if (el && born === null) born = now;
-            if (el) {
-              const opacity = +getComputedStyle(el).opacity;
-              if (el.dataset.open === 'false') result.closed.push(opacity);
-              if (dismissed === null && now - born >= 40) {
-                result.before = opacity;
-                dismissed = now;
-                document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
-              }
-            }
-            if (now >= deadline || (dismissed !== null && now - dismissed > 700)) {
-              result.done = true; return;
-            }
-            requestAnimationFrame(record);
-          }; requestAnimationFrame(record);
-        }"""
-    )
-    theme.hover()
-    page.wait_for_function('window.__tooltipExit.done')
-    leaving = page.evaluate('window.__tooltipExit')
+    leaving = None
+    for attempt in range(2):
+        page.evaluate(
+            """() => {
+              window.__tooltipExit = {done: false, before: null, sawZero: false, dismissDt: null, closed: []};
+              const result = window.__tooltipExit;
+              const deadline = performance.now() + 4000;
+              let born = null, dismissed = null;
+              const record = now => {
+                const el = document.querySelector('[role=tooltip]');
+                if (el && born === null) born = now;
+                if (el) {
+                  const opacity = +getComputedStyle(el).opacity;
+                  if (el.dataset.open === 'true' && opacity === 0) result.sawZero = true;
+                  if (el.dataset.open === 'false') result.closed.push(opacity);
+                  // Dismiss as soon as the 138ms fast-effects fade-in is visibly in flight so a
+                  // slow CI frame cannot overshoot into opacity=1 while waiting on a fixed delay.
+                  if (dismissed === null && ((opacity > 0 && opacity < 1) || now - born >= 40)) {
+                    result.before = opacity;
+                    result.dismissDt = Math.round(now - born);
+                    dismissed = now;
+                    document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+                  }
+                }
+                if (now >= deadline || (dismissed !== null && now - dismissed > 700)) {
+                  result.done = true; return;
+                }
+                requestAnimationFrame(record);
+              }; requestAnimationFrame(record);
+            }"""
+        )
+        theme.hover()
+        page.wait_for_function('window.__tooltipExit.done')
+        leaving = page.evaluate('window.__tooltipExit')
+        expect(page.get_by_role('tooltip')).to_have_count(0)
+        if leaving['before'] is not None and 0 < leaving['before'] < 1:
+            break
+        # Retry once only when entry genuinely began at opacity=0 and a single CI frame stalled
+        # past the 138ms fast-effects duration before the next rAF could sample mid-flight.
+        if attempt == 0 and leaving['sawZero'] and (leaving['dismissDt'] or 0) >= 138:
+            page.mouse.move(0, 0)
+            continue
+        break
     assert leaving['before'] is not None and 0 < leaving['before'] < 1, leaving
     assert leaving['closed'] and max(leaving['closed']) <= leaving['closed'][0] + 0.005, leaving
-    expect(page.get_by_role('tooltip')).to_have_count(0)
     page.mouse.move(0, 0)
     theme.hover()
     tooltip = page.get_by_role('tooltip')
