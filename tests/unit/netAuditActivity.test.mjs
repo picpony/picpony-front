@@ -68,3 +68,18 @@ test('a cached step is still observed for the full quiet interval', () => {
   now = 900;
   assert.equal(activity.isQuiet(), true, 'uncounted static work must not create a data request');
 });
+
+test('a cold navigation stays active until the document load event fires and then settles for idleMs', () => {
+  let now = 0;
+  const activity = createStepActivity(origin, 900, () => now, { waitForLoad: true });
+  activity.start('doc', request('/'), 'Document', false);
+  now = 150;
+  activity.finish('doc');
+  now = 1500;
+  assert.equal(activity.isQuiet(), false, 'must not settle while head stylesheets/scripts still block load');
+  activity.markLoaded();
+  now = 2399;
+  assert.equal(activity.isQuiet(), false, 'must observe a full quiet interval after load for post-hydration effects');
+  now = 2400;
+  assert.equal(activity.isQuiet(), true);
+});

@@ -277,10 +277,16 @@ function computeRounds(entries, beside = NO_SIBLINGS) {
 async function runStep(cdp, step, origin, serverReads) {
   const entries = [];
   const byId = new Map();
-  const activity = createStepActivity(origin, IDLE_MS);
+  const activity = createStepActivity(origin, IDLE_MS, () => performance.now(), {
+    waitForLoad: Boolean(step.navigate),
+  });
   const t0 = performance.now();
 
   const off = cdp.on((message) => {
+    if (message.method === 'Page.loadEventFired') {
+      activity.markLoaded();
+      return;
+    }
     if (message.method === 'Network.requestWillBeSent') {
       const { requestId, request, timestamp, type } = message.params;
       const hit = classify(request.url);
@@ -404,10 +410,25 @@ async function runStep(cdp, step, origin, serverReads) {
 // Session setup
 // ---------------------------------------------------------------------------
 
+async function navigateAndWaitLoad(cdp, url, timeoutMs = 15_000) {
+  let done;
+  const loaded = new Promise((resolve) => {
+    done = resolve;
+  });
+  const off = cdp.on('Page.loadEventFired', () => done(true));
+  const timer = setTimeout(() => done(false), timeoutMs);
+  try {
+    await cdp.send('Page.navigate', { url });
+    await loaded;
+  } finally {
+    clearTimeout(timer);
+    off();
+  }
+}
+
 async function resetSession(cdp, origin, { auth = false } = {}) {
   await cdp.send('Network.clearBrowserCookies');
-  await cdp.send('Page.navigate', { url: `${origin}/policy` });
-  await sleep(600);
+  await navigateAndWaitLoad(cdp, `${origin}/policy`);
   const session = JSON.stringify({
     token: 'netaudit-fixture-token',
     id: 1,
@@ -424,8 +445,7 @@ async function resetSession(cdp, origin, { auth = false } = {}) {
      })()`,
     { awaitPromise: false },
   );
-  await cdp.send('Page.navigate', { url: 'about:blank' });
-  await sleep(200);
+  await navigateAndWaitLoad(cdp, 'about:blank');
 }
 
 // ---------------------------------------------------------------------------

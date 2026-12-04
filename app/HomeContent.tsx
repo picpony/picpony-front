@@ -26,6 +26,7 @@ import {
 } from '@/lib/resources';
 import type { FeaturedSeed, FeedSeed } from '@/lib/feed.server';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
+import { isImageHeroTransitionRunning, waitForImageHeroTransition } from '@/lib/hero/runtime';
 import { createPagedSequence, type SequencePage } from '@/lib/imageSequence';
 import { scrollCardIntoView, waitForCard } from '@/lib/masonry';
 import { runWhenIdle } from '@/lib/utils';
@@ -135,12 +136,20 @@ function useGalleryNav() {
   const desired = `${view}:${page}`;
   useEffect(() => {
     if (!ownEntry || desired === nav.url) return;
-    const timer = window.setTimeout(() => {
-      if (window.location.pathname !== '/') return;
-      setNav((current) => ({ ...current, url: desired }));
-      replaceHomeUrl(view, page);
-    }, 0);
-    return () => window.clearTimeout(timer);
+    const abort = new AbortController();
+    let timer = 0;
+    void waitForImageHeroTransition(abort.signal).then(() => {
+      if (abort.signal.aborted) return;
+      timer = window.setTimeout(() => {
+        if (window.location.pathname !== '/' || isImageHeroTransitionRunning()) return;
+        setNav((current) => ({ ...current, url: desired }));
+        replaceHomeUrl(view, page);
+      }, 0);
+    });
+    return () => {
+      abort.abort();
+      if (timer) window.clearTimeout(timer);
+    };
   }, [ownEntry, desired, nav.url, view, page]);
 
   const setView = useCallback((next: GalleryView) => setNav((current) => ({ ...current, view: next })), []);

@@ -18,6 +18,7 @@ import { currentBlockFilters } from '@/lib/blockFilters';
 import { LS_KEYS, MEDIA } from '@/lib/constants';
 import { useEscapeBack } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
+import { isImageHeroTransitionRunning, waitForImageHeroTransition } from '@/lib/hero/runtime';
 import { createPagedSequence, type ImageSequenceSource } from '@/lib/imageSequence';
 import { loadSearchArtwork } from '@/lib/lottieAssets';
 import { SKIP, useResource } from '@/lib/resource';
@@ -345,15 +346,24 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
     interpretation.kind === 'converted' && interpretation.fromParse ? interpretation.included.join(',') : '';
   useEffect(() => {
     if (!pinned) return;
-    /* A task of its own: this can land in the commit that answers a history traversal, and a
-       history write inside that task confuses the router's own bookkeeping. */
-    const timer = setTimeout(() => {
-      if (window.location.pathname !== '/search') return;
-      const live = liveLocation();
-      if (live.query !== location.query || live.literal || live.tags) return;
-      writeHistory(hrefOf({ ...live, tags: pinned.split(',') }, sortBy), 'replace');
-    }, 0);
-    return () => clearTimeout(timer);
+    /* Wait for any active Hero transaction and a task of its own: a history write during a
+       closing flight's router-commit settle rewrites the URL under `finishClosing`, and a write
+       inside a traversal's own commit task confuses the router's bookkeeping. */
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void waitForImageHeroTransition(abort.signal).then(() => {
+      if (abort.signal.aborted) return;
+      timer = setTimeout(() => {
+        if (window.location.pathname !== '/search' || isImageHeroTransitionRunning()) return;
+        const live = liveLocation();
+        if (live.query !== location.query || live.literal || live.tags) return;
+        writeHistory(hrefOf({ ...live, tags: pinned.split(',') }, sortBy), 'replace');
+      }, 0);
+    });
+    return () => {
+      abort.abort();
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [pinned, location.query, sortBy]);
 
   /* ----- changed browsing rules: an open search's later pages no longer mean what they did ----- */
@@ -441,16 +451,27 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
     };
   });
 
-  /* Once the list's own entry is current again, the URL takes the page the override held. */
+  /* Once the list's own entry is current again — and any closing Hero flight has finished
+     verifying and tearing itself down — the URL takes the page the override held. Rewriting the
+     URL while `finishClosing` is still confirming `record.background` makes it see a mismatched
+     location and launch a spurious `reverseClosing` flight back toward the detail view. */
   useEffect(() => {
     if (!pageOverride || pathname !== '/search') return;
-    const timer = setTimeout(() => {
-      if (window.location.pathname !== '/search') return;
-      const live = liveLocation();
-      if (live.page !== pageOverride.page)
-        writeHistory(hrefOf({ ...live, page: pageOverride.page }, sortBy), 'replace');
-    }, 0);
-    return () => clearTimeout(timer);
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void waitForImageHeroTransition(abort.signal).then(() => {
+      if (abort.signal.aborted) return;
+      timer = setTimeout(() => {
+        if (window.location.pathname !== '/search' || isImageHeroTransitionRunning()) return;
+        const live = liveLocation();
+        if (live.page !== pageOverride.page)
+          writeHistory(hrefOf({ ...live, page: pageOverride.page }, sortBy), 'replace');
+      }, 0);
+    });
+    return () => {
+      abort.abort();
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [pageOverride, pathname, sortBy]);
 
   /* The source for the detail, made once per result set, page and set of ids — so opening a second

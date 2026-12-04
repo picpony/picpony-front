@@ -177,6 +177,10 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
       '@/lib/backNavigation': { canGoBackInApp: () => false, useBackOrParent: () => () => {} },
       '@/lib/appScroller': { getAppScroller: () => null },
       '@/lib/scrollTo': { scrollAppToElement: () => {} },
+      '@/lib/hero/runtime': {
+        isImageHeroTransitionRunning: () => false,
+        waitForImageHeroTransition: () => Promise.resolve(),
+      },
       '@/lib/imageSequence': { createPagedSequence: (options) => ({ key: options.key, options }) },
       '@/components/Toast': { showToast: () => {} },
       '@/components/BackgroundLocation': { useBackgroundSearchParams: () => url.searchParams },

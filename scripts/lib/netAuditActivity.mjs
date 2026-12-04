@@ -15,14 +15,19 @@ export function isRouteRequest(request, type, origin) {
 }
 
 /** Observes completion, without adding documents or RSC payloads to the API cost. */
-export function createStepActivity(origin, idleMs, now = () => performance.now()) {
+export function createStepActivity(origin, idleMs, now = () => performance.now(), { waitForLoad = false } = {}) {
   const pending = new Set();
   let lastAt = now();
+  let loaded = !waitForLoad;
   const touch = () => {
     lastAt = now();
   };
   return {
     touch,
+    markLoaded() {
+      loaded = true;
+      touch();
+    },
     start(requestId, request, type, counted) {
       if (!counted && !isRouteRequest(request, type, origin)) return;
       pending.add(requestId);
@@ -31,6 +36,6 @@ export function createStepActivity(origin, idleMs, now = () => performance.now()
     finish(requestId) {
       if (pending.delete(requestId)) touch();
     },
-    isQuiet: () => pending.size === 0 && now() - lastAt >= idleMs,
+    isQuiet: () => loaded && pending.size === 0 && now() - lastAt >= idleMs,
   };
 }

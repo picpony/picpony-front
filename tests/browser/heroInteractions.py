@@ -2094,6 +2094,9 @@ def across_page(page, flightless=False):
         assert not frames, 'Something flew under 减弱'
     else:
         assert frames, 'The close did not fly'
+        tracks = page.evaluate('window.__landingTracks')
+        assert tracks == 1, f'Expected one closing flight track, got {tracks}'
+        assert all(f['state'] != 'reversing' for f in frames), f'Closing flight reversed while syncing page: {frames[-3:]}'
         assert within(frames[-1]['flyer'], card), f"Returned onto {frames[-1]['flyer']} vs card {card}"
     try:
         page.wait_for_function(f"() => ({FOCUSED_CARD})() === '{shown}'", timeout=4000)

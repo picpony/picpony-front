@@ -119,7 +119,7 @@ Image detail stays in `lib/detail.ts` because publication is gated by `isDetailD
 - Keep a content floor: a screen must still produce its expected read.
 - Assert the content request's round; `r0` means server-seeded content.
 - Report timings and maximum rounds without asserting wall-clock speed.
-- Wait for documents, RSC payloads and server activity as well as counted APIs. A step that never settles fails at its deadline.
+- Wait for document load (`Page.loadEventFired` on full navigations), documents, RSC payloads and server activity as well as counted APIs. A step that never settles fails at its deadline.
 - Clear server tallies per step. Use `PICPONY_SERVER_MEMO_TTL_MS=0` to disable both the process memo and any Next cache revalidation for deterministic runs; retain in-flight coalescing.
 - Chrome reads remain counted but are outside the content-round chain. Maintenance and public-blacklist server reads are excluded from `srv`.
 - Visitor tracking is excluded on both layers and disabled in development, automation/headless browsers and signed-in sessions.
