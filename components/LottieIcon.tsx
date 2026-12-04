@@ -11,12 +11,18 @@ interface LottieIconProps {
    *  first-load bundle and is only fetched when this actually mounts. */
   load: () => Promise<unknown>;
   /**
-   * Drawn until the animation is ready, when loading fails, and — unless
-   * `staticMode` is `'last-frame'` — instead of the animation when ambient
+   * Drawn until the animation is ready — or, when `loading` is given, only when loading fails —
+   * and — unless `staticMode` is `'last-frame'` — instead of the animation when ambient
    * motion is below `standard`. Typed `ReactElement`, not `ReactNode` — the
    * documented contract is "never empty", so the type must not permit empty.
    */
   fallback: ReactElement;
+  /**
+   * Drawn while the chunk and the player are still in flight, when the caller wants to say
+   * "loading" rather than show `fallback` for a moment. A failed load still falls back, as does
+   * a mode that never fetches. Omit it to keep drawing `fallback` for the whole wait.
+   */
+  loading?: ReactElement;
   /**
    * `width / height` of the composition, used to reserve the box before the
    * player injects its SVG. Required: the host is 0px tall until the chunk
@@ -50,6 +56,7 @@ function lastFrameOf(animation: AnimationItem): number {
 export default function LottieIcon({
   load,
   fallback,
+  loading,
   aspect,
   staticMode = 'fallback',
   className,
@@ -61,10 +68,11 @@ export default function LottieIcon({
   const speed = useMotionScale('ambient');
   const mode = tier === 'standard' ? 'play' : staticMode;
   const shouldLoad = mode !== 'fallback';
-  const [playback, setPlayback] = useState({ loaded: shouldLoad, ready: false });
+  /* `failed` is the one state that keeps `fallback` after `loading` was asked for. */
+  const [playback, setPlayback] = useState({ loaded: shouldLoad, ready: false, failed: false });
   // A destroyed player is no longer ready. Invalidate its ready state when the
   // host tears down, before a return to a loaded mode can expose an empty host.
-  if (playback.loaded !== shouldLoad) setPlayback({ loaded: shouldLoad, ready: false });
+  if (playback.loaded !== shouldLoad) setPlayback({ loaded: shouldLoad, ready: false, failed: false });
 
   /* Held in a ref, so changing a callback does not replay the artwork. Call sites pass an inline
       `() => import(...)`, so a dependency on `load` would be a new identity on
@@ -115,14 +123,14 @@ export default function LottieIcon({
             if (frame >= lastFrame) instance.goToAndStop(lastFrame, true);
             else instance.goToAndPlay(frame, true);
           }
-          setPlayback({ loaded: true, ready: true });
+          setPlayback({ loaded: true, ready: true, failed: false });
         };
         if (instance.isLoaded) ready();
         else instance.addEventListener('DOMLoaded', ready);
       })
       .catch(() => {
         // A decorative chunk must never replace the fallback with a blank box.
-        if (!cancelled) setPlayback({ loaded: shouldLoad, ready: false });
+        if (!cancelled) setPlayback({ loaded: shouldLoad, ready: false, failed: true });
       });
 
     return () => {
@@ -160,7 +168,7 @@ export default function LottieIcon({
       {...(ariaLabel ? { role: 'img', 'aria-label': ariaLabel } : { 'aria-hidden': true })}
     >
       <span ref={hostRef} className={cn('absolute inset-0 [&>svg]:h-full [&>svg]:w-full', !ready && 'invisible')} />
-      {!ready && fallback}
+      {!ready && (loading && shouldLoad && !playback.failed ? loading : fallback)}
     </span>
   );
 }

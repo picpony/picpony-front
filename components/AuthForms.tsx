@@ -662,11 +662,14 @@ function VerifyEmail({
     try {
       const grant = await confirmRegistration(registration.verification, value);
       if (!operation.current(pending)) return;
-      onPendingChange(null);
       cooldown.reset();
       if (!(await establishSession(grant, pending, operation.current))) return;
       showToast('已验证邮箱并登录', 'success');
       onSuccess();
+      /* The step ends with the session, not before it: clearing the pending registration swaps
+         this form out for the details step, and that swap unmounts the operation still awaiting
+         the session read — which cancelled it, so the dialog was never told to close. */
+      onPendingChange(null);
     } catch (err) {
       if (!operation.current(pending)) return;
       /* The server read the code and refused it (or the request lapsed): the answer goes under it. */
