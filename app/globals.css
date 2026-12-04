@@ -764,13 +764,20 @@ body {
  * high one read as a lighter hole in it, so a post's quotes step the other way. The leading rule
  * is the brand ink at 4px — a mark, which is what primary-ink is for. No italic: Han glyphs have
  * no true italic, and a sheared glyph reads as a rendering fault.
+ *
+ * The leading rule is a straight edge. A border would be drawn round the corner with the box,
+ * bending through its own 4px at both ends; as the first layer of the background it is painted
+ * flat and then cut to the rounded box, so the corner rounds over it and the edge stays
+ * straight. The 4px it takes is added back to the leading padding, where the border once was.
  */
 .bbcode-content blockquote,
 .rich-text-content blockquote {
-  background: var(--rt-quote-surface, var(--md-sys-color-surface-container-high));
-  border-inline-start: 4px solid var(--md-sys-color-primary-ink);
+  background:
+    linear-gradient(var(--md-sys-color-primary-ink), var(--md-sys-color-primary-ink)) left / 4px 100% no-repeat,
+    var(--rt-quote-surface, var(--md-sys-color-surface-container-high));
   border-radius: var(--radius-sm);
   padding: 0.625rem 0.875rem;
+  padding-inline-start: calc(0.875rem + 4px);
   color: var(--md-sys-color-on-surface-variant);
 }
 

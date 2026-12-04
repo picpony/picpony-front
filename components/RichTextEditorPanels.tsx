@@ -60,6 +60,9 @@ export interface EditorFormPanel extends PanelBase {
   submit: (values: string[]) => void;
   returnFocus: () => HTMLElement | null;
   restore?: () => void;
+  /** Hangs off its anchor button like the colour and table panels, instead of opening as a
+   *  dialog. */
+  popover?: boolean;
 }
 
 export interface EditorContextMenu extends PanelBase {
@@ -374,6 +377,8 @@ function ColorPanel({ entry, close }: { entry: Entry<EditorColorPanel>; close: (
 
 function FormPanel({ entry, close }: { entry: Entry<EditorFormPanel>; close: () => void }) {
   const { request, open, revision } = entry;
+  const popover = request.popover === true;
+  const anchorRef = useMemo(() => ({ current: request.anchor }), [request.anchor]);
   const formId = useId();
   const [draft, setDraft] = useState({
     revision,
@@ -389,10 +394,129 @@ function FormPanel({ entry, close }: { entry: Entry<EditorFormPanel>; close: () 
     request.anchor.setAttribute('aria-expanded', String(open));
     return () => request.anchor.setAttribute('aria-expanded', 'false');
   }, [request.anchor, open]);
+  /* A popover moves no focus of its own; the first field takes it, as it does in the dialog. */
+  useEffect(() => {
+    if (!popover || !open) return;
+    const frame = requestAnimationFrame(() => fields.current[0]?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [popover, open]);
   const cancel = () => {
     pending.current = null;
     close();
   };
+  /* Leaving a popover: the button takes focus back when the dismissal is the keyboard's, and the
+     editor's own caret returns through `restore` exactly as it does when the dialog has gone. */
+  const dismiss = (refocus: boolean) => {
+    if (refocus) request.anchor.focus({ preventScroll: true });
+    request.restore?.();
+    cancel();
+  };
+  const fieldsMarkup = request.fields.map((field, index) => (
+    <Input
+      key={index}
+      ref={(node) => {
+        fields.current[index] = node;
+      }}
+      data-autofocus={index === 0 ? '' : undefined}
+      label={field.label}
+      required={field.required}
+      value={draft.values[index] ?? ''}
+      inputMode={field.max ? 'numeric' : field.url ? 'url' : 'text'}
+      type={field.max ? 'number' : 'text'}
+      min={field.max ? 1 : undefined}
+      max={field.max}
+      placeholder={field.url ? 'https://…' : undefined}
+      error={draft.errors[index]}
+      onChange={(event) =>
+        setDraft((current) => ({
+          ...current,
+          values: current.values.map((value, position) => (position === index ? event.target.value : value)),
+          errors: { ...current.errors, [index]: '' },
+        }))
+      }
+    />
+  ));
+  const accept = (values: string[]) => {
+    /* The dialog applies the link once its exit has finished; nothing is left behind a popover
+       to pull focus back, so its command runs at once. */
+    if (popover) request.submit(values);
+    else pending.current = { revision, values };
+    close();
+  };
+  const onSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const values = draft.values.map((value) => value.trim());
+    const errors: Record<number, string> = {};
+    request.fields.forEach((field, index) => {
+      const value = values[index];
+      if (field.required && !value) errors[index] = `请输入${field.label}`;
+      else if (field.url && value && !safeUrl(value)) errors[index] = '请输入有效的链接地址';
+      else if (field.max && (!Number.isInteger(Number(value)) || Number(value) < 1 || Number(value) > field.max))
+        errors[index] = `请输入 1 至 ${field.max} 的整数`;
+    });
+    setDraft((current) => ({ ...current, errors }));
+    const first = Object.keys(errors)[0];
+    if (first !== undefined) {
+      fields.current[Number(first)]?.focus();
+      return;
+    }
+    accept(values);
+  };
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLFormElement>) => {
+    if (event.key === 'Enter') event.stopPropagation();
+    if (event.key !== 'Tab' || !popover) return;
+    /* A popover traps nothing, and the form is a question with a last answer: Tab at either
+       end turns back into the panel rather than walking out into the page behind it. */
+    const stops = event.currentTarget.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+    );
+    const first = stops[0];
+    const last = stops[stops.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey && (active === first || !event.currentTarget.contains(active))) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first?.focus();
+    }
+  };
+
+  if (popover) {
+    const actions = (
+      <div className="flex justify-end gap-2 pt-2">
+        <Button variant="text" onClick={() => dismiss(true)}>
+          取消
+        </Button>
+        <Button type="submit" variant="filled">
+          {request.key === 'editLink' ? '保存' : '插入'}
+        </Button>
+      </div>
+    );
+    return (
+      <Popover
+        open={open}
+        anchorRef={anchorRef}
+        matchAnchorWidth={false}
+        inset={false}
+        role="dialog"
+        aria-label={request.title}
+        className="w-80"
+        estimatedHeight={request.fields.length > 1 ? 244 : 160}
+        onClose={dismiss}
+      >
+        <form id={formId} className="flex flex-col gap-3 p-2" noValidate onSubmit={onSubmit} onKeyDown={onKeyDown}>
+          <div className="flex items-center justify-between gap-2 px-2">
+            <span className="text-title-s text-on-surface">{request.title}</span>
+            <IconButton size="sm" dismiss aria-label="关闭" icon={<MdClose />} onClick={() => dismiss(true)} />
+          </div>
+          {fieldsMarkup}
+          {actions}
+        </form>
+      </Popover>
+    );
+  }
   return (
     <Modal
       isOpen={open}
@@ -424,53 +548,9 @@ function FormPanel({ entry, close }: { entry: Entry<EditorFormPanel>; close: () 
         onKeyDown={(event) => {
           if (event.key === 'Enter') event.stopPropagation();
         }}
-        onSubmit={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          const values = draft.values.map((value) => value.trim());
-          const errors: Record<number, string> = {};
-          request.fields.forEach((field, index) => {
-            const value = values[index];
-            if (field.required && !value) errors[index] = `请输入${field.label}`;
-            else if (field.url && value && !safeUrl(value)) errors[index] = '请输入有效的链接地址';
-            else if (field.max && (!Number.isInteger(Number(value)) || Number(value) < 1 || Number(value) > field.max))
-              errors[index] = `请输入 1 至 ${field.max} 的整数`;
-          });
-          setDraft((current) => ({ ...current, errors }));
-          const first = Object.keys(errors)[0];
-          if (first !== undefined) {
-            fields.current[Number(first)]?.focus();
-            return;
-          }
-          pending.current = { revision, values };
-          close();
-        }}
+        onSubmit={onSubmit}
       >
-        {request.fields.map((field, index) => (
-          <Input
-            key={index}
-            ref={(node) => {
-              fields.current[index] = node;
-            }}
-            data-autofocus={index === 0 ? '' : undefined}
-            label={field.label}
-            required={field.required}
-            value={draft.values[index] ?? ''}
-            inputMode={field.max ? 'numeric' : field.url ? 'url' : 'text'}
-            type={field.max ? 'number' : 'text'}
-            min={field.max ? 1 : undefined}
-            max={field.max}
-            placeholder={field.url ? 'https://…' : undefined}
-            error={draft.errors[index]}
-            onChange={(event) =>
-              setDraft((current) => ({
-                ...current,
-                values: current.values.map((value, position) => (position === index ? event.target.value : value)),
-                errors: { ...current.errors, [index]: '' },
-              }))
-            }
-          />
-        ))}
+        {fieldsMarkup}
       </form>
     </Modal>
   );

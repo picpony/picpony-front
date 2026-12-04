@@ -81,15 +81,11 @@ export default function TagFields({
         <MarkdownEditor
           size="compact"
           label="标签简介"
-          describedBy={`${prefix}-description-helper`}
           value={form.description}
           disabled={busy}
           placeholder="例如：该角色首次登场于第一季…"
           onChange={(description) => onChange({ description })}
         />
-        <p id={`${prefix}-description-helper`} className="mt-1 text-body-s text-on-surface-variant">
-          支持 Markdown 格式
-        </p>
       </div>
       {/* 限制级 (review P6-O6) — the one mark the backend's dictionary row keeps (`restricted`). */}
       {form.flags && (

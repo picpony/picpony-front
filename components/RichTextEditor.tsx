@@ -414,11 +414,16 @@ function openEditorPanel(
     const selected = empty ? '' : current.state.doc.textBetween(from, to, ' ');
     panels.open({
       kind: 'form',
-      key: 'insertLink',
+      /* The key names the action, and the form's confirm button reads it: 保存 for the edit. */
+      key: editing ? 'editLink' : 'insertLink',
       title: editing ? MENU_LABELS.editLink : MENU_LABELS.insertLink,
       anchor,
       returnFocus,
       restore,
+      /* The toolbar's own tool: the form hangs off it, as the picture and table panels beside
+         it do. The same goes for 修改链接, which opens from the 链接操作 menu that shares this
+         anchor. (The picture form stays a dialog: it opens from the picture group's menu.) */
+      popover: true,
       fields: editing
         ? [{ label: '链接地址', value: editing, required: true, url: true }]
         : [
@@ -726,6 +731,13 @@ function ToolButton({
 }
 
 interface ToolState {
+  /* What a tool's own disabled state is read from. It is selected like the marks are: the tool
+     only re-renders when the selection deep-differs, so a flag read outside it keeps the value
+     of the first render — in Markdown the editor mounts uneditable until its converter has
+     arrived, and every tool stayed disabled after it. */
+  editable: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -756,6 +768,9 @@ function ToolControls({
     selector: ({ editor: current }) => {
       if (!current) return null;
       return {
+        editable: current.isEditable,
+        canUndo: current.can().undo(),
+        canRedo: current.can().redo(),
         bold: current.isActive('bold'),
         italic: current.isActive('italic'),
         underline: current.isActive('underline'),
@@ -775,8 +790,7 @@ function ToolControls({
   });
   if (!editor) return null;
   const active = state?.[toolKey as keyof ToolState] === true;
-  const disabled =
-    !editor.isEditable || (toolKey === 'undo' && !editor.can().undo()) || (toolKey === 'redo' && !editor.can().redo());
+  const disabled = !state?.editable || (toolKey === 'undo' && !state.canUndo) || (toolKey === 'redo' && !state.canRedo);
   return (
     <ToolButton
       toolKey={toolKey}
@@ -1018,10 +1032,20 @@ export default function RichTextEditor({
     };
     sync();
     editor.on('selectionUpdate', sync);
-    editor.on('blur', sync);
+    /* The DOM's `focusout` rather than the editor's `blur`: it says where focus went. To one of
+       the editor's floating panels — a row of a menu — and the sync must not answer: it would
+       re-hang the open 链接操作 off the link in the text while the pointer is on a row of the
+       one hanging off the toolbar button, the rows would remount under the click, and 修改链接
+       never opened. The panel keeps the menu itself; its outside press closes it. */
+    const onFocusOut = (event: FocusEvent) => {
+      if (event.relatedTarget instanceof Node && !shellRef.current?.contains(event.relatedTarget)) return;
+      sync();
+    };
+    const editable = editor.view.dom;
+    editable.addEventListener('focusout', onFocusOut);
     return () => {
       editor.off('selectionUpdate', sync);
-      editor.off('blur', sync);
+      editable.removeEventListener('focusout', onFocusOut);
     };
   }, [editor]);
 
