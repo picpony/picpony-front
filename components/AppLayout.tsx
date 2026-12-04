@@ -18,13 +18,12 @@ import {
   MdMenu,
   MdSearch,
   MdNotifications,
-  MdDarkMode,
-  MdLightMode,
   MdPhotoLibrary,
   MdOutlinePhotoLibrary,
   MdForum,
   MdOutlineForum,
 } from '@/components/icons/shell';
+import { SchemeGlyph } from '@/components/icons/SchemeGlyph';
 
 import dynamic from 'next/dynamic';
 import { ICON } from '@/lib/icons';
@@ -487,15 +486,6 @@ export default function AppLayout({
   const schemeSetting = useSchemeSetting();
   const scheme = useScheme(initialScheme);
   const nextScheme: ColorScheme = scheme === 'dark' ? 'light' : 'dark';
-  /* The glyph turns only in answer to a press — never on a load or on a change made from
-     /settings. `swapTo` is the scheme a press asked for; the glyph animates while it is the
-     one shown, and the record is dropped once the scheme moves on. */
-  const [swapTo, setSwapTo] = useState<ColorScheme | null>(null);
-  const [shownScheme, setShownScheme] = useState(scheme);
-  if (shownScheme !== scheme) {
-    setShownScheme(scheme);
-    if (swapTo !== null && shownScheme === swapTo) setSwapTo(null);
-  }
 
   const themeButtonRef = useRef<HTMLButtonElement>(null);
   const themeIconRef = useRef<HTMLSpanElement>(null);
@@ -825,7 +815,6 @@ export default function AppLayout({
      cycle over a two-way picture, where one press in three changed only the glyph. */
   const toggleScheme = () => {
     if (skyLocked) return;
-    setSwapTo(nextScheme);
     changeScheme(nextScheme, getRevealOrigin());
   };
 
@@ -1152,10 +1141,11 @@ export default function AppLayout({
               }
               className="ml-1 touch-size"
               icon={
-                <span ref={themeIconRef} key={scheme} className={cn('block', swapTo === scheme && 'animate-icon-swap')}>
-                  {/* The glyph shows the scheme you are *in*, not the one you would switch
-                      to — matching the label beside it. */}
-                  {scheme === 'dark' ? <MdDarkMode size={ICON.standard} /> : <MdLightMode size={ICON.standard} />}
+                /* The glyph shows the scheme you are *in*, not the one you would switch
+                   to — matching the label beside it. It morphs between the two, so the
+                   span only has to stay the box the theme wipe grows out of. */
+                <span ref={themeIconRef} className="block">
+                  <SchemeGlyph scheme={scheme} size={ICON.standard} />
                 </span>
               }
             />
