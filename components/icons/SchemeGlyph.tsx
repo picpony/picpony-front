@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { motionTier, scaledMs, type ColorScheme } from '@/lib/appearance';
-import { SHAPE_SPEC, SPRINGS, springDurationMs, springEase } from '@/lib/spring';
+import { motionTier, scaledMs, useMotionTier, type ColorScheme } from '@/lib/appearance';
+import { SPRINGS, springDurationMs, springEase } from '@/lib/spring';
+import { cn } from '@/lib/utils';
+import { MdDarkMode, MdLightMode } from '@/components/icons/shell';
 
 /** Material's `light_mode` rays, kept whole: the relative `m` commands only hold in one path. */
 const RAYS =
@@ -67,25 +69,57 @@ const STAR_DIM = 0.7;
 const STAR_SHRINK = 0.3;
 /** The rays are eight-fold, so every 45° is the upright pose; a return only ever goes that far. */
 const RAY_STEP = 45;
+/** The glyph's own pace. Every clock below — the morph's two steps, the return to rest, the turn
+ *  and the twinkle — runs at this multiple of its spring or sweep time, so the whole glyph speeds
+ *  up or slows down together without any one of them changing shape. */
+const PACE = 0.8;
+
+interface SchemeGlyphProps {
+  scheme: ColorScheme;
+  size: number;
+  /** The scheme a press asked for. Only the reduced tier's glyph reads it. */
+  swapTo: ColorScheme | null;
+}
 
 /**
- * The theme control's glyph, which morphs between the sun and the moon: the disc grows and then
- * opens a hollow to become the crescent, and the way back closes the hollow before the body
- * shrinks.
+ * The theme control's glyph. It morphs between the sun and the moon: the disc grows and then opens
+ * a hollow to become the crescent, and the way back closes the hollow before the body shrinks.
  *
- * The two halves are two `fastSpatial` springs run one after the other — the second waits for the
- * first to settle — and the way back undoes them in the opposite order, so each direction reads as
- * two clear steps rather than one blended move. The rays fade as the body grows over them and the
- * star arrives with the hollow, so neither part is left stranded on a shape that has no room for
- * it.
+ * The two halves are two springs run one after the other — the second waits for the first to
+ * settle — and the way back undoes them in the opposite order, so each direction reads as two
+ * clear steps rather than one blended move. The rays fade as the body grows over them and the star
+ * arrives with the hollow, so neither part is left stranded on a shape that has no room for it.
  *
  * The geometry is written as SVG attributes rather than CSS: the scheme change rides the theme
  * wipe's view transition, which freezes every CSS transition on the page (`html[data-theme-vt] *`)
  * for the length of the wipe, and a mask's contents have no CSS-animatable geometry in every
- * engine this app supports. Reduced motion keeps the morph without its overshoot; off switches in
- * one frame, because the glyph is drawn in its settled pose.
+ * engine this app supports.
+ *
+ * Reduced motion and off do not get a quieter morph: they get the glyph this control had before it
+ * learned to morph, since two stepped moves across the icon are exactly the travel those tiers
+ * remove.
  */
-export function SchemeGlyph({ scheme, size }: { scheme: ColorScheme; size: number }) {
+export function SchemeGlyph({ scheme, size, swapTo }: SchemeGlyphProps) {
+  const tier = useMotionTier('feedback');
+  return tier === 'standard' ? (
+    <SchemeMorph scheme={scheme} size={size} />
+  ) : (
+    <SchemeSwap scheme={scheme} size={size} swapTo={swapTo} />
+  );
+}
+
+/** The glyph this control had before it learned to morph: Material's own sun and moon, turned in
+ *  by `animate-icon-swap` — and only in answer to a press, never on a load or on a change made
+ *  from /settings. */
+function SchemeSwap({ scheme, size, swapTo }: SchemeGlyphProps) {
+  return (
+    <span key={scheme} className={cn('block', swapTo === scheme && 'animate-icon-swap')}>
+      {scheme === 'dark' ? <MdDarkMode size={size} /> : <MdLightMode size={size} />}
+    </span>
+  );
+}
+
+function SchemeMorph({ scheme, size }: { scheme: ColorScheme; size: number }) {
   const root = useRef<SVGSVGElement>(null);
   const body = useRef<SVGCircleElement>(null);
   const hollow = useRef<SVGCircleElement>(null);
@@ -94,21 +128,31 @@ export function SchemeGlyph({ scheme, size }: { scheme: ColorScheme; size: numbe
   const starPath = useRef<SVGPathElement>(null);
   const previous = useRef(scheme);
 
-  // The settled pose is what the markup carries, so a first paint, a server render and the off
-  // tier all show the scheme's own glyph. The morph below takes the geometry over from the layout
-  // effect — before the browser paints — and writes the attributes itself; React leaves them alone
-  // while this component's markup keeps the same values, which is what lets the morph finish.
+  // The settled pose is what the markup carries, so a first paint and a server render show the
+  // scheme's own glyph. The morph below takes the geometry over from the layout effect — before
+  // the browser paints — and writes the attributes itself; React leaves them alone while this
+  // component's markup keeps the same values, which is what lets the morph finish.
   const drawn = settled(scheme);
 
   useLayoutEffect(() => {
     const from = previous.current;
     previous.current = scheme;
     if (from === scheme) return;
-    if (motionTier('feedback') === 'off') return;
-    const spec = motionTier('feedback') === 'reduced' ? SHAPE_SPEC.effects : SPRINGS.fastSpatial;
-    const ease = springEase(spec);
-    const duration = scaledMs(springDurationMs(spec), 'feedback');
+    // The body grows on the default spatial spring: `fastSpatial` reaches its target in under
+    // 100 ms, which reads as the disc snapping to its new size rather than travelling there. The
+    // hollow is a small move and keeps the fast one.
+    const growEase = springEase(SPRINGS.defaultSpatial);
+    const cutEase = springEase(SPRINGS.fastSpatial);
+    const growMs = scaledMs(springDurationMs(SPRINGS.defaultSpatial), 'feedback') * PACE;
+    const cutMs = scaledMs(springDurationMs(SPRINGS.fastSpatial), 'feedback') * PACE;
     const toMoon = scheme === 'dark';
+    // Two steps, one after the other — the second waits for the first spring to settle — so the
+    // morph reads as "grow, then open" rather than as one blended move. Back to the sun the same
+    // two steps are undone in the opposite order.
+    const leadEase = toMoon ? growEase : cutEase;
+    const leadMs = toMoon ? growMs : cutMs;
+    const followEase = toMoon ? cutEase : growEase;
+    const followMs = toMoon ? cutMs : growMs;
 
     const apply = (cut: number, grow: number) => {
       const next = pose(cut, grow);
@@ -128,14 +172,10 @@ export function SchemeGlyph({ scheme, size }: { scheme: ColorScheme; size: numbe
     let frame = 0;
     const tick = (now: number) => {
       const elapsed = now - start;
-      // Two steps, one after the other: the second waits for the first spring to settle, so the
-      // morph reads as "grow, then open" rather than as one blended move.
-      const lead = ease(clamp01(elapsed / duration));
-      const follow = ease(clamp01((elapsed - duration) / duration));
-      // To the moon the body grows first and the hollow opens after it; back to the sun the hollow
-      // closes first and the body shrinks after it — the same two steps, undone.
+      const lead = leadEase(clamp01(elapsed / leadMs));
+      const follow = followEase(clamp01((elapsed - leadMs) / followMs));
       apply(toMoon ? follow : 1 - lead, toMoon ? lead : 1 - follow);
-      if (elapsed < duration * 2) {
+      if (elapsed < leadMs + followMs) {
         frame = requestAnimationFrame(tick);
         return;
       }
@@ -156,12 +196,12 @@ export function SchemeGlyph({ scheme, size }: { scheme: ColorScheme; size: numbe
     const starElement = starPath.current;
     const control = root.current?.closest('button');
     if (!raysElement || !starElement || !control) return;
-    if (motionTier('ambient') !== 'standard' || motionTier('feedback') !== 'standard') return;
+    if (motionTier('ambient') !== 'standard') return;
 
     const ease = springEase(SPRINGS.fastSpatial);
-    const returnMs = scaledMs(springDurationMs(SPRINGS.fastSpatial), 'feedback');
-    const turnMs = scaledMs(TURN_MS, 'ambient');
-    const twinkleMs = scaledMs(TWINKLE_MS, 'ambient');
+    const returnMs = scaledMs(springDurationMs(SPRINGS.fastSpatial), 'feedback') * PACE;
+    const turnMs = scaledMs(TURN_MS, 'ambient') * PACE;
+    const twinkleMs = scaledMs(TWINKLE_MS, 'ambient') * PACE;
 
     let frame = 0;
     let last = 0;
