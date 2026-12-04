@@ -43,7 +43,6 @@ export const MdEmojiEvents = /*#__PURE__*/ pathIcon(
 export const MdError = /*#__PURE__*/ pathIcon(
   'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2m1 15h-2v-2h2zm0-4h-2V7h2z',
 );
-export const MdFilterList = /*#__PURE__*/ pathIcon('M10 18h4v-2h-4zM3 6v2h18V6zm3 7h12v-2H6z');
 export const MdForum = /*#__PURE__*/ pathIcon(
   'M21 6h-2v9H6v2c0 .55.45 1 1 1h11l4 4V7c0-.55-.45-1-1-1m-4 6V3c0-.55-.45-1-1-1H3c-.55 0-1 .45-1 1v14l4-4h10c.55 0 1-.45 1-1',
 );

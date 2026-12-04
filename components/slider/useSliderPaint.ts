@@ -4,7 +4,7 @@ import { sampleEasing, sampledTrack } from '@/lib/sampledAnimation';
 import { SHAPE_SPEC, springEase } from '@/lib/spring';
 import { shapeFor, springTiming } from '@/lib/springTiming';
 import { clamp, clamp01 } from '@/lib/utils';
-import { sliderPose } from './paint';
+import { sliderPose, type SliderSize } from './paint';
 
 /** Keep every range track and handle on one bounded spring progress, without cutting its tail. */
 function boundedRangeProgress(from: readonly number[], to: readonly number[], progress: number) {
@@ -27,7 +27,12 @@ function boundedRangeProgress(from: readonly number[], to: readonly number[], pr
 
 /** Select jumps share feedback's fastSpatial role; all other value changes stay immediate.
  * See docs/motion.md#controls-and-feedback and docs/design/layout.md#slider. */
-export function useSliderPaint(fraction: number, disabled: boolean, endFraction?: number) {
+export function useSliderPaint(
+  fraction: number,
+  disabled: boolean,
+  endFraction?: number,
+  size: SliderSize = 'default',
+) {
   const railRef = useRef<HTMLDivElement>(null);
   const positionRef = useRef<HTMLSpanElement>(null);
   const endPositionRef = useRef<HTMLSpanElement>(null);
@@ -74,7 +79,7 @@ export function useSliderPaint(fraction: number, disabled: boolean, endFraction?
       ? (progress: number) => boundedRangeProgress(from, [fraction, endFraction], progress)
       : (progress: number) => (clamp01(from[0] + distance * progress) - from[0]) / distance;
     const poseAt = (progress: number) =>
-      sliderPose(from[0] + distance * progress, range ? from[1] + endDistance * progress : undefined);
+      sliderPose(from[0] + distance * progress, range ? from[1] + endDistance * progress : undefined, size);
     const timing = springTiming('fastSpatial', 'feedback');
     const tracks: [HTMLElement, (progress: number) => Keyframe][] = [
       [position, (progress) => ({ transform: poseAt(progress).transform })],
@@ -92,7 +97,7 @@ export function useSliderPaint(fraction: number, disabled: boolean, endFraction?
       return element.animate(track.keyframes, { ...timing, easing: track.easing });
     });
     return stop;
-  }, [fraction, endFraction, disabled, tier, scale, stop]);
+  }, [fraction, endFraction, disabled, tier, scale, stop, size]);
 
   return {
     railRef,
@@ -104,6 +109,6 @@ export function useSliderPaint(fraction: number, disabled: boolean, endFraction?
     queueJump,
     stop,
     cancelJump,
-    pose: sliderPose(fraction, endFraction),
+    pose: sliderPose(fraction, endFraction, size),
   };
 }

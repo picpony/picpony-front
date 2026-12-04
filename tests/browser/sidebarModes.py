@@ -62,12 +62,23 @@ FILTER_STATE = """() => {
   const collapse = document.querySelector('#app-sidebar .sidebar-filter-collapse');
   const card = collapse?.querySelector('[data-sidebar-filter]');
   const input = card?.querySelector('input[type="range"]');
-  const activeStop = card?.querySelector('[data-sidebar-filter-stop][aria-pressed="true"]');
-  const stops = Array.from(card?.querySelectorAll('[data-sidebar-filter-stop]') ?? [], el => el.dataset.sidebarFilterStop);
+  const stopEls = Array.from(card?.querySelectorAll('[data-sidebar-filter-stop]') ?? []);
+  const activeStop = card?.querySelector('[data-sidebar-filter-stop][data-active="true"]');
+  const stops = stopEls.map(el => el.dataset.sidebarFilterStop);
+  const stopMeta = stopEls.map(el => ({
+    id: el.dataset.sidebarFilterStop,
+    tag: el.tagName,
+    role: el.getAttribute('role'),
+    ariaPressed: el.getAttribute('aria-pressed'),
+    tabIndex: el.getAttribute('tabindex'),
+    cursor: getComputedStyle(el).cursor,
+  }));
   const scroller = document.querySelector('#app-sidebar .popover-scrollbar');
   const home = document.querySelector('#app-sidebar a[href="/"]');
   const forum = document.querySelector('#app-sidebar a[href="/?tab=forum"]');
   const cRect = collapse?.getBoundingClientRect();
+  const cardRect = card?.getBoundingClientRect();
+  const cardStyle = card ? getComputedStyle(card) : null;
   return {
     mounted: Boolean(collapse),
     open: collapse?.dataset.open ?? null,
@@ -76,6 +87,16 @@ FILTER_STATE = """() => {
     height: cRect ? Math.round(cRect.height) : 0,
     scrollOverflow: scroller ? scroller.scrollWidth - scroller.clientWidth : -1,
     gapHomeToForum: home && forum ? Math.round(forum.getBoundingClientRect().top - home.getBoundingClientRect().bottom) : -1,
+    gapTop: home && cardRect ? Math.round(cardRect.top - home.getBoundingClientRect().bottom) : -1,
+    gapBottom: forum && cardRect ? Math.round(forum.getBoundingClientRect().top - cardRect.bottom) : -1,
+    radii: cardStyle
+      ? [
+          cardStyle.borderTopLeftRadius,
+          cardStyle.borderTopRightRadius,
+          cardStyle.borderBottomRightRadius,
+          cardStyle.borderBottomLeftRadius,
+        ]
+      : null,
     disabled: Boolean(input?.disabled),
     min: input ? Number(input.min) : null,
     max: input ? Number(input.max) : null,
@@ -84,6 +105,7 @@ FILTER_STATE = """() => {
     activeStop: activeStop?.dataset.sidebarFilterStop ?? null,
     activeStopText: activeStop?.textContent ?? null,
     stops,
+    stopMeta,
     stored: localStorage.getItem('trixie_content_filter'),
   };
 }"""
@@ -131,7 +153,8 @@ def verify_sidebar_content_filter(browser, base, fixtures_url):
             context.close()
 
     # 2. Eligible adult account: visible on expanded `/`, hidden on forum/routes/icons/hidden,
-    #    switches `safe <-> spoilers` via slider and stop button and refreshes the home gallery feed.
+    #    docks with uniform 4dp corners and 2dp seams, keeps stop labels non-interactive,
+    #    switches `safe <-> spoilers` via slider keyboard/track clicks and refreshes the home gallery feed.
     feed_requests = []
     context = create_context(
         browser,
@@ -153,8 +176,14 @@ def verify_sidebar_content_filter(browser, base, fixtures_url):
         st = page.evaluate(FILTER_STATE)
         assert st['open'] == 'true' and not st['inert'] and st['height'] > 60, st
         assert st['scrollOverflow'] <= 1, st
+        assert st['radii'] == ['4px', '4px', '4px', '4px'], st
+        assert abs(st['gapTop'] - 2) <= 1 and abs(st['gapBottom'] - 2) <= 1, st
         assert st['disabled'] is False and st['min'] == 0 and st['max'] == 1 and st['value'] == 0, st
         assert st['stops'] == ['safe', 'spoilers'] and st['activeStop'] == 'safe' and st['activeStopText'] == '完全安全', st
+        assert all(
+            m['tag'] != 'BUTTON' and m['role'] is None and m['ariaPressed'] is None and m['tabIndex'] is None
+            for m in st['stopMeta']
+        ), st['stopMeta']
 
         # Switch to 论坛: collapses inertly and restores exact 2dp seam between 首页 and 论坛.
         page.locator('#app-sidebar a[href="/?tab=forum"]').click()
@@ -196,8 +225,16 @@ def verify_sidebar_content_filter(browser, base, fixtures_url):
         browsing_cookie = next((c['value'] for c in context.cookies() if c['name'] == 'browsing'), '')
         assert 'spoilers' in urllib.parse.unquote(browsing_cookie), browsing_cookie
 
-        # Clicking the stop label directly switches back to safe.
+        # Stop labels are non-interactive text: clicking them must not switch contentFilter.
         page.locator('#app-sidebar [data-sidebar-filter-stop="safe"]').click()
+        page.wait_for_timeout(120)
+        st_still_spoilers = page.evaluate(FILTER_STATE)
+        assert st_still_spoilers['stored'] == 'spoilers' and st_still_spoilers['value'] == 1, st_still_spoilers
+
+        # Clicking the left end of the slider track itself switches back to safe.
+        slider_box = slider.bounding_box()
+        assert slider_box and slider_box['width'] > 120, slider_box
+        page.mouse.click(slider_box['x'] + 18, slider_box['y'] + slider_box['height'] / 2)
         page.wait_for_function("() => localStorage.getItem('trixie_content_filter') === 'safe'")
         st_safe = page.evaluate(FILTER_STATE)
         assert st_safe['value'] == 0 and st_safe['activeStop'] == 'safe', st_safe

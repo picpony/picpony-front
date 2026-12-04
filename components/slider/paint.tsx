@@ -1,6 +1,8 @@
 import type { ComponentProps, Ref } from 'react';
 import { cn } from '@/lib/utils';
 
+export type SliderSize = 'default' | 'compact';
+
 // Shared native hit geometry and M3 paint: docs/design/layout.md#slider.
 export const SLIDER_INPUT =
   'peer absolute inset-0 z-10 h-full w-full appearance-none rounded-full bg-transparent focus-visible:outline-hidden ' +
@@ -8,25 +10,40 @@ export const SLIDER_INPUT =
   '[&::-webkit-slider-thumb]:size-11 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:opacity-0 ' +
   '[&::-moz-range-thumb]:size-11 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:opacity-0';
 
-function beforeHandle(fraction: number) {
-  return `inset(0 calc(${(1 - fraction) * 100}% + 0.5rem) 0 0 round var(--radius-sm) 0.125rem 0.125rem var(--radius-sm))`;
+export const SLIDER_INPUT_COMPACT =
+  'peer absolute inset-0 z-10 h-full w-full appearance-none rounded-full bg-transparent focus-visible:outline-hidden ' +
+  '[touch-action:pan-y_pinch-zoom] ' +
+  '[&::-webkit-slider-thumb]:h-9 [&::-webkit-slider-thumb]:w-9 pointer-coarse:[&::-webkit-slider-thumb]:h-12 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:opacity-0 ' +
+  '[&::-moz-range-thumb]:h-9 [&::-moz-range-thumb]:w-9 pointer-coarse:[&::-moz-range-thumb]:h-12 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:opacity-0';
+
+function trackMetrics(size: SliderSize) {
+  return size === 'compact'
+    ? { gap: '0.375rem', outerRadius: '0.375rem' }
+    : { gap: '0.5rem', outerRadius: 'var(--radius-sm)' };
 }
 
-function afterHandle(fraction: number) {
-  return `inset(0 0 0 calc(${fraction * 100}% + 0.5rem) round 0.125rem var(--radius-sm) var(--radius-sm) 0.125rem)`;
+function beforeHandle(fraction: number, size: SliderSize) {
+  const { gap, outerRadius } = trackMetrics(size);
+  return `inset(0 calc(${(1 - fraction) * 100}% + ${gap}) 0 0 round ${outerRadius} 0.125rem 0.125rem ${outerRadius})`;
+}
+
+function afterHandle(fraction: number, size: SliderSize) {
+  const { gap, outerRadius } = trackMetrics(size);
+  return `inset(0 0 0 calc(${fraction * 100}% + ${gap}) round 0.125rem ${outerRadius} ${outerRadius} 0.125rem)`;
 }
 
 /** The fixed handle box keeps its gap even while the ink narrows or a spring overshoots. */
-export function sliderPose(fraction: number, endFraction?: number) {
+export function sliderPose(fraction: number, endFraction?: number, size: SliderSize = 'default') {
+  const { gap } = trackMetrics(size);
   return {
     transform: `translateX(${fraction * 100}%)`,
     endTransform: `translateX(${(endFraction ?? fraction) * 100}%)`,
-    inactiveStart: beforeHandle(fraction),
+    inactiveStart: beforeHandle(fraction, size),
     active:
       endFraction === undefined
-        ? beforeHandle(fraction)
-        : `inset(0 calc(${(1 - endFraction) * 100}% + 0.5rem) 0 calc(${fraction * 100}% + 0.5rem) round 0.125rem)`,
-    inactive: afterHandle(endFraction ?? fraction),
+        ? beforeHandle(fraction, size)
+        : `inset(0 calc(${(1 - endFraction) * 100}% + ${gap}) 0 calc(${fraction * 100}% + ${gap}) round 0.125rem)`,
+    inactive: afterHandle(endFraction ?? fraction, size),
   };
 }
 
@@ -59,12 +76,21 @@ export function SliderPaint({
 export function SliderRail({
   children,
   ref,
+  size = 'default',
 }: {
   children: ComponentProps<'div'>['children'];
   ref: Ref<HTMLDivElement>;
+  size?: SliderSize;
 }) {
   return (
-    <div ref={ref} data-slider-rail="" className="absolute inset-x-5.5 flex h-11 items-center">
+    <div
+      ref={ref}
+      data-slider-rail=""
+      className={cn(
+        'absolute flex items-center',
+        size === 'compact' ? 'inset-x-4.5 h-9 pointer-coarse:h-12' : 'inset-x-5.5 h-11',
+      )}
+    >
       {children}
     </div>
   );
@@ -76,6 +102,7 @@ export function SliderTrack({
   part,
   stopIndicator = false,
   ticks,
+  size = 'default',
 }: {
   ref: Ref<HTMLSpanElement>;
   clip: string;
@@ -83,19 +110,24 @@ export function SliderTrack({
   stopIndicator?: boolean | 'start' | 'end';
   /** Normalized stop positions in `[0, 1]` for discrete M3 Expressive sliders. */
   ticks?: readonly number[];
+  size?: SliderSize;
 }) {
+  const compact = size === 'compact';
   const stopEdge = stopIndicator === true ? 'end' : stopIndicator || null;
   const active = part === 'active';
   const tickClass = active
     ? 'bg-on-primary-ink forced-color-adjust-none forced-colors:bg-[color:HighlightText]'
     : 'bg-primary-ink forced-mark';
+  const startInset = compact ? 'left-1' : 'left-1.5';
+  const endInset = compact ? 'right-1' : 'right-1.5';
   return (
     <span
       ref={ref}
       data-slider-track={part}
       className={cn(
         active ? 'bg-primary-ink forced-mark' : 'bg-secondary-container forced-boundary',
-        'absolute h-4 w-full rounded-sm',
+        'absolute w-full',
+        compact ? 'h-3 rounded-full' : 'h-4 rounded-sm',
       )}
       style={{ clipPath: clip }}
     >
@@ -107,7 +139,7 @@ export function SliderTrack({
               className={cn(
                 tickClass,
                 'absolute top-1/2 size-1 -translate-y-1/2 rounded-full',
-                position <= 0 ? 'left-1.5' : position >= 1 ? 'right-1.5' : '-translate-x-1/2',
+                position <= 0 ? startInset : position >= 1 ? endInset : '-translate-x-1/2',
               )}
               style={position > 0 && position < 1 ? { left: `${position * 100}%` } : undefined}
             />
@@ -116,7 +148,7 @@ export function SliderTrack({
             <span
               className={cn(
                 'bg-primary-ink forced-mark absolute top-1/2 size-1 -translate-y-1/2 rounded-full',
-                stopEdge === 'start' ? 'left-1.5' : 'right-1.5',
+                stopEdge === 'start' ? startInset : endInset,
               )}
             />
           )}
@@ -130,12 +162,14 @@ export function SliderHandle({
   handle,
   focused = false,
   pressed = false,
+  size = 'default',
 }: {
   ref: Ref<HTMLSpanElement>;
   transform: string;
   handle?: 'start' | 'end';
   focused?: boolean;
   pressed?: boolean;
+  size?: SliderSize;
 }) {
   return (
     <span
@@ -148,7 +182,8 @@ export function SliderHandle({
       <span
         data-slider-thumb=""
         className={cn(
-          'absolute left-0 h-11 w-1 -translate-x-1/2 rounded-full',
+          'absolute left-0 w-1 -translate-x-1/2 rounded-full',
+          size === 'compact' ? 'top-1/2 h-7 -translate-y-1/2' : 'h-11',
           focused &&
             'ring-2 focus-ring forced-colors:outline-solid forced-colors:outline-2 forced-colors:outline-offset-2 forced-colors:outline-[color:Highlight]',
         )}

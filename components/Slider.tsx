@@ -2,7 +2,15 @@
 
 import { useId, useRef, type InputHTMLAttributes, type PointerEvent } from 'react';
 import { cn, clamp01 } from '@/lib/utils';
-import { SLIDER_INPUT, SliderHandle, SliderPaint, SliderRail, SliderTrack } from '@/components/slider/paint';
+import {
+  SLIDER_INPUT,
+  SLIDER_INPUT_COMPACT,
+  SliderHandle,
+  SliderPaint,
+  SliderRail,
+  SliderTrack,
+  type SliderSize,
+} from '@/components/slider/paint';
 import { useSliderPaint } from '@/components/slider/useSliderPaint';
 
 interface SliderProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'onChange' | 'size'> {
@@ -14,6 +22,8 @@ interface SliderProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'
   disabled?: boolean;
   /** Render M3 Expressive 4dp stop indicators for discrete stepped sliders. */
   ticks?: boolean;
+  /** Compact dense-chrome geometry (12dp track, 28dp handle) for narrow rails like the sidebar. */
+  size?: SliderSize;
   /** Required — a bare track has nothing to name it. */
   'aria-label': string;
   /** The meaning of the current value, instead of a bare number. */
@@ -52,6 +62,7 @@ export default function Slider({
   step = 1,
   disabled = false,
   ticks = false,
+  size = 'default',
   valueText,
   className = '',
   id,
@@ -69,7 +80,12 @@ export default function Slider({
   const pointer = useRef<{ id: number; x: number; y: number } | null>(null);
   const fraction = max > min ? clamp01((value - min) / (max - min)) : 0;
   const stopTicks = ticks ? discreteTicks(min, max, step) : null;
-  const { railRef, positionRef, activeRef, inactiveRef, queueJump, stop, pose } = useSliderPaint(fraction, disabled);
+  const { railRef, positionRef, activeRef, inactiveRef, queueJump, stop, pose } = useSliderPaint(
+    fraction,
+    disabled,
+    undefined,
+    size,
+  );
 
   function resetPointer(event: PointerEvent<HTMLInputElement>) {
     if (pointer.current?.id !== event.pointerId) return;
@@ -81,7 +97,8 @@ export default function Slider({
     <div
       data-slider=""
       className={cn(
-        'relative flex h-12 w-full min-w-0 select-none items-center',
+        'relative flex w-full min-w-0 select-none items-center',
+        size === 'compact' ? 'h-9 pointer-coarse:h-12' : 'h-12',
         disabled && 'disabled-content',
         className,
       )}
@@ -147,20 +164,24 @@ export default function Slider({
           stop();
           onBlur?.(event);
         }}
-        className={cn(SLIDER_INPUT, disabled ? 'cursor-not-allowed' : 'cursor-pointer')}
+        className={cn(
+          size === 'compact' ? SLIDER_INPUT_COMPACT : SLIDER_INPUT,
+          disabled ? 'cursor-not-allowed' : 'cursor-pointer',
+        )}
       />
       <SliderPaint nativeFeedback disabled={disabled}>
         {/* Keep the translated paint clipped without clipping the native input's hit region. */}
-        <SliderRail ref={railRef}>
-          <SliderTrack ref={activeRef} part="active" clip={pose.active} ticks={stopTicks?.active} />
+        <SliderRail ref={railRef} size={size}>
+          <SliderTrack ref={activeRef} part="active" clip={pose.active} ticks={stopTicks?.active} size={size} />
           <SliderTrack
             ref={inactiveRef}
             part="inactive"
             clip={pose.inactive}
             stopIndicator={!stopTicks}
             ticks={stopTicks?.inactive}
+            size={size}
           />
-          <SliderHandle ref={positionRef} transform={pose.transform} />
+          <SliderHandle ref={positionRef} transform={pose.transform} size={size} />
         </SliderRail>
       </SliderPaint>
     </div>
