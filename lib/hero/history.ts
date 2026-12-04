@@ -347,6 +347,11 @@ class HeroHistoryDriver {
       record.backgroundDepth = 1;
       return false;
     }
+    const landed = this.currentMarker();
+    if (landed?.token !== record.token || landed.role !== 'provisional') {
+      record.backgroundDepth = 1;
+      return false;
+    }
     this.records.set(record.token, record);
     this.activeRecord = record;
     this.provisionalTokens.add(record.token);
@@ -368,6 +373,7 @@ class HeroHistoryDriver {
     } catch {
       return false;
     }
+    if (!this.isGuard(record)) return false;
     this.records.set(record.token, record);
     this.provisionalTokens.delete(record.token);
     this.activeRecord = record;
@@ -512,6 +518,7 @@ class HeroHistoryDriver {
         return false;
       }
       window.history.pushState(stateWithMarker(markerFor(record, 'guard')), '', window.location.href);
+      if (!this.isGuard(record)) return false;
       this.position = 'guard';
       return true;
     });
@@ -576,6 +583,7 @@ class HeroHistoryDriver {
       } catch {
         return null;
       }
+      if (!this.isGuard(updated)) return null;
       this.records.set(updated.token, updated);
       if (this.activeRecord?.token === updated.token) this.activeRecord = updated;
       this.position = 'guard';

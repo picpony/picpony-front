@@ -206,10 +206,56 @@ function sameLocation(a: string, b: string) {
   }
 }
 
+type NavigationEntryLike = {
+  index?: number;
+  key?: string;
+};
+
+type NavigateEventLike = Event & {
+  canIntercept?: boolean;
+  navigationType?: string;
+  destination?: { url?: string };
+  intercept?: (options?: {
+    focusReset?: 'after-transition' | 'manual';
+    scroll?: 'after-transition' | 'manual';
+  }) => void;
+};
+
+type NavigationLike = {
+  currentEntry?: NavigationEntryLike | null;
+  navigate?: (
+    url: string,
+    options?: { history?: 'auto' | 'push' | 'replace' },
+  ) => {
+    committed?: Promise<unknown>;
+    finished?: Promise<unknown>;
+  };
+  addEventListener?: (
+    type: 'navigate',
+    listener: (event: NavigateEventLike) => void,
+    options?: { once?: boolean },
+  ) => void;
+  removeEventListener?: (type: 'navigate', listener: (event: NavigateEventLike) => void) => void;
+};
+
+function navigationApi(): NavigationLike | null {
+  return (window as unknown as { navigation?: NavigationLike }).navigation ?? null;
+}
+
 function navigationIndex(): number | null {
-  const nav = (window as unknown as { navigation?: { currentEntry?: { index?: number } | null } }).navigation;
-  const index = nav?.currentEntry?.index;
+  const index = navigationApi()?.currentEntry?.index;
   return typeof index === 'number' && index >= 0 ? index : null;
+}
+
+function resolvePushTarget(url?: string | URL | null): string | null {
+  try {
+    const resolved =
+      url == null || url === '' ? new URL(window.location.href) : new URL(String(url), window.location.href);
+    if (resolved.origin !== window.location.origin) return null;
+    return resolved.href;
+  } catch {
+    return null;
+  }
 }
 
 function nextFrameTwice(task: () => void) {
@@ -234,6 +280,7 @@ function nextFrameTwice(task: () => void) {
  */
 function install() {
   const history = window.history as unknown as { pushState: Writer; replaceState: Writer };
+  if (wrapped && history.pushState === wrapped.push && history.replaceState === wrapped.replace) return;
   inner = { push: history.pushState, replace: history.replaceState };
   wrapped ??= {
     push: (data, unused, url) => intercept('push', data, unused, url),
@@ -250,9 +297,66 @@ function ensureWrapped() {
 /** Set by our wrapper on every call: an own write that did not set it went around us. */
 let reached = false;
 
+/**
+ * Fallback for engines (notably Android Quark / U4 Chromium 144+) whose anti-history-flood
+ * heuristic silently turns `history.pushState` into a no-op after a few pushes while still
+ * honouring Navigation API same-document pushes and `history.replaceState`.
+ *
+ * Only invoked when native `pushState` returned without throwing AND `navigation.currentEntry.key`
+ * did not advance, so compliant browsers take the native path with zero behavioural change.
+ */
+function pushViaNavigationApi(data: unknown, url?: string | URL | null): boolean {
+  const nav = navigationApi();
+  if (!nav?.navigate || !nav.addEventListener || !nav.removeEventListener || !inner?.replace) return false;
+  const beforeKey = nav.currentEntry?.key;
+  if (!beforeKey) return false;
+  const target = resolvePushTarget(url);
+  if (!target) return false;
+
+  const onNavigate = (event: NavigateEventLike) => {
+    if (event.navigationType !== 'push' || event.destination?.url !== target) return;
+    if (event.canIntercept && event.intercept) {
+      event.intercept({ focusReset: 'manual', scroll: 'manual' });
+    } else if (event.cancelable) {
+      /* Never let a synthetic fallback push fall through to a document reload. */
+      event.preventDefault();
+    }
+  };
+  const previousWriting = writing;
+  writing = true;
+  try {
+    nav.addEventListener('navigate', onNavigate, { once: true });
+    try {
+      const result = nav.navigate(target, { history: 'push' });
+      /* `replaceState` below attaches `history.state` synchronously and supersedes the pending
+         navigation transition, rejecting `finished` with `AbortError`; swallow that expected abort. */
+      result?.committed?.catch(() => {});
+      result?.finished?.catch(() => {});
+    } catch {
+      return false;
+    } finally {
+      nav.removeEventListener('navigate', onNavigate);
+    }
+    if (nav.currentEntry?.key === beforeKey) return false;
+    inner.replace.call(window.history, data, '');
+    return true;
+  } finally {
+    writing = previousWriting;
+  }
+}
+
 function write(kind: 'push' | 'replace', data: unknown, unused: string, url?: string | URL | null) {
   const writer = kind === 'push' ? inner?.push : inner?.replace;
   if (!writer) return;
+  if (kind === 'push') {
+    const nav = navigationApi();
+    const beforeKey = nav?.currentEntry?.key;
+    writer.call(window.history, data, unused, url);
+    if (beforeKey && nav?.currentEntry?.key === beforeKey) {
+      pushViaNavigationApi(data, url);
+    }
+    return;
+  }
   writer.call(window.history, data, unused, url);
 }
 
@@ -473,6 +577,14 @@ function push(layer: HistoryLayer) {
   try {
     ownWrite('push', copy);
   } catch {
+    layer.status = 'gone';
+    return;
+  }
+  /* A browser that silently dropped `pushState` (without throwing and without a Navigation API
+     fallback) must never leave a phantom layer in `entries` whose close would pop the real page
+     beneath it. */
+  const landed = readMarker(window.history.state);
+  if (!isOwn(landed) || landed.id !== layer.id) {
     layer.status = 'gone';
     return;
   }

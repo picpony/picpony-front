@@ -1584,3 +1584,234 @@ test('captureVisualClone prunes deep off-screen comment rows inside nested scrol
   }
   assert.equal(captureVisualClone(hugeVisible, host), null);
 });
+
+function createHistoryLayersHarness({ pushLimit = Infinity, withNavigationApi = true, canIntercept = true } = {}) {
+  const entries = [{ key: 'k0', href: 'https://picpony.test/', state: { __NA: true, page: 'home' } }];
+  let index = 0;
+  let seq = 0;
+  let nativePushCount = 0;
+  let navNavigateCount = 0;
+  let navCanceledCount = 0;
+  const interceptOptions = [];
+  const traversals = [];
+  const winListeners = new Map();
+  const navListeners = new Set();
+
+  const dispatchWin = (event) => {
+    for (const listener of [...(winListeners.get(event.type) ?? [])]) listener(event);
+  };
+
+  const window = {
+    location: new URL(entries[0].href),
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame: (cb) => setTimeout(cb, 0),
+    addEventListener(type, listener) {
+      let set = winListeners.get(type);
+      if (!set) {
+        set = new Set();
+        winListeners.set(type, set);
+      }
+      set.add(listener);
+    },
+    removeEventListener(type, listener) {
+      winListeners.get(type)?.delete(listener);
+    },
+  };
+
+  window.history = {
+    get state() {
+      return entries[index].state;
+    },
+    get length() {
+      return entries.length;
+    },
+    pushState(state, _unused, url) {
+      nativePushCount += 1;
+      if (nativePushCount > pushLimit) {
+        // Simulate Quark / U4 Chromium silently dropping `history.pushState` without throwing.
+        return;
+      }
+      seq += 1;
+      const href = url == null || url === '' ? window.location.href : new URL(String(url), window.location.href).href;
+      entries.splice(index + 1);
+      entries.push({ key: `k${seq}`, href, state });
+      index += 1;
+      window.location = new URL(href);
+    },
+    replaceState(state, _unused, url) {
+      const href = url == null || url === '' ? window.location.href : new URL(String(url), window.location.href).href;
+      entries[index] = { ...entries[index], href, state };
+      window.location = new URL(href);
+    },
+    go(delta) {
+      traversals.push(delta);
+      queueMicrotask(() => {
+        const next = index + delta;
+        if (next < 0 || next >= entries.length) return;
+        index = next;
+        window.location = new URL(entries[index].href);
+        const event = {
+          type: 'popstate',
+          state: entries[index].state,
+          stopped: false,
+          stopImmediatePropagation() {
+            this.stopped = true;
+          },
+        };
+        dispatchWin(event);
+      });
+    },
+  };
+
+  if (withNavigationApi) {
+    window.navigation = {
+      get currentEntry() {
+        return { key: entries[index].key, index };
+      },
+      addEventListener(type, listener, options) {
+        if (type === 'navigate') navListeners.add({ listener, once: Boolean(options?.once) });
+      },
+      removeEventListener(type, listener) {
+        for (const entry of [...navListeners]) {
+          if (entry.listener === listener) navListeners.delete(entry);
+        }
+      },
+      navigate(url, options) {
+        navNavigateCount += 1;
+        const href = new URL(String(url), window.location.href).href;
+        let intercepted = false;
+        const event = {
+          type: 'navigate',
+          canIntercept,
+          cancelable: true,
+          navigationType: options?.history ?? 'push',
+          destination: { url: href },
+          intercept(opts) {
+            intercepted = true;
+            interceptOptions.push(opts);
+          },
+          preventDefault() {
+            navCanceledCount += 1;
+          },
+        };
+        for (const entry of [...navListeners]) {
+          if (entry.once) navListeners.delete(entry);
+          entry.listener(event);
+        }
+        if (intercepted) {
+          seq += 1;
+          entries.splice(index + 1);
+          entries.push({ key: `k${seq}`, href, state: null });
+          index += 1;
+          window.location = new URL(href);
+        }
+        return {
+          committed: Promise.resolve(),
+          finished: Promise.reject(new Error('AbortError')),
+        };
+      },
+    };
+  }
+
+  let latestEffectCleanup = null;
+  let effectSeq = 0;
+  const reactStub = {
+    useRef: (initial) => ({ current: initial }),
+    useLayoutEffect: (fn) => fn(),
+    useEffect: (fn) => {
+      latestEffectCleanup?.();
+      latestEffectCleanup = fn() ?? null;
+    },
+  };
+  const document = { documentElement: { dataset: {} } };
+  const mod = load(
+    'lib/historyLayers.ts',
+    {
+      react: reactStub,
+      '@/lib/utils': {
+        randomId: () => `id${++effectSeq}`,
+        runWhenIdle: () => () => {},
+      },
+    },
+    { window, document },
+  );
+
+  return {
+    mod,
+    window,
+    entries,
+    traversals,
+    interceptOptions,
+    getIndex: () => index,
+    getNavNavigateCount: () => navNavigateCount,
+    getNavCanceledCount: () => navCanceledCount,
+    openHookLayer: (onClose = () => {}) => mod.useHistoryLayer(true, onClose),
+    closeHookLayer: () => {
+      latestEffectCleanup?.();
+      latestEffectCleanup = null;
+    },
+  };
+}
+
+test('historyLayers falls back to Navigation API when history.pushState is silently dropped', async () => {
+  const h = createHistoryLayersHarness({ pushLimit: 1, withNavigationApi: true });
+
+  // First push succeeds natively without touching Navigation API.
+  h.window.history.pushState({ __NA: true, page: 'favorites' }, '', '/favorites');
+  assert.equal(h.getNavNavigateCount(), 0);
+  assert.equal(h.window.location.pathname, '/favorites');
+  assert.equal(h.getIndex(), 1);
+
+  // Subsequent pushes are silently dropped by native `pushState`; fallback commits them via Navigation API.
+  h.window.history.pushState({ __NA: true, page: 'folder' }, '', '/favorites/folder/9');
+  assert.equal(h.getNavNavigateCount(), 1);
+  assert.equal(h.window.location.pathname, '/favorites/folder/9');
+  assert.deepEqual(h.window.history.state, { __NA: true, page: 'folder' });
+  assert.equal(h.getIndex(), 2);
+  assert.deepEqual(plain(h.interceptOptions[0]), { focusReset: 'manual', scroll: 'manual' });
+
+  // Same-URL layer push also succeeds through the fallback and unwinds cleanly on close.
+  h.openHookLayer();
+  await flush();
+  assert.equal(h.getNavNavigateCount(), 2);
+  assert.equal(h.getIndex(), 3);
+  assert.equal(h.mod.isHistoryLayerState(h.window.history.state), true);
+
+  h.closeHookLayer();
+  await flush();
+  assert.deepEqual(h.traversals, [-1]);
+  assert.equal(h.getIndex(), 2);
+  assert.equal(h.window.location.pathname, '/favorites/folder/9');
+  assert.equal(h.mod.isHistoryLayerState(h.window.history.state), false);
+});
+
+test('historyLayers never records a phantom entry when pushState is silently dropped without Navigation API', async () => {
+  const h = createHistoryLayersHarness({ pushLimit: 0, withNavigationApi: false });
+
+  h.openHookLayer();
+  await flush();
+  assert.equal(h.getIndex(), 0);
+  assert.equal(h.mod.isHistoryLayerState(h.window.history.state), false);
+
+  // Closing the layer must not traverse back off the underlying page.
+  h.closeHookLayer();
+  await flush();
+  assert.deepEqual(h.traversals, []);
+  assert.equal(h.getIndex(), 0);
+});
+
+test('historyLayers cancels a non-interceptable Navigation API fallback instead of reloading', async () => {
+  const h = createHistoryLayersHarness({ pushLimit: 0, withNavigationApi: true, canIntercept: false });
+
+  h.openHookLayer();
+  await flush();
+  assert.equal(h.getNavNavigateCount(), 1);
+  assert.equal(h.getNavCanceledCount(), 1);
+  assert.equal(h.getIndex(), 0);
+  assert.equal(h.mod.isHistoryLayerState(h.window.history.state), false);
+
+  h.closeHookLayer();
+  await flush();
+  assert.deepEqual(h.traversals, []);
+});

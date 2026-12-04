@@ -1867,3 +1867,20 @@ test('a guard confirmation cannot complete an already superseded turn', async ()
   assert.equal(await h.history.ensureBackground(h.record), true);
   assert.equal(h.getIndex(), 0);
 });
+
+test('hero history rejects silently dropped pushState writes instead of recording phantom rungs', async () => {
+  const h = historyHarness();
+  await h.history.ensureBackground(h.record);
+  const realPush = h.window.history.pushState;
+  h.window.history.pushState = () => {};
+
+  const blocked = h.history.createRecord({ image: { id: 9 } }, { pathname: '/user/1', search: '' }, '/pic/9', 3);
+  assert.equal(h.history.claim(blocked), false);
+  assert.equal(blocked.backgroundDepth, 1);
+  assert.equal(h.history.currentMarker(), null);
+
+  // Move onto `/pic/9` via a real push, then drop the guard push in `install`.
+  realPush.call(h.window.history, { __NA: true }, '', '/pic/9');
+  assert.equal(h.history.install(blocked), false);
+  assert.equal(h.history.isGuard(blocked), false);
+});

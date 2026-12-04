@@ -219,7 +219,7 @@ Use the overlay hooks for focus, scroll locks and dismissal. A normal modal make
 - Use `Modal returnFocus` for a stable focus destination when its opener may become disabled
   or be replaced. The overlay still preserves a newer focus choice outside the departing panel.
 
-Modal, Sheet, confirm/prompt and lightbox use one same-URL history layer. Back closes only the topmost dismissible layer. Closing another way unwinds its entry; navigation unwinds layers before writing the new page. Stale entries are skipped. Non-dismissible surfaces consume Back.
+Modal, Sheet, confirm/prompt and lightbox use one same-URL history layer. Back closes only the topmost dismissible layer. Closing another way unwinds its entry; navigation unwinds layers before writing the new page. Stale entries are skipped. Non-dismissible surfaces consume Back. When a browser silently drops `history.pushState` (leaving `navigation.currentEntry.key` unchanged), `lib/historyLayers.ts` falls back to a same-document `navigation.navigate` push (`focusReset: 'manual'`, `scroll: 'manual'`) plus native `replaceState`; if no entry lands, layers are marked gone without recording a phantom stack entry.
 
 Hero detail is not an ordinary history layer. Its ladder owns the entries; consumers that traverse history first await `settleHistoryLayers()`.
 
