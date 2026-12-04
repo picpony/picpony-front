@@ -121,7 +121,10 @@ function ForumRow({ post, token, now }: { post: ForumPost; token: string | null;
         <span className="min-w-0 flex-1 truncate text-title-m text-on-surface">{post.title}</span>
       </span>
       {post.cover_image && (
-        <span className="col-start-3 row-span-2 row-start-1">
+        /* The slot carries the corner as well as the image: the loading plate underneath is a
+           square `absolute inset-0` box of its own, so rounding the `<img>` alone left the mask
+           showing square corners until the picture landed. */
+        <span className="col-start-3 row-span-2 row-start-1 overflow-hidden rounded-sm">
           <FadeInImage
             src={getAssetUrl(post.cover_image)}
             alt=""

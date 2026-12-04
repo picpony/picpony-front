@@ -193,7 +193,6 @@ interface UserInfo {
   role: string;
   token: string;
   level?: number;
-  upstream_identity?: { id: number; name: string } | null;
 }
 
 const COOKIE_MAX_AGE = 365 * 24 * 60 * 60;
@@ -1304,14 +1303,6 @@ export default function AppLayout({
                         <Badge tone="primary" size="sm">
                           Lv.{userInfo.level ?? '?'}
                         </Badge>
-                        {userInfo.upstream_identity?.name && (
-                          <span
-                            className="text-label-s text-success min-w-0 flex-1 truncate"
-                            title={userInfo.upstream_identity.name}
-                          >
-                            ✓ {userInfo.upstream_identity.name}
-                          </span>
-                        )}
                       </div>
                     </div>
                   </Link>

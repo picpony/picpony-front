@@ -63,7 +63,7 @@ export function FeaturedBannerSkeleton({ paused = false }: { paused?: boolean })
   return (
     <div className="mb-6 sm:mb-8 overflow-hidden rounded-lg" aria-hidden="true">
       <div className="relative w-full" style={{ paddingBottom: BANNER_HEIGHT }}>
-        <MediaLoadingPlaceholder variant="contained" size="md" paused={paused} className="rounded-lg" />
+        <MediaLoadingPlaceholder size="md" paused={paused} className="rounded-lg" />
       </div>
     </div>
   );
@@ -295,7 +295,6 @@ export default function FeaturedBanner({
                   alt={name}
                   eager
                   shimmer={!covered}
-                  placeholderVariant="contained"
                   placeholderSize="md"
                   fetchPriority="high"
                   width={featured.width || 1}
@@ -309,7 +308,6 @@ export default function FeaturedBanner({
                 <div className="relative h-full w-full overflow-hidden">
                   {!covered && (
                     <MediaLoadingPlaceholder
-                      variant="contained"
                       size="md"
                       paused={videoReady}
                       settled={videoReady}
@@ -375,7 +373,6 @@ export default function FeaturedBanner({
                    scanner finds the eager `<img>` in the HTML anyway.) */
                 eager
                 shimmer={!covered}
-                placeholderVariant="contained"
                 placeholderSize="md"
                 fetchPriority="high"
                 width={featured.width || 1}
