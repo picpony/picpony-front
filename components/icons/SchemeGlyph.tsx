@@ -69,10 +69,6 @@ const STAR_DIM = 0.7;
 const STAR_SHRINK = 0.3;
 /** The rays are eight-fold, so every 45° is the upright pose; a return only ever goes that far. */
 const RAY_STEP = 45;
-/** The glyph's own pace. Every clock below — the morph's two steps, the return to rest, the turn
- *  and the twinkle — runs at this multiple of its spring or sweep time, so the whole glyph speeds
- *  up or slows down together without any one of them changing shape. */
-const PACE = 0.8;
 
 interface SchemeGlyphProps {
   scheme: ColorScheme;
@@ -85,8 +81,8 @@ interface SchemeGlyphProps {
  * The theme control's glyph. It morphs between the sun and the moon: the disc grows and then opens
  * a hollow to become the crescent, and the way back closes the hollow before the body shrinks.
  *
- * The two halves are two springs run one after the other — the second waits for the first to
- * settle — and the way back undoes them in the opposite order, so each direction reads as two
+ * The two halves are two eased moves run one after the other — the second waits for the first to
+ * finish — and the way back undoes them in the opposite order, so each direction reads as two
  * clear steps rather than one blended move. The rays fade as the body grows over them and the star
  * arrives with the hollow, so neither part is left stranded on a shape that has no room for it.
  *
@@ -138,24 +134,19 @@ function SchemeMorph({ scheme, size }: { scheme: ColorScheme; size: number }) {
     const from = previous.current;
     previous.current = scheme;
     if (from === scheme) return;
-    // The body grows on the default spatial spring: `fastSpatial` reaches its target in under
-    // 100 ms, which reads as the disc snapping to its new size rather than travelling there. The
-    // hollow is a small move and keeps the fast one.
-    const growEase = springEase(SPRINGS.defaultSpatial);
-    const cutEase = springEase(SPRINGS.fastSpatial);
-    const growMs = scaledMs(springDurationMs(SPRINGS.defaultSpatial), 'feedback') * PACE;
-    const cutMs = scaledMs(springDurationMs(SPRINGS.fastSpatial), 'feedback') * PACE;
+    // Both steps ride `defaultSpatial`, the clock the body grew on before either step was tuned:
+    // the morph is two clear moves, not a snap. The second step waits for the first.
+    const ease = springEase(SPRINGS.defaultSpatial);
+    const stepMs = scaledMs(springDurationMs(SPRINGS.defaultSpatial), 'feedback');
     const toMoon = scheme === 'dark';
-    // Two steps, one after the other — the second waits for the first spring to settle — so the
+    // Two steps, one after the other — the second waits for the first to finish — so the
     // morph reads as "grow, then open" rather than as one blended move. Back to the sun the same
     // two steps are undone in the opposite order.
-    const leadEase = toMoon ? growEase : cutEase;
-    const leadMs = toMoon ? growMs : cutMs;
-    const followEase = toMoon ? cutEase : growEase;
-    const followMs = toMoon ? cutMs : growMs;
 
     const apply = (cut: number, grow: number) => {
-      const next = pose(cut, grow);
+      // The spring overshoots a little, and a hollow past fully open would ask for a negative
+      // radius, so both ends of the pose stop at their own limits.
+      const next = pose(clamp01(cut), clamp01(grow));
       body.current?.setAttribute('r', next.bodyRadius.toFixed(3));
       hollow.current?.setAttribute('cx', next.hollowX.toFixed(3));
       hollow.current?.setAttribute('cy', next.hollowY.toFixed(3));
@@ -172,10 +163,10 @@ function SchemeMorph({ scheme, size }: { scheme: ColorScheme; size: number }) {
     let frame = 0;
     const tick = (now: number) => {
       const elapsed = now - start;
-      const lead = leadEase(clamp01(elapsed / leadMs));
-      const follow = followEase(clamp01((elapsed - leadMs) / followMs));
+      const lead = ease(clamp01(elapsed / stepMs));
+      const follow = ease(clamp01((elapsed - stepMs) / stepMs));
       apply(toMoon ? follow : 1 - lead, toMoon ? lead : 1 - follow);
-      if (elapsed < leadMs + followMs) {
+      if (elapsed < stepMs * 2) {
         frame = requestAnimationFrame(tick);
         return;
       }
@@ -199,9 +190,9 @@ function SchemeMorph({ scheme, size }: { scheme: ColorScheme; size: number }) {
     if (motionTier('ambient') !== 'standard') return;
 
     const ease = springEase(SPRINGS.fastSpatial);
-    const returnMs = scaledMs(springDurationMs(SPRINGS.fastSpatial), 'feedback') * PACE;
-    const turnMs = scaledMs(TURN_MS, 'ambient') * PACE;
-    const twinkleMs = scaledMs(TWINKLE_MS, 'ambient') * PACE;
+    const returnMs = scaledMs(springDurationMs(SPRINGS.fastSpatial), 'feedback');
+    const turnMs = scaledMs(TURN_MS, 'ambient');
+    const twinkleMs = scaledMs(TWINKLE_MS, 'ambient');
 
     let frame = 0;
     let last = 0;
