@@ -69,6 +69,9 @@ const STAR_DIM = 0.7;
 const STAR_SHRINK = 0.3;
 /** The rays are eight-fold, so every 45° is the upright pose; a return only ever goes that far. */
 const RAY_STEP = 45;
+/** How far into the first of the morph's two steps the second one begins, as a fraction of that
+ *  step's duration. Below 1 the two overlap slightly; the steps stay distinct. */
+const FOLLOW_OVERLAP = 0.85;
 
 interface SchemeGlyphProps {
   scheme: ColorScheme;
@@ -81,10 +84,11 @@ interface SchemeGlyphProps {
  * The theme control's glyph. It morphs between the sun and the moon: the disc grows and then opens
  * a hollow to become the crescent, and the way back closes the hollow before the body shrinks.
  *
- * The two halves are two eased moves run one after the other — the second waits for the first to
- * finish — and the way back undoes them in the opposite order, so each direction reads as two
- * clear steps rather than one blended move. The rays fade as the body grows over them and the star
- * arrives with the hollow, so neither part is left stranded on a shape that has no room for it.
+ * The two halves are two eased moves run one after the other, the second starting just before the
+ * first settles — and the way back undoes them in the opposite order, so each direction reads as
+ * two clear steps rather than one blended move. The rays fade as the body grows over them and the
+ * star arrives with the hollow, so neither part is left stranded on a shape that has no room for
+ * it.
  *
  * The geometry is written as SVG attributes rather than CSS: the scheme change rides the theme
  * wipe's view transition, which freezes every CSS transition on the page (`html[data-theme-vt] *`)
@@ -139,9 +143,12 @@ function SchemeMorph({ scheme, size }: { scheme: ColorScheme; size: number }) {
     const ease = springEase(SPRINGS.defaultSpatial);
     const stepMs = scaledMs(springDurationMs(SPRINGS.defaultSpatial), 'feedback');
     const toMoon = scheme === 'dark';
-    // Two steps, one after the other — the second waits for the first to finish — so the
-    // morph reads as "grow, then open" rather than as one blended move. Back to the sun the same
-    // two steps are undone in the opposite order.
+    // Two steps, one after the other, so the morph reads as "grow, then open" rather than as one
+    // blended move. Back to the sun the same two steps are undone in the opposite order. The
+    // second starts a little before the first has fully settled: a spring's tail is almost
+    // invisible, and waiting it out in full left a dead beat between the two moves.
+    const followAt = stepMs * FOLLOW_OVERLAP;
+    const totalMs = followAt + stepMs;
 
     const apply = (cut: number, grow: number) => {
       // The spring overshoots a little, and a hollow past fully open would ask for a negative
@@ -164,9 +171,9 @@ function SchemeMorph({ scheme, size }: { scheme: ColorScheme; size: number }) {
     const tick = (now: number) => {
       const elapsed = now - start;
       const lead = ease(clamp01(elapsed / stepMs));
-      const follow = ease(clamp01((elapsed - stepMs) / stepMs));
+      const follow = ease(clamp01((elapsed - followAt) / stepMs));
       apply(toMoon ? follow : 1 - lead, toMoon ? lead : 1 - follow);
-      if (elapsed < stepMs * 2) {
+      if (elapsed < totalMs) {
         frame = requestAnimationFrame(tick);
         return;
       }
