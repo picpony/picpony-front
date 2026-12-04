@@ -3,18 +3,27 @@ import { PONY_PREVIEWS } from './previewCatalog';
 
 export const PONY_PAGE_SIZE = 8;
 const FEATURED_PATHS = [
-  'twilight sparkle',
-  'rainbow dash',
+  'twilight_sparkle',
+  'rainbow_dash',
   'fluttershy',
-  'pinkie pie',
+  'pinkie_pie',
   'rarity',
   'applejack',
-  'princess luna',
-  'princess celestia',
+  'princess_luna',
+  'princess_celestia',
 ];
 
+export function normalizePonyKey(path: string): string {
+  return path
+    .trim()
+    .toLocaleLowerCase('en-US')
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
 export function ponyPreview(pony: PonyChoice): string | null {
-  return PONY_PREVIEWS[pony.path.toLowerCase()] ?? null;
+  const key = normalizePonyKey(pony.path);
+  return Object.hasOwn(PONY_PREVIEWS, key) ? PONY_PREVIEWS[key] : null;
 }
 export function ponyNameParts(name: string): { name: string; variant: string } {
   const match = /^(.*?)\s*[（(]([^（）()]+)[）)]$/.exec(name);
@@ -28,7 +37,7 @@ export function filterPonies(
 ): PonyChoice[] {
   const terms = query.trim().toLocaleLowerCase('en-US').split(/\s+/).filter(Boolean);
   const rank = (path: string) => {
-    const index = FEATURED_PATHS.indexOf(path.toLowerCase());
+    const index = FEATURED_PATHS.indexOf(normalizePonyKey(path));
     return index === -1 ? FEATURED_PATHS.length : index;
   };
   return ponies
