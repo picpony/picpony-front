@@ -32,10 +32,14 @@ import ThreadComments, { replyElementId } from '@/components/forum/ThreadComment
 import { copyPostLink, removeComment, removePost, sendLike, sharePostNatively } from '@/components/forum/threadActions';
 import { findForumReplyPage, FORUM_STAFF_ROLES } from '@/lib/api/forum';
 import { apiErrorMessage, isNotFound, isRetryable } from '@/lib/api/errors';
+import { motionTier } from '@/lib/appearance';
 import { getAppScroller } from '@/lib/appScroller';
+import { firstImageOf } from '@/lib/bbcode';
 import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { useBackOrParent } from '@/lib/backNavigation';
 import { focusLanding } from '@/lib/focusLanding';
+import { containerHoldRemainingMs, hasRouteContainerExpectation, routeTransitActive } from '@/lib/pageTransit';
+import { springTiming } from '@/lib/springTiming';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import { useIconToss } from '@/lib/useIconToss';
 import { patchListedPost, patchThreadPage } from '@/lib/forumCache';
@@ -75,11 +79,22 @@ function replacePage(id: string, page: number, { keepHash = false }: { keepHash?
   }
 }
 
-/** Shared cold-open placeholder for both the Suspense boundary and the client thread read. */
+/** Maximum extra wait for cold above-the-fold embedded post images to decode before measuring
+ *  and launching the opening container transform, so images fly in at their true size and layout
+ *  instead of expanding from the 16rem loading placeholder at handoff. */
+const MEDIA_HOLD_CAP_MS = 320;
+/** Safety headroom before `CONTAINER_HOLD_MS` expires (`lib/routeCrossFadePlay.ts`) so a slow
+ *  external image host never costs the opening container transform. */
+const MEDIA_HOLD_MARGIN_MS = 60;
+
+/** Shared cold-open placeholder for both the Suspense boundary and the client thread read.
+ *  Carries `data-route-fallback` so `playUnderContainer` holds the originating list's still frame
+ *  while the full thread arrives (up to `CONTAINER_HOLD_MS`), allowing cold opens to morph straight
+ *  from the pressed row into the finished post card without flashing a loading spinner. */
 function ThreadLoading() {
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col page-back-room">
-      <PageLoadingIndicator size="page" indicatorSize="lg" holdFooter label="正在加载帖子…" />
+      <PageLoadingIndicator size="page" indicatorSize="lg" holdFooter data-route-fallback="" label="正在加载帖子…" />
     </div>
   );
 }
@@ -87,13 +102,14 @@ function ThreadLoading() {
 /**
  * A forum thread: the post, its replies, and the composer.
  *
- * **It opens complete when a full cached post is already on hand** (`readForumPreview` with
- * `!summary`), so the container transform grows the list row straight into the finished card
- * without ever cloning a loading state. Cold opens — direct loads or list clicks before the full
- * payload arrives — wait calmly on one centred `PageLoadingIndicator` (`ThreadLoading`) and reveal
- * the full post and replies together once the response lands. **Nothing reads it ahead of
- * intent**: a thread read counts a view on the server, so there is no hover warm (the list warms
- * on a press) and no page prefetch on the pager.
+ * **It always opens complete — both warm and cold.** Warm opens mount immediately from the cached
+ * non-summary preview (`readForumPreview`); cold opens hold the originating list's still frame past
+ * `app/loading.tsx` and `<ThreadLoading data-route-fallback="" />` (up to `CONTAINER_HOLD_MS`)
+ * while `forumThread` lands in parallel, then morph the pressed row straight into the finished card
+ * (or target reply) with zero spinner flash or height jump. Slow loads past the hold bound fade
+ * calmly into `<ThreadLoading />` and reveal the arrived post without fighting a container
+ * transform. **Nothing reads it ahead of intent**: a thread read counts a view on the server, so
+ * there is no hover warm (the list warms on press/click) and no page prefetch on the pager.
  *
  * Every write updates what is on screen and the list the reader returns to in place
  * (`lib/forumCache.ts`) — a like, a reply, a deleted reply or post — rather than reloading.
@@ -167,17 +183,47 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
 
   /* ----- the container transform ----------------------------------------------------------- */
 
-  /* A ref callback, not an effect: it runs in the commit, before paint, so the card (or target
-     reply when opened from a profile comment) is held out before a frame of it can show, while
-     the row it was pressed in grows into it. It flies only when complete — from a cached or
-     press-warmed preview. Only `cardRef`'s unmount records the return origin so paginating,
-     clearing the hash or deleting a reply while staying on this route never pollutes `returning`. */
+  const cardNodeRef = useRef<HTMLElement | null>(null);
+  const flightStopRef = useRef<(() => void) | null>(null);
+  const [mediaSettledFor, setMediaSettledFor] = useState<string | null>(null);
+
+  const hasCard = post !== null && !notFound;
+  const mediaKey = hasCard ? `${id}:${post.id}` : null;
+  const originForHold = hasCard ? readForumOrigin(id) : null;
+  const mayHaveBodyImages = hasCard && post.category !== 'taggroups' && firstImageOf(post.content) !== null;
+  const canHoldMedia =
+    hasRouteContainerExpectation(`/forum/${id}`) || containerHoldRemainingMs() > MEDIA_HOLD_MARGIN_MS;
+  /* When a post with embedded BBCode images mounts during an active route container hold, keep
+     `data-route-fallback` alive briefly while above-the-fold `img[data-loading]` pictures decode
+     (strictly capped before `CONTAINER_HOLD_MS` expires). Once settled, the card has its true
+     height and natural image sizes before `playForumContainerTransform` measures and clones it. */
+  const holdingMedia =
+    mediaKey !== null &&
+    mediaSettledFor !== mediaKey &&
+    mayHaveBodyImages &&
+    originForHold !== null &&
+    originForHold.replyId === undefined &&
+    canHoldMedia;
+  const holdingMediaRef = useRef(holdingMedia);
+  useLayoutEffect(() => {
+    holdingMediaRef.current = holdingMedia;
+  }, [holdingMedia]);
+
+  /* `cardRef` owns the live card element and records the return origin strictly on unmount (never
+     when media settles while staying on the thread). Launching the opening transform lives in the
+     layout effect below so it can wait for cold above-the-fold body images without unmounting. */
   const cardRef = useCallback(
     (card: HTMLElement | null) => {
+      cardNodeRef.current = card;
       if (!card) return;
-      const origin = preview ? readForumOrigin(id) : null;
-      const stop = origin && origin.replyId === undefined ? playForumContainerTransform(card, origin) : null;
       return () => {
+        if (cardNodeRef.current === card) cardNodeRef.current = null;
+        const stop = flightStopRef.current;
+        flightStopRef.current = null;
+        if (holdingMediaRef.current) {
+          stop?.();
+          return;
+        }
         const reply = targetReplyNodeRef.current;
         if (reply && reply.node.isConnected) {
           const rect = reply.node.getBoundingClientRect();
@@ -194,22 +240,107 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
         stop?.();
       };
     },
-    [id, preview],
+    [id],
   );
+
+  useLayoutEffect(() => {
+    if (!holdingMedia || !mediaKey) return;
+    const card = cardNodeRef.current;
+    if (!card) {
+      queueMicrotask(() => setMediaSettledFor(mediaKey));
+      return;
+    }
+    const hasVisibleLoadingImage = () => {
+      const view = getAppScroller()?.getBoundingClientRect();
+      const viewBottom = view ? view.bottom : window.innerHeight;
+      for (const img of card.querySelectorAll<HTMLImageElement>('img[data-loading]')) {
+        if (img.complete) continue;
+        const rect = img.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0 && rect.top < viewBottom) return true;
+      }
+      return false;
+    };
+    let cancelled = false;
+    let timer = 0;
+    const settle = () => {
+      if (cancelled) return;
+      cancelled = true;
+      observer.disconnect();
+      window.clearTimeout(timer);
+      setMediaSettledFor(mediaKey);
+    };
+    /* Observe `BBCodeRenderer` removing `data-loading` on `load`/`error` so layout already reflects
+       every settled image's natural size before we re-check what remains above the fold. */
+    const observer = new MutationObserver(() => {
+      if (!hasVisibleLoadingImage()) settle();
+    });
+    observer.observe(card, { attributes: true, attributeFilter: ['data-loading'], subtree: true });
+    /* Run on the post-commit microtask so sibling `RouteCrossFade.componentDidUpdate` has already
+       armed `data-route-transit` and `containerHoldUntil` on warm/prefetched initial mounts. */
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (!card.isConnected || !routeTransitActive(card) || !hasVisibleLoadingImage()) {
+        settle();
+        return;
+      }
+      const remaining = containerHoldRemainingMs();
+      const budget = Math.min(MEDIA_HOLD_CAP_MS, Math.max(0, remaining - MEDIA_HOLD_MARGIN_MS));
+      if (budget <= 0) {
+        settle();
+        return;
+      }
+      timer = window.setTimeout(settle, budget);
+    });
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [holdingMedia, mediaKey]);
+
+  /* Runs in the commit before paint once `<Card>` is mounted and any bounded cold-image hold has
+     released, so the card is hidden before a frame of it paints and the pressed row morphs directly
+     into its final size and decoded pictures. */
+  useLayoutEffect(() => {
+    if (!hasCard || holdingMedia || !mediaKey) return;
+    const card = cardNodeRef.current;
+    if (!card) return;
+    const origin = readForumOrigin(id);
+    if (!origin || origin.replyId !== undefined) return;
+    const stop = playForumContainerTransform(card, origin);
+    flightStopRef.current = stop;
+    return () => {
+      if (flightStopRef.current === stop) flightStopRef.current = null;
+      stop();
+    };
+  }, [hasCard, holdingMedia, id, mediaKey]);
 
   const targetReplyRef = useCallback(
     (row: HTMLElement | null) => {
       if (!row || targetReplyId === null) return;
       const current = { id: targetReplyId, node: row };
       targetReplyNodeRef.current = current;
-      const origin = preview ? readForumOrigin(id) : null;
+      const origin = readForumOrigin(id);
       const stop = origin && origin.replyId === targetReplyId ? playForumContainerTransform(row, origin) : null;
       return () => {
         if (targetReplyNodeRef.current === current) targetReplyNodeRef.current = null;
         stop?.();
       };
     },
-    [id, preview, targetReplyId],
+    [id, targetReplyId],
+  );
+
+  /* Calm arrival fade when the thread renders after `<ThreadLoading />` was visibly shown (direct
+     cold load or a slow fetch past `CONTAINER_HOLD_MS`). Skipped while `data-route-transit` owns
+     the page so it never stacks with `playUnderContainer` or the container transform. */
+  const contentRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (!el || preview || routeTransitActive(el)) return;
+      if (motionTier('page') === 'off') return;
+      const anim = el.animate([{ opacity: 0 }, { opacity: 1 }], springTiming('defaultEffects', 'page'));
+      return () => anim.cancel();
+    },
+    [preview],
   );
 
   /* ----- like ------------------------------------------------------------------------------ */
@@ -426,7 +557,13 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
     if (!row) return;
     landedReplyRef.current = key;
     scrollAppToElement(row, { smooth: false, align: 'comfortable' });
-    focusLanding(row);
+    if (focusLanding(row)) return;
+    /* While `playUnderContainer` holds `[data-page-content]` at `visibility: hidden` during the
+       commit frame, `focus()` is ignored; retry once after the next frame reveals it. */
+    const frame = requestAnimationFrame(() => {
+      if (row.isConnected) focusLanding(row);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [data, id, targetReplyId]);
 
   const dataPage = data?.page ?? 0;
@@ -540,7 +677,8 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
   return (
     <>
       {back}
-      <div className="mx-auto w-full max-w-4xl page-back-room">
+      <div ref={contentRef} className="mx-auto w-full max-w-4xl page-back-room">
+        {holdingMedia && <span data-route-fallback="" hidden aria-hidden="true" />}
         {/* The same tone as the list row it grows out of, so the transform reads as one surface
             changing shape; a quote inside steps up from it, as it does in a reply (R6-051). */}
         <Card
@@ -613,6 +751,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
                   src={getAssetUrl(coverShown)}
                   alt=""
                   fill
+                  eager
                   className="object-cover"
                   sizes={MEDIA_SIZES.content}
                 />

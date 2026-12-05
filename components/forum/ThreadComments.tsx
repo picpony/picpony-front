@@ -100,7 +100,7 @@ const ReplyRow = memo(function ReplyRow({
       >
         {/* A reply is a remark, not an article: `body-m`, and the rhythm follows in `em`. */}
         <div className="mt-1 min-w-0 text-body-m text-on-surface wrap-anywhere">
-          <RichTextRenderer content={comment.content} format="bbcode" />
+          <RichTextRenderer content={comment.content} format="bbcode" eagerImages={highlighted ? 2 : undefined} />
         </div>
       </ForumAuthor>
     </article>

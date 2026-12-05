@@ -120,6 +120,28 @@ test('pictures: responsive sources from the hook, a zoom button outside links, l
   assert.match(linked, /^<a href="https:\/\/example\.test\/" target="_blank"/);
 });
 
+test('pictures: eagerImages loads the first N pictures eagerly and cached pictures omit data-loading', () => {
+  const two = bb.bbcodeToSafeHtml(
+    '[img]/api/v1/media/a[/img]\n[img]/api/v1/media/b[/img]\n[img]/api/v1/media/c[/img]',
+    {
+      eagerImages: 2,
+    },
+  );
+  const imgs = [...two.matchAll(/<img [^>]+>/g)].map((m) => m[0]);
+  assert.equal(imgs.length, 3);
+  assert.match(imgs[0], /loading="eager" decoding="async" data-loading=""/);
+  assert.match(imgs[1], /loading="eager" decoding="async" data-loading=""/);
+  assert.match(imgs[2], /loading="lazy" decoding="async" data-loading=""/);
+
+  const cached = bb.bbcodeToSafeHtml('[img]/api/v1/media/a[/img]', {
+    zoomable: true,
+    image: (src) => ({ src, loaded: true, width: 1200, height: 800 }),
+  });
+  assert.match(cached, /width="1200" height="800" alt="" loading="eager" decoding="sync" \/>/);
+  assert.doesNotMatch(cached, /data-loading/);
+  assert.doesNotMatch(cached, /srcset=/);
+});
+
 test('an internal link navigates in place; an external one opens beside the app (R6-040)', () => {
   const isInternal = (href) => href.startsWith('/') || href.startsWith('https://picpony.top/');
   assert.equal(

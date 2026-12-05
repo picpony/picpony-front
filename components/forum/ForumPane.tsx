@@ -27,12 +27,13 @@ import {
   type ForumCategoryFilter,
   type ForumSort,
 } from '@/lib/forumModel';
-import { useForumReturn } from '@/lib/forumTransition';
+import { useForumReturn, warmForumTransition } from '@/lib/forumTransition';
 import { rememberForumList } from '@/lib/forumCache';
 import { getAppScroller } from '@/lib/appScroller';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import { useScrollFade } from '@/lib/useScrollFade';
 import { ICON } from '@/lib/icons';
+import { runWhenIdle } from '@/lib/utils';
 import type { ForumPostsResponse } from '@/lib/types/forum';
 
 /** The first page of the default list, rendered by the server for a cold `/?tab=forum`. */
@@ -196,6 +197,14 @@ export default function ForumPane({ seed, active = true }: { seed?: ForumSeed | 
   /* **The way back.** Returns focus to the pressed row on every tier and shrinks the thread card
      back into that row under standard motion (`lib/forumTransition.ts`). */
   useForumReturn(rootRef, { active, deps: data?.posts });
+
+  /* Once the visitor is viewing the forum list, warm the container-transform playback chunk on
+     idle so even a first cold tap or keyboard Enter has it loaded ahead of commit (never runs
+     while concealed behind the home gallery). */
+  useEffect(() => {
+    if (!active) return;
+    return runWhenIdle(warmForumTransition);
+  }, [active]);
 
   const filtered = category !== 'all' || search !== '';
   let body: React.ReactNode;

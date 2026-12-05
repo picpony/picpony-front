@@ -5,7 +5,7 @@ import { HANDOFF_MS, TRAVEL_PX } from '@/lib/motionTokens';
 import { motionTier, scaledMs } from '@/lib/appearance';
 import { springTiming } from '@/lib/springTiming';
 import { getAppScroller } from '@/lib/appScroller';
-import { setRouteTransit, takeRouteContainerExpectation } from '@/lib/pageTransit';
+import { setContainerHoldUntil, setRouteTransit, takeRouteContainerExpectation } from '@/lib/pageTransit';
 import { arm, cancelRouteCrossFade, routeMove, settleEntryAnimations } from '@/lib/routeCrossFade';
 import { restoreSnapshotScroll, type RouteSnapshot } from '@/lib/pageSnapshot';
 import { columnWindow } from '@/lib/tabStrip';
@@ -67,28 +67,29 @@ const CONTAINER_HOLD_MS = 600;
 
 /**
  * Calls `arrived` once `page` holds more than the route's fallback (`data-route-fallback`), or
- * after `bound` ms. Returns what calls it off. The commit that replaces the fallback is the one
- * that mounts what the container lands on, which asks for its first frame from its ref, inside
- * the commit; this answers after the commit, so its frame comes after the container's in the same
- * frame — the list's still frame is still whole when the container takes its row from it.
+ * after `bound` ms (passing `timedOut: true`). Returns what calls it off. The commit that replaces
+ * the fallback is the one that mounts what the container lands on, which asks for its first frame
+ * from its ref, inside the commit; this answers after the commit, so its frame comes after the
+ * container's in the same frame — the list's still frame is still whole when the container takes
+ * its row from it.
  */
-function whenPageArrives(page: HTMLElement, arrived: () => void, bound: number): () => void {
+function whenPageArrives(page: HTMLElement, arrived: (timedOut: boolean) => void, bound: number): () => void {
   let done = false;
   const stop = () => {
     done = true;
     observer.disconnect();
     window.clearTimeout(timer);
   };
-  const go = () => {
+  const go = (timedOut: boolean) => {
     if (done) return;
     stop();
-    arrived();
+    arrived(timedOut);
   };
   const observer = new MutationObserver(() => {
-    if (!page.querySelector('[data-route-fallback]')) go();
+    if (!page.querySelector('[data-route-fallback]')) go(false);
   });
   observer.observe(page, { childList: true, subtree: true });
-  const timer = window.setTimeout(go, bound);
+  const timer = window.setTimeout(() => go(true), bound);
   return stop;
 }
 
@@ -321,7 +322,12 @@ function playUnderContainer(
   }
   const animations: Animation[] = [];
   let frame = 0;
-  const play = () => {
+  const play = (timedOut = false) => {
+    setContainerHoldUntil(0);
+    /* Once the hold times out and the route starts fading into its loading fallback, mark the
+       leaving snapshot so a late-arriving card does not launch a headless container transform
+       over the loading transition. */
+    if (timedOut) clone.setAttribute('data-container-hold-expired', '');
     frame = requestAnimationFrame(() => {
       const arrivingBack = slot !== null && slot.childElementCount > 0;
       /* Between two pages that both have one it stays put, as `PageBack` does: the live one shows
@@ -370,11 +376,13 @@ function playUnderContainer(
     });
   };
   const held = page?.querySelector('[data-route-fallback]') ? page : null;
+  if (held) setContainerHoldUntil(performance.now() + CONTAINER_HOLD_MS);
   const cancelHold = held ? whenPageArrives(held, play, CONTAINER_HOLD_MS) : null;
   if (!held) play();
   arm(
     layer,
     () => {
+      setContainerHoldUntil(0);
       cancelHold?.();
       cancelAnimationFrame(frame);
       for (const animation of animations) animation.cancel();

@@ -254,6 +254,9 @@ function SharedGroups({ groups }: { groups: SharedGroupsBody }) {
   );
 }
 
+/** First N body pictures loaded eagerly so above-the-fold images start downloading immediately. */
+const EAGER_BODY_IMAGES = 4;
+
 /**
  * A post's body, by kind: a discussion is its BBCode; a commission is its description and the
  * way to the artist's page; a tag-group share is its note and the groups it shares.
@@ -268,7 +271,9 @@ export default function ForumPostBody({
   if (post.category === 'commission') {
     return (
       <>
-        {post.content.trim() && <RichTextRenderer content={post.content} format="bbcode" />}
+        {post.content.trim() && (
+          <RichTextRenderer content={post.content} format="bbcode" eagerImages={EAGER_BODY_IMAGES} />
+        )}
         {post.commission_link && <CommissionLink href={post.commission_link} />}
       </>
     );
@@ -282,5 +287,5 @@ export default function ForumPostBody({
       </>
     );
   }
-  return <RichTextRenderer content={post.content} format="bbcode" />;
+  return <RichTextRenderer content={post.content} format="bbcode" eagerImages={EAGER_BODY_IMAGES} />;
 }

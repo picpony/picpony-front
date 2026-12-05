@@ -70,9 +70,16 @@ export function beginPageTransit(): () => void {
  * and been cut away. Until when, on the clock; a route change elsewhere reads nothing.
  */
 let expectation: { to: string; until: number } | null = null;
+/** Wall-clock deadline of an active `playUnderContainer` fallback hold (`lib/routeCrossFadePlay.ts`). */
+let containerHoldUntil = 0;
 
 export function expectRouteContainer(to: string, withinMs: number) {
   expectation = { to, until: performance.now() + withinMs };
+}
+
+/** Whether a route container expectation is currently armed for `to` without consuming it. */
+export function hasRouteContainerExpectation(to: string): boolean {
+  return expectation !== null && expectation.to === to && performance.now() < expectation.until;
 }
 
 /** Whether a container is expected to ride the route change to `to` — read once, by it. */
@@ -80,6 +87,18 @@ export function takeRouteContainerExpectation(to: string): boolean {
   const expected = expectation !== null && expectation.to === to && performance.now() < expectation.until;
   expectation = null;
   return expected;
+}
+
+/** Records or clears the active `playUnderContainer` hold deadline so arriving screens can cap
+ *  their own brief media-settle wait strictly before the route hold expires. */
+export function setContainerHoldUntil(until: number): void {
+  containerHoldUntil = until;
+}
+
+/** Remaining milliseconds on the active `playUnderContainer` hold, or `0` when none is running. */
+export function containerHoldRemainingMs(): number {
+  if (containerHoldUntil <= 0) return 0;
+  return Math.max(0, containerHoldUntil - performance.now());
 }
 
 /**

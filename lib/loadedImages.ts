@@ -16,7 +16,13 @@
 
 const MAX_LOADED_IMAGES = 512;
 
-const resolvedSrc = new Map<string, string>();
+export interface LoadedImageInfo {
+  src: string;
+  width: number;
+  height: number;
+}
+
+const resolvedSrc = new Map<string, LoadedImageInfo>();
 
 export interface LoadedImageKeyOptions {
   quality?: number | `${number}`;
@@ -25,7 +31,7 @@ export interface LoadedImageKeyOptions {
 }
 
 /**
- * Canonical cache key for one logical `<FadeInImage>` request.
+ * Canonical cache key for one logical `<FadeInImage>` or rich-text image request.
  * Optimized requests include `quality`, `sizes` (or `width` when `sizes` is absent) and
  * display DPR because `/_next/image` picks its width candidate from those; direct/unoptimized
  * requests depend solely on the canonical URL.
@@ -42,14 +48,18 @@ export function loadedImageKey(rawUrl: string, allowOptimize: boolean, options: 
   return `o|${rawUrl}|${quality ?? ''}|${sizing}|${dpr}`;
 }
 
-export function getLoadedImageSrc(key: string): string | undefined {
+export function getLoadedImage(key: string): LoadedImageInfo | undefined {
   return key ? resolvedSrc.get(key) : undefined;
+}
+
+export function getLoadedImageSrc(key: string): string | undefined {
+  return key ? resolvedSrc.get(key)?.src : undefined;
 }
 
 export function rememberLoadedImageSrc(key: string, currentSrc: string, width: number, height: number): void {
   if (!key || !currentSrc || !(width > 0) || !(height > 0)) return;
   resolvedSrc.delete(key);
-  resolvedSrc.set(key, currentSrc);
+  resolvedSrc.set(key, { src: currentSrc, width: Math.round(width), height: Math.round(height) });
   if (resolvedSrc.size > MAX_LOADED_IMAGES) {
     const oldest = resolvedSrc.keys().next().value;
     if (oldest !== undefined) resolvedSrc.delete(oldest);

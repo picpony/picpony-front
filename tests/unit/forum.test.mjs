@@ -1255,8 +1255,9 @@ test('edit page ignores summary previews and waits for the full forumThread payl
   assert.equal(immediateComposer.props.post.content, '[p]完整正文内容[/p]');
 });
 
-test('rememberForumOrigin ignores summary list previews and never arms container transform for loading cards', () => {
+test('rememberForumOrigin ignores summary list previews for cache while arming cold-open container hold', () => {
   const expected = [];
+  let warmedCrossFade = 0;
   const row = { getBoundingClientRect: () => ({ left: 10, top: 20, width: 600, height: 100 }) };
   const transition = loadTsModule('lib/forumTransition.ts', {
     fallbackProxy: true,
@@ -1264,6 +1265,7 @@ test('rememberForumOrigin ignores summary list previews and never arms container
       '@/lib/appScroller': { heroOwnsScreen: () => false },
       '@/lib/appearance': { motionTier: () => 'standard' },
       '@/lib/pageTransit': { expectRouteContainer: (pathname) => expected.push(pathname) },
+      '@/lib/routeCrossFade': { warmRouteCrossFade: () => (warmedCrossFade += 1) },
       '@/lib/forumTransitionPlay': { forumReturnInFlight: () => false },
     },
     globals: { performance: { now: () => 1000 } },
@@ -1285,8 +1287,14 @@ test('rememberForumOrigin ignores summary list previews and never arms container
 
   transition.rememberForumOrigin(88, row, summaryPost);
   assert.equal(transition.readForumPreview(88), null, 'summary row is not stored as a complete preview');
-  assert.deepEqual(expected, [], 'cold summary click does not arm route container transform');
+  assert.deepEqual(
+    expected,
+    ['/forum/88'],
+    'cold summary click still arms route container hold so the thread flies once full payload arrives',
+  );
+  assert.ok(warmedCrossFade >= 1, 'rememberForumOrigin warms route cross-fade playback alongside container playback');
 
+  expected.length = 0;
   transition.rememberForumOrigin(88, row, fullPost);
   assert.equal(transition.readForumPreview(88)?.content, '[p]完整正文[/p]');
   assert.deepEqual(expected, ['/forum/88'], 'complete post arms route container transform');
@@ -1315,6 +1323,7 @@ test('forum container transforms return to the originating pathname and per-comm
       '@/lib/appScroller': { heroOwnsScreen: () => false },
       '@/lib/appearance': { motionTier: () => 'standard' },
       '@/lib/pageTransit': { expectRouteContainer: (pathname) => expected.push(pathname) },
+      '@/lib/routeCrossFade': { warmRouteCrossFade: () => {} },
       '@/lib/forumTransitionPlay': { forumReturnInFlight: () => false },
     },
     globals: { performance: { now: () => now }, window: fakeWindow },
@@ -1358,11 +1367,12 @@ test('forum container transforms return to the originating pathname and per-comm
   location.pathname = '/';
   assert.equal(transition.readForumLeft(), '99');
 
-  // Profile post row also records /user/7 and its post id.
+  // Profile post row also records /user/7, arms cold-open container hold, and returns cleanly.
   expected.length = 0;
   location.pathname = '/user/7';
   transition.rememberForumOrigin(55, makeRow('55'), undefined);
-  assert.deepEqual(expected, [], 'cold profile post press does not arm opening container');
+  assert.deepEqual(expected, ['/forum/55'], 'cold profile post press arms opening container hold');
+  expected.length = 0;
   location.pathname = '/forum/55';
   transition.rememberForumReturn(55, card);
   assert.deepEqual(expected, ['/user/7'], 'cold open still returns with container transform to /user/7');
@@ -1443,6 +1453,7 @@ test('forumTransition carries replyId for direct comment opens/returns and honor
       '@/lib/appScroller': { heroOwnsScreen: () => false },
       '@/lib/appearance': { motionTier: () => 'standard' },
       '@/lib/pageTransit': { expectRouteContainer: (pathname) => expected.push(pathname) },
+      '@/lib/routeCrossFade': { warmRouteCrossFade: () => {} },
       '@/lib/forumTransitionPlay': { forumReturnInFlight: () => false },
     },
     globals: {
@@ -1622,6 +1633,7 @@ test('rememberForumOrigin with allowFly: false still warms forumTransitionPlay f
       },
       '@/lib/appearance': { motionTier: () => 'standard' },
       '@/lib/pageTransit': { expectRouteContainer: (pathname) => expected.push(pathname) },
+      '@/lib/routeCrossFade': { warmRouteCrossFade: () => {} },
       '@/lib/forumTransitionPlay': {
         forumReturnInFlight: () => false,
         playForumReturn: (row, origin) => {
@@ -1667,6 +1679,103 @@ test('rememberForumOrigin with allowFly: false still warms forumTransitionPlay f
   transition.playForumReturn(row, ret);
   assert.equal(playCalls.length, 1, 'cold mobile allowFly: false tap must have play loaded for swipe-back');
   assert.equal(playCalls[0].origin.replyId, 305);
+});
+
+test('playForumContainerTransform joins an in-flight chunk import and skips expired hold snapshots', async () => {
+  const opened = [];
+  let cleaned = 0;
+  const transition = loadTsModule('lib/forumTransition.ts', {
+    fallbackProxy: true,
+    overrides: {
+      react: { useLayoutEffect: () => {} },
+      '@/lib/appScroller': { heroOwnsScreen: () => false },
+      '@/lib/appearance': { motionTier: () => 'standard' },
+      '@/lib/pageTransit': { expectRouteContainer: () => {} },
+      '@/lib/routeCrossFade': { warmRouteCrossFade: () => {} },
+      '@/lib/forumTransitionPlay': {
+        forumReturnInFlight: () => false,
+        playForumContainerTransform: (card, origin) => {
+          opened.push({ card, origin });
+          return () => {
+            cleaned += 1;
+          };
+        },
+      },
+    },
+    globals: { performance: { now: () => 2000 } },
+  });
+
+  const card = { isConnected: true };
+  const origin = { id: '42', rowKey: '42', left: 0, top: 0, width: 600, height: 100, at: 2000 };
+  const stop = transition.playForumContainerTransform(card, origin);
+  assert.equal(opened.length, 0, 'awaits dynamic playback module before invoking');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(opened.length, 1, 'starts opening transform as soon as playback chunk resolves');
+  stop();
+  assert.equal(cleaned, 1, 'cleanup tears down deferred playback cleanly');
+
+  // Verify playForumContainerTransform stands down when the route hold already timed out into ThreadLoading.
+  const flew = [];
+  let revealed = 0;
+  const rafs = [];
+  const rowCopy = {
+    getBoundingClientRect: () => ({ left: 10, top: 100, width: 600, height: 100 }),
+    cloneNode: () => ({}),
+  };
+  const expiredFrame = {
+    hasAttribute: (name) => name === 'data-container-hold-expired',
+  };
+  const playMod = loadTsModule('lib/forumTransitionPlay.ts', {
+    fallbackProxy: true,
+    overrides: {
+      '@/lib/pageSnapshot': { captureVisualClone: () => ({ node: {} }) },
+      '@/lib/forumContainer': {
+        FORUM_FADE: { open: {}, back: {} },
+        visibleBox: (box) => box,
+      },
+      '@/lib/containerTransformPlay': {
+        hide: (_el, _prop, list) => list.push('hidden'),
+        rectOf: () => ({ left: 10, top: 100, width: 600, height: 320 }),
+        reveal: (list) => {
+          revealed += list.length;
+          list.length = 0;
+        },
+        surfaceOf: (_el, box) => ({ box }),
+      },
+      '@/lib/routeContainerPlay': {
+        claimable: () => null,
+        crossFadeLayer: () => ({
+          firstElementChild: expiredFrame,
+          querySelector: () => rowCopy,
+        }),
+        dismissFlight: () => {},
+        flightOn: () => null,
+        flyOnRoute: (run) => {
+          flew.push(run);
+          return {};
+        },
+        inShownPanes: () => true,
+        release: () => {},
+        routePlayable: () => true,
+        turnFlight: () => false,
+      },
+    },
+    globals: {
+      CSS: { escape: (value) => String(value) },
+      getComputedStyle: () => ({ opacity: '1' }),
+      requestAnimationFrame: (fn) => {
+        rafs.push(fn);
+        return rafs.length;
+      },
+      cancelAnimationFrame: () => {},
+    },
+  });
+
+  playMod.playForumContainerTransform({}, origin);
+  assert.equal(rafs.length, 1);
+  rafs[0]();
+  assert.equal(flew.length, 0, 'must not launch a headless container transform once hold expired into loading');
+  assert.equal(revealed, 1, 'restores hidden card opacity immediately when standing down');
 });
 
 test('useHashEntityId keeps the active pathname hash across async popstate until unmount', () => {
@@ -1744,4 +1853,48 @@ test('useHashEntityId keeps the active pathname hash across async popstate until
   fakeWindow.location.hash = '';
   assert.equal(hooks.useHashEntityId('reply-', '/forum/42'), null);
   subscribedCleanup?.();
+});
+
+test('revealCloneImage strips data-loading and pageTransit tracks active container hold budget', () => {
+  const attrs = new Map([['data-loading', '']]);
+  const shimmer = {
+    getAttribute: (name) => (name === 'aria-hidden' ? 'true' : null),
+    style: { transition: '', opacity: '1' },
+  };
+  class FakeElement {}
+  Object.setPrototypeOf(shimmer, FakeElement.prototype);
+  const img = {
+    removeAttribute: (name) => attrs.delete(name),
+    style: { transition: '', opacity: '0', visibility: 'hidden' },
+    previousElementSibling: shimmer,
+  };
+  const snapshot = loadTsModule('lib/pageSnapshot.ts', {
+    globals: { HTMLElement: FakeElement },
+  });
+  snapshot.revealCloneImage(img);
+  assert.equal(attrs.has('data-loading'), false, 'decoded rich-text clone must shed data-loading 16rem box');
+  assert.equal(img.style.opacity, '1');
+  assert.equal(img.style.visibility, 'visible');
+  assert.equal(shimmer.style.opacity, '0');
+
+  let now = 1000;
+  const transit = loadTsModule('lib/pageTransit.ts', {
+    overrides: { '@/lib/appScroller': { getAppScroller: () => null } },
+    globals: { performance: { now: () => now } },
+  });
+  assert.equal(transit.hasRouteContainerExpectation('/forum/42'), false);
+  transit.expectRouteContainer('/forum/42', 500);
+  assert.equal(transit.hasRouteContainerExpectation('/forum/42'), true, 'peeks without consuming expectation');
+  assert.equal(transit.takeRouteContainerExpectation('/forum/42'), true, 'still consumes once');
+  assert.equal(transit.hasRouteContainerExpectation('/forum/42'), false);
+
+  assert.equal(transit.containerHoldRemainingMs(), 0);
+  transit.setContainerHoldUntil(1600);
+  assert.equal(transit.containerHoldRemainingMs(), 600);
+  now = 1420;
+  assert.equal(transit.containerHoldRemainingMs(), 180);
+  now = 1700;
+  assert.equal(transit.containerHoldRemainingMs(), 0);
+  transit.setContainerHoldUntil(0);
+  assert.equal(transit.containerHoldRemainingMs(), 0);
 });

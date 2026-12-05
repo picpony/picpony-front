@@ -10,19 +10,22 @@
  * construction in miniature. Composes with the route cross-fade: the outgoing content is taken
  * from its still frame, so the two are registered to the pixel.
  *
- * **The card flies only when it opens complete** (`rememberForumOrigin`'s non-summary `preview`).
- * List rows from `GET /forum/posts?summary=1` carry only a truncated summary projection and lack
- * the full body, embeds and height; flying into a loading card would freeze a loading indicator
- * over the post even after the real payload arrives. Cold opens wait on one centred indicator,
- * upgrade the preview cache with `rememberForumPreview` once the full thread lands, and warm
- * opens (or presses whose `pointerdown` prefetch has already settled) fly straight into the
- * finished card.
+ * **The card always flies complete, including on cold opens.** List rows from
+ * `GET /forum/posts?summary=1` carry only a truncated summary projection and lack the full body,
+ * embeds and height, so `rememberForumOrigin` never caches a summary row into `previews` (and
+ * `/forum/[id]/edit` never sees one). Instead, every eligible opening press arms
+ * `expectRouteContainer`: `RouteCrossFade` holds the list's still frame past both `app/loading.tsx`
+ * and `<ThreadLoading data-route-fallback="" />` (up to `CONTAINER_HOLD_MS`) while the thread read
+ * runs in parallel. When the complete thread lands within that window, the row morphs straight into
+ * the finished card (or target reply) on the same clock; on slow networks past the bound, the route
+ * calmly fades into the loading indicator without launching a fighting container transform.
  */
 
 import { useLayoutEffect, type RefObject } from 'react';
 import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
 import { motionTier } from '@/lib/appearance';
 import { expectRouteContainer } from '@/lib/pageTransit';
+import { warmRouteCrossFade } from '@/lib/routeCrossFade';
 import type { ForumPost } from '@/lib/types/forum';
 
 /** Viewport-space box of the row that was pressed, or of the card/reply that was left. */
@@ -99,19 +102,21 @@ export function readForumPreview(id: number | string): ForumPost | null {
   return entry.post;
 }
 
-/** Pulls the container-transform playback chunk on gesture intent so a warm first open never misses it. */
+/** Pulls the container-transform and cross-fade playback chunks on gesture intent so a first cold open never misses them. */
 export function warmForumTransition() {
   if (motionTier('page') !== 'standard') return;
+  warmRouteCrossFade();
   ensurePlay();
 }
 
 /** Call on the press, before pushing the route. Nothing is recorded under `off`, and the
  *  transform plays under `standard` only (under `reduced` the route's own fade is the whole
- *  transition). Only a complete (non-summary) preview is stored and allowed to drive the
- *  container transform — flying into a truncated loading card would freeze a loading indicator
- *  over the post and land on the wrong height. Passing `replyId` aims the container transform
+ *  transition). Only a complete (non-summary) preview is stored in `previews` so `/edit` and
+ *  loading cards never render truncated content; cold opens still arm `expectRouteContainer` so
+ *  `RouteCrossFade` holds the list past `<ThreadLoading data-route-fallback="" />` until the full
+ *  thread lands within `CONTAINER_HOLD_MS`. Passing `replyId` aims the container transform
  *  directly at `#reply-{replyId}` instead of the post card; `allowFly: false` still records
- *  `openedFrom` for the return while skipping an opening transform (e.g. a reply on page 2+). */
+ *  `openedFrom` for the return while skipping an opening transform (e.g. a known page 2+ reply). */
 export function rememberForumOrigin(
   id: number | string,
   row: HTMLElement,
@@ -129,20 +134,21 @@ export function rememberForumOrigin(
   }
   if (preview && !preview.summary) rememberForumPreview(preview);
   if (motionTier('page') !== 'standard') return;
-  /* Warm the playback chunk even when `allowFly: false` skips the opening transform (cold mobile
-     tap or a multi-page reply): touch has no hover intent, so deferring `ensurePlay()` until
-     unmount (`rememberForumReturn`) leaves `play` unloaded on the return's first frame. */
+  /* Warm the playback chunks even when `allowFly: false` skips the opening transform (multi-page
+     reply): touch has no hover intent, so deferring `ensurePlay()` until unmount
+     (`rememberForumReturn`) leaves `play` unloaded on the return's first frame. */
+  warmRouteCrossFade();
   ensurePlay();
   if (options?.allowFly === false) {
     pending = null;
     return;
   }
   pending = boxOf(postId, row, rowKey, pathname, replyId);
-  /* The card (or reply) flies only when it opens complete (a non-summary preview): then the
-     route's fade runs on the container's clock, and waits past the route's fallback, so the row
-     is still there to grow out of. */
-  const cached = readForumPreview(postId);
-  if (cached && !cached.summary) expectRouteContainer(`/forum/${postId}`, ORIGIN_TTL_MS);
+  /* Arm the route container hold for both warm and cold opens: warm opens mount the complete card
+     immediately; cold opens hold the originating list past `app/loading.tsx` and
+     `<ThreadLoading data-route-fallback="" />` so the row morphs straight into the finished card
+     once the response lands within `CONTAINER_HOLD_MS`. */
+  expectRouteContainer(`/forum/${postId}`, ORIGIN_TTL_MS);
 }
 
 function fresh(origin: ForumOrigin | null, id: number | string): ForumOrigin | null {
@@ -298,28 +304,36 @@ export function useForumReturn(
  * to be needed. If it loses that race the card simply appears.
  */
 let play: typeof import('@/lib/forumTransitionPlay') | null = null;
-let loading = false;
+let playPromise: Promise<typeof import('@/lib/forumTransitionPlay') | null> | null = null;
 
 function ensurePlay() {
-  if (play || loading) return;
-  loading = true;
-  void import('@/lib/forumTransitionPlay').then(
+  if (play) return Promise.resolve(play);
+  if (playPromise) return playPromise;
+  playPromise = import('@/lib/forumTransitionPlay').then(
     (module) => {
       play = module;
+      return module;
     },
-    () => {
-      /* A failed chunk fetch is not retried per press: every open is then a plain appearance. */
-    },
+    () => null,
   );
+  return playPromise;
 }
 
-/** Opening: the pressed row grows into `card`, which has just mounted. */
+/** Opening: the pressed row grows into `card`, which has just mounted. If the playback chunk is
+ *  still resolving on a fast cold activation (e.g. keyboard Enter before focus warmup), join the
+ *  in-flight import and launch if the card is still connected and the route snapshot is still live. */
 export function playForumContainerTransform(card: HTMLElement, origin: ForumOrigin): () => void {
-  if (!play) {
-    ensurePlay();
-    return () => {};
-  }
-  return play.playForumContainerTransform(card, origin);
+  if (play) return play.playForumContainerTransform(card, origin);
+  let cancelled = false;
+  let stop: (() => void) | null = null;
+  void ensurePlay().then((module) => {
+    if (cancelled || !module || !card.isConnected) return;
+    stop = module.playForumContainerTransform(card, origin);
+  });
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
 }
 
 /** The reverse: the card the thread was left from shrinks back into `row`. */

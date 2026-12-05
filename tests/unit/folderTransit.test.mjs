@@ -329,12 +329,18 @@ test('loadedImages maps canonical requests to the winning currentSrc and evicts 
   assert.equal(loadedImages.loadedImageKey('blob:https://example.test/1', false), '');
   assert.equal(loadedImages.getLoadedImageSrc(prodKey), undefined);
 
-  // Whether the optimizer or a direct fallback won, the canonical key records that exact currentSrc.
+  // Whether the optimizer or a direct fallback won, the canonical key records that exact currentSrc and dimensions.
   loadedImages.rememberLoadedImageSrc(prodKey, '/_next/image?url=x&w=640&q=82', 640, 480);
   assert.equal(loadedImages.getLoadedImageSrc(prodKey), '/_next/image?url=x&w=640&q=82');
+  assert.deepEqual(loadedImages.getLoadedImage(prodKey), {
+    src: '/_next/image?url=x&w=640&q=82',
+    width: 640,
+    height: 480,
+  });
 
   loadedImages.rememberLoadedImageSrc(prodKey, raw, 800, 600);
   assert.equal(loadedImages.getLoadedImageSrc(prodKey), raw);
+  assert.deepEqual(loadedImages.getLoadedImage(prodKey), { src: raw, width: 800, height: 600 });
 
   // Zero-dimension or empty records are ignored.
   const emptyKey = loadedImages.loadedImageKey('https://derpicdn.net/empty.png', false);

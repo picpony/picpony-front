@@ -68,9 +68,13 @@ function ForumRow({ post, token, now }: { post: ForumPost; token: string | null;
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     /* A modified click — a new tab, a new window — is the browser's; only a plain one flies. */
     if (!isPlainActivation(event)) return;
-    /* Prefer a full thread already warmed by `pointerdown` prefetch or cache; `rememberForumOrigin`
-       ignores truncated `summary` list rows so a cold open never flies into a loading card. */
-    const warmed = forumThread.peek({ id: String(post.id), page: 1, token }).data?.post;
+    /* Start or promote the thread read immediately so fast touch taps (< 100ms) and keyboard
+       activations fetch in parallel with route resolution (deduplicated with `pointerdown` and
+       joined by `ForumThreadContent`). `rememberForumOrigin` ignores truncated `summary` rows for
+       the preview cache while still arming `expectRouteContainer` so cold opens morph cleanly. */
+    const args = { id: String(post.id), page: 1, token };
+    const warmed = forumThread.peek(args).data?.post;
+    void forumThread.read(args, { priority: 'immediate' }).catch(() => {});
     rememberForumOrigin(post.id, event.currentTarget, warmed ?? post);
   };
 
@@ -85,6 +89,9 @@ function ForumRow({ post, token, now }: { post: ForumPost; token: string | null;
       onBlur={page.onBlur}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
+        /* Touch has no hover and cancels `useIntentPrefetch`'s 100ms timer on a normal tap, so
+           warm the static playback chunk at pointerdown (zero API calls) ahead of `click`. */
+        warmForumTransition();
         page.onPointerDown(event);
         intent.onPointerDown(event);
       }}
