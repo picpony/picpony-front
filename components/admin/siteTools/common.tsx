@@ -106,6 +106,12 @@ export function SettingsFields({
         const value = values[f.key];
         const set = (v: string | boolean) => onChange({ ...values, [f.key]: v });
         const multiline = ['textarea', 'ips', 'origins'].includes(f.kind ?? '');
+        const locked = busy || f.disabled === true;
+        const stringValue = String(value ?? '');
+        const count =
+          multiline && f.key === 'system_prompt' && f.max
+            ? { value: Array.from(stringValue).length, max: f.max }
+            : undefined;
         return (
           <div key={f.key} className={fullSpan[index] ? '@lg/form:col-span-2 min-w-0' : 'min-w-0'}>
             {f.kind === 'boolean' ? (
@@ -115,36 +121,31 @@ export function SettingsFields({
                 description={f.helper}
                 checked={value === true}
                 onChange={set}
-                disabled={busy}
+                disabled={locked}
               />
             ) : f.options ? (
               <Field helper={f.helper} error={errors[f.key]}>
-                <Select
-                  label={f.label}
-                  value={String(value ?? '')}
-                  options={f.options}
-                  onChange={set}
-                  disabled={busy}
-                />
+                <Select label={f.label} value={stringValue} options={f.options} onChange={set} disabled={locked} />
               </Field>
             ) : multiline ? (
               <Textarea
                 label={f.label}
-                value={String(value ?? '')}
+                value={stringValue}
                 onChange={(e) => set(e.target.value)}
-                readOnly={busy}
+                readOnly={locked}
                 rows={f.key === 'system_prompt' ? 7 : 4}
                 className="resize-none"
                 helper={f.helper}
                 error={errors[f.key]}
-                maxLength={f.max}
+                count={count}
+                maxLength={count ? undefined : f.max}
               />
             ) : (
               <Input
                 label={f.label}
-                value={String(value ?? '')}
+                value={stringValue}
                 onChange={(e) => set(e.target.value)}
-                readOnly={busy}
+                readOnly={locked}
                 type={f.kind === 'password' ? 'password' : 'text'}
                 inputMode={f.kind === 'number' ? 'numeric' : f.kind === 'url' ? 'url' : 'text'}
                 autoComplete={f.kind === 'password' ? 'new-password' : 'off'}

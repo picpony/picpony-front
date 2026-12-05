@@ -1,19 +1,23 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { MdAdd, MdDeleteOutline, MdEdit } from 'react-icons/md';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { MdAdd, MdDeleteOutline, MdEdit, MdSpeed, MdSync } from 'react-icons/md';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import Collapse from '@/components/Collapse';
 import DataTable from '@/components/DataTable';
 import FollowHeight from '@/components/FollowHeight';
 import IconButton from '@/components/IconButton';
+import { Field, Input } from '@/components/Input';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import SectionHeading from '@/components/SectionHeading';
+import Select from '@/components/Select';
+import ToggleSwitch from '@/components/ToggleSwitch';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { showToast } from '@/components/Toast';
 import { MOTION_SPEED_SCALE, motionTier } from '@/lib/appearance';
 import { formatDateTime } from '@/lib/format';
+import { scrollAppToElement } from '@/lib/scrollTo';
 import {
   coerceThinkingForProvider,
   compactionStatusSummary,
@@ -21,105 +25,133 @@ import {
   GATEWAY,
   harnessFieldsFor,
   harnessPayload,
+  MAX_OUTPUT_K,
+  MAX_TIMEOUT_SECONDS,
+  modelPayload,
+  modelProviderOptionLabel,
+  modelStatusBadge,
+  modelValues,
   normalizeProviderType,
   providerFieldsFor,
   providerPayload,
   providerValues,
   quotaFields,
-  validateModelName,
+  thinkingOptionsFor,
+  thinkingSummary,
+  TOKENS_PER_K,
   type Values,
 } from '@/lib/adminSiteTools/model';
 import * as api from '@/lib/api/adminSiteTools';
 import { assistantQuota, assistantRuntime } from '@/lib/assistant/queries';
-import { AdminForm, AdminNote, FormActions } from '../AdminForm';
+import { AdminForm, AdminNote, FormActions, FormGrid } from '../AdminForm';
 import SectionHeader from '../SectionHeader';
 import { useAdminQuery } from '../queries';
 import { useAdminMutation } from '../useAdminMutation';
 import { AdminListAnchor, AdminPager, usePagedRows } from '../paging';
 import type { AdminPanelProps } from '../registry';
 import { ConfigEditor, ReadState, protectedPanel, SettingsFields, fieldErrors } from './common';
-import { assistantHarnessQuery, assistantQuery, quotaQuery } from './queries';
+import ModelCatalogField from './ModelCatalogField';
+import { assistantQuery, quotaQuery } from './queries';
 
 type Config = Awaited<ReturnType<typeof api.readAssistantConfig>>;
 
-/**
- * `GET /admin/assistant/providers` and `GET /admin/assistant/harness-config` share the backend's
- * single `assistant_provider_state.revision`. Advance the sibling cache's revision immediately
- * before invalidating so back-to-back saves/probes across both sections never hit a stale 409.
- */
-function syncHarnessRevision(token: string, revision: number | undefined) {
-  const current = assistantHarnessQuery.peek(token).data;
-  if (current && typeof revision === 'number') {
-    assistantHarnessQuery.write(token, { ...current, revision });
-  }
-  assistantHarnessQuery.invalidate(token);
+interface ModelPrefill {
+  key: number;
+  providerId: string;
+  model: string;
 }
 
-function syncProvidersRevision(token: string, revision: number | undefined) {
+const PROVIDER_EDITOR_ID = 'admin-assistant-provider-editor';
+const MODEL_EDITOR_ID = 'admin-assistant-model-editor';
+const COLLAPSE_WATCHDOG_MS = Math.ceil(1000 * MOTION_SPEED_SCALE.slow);
+
+/**
+ * Optimistically advance the unified snapshot's shared `revision` (and optional discovered
+ * catalogue) before invalidating so rapid back-to-back writes or probes never collide with a
+ * stale-revision 409.
+ */
+function advanceSnapshotRevision(
+  token: string,
+  revision: number | undefined,
+  discovered?: { providerId: string; models: string[] },
+) {
   const current = assistantQuery.peek(token).data;
   if (current && typeof revision === 'number') {
-    assistantQuery.write(token, { ...current, revision });
+    assistantQuery.write(token, {
+      ...current,
+      revision,
+      providers: discovered
+        ? current.providers.map((item) =>
+            item.id === discovered.providerId ? { ...item, model_catalog: discovered.models } : item,
+          )
+        : current.providers,
+    });
   }
   assistantQuery.invalidate(token);
 }
 
 /**
- * One provider's form. Saving sends the whole configuration under the list's revision; the answer
- * is the whole list again, which replaces the read. Models are discovered and benchmarked against
- * the **saved** address and key only — the backend takes no URL or key on a probe.
+ * Layer 1 form: one vendor's connection, credentials, and cached model catalogue. Discovery runs
+ * against the **saved** address and key only — the backend takes no URL or key on a discovery call.
  */
 function ProviderEditor({
   token,
   config,
   provider,
   onDone,
+  onQuickCreateModel,
 }: {
   token: string;
   config: Config;
   provider: api.Provider | null;
   onDone: () => void;
+  onQuickCreateModel: (providerId: string, model: string) => void;
 }) {
   const [values, setValues] = useState<Values>(() => providerValues(provider));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
-  const probeAbortRef = useRef<AbortController | null>(null);
-  const save = useAdminMutation(token),
-    probe = useAdminMutation(token);
+  const discoverAbortRef = useRef<AbortController | null>(null);
+  const save = useAdminMutation(token);
+  const discover = useAdminMutation(token);
   const { confirmThen, confirmDialog } = useConfirm();
-  const busy = save.busy || probe.busy;
+  const busy = save.busy || discover.busy;
   const providerType = normalizeProviderType(values.provider_type);
-  const fields = providerFieldsFor(providerType);
-  /* The saved row's discovered catalogue (re-read after discovery). */
+  const boundModels = provider ? config.models.filter((m) => m.provider_id === provider.id) : [];
+  const lockType = Boolean(provider && (provider.model_count > 0 || boundModels.length > 0));
+  const fields = providerFieldsFor({ lockType, showClearKey: Boolean(provider?.has_key) });
   const catalog = provider ? provider.model_catalog : [];
-  const modelRows = usePagedRows(
+  const configuredModels = new Set(boundModels.map((m) => m.model));
+  const catalogRows = usePagedRows(
     catalog.map((name) => ({ name })),
     provider?.id ?? 'new',
     20,
   );
-  const selectedModel = typeof values.model === 'string' ? values.model.trim() : '';
   const keyReady = Boolean(provider?.has_key && provider.key_available);
+  const baseUrlValue = typeof values.base_url === 'string' ? values.base_url.trim() : '';
   const unsaved =
     !provider ||
     providerType !== provider.provider_type ||
-    values.base_url !== provider.base_url ||
+    baseUrlValue !== provider.base_url ||
     Boolean(values.api_key) ||
     values.clear_key === true;
-  const unsavedModel = Boolean(provider && selectedModel !== provider.model);
+  const urlChangedWithKey = Boolean(
+    provider?.has_key && baseUrlValue !== provider.base_url && !values.api_key && values.clear_key !== true,
+  );
+
   useEffect(
     () => () => {
-      probeAbortRef.current?.abort();
-      probeAbortRef.current = null;
+      discoverAbortRef.current?.abort();
+      discoverAbortRef.current = null;
     },
     [token, provider?.id],
   );
+
   const change = (next: Values) => {
-    const nextType = normalizeProviderType(next.provider_type);
-    const adjusted =
-      nextType !== providerType ? { ...next, thinking: coerceThinkingForProvider(nextType, next.thinking) } : next;
-    setValues(adjusted);
+    setValues(next);
     setErrors({});
     setNotice('');
   };
+
   const submit = () => {
     if (busy) return;
     let draft: ReturnType<typeof providerPayload>;
@@ -130,21 +162,27 @@ function ProviderEditor({
       setErrors(fieldErrors(error));
       return;
     }
+    const enabledChildren = boundModels.filter((m) => m.enabled);
+    const affectsCompaction = boundModels.some((m) => m.id === config.harness.compactionModelId);
+    const extraWarning = draft.clear_key
+      ? `已保存的密钥将被清除${boundModels.length > 0 ? `，其下 ${boundModels.length} 个模型将无法调用` : ''}。`
+      : provider && provider.enabled && !draft.enabled && enabledChildren.length > 0
+        ? `停用后其下 ${enabledChildren.length} 个已启用模型将不可用${affectsCompaction ? '（包含当前上下文压缩模型）' : ''}。`
+        : '';
     confirmThen(
-      '确认保存模型配置',
-      `确定要保存「${draft.name}」吗？${draft.clear_key ? '已保存的密钥将被清除。' : draft.is_primary ? '该配置将设为主模型，原主模型改为备用。' : ''}`,
+      '确认保存供应商',
+      `确定要保存供应商「${draft.name}」吗？${extraWarning}`,
       () =>
         void save.run(
           () => api.saveAssistantProvider(token, config.revision, draft, provider?.id),
           () => {
-            showToast('已保存模型配置', 'success');
+            showToast('已保存供应商', 'success');
             onDone();
           },
-          '模型配置保存失败',
+          '供应商保存失败',
           {
             onCommitted: (d) => {
               assistantQuery.write(token, d.config);
-              syncHarnessRevision(token, d.config.revision);
               assistantQuota.invalidate({ token });
               assistantRuntime.invalidate({ token });
             },
@@ -153,146 +191,116 @@ function ProviderEditor({
       { tone: draft.clear_key ? 'danger' : 'filled' },
     );
   };
-  const run = (kind: 'discover' | 'benchmark', model?: string, pendingKey?: string) => {
+
+  const runDiscover = () => {
     if (busy || !provider) return;
-    probeAbortRef.current?.abort();
+    discoverAbortRef.current?.abort();
     const abortController = new AbortController();
-    probeAbortRef.current = abortController;
+    discoverAbortRef.current = abortController;
     const providerId = provider.id;
-    void probe.run(
-      () => api.probeProvider(token, providerId, config.revision, kind, model, abortController.signal),
-      (d) =>
-        setNotice(
-          d.ok
-            ? kind === 'discover'
-              ? `已获取 ${d.result.models?.length ?? 0} 个模型`
-              : `${model} 连接正常，耗时 ${d.result.latency_ms} 毫秒`
-            : `${kind === 'discover' ? '获取模型列表' : `测试 ${model} `}失败：${d.failure}`,
-        ),
-      kind === 'discover' ? '模型列表获取失败' : '模型连接测试失败',
+    void discover.run(
+      () => api.discoverProviderModels(token, providerId, config.revision, abortController.signal),
+      (d) => setNotice(d.ok ? `已获取 ${d.result.models?.length ?? 0} 个可用模型` : `拉取模型目录失败：${d.failure}`),
+      '模型目录拉取失败',
       {
-        key: pendingKey ?? (kind === 'discover' ? 'discover' : `benchmark:${model ?? ''}`),
-        /* Optimistically advance the cached revision (and discovered catalogue) before re-reading so
-           back-to-back probes or saves never collide with a stale revision 409. */
+        key: 'discover',
         onCommitted: (d) => {
-          const current = assistantQuery.peek(token).data;
-          if (current && typeof d.revision === 'number') {
-            assistantQuery.write(token, {
-              ...current,
-              revision: d.revision,
-              providers:
-                d.ok && kind === 'discover' && Array.isArray(d.result.models)
-                  ? current.providers.map((item) =>
-                      item.id === providerId ? { ...item, model_catalog: d.result.models! } : item,
-                    )
-                  : current.providers,
-            });
-          }
-          assistantQuery.invalidate(token);
-          syncHarnessRevision(token, d.revision);
+          advanceSnapshotRevision(
+            token,
+            d.revision,
+            d.ok && Array.isArray(d.result.models) ? { providerId, models: d.result.models } : undefined,
+          );
         },
       },
     );
   };
+
   const presetGateway = () =>
     change({
       ...values,
-      name: values.name || '绘云彩彩中转站',
-      provider_type: 'openai_compatible',
+      name: String(values.name ?? '').trim() ? values.name : '绘云彩彩中转站',
+      provider_type: lockType ? providerType : 'openai_compatible',
       base_url: GATEWAY,
-      thinking: coerceThinkingForProvider('openai_compatible', values.thinking),
     });
+
   return (
     <AdminForm
-      aria-label={provider ? `编辑模型配置 ${provider.name}` : '添加模型配置'}
+      aria-label={provider ? `编辑供应商 ${provider.name}` : '添加供应商'}
       onSubmit={submit}
       className="max-w-none space-y-6"
     >
       <div className="@container/form max-w-2xl space-y-4">
-        <SectionHeading as="h3">{provider ? `编辑 · ${provider.name}` : '添加模型配置'}</SectionHeading>
+        <SectionHeading as="h3">{provider ? `编辑供应商 · ${provider.name}` : '添加供应商'}</SectionHeading>
         <AdminNote>
           {provider?.has_key
-            ? `已保存密钥${provider.key_hint ? `（${provider.key_hint}）` : ''}，留空即可保留。${provider.key_available ? '' : '当前服务器无法解密该密钥，请重新填写。'}`
-            : '尚未保存密钥。'}
+            ? `已保存 API Key${provider.key_hint ? `（${provider.key_hint}）` : ''}，留空即可保留。${provider.key_available ? '' : '当前服务器无法解密该密钥，请重新填写。'}`
+            : '尚未保存 API Key。'}
         </AdminNote>
-        <div>
-          <Button type="button" variant="tonal" onClick={presetGateway} disabled={busy}>
-            使用绘云彩彩中转站
-          </Button>
-        </div>
+        {urlChangedWithKey && (
+          <AdminNote tone="warning">修改服务地址时须同时重新填写 API Key，或勾选清除已保存的密钥。</AdminNote>
+        )}
+        {!(lockType && provider?.provider_type === 'gemini') && (
+          <div>
+            <Button type="button" variant="tonal" onClick={presetGateway} disabled={busy}>
+              使用绘云彩彩中转站
+            </Button>
+          </div>
+        )}
         <SettingsFields fields={fields} values={values} onChange={change} busy={busy} errors={errors} />
       </div>
       {provider && (
         <div className="space-y-4">
-          <SectionHeading as="h3">可用模型列表</SectionHeading>
-          <div className="flex flex-wrap gap-3">
+          <SectionHeading as="h3" aside={catalog.length > 0 ? `共 ${catalog.length} 个` : undefined}>
+            可用模型目录
+          </SectionHeading>
+          <div className="flex flex-wrap items-center gap-3">
             <Button
               type="button"
               variant="tonal"
-              loading={probe.pendingKeys.has('discover')}
+              loading={discover.pendingKeys.has('discover')}
               disabled={busy || unsaved || !keyReady}
               onClick={() =>
                 confirmThen(
-                  '确认获取模型列表',
-                  '确定要使用已保存的地址与密钥获取模型列表吗？',
-                  () => run('discover', undefined, 'discover'),
+                  '确认拉取模型目录',
+                  `确定要使用已保存的地址与密钥拉取「${provider.name}」的模型目录吗？`,
+                  runDiscover,
                   { tone: 'filled' },
                 )
               }
             >
-              获取模型列表
+              拉取模型目录
             </Button>
-            {selectedModel && (
-              <Button
-                type="button"
-                variant="surface"
-                loading={probe.pendingKeys.has('benchmark-current')}
-                disabled={busy || unsaved || !keyReady}
-                onClick={() => {
-                  const problem = validateModelName(providerType, selectedModel);
-                  if (problem) {
-                    setErrors((prev) => ({ ...prev, model: problem }));
-                    return;
-                  }
-                  confirmThen(
-                    '确认测试模型',
-                    `确定要向「${selectedModel}」发送一次测试请求吗？测试可能消耗服务额度。`,
-                    () => run('benchmark', selectedModel, 'benchmark-current'),
-                    { tone: 'filled' },
-                  );
-                }}
-              >
-                测试当前模型
-              </Button>
+            {provider.catalog_checked_at && (
+              <span className="text-body-s tabular-nums text-on-surface-variant">
+                上次拉取：{formatDateTime(provider.catalog_checked_at)}
+              </span>
             )}
           </div>
           {unsaved ? (
-            <p className="text-body-s text-on-surface-variant">请先保存当前配置再获取或测试。</p>
+            <p className="text-body-s text-on-surface-variant">请先保存当前供应商配置再拉取模型目录。</p>
           ) : !keyReady ? (
             <p className="text-body-s text-on-surface-variant">
-              {provider.has_key ? '密钥无法解密，请重新填写并保存。' : '请先保存密钥再测试。'}
+              {provider.has_key ? '密钥无法解密，请重新填写并保存。' : '请先保存 API Key 再拉取模型目录。'}
             </p>
-          ) : unsavedModel ? (
-            <p className="text-body-s text-on-surface-variant">模型已变更，保存后生效。</p>
           ) : null}
           <AdminListAnchor>
             <DataTable
-              rows={modelRows.rows}
-              listKey={modelRows.listKey}
+              rows={catalogRows.rows}
+              listKey={catalogRows.listKey}
               rowKey={(r) => r.name}
-              empty="尚未获取模型列表"
+              empty="尚未拉取模型目录"
               columns={[
                 {
                   key: 'name',
-                  header: '模型',
+                  header: '模型 ID',
                   primary: true,
                   className: 'wrap-anywhere',
                   render: (r) => (
                     <span className="inline-flex flex-wrap items-center gap-2">
-                      <span>{r.name}</span>
-                      {selectedModel === r.name && (
-                        <Badge tone="success" size="sm">
-                          {provider.model === r.name ? '当前选用' : '当前选用（未保存）'}
+                      <span className="font-mono">{r.name}</span>
+                      {configuredModels.has(r.name) && (
+                        <Badge tone="neutral" size="sm">
+                          已配置
                         </Badge>
                       )}
                     </span>
@@ -303,39 +311,24 @@ function ProviderEditor({
                   header: '操作',
                   actions: true,
                   render: (r) => (
-                    <>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant={selectedModel === r.name ? 'text' : 'tonal'}
-                        disabled={busy || selectedModel === r.name}
-                        onClick={() => change({ ...values, model: r.name })}
-                      >
-                        {selectedModel === r.name ? '已选用' : '选用'}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="text"
-                        loading={probe.pendingKeys.has(`benchmark:${r.name}`)}
-                        disabled={busy || unsaved || !keyReady}
-                        onClick={() =>
-                          confirmThen(
-                            '确认测试模型',
-                            `确定要向「${r.name}」发送一次测试请求吗？测试可能消耗服务额度。`,
-                            () => run('benchmark', r.name, `benchmark:${r.name}`),
-                            { tone: 'filled' },
-                          )
-                        }
-                      >
-                        测试
-                      </Button>
-                    </>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="tonal"
+                      disabled={busy || config.models.length >= api.MODEL_LIMIT}
+                      onClick={() => onQuickCreateModel(provider.id, r.name)}
+                    >
+                      添加到模型配置
+                    </Button>
                   ),
                 },
               ]}
             />
-            <AdminPager page={modelRows.page} totalPages={modelRows.totalPages} onPageChange={modelRows.setPage} />
+            <AdminPager
+              page={catalogRows.page}
+              totalPages={catalogRows.totalPages}
+              onPageChange={catalogRows.setPage}
+            />
           </AdminListAnchor>
         </div>
       )}
@@ -353,8 +346,8 @@ function ProviderEditor({
         <Button type="button" variant="text" disabled={busy} onClick={onDone}>
           收起
         </Button>
-        <Button type="submit" variant="filled" loading={save.busy} disabled={probe.busy}>
-          保存模型配置
+        <Button type="submit" variant="filled" loading={save.busy} disabled={discover.busy}>
+          保存供应商
         </Button>
       </FormActions>
       {confirmDialog}
@@ -362,36 +355,31 @@ function ProviderEditor({
   );
 }
 
-const PROVIDER_EDITOR_ID = 'admin-assistant-provider-editor';
-const COLLAPSE_WATCHDOG_MS = Math.ceil(1000 * MOTION_SPEED_SCALE.slow);
-
-function Providers({
+/** Layer 1 table + collapsible editor. */
+function ProvidersSection({
   token,
-  read,
-  compactionProviderId,
+  config,
+  onQuickCreateModel,
 }: {
   token: string;
-  read: ReturnType<typeof useAdminQuery<Config>>;
-  compactionProviderId: string | null;
+  config: Config;
+  onQuickCreateModel: (providerId: string, model: string) => void;
 }) {
   const [editing, setEditing] = useState<string | 'new' | null>(null);
-  /* Hold the last edited target (and provider snapshot if deleted) while `Collapse` glides closed. */
   const [shownEditing, setShownEditing] = useState<string | 'new' | null>(null);
   const [cachedProvider, setCachedProvider] = useState<api.Provider | null>(null);
   const remove = useAdminMutation(token);
+  const discover = useAdminMutation(token);
+  const discoverAbortRef = useRef<AbortController | null>(null);
   const { confirmThen, confirmDialog } = useConfirm();
-  const config = read.data;
+
   const liveShownProvider =
-    config && shownEditing && shownEditing !== 'new'
-      ? (config.providers.find((p) => p.id === shownEditing) ?? null)
-      : null;
+    shownEditing && shownEditing !== 'new' ? (config.providers.find((p) => p.id === shownEditing) ?? null) : null;
   const shownProvider =
     shownEditing && shownEditing !== 'new'
       ? (liveShownProvider ?? (cachedProvider?.id === shownEditing ? cachedProvider : null))
       : null;
-  const editorOpen = Boolean(
-    config && editing && (editing === 'new' || config.providers.some((p) => p.id === editing)),
-  );
+  const editorOpen = Boolean(editing && (editing === 'new' || config.providers.some((p) => p.id === editing)));
 
   const openOrToggle = (target: string | 'new') => {
     if (editing === target) {
@@ -402,7 +390,7 @@ function Providers({
       }
       return;
     }
-    const found = target === 'new' ? null : (config?.providers.find((p) => p.id === target) ?? null);
+    const found = target === 'new' ? null : (config.providers.find((p) => p.id === target) ?? null);
     setCachedProvider(found);
     setShownEditing(target);
     setEditing(target);
@@ -415,6 +403,14 @@ function Providers({
       setCachedProvider(null);
     }
   };
+
+  useEffect(
+    () => () => {
+      discoverAbortRef.current?.abort();
+      discoverAbortRef.current = null;
+    },
+    [token],
+  );
 
   useEffect(() => {
     if (editorOpen || !shownEditing) return;
@@ -432,246 +428,1018 @@ function Providers({
     return () => clearTimeout(timer);
   }, [editorOpen, shownEditing]);
 
+  const discoverRow = (p: api.Provider) => {
+    if (remove.busy || discover.busy) return;
+    confirmThen(
+      '确认拉取模型目录',
+      `确定要使用已保存的地址与密钥拉取「${p.name}」的模型目录吗？`,
+      () => {
+        discoverAbortRef.current?.abort();
+        const abortController = new AbortController();
+        discoverAbortRef.current = abortController;
+        void discover.run(
+          () => api.discoverProviderModels(token, p.id, config.revision, abortController.signal),
+          (d) =>
+            showToast(
+              d.ok
+                ? `已从「${p.name}」获取 ${d.result.models?.length ?? 0} 个模型`
+                : `拉取「${p.name}」模型目录失败：${d.failure}`,
+              d.ok ? 'success' : 'error',
+            ),
+          '模型目录拉取失败',
+          {
+            key: p.id,
+            onCommitted: (d) => {
+              advanceSnapshotRevision(
+                token,
+                d.revision,
+                d.ok && Array.isArray(d.result.models) ? { providerId: p.id, models: d.result.models } : undefined,
+              );
+            },
+          },
+        );
+      },
+      { tone: 'filled' },
+    );
+  };
+
+  const deleteRow = (p: api.Provider) => {
+    const bound = config.models.filter((m) => m.provider_id === p.id);
+    const boundCount = Math.max(p.model_count, bound.length);
+    if (boundCount > 0) {
+      const preview = bound
+        .slice(0, 3)
+        .map((m) => m.name)
+        .join('、');
+      const names = preview ? `（${preview}${bound.length > 3 ? ' 等' : ''}）` : '';
+      showToast(
+        `供应商「${p.name}」仍关联 ${boundCount} 个模型配置${names}，请先删除或改绑模型后再删除供应商`,
+        'warning',
+      );
+      return;
+    }
+    confirmThen(
+      '确认删除供应商',
+      `确定要删除供应商「${p.name}」吗？此供应商已保存的 API Key 将一并清除，此操作无法恢复。`,
+      () =>
+        void remove.run(
+          () => api.removeAssistantProvider(token, config.revision, p.id),
+          () => {
+            showToast('已删除供应商', 'success');
+            if (editing === p.id) closeEditor();
+          },
+          '供应商删除失败',
+          {
+            key: p.id,
+            onCommitted: (d) => {
+              assistantQuery.write(token, d);
+              assistantQuota.invalidate({ token });
+              assistantRuntime.invalidate({ token });
+            },
+          },
+        ),
+      { tone: 'danger' },
+    );
+  };
+
   return (
-    <ReadState
-      variant="table"
-      title="助手模型加载失败"
-      loading={read.loading}
-      error={read.error}
-      retry={read.retryable ? read.refresh : undefined}
-    >
-      {config && (
-        <section className="space-y-4" aria-labelledby="admin-assistant-providers-heading">
-          <SectionHeading as="h3" id="admin-assistant-providers-heading">
-            助手模型
-          </SectionHeading>
-          <AdminNote>{`主模型不可用时按备用顺序依次尝试。最多 ${api.PROVIDER_LIMIT} 个配置；启用的配置须已保存密钥。`}</AdminNote>
-          <DataTable
-            rows={config.providers}
-            rowKey={(p) => p.id}
-            empty="尚未添加模型配置"
-            columns={[
-              {
-                key: 'name',
-                header: '配置',
-                primary: true,
-                className: 'wrap-anywhere',
-                render: (p) => (
-                  <span className="inline-flex flex-col items-start gap-1">
-                    <span className="inline-flex flex-wrap items-center gap-2">
-                      <span>{p.name}</span>
-                      <Badge tone="neutral" size="sm">
-                        {p.provider_type === 'gemini' ? 'Gemini' : 'OpenAI'}
-                      </Badge>
-                    </span>
-                    <span className="text-body-s text-on-surface-variant">{p.model || '未选择模型'}</span>
-                  </span>
-                ),
-              },
-              {
-                key: 'role',
-                header: '角色',
-                width: 'auto',
-                className: 'tabular-nums',
-                render: (p) => (
-                  <span className="inline-flex flex-wrap items-center gap-1.5">
-                    {p.is_primary ? (
-                      <Badge tone="success" size="md">
-                        主模型
-                      </Badge>
-                    ) : (
-                      <span>{`备用 #${p.fallback_rank}`}</span>
-                    )}
-                    {compactionProviderId === p.id && (
-                      <Badge tone="neutral" size="sm">
-                        压缩模型
-                      </Badge>
-                    )}
-                  </span>
-                ),
-              },
-              {
-                key: 'state',
-                header: '状态',
-                width: 'auto',
-                render: (p) => (
-                  <Badge size="md" tone={p.enabled ? (p.key_available ? 'success' : 'error') : 'neutral'}>
-                    {p.enabled ? (p.key_available ? '已启用' : '密钥不可用') : '未启用'}
+    <section className="space-y-4" aria-labelledby="admin-assistant-providers-heading">
+      <SectionHeading
+        as="h3"
+        id="admin-assistant-providers-heading"
+        aside={`${config.providers.length} / ${api.PROVIDER_LIMIT}`}
+      >
+        供应商
+      </SectionHeading>
+      <AdminNote>{`同一供应商可复用服务地址与 API Key 挂载多个模型配置；最多 ${api.PROVIDER_LIMIT} 个供应商。删除或更改协议前须先移除其下模型。`}</AdminNote>
+      <DataTable
+        rows={config.providers}
+        rowKey={(p) => p.id}
+        empty="尚未添加供应商"
+        columns={[
+          {
+            key: 'name',
+            header: '供应商',
+            primary: true,
+            className: 'wrap-anywhere',
+            render: (p) => (
+              <span className="inline-flex flex-col items-start gap-1">
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <span>{p.name}</span>
+                  <Badge tone="neutral" size="sm">
+                    {p.provider_type === 'gemini' ? 'Gemini' : 'OpenAI'}
                   </Badge>
-                ),
-              },
-              {
-                key: 'updated',
-                header: '更新时间',
-                width: 'auto',
-                className: 'tabular-nums',
-                render: (p) => formatDateTime(p.updated_at),
-              },
-              {
-                key: 'actions',
-                header: '操作',
-                actions: true,
-                render: (p) => (
-                  <>
-                    <IconButton
-                      size="sm"
-                      icon={<MdEdit />}
-                      aria-label={`编辑 ${p.name}`}
-                      aria-expanded={editing === p.id}
-                      aria-controls={PROVIDER_EDITOR_ID}
-                      disabled={remove.busy}
-                      onClick={() => openOrToggle(p.id)}
-                    />
-                    <IconButton
-                      size="sm"
-                      variant="danger-text"
-                      icon={<MdDeleteOutline />}
-                      aria-label={`删除 ${p.name}`}
-                      loading={remove.pendingKeys.has(p.id)}
-                      onClick={() =>
-                        confirmThen(
-                          '确认删除模型配置',
-                          `确定要删除「${p.name}」吗？此配置的密钥将一并清除，此操作无法恢复。${
-                            compactionProviderId === p.id
-                              ? '该配置当前被指定为上下文压缩模型，删除后上下文压缩将无法运行，需重新指定。'
-                              : ''
-                          }`,
-                          () =>
-                            void remove.run(
-                              () => api.removeAssistantProvider(token, config.revision, p.id),
-                              () => {
-                                showToast('已删除模型配置', 'success');
-                                if (editing === p.id) closeEditor();
-                              },
-                              '模型配置删除失败',
-                              {
-                                key: p.id,
-                                onCommitted: (d) => {
-                                  assistantQuery.write(token, d);
-                                  syncHarnessRevision(token, d.revision);
-                                  assistantQuota.invalidate({ token });
-                                  assistantRuntime.invalidate({ token });
-                                },
-                              },
-                            ),
-                          { tone: 'danger' },
-                        )
-                      }
-                    />
-                  </>
-                ),
-              },
-            ]}
-          />
-          <div>
-            <Button
-              variant="tonal"
-              icon={<MdAdd />}
-              aria-expanded={editing === 'new'}
-              aria-controls={PROVIDER_EDITOR_ID}
-              disabled={config.providers.length >= api.PROVIDER_LIMIT && editing !== 'new'}
-              onClick={() => openOrToggle('new')}
-            >
-              添加模型配置
-            </Button>
-            <Collapse
-              id={PROVIDER_EDITOR_ID}
-              open={editorOpen}
-              onTransitionEnd={(event) => {
-                if (
-                  event.target === event.currentTarget &&
-                  event.propertyName === 'grid-template-rows' &&
-                  !editorOpen
-                ) {
-                  setShownEditing(null);
-                  setCachedProvider(null);
-                }
-              }}
-            >
-              {shownEditing && (shownEditing === 'new' || shownProvider) && (
-                <div className="pt-4">
-                  <FollowHeight watch={shownEditing}>
-                    <ProviderEditor
-                      key={shownEditing}
-                      token={token}
-                      config={config}
-                      provider={shownProvider}
-                      onDone={closeEditor}
-                    />
-                  </FollowHeight>
-                </div>
-              )}
-            </Collapse>
-          </div>
-        </section>
-      )}
+                </span>
+                <span className="text-body-s text-on-surface-variant">{p.base_url}</span>
+              </span>
+            ),
+          },
+          {
+            key: 'credentials',
+            header: '密钥与目录',
+            width: 'auto',
+            className: 'tabular-nums',
+            render: (p) => (
+              <span className="inline-flex flex-col items-start gap-0.5">
+                <span>
+                  {p.has_key
+                    ? p.key_available
+                      ? p.key_hint
+                        ? `已保存（${p.key_hint}）`
+                        : '已保存密钥'
+                      : '密钥不可用'
+                    : '未配置密钥'}
+                </span>
+                <span className="text-body-s text-on-surface-variant">
+                  {`目录 ${p.model_catalog.length} 个 · 已挂 ${p.model_count} 个模型`}
+                </span>
+              </span>
+            ),
+          },
+          {
+            key: 'state',
+            header: '状态',
+            width: 'auto',
+            render: (p) => {
+              const tone = !p.enabled ? 'neutral' : !p.has_key ? 'warning' : !p.key_available ? 'error' : 'success';
+              const label = !p.enabled
+                ? '已停用'
+                : !p.has_key
+                  ? '未配密钥'
+                  : !p.key_available
+                    ? '密钥不可用'
+                    : '已启用';
+              return (
+                <Badge size="md" tone={tone}>
+                  {label}
+                </Badge>
+              );
+            },
+          },
+          {
+            key: 'updated',
+            header: '更新时间',
+            width: 'auto',
+            className: 'tabular-nums',
+            render: (p) => formatDateTime(p.updated_at),
+          },
+          {
+            key: 'actions',
+            header: '操作',
+            actions: true,
+            render: (p) => (
+              <>
+                <IconButton
+                  size="sm"
+                  icon={<MdSync />}
+                  aria-label={`拉取 ${p.name} 模型目录`}
+                  loading={discover.pendingKeys.has(p.id)}
+                  disabled={remove.busy || discover.busy || !p.has_key || !p.key_available}
+                  onClick={() => discoverRow(p)}
+                />
+                <IconButton
+                  size="sm"
+                  icon={<MdEdit />}
+                  aria-label={`编辑供应商 ${p.name}`}
+                  aria-expanded={editing === p.id}
+                  aria-controls={PROVIDER_EDITOR_ID}
+                  disabled={remove.busy}
+                  onClick={() => openOrToggle(p.id)}
+                />
+                <IconButton
+                  size="sm"
+                  variant="danger-text"
+                  icon={<MdDeleteOutline />}
+                  aria-label={`删除供应商 ${p.name}`}
+                  loading={remove.pendingKeys.has(p.id)}
+                  disabled={remove.busy || discover.busy}
+                  onClick={() => deleteRow(p)}
+                />
+              </>
+            ),
+          },
+        ]}
+      />
+      <div>
+        <Button
+          variant="tonal"
+          icon={<MdAdd />}
+          aria-expanded={editing === 'new'}
+          aria-controls={PROVIDER_EDITOR_ID}
+          disabled={config.providers.length >= api.PROVIDER_LIMIT && editing !== 'new'}
+          onClick={() => openOrToggle('new')}
+        >
+          添加供应商
+        </Button>
+        <Collapse
+          id={PROVIDER_EDITOR_ID}
+          open={editorOpen}
+          onTransitionEnd={(event) => {
+            if (event.target === event.currentTarget && event.propertyName === 'grid-template-rows' && !editorOpen) {
+              setShownEditing(null);
+              setCachedProvider(null);
+            }
+          }}
+        >
+          {shownEditing && (shownEditing === 'new' || shownProvider) && (
+            <div className="pt-4">
+              <FollowHeight watch={shownEditing}>
+                <ProviderEditor
+                  key={shownEditing}
+                  token={token}
+                  config={config}
+                  provider={shownProvider}
+                  onDone={closeEditor}
+                  onQuickCreateModel={onQuickCreateModel}
+                />
+              </FollowHeight>
+            </div>
+          )}
+        </Collapse>
+      </div>
       {confirmDialog}
-    </ReadState>
+    </section>
+  );
+}
+
+/**
+ * Layer 2 form: one model configuration bound to a parent provider. Model IDs auto-populate from
+ * the selected provider's discovered `model_catalog`, while also allowing manual entry.
+ */
+function ModelEditor({
+  token,
+  config,
+  model,
+  prefill,
+  onDone,
+}: {
+  token: string;
+  config: Config;
+  model: api.AssistantModel | null;
+  prefill: ModelPrefill | null;
+  onDone: () => void;
+}) {
+  const [values, setValues] = useState<Values>(() => {
+    if (model) {
+      return modelValues(model, model.provider_id, model.provider_type);
+    }
+    const defaultProvider =
+      (prefill ? config.providers.find((p) => p.id === prefill.providerId) : null) ??
+      config.providers.find((p) => p.enabled && p.has_key && p.key_available) ??
+      config.providers[0] ??
+      null;
+    const base = modelValues(null, defaultProvider?.id ?? '', defaultProvider?.provider_type ?? 'openai_compatible');
+    if (prefill) {
+      return {
+        ...base,
+        provider_id: defaultProvider?.id ?? prefill.providerId,
+        model: prefill.model,
+        name: prefill.model.slice(0, 80),
+      };
+    }
+    return base;
+  });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState('');
+  const benchmarkAbortRef = useRef<AbortController | null>(null);
+  const save = useAdminMutation(token);
+  const benchmark = useAdminMutation(token);
+  const { confirmThen, confirmDialog } = useConfirm();
+  const busy = save.busy || benchmark.busy;
+
+  const selectedProviderId = typeof values.provider_id === 'string' ? values.provider_id : '';
+  const selectedProvider = config.providers.find((p) => p.id === selectedProviderId) ?? null;
+  const providerType = selectedProvider ? selectedProvider.provider_type : normalizeProviderType(model?.provider_type);
+  const isPrimary = values.is_primary === true;
+  const parentKeyReady = Boolean(selectedProvider && selectedProvider.has_key && selectedProvider.key_available);
+  const parentReady = Boolean(selectedProvider?.enabled && parentKeyReady);
+  const providerOptions = config.providers.map((p) => ({
+    value: p.id,
+    label: modelProviderOptionLabel(p),
+  }));
+  const thinkingOptions = thinkingOptionsFor(providerType);
+
+  const selectedModelText = typeof values.model === 'string' ? values.model.trim() : '';
+  const savedModelValues = model ? modelValues(model, model.provider_id, model.provider_type) : null;
+  const unsavedModel =
+    !model ||
+    !savedModelValues ||
+    selectedProviderId !== model.provider_id ||
+    selectedModelText !== model.model ||
+    values.thinking !== savedModelValues.thinking ||
+    String(values.max_tokens_k ?? '').trim() !== savedModelValues.max_tokens_k ||
+    String(values.timeout_seconds ?? '').trim() !== savedModelValues.timeout_seconds;
+
+  useEffect(
+    () => () => {
+      benchmarkAbortRef.current?.abort();
+      benchmarkAbortRef.current = null;
+    },
+    [token, model?.id],
+  );
+
+  const change = (patch: Values) => {
+    const next: Values = { ...values, ...patch };
+    if (typeof patch.provider_id === 'string' && patch.provider_id !== selectedProviderId) {
+      const nextParent = config.providers.find((p) => p.id === patch.provider_id);
+      if (nextParent) {
+        next.thinking = coerceThinkingForProvider(nextParent.provider_type, next.thinking);
+      }
+    }
+    if (patch.is_primary === true) {
+      next.chat_enabled = true;
+    }
+    setValues(next);
+    setErrors({});
+    setNotice('');
+  };
+
+  const submit = () => {
+    if (busy) return;
+    let draft: ReturnType<typeof modelPayload>;
+    try {
+      draft = modelPayload(values, config.providers, providerType);
+      setErrors({});
+    } catch (error) {
+      setErrors(fieldErrors(error));
+      return;
+    }
+    const notes: string[] = [];
+    if (draft.is_primary) notes.push('该模型将设为主模型，原主模型改为备用。');
+    if (model && model.enabled && !draft.enabled && config.harness.compactionModelId === model.id) {
+      notes.push('该模型当前被指定为上下文压缩模型，停用后触发上下文压缩将会失败。');
+    }
+    if (model && model.chat_enabled && !draft.chat_enabled) {
+      notes.push('关闭参与对话路由后，该模型将不再参与对话主备回退。');
+    }
+    confirmThen(
+      '确认保存模型配置',
+      `确定要保存模型配置「${draft.name}」吗？${notes.join('')}`,
+      () =>
+        void save.run(
+          () => api.saveAssistantModel(token, config.revision, draft, model?.id),
+          () => {
+            showToast('已保存模型配置', 'success');
+            onDone();
+          },
+          '模型配置保存失败',
+          {
+            onCommitted: (d) => {
+              assistantQuery.write(token, d.config);
+              assistantQuota.invalidate({ token });
+              assistantRuntime.invalidate({ token });
+            },
+          },
+        ),
+      { tone: 'filled' },
+    );
+  };
+
+  const runBenchmark = () => {
+    if (busy || !model) return;
+    benchmarkAbortRef.current?.abort();
+    const abortController = new AbortController();
+    benchmarkAbortRef.current = abortController;
+    const modelId = model.id;
+    const modelName = model.model;
+    void benchmark.run(
+      () => api.benchmarkAssistantModel(token, modelId, config.revision, undefined, abortController.signal),
+      (d) =>
+        setNotice(
+          d.ok ? `${modelName} 连接正常，耗时 ${d.result.latency_ms} 毫秒` : `测试 ${modelName} 失败：${d.failure}`,
+        ),
+      '模型连通测速失败',
+      {
+        key: 'benchmark',
+        onCommitted: (d) => {
+          advanceSnapshotRevision(token, d.revision);
+        },
+      },
+    );
+  };
+
+  return (
+    <AdminForm
+      aria-label={model ? `编辑模型配置 ${model.name}` : '添加模型配置'}
+      onSubmit={submit}
+      className="space-y-4"
+    >
+      <SectionHeading as="h3">{model ? `编辑模型 · ${model.name}` : '添加模型配置'}</SectionHeading>
+      {selectedProvider && !parentReady && (
+        <AdminNote tone="warning">
+          {!selectedProvider.has_key
+            ? `所属供应商「${selectedProvider.name}」尚未配置 API Key，请先在上方供应商中填写密钥。`
+            : !selectedProvider.key_available
+              ? `所属供应商「${selectedProvider.name}」的 API Key 当前无法解密，请重新填写并保存。`
+              : `所属供应商「${selectedProvider.name}」当前已停用，启用供应商后此模型方可对外响应。`}
+        </AdminNote>
+      )}
+      <FormGrid>
+        <div className="min-w-0">
+          <Input
+            label="配置名称"
+            value={String(values.name ?? '')}
+            onChange={(e) => change({ name: e.target.value })}
+            readOnly={busy}
+            maxLength={80}
+            helper="后台展示名称，例如「主力对话」「快速压缩」"
+            error={errors.name}
+          />
+        </div>
+        <div className="min-w-0">
+          <Field helper="修改所属供应商会自动同步候选模型目录与思考等级" error={errors.provider_id}>
+            <Select
+              label="所属供应商"
+              value={selectedProviderId}
+              options={providerOptions}
+              onChange={(nextId) => change({ provider_id: nextId })}
+              disabled={busy}
+            />
+          </Field>
+        </div>
+        <div className="min-w-0 @lg/form:col-span-2">
+          <ModelCatalogField
+            value={String(values.model ?? '')}
+            onChange={(nextModel) => change({ model: nextModel })}
+            onPick={(picked) =>
+              change({
+                model: picked,
+                ...(String(values.name ?? '').trim() ? {} : { name: picked.slice(0, 80) }),
+              })
+            }
+            catalog={selectedProvider?.model_catalog ?? []}
+            providerName={selectedProvider?.name ?? ''}
+            error={errors.model}
+            readOnly={busy}
+          />
+        </div>
+        <div className="min-w-0">
+          <Field error={errors.thinking}>
+            <Select
+              label="思考等级"
+              value={String(values.thinking ?? '')}
+              options={thinkingOptions}
+              onChange={(nextThinking) => change({ thinking: nextThinking })}
+              disabled={busy}
+            />
+          </Field>
+        </div>
+        <div className="min-w-0">
+          <Input
+            label="备用顺序"
+            value={String(values.fallback_rank ?? '')}
+            onChange={(e) => change({ fallback_rank: e.target.value })}
+            readOnly={busy}
+            inputMode="numeric"
+            helper="数字越小越优先（0～100）"
+            error={errors.fallback_rank}
+          />
+        </div>
+        <div className="min-w-0">
+          <Input
+            label="最大输出长度（K）"
+            value={String(values.max_tokens_k ?? '')}
+            onChange={(e) => change({ max_tokens_k: e.target.value })}
+            readOnly={busy}
+            inputMode="numeric"
+            helper={`1～${MAX_OUTPUT_K}K（含思考输出）`}
+            error={errors.max_tokens_k}
+          />
+        </div>
+        <div className="min-w-0">
+          <Input
+            label="请求超时（秒）"
+            value={String(values.timeout_seconds ?? '')}
+            onChange={(e) => change({ timeout_seconds: e.target.value })}
+            readOnly={busy}
+            inputMode="numeric"
+            helper={`1～${MAX_TIMEOUT_SECONDS} 秒`}
+            error={errors.timeout_seconds}
+          />
+        </div>
+        <div className="min-w-0 @lg/form:col-span-2">
+          <ToggleSwitch
+            layout="row"
+            label="启用此模型"
+            description="需所属供应商已启用且密钥可用"
+            checked={values.enabled === true}
+            onChange={(checked) => change({ enabled: checked })}
+            disabled={busy}
+          />
+        </div>
+        <div className="min-w-0 @lg/form:col-span-2">
+          <ToggleSwitch
+            layout="row"
+            label="参与对话路由"
+            description={isPrimary ? '主模型始终参与对话路由' : '关闭后不参与对话主备回退，适合作为专用压缩模型'}
+            checked={isPrimary || values.chat_enabled === true}
+            onChange={(checked) => change({ chat_enabled: checked })}
+            disabled={busy || isPrimary}
+          />
+          {errors.chat_enabled && (
+            <p role="alert" className="mt-1 text-body-s text-error">
+              {errors.chat_enabled}
+            </p>
+          )}
+        </div>
+        <div className="min-w-0 @lg/form:col-span-2">
+          <ToggleSwitch
+            layout="row"
+            label="设为主模型"
+            description="开启后将自动参与对话路由，并将原主模型转为备用"
+            checked={isPrimary}
+            onChange={(checked) => change({ is_primary: checked })}
+            disabled={busy}
+          />
+        </div>
+      </FormGrid>
+      {model && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              variant="surface"
+              icon={<MdSpeed />}
+              loading={benchmark.pendingKeys.has('benchmark')}
+              disabled={busy || unsavedModel || !parentKeyReady}
+              onClick={() =>
+                confirmThen(
+                  '确认连通测速',
+                  `确定要向「${model.name}」（${model.model}）发送一次测试请求吗？测试可能消耗服务额度。`,
+                  runBenchmark,
+                  { tone: 'filled' },
+                )
+              }
+            >
+              连通测速
+            </Button>
+          </div>
+          {unsavedModel ? (
+            <p className="text-body-s text-on-surface-variant">模型参数已变更，请先保存后再测速。</p>
+          ) : !parentKeyReady ? (
+            <p className="text-body-s text-on-surface-variant">所属供应商尚未配置可用密钥，请先保存密钥再测速。</p>
+          ) : null}
+        </div>
+      )}
+      {errors.form && (
+        <p role="alert" className="text-body-s text-error">
+          {errors.form}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="text-body-m tabular-nums">
+          {notice}
+        </p>
+      )}
+      <FormActions>
+        <Button type="button" variant="text" disabled={busy} onClick={onDone}>
+          收起
+        </Button>
+        <Button type="submit" variant="filled" loading={save.busy} disabled={benchmark.busy}>
+          保存模型配置
+        </Button>
+      </FormActions>
+      {confirmDialog}
+    </AdminForm>
+  );
+}
+
+/** Layer 2 table + collapsible editor. */
+function ModelsSection({
+  token,
+  config,
+  editing,
+  prefill,
+  onOpenChange,
+  onClearPrefill,
+}: {
+  token: string;
+  config: Config;
+  editing: string | 'new' | null;
+  prefill: ModelPrefill | null;
+  onOpenChange: (next: string | 'new' | null) => void;
+  onClearPrefill: () => void;
+}) {
+  const [shownEditing, setShownEditing] = useState<string | 'new' | null>(editing);
+  const [cachedModel, setCachedModel] = useState<api.AssistantModel | null>(null);
+  const remove = useAdminMutation(token);
+  const benchmark = useAdminMutation(token);
+  const benchmarkAbortRef = useRef<AbortController | null>(null);
+  const { confirmThen, confirmDialog } = useConfirm();
+
+  const editorOpen = Boolean(
+    editing && (editing === 'new' ? config.providers.length > 0 : config.models.some((m) => m.id === editing)),
+  );
+  /* Mirror external opens (e.g. "添加到模型配置" from ProviderEditor) during render so Collapse
+     immediately mounts the new form on the same commit. */
+  if (editorOpen && editing !== shownEditing) {
+    setShownEditing(editing);
+    setCachedModel(editing === 'new' ? null : (config.models.find((m) => m.id === editing) ?? null));
+  }
+
+  const liveShownModel =
+    shownEditing && shownEditing !== 'new' ? (config.models.find((m) => m.id === shownEditing) ?? null) : null;
+  const shownModel =
+    shownEditing && shownEditing !== 'new'
+      ? (liveShownModel ?? (cachedModel?.id === shownEditing ? cachedModel : null))
+      : null;
+
+  const openOrToggle = (target: string | 'new') => {
+    if (editing === target) {
+      onOpenChange(null);
+      if (motionTier('list') === 'off') {
+        setShownEditing(null);
+        setCachedModel(null);
+        onClearPrefill();
+      }
+      return;
+    }
+    const found = target === 'new' ? null : (config.models.find((m) => m.id === target) ?? null);
+    setCachedModel(found);
+    setShownEditing(target);
+    onClearPrefill();
+    onOpenChange(target);
+  };
+
+  const closeEditor = () => {
+    onOpenChange(null);
+    if (motionTier('list') === 'off') {
+      setShownEditing(null);
+      setCachedModel(null);
+      onClearPrefill();
+    }
+  };
+
+  useEffect(
+    () => () => {
+      benchmarkAbortRef.current?.abort();
+      benchmarkAbortRef.current = null;
+    },
+    [token],
+  );
+
+  useEffect(() => {
+    if (editorOpen || !shownEditing) return;
+    if (motionTier('list') === 'off') {
+      const frame = requestAnimationFrame(() => {
+        setShownEditing(null);
+        setCachedModel(null);
+        onClearPrefill();
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+    const timer = setTimeout(() => {
+      setShownEditing(null);
+      setCachedModel(null);
+      onClearPrefill();
+    }, COLLAPSE_WATCHDOG_MS);
+    return () => clearTimeout(timer);
+  }, [editorOpen, shownEditing, onClearPrefill]);
+
+  const benchmarkRow = (m: api.AssistantModel) => {
+    if (remove.busy || benchmark.busy) return;
+    confirmThen(
+      '确认连通测速',
+      `确定要向「${m.name}」（${m.model}）发送一次测试请求吗？测试可能消耗服务额度。`,
+      () => {
+        benchmarkAbortRef.current?.abort();
+        const abortController = new AbortController();
+        benchmarkAbortRef.current = abortController;
+        void benchmark.run(
+          () => api.benchmarkAssistantModel(token, m.id, config.revision, undefined, abortController.signal),
+          (d) =>
+            showToast(
+              d.ok ? `${m.name} 连接正常，耗时 ${d.result.latency_ms} 毫秒` : `测试 ${m.name} 失败：${d.failure}`,
+              d.ok ? 'success' : 'error',
+            ),
+          '模型连通测速失败',
+          {
+            key: m.id,
+            onCommitted: (d) => {
+              advanceSnapshotRevision(token, d.revision);
+            },
+          },
+        );
+      },
+      { tone: 'filled' },
+    );
+  };
+
+  const compactionModelId = config.harness.compactionModelId;
+
+  const deleteRow = (m: api.AssistantModel) => {
+    const warnings: string[] = [];
+    if (compactionModelId === m.id) {
+      warnings.push('该模型当前被指定为上下文压缩模型，删除后将自动解绑并暂停上下文压缩，需重新指定其他模型。');
+    }
+    if (m.is_primary) {
+      const hasReplacement = config.models.some((other) => other.id !== m.id && other.chat_enabled && other.ready);
+      warnings.push(
+        hasReplacement
+          ? '该模型当前为主模型，删除后将自动切换至下一顺位可用对话模型。'
+          : '该模型是当前唯一可用的对话主模型，删除后彩彩 AI 将暂时无法响应用户对话。',
+      );
+    }
+    confirmThen(
+      '确认删除模型配置',
+      `确定要删除模型配置「${m.name}」（${m.model}）吗？此操作无法恢复。${warnings.join('')}`,
+      () =>
+        void remove.run(
+          () => api.removeAssistantModel(token, config.revision, m.id),
+          () => {
+            showToast('已删除模型配置', 'success');
+            if (editing === m.id) closeEditor();
+          },
+          '模型配置删除失败',
+          {
+            key: m.id,
+            onCommitted: (d) => {
+              assistantQuery.write(token, d);
+              assistantQuota.invalidate({ token });
+              assistantRuntime.invalidate({ token });
+            },
+          },
+        ),
+      { tone: 'danger' },
+    );
+  };
+
+  const editorKey = shownEditing === 'new' && prefill ? `new:${prefill.key}` : (shownEditing ?? 'closed');
+
+  return (
+    <section className="space-y-4" aria-labelledby="admin-assistant-models-heading">
+      <SectionHeading
+        as="h3"
+        id="admin-assistant-models-heading"
+        aside={`${config.models.length} / ${api.MODEL_LIMIT}`}
+      >
+        模型配置
+      </SectionHeading>
+      <AdminNote>{`主模型不可用时按备用顺序依次尝试参与对话路由的模型；关闭「参与对话路由」可配置专用上下文压缩模型。最多 ${api.MODEL_LIMIT} 个模型配置。`}</AdminNote>
+      <DataTable
+        rows={config.models}
+        rowKey={(m) => m.id}
+        empty="尚未添加模型配置"
+        columns={[
+          {
+            key: 'name',
+            header: '模型配置',
+            primary: true,
+            className: 'wrap-anywhere',
+            render: (m) => (
+              <span className="inline-flex flex-col items-start gap-1">
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <span>{m.name}</span>
+                  <Badge tone="neutral" size="sm">
+                    {m.provider_type === 'gemini' ? 'Gemini' : 'OpenAI'}
+                  </Badge>
+                </span>
+                <span className="text-body-s tabular-nums text-on-surface-variant">
+                  {`${m.model} · 思考 ${thinkingSummary(m.provider_type, m.thinking)} · ${Math.round(m.max_tokens / TOKENS_PER_K)}K / ${Math.round(m.timeout_ms / 1000)}s`}
+                </span>
+              </span>
+            ),
+          },
+          {
+            key: 'provider',
+            header: '所属供应商',
+            width: 'auto',
+            render: (m) => (
+              <span>
+                {m.provider_name}
+                {!m.provider_enabled && <span className="text-body-s text-on-surface-variant">（已停用）</span>}
+              </span>
+            ),
+          },
+          {
+            key: 'role',
+            header: '角色',
+            width: 'auto',
+            className: 'tabular-nums',
+            render: (m) => {
+              const isCompaction = compactionModelId === m.id;
+              return (
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  {m.is_primary ? (
+                    <Badge tone="success" size="md">
+                      主模型
+                    </Badge>
+                  ) : m.chat_enabled ? (
+                    <Badge tone="neutral" size="md">{`备用 #${m.fallback_rank}`}</Badge>
+                  ) : !isCompaction ? (
+                    <Badge tone="neutral" size="md">
+                      仅非对话
+                    </Badge>
+                  ) : null}
+                  {isCompaction && (
+                    <Badge tone="primary" size={m.chat_enabled ? 'sm' : 'md'}>
+                      压缩模型
+                    </Badge>
+                  )}
+                </span>
+              );
+            },
+          },
+          {
+            key: 'state',
+            header: '状态',
+            width: 'auto',
+            render: (m) => {
+              const badge = modelStatusBadge(m.status);
+              return (
+                <Badge size="md" tone={badge.tone}>
+                  {badge.label}
+                </Badge>
+              );
+            },
+          },
+          {
+            key: 'updated',
+            header: '更新时间',
+            width: 'auto',
+            className: 'tabular-nums',
+            render: (m) => formatDateTime(m.updated_at),
+          },
+          {
+            key: 'actions',
+            header: '操作',
+            actions: true,
+            render: (m) => (
+              <>
+                <IconButton
+                  size="sm"
+                  icon={<MdSpeed />}
+                  aria-label={`测速模型 ${m.name}`}
+                  loading={benchmark.pendingKeys.has(m.id)}
+                  disabled={
+                    remove.busy || benchmark.busy || m.status === 'key_missing' || m.status === 'key_unavailable'
+                  }
+                  onClick={() => benchmarkRow(m)}
+                />
+                <IconButton
+                  size="sm"
+                  icon={<MdEdit />}
+                  aria-label={`编辑模型 ${m.name}`}
+                  aria-expanded={editing === m.id}
+                  aria-controls={MODEL_EDITOR_ID}
+                  disabled={remove.busy}
+                  onClick={() => openOrToggle(m.id)}
+                />
+                <IconButton
+                  size="sm"
+                  variant="danger-text"
+                  icon={<MdDeleteOutline />}
+                  aria-label={`删除模型 ${m.name}`}
+                  loading={remove.pendingKeys.has(m.id)}
+                  disabled={remove.busy || benchmark.busy}
+                  onClick={() => deleteRow(m)}
+                />
+              </>
+            ),
+          },
+        ]}
+      />
+      <div className="space-y-2">
+        <Button
+          variant="tonal"
+          icon={<MdAdd />}
+          aria-expanded={editing === 'new'}
+          aria-controls={MODEL_EDITOR_ID}
+          disabled={config.providers.length === 0 || (config.models.length >= api.MODEL_LIMIT && editing !== 'new')}
+          onClick={() => openOrToggle('new')}
+        >
+          添加模型配置
+        </Button>
+        {config.providers.length === 0 && (
+          <p className="text-body-s text-on-surface-variant">请先在上方添加至少一个供应商，再创建模型配置。</p>
+        )}
+        <Collapse
+          id={MODEL_EDITOR_ID}
+          open={editorOpen}
+          onTransitionEnd={(event) => {
+            if (event.target === event.currentTarget && event.propertyName === 'grid-template-rows' && !editorOpen) {
+              setShownEditing(null);
+              setCachedModel(null);
+              onClearPrefill();
+            }
+          }}
+        >
+          {shownEditing && (shownEditing === 'new' || shownModel) && (
+            <div className="pt-4">
+              <FollowHeight watch={editorKey}>
+                <ModelEditor
+                  key={editorKey}
+                  token={token}
+                  config={config}
+                  model={shownModel}
+                  prefill={shownEditing === 'new' ? prefill : null}
+                  onDone={closeEditor}
+                />
+              </FollowHeight>
+            </div>
+          )}
+        </Collapse>
+      </div>
+      {confirmDialog}
+    </section>
   );
 }
 
 function AssistantTab({ token }: AdminPanelProps) {
-  const providers = useAdminQuery(assistantQuery, token);
-  const harness = useAdminQuery(assistantHarnessQuery, token);
+  const assistant = useAdminQuery(assistantQuery, token);
   const quota = useAdminQuery(quotaQuery, token);
-  /* Hold initial parallel loading behind a single centred indicator until all sibling reads settle
-     (data or error), so whichever answers first never paints above another's indicator and shoves
-     it downward mid-load. Refreshes keep `loading` false and never hide settled content. */
-  const initialLoading = providers.loading || harness.loading || quota.loading;
-  const providerList = providers.data?.providers ?? [];
-  const compactionSummary = harness.data
+  const [editingModel, setEditingModel] = useState<string | 'new' | null>(null);
+  const [modelPrefill, setModelPrefill] = useState<ModelPrefill | null>(null);
+  const prefillSeq = useRef(0);
+
+  /* Hold initial parallel loading behind a single centred indicator until both reads settle
+     (data or error), so whichever answers first never paints above the other and shifts it down. */
+  const initialLoading = assistant.loading || quota.loading;
+  const config = assistant.data;
+  const harness = config?.harness ?? null;
+  const compactionSummary = harness
     ? compactionStatusSummary(
-        harness.data.compactionStatus,
-        harness.data.compactionProviderName,
-        harness.data.compactionProviderModel,
+        harness.compactionStatus,
+        harness.compactionModelName,
+        harness.compactionModel,
+        harness.compactionProviderName,
       )
     : null;
+
+  const clearModelPrefill = useCallback(() => setModelPrefill(null), []);
+
+  const quickCreateModel = (providerId: string, model: string) => {
+    prefillSeq.current += 1;
+    setModelPrefill({ key: prefillSeq.current, providerId, model });
+    setEditingModel('new');
+    requestAnimationFrame(() => {
+      const target = document.getElementById(MODEL_EDITOR_ID);
+      if (target) scrollAppToElement(target, { offset: 16 });
+    });
+  };
+
   return (
     <div className="space-y-6">
       <SectionHeader
         section="ai-assistant"
         onRefresh={() => {
-          providers.refresh();
-          harness.refresh();
+          assistant.refresh();
           quota.refresh();
         }}
-        isLoading={providers.refreshing || harness.refreshing || quota.refreshing}
+        isLoading={assistant.refreshing || quota.refreshing}
       />
       {initialLoading ? (
         <PageLoadingIndicator size="pane" holdFooter delay={120} label="正在加载彩彩 AI 设置…" className="min-h-60" />
       ) : (
         <>
-          <Providers token={token} read={providers} compactionProviderId={harness.data?.compactionProviderId ?? null} />
           <ReadState
-            title="对话与上下文策略加载失败"
-            loading={harness.loading}
-            error={harness.error}
-            retry={harness.retryable ? harness.refresh : undefined}
+            variant="table"
+            title="供应商与模型配置加载失败"
+            loading={assistant.loading}
+            error={assistant.error}
+            retry={assistant.retryable ? assistant.refresh : undefined}
           >
-            {harness.data && (
-              <ConfigEditor
-                title="对话与上下文策略"
-                token={token}
-                initial={harness.data.values}
-                fields={harnessFieldsFor(providerList, harness.data.compactionProviderId)}
-                validate={(v) => harnessPayload(v, providerList)}
-                save={(v) => api.saveAssistantHarnessConfig(token, harness.data!.revision, v, providerList)}
-                refresh={(saved) => {
-                  assistantHarnessQuery.write(token, saved);
-                  syncProvidersRevision(token, saved.revision);
-                  assistantRuntime.invalidate({ token });
-                }}
-                confirmation={(v) =>
-                  v.compaction_provider_id
-                    ? '确定要修改对话与上下文策略吗？达到轮数或字符数上限时将仅使用所选压缩模型执行上下文压缩。'
-                    : '确定要修改对话与上下文策略吗？当前未指定压缩模型，上下文压缩将处于关闭状态。'
-                }
-              >
-                <AdminNote>
-                  {`达到最大轮数或最大字符数任一上限时即触发上下文压缩，且仅使用所选压缩模型（失败仅重试，不回退到其他模型，也不会静默截断）。单次最大工具轮数同时决定跨确认累计上限（当前 ${harness.data.maxCumulativeRounds} 轮）。`}
-                </AdminNote>
-                {compactionSummary && <AdminNote tone={compactionSummary.tone}>{compactionSummary.text}</AdminNote>}
-              </ConfigEditor>
+            {config && (
+              <div className="space-y-6">
+                <ProvidersSection token={token} config={config} onQuickCreateModel={quickCreateModel} />
+                <ModelsSection
+                  token={token}
+                  config={config}
+                  editing={editingModel}
+                  prefill={modelPrefill}
+                  onOpenChange={setEditingModel}
+                  onClearPrefill={clearModelPrefill}
+                />
+                {harness && (
+                  <ConfigEditor
+                    title="全局提示词与对话策略"
+                    token={token}
+                    initial={harness.values}
+                    fields={harnessFieldsFor(config.models, harness.compactionModelId)}
+                    validate={(v) => harnessPayload(v, config.models)}
+                    save={(v) => api.saveAssistantHarnessConfig(token, config.revision, v, config.models)}
+                    refresh={(saved) => {
+                      assistantQuery.write(token, (current) => ({
+                        ...(current ?? config),
+                        revision: saved.revision,
+                        harness: saved,
+                      }));
+                      assistantQuery.invalidate(token);
+                      assistantRuntime.invalidate({ token });
+                    }}
+                    confirmation={(v) =>
+                      v.compaction_model_id
+                        ? '确定要保存全局提示词与对话策略吗？全局角色提示词将应用于所有对话模型，达到轮数或 Token 数上限时将仅使用所选压缩模型执行上下文压缩。'
+                        : '确定要保存全局提示词与对话策略吗？当前未指定压缩模型，上下文压缩将处于关闭状态。'
+                    }
+                  >
+                    <AdminNote>
+                      {`全局角色提示词统一应用于所有对话模型。达到最大轮数或最大 Token 数任一上限时即触发上下文压缩，且仅使用所选压缩模型（失败仅重试，不回退到其他模型，也不会静默截断）。单次最大工具轮数同时决定跨确认累计上限（当前 ${harness.maxCumulativeRounds} 轮）。`}
+                    </AdminNote>
+                    {compactionSummary && <AdminNote tone={compactionSummary.tone}>{compactionSummary.text}</AdminNote>}
+                  </ConfigEditor>
+                )}
+              </div>
             )}
           </ReadState>
           <ReadState
@@ -706,4 +1474,5 @@ function AssistantTab({ token }: AdminPanelProps) {
     </div>
   );
 }
+
 export default protectedPanel(AssistantTab);

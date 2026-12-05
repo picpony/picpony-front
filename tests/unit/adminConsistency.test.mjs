@@ -2202,12 +2202,11 @@ test('review P6-F6: renaming a 角色 corrects the read, never mints an unsaved 
   fx.hooks.dispose();
 });
 
-test('P6-O4: a saved assistant config is the list the save answered, not a stale re-read', () => {
-  /* `POST`/`PUT /admin/assistant/providers` answer the whole list again; it replaces the read at once. */
-  assert.match(
-    readRepoFile('components/admin/siteTools/AssistantTab.tsx'),
-    /assistantQuery\.write\(token, d\.config\)/,
-  );
+test('P6-O4: saved assistant provider and model configs replace the unified snapshot at once', () => {
+  /* `POST`/`PUT /admin/assistant/providers` and `/admin/assistant/models` answer the unified snapshot again. */
+  const source = readRepoFile('components/admin/siteTools/AssistantTab.tsx');
+  const writes = source.match(/assistantQuery\.write\(token, d\.config\)/g) ?? [];
+  assert.equal(writes.length, 2, 'both ProviderEditor and ModelEditor commit d.config straight into assistantQuery');
 });
 
 test('P6-O7 / P6-O14: bulk delete names what it deletes; removing a user reads the editor as it is', () => {

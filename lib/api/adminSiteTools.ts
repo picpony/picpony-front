@@ -34,6 +34,7 @@ import {
   optionalCount,
   epochStamp,
   normalizeCompactionStatus,
+  normalizeModelStatus,
   normalizeProviderType,
   normalizeThinking,
   harnessPayload,
@@ -43,10 +44,12 @@ import {
   type RateRule,
   type ProviderType,
   type ThinkingLevel,
+  type ModelStatus,
   type AssistantConfig,
-  type CompactionProviderChoice,
+  type CompactionModelChoice,
   type CompactionStatus,
   type ProviderDraft,
+  type ModelDraft,
 } from '@/lib/adminSiteTools/model';
 
 /*
@@ -566,18 +569,20 @@ export const saveAiQuota = (token: string, revision: number, values: Values) =>
     ...fieldsPayload(quotaFields, values),
   });
 
-// ---- 彩彩 AI：对话与上下文策略 ----------------------------------------------------
+// ---- 彩彩 AI：全局提示词与对话策略 ----------------------------------------------------
 
 export interface AssistantHarnessConfig {
   revision: number;
   values: Values;
+  systemPrompt: string;
   modelRoundsPerRun: number;
   maxCumulativeRounds: number;
   contextMaxTurns: number | null;
-  contextMaxChars: number | null;
-  compactionProviderId: string | null;
+  contextMaxTokens: number | null;
+  compactionModelId: string | null;
+  compactionModelName: string | null;
   compactionProviderName: string | null;
-  compactionProviderModel: string | null;
+  compactionModel: string | null;
   compactionReady: boolean;
   compactionStatus: CompactionStatus;
   updatedAt: string | null;
@@ -585,40 +590,44 @@ export interface AssistantHarnessConfig {
 
 interface WireAssistantHarnessConfig {
   revision: number;
+  system_prompt: string;
   model_rounds_per_run: number;
   max_cumulative_rounds: number;
   context_max_turns: number | null;
-  context_max_chars: number | null;
-  compaction_provider_id: string | null;
+  context_max_tokens: number | null;
+  compaction_model_id: string | null;
+  compaction_model_name: string | null;
   compaction_provider_name: string | null;
-  compaction_provider_model: string | null;
+  compaction_model: string | null;
   compaction_ready: boolean;
   compaction_status: string;
   updated_at: string | null;
 }
 
 function assistantHarnessConfig(d: WireAssistantHarnessConfig): AssistantHarnessConfig {
-  const compactionProviderId =
-    typeof d.compaction_provider_id === 'string' && d.compaction_provider_id.trim()
-      ? d.compaction_provider_id.trim()
-      : null;
+  const systemPrompt = typeof d.system_prompt === 'string' ? d.system_prompt : '';
+  const compactionModelId =
+    typeof d.compaction_model_id === 'string' && d.compaction_model_id.trim() ? d.compaction_model_id.trim() : null;
   const contextMaxTurns = typeof d.context_max_turns === 'number' ? d.context_max_turns : null;
-  const contextMaxChars = typeof d.context_max_chars === 'number' ? d.context_max_chars : null;
+  const contextMaxTokens = typeof d.context_max_tokens === 'number' ? d.context_max_tokens : null;
   return {
     revision: d.revision,
     values: harnessValues({
+      system_prompt: systemPrompt,
       model_rounds_per_run: d.model_rounds_per_run,
       context_max_turns: contextMaxTurns,
-      context_max_chars: contextMaxChars,
-      compaction_provider_id: compactionProviderId,
+      context_max_tokens: contextMaxTokens,
+      compaction_model_id: compactionModelId,
     }),
+    systemPrompt,
     modelRoundsPerRun: d.model_rounds_per_run,
     maxCumulativeRounds: d.max_cumulative_rounds,
     contextMaxTurns,
-    contextMaxChars,
-    compactionProviderId,
+    contextMaxTokens,
+    compactionModelId,
+    compactionModelName: typeof d.compaction_model_name === 'string' ? d.compaction_model_name : null,
     compactionProviderName: typeof d.compaction_provider_name === 'string' ? d.compaction_provider_name : null,
-    compactionProviderModel: typeof d.compaction_provider_model === 'string' ? d.compaction_provider_model : null,
+    compactionModel: typeof d.compaction_model === 'string' ? d.compaction_model : null,
     compactionReady: d.compaction_ready === true,
     compactionStatus: normalizeCompactionStatus(d.compaction_status),
     updatedAt: typeof d.updated_at === 'string' ? d.updated_at : null,
@@ -636,41 +645,73 @@ export async function saveAssistantHarnessConfig(
   token: string,
   revision: number,
   values: Values,
-  providers?: readonly CompactionProviderChoice[],
+  models?: readonly CompactionModelChoice[],
 ): Promise<AssistantHarnessConfig> {
   const saved = await write<WireAssistantHarnessConfig>(token, 'PUT', '/admin/assistant/harness-config', {
     expected_revision: revision,
-    ...harnessPayload(values, providers),
+    ...harnessPayload(values, models),
   });
   return assistantHarnessConfig(saved);
 }
 
-// ---- 彩彩 AI：模型配置（主备，最多 8 个） -------------------------------------------
+// ---- 彩彩 AI：供应商（最多 8 个）与模型配置（最多 32 个） ----------------------------
 
 export interface Provider {
   id: string;
+  revision: number;
   name: string;
   provider_type: ProviderType;
   base_url: string;
-  model: string;
   model_catalog: string[];
-  timeout_ms: number;
-  max_tokens: number;
-  thinking: ThinkingLevel;
-  system_prompt: string;
+  catalog_checked_at: string | null;
   enabled: boolean;
-  is_primary: boolean;
-  fallback_rank: number;
   has_key: boolean;
   /** The key's encryption label is held by this server: a key that is not cannot be used. */
   key_available: boolean;
   key_hint: string | null;
+  model_count: number;
   updated_at: string;
 }
+
+export interface AssistantModel {
+  id: string;
+  revision: number;
+  provider_id: string;
+  provider_name: string;
+  provider_type: ProviderType;
+  provider_enabled: boolean;
+  name: string;
+  model: string;
+  timeout_ms: number;
+  max_tokens: number;
+  thinking: ThinkingLevel;
+  enabled: boolean;
+  chat_enabled: boolean;
+  is_primary: boolean;
+  fallback_rank: number;
+  ready: boolean;
+  status: ModelStatus;
+  updated_at: string;
+}
+
 export const PROVIDER_LIMIT = 8;
-interface WireProvider extends Omit<Provider, 'provider_type' | 'thinking'> {
+export const MODEL_LIMIT = 32;
+
+interface WireProvider extends Omit<Provider, 'provider_type'> {
+  provider_type?: string;
+}
+
+interface WireAssistantModel extends Omit<AssistantModel, 'provider_type' | 'thinking' | 'status'> {
   provider_type?: string;
   thinking?: string;
+  status?: string;
+}
+
+interface WireAssistantConfig {
+  revision: number;
+  providers: WireProvider[];
+  models: WireAssistantModel[];
+  harness: WireAssistantHarnessConfig;
 }
 
 /** A failed probe's static code as a sentence: the backend never forwards the upstream's body. */
@@ -699,32 +740,55 @@ const FAILURES: Record<string, string> = {
   MODEL_REQUEST_REJECTED: '模型服务拒绝了请求',
   MODEL_RESPONSE_TOO_LARGE: '模型响应过大',
 };
+
 export function probeFailure(failure: { code: string; upstream_status?: number | null } | null | undefined): string {
   if (!failure) return '检查失败';
   const sentence = FAILURES[failure.code] ?? `检查失败（${failure.code}）`;
   return failure.upstream_status ? `${sentence}（HTTP ${failure.upstream_status}）` : sentence;
 }
-function provider(row: WireProvider): Provider {
+
+function providerOf(row: WireProvider): Provider {
+  return {
+    ...row,
+    provider_type: normalizeProviderType(row.provider_type),
+    model_catalog: Array.isArray(row.model_catalog) ? row.model_catalog : [],
+    catalog_checked_at: typeof row.catalog_checked_at === 'string' ? row.catalog_checked_at : null,
+    model_count: typeof row.model_count === 'number' ? row.model_count : 0,
+  };
+}
+
+function assistantModelOf(row: WireAssistantModel): AssistantModel {
   const providerType = normalizeProviderType(row.provider_type);
+  const status = normalizeModelStatus(row.status);
   return {
     ...row,
     provider_type: providerType,
     thinking: normalizeThinking(providerType, row.thinking),
+    chat_enabled: row.chat_enabled !== false,
+    ready: status === 'ready',
+    status,
   };
 }
-function assistantConfig(d: { revision: number; providers: WireProvider[] }): AssistantConfig<Provider> {
+
+function assistantConfig(d: WireAssistantConfig): AssistantConfig<Provider, AssistantModel, AssistantHarnessConfig> {
   return {
     revision: d.revision,
-    providers: d.providers.map(provider),
+    providers: d.providers.map(providerOf),
+    models: d.models.map(assistantModelOf),
+    harness: assistantHarnessConfig(d.harness),
   };
 }
-/** The global revision every provider write names and the configured providers (primary first). */
+
+/** The unified assistant config snapshot (shared revision, providers, models, and global harness). */
 export async function readAssistantConfig(token: string, signal?: AbortSignal) {
-  return assistantConfig(await api('GET', '/admin/assistant/providers', { token, signal, ...READ }));
+  return assistantConfig(
+    await api<WireAssistantConfig>('GET', '/admin/assistant/providers', { token, signal, ...READ }),
+  );
 }
+
 /**
- * Create (`id` absent) or replace one provider. `request_id` is the backend's own retry key (a
- * `Uuid`): one per press. Answers the whole list again, which replaces the read.
+ * Create (`providerId` absent) or replace one vendor provider. `request_id` is the backend's own
+ * retry key (a `Uuid`): one per press. Answers the full unified snapshot, which replaces the read.
  */
 export async function saveAssistantProvider(
   token: string,
@@ -743,7 +807,7 @@ export async function saveAssistantProvider(
   const d = await catalogWrite(() =>
     api<{
       saved_id: string;
-      configuration: { revision: number; providers: WireProvider[] };
+      configuration: WireAssistantConfig;
     }>(
       providerId ? 'PUT' : 'POST',
       providerId ? `/admin/assistant/providers/${seg(providerId)}` : '/admin/assistant/providers',
@@ -752,11 +816,12 @@ export async function saveAssistantProvider(
   );
   return { savedId: d.saved_id, config: assistantConfig(d.configuration) };
 }
-/** A tombstone: the key is wiped, and the next enabled provider becomes primary if this one was. */
+
+/** Soft-deletes a provider with no active models and wipes its encrypted key. */
 export async function removeAssistantProvider(token: string, revision: number, providerId: string) {
   return assistantConfig(
     await catalogWrite(() =>
-      api('DELETE', `/admin/assistant/providers/${seg(providerId)}`, {
+      api<WireAssistantConfig>('DELETE', `/admin/assistant/providers/${seg(providerId)}`, {
         token,
         json: { request_id: requestUuid(), expected_revision: revision },
       }),
@@ -764,23 +829,72 @@ export async function removeAssistantProvider(token: string, revision: number, p
   );
 }
 
-/** `GET …/models`: the last successful catalogue, read without contacting the model. */
-export async function readProviderModels(token: string, providerId: string, signal?: AbortSignal) {
-  const d = await api<{
-    revision: number;
-    models: string[];
-    model?: string;
-    catalog_checked_at: string | null;
-  }>('GET', `/admin/assistant/providers/${seg(providerId)}/models`, { token, signal, ...READ });
+/** `GET /admin/assistant/models`: configured models (primary first) under the shared revision. */
+export async function readAssistantModels(token: string, signal?: AbortSignal) {
+  const d = await api<{ revision: number; models: WireAssistantModel[] }>('GET', '/admin/assistant/models', {
+    token,
+    signal,
+    ...READ,
+  });
   return {
     revision: d.revision,
-    models: d.models,
-    model: typeof d.model === 'string' ? d.model : '',
-    checkedAt: d.catalog_checked_at,
+    models: d.models.map(assistantModelOf),
   };
 }
 
-/** A finished probe: `revision` is the global revision after it (the next probe names that one). */
+/**
+ * Create (`modelId` absent) or replace one model configuration under a parent provider. Answers the
+ * full unified snapshot, which replaces the read.
+ */
+export async function saveAssistantModel(token: string, revision: number, draft: ModelDraft, modelId?: string) {
+  const json = {
+    request_id: requestUuid(),
+    expected_revision: revision,
+    config: draft,
+  };
+  const d = await catalogWrite(() =>
+    api<{
+      saved_id: string;
+      configuration: WireAssistantConfig;
+    }>(modelId ? 'PUT' : 'POST', modelId ? `/admin/assistant/models/${seg(modelId)}` : '/admin/assistant/models', {
+      token,
+      json,
+    }),
+  );
+  return { savedId: d.saved_id, config: assistantConfig(d.configuration) };
+}
+
+/** Soft-deletes one model; unbinds `compaction_model_id` cleanly and promotes the next ready chat model if primary. */
+export async function removeAssistantModel(token: string, revision: number, modelId: string) {
+  return assistantConfig(
+    await catalogWrite(() =>
+      api<WireAssistantConfig>('DELETE', `/admin/assistant/models/${seg(modelId)}`, {
+        token,
+        json: { request_id: requestUuid(), expected_revision: revision },
+      }),
+    ),
+  );
+}
+
+/** `GET …/providers/{id}/models`: the last successful catalogue, read without contacting upstream. */
+export async function readProviderModels(token: string, providerId: string, signal?: AbortSignal) {
+  const d = await api<{
+    revision: number;
+    provider_revision?: number;
+    models: string[];
+    catalog_checked_at: string | null;
+    source?: string;
+  }>('GET', `/admin/assistant/providers/${seg(providerId)}/models`, { token, signal, ...READ });
+  return {
+    revision: d.revision,
+    providerRevision: typeof d.provider_revision === 'number' ? d.provider_revision : d.revision,
+    models: d.models,
+    checkedAt: d.catalog_checked_at,
+    source: typeof d.source === 'string' ? d.source : 'cache',
+  };
+}
+
+/** A finished probe: `revision` is the global revision after it (the next write/probe names that one). */
 export type ProbeResult =
   | {
       ok: true;
@@ -802,26 +916,25 @@ const sleep = (ms: number, signal?: AbortSignal) =>
       { once: true },
     );
   });
+
 /**
- * One catalogue discovery or one model's benchmark. The backend answers `202 {state:'running'}`
- * while another request holds the same `request_id`'s lease, and the finished result for a repeat
- * of it — so the poll re-sends the **same** body, which can never start a second remote call.
- * A lost answer is re-asked the same way; only a refusal ends the poll early.
+ * Shared 202-polling driver for provider catalogue discovery and per-model benchmarks. The backend
+ * answers `202 {state:'running'}` while another request holds the same `request_id`'s lease, and
+ * the finished result for a repeat of it — so polling re-sends the **same** body and can never
+ * start a second remote call.
  */
-export async function probeProvider(
+async function pollAssistantProbe(
   token: string,
-  providerId: string,
+  path: string,
   revision: number,
-  kind: 'discover' | 'benchmark',
-  model?: string,
+  extra: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<ProbeResult> {
   const json = {
     request_id: requestUuid(),
     expected_revision: revision,
-    ...(kind === 'benchmark' && model ? { model } : {}),
+    ...extra,
   };
-  const path = `/admin/assistant/providers/${seg(providerId)}/${kind === 'discover' ? 'model-discoveries' : 'model-benchmarks'}`;
   const deadline = Date.now() + PROBE_WAIT_MS;
   let lost = 0;
   for (;;) {
@@ -845,7 +958,7 @@ export async function probeProvider(
       if (!transient || (lost += 1) > 3 || Date.now() > deadline)
         throw transient
           ? new ApiError('timeout', {
-              message: '未能确认检查结果，请刷新模型列表核对',
+              message: '未能确认检查结果，请刷新列表核对',
               retryable: false,
             })
           : error;
@@ -855,7 +968,7 @@ export async function probeProvider(
     if (d.state === 'running') {
       if (Date.now() > deadline)
         throw new ApiError('timeout', {
-          message: '检查仍在进行，请稍后刷新模型列表查看结果',
+          message: '检查仍在进行，请稍后刷新列表查看结果',
           retryable: false,
         });
       await sleep(Math.max(1, d.retry_after_seconds ?? 1) * 1000, signal);
@@ -865,6 +978,39 @@ export async function probeProvider(
       ? { ok: true, revision: d.revision!, result: d.result! }
       : { ok: false, revision: d.revision!, failure: probeFailure(d.failure) };
   }
+}
+
+/** Discover a saved provider's available model catalogue (`POST /admin/assistant/providers/{id}/model-discoveries`). */
+export function discoverProviderModels(
+  token: string,
+  providerId: string,
+  revision: number,
+  signal?: AbortSignal,
+): Promise<ProbeResult> {
+  return pollAssistantProbe(
+    token,
+    `/admin/assistant/providers/${seg(providerId)}/model-discoveries`,
+    revision,
+    {},
+    signal,
+  );
+}
+
+/** Benchmark one saved model (`POST /admin/assistant/models/{id}/benchmarks`) using its parent provider's credentials. */
+export function benchmarkAssistantModel(
+  token: string,
+  modelId: string,
+  revision: number,
+  model?: string,
+  signal?: AbortSignal,
+): Promise<ProbeResult> {
+  return pollAssistantProbe(
+    token,
+    `/admin/assistant/models/${seg(modelId)}/benchmarks`,
+    revision,
+    model ? { model } : {},
+    signal,
+  );
 }
 
 // ---- 全站统计（Derpibooru） ----------------------------------------------------------

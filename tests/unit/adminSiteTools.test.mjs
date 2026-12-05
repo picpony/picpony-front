@@ -16,20 +16,45 @@ const cloud = {
   semantic_cloud_api_key: '',
   semantic_cloud_clear_key: false,
 };
+const providerIdA = '11111111-1111-4111-8111-111111111111';
+const providerIdGemini = '22222222-2222-4222-8222-222222222222';
 const provider = {
-  name: '彩彩',
+  name: '彩彩供应商',
   provider_type: 'openai_compatible',
   base_url: 'https://models.example.test/v1',
-  model: 'pony',
   api_key: '',
+  enabled: true,
+  clear_key: false,
+};
+const providerChoices = [
+  {
+    id: providerIdA,
+    name: 'OpenAI 中转',
+    provider_type: 'openai_compatible',
+    enabled: true,
+    has_key: true,
+    key_available: true,
+  },
+  {
+    id: providerIdGemini,
+    name: 'Gemini 官方',
+    provider_type: 'gemini',
+    enabled: true,
+    has_key: true,
+    key_available: true,
+  },
+];
+const modelForm = {
+  provider_id: providerIdA,
+  name: '主力对话',
+  model: 'pony',
   timeout_seconds: '15',
   max_tokens_k: '8',
   thinking: 'off',
-  system_prompt: '温柔地回答',
   enabled: true,
+  chat_enabled: true,
   is_primary: true,
   fallback_rank: '0',
-  clear_key: false,
 };
 
 /**
@@ -116,7 +141,7 @@ function fixture(reply = () => ({}), { fetchPayload = { total: 1 }, fetchStatus 
 }
 const refusal = (f, status, serverMessage = '权限不足') => new f.errors.ApiError('http', { status, serverMessage });
 
-test('numeric settings reject blank, fractions, exponent notation and unsafe values; explicit zero survives', () => {
+test('numeric settings, providers and models enforce strict bounds and two-layer separation', () => {
   for (const bad of ['', ' ', '2.5', '1e3', '-1', '9007199254740992'])
     assert.equal(model.integer(bad, 0, 100000), null);
   assert.equal(
@@ -127,137 +152,207 @@ test('numeric settings reject blank, fractions, exponent notation and unsafe val
     }).daily_points,
     0,
   );
-  assert.equal('temperature' in model.providerPayload(provider), false);
-  assert.equal(model.providerPayload({ ...provider, timeout_seconds: '180' }).timeout_ms, 180_000);
-  assert.equal(model.providerPayload({ ...provider, max_tokens_k: '512' }).max_tokens, 524_288);
-  assert.equal(model.providerPayload({ ...provider, enabled: false, model: '' }).model, '');
-  assert.throws(() => model.providerPayload({ ...provider, enabled: true, model: '' }));
-  assert.equal(model.providerPayload({ ...provider, thinking: 'max' }).thinking, 'max');
-  const geminiDraft = model.providerPayload({
-    ...provider,
-    provider_type: 'gemini',
-    base_url: 'https://generativelanguage.googleapis.com/v1beta',
-    model: 'gemini-2.5-pro',
-    thinking: 'xhigh',
-  });
-  assert.equal(geminiDraft.provider_type, 'gemini');
-  assert.equal(geminiDraft.thinking, 'xhigh');
-  assert.equal(model.normalizeThinking('gemini', 'minimum'), 'minimal');
+  // Layer 1: Provider holds vendor connection + credentials only (no model/thinking/system_prompt).
+  const pDraft = model.providerPayload(provider);
+  assert.equal('model' in pDraft, false);
+  assert.equal('system_prompt' in pDraft, false);
+  assert.equal('thinking' in pDraft, false);
+  assert.equal(pDraft.provider_type, 'openai_compatible');
   assert.equal(
     model.providerPayload({
       ...provider,
       provider_type: 'gemini',
       base_url: 'HTTPS://generativelanguage.googleapis.com/v1beta',
-      model: 'gemini-3-flash',
-      thinking: 'minimum',
-    }).thinking,
+    }).provider_type,
+    'gemini',
+  );
+  assert.throws(() => model.providerPayload({ ...provider, base_url: `https://example.test/${'a'.repeat(2040)}` }));
+  assert.throws(() => model.providerPayload({ ...provider, base_url: 'http://models.example.test/v1' }));
+  assert.equal(model.providerFieldsFor({ lockType: true }).find((f) => f.key === 'provider_type').disabled, true);
+  assert.equal(
+    model.providerFieldsFor({ showClearKey: false }).some((f) => f.key === 'clear_key'),
+    false,
+  );
+
+  // Layer 2: Model binds to a parent provider and enforces thinking/chat_enabled/is_primary invariants.
+  assert.equal('system_prompt' in model.modelPayload(modelForm, providerChoices), false);
+  assert.equal(model.modelPayload({ ...modelForm, timeout_seconds: '180' }, providerChoices).timeout_ms, 180_000);
+  assert.equal(model.modelPayload({ ...modelForm, max_tokens_k: '512' }, providerChoices).max_tokens, 524_288);
+  assert.throws(() => model.modelPayload({ ...modelForm, enabled: false, model: '' }, providerChoices));
+  assert.equal(model.modelPayload({ ...modelForm, thinking: 'max' }, providerChoices).thinking, 'max');
+  assert.equal(
+    model.modelPayload({ ...modelForm, is_primary: false, chat_enabled: false }, providerChoices).chat_enabled,
+    false,
+  );
+  assert.throws(() => model.modelPayload({ ...modelForm, is_primary: true, chat_enabled: false }, providerChoices));
+
+  const geminiModelDraft = model.modelPayload(
+    {
+      ...modelForm,
+      provider_id: providerIdGemini,
+      model: 'gemini-2.5-pro',
+      thinking: 'xhigh',
+    },
+    providerChoices,
+  );
+  assert.equal(geminiModelDraft.provider_id, providerIdGemini);
+  assert.equal(geminiModelDraft.thinking, 'xhigh');
+  assert.equal(model.normalizeThinking('gemini', 'minimum'), 'minimal');
+  assert.equal(
+    model.modelPayload(
+      {
+        ...modelForm,
+        provider_id: providerIdGemini,
+        model: 'gemini-3-flash',
+        thinking: 'minimum',
+      },
+      providerChoices,
+    ).thinking,
     'minimal',
   );
   assert.equal(model.validateModelName('gemini', 'bad/model') !== null, true);
   assert.equal(model.validateModelName('openai_compatible', 'a'.repeat(161)) !== null, true);
-  assert.throws(() => model.providerPayload({ ...provider, base_url: `https://example.test/${'a'.repeat(2040)}` }));
   assert.equal(model.coerceThinkingForProvider('gemini', 'off'), 'minimal');
   assert.equal(model.coerceThinkingForProvider('gemini', 'max'), 'xhigh');
   assert.throws(() =>
-    model.providerPayload({ ...provider, provider_type: 'gemini', model: 'bad/model', thinking: 'minimal' }),
+    model.modelPayload(
+      { ...modelForm, provider_id: providerIdGemini, model: 'bad/model', thinking: 'minimal' },
+      providerChoices,
+    ),
   );
-  assert.throws(() => model.providerPayload({ ...provider, provider_type: 'gemini', thinking: 'off' }));
-  assert.throws(() => model.providerPayload({ ...provider, provider_type: 'gemini', thinking: 'max' }));
+  assert.throws(() =>
+    model.modelPayload({ ...modelForm, provider_id: providerIdGemini, thinking: 'off' }, providerChoices),
+  );
+  assert.throws(() =>
+    model.modelPayload({ ...modelForm, provider_id: providerIdGemini, thinking: 'max' }, providerChoices),
+  );
   for (const [key, val] of [
     ['timeout_seconds', '0'],
     ['timeout_seconds', '181'],
     ['max_tokens_k', '0'],
     ['max_tokens_k', '513'],
   ])
-    assert.throws(() => model.providerPayload({ ...provider, [key]: val }));
-  const roundtrip = model.providerValues({
-    name: 'Gemini',
-    provider_type: 'gemini',
-    base_url: 'https://generativelanguage.googleapis.com/v1beta',
-    model: 'gemini-2.5-flash',
-    timeout_ms: 180_000,
-    max_tokens: 524_288,
-    thinking: 'minimal',
-    system_prompt: '',
-    enabled: true,
-    is_primary: false,
-    fallback_rank: 1,
-  });
+    assert.throws(() => model.modelPayload({ ...modelForm, [key]: val }, providerChoices));
+  const roundtrip = model.modelValues(
+    {
+      provider_id: providerIdGemini,
+      name: 'Gemini',
+      model: 'gemini-2.5-flash',
+      timeout_ms: 180_000,
+      max_tokens: 524_288,
+      thinking: 'minimal',
+      enabled: true,
+      chat_enabled: true,
+      is_primary: false,
+      fallback_rank: 1,
+    },
+    providerIdGemini,
+    'gemini',
+  );
   assert.equal(roundtrip.timeout_seconds, '180');
   assert.equal(roundtrip.max_tokens_k, '512');
-  assert.equal('temperature' in roundtrip, false);
+  assert.equal(roundtrip.chat_enabled, true);
   assert.equal(roundtrip.thinking, 'minimal');
 });
 
-test('assistant harness config validates rounds, turn/char thresholds, nullable compaction provider, and wire contract', async () => {
-  const providerA = '11111111-1111-4111-8111-111111111111';
-  const deletedId = '22222222-2222-4222-8222-222222222222';
+test('assistant harness config validates global system_prompt, rounds, turn/token thresholds, nullable compaction model, and wire contract', async () => {
+  const modelA = '33333333-3333-4333-8333-333333333333';
+  const modelDisabled = '44444444-4444-4444-8444-444444444444';
+  const deletedId = '55555555-5555-4555-8555-555555555555';
   const choices = [
-    { id: providerA, name: '压缩专用', model: 'deepseek-chat', enabled: true, has_key: true, key_available: true },
+    {
+      id: modelA,
+      name: '压缩专用',
+      model: 'deepseek-chat',
+      provider_name: 'DeepSeek',
+      status: 'ready',
+      ready: true,
+    },
+    {
+      id: modelDisabled,
+      name: '已停用模型',
+      model: 'gpt-4o-mini',
+      provider_name: 'OpenAI',
+      status: 'model_disabled',
+      ready: false,
+    },
   ];
 
   assert.deepEqual(
     plain(
       model.harnessPayload(
         {
+          system_prompt: '温柔地回答',
           model_rounds_per_run: '8',
           context_max_turns: '12',
-          context_max_chars: '',
-          compaction_provider_id: '',
+          context_max_tokens: '',
+          compaction_model_id: '',
         },
         choices,
       ),
     ),
     {
+      system_prompt: '温柔地回答',
       model_rounds_per_run: 8,
       context_max_turns: 12,
-      context_max_chars: null,
-      compaction_provider_id: null,
+      context_max_tokens: null,
+      compaction_model_id: null,
     },
   );
   assert.deepEqual(
     plain(
       model.harnessPayload(
         {
+          system_prompt: '',
           model_rounds_per_run: '20',
           context_max_turns: '',
-          context_max_chars: '32000',
-          compaction_provider_id: providerA,
+          context_max_tokens: '32000',
+          compaction_model_id: modelA,
         },
         choices,
       ),
     ),
     {
+      system_prompt: '',
       model_rounds_per_run: 20,
       context_max_turns: null,
-      context_max_chars: 32000,
-      compaction_provider_id: providerA,
+      context_max_tokens: 32000,
+      compaction_model_id: modelA,
     },
   );
-  // Rejects when both turns and chars are blank.
+  // Rejects when both turns and tokens are blank.
   assert.throws(() =>
     model.harnessPayload(
-      { model_rounds_per_run: '8', context_max_turns: '', context_max_chars: '', compaction_provider_id: '' },
+      {
+        system_prompt: '',
+        model_rounds_per_run: '8',
+        context_max_turns: '',
+        context_max_tokens: '',
+        compaction_model_id: '',
+      },
       choices,
     ),
   );
-  // Rejects out-of-range numeric bounds and deleted compaction provider.
+  // Rejects out-of-range numeric bounds, oversized global system_prompt, unready or deleted compaction model.
   for (const patch of [
+    { system_prompt: 'x'.repeat(12001) },
     { model_rounds_per_run: '0' },
     { model_rounds_per_run: '21' },
     { context_max_turns: '1' },
     { context_max_turns: '201' },
-    { context_max_chars: '3999' },
-    { context_max_chars: '500001' },
-    { compaction_provider_id: deletedId },
+    { context_max_tokens: '1999' },
+    { context_max_tokens: '500001' },
+    { compaction_model_id: deletedId },
+    { compaction_model_id: modelDisabled },
   ]) {
     assert.throws(() =>
       model.harnessPayload(
         {
+          system_prompt: '',
           model_rounds_per_run: '8',
           context_max_turns: '12',
-          context_max_chars: '32000',
-          compaction_provider_id: '',
+          context_max_tokens: '32000',
+          compaction_model_id: '',
           ...patch,
         },
         choices,
@@ -265,21 +360,24 @@ test('assistant harness config validates rounds, turn/char thresholds, nullable 
     );
   }
   const fieldsWithDeleted = model.harnessFieldsFor(choices, deletedId);
-  const compactionOptions = fieldsWithDeleted.find((f) => f.key === 'compaction_provider_id').options;
+  const compactionOptions = fieldsWithDeleted.find((f) => f.key === 'compaction_model_id').options;
   assert.equal(compactionOptions[0].value, '');
   assert.ok(compactionOptions.some((o) => o.value === deletedId));
   assert.equal(model.compactionStatusSummary('provider_disabled').tone, 'warning');
-  assert.equal(model.compactionStatusSummary('ready', '压缩专用', 'deepseek-chat').tone, 'neutral');
+  assert.equal(model.compactionStatusSummary('model_disabled').tone, 'warning');
+  assert.equal(model.compactionStatusSummary('ready', '压缩专用', 'deepseek-chat', 'DeepSeek').tone, 'neutral');
 
   const wire = {
     revision: 4,
+    system_prompt: '全局人设',
     model_rounds_per_run: 8,
     max_cumulative_rounds: 24,
     context_max_turns: 16,
-    context_max_chars: 48000,
-    compaction_provider_id: providerA,
-    compaction_provider_name: '压缩专用',
-    compaction_provider_model: 'deepseek-chat',
+    context_max_tokens: 32000,
+    compaction_model_id: modelA,
+    compaction_model_name: '压缩专用',
+    compaction_provider_name: 'DeepSeek',
+    compaction_model: 'deepseek-chat',
     compaction_ready: true,
     compaction_status: 'ready',
     updated_at: '2026-12-05T07:00:00Z',
@@ -289,24 +387,29 @@ test('assistant harness config validates rounds, turn/char thresholds, nullable 
   assert.equal(f.calls[0].method, 'GET');
   assert.equal(f.calls[0].path, '/admin/assistant/harness-config');
   assert.equal(read.revision, 4);
+  assert.equal(read.systemPrompt, '全局人设');
   assert.equal(read.maxCumulativeRounds, 24);
-  assert.equal(read.compactionProviderId, providerA);
+  assert.equal(read.contextMaxTokens, 32000);
+  assert.equal(read.compactionModelId, modelA);
+  assert.equal(read.compactionProviderName, 'DeepSeek');
   assert.equal(read.compactionStatus, 'ready');
   assert.deepEqual(plain(read.values), {
+    system_prompt: '全局人设',
     model_rounds_per_run: '8',
     context_max_turns: '16',
-    context_max_chars: '48000',
-    compaction_provider_id: providerA,
+    context_max_tokens: '32000',
+    compaction_model_id: modelA,
   });
 
   const saved = await f.api.saveAssistantHarnessConfig(
     'fixture-token',
     4,
     {
+      system_prompt: '新版人设',
       model_rounds_per_run: '10',
       context_max_turns: '16',
-      context_max_chars: '',
-      compaction_provider_id: '',
+      context_max_tokens: '',
+      compaction_model_id: '',
     },
     choices,
   );
@@ -315,10 +418,11 @@ test('assistant harness config validates rounds, turn/char thresholds, nullable 
   assert.equal(f.calls[1].path, '/admin/assistant/harness-config');
   assert.deepEqual(plain(f.calls[1].options.json), {
     expected_revision: 4,
+    system_prompt: '新版人设',
     model_rounds_per_run: 10,
     context_max_turns: 16,
-    context_max_chars: null,
-    compaction_provider_id: null,
+    context_max_tokens: null,
+    compaction_model_id: null,
   });
   assert.equal(saved.revision, 4);
 });
@@ -447,7 +551,15 @@ test('config secrets never become form defaults, clear and replace are mutually 
       semantic_cloud_clear_key: true,
     }),
   );
-  assert.throws(() => model.providerPayload({ ...provider, system_prompt: 'x'.repeat(12001) }));
+  assert.throws(() =>
+    model.harnessPayload({
+      system_prompt: 'x'.repeat(12001),
+      model_rounds_per_run: '8',
+      context_max_turns: '12',
+      context_max_tokens: '',
+      compaction_model_id: '',
+    }),
+  );
   assert.throws(() =>
     model.textTranslationPayload({
       enabled: true,
@@ -553,13 +665,29 @@ for (const [method, args, verb, route, body] of mutations)
     assert.deepEqual(call.options.json === undefined ? undefined : plain(call.options.json), body);
     assert.equal(f.fetches.length, 0, 'nothing bypasses the transport');
   });
-test('assistant provider writes name the global revision and carry the backend retry key', async () => {
-  const configuration = { revision: 5, providers: [] };
+test('assistant provider and model writes name the shared revision and return the unified snapshot', async () => {
+  const harnessWire = {
+    revision: 5,
+    system_prompt: '',
+    model_rounds_per_run: 8,
+    max_cumulative_rounds: 24,
+    context_max_turns: 16,
+    context_max_tokens: 32000,
+    compaction_model_id: null,
+    compaction_model_name: null,
+    compaction_provider_name: null,
+    compaction_model: null,
+    compaction_ready: false,
+    compaction_status: 'not_configured',
+    updated_at: null,
+  };
+  const configuration = { revision: 5, providers: [], models: [], harness: harnessWire };
   const f = fixture(() => ({ saved_id: 'p1', configuration }));
   const draft = model.providerPayload(provider);
   const saved = await f.api.saveAssistantProvider('fixture-token', 4, draft);
   assert.equal(saved.savedId, 'p1');
   assert.equal(saved.config.revision, 5);
+  assert.equal(saved.config.harness.contextMaxTokens, 32000);
   assert.equal(f.calls[0].method, 'POST');
   assert.equal(f.calls[0].path, '/admin/assistant/providers');
   assert.equal(f.calls[0].options.json.expected_revision, 4);
@@ -573,6 +701,53 @@ test('assistant provider writes name the global revision and carry the backend r
   await removing.api.removeAssistantProvider('fixture-token', 5, 'p1');
   assert.equal(removing.calls[0].method, 'DELETE');
   assert.equal(removing.calls[0].options.json.expected_revision, 5);
+
+  const modelDraft = model.modelPayload(modelForm, providerChoices);
+  const mf = fixture(() => ({ saved_id: 'm1', configuration }));
+  const savedModel = await mf.api.saveAssistantModel('fixture-token', 5, modelDraft);
+  assert.equal(savedModel.savedId, 'm1');
+  assert.equal(mf.calls[0].method, 'POST');
+  assert.equal(mf.calls[0].path, '/admin/assistant/models');
+  assert.equal(mf.calls[0].options.json.config.provider_id, providerIdA);
+  assert.equal(mf.calls[0].options.json.config.chat_enabled, true);
+  await mf.api.saveAssistantModel('fixture-token', 5, modelDraft, 'm 1');
+  assert.equal(mf.calls[1].method, 'PUT');
+  assert.equal(mf.calls[1].path, '/admin/assistant/models/m%201');
+  const removingModel = fixture(() => configuration);
+  await removingModel.api.removeAssistantModel('fixture-token', 5, 'm1');
+  assert.equal(removingModel.calls[0].method, 'DELETE');
+  assert.equal(removingModel.calls[0].path, '/admin/assistant/models/m1');
+  assert.equal(removingModel.calls[0].options.json.expected_revision, 5);
+
+  const listingModels = fixture(() => ({
+    revision: 6,
+    models: [
+      {
+        id: 'm1',
+        revision: 1,
+        provider_id: providerIdA,
+        provider_name: 'OpenAI 中转',
+        provider_type: 'openai_compatible',
+        provider_enabled: true,
+        name: '主力对话',
+        model: 'pony',
+        timeout_ms: 15_000,
+        max_tokens: 8192,
+        thinking: 'off',
+        enabled: true,
+        chat_enabled: true,
+        is_primary: true,
+        fallback_rank: 0,
+        ready: true,
+        status: 'ready',
+        updated_at: '2026-12-05T07:00:00Z',
+      },
+    ],
+  }));
+  const listed = await listingModels.api.readAssistantModels('fixture-token');
+  assert.equal(listingModels.calls[0].path, '/admin/assistant/models');
+  assert.equal(listed.revision, 6);
+  assert.equal(listed.models[0].status, 'ready');
 });
 test('a refusal keeps its status and the backend sentence; a 501 says the server lacks it', async () => {
   for (const status of [400, 403, 409]) {
@@ -799,33 +974,35 @@ test('typed reads map the handler DTOs without fallbacks', async () => {
   assert.deepEqual(plain(rates.rules), [{ action: 'search', label: 'search', max: '3', window: '60', key_type: 'ip' }]);
   assert.deepEqual(plain(rates.locks), [{ id: 4, username: 'u', attempts: 5, until: null }]);
 });
-test('provider models read returns discovered catalogue and model while probeFailure formats error codes', async () => {
+test('provider models read returns discovered catalogue while probeFailure formats error codes', async () => {
   const f = fixture(() => ({
     revision: 3,
+    provider_revision: 2,
     models: ['a', 'b'],
-    model: 'a',
     catalog_checked_at: '2026-11-28T00:00:00Z',
+    source: 'cache',
   }));
   const result = await f.api.readProviderModels('fixture-token', 'p1');
   assert.equal(f.calls[0].path, '/admin/assistant/providers/p1/models');
   assert.deepEqual(plain(result), {
     revision: 3,
+    providerRevision: 2,
     models: ['a', 'b'],
-    model: 'a',
     checkedAt: '2026-11-28T00:00:00Z',
+    source: 'cache',
   });
   assert.equal(f.api.probeFailure({ code: 'MODEL_TIMEOUT', upstream_status: null }), '请求超时');
   assert.equal(f.api.probeFailure({ code: 'MODEL_RATE_LIMIT', upstream_status: 429 }), '模型服务限流（HTTP 429）');
   assert.equal(f.api.probeFailure({ code: 'SOMETHING_NEW' }), '检查失败（SOMETHING_NEW）');
 });
-test('a probe re-sends the same body while the backend says running, and ends on a refusal', async () => {
+test('provider discovery and model benchmark re-send the same body while running, and end on a refusal', async () => {
   let n = 0;
   const f = fixture(() =>
     ++n === 1
       ? { state: 'running', retry_after_seconds: 0 }
       : { state: 'done', ok: true, revision: 8, result: { models: ['pony'], latency_ms: 12 } },
   );
-  const result = await f.api.probeProvider('fixture-token', 'p1', 7, 'discover');
+  const result = await f.api.discoverProviderModels('fixture-token', 'p1', 7);
   assert.deepEqual(plain(result), {
     ok: true,
     revision: 8,
@@ -837,8 +1014,9 @@ test('a probe re-sends the same body while the backend says running, and ends on
   const refused = fixture(() => {
     throw refusal(refused, 409, '配置已变化');
   });
-  await assert.rejects(refused.api.probeProvider('fixture-token', 'p1', 7, 'benchmark', 'pony'), /配置已变化/);
+  await assert.rejects(refused.api.benchmarkAssistantModel('fixture-token', 'm1', 7, 'pony'), /配置已变化/);
   assert.equal(refused.calls.length, 1);
+  assert.equal(refused.calls[0].path, '/admin/assistant/models/m1/benchmarks');
   assert.equal(refused.calls[0].options.json.model, 'pony');
 });
 test('manual accelerator checks judge direct images by a decode and API lines by their status', async () => {
