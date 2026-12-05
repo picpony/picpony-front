@@ -2779,15 +2779,9 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
   outline: none;
 }
 
-/* The top safe-area inset is paid by whichever chrome row is on top: the dev banner while it
- * is shown, the app bar otherwise. The banner opens and closes through `Collapse`, so the
- * attribute below flips as that run starts. The app bar takes the inset over on the collapse's
- * own clock, and the two rows together change height by the banner's content alone: on one
- * clock the strip's top inset is traded for the bar's without a step at either end. */
-[data-app-bar] {
-  transition: padding-top calc(var(--motion-base-spring-layout) * var(--motion-scale-list)) var(--ease-spring-effects);
-}
-
+/* The top safe-area inset is paid by whichever chrome row is on top: the dev banner, now always
+ * shown, so the app bar below it does not pay it a second time. The banner no longer opens or
+ * closes, so there is no clock to hand the inset over on. */
 [data-dev-banner] + [data-app-bar] {
   padding-top: 0;
 }

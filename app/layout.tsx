@@ -223,9 +223,6 @@ export default async function RootLayout({
   const maintenanceLocked = maintenance.active && cookieStore.get(COOKIE_KEYS.maintenanceStaff)?.value !== '1';
   const sidebarMode = parseSidebarMode(cookieStore.get(COOKIE_KEYS.sidebarCollapsed)?.value);
   const darkMode = cookieStore.get(COOKIE_KEYS.darkMode)?.value === 'true';
-  /* Only an explicit dismissal hides the banner, so a missing or corrupt cookie shows it —
-     the notice is the default state. */
-  const devBannerVisible = cookieStore.get(COOKIE_KEYS.devBannerDismissed)?.value !== 'true';
 
   /* Enumerated preferences validated rather than trusted: a cookie is user-editable,
      and an unknown value in `data-motion` would match no rule and silently mean
@@ -309,7 +306,7 @@ export default async function RootLayout({
       data-entrance={entrance}
       data-os={isWindows ? 'windows' : undefined}
       /* First-paint chrome rows, for `--app-chrome-bottom` in globals.css (see there). */
-      data-chrome-dev-banner={!maintenanceLocked && devBannerVisible ? '' : undefined}
+      data-chrome-dev-banner={!maintenanceLocked ? '' : undefined}
       data-chrome-maintenance={!maintenanceLocked && maintenance.active ? '' : undefined}
       suppressHydrationWarning
     >
@@ -394,7 +391,6 @@ export default async function RootLayout({
                   initialSidebarMode={sidebarMode}
                   initialScheme={effectiveDarkMode ? 'dark' : 'light'}
                   initialPalette={paletteId}
-                  devBannerVisible={devBannerVisible}
                   maintenance={maintenance.active}
                   overlay={imageDetail}
                 >

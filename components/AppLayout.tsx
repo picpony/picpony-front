@@ -454,7 +454,6 @@ export default function AppLayout({
   initialSidebarMode,
   initialScheme,
   initialPalette = DEFAULT_PALETTE,
-  devBannerVisible,
   maintenance: initialMaintenance = false,
 }: {
   children: React.ReactNode;
@@ -465,8 +464,6 @@ export default function AppLayout({
   initialScheme: ColorScheme;
   /** The palette the server painted, from the cookie — keeps scheme-lock chrome aligned on hydration. */
   initialPalette?: PaletteId;
-  /** Whether the server rendered the dev banner (its dismissal is mirrored into a cookie). */
-  devBannerVisible: boolean;
   /** Maintenance is on and this device is rendered the app as staff: the chrome says so. */
   maintenance?: boolean;
 }) {
@@ -1103,7 +1100,7 @@ export default function AppLayout({
         {/* The chrome band. Everything in it counts towards `--app-chrome-bottom`; the band,
             not each row, takes the app-bar layer. */}
         <div ref={chromeRef} className="relative z-app-bar flex shrink-0 flex-col">
-          <DevBanner initiallyVisible={devBannerVisible} inert={chromeInert} />
+          <DevBanner inert={chromeInert} />
           {/* **64dp brand app bar** (`AppBarSmallTokens.ContainerHeight`) on `primary` /
               `on-primary-variant` with local `--touch-floor: 48px` so app-bar controls hold
               48dp across densities. */}

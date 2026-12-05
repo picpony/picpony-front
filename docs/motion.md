@@ -33,7 +33,7 @@ Role assignments for shared components. Selection rules and preferences are defi
 | Docked drawer / content width | `layout` | `layout` | Project mapping |
 | Search suggestions | Height `slowSpatial`, fade `defaultEffects`; replacement height `layout` | Height `defaultSpatial`, fade `defaultEffects` | `rememberSearchBarState` |
 | Collapsible panel | Bounds `layout`, content `defaultEffects`, both in `list` | Bounds `layout`, content `fastEffects` | `animateContentSize`, `expandVertically` |
-| `DevBanner`, banner announcement rows, `OfflineBanner` | `Collapse`: bounds `layout`, content `defaultEffects`, in `list`; a row marked `data-collapse-enter` arrives from the closed pose | `Collapse`: bounds `layout`, content `fastEffects` | [Collapse](design/primitives.md#lists-grids-and-presence) |
+| Banner announcement rows, `OfflineBanner` | `Collapse`: bounds `layout`, content `defaultEffects`, in `list`; a row marked `data-collapse-enter` arrives from the closed pose | `Collapse`: bounds `layout`, content `fastEffects` | [Collapse](design/primitives.md#lists-grids-and-presence) |
 | `FollowHeight`, `SizeSwap`, cart spacer | `layout` | `layout` | `animateContentSize`, `SizeTransform` |
 | List/grid/table placement | `layout`; new grid card `defaultSpatial` + `defaultEffects` | `fastEffects` | `Modifier.animateItem` |
 | Selection / cart bar | `surfaceArrival('default')` | `fastEffects` | Project mapping |

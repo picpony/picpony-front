@@ -53,7 +53,6 @@ export const LS_KEYS = {
   searchSort: 'picpony_default_search_sort',
   /** /search's recent queries, newest first. */
   searchHistory: 'trixie_search_history',
-  devBannerDismissed: 'picpony_dev_banner_dismissed',
   /** Banner announcements the visitor dismissed, as `id:revision` entries. */
   bannerAnnouncementsDismissed: 'picpony_banner_announcements_dismissed',
   /** The last /perf run's report (`lib/perf/report.ts`), so the page shows it again. */
@@ -212,12 +211,6 @@ export const COOKIE_KEYS = {
   detailImageSize: 'detailImageSize',
   /** 详情页视频大小（仅本设备，SSR 首屏镜像）: `follow` / `medium` / `large` / `full`. */
   detailVideoSize: 'detailVideoSize',
-  /**
-   * The dev banner's dismissal, so the server can leave the banner out of — or put it
-   * into — the first byte. Rendered only after mount, it pushed the whole shell down 44px
-   * on every cold load. `LS_KEYS.devBannerDismissed` stays the authority; this mirrors it.
-   */
-  devBannerDismissed: 'devBannerDismissed',
   /**
    * `1` when the backend last said this device's session may use the site during
    * maintenance (`is_admin` on the status document, read with the session's token). The

@@ -286,7 +286,7 @@ Content inserted above masonry must compensate only actual offset movement; brow
 
 `Collapse` owns its layout and opacity transitions on the `list` category. Closing always hides and inerts its contents; an explicit `inert` or `aria-hidden` also applies while open. Its child controls retain their own feedback category.
 
-A panel that mounts already open does not animate unless it carries `data-collapse-enter`: the banner announcement rows arrive from the closed pose through `@starting-style`, and an engine without it paints the row open at once. The dev banner is rendered open on the server and must not carry it, so a cold load does not move the chrome. A caller that drops a closing panel does so on its transition end, never on the state change.
+A panel that mounts already open does not animate unless it carries `data-collapse-enter`: the banner announcement rows arrive from the closed pose through `@starting-style`, and an engine without it paints the row open at once. A caller that drops a closing panel does so on its transition end, never on the state change. The dev banner is not a `Collapse` at all: it never closes, so it is a plain chrome row and a cold load has nothing to move.
 
 ### Removal and focus
 
