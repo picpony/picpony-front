@@ -349,6 +349,9 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
      server answers; a failure puts it back and says why (R6-039). */
   const [likeLocal, setLikeLocal] = useState<{ liked: boolean; count: number } | null>(null);
   const likeBusy = useRef(false);
+  /* The button reports the request, not only its optimistic result: a press that is still in
+     flight wears the busy glyph, the way the share button beside it does. */
+  const [likePending, setLikePending] = useState(false);
   /* The thread whose like the user pressed on: the fill plays for that press only, never for a
      thread that loads already liked. */
   const [likeFillFor, setLikeFillFor] = useState<typeof id | null>(null);
@@ -367,11 +370,13 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
     const before = { liked, count: likeCount };
     const cancelToss = liked ? tossLikeIcon() : undefined;
     likeBusy.current = true;
+    setLikePending(true);
     /* Cleared on an unlike, so a failed unlike putting the filled thumb back is not a press. */
     setLikeFillFor(liked ? null : id);
     setLikeLocal({ liked: !liked, count: Math.max(0, likeCount + (liked ? -1 : 1)) });
     void sendLike(session, post.id, !before.liked).then((outcome) => {
       likeBusy.current = false;
+      setLikePending(false);
       if (readToken() !== session || !outcome.ok || outcome.liked) cancelToss?.();
       if (readToken() !== session) return;
       if (!outcome.ok) {
@@ -767,6 +772,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
                 toggle
                 selected={liked}
                 selectedTone="tertiary"
+                loading={likePending}
                 aria-label="点赞"
                 icon={
                   liked ? (
