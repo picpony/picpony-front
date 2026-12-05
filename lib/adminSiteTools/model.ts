@@ -8,7 +8,6 @@ export interface FieldSpec {
   kind?: 'text' | 'textarea' | 'password' | 'boolean' | 'number' | 'url' | 'origins' | 'ips';
   min?: number;
   max?: number;
-  decimal?: boolean;
   optional?: boolean;
   helper?: string;
   options?: { value: string; label: string }[];
@@ -117,7 +116,7 @@ export function dateValue(value: string): string {
 }
 
 /** The same schema validates the form and the adapter, including callers outside the UI. */
-export function fieldsPayload(fields: FieldSpec[], values: Values): Row {
+export function fieldsPayload(fields: readonly FieldSpec[], values: Values): Row {
   const result: Row = {};
   const errors: Record<string, string> = {};
   for (const f of fields) {
@@ -133,14 +132,8 @@ export function fieldsPayload(fields: FieldSpec[], values: Values): Row {
         result[f.key] = null;
         continue;
       }
-      const n = f.decimal
-        ? /^\d+(\.\d+)?$/.test(s)
-          ? Number(s)
-          : NaN
-        : integer(s, f.min ?? 0, f.max ?? Number.MAX_SAFE_INTEGER);
-      if (n === null || !Number.isFinite(n) || n < (f.min ?? 0) || n > (f.max ?? Number.MAX_SAFE_INTEGER))
-        errors[f.key] =
-          `${f.label}须为 ${f.min ?? 0}～${f.max ?? Number.MAX_SAFE_INTEGER} 的${f.decimal ? '数字' : '整数'}`;
+      const n = integer(s, f.min ?? 0, f.max ?? Number.MAX_SAFE_INTEGER);
+      if (n === null) errors[f.key] = `${f.label}须为 ${f.min ?? 0}～${f.max ?? Number.MAX_SAFE_INTEGER} 的整数`;
       else result[f.key] = n;
     } else if (f.kind === 'ips' || f.kind === 'origins') {
       const list = [...new Set(s.split(/[\s,，]+/).filter(Boolean))];
@@ -384,7 +377,6 @@ export interface ProviderDraft {
   model: string;
   timeout_ms: number;
   max_tokens: number;
-  temperature: number | null;
   thinking: ThinkingLevel;
   system_prompt: string;
   enabled: boolean;
@@ -440,16 +432,6 @@ export function providerFieldsFor(providerType: ProviderType): FieldSpec[] {
       helper: `1～${MAX_OUTPUT_K}K（含思考输出）`,
     },
     {
-      key: 'temperature',
-      label: '温度',
-      kind: 'number',
-      min: 0,
-      max: 2,
-      decimal: true,
-      optional: true,
-      helper: '0～2，留空不传',
-    },
-    {
       key: 'thinking',
       label: '思考等级',
       options: thinkingOptionsFor(providerType),
@@ -486,7 +468,6 @@ export function providerValues(source: Omit<ProviderDraft, 'api_key' | 'clear_ke
     model: '',
     timeout_ms: 30_000,
     max_tokens: 8 * TOKENS_PER_K,
-    temperature: null,
     thinking: 'off' as ThinkingLevel,
     system_prompt: '',
     enabled: false,
@@ -503,7 +484,6 @@ export function providerValues(source: Omit<ProviderDraft, 'api_key' | 'clear_ke
     model: p.model,
     timeout_seconds: String(timeoutSeconds),
     max_tokens_k: String(maxTokensK),
-    temperature: p.temperature === null || p.temperature === undefined ? '' : String(p.temperature),
     thinking: normalizeThinking(providerType, p.thinking),
     system_prompt: p.system_prompt,
     enabled: p.enabled,
@@ -545,7 +525,6 @@ export function providerPayload(values: Values): ProviderDraft {
     model,
     timeout_ms: Number(body.timeout_seconds) * 1000,
     max_tokens: Number(body.max_tokens_k) * TOKENS_PER_K,
-    temperature: body.temperature === null ? null : Number(body.temperature),
     thinking: normalizeThinking(providerType, body.thinking),
     system_prompt: text(body.system_prompt),
     enabled: body.enabled === true,
@@ -553,6 +532,190 @@ export function providerPayload(values: Values): ProviderDraft {
     fallback_rank: Number(body.fallback_rank),
     api_key: text(body.api_key),
     clear_key: body.clear_key === true,
+  };
+}
+
+export type CompactionStatus =
+  | 'ready'
+  | 'not_configured'
+  | 'provider_deleted'
+  | 'provider_disabled'
+  | 'model_missing'
+  | 'key_missing'
+  | 'key_unavailable';
+
+export interface CompactionProviderChoice {
+  id: string;
+  name: string;
+  model: string;
+  enabled: boolean;
+  has_key: boolean;
+  key_available: boolean;
+}
+
+export interface HarnessConfigDraft {
+  model_rounds_per_run: number;
+  context_max_turns: number | null;
+  context_max_chars: number | null;
+  compaction_provider_id: string | null;
+}
+
+export const MODEL_ROUNDS_MIN = 1;
+export const MODEL_ROUNDS_MAX = 20;
+export const CONTEXT_MAX_TURNS_MIN = 2;
+export const CONTEXT_MAX_TURNS_MAX = 200;
+export const CONTEXT_MAX_CHARS_MIN = 4000;
+export const CONTEXT_MAX_CHARS_MAX = 500_000;
+
+const COMPACTION_STATUS_SET = new Set<CompactionStatus>([
+  'ready',
+  'not_configured',
+  'provider_deleted',
+  'provider_disabled',
+  'model_missing',
+  'key_missing',
+  'key_unavailable',
+]);
+
+export function normalizeCompactionStatus(raw: unknown): CompactionStatus {
+  return typeof raw === 'string' && COMPACTION_STATUS_SET.has(raw as CompactionStatus)
+    ? (raw as CompactionStatus)
+    : 'not_configured';
+}
+
+export function compactionProviderOptionLabel(provider: CompactionProviderChoice): string {
+  const status = !provider.enabled
+    ? '未启用'
+    : !provider.model
+      ? '未选模型'
+      : !provider.has_key
+        ? '未配密钥'
+        : !provider.key_available
+          ? '密钥不可用'
+          : '';
+  const head = provider.model ? `${provider.name} · ${provider.model}` : provider.name;
+  return status ? `${head}（${status}）` : head;
+}
+
+export function compactionStatusSummary(
+  status: CompactionStatus,
+  providerName?: string | null,
+  providerModel?: string | null,
+): { tone: 'neutral' | 'warning'; text: string } {
+  switch (status) {
+    case 'ready': {
+      const target = providerName ? (providerModel ? `${providerName} · ${providerModel}` : providerName) : '已选模型';
+      return { tone: 'neutral', text: `当前压缩模型已就绪：${target}。` };
+    }
+    case 'not_configured':
+      return { tone: 'neutral', text: '当前未指定上下文压缩模型，上下文压缩处于关闭状态。' };
+    case 'provider_deleted':
+      return { tone: 'warning', text: '原上下文压缩模型已被删除，请重新选择模型或切换为未指定。' };
+    case 'provider_disabled':
+      return { tone: 'warning', text: '所选上下文压缩模型当前未启用，触发压缩时将重试并失败，不会回退到其他模型。' };
+    case 'model_missing':
+      return { tone: 'warning', text: '所选上下文压缩配置尚未填写模型名称，触发压缩时将重试并失败。' };
+    case 'key_missing':
+      return { tone: 'warning', text: '所选上下文压缩配置尚未保存密钥，触发压缩时将重试并失败。' };
+    case 'key_unavailable':
+      return { tone: 'warning', text: '所选上下文压缩配置的密钥无法解密，请重新填写并保存密钥。' };
+  }
+}
+
+const HARNESS_NUMERIC_FIELDS: readonly FieldSpec[] = [
+  {
+    key: 'model_rounds_per_run',
+    label: '单次最大工具轮数',
+    kind: 'number',
+    min: MODEL_ROUNDS_MIN,
+    max: MODEL_ROUNDS_MAX,
+    helper: `${MODEL_ROUNDS_MIN}～${MODEL_ROUNDS_MAX} 轮；每次对话允许连续调用工具的上限`,
+  },
+  {
+    key: 'context_max_turns',
+    label: '触发压缩最大轮数',
+    kind: 'number',
+    min: CONTEXT_MAX_TURNS_MIN,
+    max: CONTEXT_MAX_TURNS_MAX,
+    optional: true,
+    helper: `${CONTEXT_MAX_TURNS_MIN}～${CONTEXT_MAX_TURNS_MAX} 轮，留空表示不按轮数触发`,
+  },
+  {
+    key: 'context_max_chars',
+    label: '触发压缩最大字符数',
+    kind: 'number',
+    min: CONTEXT_MAX_CHARS_MIN,
+    max: CONTEXT_MAX_CHARS_MAX,
+    optional: true,
+    helper: `${CONTEXT_MAX_CHARS_MIN}～${CONTEXT_MAX_CHARS_MAX} 字符，留空表示不按字符数触发`,
+  },
+];
+
+export function harnessFieldsFor(
+  providers: readonly CompactionProviderChoice[],
+  currentCompactionId?: string | null,
+): FieldSpec[] {
+  const options: { value: string; label: string }[] = [
+    { value: '', label: '未指定（关闭上下文压缩）' },
+    ...providers.map((p) => ({ value: p.id, label: compactionProviderOptionLabel(p) })),
+  ];
+  const currentId = typeof currentCompactionId === 'string' ? currentCompactionId.trim() : '';
+  if (currentId && !providers.some((p) => p.id === currentId)) {
+    options.push({ value: currentId, label: '已删除的模型配置（请重新选择）' });
+  }
+  return [
+    ...HARNESS_NUMERIC_FIELDS,
+    {
+      key: 'compaction_provider_id',
+      label: '上下文压缩模型',
+      optional: true,
+      options,
+      helper: '达到任一上限时仅使用此模型压缩上下文',
+    },
+  ];
+}
+
+export function harnessValues(source: HarnessConfigDraft): Values {
+  return {
+    model_rounds_per_run: String(source.model_rounds_per_run),
+    context_max_turns: source.context_max_turns == null ? '' : String(source.context_max_turns),
+    context_max_chars: source.context_max_chars == null ? '' : String(source.context_max_chars),
+    compaction_provider_id: source.compaction_provider_id ?? '',
+  };
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function harnessPayload(values: Values, providers?: readonly CompactionProviderChoice[]): HarnessConfigDraft {
+  const rawCompactionId = typeof values.compaction_provider_id === 'string' ? values.compaction_provider_id.trim() : '';
+  const fields: readonly FieldSpec[] = providers
+    ? harnessFieldsFor(providers, rawCompactionId)
+    : [...HARNESS_NUMERIC_FIELDS, { key: 'compaction_provider_id', label: '上下文压缩模型', optional: true }];
+  const body = fieldsPayload(fields, values);
+  const problems: Record<string, string> = {};
+  const maxTurns = body.context_max_turns === null ? null : Number(body.context_max_turns);
+  const maxChars = body.context_max_chars === null ? null : Number(body.context_max_chars);
+  if (maxTurns === null && maxChars === null) {
+    problems.context_max_turns = '触发压缩最大轮数与最大字符数至少填写一项';
+    problems.context_max_chars = '触发压缩最大轮数与最大字符数至少填写一项';
+  }
+  const compactionRaw = text(body.compaction_provider_id).trim();
+  let compactionProviderId: string | null = null;
+  if (compactionRaw) {
+    if (providers && !providers.some((p) => p.id === compactionRaw)) {
+      problems.compaction_provider_id = '所选压缩模型已删除，请重新选择或切换为未指定';
+    } else if (!providers && !UUID_RE.test(compactionRaw)) {
+      problems.compaction_provider_id = '请选择有效的上下文压缩模型';
+    } else {
+      compactionProviderId = compactionRaw;
+    }
+  }
+  if (Object.keys(problems).length) throw new FormProblem(problems);
+  return {
+    model_rounds_per_run: Number(body.model_rounds_per_run),
+    context_max_turns: maxTurns,
+    context_max_chars: maxChars,
+    compaction_provider_id: compactionProviderId,
   };
 }
 

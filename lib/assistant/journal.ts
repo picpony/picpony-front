@@ -104,13 +104,6 @@ export function writeJournalText(accountId: string, suffix: string, value: strin
   }
   window.dispatchEvent(new Event(JOURNAL_EVENT));
 }
-export function sessionKeyFor(accountId: string): string {
-  const previous = readJournalText(accountId, 'session');
-  if (previous && /^[A-Za-z0-9._-]{1,80}$/.test(previous)) return previous;
-  const key = `s_${newRequestId()}`;
-  writeJournalText(accountId, 'session', key);
-  return key;
-}
 export function parseExchange(text: string | null): PendingExchange | null {
   try {
     const value = obj(JSON.parse(text || 'null'));

@@ -226,6 +226,7 @@ const TOOL_LABELS: Record<string, string> = {
   get_page_controls: '查看页面控件',
   interact_page: '操作页面控件',
   search_by_image: '以图搜图',
+  search_images: '按标签搜图',
 };
 const CATALOG_DOMAIN_LABELS: Record<string, string> = {
   account: '账号与设置',

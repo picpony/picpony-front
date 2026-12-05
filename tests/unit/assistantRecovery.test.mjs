@@ -407,15 +407,15 @@ test('an issued client call becomes an action; only a server-issued write_confir
     'assistant_runner::CLIENT_TOOLS',
   );
   const state = parseState({
+    conversation: { id: T(1), revision: 3 },
     messages: [],
-    tasks: [{ id: T(30), status: 'running' }],
+    active_turns: [{ id: T(30), state: 'running', request_id: T(31), created_at: '2026-10-18T14:00:00Z' }],
     client_calls: [issued()],
   });
-  assert.deepEqual(
-    state.client_calls,
-    [issued()],
-    "`state {}` carries the conversation's issued calls at the top level",
-  );
+  assert.equal(state.conversation_id, T(1));
+  assert.equal(state.revision, 3);
+  assert.deepEqual(state.tasks, [{ id: T(30), status: 'running' }]);
+  assert.deepEqual(state.client_calls, [issued()], 'conversation messages carry issued client_calls at the top level');
 });
 
 test('get_page_controls is claimed and receipted like every other issued call', async () => {
@@ -472,11 +472,12 @@ test('assistant state parses persisted thinking traces and raises reply/thinking
   assert.equal(MAX_REPLY, 131_072);
   assert.equal(MAX_THINKING, 131_072);
   const state = parseState({
+    conversation: { id: T(2), revision: 1 },
     messages: [
       { id: 'm1', role: 'user', content: '帮我查任务', thinking: '   ' },
       { id: 'm2', role: 'assistant', content: '已经查好了', thinking: '先读取任务列表，再汇总奖励' },
     ],
-    tasks: [],
+    active_turns: [],
     client_calls: [],
   });
   assert.equal('thinking' in state.messages[0], false, 'blank thinking is omitted');
@@ -668,6 +669,7 @@ test('assistant image compression helpers validate MIME, scaling, base64 sizing 
 
 test('parseState preserves multimodal image metadata including image-only user messages', () => {
   const state = parseState({
+    conversation: { id: T(3), revision: 2 },
     messages: [
       {
         id: 'm-img-1',
@@ -685,7 +687,7 @@ test('parseState preserves multimodal image metadata including image-only user m
         content: '这是紫悦的同人插画！',
       },
     ],
-    tasks: [],
+    active_turns: [],
     client_calls: [],
   });
   assert.equal(state.messages.length, 2);
@@ -697,7 +699,7 @@ test('parseState preserves multimodal image metadata including image-only user m
   assert.equal('images' in state.messages[1], false);
 });
 
-test('proxy route buffers multimodal /me/assistant/chat payloads up to 6 MiB whole without chunking', async () => {
+test('proxy route buffers native multimodal /me/assistant/conversations/{id}/turns payloads up to 6 MiB whole without chunking', async () => {
   let captured;
   const route = loadTsModule('app/api/v1/[...path]/route.ts', {
     jsx: false,
@@ -719,30 +721,13 @@ test('proxy route buffers multimodal /me/assistant/chat payloads up to 6 MiB who
       },
       fetch: async (_url, init) => {
         captured = init;
-        return Response.json({ success: true, task_id: T(42) });
+        return Response.json({ id: T(42), state: 'queued', conversation_revision: 1 });
       },
     },
   });
 
-  const payload = JSON.stringify({ message: '看图', images: [{ data: 'A'.repeat(5 * 1024 * 1024) }] });
+  const payload = JSON.stringify({ prompt: '看图', images: [{ data: 'A'.repeat(5 * 1024 * 1024) }] });
   const payloadBytes = Buffer.byteLength(payload, 'utf8');
-  const req = new Request('https://app.invalid/api/v1/me/assistant/chat', {
-    method: 'POST',
-    body: payload,
-    headers: { 'content-type': 'application/json', 'content-length': String(payloadBytes) },
-  });
-  Object.defineProperty(req, 'nextUrl', { value: new URL('https://app.invalid/api/v1/me/assistant/chat') });
-
-  const response = await route.POST(req, { params: Promise.resolve({ path: ['me', 'assistant', 'chat'] }) });
-  assert.equal(response.status, 200);
-  assert.equal(
-    Object.prototype.toString.call(captured.body),
-    '[object ArrayBuffer]',
-    '5 MiB multimodal assistant payload goes upstream buffered with Content-Length (<= 6 MiB cap)',
-  );
-  assert.equal(captured.body.byteLength, payloadBytes);
-
-  captured = undefined;
   const nativeReq = new Request(`https://app.invalid/api/v1/me/assistant/conversations/${T(1)}/turns`, {
     method: 'POST',
     body: payload,
@@ -758,16 +743,57 @@ test('proxy route buffers multimodal /me/assistant/chat payloads up to 6 MiB who
   assert.equal(
     Object.prototype.toString.call(captured.body),
     '[object ArrayBuffer]',
-    'native /conversations/{id}/turns also buffers up to 6 MiB whole',
+    'native /conversations/{id}/turns buffers 5 MiB multimodal payloads up to 6 MiB whole with Content-Length',
   );
+  assert.equal(captured.body.byteLength, payloadBytes);
+
+  // SSE proxy always strips buffering/transform headers when upstream returns text/event-stream,
+  // even if the client omitted Accept: text/event-stream (e.g. fetch-based SSE).
+  const sseRoute = loadTsModule('app/api/v1/[...path]/route.ts', {
+    jsx: false,
+    overrides: {
+      'next/cache': { revalidateTag: () => {} },
+      '@/lib/blockFilters.server': {
+        BLOCK_FILTERS_CACHE_TAG: 'a',
+        PUBLIC_BLACKLIST_CACHE_TAG: 'b',
+        clearBlockFiltersMemo: () => {},
+        clearPublicBlacklistMemo: () => {},
+      },
+      '@/lib/constants': { COOKIE_KEYS: {}, SITE_STATUS_CACHE_TAG: 'c' },
+      '@/lib/upstream.server': { upstreamOrigin: () => 'https://picpony.top' },
+    },
+    globals: {
+      AbortSignal: {
+        any: (signals) => AbortSignal.any(signals),
+        timeout: () => new AbortController().signal,
+      },
+      fetch: async () =>
+        new Response('data: {"type":"sync"}\n\n', {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+        }),
+    },
+  });
+  const sseReq = new Request(`https://app.invalid/api/v1/me/assistant/tasks/${T(2)}/events`, {
+    method: 'GET',
+  });
+  Object.defineProperty(sseReq, 'nextUrl', {
+    value: new URL(`https://app.invalid/api/v1/me/assistant/tasks/${T(2)}/events`),
+  });
+  const sseRes = await sseRoute.GET(sseReq, {
+    params: Promise.resolve({ path: ['me', 'assistant', 'tasks', T(2), 'events'] }),
+  });
+  assert.equal(sseRes.headers.get('cache-control'), 'no-cache, no-store, no-transform');
+  assert.equal(sseRes.headers.get('x-accel-buffering'), 'no');
 });
 
-test('session.cancel() stops a streaming turn via /me/assistant/tasks/cancellation without an error banner', async () => {
+test('session.cancel() stops a streaming turn via native /conversations/{cid}/turns/{tid}/cancellation without an error banner', async () => {
   env.window.location = { origin: 'https://app.invalid', pathname: '/policy', search: '' };
   const { writeUserInfo } = await import('@/lib/hooks.ts');
   const { createAssistantSession } = await import('@/lib/assistant/session.ts');
   writeUserInfo({ token: 'tok-cancel', csrfToken: 'csrf-cancel' });
 
+  const cid = T(70);
   const taskId = T(77);
   const quotaPayload = {
     enabled: true,
@@ -785,33 +811,62 @@ test('session.cancel() stops a streaming turn via /me/assistant/tasks/cancellati
 
   let cancelled = false;
   let cancelBody = null;
+  let cancelIdempotencyKey = '';
   let streamAborted = false;
 
   env.setFetch(async (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;
     const pathname = new URL(url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
     if (pathname === '/api/v1/me/assistant/runtime') {
       return Response.json({ model_configured: true, quota: quotaPayload });
     }
     if (pathname === '/api/v1/me/assistant/quota') {
       return Response.json(quotaPayload);
     }
-    if (pathname === '/api/v1/me/assistant/state') {
-      const body = init.body ? JSON.parse(String(init.body)) : {};
-      if (body.task_id) {
-        return Response.json({
-          task: {
-            id: body.task_id,
-            status: cancelled ? 'cancelled' : 'running',
-            result: { reply: '', thinking: '', ok: false },
-            client_calls: [],
-          },
-        });
-      }
-      return Response.json({ messages: [], tasks: [], client_calls: [] });
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
+      return Response.json({
+        conversations: [{ id: cid, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 3 }],
+      });
     }
-    if (pathname === '/api/v1/me/assistant/chat') {
-      return Response.json({ success: true, task_id: taskId });
+    if (pathname === `/api/v1/me/assistant/conversations/${cid}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cid, revision: 3 },
+        messages: [],
+        active_turns: [],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid}/turns` && method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      assert.equal(body.expected_revision, 3);
+      assert.equal(body.prompt, '帮我写一段很长的回复');
+      assert.equal('session_key' in body, false);
+      return Response.json(
+        {
+          id: taskId,
+          state: 'queued',
+          code: null,
+          conversation_revision: 4,
+          messages: [],
+          pending_confirmation: null,
+          client_calls: [],
+          notice: null,
+        },
+        { status: 202 },
+      );
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid}/turns/${taskId}` && method === 'GET') {
+      return Response.json({
+        id: taskId,
+        state: cancelled ? 'cancelled' : 'running',
+        code: cancelled ? 'USER_CANCELLED' : null,
+        conversation_revision: cancelled ? 5 : 4,
+        messages: [],
+        pending_confirmation: null,
+        client_calls: [],
+        notice: null,
+      });
     }
     if (pathname === `/api/v1/me/assistant/tasks/${taskId}/events`) {
       const encoder = new TextEncoder();
@@ -835,17 +890,22 @@ test('session.cancel() stops a streaming turn via /me/assistant/tasks/cancellati
         headers: { 'content-type': 'text/event-stream' },
       });
     }
-    if (pathname === '/api/v1/me/assistant/tasks/cancellation') {
+    if (pathname === `/api/v1/me/assistant/conversations/${cid}/turns/${taskId}/cancellation` && method === 'POST') {
       cancelBody = JSON.parse(String(init.body));
+      cancelIdempotencyKey = new Headers(init.headers).get('Idempotency-Key') ?? '';
       cancelled = true;
       return Response.json({
-        success: true,
-        status: 'cancelled',
-        message: '已取消这次操作',
-        quota: quotaPayload,
+        id: taskId,
+        state: 'cancelled',
+        code: 'USER_CANCELLED',
+        conversation_revision: 5,
+        messages: [],
+        pending_confirmation: null,
+        client_calls: [],
+        notice: null,
       });
     }
-    throw new Error(`Unexpected fetch in cancel test: ${pathname}`);
+    throw new Error(`Unexpected fetch in cancel test: ${method} ${pathname}`);
   });
 
   const session = createAssistantSession('tok-cancel', '99', {
@@ -869,7 +929,8 @@ test('session.cancel() stops a streaming turn via /me/assistant/tasks/cancellati
     await sendPromise;
 
     const final = session.getSnapshot();
-    assert.deepEqual(cancelBody, { task_id: taskId }, 'posts exact { task_id } to /tasks/cancellation');
+    assert.deepEqual(cancelBody, { expected_revision: 4 }, 'posts { expected_revision } to native cancellation');
+    assert.ok(cancelIdempotencyKey.length > 0, 'native cancellation carries Idempotency-Key');
     assert.equal(streamAborted, true, 'aborts live SSE stream immediately');
     assert.equal(final.task, null);
     assert.equal(final.busy, false);
@@ -882,7 +943,7 @@ test('session.cancel() stops a streaming turn via /me/assistant/tasks/cancellati
   }
 });
 
-test('all 10 backend tools, 8 reward tasks, and 22 call_site_api endpoints have clean Chinese labels with zero snake_case leaks', async () => {
+test('all 11 backend tools, 8 reward tasks, and 22 call_site_api endpoints have clean Chinese labels with zero snake_case leaks', async () => {
   assert.equal(READ_ENDPOINTS.size, 12);
   assert.equal(WRITE_ENDPOINTS.size, 10);
   const backendTools = [
@@ -896,7 +957,9 @@ test('all 10 backend tools, 8 reward tasks, and 22 call_site_api endpoints have 
     'get_page_controls',
     'interact_page',
     'search_by_image',
+    'search_images',
   ];
+  assert.equal(toolLabel('search_images', {}), '按标签搜图');
   for (const name of backendTools) {
     const label = toolLabel(name, {});
     assert.ok(label.length > 0 && !/[a-z]_[a-z]/.test(label), `toolLabel(${name}) must be Chinese: ${label}`);
@@ -1060,10 +1123,10 @@ test('PendingChat preserves imageCount across reload and runner marks cached cla
   assert.equal(f.journal.get(T(1), 'cached-1'), undefined, 'acknowledged cached receipts prune cleanly past 128');
 });
 
-test('session handles confirmed interact_page, confirmed server write, transient attachment send, and cancel-during-action cleanly', async () => {
+test('session handles native turns, confirmed interact_page, confirmed server write, backend failure notice, transient attachment send, and cancel-during-action cleanly', async () => {
   const { writeUserInfo } = await import('@/lib/hooks.ts');
   const { createAssistantSession } = await import('@/lib/assistant/session.ts');
-  const { cancelAssistantTask } = await import('@/lib/api/assistant.ts');
+  const { cancelAssistantTurn } = await import('@/lib/api/assistant.ts');
   writeUserInfo({ token: 'tok-flow', csrfToken: 'csrf-flow' });
 
   const quotaPayload = {
@@ -1080,31 +1143,75 @@ test('session handles confirmed interact_page, confirmed server write, transient
     coins: 20,
   };
 
-  // 1. cancelAssistantTask rejects when backend returns { success: false }.
-  env.setFetch(async () => Response.json({ success: false, message: '当前状态不可取消' }));
-  await assert.rejects(cancelAssistantTask('tok-flow', T(99)), /当前状态不可取消/);
+  // 1. cancelAssistantTurn rejects cleanly on backend 409 refusal.
+  env.setFetch(async () =>
+    Response.json({ error: { code: 'HISTORY_CONFLICT', message: '聊天记录已更新，请刷新后取消' } }, { status: 409 }),
+  );
+  await assert.rejects(cancelAssistantTurn('tok-flow', T(98), T(99), 1), /聊天记录已更新，请刷新后取消/);
 
-  // 2. Confirmed interact_page dispatches with name='interact_page' (not 'call_site_api') and navigates.
+  // 2. Confirmed interact_page dispatches with name='interact_page', preserves persisted message UUID, and recovers once from 409 HISTORY_CONFLICT.
+  const cid1 = T(200);
   const taskId = T(201);
   const pendingId = T(202);
   const callId = T(203);
+  const msgId = T(204);
   const navigated = [];
   let savedReceipt = null;
   let capturedPageInstance = '';
-  let statePoll = 0;
+  let turnPoll = 0;
+  let turnCreateAttempts = 0;
+  let convCreated = false;
 
   env.setFetch(async (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;
     const pathname = new URL(url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
     if (pathname === '/api/v1/me/assistant/runtime') {
       return Response.json({ model_configured: true, quota: quotaPayload });
     }
     if (pathname === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
     if (pathname === '/api/v1/me/assistant/permissions') return Response.json({ mode: 'default', revision: 1 });
-    if (pathname === '/api/v1/me/assistant/chat') {
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
+      return Response.json({
+        conversations: convCreated ? [{ id: cid1, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 0 }] : [],
+      });
+    }
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'POST') {
+      convCreated = true;
+      return Response.json({ id: cid1, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 0 });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid1}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cid1, revision: turnCreateAttempts > 0 ? 2 : 0 },
+        messages: [],
+        active_turns: [],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid1}/turns` && method === 'POST') {
+      turnCreateAttempts += 1;
       const body = JSON.parse(String(init.body));
       capturedPageInstance = body.page_context.page_instance;
-      return Response.json({ success: true, task_id: taskId });
+      if (turnCreateAttempts === 1) {
+        return Response.json(
+          { error: { code: 'HISTORY_CONFLICT', message: '聊天记录已更新，请刷新后发送' } },
+          { status: 409 },
+        );
+      }
+      assert.equal(body.expected_revision, 2, 'retries turn creation with refreshed conversation revision');
+      return Response.json(
+        {
+          id: taskId,
+          state: 'queued',
+          code: null,
+          conversation_revision: 3,
+          messages: [],
+          pending_confirmation: null,
+          client_calls: [],
+          notice: null,
+        },
+        { status: 202 },
+      );
     }
     if (pathname === `/api/v1/me/assistant/tasks/${taskId}/events`) {
       const stream = new ReadableStream({
@@ -1115,38 +1222,34 @@ test('session handles confirmed interact_page, confirmed server write, transient
       });
       return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }
-    if (pathname === '/api/v1/me/assistant/state') {
-      const body = init.body ? JSON.parse(String(init.body)) : {};
-      if (!body.task_id) return Response.json({ messages: [], tasks: [], client_calls: [] });
-      statePoll += 1;
-      if (statePoll === 1) {
+    if (pathname === `/api/v1/me/assistant/conversations/${cid1}/turns/${taskId}` && method === 'GET') {
+      turnPoll += 1;
+      if (turnPoll === 1) {
         return Response.json({
-          task: {
-            id: taskId,
-            status: 'waiting_confirmation',
-            result: { reply: '', thinking: '', ok: false },
-            client_calls: [],
+          id: taskId,
+          state: 'waiting_confirmation',
+          code: null,
+          conversation_revision: 3,
+          messages: [],
+          pending_confirmation: {
+            id: pendingId,
+            operation: 'interact_page',
+            arguments: { control_id: 'nav.tasks', action: 'click', page_instance: capturedPageInstance },
+            expires_at: '2099-01-01T00:00:00Z',
           },
+          client_calls: [],
+          notice: null,
         });
       }
       return Response.json({
-        task: {
-          id: taskId,
-          status: 'done',
-          result: { reply: '已为你打开任务页', thinking: '', ok: true },
-          client_calls: [],
-        },
-      });
-    }
-    if (pathname === '/api/v1/me/assistant/run-task') {
-      return Response.json({
-        status: 'waiting_confirmation',
-        pending_confirmation: {
-          id: pendingId,
-          operation: 'interact_page',
-          arguments: { control_id: 'nav.tasks', action: 'click', page_instance: capturedPageInstance },
-          expires_at: '2099-01-01T00:00:00Z',
-        },
+        id: taskId,
+        state: 'done',
+        code: null,
+        conversation_revision: 4,
+        messages: [{ id: msgId, sequence: 2, content: '已为你打开任务页', thinking: '' }],
+        pending_confirmation: null,
+        client_calls: [],
+        notice: null,
       });
     }
     if (pathname === `/api/v1/me/assistant/action-requests/${pendingId}/confirmations`) {
@@ -1168,7 +1271,7 @@ test('session handles confirmed interact_page, confirmed server write, transient
       savedReceipt = JSON.parse(String(init.body)).result;
       return Response.json({ success: true, result: savedReceipt });
     }
-    throw new Error(`Unexpected fetch in interact_page test: ${pathname}`);
+    throw new Error(`Unexpected fetch in interact_page test: ${method} ${pathname}`);
   });
 
   const session1 = createAssistantSession('tok-flow', '201', {
@@ -1180,8 +1283,10 @@ test('session handles confirmed interact_page, confirmed server write, transient
   try {
     session1.setActive(true);
     await session1.restore();
+    assert.equal(convCreated, true, 'creates cloud conversation automatically when missing');
     session1.setDraft('带我去任务页');
     await session1.send();
+    assert.equal(turnCreateAttempts, 2, 'recovers once from 409 HISTORY_CONFLICT');
     assert.equal(session1.getSnapshot().task?.pending_id, pendingId);
 
     await session1.decide('confirm');
@@ -1190,44 +1295,65 @@ test('session handles confirmed interact_page, confirmed server write, transient
     assert.equal(savedReceipt?.ok, true);
     assert.equal(session1.getSnapshot().error, '');
     assert.equal(session1.getSnapshot().messages.at(-1)?.content, '已为你打开任务页');
+    assert.equal(session1.getSnapshot().messages.at(-1)?.id, msgId, 'retains persisted assistant message UUID');
   } finally {
     session1.dispose();
   }
 
   // 3. Confirmed server write (claim_task_reward) with empty reply settles cleanly without bogus error.
+  const cid2 = T(300);
   const taskId2 = T(301);
   const pendingId2 = T(302);
   let rewardPolls = 0;
   env.setFetch(async (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;
     const pathname = new URL(url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
     if (pathname === '/api/v1/me/assistant/runtime') {
       return Response.json({ model_configured: true, quota: quotaPayload });
     }
     if (pathname === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
-    if (pathname === '/api/v1/me/assistant/state') {
-      const body = init.body ? JSON.parse(String(init.body)) : {};
-      if (!body.task_id) {
-        return Response.json({
-          messages: [],
-          tasks: [{ id: taskId2, status: 'waiting_confirmation' }],
-          client_calls: [],
-        });
-      }
-      rewardPolls += 1;
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
       return Response.json({
-        task: { id: taskId2, status: 'done', result: { reply: '', thinking: '', ok: true }, client_calls: [] },
+        conversations: [{ id: cid2, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 5 }],
       });
     }
-    if (pathname === '/api/v1/me/assistant/run-task') {
+    if (pathname === `/api/v1/me/assistant/conversations/${cid2}/messages` && method === 'GET') {
       return Response.json({
-        status: 'waiting_confirmation',
-        pending_confirmation: {
-          id: pendingId2,
-          operation: 'claim_task_reward',
-          arguments: { task: 'weekly_upload' },
-          expires_at: '2099-01-01T00:00:00Z',
-        },
+        conversation: { id: cid2, revision: 5 },
+        messages: [],
+        active_turns: [{ id: taskId2, state: 'waiting_confirmation' }],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid2}/turns/${taskId2}` && method === 'GET') {
+      rewardPolls += 1;
+      if (rewardPolls === 1) {
+        return Response.json({
+          id: taskId2,
+          state: 'waiting_confirmation',
+          code: null,
+          conversation_revision: 5,
+          messages: [],
+          pending_confirmation: {
+            id: pendingId2,
+            operation: 'claim_task_reward',
+            arguments: { task: 'weekly_upload' },
+            expires_at: '2099-01-01T00:00:00Z',
+          },
+          client_calls: [],
+          notice: null,
+        });
+      }
+      return Response.json({
+        id: taskId2,
+        state: 'done',
+        code: null,
+        conversation_revision: 6,
+        messages: [],
+        pending_confirmation: null,
+        client_calls: [],
+        notice: null,
       });
     }
     if (pathname === `/api/v1/me/assistant/action-requests/${pendingId2}/confirmations`) {
@@ -1242,7 +1368,7 @@ test('session handles confirmed interact_page, confirmed server write, transient
       });
       return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }
-    throw new Error(`Unexpected fetch in claim_task_reward test: ${pathname}`);
+    throw new Error(`Unexpected fetch in claim_task_reward test: ${method} ${pathname}`);
   });
 
   const session2 = createAssistantSession('tok-flow', '301', {
@@ -1255,14 +1381,95 @@ test('session handles confirmed interact_page, confirmed server write, transient
     await session2.resume();
     assert.equal(session2.getSnapshot().task?.pending_id, pendingId2);
     await session2.decide('confirm');
-    assert.equal(rewardPolls, 1);
+    assert.equal(rewardPolls, 2);
     assert.equal(session2.getSnapshot().error, '', 'confirmed server write does not show empty-reply error');
     assert.equal(session2.getSnapshot().status, '已完成 领取任务奖励（每周上传）');
   } finally {
     session2.dispose();
   }
 
-  // 4. send() clears composer attachments immediately (no duplicate thumbnail), and reload with imageCount blocks retry.
+  // 4. Failed turn surfaces backend `turn.notice` instead of generic fallback copy.
+  const cidFail = T(350);
+  const taskFail = T(351);
+  env.setFetch(async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (pathname === '/api/v1/me/assistant/runtime') {
+      return Response.json({ model_configured: true, quota: quotaPayload });
+    }
+    if (pathname === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
+      return Response.json({
+        conversations: [{ id: cidFail, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 1 }],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidFail}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cidFail, revision: 1 },
+        messages: [],
+        active_turns: [],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidFail}/turns` && method === 'POST') {
+      return Response.json(
+        {
+          id: taskFail,
+          state: 'queued',
+          code: null,
+          conversation_revision: 2,
+          messages: [],
+          pending_confirmation: null,
+          client_calls: [],
+          notice: null,
+        },
+        { status: 202 },
+      );
+    }
+    if (pathname === `/api/v1/me/assistant/tasks/${taskFail}/events`) {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"type":"failed"}\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidFail}/turns/${taskFail}` && method === 'GET') {
+      return Response.json({
+        id: taskFail,
+        state: 'failed',
+        code: 'COMPACTION_FAILED',
+        conversation_revision: 3,
+        messages: [],
+        pending_confirmation: null,
+        client_calls: [],
+        notice: '对话上下文压缩失败，本次未扣除额度，请稍后重试',
+      });
+    }
+    throw new Error(`Unexpected fetch in failed-notice test: ${method} ${pathname}`);
+  });
+  const sessionFail = createAssistantSession('tok-flow', '351', {
+    active: () => true,
+    navigate: async () => {},
+  });
+  try {
+    sessionFail.setActive(true);
+    await sessionFail.restore();
+    sessionFail.setDraft('长对话测试');
+    await sessionFail.send();
+    assert.equal(
+      sessionFail.getSnapshot().error,
+      '对话上下文压缩失败，本次未扣除额度，请稍后重试',
+      'surfaces exact backend notice on failed turn',
+    );
+  } finally {
+    sessionFail.dispose();
+  }
+
+  // 5. send() clears composer attachments immediately (no duplicate thumbnail), and reload with imageCount blocks retry.
+  const cid3 = T(400);
   const fakeAttachment = {
     id: 'att-1',
     payload: { mime_type: 'image/webp', data: 'UklGRg==', width: 64, height: 64 },
@@ -1271,18 +1478,31 @@ test('session handles confirmed interact_page, confirmed server write, transient
     name: 'pony.webp',
   };
   let seenAttachmentsDuringSend = null;
-  env.setFetch(async (input) => {
+  env.setFetch(async (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;
     const pathname = new URL(url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
     if (pathname === '/api/v1/me/assistant/runtime') {
       return Response.json({ model_configured: true, quota: quotaPayload });
     }
     if (pathname === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
-    if (pathname === '/api/v1/me/assistant/state') return Response.json({ messages: [], tasks: [], client_calls: [] });
-    if (pathname === '/api/v1/me/assistant/chat') {
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
+      return Response.json({
+        conversations: [{ id: cid3, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 0 }],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid3}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cid3, revision: 0 },
+        messages: [],
+        active_turns: [],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid3}/turns` && method === 'POST') {
       throw new TypeError('network down');
     }
-    throw new Error(`Unexpected fetch in attachment test: ${pathname}`);
+    throw new Error(`Unexpected fetch in attachment test: ${method} ${pathname}`);
   });
 
   const session3 = createAssistantSession('tok-flow', '401', {
@@ -1330,7 +1550,8 @@ test('session handles confirmed interact_page, confirmed server write, transient
     reloaded.dispose();
   }
 
-  // 5. cancel() during runActions() does not reconnect SSE or show an error banner on 409 TURN_NOT_RUNNING.
+  // 6. cancel() during runActions() does not reconnect SSE or show an error banner on 409 TURN_NOT_RUNNING.
+  const cid5 = T(500);
   const taskId5 = T(501);
   const callId5 = T(502);
   const claimStarted = deferred();
@@ -1340,11 +1561,39 @@ test('session handles confirmed interact_page, confirmed server write, transient
   env.setFetch(async (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;
     const pathname = new URL(url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
     if (pathname === '/api/v1/me/assistant/runtime') {
       return Response.json({ model_configured: true, quota: quotaPayload });
     }
     if (pathname === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
-    if (pathname === '/api/v1/me/assistant/chat') return Response.json({ success: true, task_id: taskId5 });
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
+      return Response.json({
+        conversations: [{ id: cid5, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 1 }],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid5}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cid5, revision: 1 },
+        messages: [],
+        active_turns: [],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid5}/turns` && method === 'POST') {
+      return Response.json(
+        {
+          id: taskId5,
+          state: 'queued',
+          code: null,
+          conversation_revision: 2,
+          messages: [],
+          pending_confirmation: null,
+          client_calls: [],
+          notice: null,
+        },
+        { status: 202 },
+      );
+    }
     if (pathname === `/api/v1/me/assistant/tasks/${taskId5}/events`) {
       sseOpens += 1;
       const stream = new ReadableStream({
@@ -1355,26 +1604,26 @@ test('session handles confirmed interact_page, confirmed server write, transient
       });
       return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     }
-    if (pathname === '/api/v1/me/assistant/state') {
-      const body = init.body ? JSON.parse(String(init.body)) : {};
-      if (!body.task_id) return Response.json({ messages: [], tasks: [], client_calls: [] });
+    if (pathname === `/api/v1/me/assistant/conversations/${cid5}/turns/${taskId5}` && method === 'GET') {
       return Response.json({
-        task: {
-          id: taskId5,
-          status: 'running',
-          result: { reply: '', thinking: '', ok: false },
-          client_calls: [
-            {
-              id: callId5,
-              task_id: taskId5,
-              operation: 'get_page_controls',
-              arguments: {},
-              request: { observe: true },
-              risk: 'read',
-              created_at: '2026-11-29T00:00:00Z',
-            },
-          ],
-        },
+        id: taskId5,
+        state: 'running',
+        code: null,
+        conversation_revision: 2,
+        messages: [],
+        pending_confirmation: null,
+        client_calls: [
+          {
+            id: callId5,
+            task_id: taskId5,
+            operation: 'get_page_controls',
+            arguments: {},
+            request: { observe: true },
+            risk: 'read',
+            created_at: '2026-11-29T00:00:00Z',
+          },
+        ],
+        notice: null,
       });
     }
     if (pathname === '/api/v1/me/assistant/api-claims') {
@@ -1388,10 +1637,19 @@ test('session handles confirmed interact_page, confirmed server write, transient
         { status: 409 },
       );
     }
-    if (pathname === '/api/v1/me/assistant/tasks/cancellation') {
-      return Response.json({ success: true, status: 'cancelled', quota: quotaPayload });
+    if (pathname === `/api/v1/me/assistant/conversations/${cid5}/turns/${taskId5}/cancellation` && method === 'POST') {
+      return Response.json({
+        id: taskId5,
+        state: 'cancelled',
+        code: 'USER_CANCELLED',
+        conversation_revision: 3,
+        messages: [],
+        pending_confirmation: null,
+        client_calls: [],
+        notice: null,
+      });
     }
-    throw new Error(`Unexpected fetch in cancel-during-action test: ${pathname}`);
+    throw new Error(`Unexpected fetch in cancel-during-action test: ${method} ${pathname}`);
   });
 
   const session5 = createAssistantSession('tok-flow', '501', {
@@ -1567,4 +1825,272 @@ test('P5-O3: assistant session merges stored approvals before saving', () => {
     readRepoFile('lib/assistant/session.ts'),
     /approvals = parseApprovals\(readJournalText\(accountId, 'approved-tasks'\)\)\.filter/,
   );
+});
+
+test('SSE parser handles compacting events and optional sync.compacting snapshot', async () => {
+  const { createSseParser } = await import('@/lib/api/assistant.ts');
+  const received = [];
+  const parser = createSseParser((event) => received.push(event));
+  parser.push('data: {"type":"compacting","active":true,"attempt":1,"max_attempts":3}\n\n');
+  parser.push('data: {"type":"compacting","active":true,"attempt":2,"max_attempts":3}\n\n');
+  parser.push('data: {"type":"compacting","active":false}\n\n');
+  parser.push('data: {"type":"sync","compacting":{"active":true,"attempt":2,"max_attempts":3}}\n\n');
+  parser.push('data: {"type":"sync","compacting":null}\n\n');
+  parser.push('data: {"type":"sync"}\n\n');
+  parser.finish();
+
+  assert.deepEqual(received, [
+    { type: 'compacting', active: true, attempt: 1, max_attempts: 3 },
+    { type: 'compacting', active: true, attempt: 2, max_attempts: 3 },
+    { type: 'compacting', active: false },
+    { type: 'sync', compacting: { attempt: 2, maxAttempts: 3 } },
+    { type: 'sync', compacting: null },
+    { type: 'sync' },
+  ]);
+});
+
+test('session tracks live compacting attempts, sync reconnect hydration, and clears cleanly on finish/delta', async () => {
+  const { writeUserInfo } = await import('@/lib/hooks.ts');
+  const { compactingStatusText, createAssistantSession, REPLYING_STATUS, THINKING_STATUS } =
+    await import('@/lib/assistant/session.ts');
+  writeUserInfo({ token: 'tok-compact', csrfToken: 'csrf-compact' });
+
+  assert.equal(compactingStatusText({ attempt: 1, maxAttempts: 3 }), '正在压缩历史上下文…');
+  assert.equal(compactingStatusText({ attempt: 2, maxAttempts: 3 }), '正在压缩历史上下文（第 2/3 次重试）…');
+
+  const cid = T(600);
+  const taskId = T(601);
+  const msgId = T(602);
+  const quotaPayload = {
+    enabled: true,
+    user_enabled: true,
+    revision: 1,
+    config_revision: 1,
+    daily_points: 10,
+    points_per_coin: 5,
+    daily_remaining: 10,
+    purchased_remaining: 0,
+    remaining: 10,
+    reserved: 0,
+    coins: 20,
+  };
+
+  let sseController = null;
+  const sseConnected = deferred();
+  let turnFinished = false;
+
+  env.setFetch(async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (pathname === '/api/v1/me/assistant/runtime') {
+      return Response.json({ model_configured: true, quota: quotaPayload });
+    }
+    if (pathname === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
+      return Response.json({
+        conversations: [{ id: cid, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 1 }],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cid, revision: 1 },
+        messages: [],
+        active_turns: [{ id: taskId, state: 'running', request_id: T(603), created_at: '2026-12-05T07:00:00Z' }],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/tasks/${taskId}/events`) {
+      const stream = new ReadableStream({
+        start(controller) {
+          sseController = controller;
+          sseConnected.resolve();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid}/turns/${taskId}` && method === 'GET') {
+      return Response.json({
+        id: taskId,
+        state: turnFinished ? 'done' : 'running',
+        code: null,
+        conversation_revision: turnFinished ? 2 : 1,
+        messages: turnFinished ? [{ id: msgId, sequence: 2, content: '压缩后继续回答', thinking: '' }] : [],
+        pending_confirmation: null,
+        client_calls: [],
+        notice: null,
+      });
+    }
+    throw new Error(`Unexpected fetch in compacting test: ${method} ${pathname}`);
+  });
+
+  const encoder = new TextEncoder();
+  const pushSse = (obj) => sseController.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+  const waitTick = () => new Promise((r) => setTimeout(r, 15));
+
+  const session = createAssistantSession('tok-compact', '601', {
+    active: () => true,
+    navigate: async () => {},
+  });
+  try {
+    session.setActive(true);
+    await session.restore();
+    await sseConnected.promise;
+
+    // 1. Reconnect sync hydrates active mid-compaction state.
+    pushSse({ type: 'sync', compacting: { active: true, attempt: 1, max_attempts: 3 } });
+    await waitTick();
+    assert.deepEqual(session.getSnapshot().compacting, { attempt: 1, maxAttempts: 3 });
+    assert.equal(session.getSnapshot().status, '正在压缩历史上下文…');
+
+    // 2. Retry event increments attempt and updates copy cleanly.
+    pushSse({ type: 'compacting', active: true, attempt: 2, max_attempts: 3 });
+    await waitTick();
+    assert.deepEqual(session.getSnapshot().compacting, { attempt: 2, maxAttempts: 3 });
+    assert.equal(session.getSnapshot().status, '正在压缩历史上下文（第 2/3 次重试）…');
+
+    // 3. Explicit active:false clears compacting and restores thinking status.
+    pushSse({ type: 'compacting', active: false });
+    await waitTick();
+    assert.equal(session.getSnapshot().compacting, null);
+    assert.equal(session.getSnapshot().status, THINKING_STATUS);
+
+    // 4. Starting compaction again then receiving a delta clears compacting immediately.
+    pushSse({ type: 'compacting', active: true, attempt: 1, max_attempts: 3 });
+    await waitTick();
+    assert.deepEqual(session.getSnapshot().compacting, { attempt: 1, maxAttempts: 3 });
+    pushSse({ type: 'delta', text: '压缩后继续回答' });
+    await waitTick();
+    assert.equal(session.getSnapshot().compacting, null);
+    assert.equal(session.getSnapshot().status, REPLYING_STATUS);
+
+    // 5. Done settles cleanly with compacting cleared.
+    turnFinished = true;
+    pushSse({ type: 'done', reply: '压缩后继续回答', thinking: '' });
+    sseController.close();
+    for (let i = 0; i < 30; i += 1) {
+      if (session.getSnapshot().task === null) break;
+      await waitTick();
+    }
+    assert.equal(session.getSnapshot().compacting, null);
+    assert.equal(session.getSnapshot().messages.at(-1)?.content, '压缩后继续回答');
+  } finally {
+    session.dispose();
+  }
+});
+
+test('streamPacer smooths bursts adaptively, preserves UTF-16 graphemes & atomic delimiters, flushes instantly, and honors reduced motion', async () => {
+  const { computeDrainTarget, createStreamPacer, takeSafePrefix } = await import('@/lib/assistant/streamPacer.ts');
+
+  // 1. UTF-16 surrogate pairs, ZWJ emoji clusters, flags, combining marks, and skin tones stay intact.
+  const emojiText = '🦄✨👨‍👩‍👧‍👦🇨🇳e\u0301👋🏽你好';
+  let cursor = emojiText;
+  const parts = [];
+  while (cursor.length > 0) {
+    const { head, rest } = takeSafePrefix(cursor, 1);
+    assert.ok(head.length > 0);
+    /* Verify no lone surrogate code unit in any emitted slice. */
+    assert.equal(/[\uD800-\uDFFF]/.test(head.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')), false);
+    parts.push(head);
+    cursor = rest;
+  }
+  assert.deepEqual(parts, ['🦄', '✨', '👨‍👩‍👧‍👦', '🇨🇳', 'e\u0301', '👋🏽', '你', '好']);
+  assert.equal(parts.join(''), emojiText);
+
+  // 2. Atomic Markdown / `||` delimiter pairs are not split across frames.
+  assert.equal(takeSafePrefix('你好||世界', 3).head, '你好||');
+  assert.equal(takeSafePrefix('这是**重点**', 3).head, '这是**');
+  assert.equal(takeSafePrefix('前```js', 2).head, '前```');
+
+  // 3. Adaptive catch-up scales proportionally for large bursts vs small queues.
+  const smallRate = computeDrainTarget(6, 16.67);
+  const largeRate = computeDrainTarget(240, 16.67);
+  assert.ok(smallRate >= 2 && smallRate <= 3, `gentle baseline rate: ${smallRate}`);
+  assert.ok(largeRate > smallRate * 5, `large backlog accelerates proportionally: ${largeRate}`);
+
+  // 4. Multi-frame burst smoothing with deterministic rAF driver.
+  let frameId = 0;
+  const frames = new Map();
+  const emitted = [];
+  let reduced = false;
+  const pacer = createStreamPacer({
+    onEmit: (kind, chunk) => emitted.push([kind, chunk]),
+    isReducedMotion: () => reduced,
+    isDocumentHidden: () => false,
+    requestFrame: (cb) => {
+      const id = ++frameId;
+      frames.set(id, cb);
+      return id;
+    },
+    cancelFrame: (id) => frames.delete(id),
+  });
+
+  const runNextFrame = (ts) => {
+    const first = frames.entries().next();
+    if (first.done) return false;
+    const [id, cb] = first.value;
+    frames.delete(id);
+    cb(ts);
+    return true;
+  };
+
+  const burst = '这是一段来自网关的突发长文本，用于验证流式输出不会一次性整段跳出来而是平滑逐帧展示。';
+  pacer.push('delta', burst);
+  assert.equal(emitted.length, 0, 'waits for animation frame');
+  assert.equal(pacer.hasPending(), true);
+
+  let ticks = 0;
+  let now = 0;
+  while (runNextFrame(now) && ticks < 60) {
+    ticks += 1;
+    now += 16.67;
+  }
+  assert.ok(ticks > 3, `burst drains smoothly over multiple frames (got ${ticks})`);
+  assert.equal(
+    emitted.map(([, chunk]) => chunk).join(''),
+    burst,
+    'concatenated paced chunks match original text exactly',
+  );
+  assert.equal(pacer.hasPending(), false);
+
+  // 5. Instant flush on done/tool/kind switch preserves strict ordering.
+  emitted.length = 0;
+  pacer.push('thinking', '先思考步骤一再思考步骤二');
+  pacer.push('delta', '这是正文回复');
+  assert.deepEqual(emitted, [['thinking', '先思考步骤一再思考步骤二']], 'kind switch flushes prior thinking first');
+  pacer.flush();
+  assert.deepEqual(emitted, [
+    ['thinking', '先思考步骤一再思考步骤二'],
+    ['delta', '这是正文回复'],
+  ]);
+
+  // 6. clear() drops queued text cleanly (used on reset/sync).
+  emitted.length = 0;
+  pacer.push('delta', '会被重置的残留文本');
+  pacer.clear();
+  assert.equal(pacer.hasPending(), false);
+  assert.equal(frames.size, 0);
+  assert.equal(emitted.length, 0);
+
+  // 7. Reduced motion bypasses per-frame pacing and flushes whole burst at once.
+  reduced = true;
+  const timers = [];
+  const reducedEmitted = [];
+  const reducedPacer = createStreamPacer({
+    onEmit: (kind, chunk) => reducedEmitted.push([kind, chunk]),
+    isReducedMotion: () => true,
+    isDocumentHidden: () => false,
+    requestFrame: () => {
+      throw new Error('reduced motion must not pace via rAF');
+    },
+    setTimer: (cb) => {
+      timers.push(cb);
+      return timers.length;
+    },
+    clearTimer: () => {},
+  });
+  reducedPacer.push('delta', burst);
+  assert.equal(timers.length, 1);
+  timers[0]();
+  assert.deepEqual(reducedEmitted, [['delta', burst]], 'reduced motion delivers whole burst without pacing');
 });

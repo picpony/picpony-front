@@ -1,7 +1,7 @@
 export type JsonObject = Record<string, unknown>;
 export type PermissionMode = 'default' | 'full';
 export type AssistantImageMime = 'image/jpeg' | 'image/png' | 'image/webp';
-/** One compressed image attached to `POST /me/assistant/chat`. */
+/** One compressed image attached to `POST /me/assistant/conversations/{id}/turns`. */
 export interface AssistantImageInput {
   mime_type: AssistantImageMime;
   /** Pure base64 without any `data:<mime>;base64,` prefix. */
@@ -67,10 +67,10 @@ export interface AssistantMessage {
   thinking?: string;
   /** Tool calls this page saw for the reply; the persisted history does not carry them. */
   tools?: AssistantLiveTool[];
-  /** Attached images (live session previews or lightweight metadata returned by `state`). */
+  /** Attached images (live session previews or lightweight metadata returned by conversation messages). */
   images?: AssistantMessageImage[];
 }
-/** `assistant_pending_actions` as `run-task` returns it: one write waiting for the user's decision. */
+/** `assistant_pending_actions` as the native turn projection returns it: one write waiting for the user's decision. */
 export interface AssistantPending {
   id: string;
   operation: string;
@@ -79,9 +79,9 @@ export interface AssistantPending {
 }
 /**
  * One call the server issued for this client and that still waits for its receipt
- * (`assistant_actions::issued_calls`): listed by `state` (in `task.client_calls` with a task id,
- * top-level `client_calls` without) and by the native turn projection. `arguments` are the model's
- * already server-validated arguments; `request` is the envelope `api-claims` answers too.
+ * (`assistant_actions::issued_calls`): listed on conversation messages and on the native turn
+ * projection. `arguments` are the model's already server-validated arguments; `request` is the
+ * envelope `api-claims` answers too.
  */
 export interface AssistantClientCall {
   id: string;
@@ -92,13 +92,25 @@ export interface AssistantClientCall {
   risk: string;
   created_at: string;
 }
-/** One turn, as `state {task_id}` reports it. */
+/** One persisted assistant message returned on a native turn projection. */
+export interface AssistantTurnMessage {
+  id: string;
+  content: string;
+  thinking: string;
+}
+/** One turn, as `GET /me/assistant/conversations/{cid}/turns/{tid}` reports it. */
 export interface AssistantTaskPoll {
   id: string;
   status: string;
+  code: string;
+  conversation_revision: number;
   reply: string;
+  message_id: string;
   thinking: string;
+  messages: AssistantTurnMessage[];
   ok: boolean;
+  notice: string;
+  pending_confirmation: AssistantPending | null;
   client_calls: AssistantClientCall[];
 }
 /** One tool the model asked for, as the live turn stream reports it. */
@@ -108,13 +120,21 @@ export interface AssistantLiveTool {
   arguments: JsonObject;
   ok?: boolean;
 }
+/** Live context-compaction progress reported on the turn's SSE stream. */
+export interface AssistantCompactingState {
+  attempt: number;
+  maxAttempts: number;
+}
 /**
  * One event on `GET /me/assistant/tasks/{id}/events`. The stream is cosmetic: the persisted
- * reply still arrives through `state`, so a dropped connection only costs the live view.
- * `reset` starts a provider attempt or a tool round; `paused` parks the stream for a decision.
+ * reply still arrives through the turn projection, so a dropped connection only costs the live view.
+ * `reset` starts a provider attempt or a tool round; `paused` parks the stream for a decision;
+ * `compacting` tracks live context compaction before model generation begins.
  */
 export type AssistantStreamEvent =
-  | { type: 'sync' }
+  | { type: 'sync'; compacting?: AssistantCompactingState | null }
+  | { type: 'compacting'; active: true; attempt: number; max_attempts: number }
+  | { type: 'compacting'; active: false }
   | { type: 'reset' }
   | { type: 'thinking'; text: string }
   | { type: 'delta'; text: string }
@@ -132,12 +152,14 @@ export interface AssistantTask {
   confirmed: boolean;
 }
 export interface AssistantState {
+  conversation_id: string;
+  revision: number;
   messages: AssistantMessage[];
   tasks: { id: string; status: string }[];
   client_calls: AssistantClientCall[];
 }
 
-/** The legacy chat bridge's limit (`assistant_legacy::chat`). */
+/** Composer character limit (well within the backend's 4000-character prompt cap). */
 export const MAX_MESSAGE = 2000;
 export const MAX_CHAT_IMAGES = 4;
 /** Hard raw decoded ceiling per client-compressed image (comfortably under backend's 1 MiB cap). */
@@ -213,10 +235,76 @@ function parseMessageImages(raw: unknown): AssistantMessageImage[] | undefined {
   return out.length ? out : undefined;
 }
 
-/** `state {}`: `{messages:[{id,role,content,thinking,images,created_at}], tasks:[{id,status}], client_calls}` — ordered by the backend. */
+function parsePendingConfirmation(raw: unknown): AssistantPending | null {
+  const rec = obj(raw);
+  const id = uuid(rec.id);
+  const operation = str(rec.operation, 80);
+  if (!id || !operation) return null;
+  return {
+    id,
+    operation,
+    arguments: obj(rec.arguments),
+    expires_at: str(rec.expires_at, 64),
+  };
+}
+
+/** `GET /me/assistant/conversations/{cid}/turns/{tid}` projection. */
+export function parseTurnProjection(raw: JsonObject): AssistantTaskPoll {
+  const id = uuid(raw.id);
+  const status = str(raw.state, 64);
+  const code = str(raw.code, 128);
+  const revision =
+    typeof raw.conversation_revision === 'number' && Number.isSafeInteger(raw.conversation_revision)
+      ? raw.conversation_revision
+      : 0;
+  const rawMessages = Array.isArray(raw.messages) ? raw.messages : [];
+  const messages: AssistantTurnMessage[] = rawMessages.flatMap((item) => {
+    const rec = obj(item);
+    const content = str(rec.content);
+    const thinking = str(rec.thinking, MAX_THINKING);
+    if (!content && !thinking) return [];
+    return [
+      {
+        id: uuid(rec.id) || str(rec.id, 128),
+        content,
+        thinking,
+      },
+    ];
+  });
+  const last = messages[messages.length - 1];
+  const combinedThinking = messages
+    .map((m) => m.thinking.trim())
+    .filter(Boolean)
+    .join('\n\n')
+    .slice(0, MAX_THINKING);
+  const clientCalls = Array.isArray(raw.client_calls) ? (raw.client_calls as AssistantClientCall[]) : [];
+  return {
+    id,
+    status,
+    code,
+    conversation_revision: revision,
+    reply: last?.content ?? '',
+    message_id: last?.id ?? '',
+    thinking: combinedThinking,
+    messages,
+    ok: status === 'done',
+    notice: str(raw.notice, 1000),
+    pending_confirmation: parsePendingConfirmation(raw.pending_confirmation),
+    client_calls: clientCalls,
+  };
+}
+
+/** `GET /me/assistant/conversations/{cid}/messages`: `{conversation, messages, active_turns, client_calls}`. */
 export function parseState(raw: JsonObject): AssistantState {
+  const conversation = obj(raw.conversation);
+  const conversation_id = uuid(conversation.id);
+  const revision =
+    typeof conversation.revision === 'number' && Number.isSafeInteger(conversation.revision)
+      ? conversation.revision
+      : 0;
+  const rawMessages = Array.isArray(raw.messages) ? raw.messages : [];
   const messages = (
-    raw.messages as { id: string; role: string; content: string; thinking?: unknown; images?: unknown }[]
+    rawMessages as { id: string; role: string; content: string; thinking?: unknown; images?: unknown }[]
   )
     .slice(-MAX_HISTORY)
     .flatMap((m) => {
@@ -232,11 +320,14 @@ export function parseState(raw: JsonObject): AssistantState {
       if (images) entry.images = images;
       return [entry];
     });
-  const tasks = (raw.tasks as { id: string; status: string }[]).map((t) => ({
-    id: t.id,
-    status: t.status,
-  }));
-  return { messages, tasks, client_calls: raw.client_calls as AssistantClientCall[] };
+  const rawActiveTurns = Array.isArray(raw.active_turns) ? raw.active_turns : [];
+  const tasks = (rawActiveTurns as { id: string; state: string }[]).flatMap((t) => {
+    const id = uuid(t.id) || str(t.id, 128);
+    const status = str(t.state, 64);
+    return id && status ? [{ id, status }] : [];
+  });
+  const client_calls = Array.isArray(raw.client_calls) ? (raw.client_calls as AssistantClientCall[]) : [];
+  return { conversation_id, revision, messages, tasks, client_calls };
 }
 
 /**

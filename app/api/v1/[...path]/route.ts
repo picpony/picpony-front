@@ -67,10 +67,10 @@ const BODY_STALLED = 'request body stalled';
  * `BODY_IDLE_MS`) and carry the client's declared `Content-Length` upstream instead.
  */
 const BUFFERED_BODY_MAX = 1024 * 1024;
-/** Assistant multimodal chat carries up to 4 compressed base64 images (backend limit 6 MiB);
+/** Assistant multimodal turns carry up to 4 compressed base64 images (backend limit 6 MiB);
  *  buffer it whole with an explicit Content-Length so WAFs never block it as chunked JSON. */
 const ASSISTANT_CHAT_BODY_MAX = 6 * 1024 * 1024;
-const ASSISTANT_CHAT_PATH = /^\/me\/assistant\/(?:chat|conversations\/[^/]+\/turns)$/;
+const ASSISTANT_CHAT_PATH = /^\/me\/assistant\/conversations\/[^/]+\/turns$/;
 const BODY_TOO_LARGE = 'request body too large';
 
 /** Admin writes that change what the public site status (`GET /bootstrap`) answers. */
@@ -456,7 +456,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   responseHeaders.set('X-Content-Type-Options', 'nosniff');
   responseHeaders.set('Content-Security-Policy', SANDBOX_CSP);
   responseHeaders.set('X-Robots-Tag', 'noindex, nofollow');
-  if (eventStream && upstream.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
+  if (upstream.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
     /* The body is already streamed through; keep proxies from collecting it first. */
     responseHeaders.set('Cache-Control', 'no-cache, no-store, no-transform');
     responseHeaders.set('X-Accel-Buffering', 'no');

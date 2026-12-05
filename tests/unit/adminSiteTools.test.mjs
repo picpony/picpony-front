@@ -24,7 +24,6 @@ const provider = {
   api_key: '',
   timeout_seconds: '15',
   max_tokens_k: '8',
-  temperature: '0',
   thinking: 'off',
   system_prompt: '温柔地回答',
   enabled: true,
@@ -128,8 +127,7 @@ test('numeric settings reject blank, fractions, exponent notation and unsafe val
     }).daily_points,
     0,
   );
-  assert.equal(model.providerPayload(provider).temperature, 0);
-  assert.equal(model.providerPayload({ ...provider, temperature: '' }).temperature, null);
+  assert.equal('temperature' in model.providerPayload(provider), false);
   assert.equal(model.providerPayload({ ...provider, timeout_seconds: '180' }).timeout_ms, 180_000);
   assert.equal(model.providerPayload({ ...provider, max_tokens_k: '512' }).max_tokens, 524_288);
   assert.equal(model.providerPayload({ ...provider, enabled: false, model: '' }).model, '');
@@ -141,11 +139,9 @@ test('numeric settings reject blank, fractions, exponent notation and unsafe val
     base_url: 'https://generativelanguage.googleapis.com/v1beta',
     model: 'gemini-2.5-pro',
     thinking: 'xhigh',
-    temperature: '',
   });
   assert.equal(geminiDraft.provider_type, 'gemini');
   assert.equal(geminiDraft.thinking, 'xhigh');
-  assert.equal(geminiDraft.temperature, null);
   assert.equal(model.normalizeThinking('gemini', 'minimum'), 'minimal');
   assert.equal(
     model.providerPayload({
@@ -172,7 +168,6 @@ test('numeric settings reject blank, fractions, exponent notation and unsafe val
     ['timeout_seconds', '181'],
     ['max_tokens_k', '0'],
     ['max_tokens_k', '513'],
-    ['temperature', '2.1'],
   ])
     assert.throws(() => model.providerPayload({ ...provider, [key]: val }));
   const roundtrip = model.providerValues({
@@ -182,7 +177,6 @@ test('numeric settings reject blank, fractions, exponent notation and unsafe val
     model: 'gemini-2.5-flash',
     timeout_ms: 180_000,
     max_tokens: 524_288,
-    temperature: null,
     thinking: 'minimal',
     system_prompt: '',
     enabled: true,
@@ -191,8 +185,142 @@ test('numeric settings reject blank, fractions, exponent notation and unsafe val
   });
   assert.equal(roundtrip.timeout_seconds, '180');
   assert.equal(roundtrip.max_tokens_k, '512');
-  assert.equal(roundtrip.temperature, '');
+  assert.equal('temperature' in roundtrip, false);
   assert.equal(roundtrip.thinking, 'minimal');
+});
+
+test('assistant harness config validates rounds, turn/char thresholds, nullable compaction provider, and wire contract', async () => {
+  const providerA = '11111111-1111-4111-8111-111111111111';
+  const deletedId = '22222222-2222-4222-8222-222222222222';
+  const choices = [
+    { id: providerA, name: '压缩专用', model: 'deepseek-chat', enabled: true, has_key: true, key_available: true },
+  ];
+
+  assert.deepEqual(
+    plain(
+      model.harnessPayload(
+        {
+          model_rounds_per_run: '8',
+          context_max_turns: '12',
+          context_max_chars: '',
+          compaction_provider_id: '',
+        },
+        choices,
+      ),
+    ),
+    {
+      model_rounds_per_run: 8,
+      context_max_turns: 12,
+      context_max_chars: null,
+      compaction_provider_id: null,
+    },
+  );
+  assert.deepEqual(
+    plain(
+      model.harnessPayload(
+        {
+          model_rounds_per_run: '20',
+          context_max_turns: '',
+          context_max_chars: '32000',
+          compaction_provider_id: providerA,
+        },
+        choices,
+      ),
+    ),
+    {
+      model_rounds_per_run: 20,
+      context_max_turns: null,
+      context_max_chars: 32000,
+      compaction_provider_id: providerA,
+    },
+  );
+  // Rejects when both turns and chars are blank.
+  assert.throws(() =>
+    model.harnessPayload(
+      { model_rounds_per_run: '8', context_max_turns: '', context_max_chars: '', compaction_provider_id: '' },
+      choices,
+    ),
+  );
+  // Rejects out-of-range numeric bounds and deleted compaction provider.
+  for (const patch of [
+    { model_rounds_per_run: '0' },
+    { model_rounds_per_run: '21' },
+    { context_max_turns: '1' },
+    { context_max_turns: '201' },
+    { context_max_chars: '3999' },
+    { context_max_chars: '500001' },
+    { compaction_provider_id: deletedId },
+  ]) {
+    assert.throws(() =>
+      model.harnessPayload(
+        {
+          model_rounds_per_run: '8',
+          context_max_turns: '12',
+          context_max_chars: '32000',
+          compaction_provider_id: '',
+          ...patch,
+        },
+        choices,
+      ),
+    );
+  }
+  const fieldsWithDeleted = model.harnessFieldsFor(choices, deletedId);
+  const compactionOptions = fieldsWithDeleted.find((f) => f.key === 'compaction_provider_id').options;
+  assert.equal(compactionOptions[0].value, '');
+  assert.ok(compactionOptions.some((o) => o.value === deletedId));
+  assert.equal(model.compactionStatusSummary('provider_disabled').tone, 'warning');
+  assert.equal(model.compactionStatusSummary('ready', '压缩专用', 'deepseek-chat').tone, 'neutral');
+
+  const wire = {
+    revision: 4,
+    model_rounds_per_run: 8,
+    max_cumulative_rounds: 24,
+    context_max_turns: 16,
+    context_max_chars: 48000,
+    compaction_provider_id: providerA,
+    compaction_provider_name: '压缩专用',
+    compaction_provider_model: 'deepseek-chat',
+    compaction_ready: true,
+    compaction_status: 'ready',
+    updated_at: '2026-12-05T07:00:00Z',
+  };
+  const f = fixture(() => wire);
+  const read = await f.api.readAssistantHarnessConfig('fixture-token');
+  assert.equal(f.calls[0].method, 'GET');
+  assert.equal(f.calls[0].path, '/admin/assistant/harness-config');
+  assert.equal(read.revision, 4);
+  assert.equal(read.maxCumulativeRounds, 24);
+  assert.equal(read.compactionProviderId, providerA);
+  assert.equal(read.compactionStatus, 'ready');
+  assert.deepEqual(plain(read.values), {
+    model_rounds_per_run: '8',
+    context_max_turns: '16',
+    context_max_chars: '48000',
+    compaction_provider_id: providerA,
+  });
+
+  const saved = await f.api.saveAssistantHarnessConfig(
+    'fixture-token',
+    4,
+    {
+      model_rounds_per_run: '10',
+      context_max_turns: '16',
+      context_max_chars: '',
+      compaction_provider_id: '',
+    },
+    choices,
+  );
+  assert.equal(f.calls[1].write, true);
+  assert.equal(f.calls[1].method, 'PUT');
+  assert.equal(f.calls[1].path, '/admin/assistant/harness-config');
+  assert.deepEqual(plain(f.calls[1].options.json), {
+    expected_revision: 4,
+    model_rounds_per_run: 10,
+    context_max_turns: 16,
+    context_max_chars: null,
+    compaction_provider_id: null,
+  });
+  assert.equal(saved.revision, 4);
 });
 test('URL, origin, IP and date validation fails before submitting any setting', () => {
   for (const s of [

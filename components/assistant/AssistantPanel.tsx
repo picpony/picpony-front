@@ -2,6 +2,7 @@
 
 import {
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -61,7 +62,12 @@ import { useSession, useMediaQuery, readToken, updateUserInfo } from '@/lib/hook
 import { MEDIA } from '@/lib/constants';
 import { formatExactCount } from '@/lib/format';
 import { motionTier } from '@/lib/appearance';
-import { createAssistantSession, REPLYING_STATUS, THINKING_STATUS } from '@/lib/assistant/session';
+import {
+  compactingStatusText,
+  createAssistantSession,
+  REPLYING_STATUS,
+  THINKING_STATUS,
+} from '@/lib/assistant/session';
 import { formatAssistantMarkdown, splitStreamingMarkdown } from '@/lib/assistant/format';
 import {
   compressAssistantImage,
@@ -79,6 +85,7 @@ import {
   MAX_CHAT_IMAGES,
   MAX_MESSAGE,
   type AssistantLiveTool,
+  type AssistantMessage,
   type AssistantMessageImage,
   type AssistantQuota,
 } from '@/lib/assistant/protocol';
@@ -97,7 +104,7 @@ const PicLightbox = dynamic(() => import('@/components/PicLightbox'), { ssr: fal
 /** Matches `/messages` (`ChatComposer`): 48dp single line growing up to 160px before scrolling. */
 const MIN_COMPOSER_HEIGHT = 48;
 const MAX_COMPOSER_HEIGHT = 160;
-/** Show the character counter once a draft approaches the backend's 2000-char cap. */
+/** Show the character counter once a draft approaches the composer's 2000-char cap. */
 const COUNTER_THRESHOLD = Math.floor(MAX_MESSAGE * 0.75);
 /** Number of recent messages shown before expanding full history. */
 const RECENT_MESSAGE_COUNT = 6;
@@ -158,7 +165,7 @@ const MemoizedMarkdownBlock = memo(function MemoizedMarkdownBlock({ content }: {
  * Completed paragraphs/blocks stay memoized so incoming SSE tokens only re-parse the trailing
  * active block instead of re-running remark/rehype over the full reply on every frame.
  */
-function StreamingMarkdown({ content, active }: { content: string; active: boolean }) {
+const StreamingMarkdown = memo(function StreamingMarkdown({ content, active }: { content: string; active: boolean }) {
   const formatted = formatAssistantMarkdown(content, active);
   const { settled, active: tail } = splitStreamingMarkdown(formatted);
   return (
@@ -179,7 +186,107 @@ function StreamingMarkdown({ content, active }: { content: string; active: boole
       ) : null}
     </div>
   );
-}
+});
+
+/**
+ * Memoized completed history message row so 60fps live streaming updates only reconcile the active
+ * trailing block without re-rendering or re-parsing earlier messages in the conversation thread.
+ */
+const MemoizedMessageRow = memo(function MemoizedMessageRow({
+  message,
+  index,
+  startOfRun,
+  endOfRun,
+  busy,
+  isOpen,
+  onPreview,
+  onDelete,
+}: {
+  message: AssistantMessage;
+  index: number;
+  startOfRun: boolean;
+  endOfRun: boolean;
+  busy: boolean;
+  isOpen: boolean;
+  onPreview: (slides: PicLightboxSlide[], index: number) => void;
+  onDelete: (id: string) => void;
+}) {
+  const own = message.role === 'user';
+  const formatted = own ? message.content : formatAssistantMarkdown(message.content);
+  const deleteAction = message.id ? (
+    <IconButton
+      size="sm"
+      variant="danger-quiet"
+      aria-label={`删除第 ${index + 1} 条消息`}
+      disabled={busy}
+      icon={<MdDeleteOutline />}
+      onClick={() => onDelete(message.id)}
+    />
+  ) : null;
+
+  if (own) {
+    const images = message.images;
+    const hasText = Boolean(formatted.trim());
+    const imageOnlyPreview = Boolean(images?.length && !hasText && hasPreviewImages(images));
+    return (
+      <li className={cn('group', index > 0 && (startOfRun ? 'mt-5' : 'mt-0.5'))}>
+        <ChatBubble
+          own
+          attachment={imageOnlyPreview}
+          startOfRun={startOfRun}
+          endOfRun={endOfRun}
+          aside={
+            deleteAction && (
+              <span className="hover-reveal inline-flex transition-opacity spring-fast-effects">{deleteAction}</span>
+            )
+          }
+        >
+          {images?.length ? (
+            hasText ? (
+              <div className="flex flex-col gap-2">
+                <MessageImageGrid images={images} insideBubble onPreview={onPreview} />
+                <span>{formatted}</span>
+              </div>
+            ) : (
+              <MessageImageGrid images={images} insideBubble={false} onPreview={onPreview} />
+            )
+          ) : (
+            formatted
+          )}
+        </ChatBubble>
+      </li>
+    );
+  }
+
+  return (
+    <li className={cn('group flex flex-col', index > 0 && (startOfRun ? 'mt-5' : 'mt-1.5'))}>
+      {startOfRun && <AssistantEyebrow />}
+      <ChatBubble own={false} plain rich startOfRun={startOfRun} endOfRun={endOfRun}>
+        <div className="flex w-full min-w-0 flex-col gap-2.5">
+          {message.thinking && <ThinkingBlock text={message.thinking} paused={!isOpen} />}
+          {message.tools?.length ? (
+            <div className="flex flex-wrap gap-1.5">
+              {message.tools.map((tool) => (
+                <LiveToolRow key={tool.id} tool={tool} />
+              ))}
+            </div>
+          ) : null}
+          {formatted ? (
+            <div className={styles.assistantProse}>
+              <MarkdownRenderer content={formatted} />
+            </div>
+          ) : null}
+        </div>
+      </ChatBubble>
+      {(formatted || deleteAction) && (
+        <div className="hover-reveal mt-1 flex items-center gap-0.5 transition-opacity spring-fast-effects">
+          {formatted && <CopyReplyButton text={formatted} />}
+          {deleteAction}
+        </div>
+      )}
+    </li>
+  );
+});
 
 /** Compact interactive quota summary pill in the top bar; clicking opens the exchange dialog. */
 function QuotaPill({
@@ -526,6 +633,7 @@ function Conversation({
   const interacted = useRef(false);
   const nearEnd = useRef(true);
   const lastScrollTop = useRef(0);
+  const touchStartY = useRef<number | null>(null);
   const programmaticScroll = useRef(false);
   const attached = useRef(false);
 
@@ -541,10 +649,28 @@ function Conversation({
     onClose();
   };
 
-  function openLightbox(slides: PicLightboxSlide[], index: number) {
+  const openLightbox = useCallback((slides: PicLightboxSlide[], index: number) => {
     if (!slides.length) return;
     setLightbox({ slides, index });
-  }
+  }, []);
+
+  const handleDeleteMessage = useCallback(
+    (id: string) => {
+      void (async () => {
+        if (
+          (await confirm({
+            title: '确认删除',
+            message: '确定要删除此条聊天记录吗？',
+            tone: 'danger',
+          })) &&
+          readToken() === token
+        ) {
+          void session.removeMessage(id);
+        }
+      })();
+    },
+    [confirm, session, token],
+  );
 
   function openAssistantSettings() {
     close();
@@ -600,15 +726,18 @@ function Conversation({
     const node = log.current;
     if (!node) return;
     if (nearEnd.current) {
-      programmaticScroll.current = true;
-      node.scrollTop = node.scrollHeight;
-      lastScrollTop.current = node.scrollTop;
-      queueMicrotask(() => {
-        programmaticScroll.current = false;
-      });
+      const remaining = node.scrollHeight - node.scrollTop - node.clientHeight;
+      if (remaining > 1) {
+        programmaticScroll.current = true;
+        node.scrollTop = node.scrollHeight;
+        lastScrollTop.current = node.scrollTop;
+        queueMicrotask(() => {
+          programmaticScroll.current = false;
+        });
+      }
     }
     const nextDivided = node.scrollTop > 2;
-    queueMicrotask(() => setHeaderDivided(nextDivided));
+    queueMicrotask(() => setHeaderDivided((prev) => (prev === nextDivided ? prev : nextDivided)));
   }, [
     isOpen,
     state.messages,
@@ -616,6 +745,7 @@ function Conversation({
     state.pending,
     state.task,
     state.error,
+    state.compacting,
     state.streaming,
     state.tools,
     state.live,
@@ -631,6 +761,8 @@ function Conversation({
     if (!node || !content) return;
     const observer = new ResizeObserver(() => {
       if (!nearEnd.current) return;
+      const remaining = node.scrollHeight - node.scrollTop - node.clientHeight;
+      if (remaining <= 1) return;
       programmaticScroll.current = true;
       node.scrollTop = node.scrollHeight;
       lastScrollTop.current = node.scrollTop;
@@ -898,10 +1030,17 @@ function Conversation({
     !state.error &&
     !state.messages.length &&
     !state.pending &&
+    !state.compacting &&
     !state.live.length &&
     !state.streaming;
   const hasTrailing = Boolean(
-    state.pending || state.live.length > 0 || state.streaming || state.task || state.receipts.length > 0 || state.error,
+    state.pending ||
+    state.compacting ||
+    state.live.length > 0 ||
+    state.streaming ||
+    state.task ||
+    state.receipts.length > 0 ||
+    state.error,
   );
   const isWelcome = !isThreadLoading && state.available && !messages.length && !hasTrailing;
   const isUnavailable = !isThreadLoading && state.ready && !state.available;
@@ -976,111 +1115,29 @@ function Conversation({
         </div>
       )}
       <ol aria-label={history ? '全部聊天记录' : '最近对话'}>
-        {messages.map((message, index) => {
-          const own = message.role === 'user';
-          const startOfRun = index === 0 || messages[index - 1].role !== message.role;
-          const endOfRun = index === messages.length - 1 || messages[index + 1].role !== message.role;
-          const formatted = own ? message.content : formatAssistantMarkdown(message.content);
-          const deleteAction = message.id ? (
-            <IconButton
-              size="sm"
-              variant="danger-quiet"
-              aria-label={`删除第 ${index + 1} 条消息`}
-              disabled={state.busy}
-              icon={<MdDeleteOutline />}
-              onClick={async () => {
-                if (
-                  (await confirm({
-                    title: '确认删除',
-                    message: '确定要删除此条聊天记录吗？',
-                    tone: 'danger',
-                  })) &&
-                  current()
-                )
-                  void session.removeMessage(message.id);
-              }}
-            />
-          ) : null;
-
-          if (own) {
-            const images = message.images;
-            const hasText = Boolean(formatted.trim());
-            const imageOnlyPreview = Boolean(images?.length && !hasText && hasPreviewImages(images));
-            return (
-              <li
-                key={message.id || `user-${hiddenCount + index}`}
-                className={cn('group', index > 0 && (startOfRun ? 'mt-5' : 'mt-0.5'))}
-              >
-                <ChatBubble
-                  own
-                  attachment={imageOnlyPreview}
-                  startOfRun={startOfRun}
-                  endOfRun={endOfRun}
-                  aside={
-                    deleteAction && (
-                      <span className="hover-reveal inline-flex transition-opacity spring-fast-effects">
-                        {deleteAction}
-                      </span>
-                    )
-                  }
-                >
-                  {images?.length ? (
-                    hasText ? (
-                      <div className="flex flex-col gap-2">
-                        <MessageImageGrid images={images} insideBubble onPreview={openLightbox} />
-                        <span>{formatted}</span>
-                      </div>
-                    ) : (
-                      <MessageImageGrid images={images} insideBubble={false} onPreview={openLightbox} />
-                    )
-                  ) : (
-                    formatted
-                  )}
-                </ChatBubble>
-              </li>
-            );
-          }
-
-          return (
-            <li
-              key={message.id || `assistant-${hiddenCount + index}`}
-              className={cn('group flex flex-col', index > 0 && (startOfRun ? 'mt-5' : 'mt-1.5'))}
-            >
-              {startOfRun && <AssistantEyebrow />}
-              <ChatBubble own={false} plain rich startOfRun={startOfRun} endOfRun={endOfRun}>
-                <div className="flex w-full min-w-0 flex-col gap-2.5">
-                  {message.thinking && <ThinkingBlock text={message.thinking} paused={!isOpen} />}
-                  {message.tools?.length ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {message.tools.map((tool) => (
-                        <LiveToolRow key={tool.id} tool={tool} />
-                      ))}
-                    </div>
-                  ) : null}
-                  {formatted ? (
-                    <div className={styles.assistantProse}>
-                      <MarkdownRenderer content={formatted} />
-                    </div>
-                  ) : null}
-                </div>
-              </ChatBubble>
-              {(formatted || deleteAction) && (
-                <div className="hover-reveal mt-1 flex items-center gap-0.5 transition-opacity spring-fast-effects">
-                  {formatted && <CopyReplyButton text={formatted} />}
-                  {deleteAction}
-                </div>
-              )}
-            </li>
-          );
-        })}
+        {messages.map((message, index) => (
+          <MemoizedMessageRow
+            key={message.id || `${message.role}-${hiddenCount + index}`}
+            message={message}
+            index={index}
+            startOfRun={index === 0 || messages[index - 1].role !== message.role}
+            endOfRun={index === messages.length - 1 || messages[index + 1].role !== message.role}
+            busy={state.busy}
+            isOpen={isOpen}
+            onPreview={openLightbox}
+            onDelete={handleDeleteMessage}
+          />
+        ))}
       </ol>
     </div>
   );
 
   const showCounter = text.length >= COUNTER_THRESHOLD;
-  const quotaExhausted = !state.status && quota.data?.remaining === 0;
-  const isLiveStatus = state.status === THINKING_STATUS || state.status === REPLYING_STATUS;
-  const hasStatusStrip = Boolean(state.status || quotaExhausted);
+  const liveStatusText = state.compacting ? compactingStatusText(state.compacting) : state.status;
+  const quotaExhausted = !liveStatusText && quota.data?.remaining === 0;
+  const isLiveStatus =
+    Boolean(state.compacting) || state.status === THINKING_STATUS || state.status === REPLYING_STATUS;
+  const hasStatusStrip = Boolean(liveStatusText || quotaExhausted);
   const hasAttachmentStrip = state.attachments.length > 0 || compressingCount > 0;
   const submittingPending = state.busy && Boolean(state.pending);
   const showFooterHint = (desktop && state.available) || showCounter;
@@ -1194,9 +1251,29 @@ function Conversation({
           viewportProps={{
             role: 'log',
             'aria-label': '彩彩 AI 对话记录',
+            onWheel: (event) => {
+              if (event.deltaY < 0) nearEnd.current = false;
+            },
+            onTouchStart: (event) => {
+              touchStartY.current = event.touches[0]?.clientY ?? null;
+            },
+            onTouchMove: (event) => {
+              const startY = touchStartY.current;
+              const currentY = event.touches[0]?.clientY;
+              if (startY !== null && currentY !== undefined && currentY - startY > 4) {
+                nearEnd.current = false;
+              }
+            },
+            onTouchEnd: () => {
+              touchStartY.current = null;
+            },
+            onTouchCancel: () => {
+              touchStartY.current = null;
+            },
             onScroll: (event) => {
               const node = event.currentTarget;
-              setHeaderDivided(node.scrollTop > 2);
+              const nextDivided = node.scrollTop > 2;
+              setHeaderDivided((prev) => (prev === nextDivided ? prev : nextDivided));
               if (programmaticScroll.current) {
                 lastScrollTop.current = node.scrollTop;
                 return;
@@ -1209,7 +1286,8 @@ function Conversation({
               } else if (scrolledUp) {
                 nearEnd.current = false;
               }
-              setShowScrollDown(distance > 120);
+              const nextDown = distance > 120;
+              setShowScrollDown((prev) => (prev === nextDown ? prev : nextDown));
             },
           }}
         >
@@ -1296,11 +1374,19 @@ function Conversation({
               </div>
             )}
 
-            {/* Live streaming turn in server emission order: thinking, text and tool blocks
-                interleaved seamlessly until replaced by the persisted message. */}
-            {(state.live.length > 0 || state.streaming) && (
+            {/* Live streaming turn in server emission order: context compaction, thinking, text and
+                tool blocks interleaved seamlessly until replaced by the persisted message. */}
+            {(state.compacting || state.live.length > 0 || state.streaming) && (
               <div role="group" aria-label="彩彩 AI 正在回复" className="flex flex-col gap-2.5">
                 <AssistantEyebrow />
+                {state.compacting && (
+                  <div className="flex">
+                    <div className="inline-flex min-h-8 max-w-full items-center gap-2 rounded-full bg-surface-container-high px-3 py-1 text-label-m text-on-surface tabular-nums forced-boundary">
+                      <Spinner size="sm" tone="primary" />
+                      <span className="min-w-0 truncate">{compactingStatusText(state.compacting)}</span>
+                    </div>
+                  </div>
+                )}
                 {state.live.length > 0 ? (
                   state.live.map((block, index) => {
                     const isTail = index === state.live.length - 1;
@@ -1333,9 +1419,9 @@ function Conversation({
                       </div>
                     );
                   })
-                ) : (
+                ) : state.streaming ? (
                   <StreamingMarkdown content={state.streaming} active={isStreamingTurn} />
-                )}
+                ) : null}
               </div>
             )}
 
@@ -1453,7 +1539,7 @@ function Conversation({
       >
         {/* Persistent polite live region for assistive technology even while the visual banner collapses. */}
         <span className="sr-only" role="status" aria-live="polite">
-          {state.status || (quotaExhausted ? '当前额度已用完' : '')}
+          {liveStatusText || (quotaExhausted ? '当前额度已用完' : '')}
         </span>
 
         <Collapse open={hasStatusStrip}>
@@ -1468,7 +1554,7 @@ function Conversation({
                   paused={!isOpen}
                   className="size-4.5"
                 />
-                <span className="min-w-0 flex-1 truncate text-body-s text-shimmer">{state.status}</span>
+                <span className="min-w-0 flex-1 truncate text-body-s tabular-nums text-shimmer">{liveStatusText}</span>
               </div>
             ) : quotaExhausted ? (
               <div className="flex items-center justify-between gap-2 rounded-sm bg-warning-container px-3 py-1.5 text-on-warning-container forced-boundary">
@@ -1483,8 +1569,8 @@ function Conversation({
                   兑换额度
                 </Button>
               </div>
-            ) : state.status ? (
-              <p className="truncate px-1 text-body-s text-on-surface-variant">{state.status}</p>
+            ) : liveStatusText ? (
+              <p className="truncate px-1 text-body-s text-on-surface-variant">{liveStatusText}</p>
             ) : null}
           </div>
         </Collapse>

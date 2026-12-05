@@ -146,9 +146,7 @@ export function SettingsFields({
                 onChange={(e) => set(e.target.value)}
                 readOnly={busy}
                 type={f.kind === 'password' ? 'password' : 'text'}
-                inputMode={
-                  f.kind === 'number' ? (f.decimal ? 'decimal' : 'numeric') : f.kind === 'url' ? 'url' : 'text'
-                }
+                inputMode={f.kind === 'number' ? 'numeric' : f.kind === 'url' ? 'url' : 'text'}
                 autoComplete={f.kind === 'password' ? 'new-password' : 'off'}
                 helper={f.helper}
                 error={errors[f.key]}
@@ -162,7 +160,7 @@ export function SettingsFields({
   );
 }
 
-export function ConfigEditor({
+export function ConfigEditor<R extends object = Record<string, unknown>>({
   title,
   token,
   initial,
@@ -181,8 +179,8 @@ export function ConfigEditor({
   initial: Values;
   fields: FieldSpec[];
   validate: (v: Values) => unknown;
-  save: (v: Values) => Promise<object>;
-  refresh: (data: Record<string, unknown>, values: Values) => void;
+  save: (v: Values) => Promise<R>;
+  refresh: (data: R, values: Values) => void;
   confirmation?: (v: Values) => string;
   headerActions?: ReactNode;
   children?: ReactNode;
@@ -209,7 +207,7 @@ export function ConfigEditor({
     const snapshot = { ...values };
     const commit = () =>
       void mutation.run(
-        async () => (await save(snapshot)) as Record<string, unknown>,
+        () => save(snapshot),
         () => {
           const clean = { ...snapshot };
           for (const field of fields) {

@@ -16,8 +16,11 @@ import { MOTION_SPEED_SCALE, motionTier } from '@/lib/appearance';
 import { formatDateTime } from '@/lib/format';
 import {
   coerceThinkingForProvider,
+  compactionStatusSummary,
   fieldsPayload,
   GATEWAY,
+  harnessFieldsFor,
+  harnessPayload,
   normalizeProviderType,
   providerFieldsFor,
   providerPayload,
@@ -35,9 +38,30 @@ import { useAdminMutation } from '../useAdminMutation';
 import { AdminListAnchor, AdminPager, usePagedRows } from '../paging';
 import type { AdminPanelProps } from '../registry';
 import { ConfigEditor, ReadState, protectedPanel, SettingsFields, fieldErrors } from './common';
-import { assistantQuery, quotaQuery } from './queries';
+import { assistantHarnessQuery, assistantQuery, quotaQuery } from './queries';
 
 type Config = Awaited<ReturnType<typeof api.readAssistantConfig>>;
+
+/**
+ * `GET /admin/assistant/providers` and `GET /admin/assistant/harness-config` share the backend's
+ * single `assistant_provider_state.revision`. Advance the sibling cache's revision immediately
+ * before invalidating so back-to-back saves/probes across both sections never hit a stale 409.
+ */
+function syncHarnessRevision(token: string, revision: number | undefined) {
+  const current = assistantHarnessQuery.peek(token).data;
+  if (current && typeof revision === 'number') {
+    assistantHarnessQuery.write(token, { ...current, revision });
+  }
+  assistantHarnessQuery.invalidate(token);
+}
+
+function syncProvidersRevision(token: string, revision: number | undefined) {
+  const current = assistantQuery.peek(token).data;
+  if (current && typeof revision === 'number') {
+    assistantQuery.write(token, { ...current, revision });
+  }
+  assistantQuery.invalidate(token);
+}
 
 /**
  * One provider's form. Saving sends the whole configuration under the list's revision; the answer
@@ -120,6 +144,7 @@ function ProviderEditor({
           {
             onCommitted: (d) => {
               assistantQuery.write(token, d.config);
+              syncHarnessRevision(token, d.config.revision);
               assistantQuota.invalidate({ token });
               assistantRuntime.invalidate({ token });
             },
@@ -164,6 +189,7 @@ function ProviderEditor({
             });
           }
           assistantQuery.invalidate(token);
+          syncHarnessRevision(token, d.revision);
         },
       },
     );
@@ -339,7 +365,15 @@ function ProviderEditor({
 const PROVIDER_EDITOR_ID = 'admin-assistant-provider-editor';
 const COLLAPSE_WATCHDOG_MS = Math.ceil(1000 * MOTION_SPEED_SCALE.slow);
 
-function Providers({ token, read }: { token: string; read: ReturnType<typeof useAdminQuery<Config>> }) {
+function Providers({
+  token,
+  read,
+  compactionProviderId,
+}: {
+  token: string;
+  read: ReturnType<typeof useAdminQuery<Config>>;
+  compactionProviderId: string | null;
+}) {
   const [editing, setEditing] = useState<string | 'new' | null>(null);
   /* Hold the last edited target (and provider snapshot if deleted) while `Collapse` glides closed. */
   const [shownEditing, setShownEditing] = useState<string | 'new' | null>(null);
@@ -439,14 +473,22 @@ function Providers({ token, read }: { token: string; read: ReturnType<typeof use
                 header: '角色',
                 width: 'auto',
                 className: 'tabular-nums',
-                render: (p) =>
-                  p.is_primary ? (
-                    <Badge tone="success" size="md">
-                      主模型
-                    </Badge>
-                  ) : (
-                    `备用 #${p.fallback_rank}`
-                  ),
+                render: (p) => (
+                  <span className="inline-flex flex-wrap items-center gap-1.5">
+                    {p.is_primary ? (
+                      <Badge tone="success" size="md">
+                        主模型
+                      </Badge>
+                    ) : (
+                      <span>{`备用 #${p.fallback_rank}`}</span>
+                    )}
+                    {compactionProviderId === p.id && (
+                      <Badge tone="neutral" size="sm">
+                        压缩模型
+                      </Badge>
+                    )}
+                  </span>
+                ),
               },
               {
                 key: 'state',
@@ -489,7 +531,11 @@ function Providers({ token, read }: { token: string; read: ReturnType<typeof use
                       onClick={() =>
                         confirmThen(
                           '确认删除模型配置',
-                          `确定要删除「${p.name}」吗？此配置的密钥将一并清除，此操作无法恢复。`,
+                          `确定要删除「${p.name}」吗？此配置的密钥将一并清除，此操作无法恢复。${
+                            compactionProviderId === p.id
+                              ? '该配置当前被指定为上下文压缩模型，删除后上下文压缩将无法运行，需重新指定。'
+                              : ''
+                          }`,
                           () =>
                             void remove.run(
                               () => api.removeAssistantProvider(token, config.revision, p.id),
@@ -502,6 +548,7 @@ function Providers({ token, read }: { token: string; read: ReturnType<typeof use
                                 key: p.id,
                                 onCommitted: (d) => {
                                   assistantQuery.write(token, d);
+                                  syncHarnessRevision(token, d.revision);
                                   assistantQuota.invalidate({ token });
                                   assistantRuntime.invalidate({ token });
                                 },
@@ -565,26 +612,68 @@ function Providers({ token, read }: { token: string; read: ReturnType<typeof use
 
 function AssistantTab({ token }: AdminPanelProps) {
   const providers = useAdminQuery(assistantQuery, token);
+  const harness = useAdminQuery(assistantHarnessQuery, token);
   const quota = useAdminQuery(quotaQuery, token);
-  /* Hold initial dual loading behind a single centred indicator until both parallel reads settle
-     (data or error), so whichever answers first never paints above the other's indicator and
-     shoves it downward mid-load. Refreshes keep `loading` false and never hide settled content. */
-  const initialLoading = providers.loading || quota.loading;
+  /* Hold initial parallel loading behind a single centred indicator until all sibling reads settle
+     (data or error), so whichever answers first never paints above another's indicator and shoves
+     it downward mid-load. Refreshes keep `loading` false and never hide settled content. */
+  const initialLoading = providers.loading || harness.loading || quota.loading;
+  const providerList = providers.data?.providers ?? [];
+  const compactionSummary = harness.data
+    ? compactionStatusSummary(
+        harness.data.compactionStatus,
+        harness.data.compactionProviderName,
+        harness.data.compactionProviderModel,
+      )
+    : null;
   return (
     <div className="space-y-6">
       <SectionHeader
         section="ai-assistant"
         onRefresh={() => {
           providers.refresh();
+          harness.refresh();
           quota.refresh();
         }}
-        isLoading={providers.refreshing || quota.refreshing}
+        isLoading={providers.refreshing || harness.refreshing || quota.refreshing}
       />
       {initialLoading ? (
         <PageLoadingIndicator size="pane" holdFooter delay={120} label="正在加载彩彩 AI 设置…" className="min-h-60" />
       ) : (
         <>
-          <Providers token={token} read={providers} />
+          <Providers token={token} read={providers} compactionProviderId={harness.data?.compactionProviderId ?? null} />
+          <ReadState
+            title="对话与上下文策略加载失败"
+            loading={harness.loading}
+            error={harness.error}
+            retry={harness.retryable ? harness.refresh : undefined}
+          >
+            {harness.data && (
+              <ConfigEditor
+                title="对话与上下文策略"
+                token={token}
+                initial={harness.data.values}
+                fields={harnessFieldsFor(providerList, harness.data.compactionProviderId)}
+                validate={(v) => harnessPayload(v, providerList)}
+                save={(v) => api.saveAssistantHarnessConfig(token, harness.data!.revision, v, providerList)}
+                refresh={(saved) => {
+                  assistantHarnessQuery.write(token, saved);
+                  syncProvidersRevision(token, saved.revision);
+                  assistantRuntime.invalidate({ token });
+                }}
+                confirmation={(v) =>
+                  v.compaction_provider_id
+                    ? '确定要修改对话与上下文策略吗？达到轮数或字符数上限时将仅使用所选压缩模型执行上下文压缩。'
+                    : '确定要修改对话与上下文策略吗？当前未指定压缩模型，上下文压缩将处于关闭状态。'
+                }
+              >
+                <AdminNote>
+                  {`达到最大轮数或最大字符数任一上限时即触发上下文压缩，且仅使用所选压缩模型（失败仅重试，不回退到其他模型，也不会静默截断）。单次最大工具轮数同时决定跨确认累计上限（当前 ${harness.data.maxCumulativeRounds} 轮）。`}
+                </AdminNote>
+                {compactionSummary && <AdminNote tone={compactionSummary.tone}>{compactionSummary.text}</AdminNote>}
+              </ConfigEditor>
+            )}
+          </ReadState>
           <ReadState
             title="额度规则加载失败"
             loading={quota.loading}

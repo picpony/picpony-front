@@ -16,6 +16,7 @@ export const rateQuery = defineAdminQuery('rate-management', api.readRateLimits)
 export const statisticsQuery = defineAdminQuery('site-statistics', api.readStatistics);
 export const quotaQuery = defineAdminQuery('ai-quota', api.readAiQuota);
 export const assistantQuery = defineAdminQuery('ai-assistant', api.readAssistantConfig);
+export const assistantHarnessQuery = defineAdminQuery('ai-harness', api.readAssistantHarnessConfig);
 export const textTranslationQuery = defineAdminQuery('text-translation', api.readTextTranslation);
 
 function paged<A, T>(name: string, fetcher: (token: string, args: A, signal?: AbortSignal) => Promise<T>) {

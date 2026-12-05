@@ -1,7 +1,7 @@
 /**
  * Assistant text formatting and incremental Markdown block splitting.
  *
- * The backend persona may separate conversational beats with `||`; this helper turns those into
+ * Assistant replies may separate conversational beats with `||`; this helper turns those into
  * paragraph breaks ONLY outside fenced code blocks, inline code spans, and GFM table rows so
  * expressions like `a || b`, search queries in user bubbles, and Markdown tables stay intact.
  */
