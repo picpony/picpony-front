@@ -12,10 +12,17 @@ import { cn } from '@/lib/utils';
 
 export type CardVariant = 'filled' | 'elevated' | 'outlined' | 'transparent';
 export type CardPadding = 'none' | 'sm' | 'md' | 'lg';
+/**
+ * `card` is M3's own card corner. `row` is the corner a card takes when it is one row of a
+ * grouped run — cards stacked as one block of material, cut apart like a list: `.m3-row`'s
+ * positional rules give the run's 16dp ends, every seam inside is 4dp (docs/design/surfaces.md#shape).
+ */
+export type CardRadius = 'card' | 'row';
 
 interface CardAppearanceProps {
   variant?: CardVariant;
   padding?: CardPadding;
+  radius?: CardRadius;
   children?: ReactNode;
 }
 
@@ -70,6 +77,13 @@ const PADDINGS: Record<CardPadding, string> = {
   lg: 'p-4 sm:p-6',
 };
 
+const RADII: Record<CardRadius, string> = {
+  // M3 card corner is 12dp.
+  card: 'rounded-md',
+  // A row of a run: 4dp at a seam, 16dp at either end of the run (`.m3-row`).
+  row: 'rounded-xs',
+};
+
 /* Unconditional overrides stand down the control defaults so `cn` never emits competing
    display/width utilities (e.g. `ShareCard`'s fixed width or `WelcomeTab`'s flex column). */
 const HAS_WIDTH = /(?:^|\s)w-\S+/;
@@ -77,7 +91,16 @@ const HAS_DISPLAY =
   /(?:^|\s)(?:block|inline-block|inline|flex|inline-flex|grid|inline-grid|table|contents|hidden)(?=\s|$)/;
 
 const Card = forwardRef<HTMLElement, CardProps>(function Card(props, ref) {
-  const { variant = 'filled', padding = 'md', interactive = false, as, className = '', children, ...rest } = props;
+  const {
+    variant = 'filled',
+    padding = 'md',
+    radius = 'card',
+    interactive = false,
+    as,
+    className = '',
+    children,
+    ...rest
+  } = props;
   const disabled = 'disabled' in props && props.disabled;
   const resolved = as ?? (interactive ? 'button' : 'div');
   const isButton = resolved === 'button';
@@ -85,9 +108,9 @@ const Card = forwardRef<HTMLElement, CardProps>(function Card(props, ref) {
      the same object under the pointer — but never `type` or `disabled`. */
   const isControl = isButton || resolved === 'a';
   const presentation = {
-    // M3 card corner is 12dp.
     className: cn(
-      'rounded-md spring-fast-effects transition-[border-color,box-shadow]',
+      RADII[radius],
+      'spring-fast-effects transition-[border-color,box-shadow]',
       VARIANTS[variant],
       PADDINGS[padding],
       /* A card that is a button still reads as a card: no pill, no label role,

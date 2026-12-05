@@ -165,6 +165,7 @@ The toolbar stays between the search field and results in success, empty and fai
 ## Cards, badges and avatars
 
 - `Card interactive` is a button; `Card as="a"` does not receive button-only attributes.
+- `Card radius="row"` is the corner a card takes inside a grouped run: pair it with `.m3-row`, which supplies the run's 16dp ends and its 2dp seams, and the card keeps the inner 4dp. `/about`'s cards are one such run.
 - Badge is a mark; Chip is a control. An input Chip with only `onRemove` has a text label and one dismiss control named with the operation and item label, following the [copy contract](typography-and-copy.md#copy).
 - Avatar supports 32 / 40 / 48 / 56 and responsive `hero`. Use `unoptimized` for the documented native no-referrer path; `priority` is for the profile's largest paint.
 - `Skeleton` yields its default radius when explicitly supplied. Its `overlay` variant sweeps retained content without an opaque plate. Badge yields its default maximum width.

@@ -44,12 +44,12 @@ export default function AboutQrSection() {
   }, []);
 
   return (
-    <section aria-labelledby={headingId} className="@container/about-qr mt-4">
+    <section aria-labelledby={headingId} className="@container/about-qr m3-row">
       <h2 id={headingId} className="sr-only">
         社区与赞助
       </h2>
 
-      <div className="grid grid-cols-1 gap-4 @[44rem]/about-qr:grid-cols-2">
+      <div className="grid grid-cols-1 gap-0.5 @[44rem]/about-qr:grid-cols-2">
         {ABOUT_QR_ITEMS.map((item) => {
           const isCommunity = item.id === 'community';
           const copied = copiedId === item.id;
@@ -58,6 +58,7 @@ export default function AboutQrSection() {
               key={item.id}
               variant="elevated"
               padding="none"
+              radius="row"
               data-qr-tone={item.id}
               className="about-qr-scope @container/qr-card p-4"
             >

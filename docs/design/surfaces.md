@@ -25,6 +25,8 @@ A docked drawer has no rounded docking edge. Use explicit steps rather than bare
 
 A grouped run — a list's rows, a drawer section's rows — takes `rounded-lg` on its own outer ends and `rounded-xs` on every seam inside. It is one block of material cut apart, not a stack of capsules: `.m3-row` for lists, `.sidebar-run` for the drawer. Chrome 111+ matches the outer ends with positional `of` selectors; an `@supports not selector(:nth-child(1 of .a))` fallback in `app/globals.css` preserves those corners on Chrome 109–110.
 
+`/about`'s plate is a large media block that opens such a run, and takes the run's `rounded-lg` instead of the media corner above — the column reads as one block. A card inside a run takes `radius="row"` and drops its own 12 dp corner; the run supplies the rest.
+
 ### Nested surfaces
 
 For nearby nested corners, use `inner = outer - gap`; do not give an inset object the outer radius again. This applies to tight insets, not unrelated corners separated by broad content spacing.

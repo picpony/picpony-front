@@ -30,11 +30,13 @@ export default function AboutFrame({ plate, team }: { plate?: ReactNode; team: R
       <div className="page-back-room mx-auto max-w-4xl">
         <PageHeader title="关于本站" />
 
-        {/* The plate is a large media block in the page's column, on the media corner (28dp),
-            as a profile's banner sits in its own (D1-017). It used to bleed to the content
-            area's edges and could not reach them: the scroller reserves its scrollbar gutter on
-            both edges, outside the box its content paints into, so wherever a classic scrollbar
-            is drawn the band stopped 10px short of the surface on either side, square-cut.
+        {/* The plate is a large media block in the page's column. It sits on the card run's own
+            corner (16dp) rather than the media corner the shape table gives a large block (28dp,
+            D1-017): it is the run's first block, and the two read as one column. It used to
+            bleed to the content area's edges and could not reach them: the scroller reserves
+            its scrollbar gutter on both edges, outside the box its content paints into, so
+            wherever a classic scrollbar is drawn the band stopped 10px short of the surface on
+            either side, square-cut.
 
             A floor rather than a fixed height — the glass is a material, not a picture, and
             may grow. 288/384px: the reeds are sized off the height (`FluteConfig.frequency`),
@@ -43,11 +45,17 @@ export default function AboutFrame({ plate, team }: { plate?: ReactNode; team: R
             `bg-glass-body` is the plate's own colour, not a surface step: what shows if
             WebGL is unavailable — or before the page has drawn it — is the material at rest,
             not a differently toned rectangle. */}
-        <div className="forced-boundary relative flex min-h-72 items-center justify-center overflow-hidden rounded-2xl bg-glass-body sm:min-h-96">
+        <div className="forced-boundary relative flex min-h-72 items-center justify-center overflow-hidden rounded-lg bg-glass-body sm:min-h-96">
           {plate}
         </div>
 
-        <Card variant="elevated" padding="lg" className="mt-6">
+        {/* The page's cards are one run, cut apart the way the drawer's sections are: `m3-row`
+            gives the group its 16dp ends and a 2dp seam between rows, and each card takes the
+            run's inner 4dp corner instead of its own 12dp one. One tone for the whole run, the
+            elevated card's (`surface-container`) — a seam inside one block of material, not
+            three separate plates. `mt-6` stays on the first row for the distance to the plate;
+            the seam rule takes over every gap below it. */}
+        <Card variant="elevated" padding="lg" radius="row" className="m3-row mt-6">
           <p className="text-body-m text-on-surface-variant">
             一个看图的网站
             <br />
@@ -66,7 +74,7 @@ export default function AboutFrame({ plate, team }: { plate?: ReactNode; team: R
 /** 运营团队's surface and heading; the roster, its placeholder or its failure goes inside. */
 export function TeamCard({ children }: { children: ReactNode }) {
   return (
-    <Card variant="filled" padding="lg" className="@container/roster mt-4">
+    <Card variant="elevated" padding="lg" radius="row" className="@container/roster m3-row">
       <SectionHeading>运营团队</SectionHeading>
       {children}
     </Card>
