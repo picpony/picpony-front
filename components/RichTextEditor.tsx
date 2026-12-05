@@ -362,9 +362,9 @@ const GLYPHS: Record<string, ReactNode> = {
 
 type MarkdownConverter = typeof import('@/lib/markdown');
 
-/** The editor's content in its format: BBCode, each picture's Blob URL preview back to its stored path; Markdown, from the document itself. */
+/** The editor's content in its format, every picture's Blob URL preview back to its stored path. */
 function editorValue(editor: Editor, markdown: MarkdownConverter | null): string {
-  return markdown ? markdown.docToMarkdown(editor.getJSON()) : htmlToBBCode(storedMediaText(editor.getHTML()));
+  return storedMediaText(markdown ? markdown.docToMarkdown(editor.getJSON()) : htmlToBBCode(editor.getHTML()));
 }
 
 /**
@@ -833,9 +833,11 @@ export default function RichTextEditor({
       alive = false;
     };
   }, [markdown]);
-  /* An upload is the uploader's alone until a post, a comment or a profile references it, so a
-     Markdown text — a tag's description, a notice — has no way to publish one. */
-  const canUpload = enableImageUpload && !markdown;
+  /* An upload is the uploader's alone until a post, a comment, a profile — or, since the backend
+     took them as media targets, an announcement, a notice or a tag's description — references it.
+     All four formats bound here publish the picture and keep it out of the expiry sweep, so the
+     Markdown fields upload too; before that they could not. */
+  const canUpload = enableImageUpload;
   const toolbarId = useId();
   const panelsRef = useRef<RichTextEditorPanelsHandle | null>(null);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -983,14 +985,14 @@ export default function RichTextEditor({
     [],
   );
 
-  /** Replaces the document with `next`, then — in BBCode — reads the pictures it names that have no preview. */
+  /** Replaces the document with `next`, then reads the pictures it names that have no preview. */
   const writeValue = useCallback(
     (current: Editor, next: string) => {
       const redraw = () => {
         isUpdatingRef.current = true;
         try {
           current.commands.setContent(
-            converter ? converter.markdownToHtml(next) : previewMediaText(bbcodeToHtml(next)),
+            converter ? converter.markdownToHtml(previewMediaText(next)) : previewMediaText(bbcodeToHtml(next)),
             {
               emitUpdate: false,
             },
@@ -1002,13 +1004,12 @@ export default function RichTextEditor({
       const focused = current.isFocused;
       redraw();
       if (focused) queueMicrotask(() => current.commands.focus());
-      if (converter) return;
       const token = (latest.current.getToken ?? readToken)();
       const missing = token ? mediaWithoutPreview(next) : [];
       if (!token || missing.length === 0) return;
       void Promise.all(missing.map((path) => mediaPreview(token, path))).then((previews) => {
         if (!previews.some(Boolean) || current.isDestroyed || current.isFocused) return;
-        if (editorValue(current, null) === next) redraw();
+        if (editorValue(current, converter) === next) redraw();
       });
     },
     [converter],

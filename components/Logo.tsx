@@ -104,9 +104,17 @@ export function warmIntro() {
   void loadTrace('intro').catch(() => {});
 }
 
-/** The circle's radius in CSS px at each density, for the same three device pixels: the tiers
- * `.logo-keyline-smooth` in globals.css picks between. */
-const KEYLINE_RADII = { '1x': 3, '2x': 1.5, '3x': 1 } as const;
+/** The circle's radius in CSS px at each density: `.logo-keyline-smooth` in globals.css picks
+ * between the three filters they build. */
+type KeylineRadii = Record<'1x' | '2x' | '3x', number>;
+
+/** The app bar's: three device pixels, so 3 / 1.5 / 1 CSS px at 1x, 2x and 3x alike. */
+const KEYLINE_RADII: KeylineRadii = { '1x': 3, '2x': 1.5, '3x': 1 };
+
+/** The /about plate's: three CSS px at every density, so the three filters are one shape. That mark
+ * is 256px over a whole card of texture, where a hairline vanishes — the halo has to clear a
+ * glyph's stroke (3px sits above one character cell's stroke at the smallest label size). */
+export const PLATE_KEYLINE_RADII: KeylineRadii = { '1x': 3, '2x': 3, '3x': 3 };
 
 /** Unit offsets around a circle. Twenty-four copies leave a 24-gon whose corners sit 2% of the
  * radius inside the circle — a hundredth of a pixel — so the line reads as round. */
@@ -116,9 +124,9 @@ const KEYLINE_RING = Array.from({ length: 24 }, (_, i) => {
 });
 
 /** The three filters' `url()`s, as the properties `.logo-keyline-smooth` reads. They go on the
- * trace itself — a property only inherits *down*, so on the `<svg>` beside it the trace saw
- * none of them and fell back to no filter at all. */
-function logoKeylineStyle(id: string): CSSProperties {
+ * filtered element itself — a property only inherits *down*, so on the `<svg>` beside it the
+ * mark's content saw none of them and fell back to no filter at all. */
+export function logoKeylineStyle(id: string): CSSProperties {
   return {
     '--logo-filter-1x': `url(#${id}-1x)`,
     '--logo-filter-2x': `url(#${id}-2x)`,
@@ -127,20 +135,33 @@ function logoKeylineStyle(id: string): CSSProperties {
 }
 
 /**
- * The app bar's keyline, as filters: at each density's radius, the mark grown by that circle
- * and the growth painted white, with the mark back on top. Every copy reads `SourceGraphic`;
+ * The wordmark's keyline, as filters: at each density's radius, the mark grown by that circle
+ * and the growth painted in `ink`, with the mark back on top. Every copy reads `SourceGraphic`;
  * chained on one another each would also copy the copy before it, and the sums of neighbouring
  * offsets reach far past the radius.
  *
+ * Two marks use it and differ only in the two values it is built from: the app bar's three
+ * device pixels of white, and the /about plate's `PLATE_KEYLINE_RADII` in the glass's body.
+ *
  * The `<svg>` is zero-sized and positioned, not `display: none` — a filter defined in a hidden
- * element is not found. It is rendered once per `Logo` that asks for `keyline` (the app bar's),
- * so its id comes from `useId` in the `Logo` and is shared with the trace's style.
+ * element is not found. It is rendered once per keyline, so its id comes from `useId` and is
+ * shared with the filtered element's style.
  */
-function LogoKeyline({ id }: { id: string }) {
+export function LogoKeyline({
+  id,
+  radii = KEYLINE_RADII,
+  ink = 'var(--md-sys-color-logo-keyline)',
+}: {
+  id: string;
+  radii?: KeylineRadii;
+  /** A CSS colour, a token or a property — never `currentColor`: a filter primitive takes its
+   * colour where it is defined, not where the filter is applied. */
+  ink?: string;
+}) {
   return (
     <svg aria-hidden="true" width="0" height="0" className="absolute">
-      {(Object.keys(KEYLINE_RADII) as (keyof typeof KEYLINE_RADII)[]).map((density) => {
-        const radius = KEYLINE_RADII[density];
+      {(Object.keys(radii) as (keyof KeylineRadii)[]).map((density) => {
+        const radius = radii[density];
         return (
           /* The box grows by the radius on each side: the default region clips a 3px line on
              a mark only 35px tall. */
@@ -156,13 +177,13 @@ function LogoKeyline({ id }: { id: string }) {
             {KEYLINE_RING.map(([dx, dy], i) => (
               <feOffset key={i} in="SourceGraphic" dx={dx * radius} dy={dy * radius} result={`copy-${i}`} />
             ))}
-            {/* The copies unioned, then cut out of a white flood: the grown mark's silhouette. */}
+            {/* The copies unioned, then cut out of an `ink` flood: the grown mark's silhouette. */}
             <feMerge result="grown">
               {KEYLINE_RING.map((_, i) => (
                 <feMergeNode key={i} in={`copy-${i}`} />
               ))}
             </feMerge>
-            <feFlood style={{ floodColor: 'var(--md-sys-color-logo-keyline)' }} result="ink" />
+            <feFlood style={{ floodColor: ink }} result="ink" />
             <feComposite in="ink" in2="grown" operator="in" result="line" />
             {/* The mark back on top, its own weight unchanged. */}
             <feMerge>

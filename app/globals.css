@@ -1573,32 +1573,17 @@ html[data-motion='custom'][data-motion-overlay='reduced'] [data-motion-spring='o
     var(--ease-spring-effects);
 }
 
-/* The /about plate's keyline: the /about mark's halo, in the plate's own colour. The app bar's
- * is the SVG filter below, and this is why: four chained drop-shadows end as an eight-point
- * star — `R`, `L`, `D`, `U`, and each shadow falls on the output of the last, so `D` also
- * copies `R` to (r, r) and `U` copies both to the other diagonals. Thin on the axes, √2 thick
- * on the diagonals, and at 3px the points read as jagged. Over a 256px mark on glass the
- * unevenness is below notice, and a stylesheet rule costs nothing.
+/* The wordmark's keyline: the colour mark grown by a circle, so the line is the same width in
+ * every direction. `Logo.tsx` ships the filter it names — twenty-four copies of the mark set
+ * around a circle and merged, each taken from the mark and not from the copy before it — and
+ * sets the three `url()`s as properties on the element it filters; this rule only picks the
+ * density's one.
  *
- * The offset must be a whole *device* pixel: at a fractional one the four copies resample at
- * different subpixel phases and the line visibly thickens and thins (worst at 1x, where a
- * wrong pixel has no neighbour). */
-.logo-keyline {
-  --logo-keyline: 1.5px;
-  --logo-keyline-ink: var(--md-sys-color-logo-keyline);
-  filter: drop-shadow(var(--logo-keyline) 0 0 var(--logo-keyline-ink))
-    drop-shadow(calc(-1 * var(--logo-keyline)) 0 0 var(--logo-keyline-ink))
-    drop-shadow(0 var(--logo-keyline) 0 var(--logo-keyline-ink))
-    drop-shadow(0 calc(-1 * var(--logo-keyline)) 0 var(--logo-keyline-ink));
-}
-
-/* The app bar wordmark's keyline: the colour mark grown by a circle, so the line is the same
- * width in every direction. `Logo.tsx` ships the filter it names — twenty-four copies of the
- * mark set around a circle and merged, each taken from the mark and not from the copy before
- * it — and sets the three `url()`s as properties on the trace; this rule only picks the
- * density's one, so the line is three device pixels thick at 1x, 2x and 3x alike. White, in
- * both schemes: it is an edge between the colour mark and the pink bar, not ink
- * (`--md-sys-color-logo-keyline`). See `keyline` in `Logo.tsx`. */
+ * Two marks share it and differ only in the values the filter is built from. The app bar's is
+ * three device pixels thick at 1x, 2x and 3x alike, and white in both schemes: it is an edge
+ * between the colour mark and the pink bar, not ink (`--md-sys-color-logo-keyline`). The /about
+ * plate's is three CSS px in the glass's own body (`--md-sys-color-glass-body`), because over a
+ * whole card of texture a hairline vanishes — the halo has to clear a glyph's stroke. */
 .logo-keyline-smooth {
   filter: var(--logo-filter-2x, none);
 }
@@ -1613,14 +1598,6 @@ html[data-motion='custom'][data-motion-overlay='reduced'] [data-motion-spring='o
   .logo-keyline-smooth {
     filter: var(--logo-filter-3x, none);
   }
-}
-
-/* The plate's copy of the keyline, thicker on purpose and in the glass's own colour: on /about
-   the mark is 256px over a whole card of texture, where a hairline vanishes — the halo has to
-   clear a glyph's stroke (2px ≈ one character cell's stroke weight at the smallest label size). */
-.logo-keyline-plate {
-  --logo-keyline: 2px;
-  --logo-keyline-ink: currentColor;
 }
 
 /* The app bar's hover trace keeps the base underneath and fades back out to it: there is no frame

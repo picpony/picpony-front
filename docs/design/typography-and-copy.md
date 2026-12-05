@@ -66,9 +66,10 @@ Do not restore unsupported font size, indent, image-width or full-width-table co
 `format="markdown"` is the editor for a field stored as Markdown and read back through
 `MarkdownRenderer` — a tag's description, an announcement's or a notice's body. Import it as
 `MarkdownEditor`. It offers what Markdown has: emphasis, two heading levels, lists, quotes, code
-blocks, links, web images and tables — no colour, alignment or underline, and no upload, since an
-upload is published only by a post, a comment or a profile. `lib/markdown.ts` converts between the
-value and the document and loads in its own chunk.
+blocks, links, images and tables — no colour, alignment or underline. An upload is published once
+the saved content references it: a post, a comment, a profile, and the three admin fields above
+each bind the asset (backend `media::Target`). `lib/markdown.ts` converts between the value and
+the document and loads in its own chunk.
 
 Import through `dynamic()` with `EditorPlaceholder` from `RichTextEditorShell`. The public handle is `focus()`; `size` selects the post/reply/compact editing area.
 

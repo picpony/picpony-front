@@ -1139,7 +1139,12 @@ test('About page TraceHeader holds logoNonParallel last frame under reduced/off/
       '@/components/EmptyState': { default: 'EmptyState' },
       '@/components/ErrorRetry': { default: 'ErrorRetry' },
       '@/lib/api/errors': { apiErrorMessage: () => '', isRetryable: () => false },
-      '@/components/Logo': { default: 'Logo' },
+      '@/components/Logo': {
+        default: 'Logo',
+        LogoKeyline: 'LogoKeyline',
+        PLATE_KEYLINE_RADII: { '1x': 3, '2x': 3, '3x': 3 },
+        logoKeylineStyle: () => ({}),
+      },
       '@/lib/resource': { useResource: () => ({ data: [], error: undefined, refresh() {} }) },
       '@/lib/resources': { teamMembers: {} },
       '@/lib/hooks': { readToken: () => null },
@@ -1164,20 +1169,18 @@ test('About page TraceHeader holds logoNonParallel last frame under reduced/off/
       return aboutTree.props.children[0].props.plate.props.children[1].props.children;
     };
     const traceElement = extractTrace(AboutContent, hooks);
+    /* The trace sits beside a `LogoKeyline` filter definition, so the mark is the wrapper's
+       first child rather than its only one. */
+    const firstChild = (tree) => (Array.isArray(tree.props.children) ? tree.props.children[0] : tree.props.children);
     const renderTrace = () => {
       const tree = hooks.render(() => traceElement.type(traceElement.props));
-      if (tree.props.children?.props?.ref) {
-        tree.props.children.props.ref.current = { tagName: 'DIV' };
-      }
+      const host = firstChild(tree);
+      if (host?.props?.ref) host.props.ref.current = { tagName: 'DIV' };
       return tree;
     };
 
     const tree = renderTrace();
-    assert.equal(
-      tree.props.children.type,
-      'div',
-      `${scenario.name} renders the Lottie host instead of monochrome Logo`,
-    );
+    assert.equal(firstChild(tree).type, 'div', `${scenario.name} renders the Lottie host instead of monochrome Logo`);
     await hooks.effects();
     assert.equal(mock.loads, 1);
     assert.equal(mock.instances[0].options.autoplay, false);
@@ -1211,15 +1214,15 @@ test('About page TraceHeader holds logoNonParallel last frame under reduced/off/
       }),
     );
     const failTrace = extractTrace(FailingAbout, failHooks);
-    const renderFail = () => {
-      const node = failHooks.render(() => failTrace.type(failTrace.props));
-      if (node.props.children?.props?.ref) node.props.children.props.ref.current = { tagName: 'DIV' };
-      return node;
-    };
+    const renderFail = () => failHooks.render(() => failTrace.type(failTrace.props));
     renderFail();
     await failHooks.effects();
     const fallbackTree = renderFail();
-    assert.equal(fallbackTree.props.children.type, 'Logo', `${scenario.name} falls back to Logo on load error`);
+    assert.equal(
+      fallbackTree.props.children[0].props.children.type,
+      'Logo',
+      `${scenario.name} falls back to Logo on load error`,
+    );
     failHooks.dispose();
   }
 

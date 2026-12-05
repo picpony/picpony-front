@@ -7,12 +7,13 @@ import { apiRequest, readApi, seg } from '@/lib/api/http';
  * Previews of the backend's media that an `<img src>` cannot show.
  *
  * `GET /api/v1/media/{asset}` (`src/pg/media.rs` `read`) knows the reader only by its
- * `Authorization` header: a picture is open to everyone once a published post, comment or the
- * profile references it, but a fresh upload that is not yet published — the editor's pictures and
- * a post's cover between upload and 发布 — is the uploader's alone, and a bare `<img>` (which
- * cannot carry the header) gets 404. Such a picture is read with the token and shown as a Blob
- * URL (the media docs' own advice: never a token in an image URL). What is stored and published
- * stays the `/api/v1/media/<asset>` path; only what the editor draws is the Blob URL.
+ * `Authorization` header: a picture is open to everyone once a published post, comment, profile,
+ * announcement, notification or tag description references it, but a fresh upload that is not yet
+ * published — the editor's pictures and a post's cover between upload and 发布 — is the uploader's
+ * alone, and a bare `<img>` (which cannot carry the header) gets 404. Such a picture is read with
+ * the token and shown as a Blob URL (the media docs' own advice: never a token in an image URL).
+ * What is stored and published stays the `/api/v1/media/<asset>` path; only what the editor draws
+ * is the Blob URL.
  */
 
 const MEDIA_PATH = /^\/api\/v1\/media\/([0-9a-f]{64})$/;

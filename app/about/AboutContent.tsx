@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { AnimationItem } from 'lottie-web';
 import Link from 'next/link';
 import { MdChevronRight, MdOpenInNew } from 'react-icons/md';
@@ -18,7 +18,7 @@ import { loadLottiePlayer } from '@/lib/lottieAssets';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
-import Logo from '@/components/Logo';
+import Logo, { LogoKeyline, PLATE_KEYLINE_RADII, logoKeylineStyle } from '@/components/Logo';
 import { useResource } from '@/lib/resource';
 import { teamMembers, type TeamMember } from '@/lib/resources';
 import type { TeamSeed } from '@/lib/team.server';
@@ -36,9 +36,13 @@ const loadTrace = () =>
 const TRACE_ASPECT = '3000 / 1053';
 /** One width for the mark: two branches below draw it, and separate copies drifted. */
 const MARK_WIDTH = 'w-48 sm:w-64';
+/** The halo is the plate's body, not ink: a halo in `on-surface` would only thicken the mark
+ * instead of knocking it out of the texture behind it. */
+const PLATE_KEYLINE_INK = 'var(--md-sys-color-glass-body)';
 
 function TraceHeader({ onActivate }: { onActivate?: () => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const plateKeylineId = `logo-plate-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const animationRef = useRef<AnimationItem | null>(null);
   const clicksRef = useRef({ count: 0, last: 0 });
   /* Reactive, not one-shot: with the one-shot the branch below was decided at mount, so
@@ -134,21 +138,25 @@ function TraceHeader({ onActivate }: { onActivate?: () => void }) {
        full-width mask inside it resolves against a shrink-to-fit box the mask is itself
        supposed to size — circular, and it collapsed the mark to nothing.
 
-       The keyline sits on the wrapper so the two colours can differ: the halo is
-       `currentColor` of whatever carries the filter, the mask's fill is `currentColor`
-       of whatever carries the mask — plate outside, ink inside. A halo in the ink colour
-       would only thicken the mark instead of knocking it out of the texture behind it.
-       `glass-body` rather than a surface step, because the plate is what is actually
-       behind the mark; the two used to disagree by 28 code values, turning the halo into
-       an outline. */
+       The keyline is the app bar's filter, not a stack of drop-shadows: twenty-four copies of
+       the mark set around a circle and merged, so the line is the same width in every direction
+       (`PLATE_KEYLINE_RADII` in `Logo.tsx`, three CSS px). It sits on the wrapper because the
+       element it filters is the whole mark, mask included — and the colour goes into the filter
+       itself, a primitive taking its colour where it is defined rather than where it is applied.
+       `glass-body` rather than a surface step, because the plate is what is actually behind the
+       mark; the two used to disagree by 28 code values, turning the halo into an outline. */
     return (
-      <span
-        className="logo-keyline logo-keyline-plate block text-glass-body select-none"
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={handleClick}
-      >
-        <Logo className={`h-auto text-on-surface ${MARK_WIDTH}`} interactive={false} />
-      </span>
+      <>
+        <span
+          className="logo-keyline-smooth block select-none"
+          style={logoKeylineStyle(plateKeylineId)}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={handleClick}
+        >
+          <Logo className={`h-auto text-on-surface ${MARK_WIDTH}`} interactive={false} />
+        </span>
+        <LogoKeyline id={plateKeylineId} radii={PLATE_KEYLINE_RADII} ink={PLATE_KEYLINE_INK} />
+      </>
     );
   }
 
@@ -158,25 +166,24 @@ function TraceHeader({ onActivate }: { onActivate?: () => void }) {
      box: the glass has no keep-out, by decision — it is a material, not an image, so
      there is nothing behind the mark for the mark to be clear of.
 
-     `logo-keyline` is what keeps that decision from reading as clutter, the same
-     treatment the brand bar's mark gets. The filter draws a 1px halo in `currentColor`,
-     so `currentColor` must be the *plate's* own body, not the page's ink: a halo in the
-     glass colour knocks the mark out of the texture behind it; a halo in `on-surface`
-     would only thicken it.
+     `logo-keyline-smooth` is what keeps that decision from reading as clutter: the app bar's
+     filter over the plate's own values, so the mark is knocked out of the texture behind it by
+     a halo in the glass's body rather than outlined in the page's ink.
 
      The press counter sits on a plain wrapper, as in the branch above, and the image is only an
      image (G4-029): on the `img` role itself it made an interactive picture that no key could
      press. The guide stays a pointer gesture by design — an easter egg — so it has no keyboard
      path; giving it a real entry point is the owner's call. */
   return (
-    <div className={`select-none ${MARK_WIDTH}`} onMouseDown={(e) => e.preventDefault()} onClick={handleClick}>
+    <div className={`relative select-none ${MARK_WIDTH}`} onMouseDown={(e) => e.preventDefault()} onClick={handleClick}>
       <div
         ref={hostRef}
         role="img"
         aria-label="PicPony"
-        className="logo-keyline logo-keyline-plate text-glass-body w-full"
-        style={{ aspectRatio: TRACE_ASPECT }}
+        className="logo-keyline-smooth w-full"
+        style={{ aspectRatio: TRACE_ASPECT, ...logoKeylineStyle(plateKeylineId) }}
       />
+      <LogoKeyline id={plateKeylineId} radii={PLATE_KEYLINE_RADII} ink={PLATE_KEYLINE_INK} />
     </div>
   );
 }
