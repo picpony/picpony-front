@@ -110,7 +110,7 @@ Keep the M3 Expressive geometry:
 
 - Track: 16 dp.
 - Handle: a fixed 4 × 44 dp box, with ink narrowing smoothly to 2 dp on `fastSpatial` under press or keyboard focus.
-- Handle translation during dragging and keyboard input remains immediate; releasing does not move its centre.
+- Handle translation follows pointer selection and dragging on a velocity-continuous `fastSpatial` spring; keyboard input stays immediate, and releasing does not restart motion or move a settled centre.
 - Reserve a 6 dp gap around the unpressed handle box, including while the ink is narrowed.
 - Track corners: 8 dp at the outer ends, 2 dp towards the handle. The inner corner is a slider-specific shape.
 - The painted track follows handle travel, with the native range's half-thumb inset preserved.
@@ -120,15 +120,15 @@ Keep the M3 Expressive geometry:
 
 These dimensions and the fixed handle box follow Compose's [SliderTokens](https://android.googlesource.com/platform/frameworks/support/+/refs/heads/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens/SliderTokens.kt) and [Slider.kt](https://android.googlesource.com/platform/frameworks/support/+/refs/heads/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Slider.kt) (`ThumbContent`, `TrackInsideCornerSize`). The inset around the native web thumb is a PicPony adaptation.
 
-Select jump is a PicPony addition: clicking the track commits the native value immediately and animates the handle position and both track clips together on `fastSpatial`. A second click starts from the currently painted position. Clamp spatial overshoot to the value range; reduced motion removes overshoot, and off skips interpolation. Use the shared `feedback` tier and speed.
+Pointer travel is a PicPony addition: clicking the track or dragging across values (including discrete `ticks` stops) commits the native value immediately and animates the handle position and track clips together on `fastSpatial` (`components/slider/spring.ts`). Mid-flight clicks and drag updates retarget from the currently painted position and velocity rather than snapping, so dragging stays fluid across discrete stops and continuous ranges alike. Rather than hard-clamping an underdamped bounce into a rail edge (which stalls and recoils backward), damping increases continuously up to critical damping (`ζ = 1`) as boundary headroom shrinks, so endpoint clicks (`0` or `1`) and fast edge drags settle monotonically against the boundary without leaving the rail. Reduced motion removes overshoot everywhere while keeping the `fastSpatial` settle clock on from-rest jumps, and the off tier skips interpolation. Use the shared `feedback` tier and speed.
 
 Clip the full-width translated paint box to the control's bounds so it cannot widen an enclosing scroller. The clip must fit the handle's focus ring; keep the native input outside it.
 
-Dragging, keyboard input and externally supplied values paint immediately. Pointer movement takes over an unfinished jump, and release does not launch another animation. Cancellation, blur, disabling and unmounting clear unfinished motion. Do not replace the handle with a circular knob or make it lag behind a drag.
+Keyboard input and externally supplied values paint immediately. Release does not launch another animation, and cancellation, blur, disabling and unmounting clear unfinished motion. Do not replace the handle with a circular knob.
 
-`RangeSlider` shares the single slider's native geometry, paint and select-jump spring. Its two labelled native ranges keep ordered values; crossing transfers the active handle without moving the stationary endpoint. `onValueChange` reports a draft, while `onCommit` reports one changed range on pointer release or a native keyboard/assistive-technology step. Cancellation or focus loss discards an unfinished pointer draft without submitting it. External values and bounds synchronize the control. `DateRangeSlider` only converts calendar days and renders the two date labels; it does not own a second gesture or animation implementation.
+`RangeSlider` shares the single slider's native geometry, paint and boundary-safe pointer spring, enforcing `0 <= start <= end <= 1` so handles never cross or rebound off each other or the rail ends. Its two labelled native ranges keep ordered values; crossing transfers the active handle without moving the stationary endpoint. `onValueChange` reports a draft, while `onCommit` reports one changed range on pointer release or a native keyboard/assistive-technology step. Cancellation or focus loss discards an unfinished pointer draft without submitting it. External values and bounds synchronize the control. `DateRangeSlider` only converts calendar days and renders the two date labels; it does not own a second gesture or animation implementation.
 
-Run `bun run test:slider` against the production build for press/release, select jump, drag interruption, keyboard input, endpoints, touch cancellation and motion preferences. Follow [CSS verification](../css-traps.md) for emitted selectors and rendered geometry.
+Run `bun run test:slider` against the production build for press/release, select jump, drag continuity (continuous and discrete `ticks`), endpoint monotonicity, keyboard input, touch cancellation and motion preferences. Follow [CSS verification](../css-traps.md) for emitted selectors and rendered geometry.
 
 ## Navigation geometry
 

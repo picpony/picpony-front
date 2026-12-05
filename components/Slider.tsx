@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, type InputHTMLAttributes, type PointerEvent } from 'react';
+import { useEffect, useId, useRef, type InputHTMLAttributes, type PointerEvent } from 'react';
 import { cn, clamp01 } from '@/lib/utils';
 import {
   SLIDER_INPUT,
@@ -50,8 +50,9 @@ function discreteTicks(min: number, max: number, step: number): { active: number
 
 /**
  * Native range semantics with M3 Expressive paint. Press/focus changes only the
- * handle's ink; its layout and the native grab target stay fixed. Track selection
- * animates the paint, while dragging and keyboard input remain immediate.
+ * handle's ink; its layout and the native grab target stay fixed. Pointer track
+ * selection and dragging animate smoothly with boundary-safe spring physics,
+ * while keyboard and external updates remain immediate.
  * Geometry, source references and motion: docs/design/layout.md#slider.
  */
 export default function Slider({
@@ -77,20 +78,45 @@ export default function Slider({
   ...rest
 }: SliderProps) {
   const generatedId = useId();
-  const pointer = useRef<{ id: number; x: number; y: number } | null>(null);
+  const pointerId = useRef<number | null>(null);
+  const recentRelease = useRef(false);
+  const releaseTimer = useRef<number | null>(null);
   const fraction = max > min ? clamp01((value - min) / (max - min)) : 0;
   const stopTicks = ticks ? discreteTicks(min, max, step) : null;
-  const { railRef, positionRef, activeRef, inactiveRef, queueJump, stop, pose } = useSliderPaint(
+  const { railRef, positionRef, activeRef, inactiveRef, armMotion, disarmMotion, cancelMotion, pose } = useSliderPaint(
     fraction,
     disabled,
     undefined,
     size,
   );
 
-  function resetPointer(event: PointerEvent<HTMLInputElement>) {
-    if (pointer.current?.id !== event.pointerId) return;
-    pointer.current = null;
-    queueJump(null);
+  function clearRecentRelease() {
+    recentRelease.current = false;
+    if (releaseTimer.current !== null) {
+      window.clearTimeout(releaseTimer.current);
+      releaseTimer.current = null;
+    }
+  }
+
+  useEffect(() => clearRecentRelease, []);
+
+  function endPointer(event: PointerEvent<HTMLInputElement>, cancel: boolean) {
+    if (pointerId.current !== event.pointerId) return;
+    pointerId.current = null;
+    if (cancel) {
+      clearRecentRelease();
+      cancelMotion();
+      return;
+    }
+    // Keep pointer attribution across a same-turn post-pointerup `input` dispatch (touch tap in WebKit),
+    // then clear any unconsumed arm if the parent declined the update.
+    clearRecentRelease();
+    recentRelease.current = true;
+    releaseTimer.current = window.setTimeout(() => {
+      recentRelease.current = false;
+      releaseTimer.current = null;
+      disarmMotion();
+    }, 0);
   }
 
   return (
@@ -114,54 +140,46 @@ export default function Slider({
         disabled={disabled}
         aria-label={ariaLabel}
         aria-valuetext={valueText?.(value)}
-        onChange={(event) => onValueChange(Number(event.target.value))}
+        onChange={(event) => {
+          const next = Number(event.target.value);
+          if (!disabled && next !== value && (pointerId.current !== null || recentRelease.current)) {
+            armMotion();
+          }
+          onValueChange(next);
+        }}
         onPointerDown={(event) => {
           onPointerDown?.(event);
           if (event.defaultPrevented || disabled || !event.isPrimary || event.button !== 0) return;
-          const rail = railRef.current?.getBoundingClientRect();
-          const position = positionRef.current?.getBoundingClientRect();
-          if (!rail || !position || rail.width <= 0) return;
-          pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
-          const halfThumb = (event.currentTarget.getBoundingClientRect().width - rail.width) / 2;
-          const onThumb = Math.abs(event.clientX - (rail.left + fraction * rail.width)) <= halfThumb;
-          queueJump(onThumb ? null : [clamp01((position.left - rail.left) / rail.width)]);
-          if (onThumb) stop();
+          clearRecentRelease();
+          pointerId.current = event.pointerId;
           event.currentTarget.setPointerCapture(event.pointerId);
         }}
         onPointerMove={(event) => {
           onPointerMove?.(event);
-          const held = pointer.current;
-          if (!held || held.id !== event.pointerId || (held.x === event.clientX && held.y === event.clientY)) return;
-          queueJump(null);
-          stop();
         }}
         onPointerUp={(event) => {
-          resetPointer(event);
+          endPointer(event, false);
           onPointerUp?.(event);
         }}
         onPointerCancel={(event) => {
-          resetPointer(event);
-          stop();
+          endPointer(event, true);
           onPointerCancel?.(event);
         }}
         onLostPointerCapture={(event) => {
-          if (pointer.current?.id === event.pointerId) {
-            resetPointer(event);
-            stop();
-          }
+          endPointer(event, true);
           onLostPointerCapture?.(event);
         }}
         onKeyDown={(event) => {
           onKeyDown?.(event);
           if (!event.defaultPrevented && /^(Arrow(Left|Right|Up|Down)|Home|End|PageUp|PageDown)$/.test(event.key)) {
-            queueJump(null);
-            stop();
+            clearRecentRelease();
+            cancelMotion();
           }
         }}
         onBlur={(event) => {
-          pointer.current = null;
-          queueJump(null);
-          stop();
+          pointerId.current = null;
+          clearRecentRelease();
+          cancelMotion();
           onBlur?.(event);
         }}
         className={cn(

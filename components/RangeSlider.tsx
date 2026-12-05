@@ -58,7 +58,7 @@ function releasePointer(held: RangePointer | null) {
 }
 
 /** A single rail with two native keyboard / AT controls and a release-only commit boundary.
- * Paint, select jumps and fixed hit geometry are shared with Slider.
+ * Paint, pointer spring motion and fixed hit geometry are shared with Slider.
  * See docs/design/layout.md#slider and docs/motion.md#controls-and-feedback. */
 export default function RangeSlider({
   min = 0,
@@ -119,19 +119,20 @@ export default function RangeSlider({
     activeRef,
     inactiveRef,
     inactiveStartRef,
-    queueJump,
-    cancelJump,
+    armMotion,
+    cancelMotion,
     pose,
   } = useSliderPaint(startFraction, disabled, endFraction);
 
   const apply = useCallback(
-    (next: RangeValue) => {
+    (next: RangeValue, animate = false) => {
       if (sameRange(draftRef.current, next)) return;
+      if (animate) armMotion();
       draftRef.current = next;
       setState((previous) => ({ ...previous, draft: next }));
       onValueChange?.(next);
     },
-    [onValueChange],
+    [armMotion, onValueChange],
   );
 
   const commit = useCallback(
@@ -154,9 +155,9 @@ export default function RangeSlider({
 
   const cancelGesture = useCallback(() => {
     const held = clearPointer();
-    cancelJump();
+    cancelMotion();
     if (held) apply(held.origin);
-  }, [apply, cancelJump, clearPointer]);
+  }, [apply, cancelMotion, clearPointer]);
 
   const focusHandle = useCallback((handle: RangeHandle) => {
     const input = (handle === 'start' ? startRef : endRef).current;
@@ -168,9 +169,9 @@ export default function RangeSlider({
   }, []);
 
   const moveHandle = useCallback(
-    (handle: RangeHandle, number: number) => {
+    (handle: RangeHandle, number: number, animate = false) => {
       const moved = moveRangeHandle(draftRef.current, handle, snapRangeValue(number, min, upper, increment));
-      apply(moved.value);
+      apply(moved.value, animate);
       if (moved.handle !== handle) {
         if (pointer.current) {
           pointer.current.handle = moved.handle;
@@ -191,13 +192,13 @@ export default function RangeSlider({
     const echo = sameRange(next, draftRef.current);
     if (limitsChanged || !echo) {
       clearPointer();
-      cancelJump();
+      cancelMotion();
     }
-    // A live controlled echo must not make release look already committed or stop a select jump.
+    // A live controlled echo must not make release look already committed or stop an active spring.
     if (limitsChanged || !echo || (!pointer.current && !nativeCommitPending.current)) committedRef.current = next;
     draftRef.current = next;
     limitsRef.current = { min, max: upper, step: increment };
-  }, [sourceStart, sourceEnd, min, upper, increment, clearPointer, cancelJump]);
+  }, [sourceStart, sourceEnd, min, upper, increment, clearPointer, cancelMotion]);
 
   useLayoutEffect(() => {
     if (!disabled) return;
@@ -240,10 +241,8 @@ export default function RangeSlider({
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     if (disabled || pointer.current || !event.isPrimary || event.button !== 0) return;
     const rail = railRef.current?.getBoundingClientRect();
-    const startPosition = positionRef.current?.getBoundingClientRect();
-    const endPosition = endPositionRef.current?.getBoundingClientRect();
     const index = indexAt(event.clientX);
-    if (!rail || rail.width <= 0 || !startPosition || !endPosition || index === null) return;
+    if (!rail || rail.width <= 0 || index === null) return;
     event.preventDefault();
     const current = draftRef.current;
     const handle = Math.abs(index - current.start) <= Math.abs(index - current.end) ? 'start' : 'end';
@@ -263,14 +262,7 @@ export default function RangeSlider({
     setFocusVisible(null);
     setDragging(handle);
     event.currentTarget.setPointerCapture(event.pointerId);
-    if (onThumb) cancelJump();
-    else {
-      queueJump([
-        clamp01((startPosition.left - rail.left) / rail.width),
-        clamp01((endPosition.left - rail.left) / rail.width),
-      ]);
-      moveHandle(handle, index);
-    }
+    if (!onThumb) moveHandle(handle, index, true);
   }
 
   function onPointerMove(event: PointerEvent<HTMLDivElement>) {
@@ -278,16 +270,14 @@ export default function RangeSlider({
     if (!held || held.id !== event.pointerId || (held.x === event.clientX && held.y === event.clientY)) return;
     held.x = event.clientX;
     held.y = event.clientY;
-    cancelJump();
     const index = indexAt(event.clientX - held.grabOffset);
-    if (index !== null) moveHandle(held.handle, index);
+    if (index !== null) moveHandle(held.handle, index, true);
   }
 
   function onPointerUp(event: PointerEvent<HTMLDivElement>) {
     if (pointer.current?.id !== event.pointerId) return;
     onPointerMove(event);
     clearPointer();
-    queueJump(null);
     commit(draftRef.current);
   }
 
@@ -310,7 +300,7 @@ export default function RangeSlider({
         aria-valuetext={valueText?.(shown[handle])}
         onChange={(event) => {
           if (pointer.current) cancelGesture();
-          cancelJump();
+          cancelMotion();
           nativeCommitPending.current = true;
           try {
             commit(moveHandle(handle, Number(event.currentTarget.value)));

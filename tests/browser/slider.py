@@ -1,9 +1,12 @@
 """Native slider input and painted motion against the production build and local fixtures."""
+import datetime as dt
+import json
 import sys
+import urllib.parse
 
 from playwright.sync_api import expect, sync_playwright
 
-from fixtures import FixtureProxy, create_context
+from fixtures import ADMIN_USER, FixtureProxy, create_context
 from runtime import launch_browser, output_dir, parse_runner_args
 
 READ = r"""e => {
@@ -13,13 +16,17 @@ READ = r"""e => {
   const scroller=e.closest('.popover-scrollbar');
   const clips=['active','inactive'].map(name=>getComputedStyle(root.querySelector('[data-slider-track='+name+']')).clipPath);
   const percentages=clips.map(clip=>Number(clip.match(/calc\(([-\d.]+)%/)?.[1]));
+  const allAnims=root.getAnimations({subtree:true});
+  const trackAnims=allAnims.filter(a=>!(a instanceof CSSTransition));
+  const inkAnims=ink.getAnimations();
   return { value:Number(e.value), min:Number(e.min), max:Number(e.max), valueText:e.getAttribute('aria-valuetext'),
     x:t.x+t.width/2, y:i.y+i.height/2, left:r.left, right:r.right, width:r.width, height:i.height,
-    overflow:root.scrollWidth-root.clientWidth, scrollOverflow:scroller.scrollWidth-scroller.clientWidth,
+    overflow:root.scrollWidth-root.clientWidth, scrollOverflow:scroller?scroller.scrollWidth-scroller.clientWidth:0,
     fraction:(t.x+t.width/2-r.left)/r.width, ink:ink.getBoundingClientRect().width,
     activeFraction:1-percentages[0]/100, inactiveFraction:percentages[1]/100,
     clips, ring:getComputedStyle(thumb).boxShadow,
-    runs:root.getAnimations({subtree:true}).map(a=>({state:a.playState,duration:a.effect.getTiming().duration})) };
+    runs:trackAnims.map(a=>({state:a.playState,duration:a.effect.getTiming().duration})),
+    inkRuns:inkAnims.map(a=>({state:a.playState,duration:a.effect.getTiming().duration})) };
 }"""
 
 
@@ -44,20 +51,42 @@ def settle(slider):
     aligned(read(slider))
 
 
+def finish_ink(slider):
+    slider.evaluate("e=>e.closest('[data-slider]').querySelector('[data-slider-ink]').getAnimations().forEach(a=>a.finish())")
+
+
 def reset(slider):
     slider.press('Home')
     aligned(read(slider))
     slider.evaluate('e=>e.blur()')
+    finish_ink(slider)
 
 
 def freeze(slider, progress):
     slider.evaluate(
-        """(e,p)=>e.closest('[data-slider]').getAnimations({subtree:true}).forEach(a=>{
-          a.pause();a.currentTime=a.effect.getTiming().duration*p;
-        })""",
+        """(e,p)=>e.closest('[data-slider]').getAnimations({subtree:true})
+          .filter(a=>!(a instanceof CSSTransition))
+          .forEach(a=>{
+            a.pause();a.currentTime=a.effect.getTiming().duration*p;
+          })""",
         progress,
     )
     return read(slider)
+
+
+def assert_monotone_frames(slider, direction):
+    frames = []
+    for progress in [i / 40 for i in range(41)]:
+        frame = freeze(slider, progress)
+        frames.append(frame)
+        assert -0.0001 <= frame['fraction'] <= 1.0001, frame
+        assert frame['overflow'] <= 1 and frame['scrollOverflow'] <= 1, frame
+        assert abs(frame['activeFraction'] - frame['fraction']) < 0.001, frame
+        assert abs(frame['inactiveFraction'] - frame['fraction']) < 0.001, frame
+    for a, b in zip(frames, frames[1:]):
+        delta = (b['fraction'] - a['fraction']) * direction
+        assert delta >= -0.0005, (direction, a['fraction'], b['fraction'], frames)
+    return frames
 
 
 def open_slider(context, base):
@@ -122,9 +151,11 @@ def main():
 
                     page.mouse.move(state['x'], state['y'])
                     page.mouse.down()
+                    finish_ink(slider)
                     held = read(slider)
-                    assert abs(held['ink'] - 2) < 0.01 and held['value'] == state['value'], held
+                    assert abs(held['ink'] - 2) < 0.01 and held['value'] == state['value'] and not held['runs'], held
                     page.mouse.up()
+                    finish_ink(slider)
                     released = slider.evaluate(
                         """async e=>{
                           const read="""
@@ -145,6 +176,11 @@ def main():
                     assert abs(target['value'] - 0.75) < 0.001 and target['valueText'] == '容差 0.75', target
                     if tier in ('off', 'custom'):
                         aligned(target)
+                        page.mouse.move(*point(slider, 0.75))
+                        page.mouse.down()
+                        page.mouse.move(*point(slider, 0.35))
+                        aligned(read(slider))
+                        page.mouse.up()
                     else:
                         assert len(target['runs']) == 3, target
                         durations[tier, speed] = target['runs'][0]['duration']
@@ -165,6 +201,7 @@ def main():
 
                     for key, value in (('Home', 0.01), ('ArrowRight', 0.02), ('End', 1), ('ArrowLeft', 0.99)):
                         slider.press(key)
+                        finish_ink(slider)
                         state = read(slider)
                         assert abs(state['value'] - value) < 0.001 and state['valueText'] == f'容差 {value:.2f}', state
                         aligned(state)
@@ -192,24 +229,45 @@ def main():
                 reset(slider)
                 page.mouse.move(*point(slider, 0.85))
                 page.mouse.down()
-                assert read(slider)['runs']
-                for fraction in (0.55, 0.35, 1.15, -0.15):
+                assert len(read(slider)['runs']) == 3
+                before_drag = freeze(slider, 0.12)
+                page.mouse.move(*point(slider, 0.55))
+                after_drag = freeze(slider, 0)
+                assert len(after_drag['runs']) == 3 and abs(before_drag['x'] - after_drag['x']) < 0.1, (
+                    before_drag,
+                    after_drag,
+                )
+                for fraction in (0.35, 1.15, -0.15):
+                    prev_drag = freeze(slider, 0.15)
                     page.mouse.move(*point(slider, fraction))
-                    aligned(read(slider))
+                    next_drag = freeze(slider, 0)
+                    assert len(next_drag['runs']) == 3, next_drag
+                    assert abs(prev_drag['x'] - next_drag['x']) < 0.1, (prev_drag, next_drag)
+                    mid_drag = freeze(slider, 0.4)
+                    assert -0.0001 <= mid_drag['fraction'] <= 1.0001, mid_drag
+                    assert abs(mid_drag['activeFraction'] - mid_drag['fraction']) < 0.001, mid_drag
+                    assert abs(mid_drag['inactiveFraction'] - mid_drag['fraction']) < 0.001, mid_drag
                 page.mouse.up()
+                settle(slider)
                 state = read(slider)
                 assert state['value'] == 0.01 and abs(state['ink'] - 4) < 0.01, state
                 aligned(state)
 
-                for start_frac, end_frac in ((0.25, 1), (0.75, 0)):
+                for start_frac, end_frac in ((0.25, 1), (0.75, 0), (0, 1), (1, 0)):
                     page.mouse.click(*point(slider, start_frac))
                     settle(slider)
                     page.mouse.click(*point(slider, end_frac))
-                    for progress in [i / 40 for i in range(40)]:
-                        frame = freeze(slider, progress)
-                        assert -0.0001 <= frame['fraction'] <= 1.0001, frame
-                        assert frame['overflow'] <= 1 and frame['scrollOverflow'] <= 1, frame
+                    assert len(read(slider)['runs']) == 3
+                    assert_monotone_frames(slider, 1 if end_frac > start_frac else -1)
                     settle(slider)
+
+                # Near-endpoint clicks damp smoothly so overshoot stays inside [0, 1] without pinning at the wall.
+                reset(slider)
+                page.mouse.click(*point(slider, 0.96))
+                near_frames = [freeze(slider, i / 40) for i in range(41)]
+                assert all(-0.0001 <= f['fraction'] <= 1.0001 for f in near_frames), near_frames
+                assert sum(1 for f in near_frames if f['fraction'] > 0.999) <= 4, near_frames
+                settle(slider)
 
                 pending = []
                 page.route('**/api/search/api/reverse-search', lambda route: pending.append(route))
@@ -259,9 +317,11 @@ def main():
                 cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': state['x'], 'y': state['y'], 'id': 1}]})
                 x, y = point(slider, 0.35)
                 cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': x, 'y': y, 'id': 1}]})
-                aligned(read(slider))
+                moving = read(slider)
+                assert len(moving['runs']) == 3 and -0.0001 <= moving['fraction'] <= 1.0001, moving
                 cdp.send('Input.dispatchTouchEvent', {'type': 'touchCancel', 'touchPoints': []})
                 page.wait_for_timeout(50)
+                finish_ink(slider)
                 state = read(slider)
                 assert abs(state['ink'] - 4) < 0.01 and not state['runs'], state
                 page.touchscreen.tap(*point(slider, 0.9))
@@ -269,6 +329,240 @@ def main():
                 settle(slider)
                 page.screenshot(path=str(output / 'touch.png'))
                 print('ok slider touch tap, drag, cancellation and next gesture', flush=True)
+            finally:
+                context.close()
+
+            # Discrete ticked slider (`SidebarContentFilter` with 3 stops): drag animates between nodes
+            # without teleporting, and clicking either end glides monotonically with zero edge recoil.
+            dev_user = {**ADMIN_USER, 'birthday': '1998-06-15', 'developer_access': {'active': True}}
+
+            def discrete_route(route):
+                parsed = urllib.parse.urlparse(route.request.url)
+                if parsed.path == '/api/v1/me':
+                    route.fulfill(content_type='application/json', body=json.dumps({'user': dev_user}))
+                    return
+                if parsed.path == '/api/v1/me/preferences' and route.request.method == 'PUT':
+                    body = json.loads(route.request.post_data or '{}')
+                    route.fulfill(
+                        content_type='application/json',
+                        body=json.dumps({'settings': body.get('settings', {}), 'revision': 2}),
+                    )
+                    return
+                proxy(route)
+
+            context = create_context(
+                browser,
+                base,
+                route_handler=discrete_route,
+                width=1440,
+                height=900,
+                motion='standard',
+                motion_speed='default',
+                entrance_motion='off',
+                reduced_motion='no-preference',
+                user=dev_user,
+                storage={'sidebar_collapsed': 'expanded', 'picpony_developer': 'true'},
+                preserve_existing_storage=True,
+                cookies={'motion': 'standard', 'motionSpeed': 'default', 'entranceMotion': 'off', 'sidebarCollapsed': 'expanded'},
+            )
+            try:
+                page = context.new_page()
+                page.goto(base + '/', wait_until='networkidle')
+                slider = page.locator('#app-sidebar [data-sidebar-filter] input[type="range"]')
+                expect(slider).to_be_visible()
+                page.wait_for_function(
+                    """() => {
+                      const e = document.querySelector('#app-sidebar [data-sidebar-filter] [data-slider]');
+                      if (!e) return false;
+                      for (let cur = e; cur; cur = cur.parentElement) {
+                        if (cur.getAnimations().some(a => a.playState === 'running')) return false;
+                      }
+                      return true;
+                    }"""
+                )
+                reset(slider)
+                assert read(slider)['value'] == 0 and read(slider)['max'] == 2, read(slider)
+
+                # Drag from stop 0 across stop 1 and mid-flight into stop 2: smooth animated transitions.
+                start_pt = point(slider, 0)
+                page.mouse.move(*start_pt)
+                page.mouse.down()
+                page.mouse.move(*point(slider, 0.5))
+                mid_stop = read(slider)
+                assert mid_stop['value'] == 1 and len(mid_stop['runs']) == 3, mid_stop
+                mid_frames = [freeze(slider, i / 20) for i in range(21)]
+                assert any(0.05 < f['fraction'] < 0.45 for f in mid_frames), mid_frames
+                before_edge_drag = freeze(slider, 0.18)
+                page.mouse.move(*point(slider, 1.0))
+                after_edge_drag = freeze(slider, 0)
+                assert after_edge_drag['value'] == 2 and len(after_edge_drag['runs']) == 3, after_edge_drag
+                assert abs(before_edge_drag['x'] - after_edge_drag['x']) < 0.1, (before_edge_drag, after_edge_drag)
+                assert_monotone_frames(slider, 1)
+                page.mouse.up()
+                settle(slider)
+
+                # Clicking either end of the discrete slider glides monotonically with zero edge recoil.
+                page.mouse.click(*point(slider, 0))
+                assert read(slider)['value'] == 0 and len(read(slider)['runs']) == 3
+                assert_monotone_frames(slider, -1)
+                settle(slider)
+                page.mouse.click(*point(slider, 1))
+                assert read(slider)['value'] == 2 and len(read(slider)['runs']) == 3
+                assert_monotone_frames(slider, 1)
+                settle(slider)
+
+                # Clicking the interior middle stop retains expressive fastSpatial overshoot inside [0, 1].
+                page.mouse.click(*point(slider, 0.5))
+                assert read(slider)['value'] == 1 and len(read(slider)['runs']) == 3
+                center_frames = [freeze(slider, i / 40) for i in range(41)]
+                assert min(f['fraction'] for f in center_frames) < 0.48, center_frames
+                assert all(-0.0001 <= f['fraction'] <= 1.0001 for f in center_frames), center_frames
+                settle(slider)
+                print('ok discrete ticked slider drag continuity, monotone endpoints and interior spring', flush=True)
+            finally:
+                context.close()
+
+            # RangeSlider (`/stats` DateRangeSlider): discrete day drag animation, monotone edges
+            # and zero-gap sibling convergence without crossing or recoil.
+            today = dt.date(2026, 12, 6)
+            earliest = today - dt.timedelta(days=30)
+
+            def stats_route(route):
+                parsed = urllib.parse.urlparse(route.request.url)
+                if parsed.path == '/api/v1/stats':
+                    query = urllib.parse.parse_qs(parsed.query)
+                    start_str = query.get('start', [(today - dt.timedelta(days=6)).isoformat()])[0]
+                    end_str = query.get('end', [today.isoformat()])[0]
+                    start_d = dt.date.fromisoformat(start_str)
+                    end_d = dt.date.fromisoformat(end_str)
+                    days = max(0, (end_d - start_d).days) + 1
+                    series = [
+                        {
+                            'date': (start_d + dt.timedelta(days=i)).isoformat(),
+                            'new_users': 10 + i,
+                            'total_users': 1000 + i * 10,
+                            'new_chinese_tags': 5,
+                            'total_chinese_tags': 500 + i * 5,
+                            'visitors': 50,
+                            'hits': 100,
+                            'new_posts': 2,
+                            'total_posts': 100 + i * 2,
+                            'new_comments': 3,
+                            'total_comments': 200 + i * 3,
+                            'new_favorites': 4,
+                            'total_favorites': 300 + i * 4,
+                            'new_badges': 1,
+                            'total_badges': 50 + i,
+                        }
+                        for i in range(days)
+                    ]
+                    payload = {
+                        'timezone': 'Asia/Shanghai',
+                        'granularity': 'day',
+                        'start': start_str,
+                        'end': end_str,
+                        'earliest': earliest.isoformat(),
+                        'totals': {
+                            'users': 1000 + days * 10,
+                            'chinese_tags': 500 + days * 5,
+                            'posts': 100 + days * 2,
+                            'comments': 200 + days * 3,
+                            'favorites': 300 + days * 4,
+                            'badges': 50 + days,
+                        },
+                        'window': {'visitors': 50 * days, 'hits': 100 * days},
+                        'series': series,
+                    }
+                    route.fulfill(content_type='application/json', body=json.dumps(payload))
+                    return
+                proxy(route)
+
+            context = create_context(
+                browser,
+                base,
+                route_handler=stats_route,
+                width=1280,
+                height=1000,
+                motion='standard',
+                motion_speed='default',
+                entrance_motion='off',
+                reduced_motion='no-preference',
+                cookies={'motion': 'standard', 'motionSpeed': 'default', 'entranceMotion': 'off'},
+            )
+            try:
+                page = context.new_page()
+                page.goto(base + '/stats', wait_until='networkidle')
+                range_root = page.locator('main [data-range-slider]')
+                expect(range_root).to_be_visible()
+                read_range = r"""root => {
+                  const rail = root.querySelector('[data-slider-rail]').getBoundingClientRect();
+                  const startEl = root.querySelector('[data-slider-handle="start"] [data-slider-thumb]').getBoundingClientRect();
+                  const endEl = root.querySelector('[data-slider-handle="end"] [data-slider-thumb]').getBoundingClientRect();
+                  const runs = root.getAnimations({subtree: true}).filter(a => !(a instanceof CSSTransition));
+                  return {
+                    left: rail.left, width: rail.width, y: rail.top + rail.height / 2,
+                    startX: startEl.x + startEl.width / 2, endX: endEl.x + endEl.width / 2,
+                    startFrac: (startEl.x + startEl.width / 2 - rail.left) / rail.width,
+                    endFrac: (endEl.x + endEl.width / 2 - rail.left) / rail.width,
+                    runs: runs.map(a => ({state: a.playState, duration: a.effect.getTiming().duration})),
+                  };
+                }"""
+
+                def freeze_range(p):
+                    range_root.evaluate(
+                        """(root, p) => root.getAnimations({subtree: true})
+                          .filter(a => !(a instanceof CSSTransition))
+                          .forEach(a => { a.pause(); a.currentTime = a.effect.getTiming().duration * p; })""",
+                        p,
+                    )
+                    return range_root.evaluate(read_range)
+
+                def settle_range():
+                    range_root.evaluate("root => root.getAnimations({subtree: true}).forEach(a => a.finish())")
+
+                r0 = range_root.evaluate(read_range)
+                # Click left end (0%): start handle glides monotonically to 0 without edge recoil.
+                page.mouse.click(r0['left'], r0['y'])
+                assert len(range_root.evaluate(read_range)['runs']) == 3
+                edge_frames = [freeze_range(i / 30) for i in range(31)]
+                for a, b in zip(edge_frames, edge_frames[1:]):
+                    assert b['startFrac'] <= a['startFrac'] + 0.0005, (a, b)
+                    assert -0.0001 <= b['startFrac'] <= b['endFrac'] + 0.0001 <= 1.0002, b
+                settle_range()
+
+                # Drag start handle right across days: animates smoothly without teleporting.
+                r1 = range_root.evaluate(read_range)
+                page.mouse.move(r1['startX'], r1['y'])
+                page.mouse.down()
+                page.mouse.move(r1['left'] + r1['width'] * 0.4, r1['y'])
+                drag1 = range_root.evaluate(read_range)
+                assert len(drag1['runs']) == 3, drag1
+                before_r = freeze_range(0.15)
+                page.mouse.move(r1['left'] + r1['width'] * 0.7, r1['y'])
+                after_r = freeze_range(0)
+                assert len(after_r['runs']) == 3 and abs(before_r['startX'] - after_r['startX']) < 0.15, (before_r, after_r)
+                page.mouse.up()
+                settle_range()
+
+                # Click right onto end handle (gap -> 0): converges monotonically with zero crossing/rebound.
+                r2 = range_root.evaluate(read_range)
+                page.mouse.click(r2['left'] + r2['width'] * 0.5, r2['y'])
+                settle_range()
+                r3 = range_root.evaluate(read_range)
+                page.mouse.click(r3['left'] + r3['width'] * 0.85, r3['y'])
+                settle_range()
+                r4 = range_root.evaluate(read_range)
+                # Drag start handle directly onto end handle.
+                page.mouse.move(r4['startX'], r4['y'])
+                page.mouse.down()
+                page.mouse.move(r4['endX'], r4['y'])
+                meet_frames = [freeze_range(i / 30) for i in range(31)]
+                for a, b in zip(meet_frames, meet_frames[1:]):
+                    assert b['startFrac'] >= a['startFrac'] - 0.0005, (a, b)
+                    assert b['startFrac'] <= b['endFrac'] + 0.0005, b
+                page.mouse.up()
+                settle_range()
+                print('ok range slider monotone endpoints, drag continuity and sibling convergence', flush=True)
             finally:
                 context.close()
 
