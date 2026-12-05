@@ -668,6 +668,7 @@ export interface CompactionModelChoice {
 export interface HarnessConfigDraft {
   system_prompt: string;
   model_rounds_per_run: number;
+  image_retain_turns: number;
   context_max_turns: number | null;
   context_max_tokens: number | null;
   compaction_model_id: string | null;
@@ -675,6 +676,9 @@ export interface HarnessConfigDraft {
 
 export const MODEL_ROUNDS_MIN = 1;
 export const MODEL_ROUNDS_MAX = 20;
+export const IMAGE_RETAIN_TURNS_MIN = 0;
+export const IMAGE_RETAIN_TURNS_MAX = 50;
+export const IMAGE_RETAIN_TURNS_DEFAULT = 3;
 export const CONTEXT_MAX_TURNS_MIN = 2;
 export const CONTEXT_MAX_TURNS_MAX = 200;
 export const CONTEXT_MAX_TOKENS_MIN = 2_000;
@@ -752,6 +756,14 @@ const HARNESS_BASE_FIELDS: readonly FieldSpec[] = [
     helper: `${MODEL_ROUNDS_MIN}～${MODEL_ROUNDS_MAX} 轮；每次对话允许连续调用工具的上限`,
   },
   {
+    key: 'image_retain_turns',
+    label: '图片保留轮数',
+    kind: 'number',
+    min: IMAGE_RETAIN_TURNS_MIN,
+    max: IMAGE_RETAIN_TURNS_MAX,
+    helper: '0 仅当前轮结束后自动清理；填 N 则保留最近 N 轮未压缩对话原图，超出轮数或触发压缩时自动从 R2 清理',
+  },
+  {
     key: 'context_max_turns',
     label: '触发压缩最大轮数',
     kind: 'number',
@@ -799,6 +811,7 @@ export function harnessValues(source: HarnessConfigDraft): Values {
   return {
     system_prompt: source.system_prompt,
     model_rounds_per_run: String(source.model_rounds_per_run),
+    image_retain_turns: String(source.image_retain_turns),
     context_max_turns: source.context_max_turns == null ? '' : String(source.context_max_turns),
     context_max_tokens: source.context_max_tokens == null ? '' : String(source.context_max_tokens),
     compaction_model_id: source.compaction_model_id ?? '',
@@ -844,9 +857,251 @@ export function harnessPayload(values: Values, models?: readonly CompactionModel
   return {
     system_prompt: systemPrompt,
     model_rounds_per_run: Number(body.model_rounds_per_run),
+    image_retain_turns: Number(body.image_retain_turns),
     context_max_turns: maxTurns,
     context_max_tokens: maxTokens,
     compaction_model_id: compactionModelId,
+  };
+}
+
+/** Layer 4: Cloudflare R2 object storage for retained multimodal chat attachments. */
+export type StorageStatus = 'ready' | 'disabled' | 'incomplete' | 'secret_unavailable';
+
+export interface StorageConfigDraft {
+  enabled: boolean;
+  endpoint: string;
+  bucket: string;
+  public_base_url: string;
+  key_prefix: string;
+  access_key_id: string;
+  secret_access_key: string;
+  clear_secret: boolean;
+}
+
+export const STORAGE_ENDPOINT_MAX = 512;
+export const STORAGE_BUCKET_MAX = 128;
+export const STORAGE_PUBLIC_URL_MAX = 512;
+export const STORAGE_KEY_PREFIX_MAX = 64;
+export const STORAGE_ACCESS_KEY_MAX = 128;
+export const STORAGE_SECRET_KEY_MAX = 400;
+
+const STORAGE_STATUS_SET = new Set<StorageStatus>(['ready', 'disabled', 'incomplete', 'secret_unavailable']);
+
+export function normalizeStorageStatus(raw: unknown): StorageStatus {
+  return typeof raw === 'string' && STORAGE_STATUS_SET.has(raw as StorageStatus) ? (raw as StorageStatus) : 'disabled';
+}
+
+export function storageStatusBadge(status: StorageStatus): {
+  tone: 'success' | 'neutral' | 'warning' | 'error';
+  label: string;
+} {
+  switch (status) {
+    case 'ready':
+      return { tone: 'success', label: '已就绪' };
+    case 'disabled':
+      return { tone: 'neutral', label: '未启用' };
+    case 'incomplete':
+      return { tone: 'warning', label: '配置不完整' };
+    case 'secret_unavailable':
+      return { tone: 'error', label: '密钥不可用' };
+  }
+}
+
+export function storageStatusSummary(
+  status: StorageStatus,
+  options?: { hasSecret?: boolean; secretHint?: string | null },
+): { tone: 'neutral' | 'warning'; text: string } {
+  const secretLabel = options?.hasSecret
+    ? options.secretHint
+      ? `已保存 Secret Access Key（${options.secretHint}）`
+      : '已保存 Secret Access Key'
+    : '尚未保存 Secret Access Key';
+  switch (status) {
+    case 'ready':
+      return {
+        tone: 'neutral',
+        text: `图片对象存储已就绪（${secretLabel}，留空即可保留）。刷新页面后将通过自定义域名展示保留轮数内的图片原图。`,
+      };
+    case 'disabled':
+      return {
+        tone: 'neutral',
+        text: `当前未启用图片对象存储（${secretLabel}）。对话图片仅在当前浏览器会话中临时预览，不上传至 R2。`,
+      };
+    case 'incomplete':
+      return {
+        tone: 'warning',
+        text: `图片对象存储配置尚不完整（${secretLabel}），请补全 Endpoint、存储桶、自定义公开域名及访问密钥后再启用。`,
+      };
+    case 'secret_unavailable':
+      return {
+        tone: 'warning',
+        text: '已保存的 Secret Access Key 当前无法解密，请重新填写并保存密钥后再启用或测试连接。',
+      };
+  }
+}
+
+function httpsUrlWithoutQuery(value: string): boolean {
+  if (!webUrl(value)) return false;
+  const u = new URL(value);
+  return u.protocol === 'https:' && !u.search;
+}
+
+export function storageFieldsFor(options?: { showClearSecret?: boolean }): FieldSpec[] {
+  const showClearSecret = options?.showClearSecret === true;
+  const fields: FieldSpec[] = [
+    {
+      key: 'enabled',
+      label: '启用 Cloudflare R2 图片存储',
+      kind: 'boolean',
+      helper: '开启后聊天图片上传至 R2 并通过自定义域名展示，超出保留轮数或触发压缩后自动清理',
+    },
+    {
+      key: 'endpoint',
+      label: 'S3 API Endpoint',
+      kind: 'url',
+      optional: true,
+      max: STORAGE_ENDPOINT_MAX,
+      helper: '须以 https:// 开头；修改地址时需重新填写或清除已保存密钥',
+    },
+    {
+      key: 'public_base_url',
+      label: '自定义公开访问域名',
+      kind: 'url',
+      optional: true,
+      max: STORAGE_PUBLIC_URL_MAX,
+      helper: '绑定到该存储桶的 HTTPS 公开访问地址，不含查询参数',
+    },
+    {
+      key: 'bucket',
+      label: '存储桶名称（Bucket）',
+      optional: true,
+      max: STORAGE_BUCKET_MAX,
+      helper: 'R2 存储桶名称',
+    },
+    {
+      key: 'key_prefix',
+      label: '对象路径前缀',
+      optional: true,
+      max: STORAGE_KEY_PREFIX_MAX,
+      helper: '默认 assistant；仅支持字母、数字、点、短横线、下划线与单斜杠',
+    },
+    {
+      key: 'access_key_id',
+      label: 'Access Key ID',
+      optional: true,
+      max: STORAGE_ACCESS_KEY_MAX,
+      helper: 'R2 API 令牌的 Access Key ID',
+    },
+    {
+      key: 'secret_access_key',
+      label: 'Secret Access Key',
+      kind: 'password',
+      optional: true,
+      max: STORAGE_SECRET_KEY_MAX,
+      helper: '留空保留已保存的密钥',
+    },
+  ];
+  if (showClearSecret) {
+    fields.push({ key: 'clear_secret', label: '清除已保存的密钥', kind: 'boolean' });
+  }
+  return fields;
+}
+
+export function storageValues(source: Omit<StorageConfigDraft, 'secret_access_key' | 'clear_secret'> | null): Values {
+  const s = source ?? {
+    enabled: false,
+    endpoint: '',
+    bucket: '',
+    public_base_url: '',
+    key_prefix: 'assistant',
+    access_key_id: '',
+  };
+  return {
+    enabled: s.enabled === true,
+    endpoint: s.endpoint,
+    bucket: s.bucket,
+    public_base_url: s.public_base_url,
+    key_prefix: s.key_prefix,
+    access_key_id: s.access_key_id,
+    secret_access_key: '',
+    clear_secret: false,
+  };
+}
+
+export function storagePayload(values: Values): StorageConfigDraft {
+  const normalizedValues: Values = {
+    enabled: values.enabled === true,
+    endpoint: typeof values.endpoint === 'string' ? values.endpoint : '',
+    bucket: typeof values.bucket === 'string' ? values.bucket : '',
+    public_base_url: typeof values.public_base_url === 'string' ? values.public_base_url : '',
+    key_prefix: typeof values.key_prefix === 'string' ? values.key_prefix : '',
+    access_key_id: typeof values.access_key_id === 'string' ? values.access_key_id : '',
+    secret_access_key: typeof values.secret_access_key === 'string' ? values.secret_access_key : '',
+    clear_secret: values.clear_secret === true,
+  };
+  const body = fieldsPayload(storageFieldsFor({ showClearSecret: true }), normalizedValues);
+  const problems: Record<string, string> = {};
+  const enabled = body.enabled === true;
+  const endpoint = text(body.endpoint);
+  const bucket = text(body.bucket);
+  const publicBaseUrl = text(body.public_base_url);
+  const keyPrefix = text(body.key_prefix);
+  const accessKeyId = text(body.access_key_id);
+  const secretAccessKey = text(body.secret_access_key);
+  const clearSecret = body.clear_secret === true;
+
+  if (enabled && !endpoint) {
+    problems.endpoint = '启用对象存储时请填写 S3 API Endpoint';
+  } else if (endpoint && !httpsUrlWithoutQuery(endpoint)) {
+    problems.endpoint = '请填写有效的 HTTPS Endpoint 地址，不含查询参数、账号或片段';
+  }
+
+  if (enabled && !publicBaseUrl) {
+    problems.public_base_url = '启用对象存储时请填写自定义公开访问域名';
+  } else if (publicBaseUrl && !httpsUrlWithoutQuery(publicBaseUrl)) {
+    problems.public_base_url = '请填写有效的 HTTPS 公开访问域名，不含查询参数、账号或片段';
+  }
+
+  if (enabled && !bucket) {
+    problems.bucket = '启用对象存储时请填写存储桶名称';
+  } else if (bucket && (!/^[A-Za-z0-9._-]+$/.test(bucket) || bucket.includes('..'))) {
+    problems.bucket = '存储桶名称只能包含字母、数字、点、短横线或下划线';
+  }
+
+  if (
+    keyPrefix &&
+    (!/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(keyPrefix) ||
+      keyPrefix.split('/').some((segment) => segment === '.' || segment === '..'))
+  ) {
+    problems.key_prefix = '对象路径前缀仅支持字母、数字、点、短横线、下划线与单斜杠（不含首尾斜杠或 ..）';
+  }
+
+  if (enabled && !accessKeyId) {
+    problems.access_key_id = '启用对象存储时请填写 Access Key ID';
+  } else if (accessKeyId && !/^[\x21-\x7e]+$/.test(accessKeyId)) {
+    problems.access_key_id = 'Access Key ID 包含无效字符';
+  }
+
+  if (secretAccessKey && !/^[\x21-\x7e]+$/.test(secretAccessKey)) {
+    problems.secret_access_key = 'Secret Access Key 包含无效字符';
+  }
+  if (clearSecret && secretAccessKey) {
+    problems.secret_access_key = '清除密钥时请先清空新密钥';
+  }
+  if (enabled && clearSecret) {
+    problems.clear_secret = '启用对象存储时不能同时清除已保存的密钥';
+  }
+
+  if (Object.keys(problems).length) throw new FormProblem(problems);
+  return {
+    enabled,
+    endpoint,
+    bucket,
+    public_base_url: publicBaseUrl,
+    key_prefix: keyPrefix,
+    access_key_id: accessKeyId,
+    secret_access_key: secretAccessKey,
+    clear_secret: clearSecret,
   };
 }
 

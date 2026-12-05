@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { MdAdd, MdDeleteOutline, MdEdit, MdSpeed, MdSync } from 'react-icons/md';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
+import Card from '@/components/Card';
 import Collapse from '@/components/Collapse';
 import DataTable from '@/components/DataTable';
 import FollowHeight from '@/components/FollowHeight';
@@ -36,6 +37,10 @@ import {
   providerPayload,
   providerValues,
   quotaFields,
+  storageFieldsFor,
+  storagePayload,
+  storageStatusBadge,
+  storageStatusSummary,
   thinkingOptionsFor,
   thinkingSummary,
   TOKENS_PER_K,
@@ -51,7 +56,7 @@ import { AdminListAnchor, AdminPager, usePagedRows } from '../paging';
 import type { AdminPanelProps } from '../registry';
 import { ConfigEditor, ReadState, protectedPanel, SettingsFields, fieldErrors } from './common';
 import ModelCatalogField from './ModelCatalogField';
-import { assistantQuery, quotaQuery } from './queries';
+import { assistantQuery, assistantStorageQuery, quotaQuery } from './queries';
 
 type Config = Awaited<ReturnType<typeof api.readAssistantConfig>>;
 
@@ -1345,16 +1350,258 @@ function ModelsSection({
   );
 }
 
+/** Layer 4 form: Cloudflare R2 object storage for retained chat attachments + live connection probe. */
+function StorageSection({ token, storage }: { token: string; storage: api.AssistantStorageConfig }) {
+  const [draft, setDraft] = useState<{ values: Values; savedFrom?: Values } | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [probeResult, setProbeResult] = useState<api.AssistantStorageProbe | null>(null);
+  const [shownProbeResult, setShownProbeResult] = useState<api.AssistantStorageProbe | null>(null);
+  const save = useAdminMutation(token);
+  const probe = useAdminMutation(token);
+  const { confirmThen, confirmDialog } = useConfirm();
+  const heading = useId();
+  const values = draft && (!draft.savedFrom || draft.savedFrom === storage.values) ? draft.values : storage.values;
+  const busy = save.busy || probe.busy;
+  const fields = storageFieldsFor({ showClearSecret: storage.hasSecret });
+  const statusBadge = storageStatusBadge(storage.status);
+  const statusSummary = storageStatusSummary(storage.status, {
+    hasSecret: storage.hasSecret,
+    secretHint: storage.secretHint,
+  });
+
+  const endpointValue = typeof values.endpoint === 'string' ? values.endpoint.trim() : '';
+  const bucketValue = typeof values.bucket === 'string' ? values.bucket.trim() : '';
+  const publicBaseUrlValue = typeof values.public_base_url === 'string' ? values.public_base_url.trim() : '';
+  const keyPrefixValue = typeof values.key_prefix === 'string' ? values.key_prefix.trim() : '';
+  const accessKeyIdValue = typeof values.access_key_id === 'string' ? values.access_key_id.trim() : '';
+  const unsaved =
+    values.enabled !== storage.enabled ||
+    endpointValue !== storage.endpoint ||
+    bucketValue !== storage.bucket ||
+    publicBaseUrlValue !== storage.publicBaseUrl ||
+    keyPrefixValue !== storage.keyPrefix ||
+    accessKeyIdValue !== storage.accessKeyId ||
+    Boolean(values.secret_access_key) ||
+    values.clear_secret === true;
+  const endpointChangedWithSecret = Boolean(
+    storage.hasSecret &&
+    endpointValue !== storage.endpoint &&
+    !values.secret_access_key &&
+    values.clear_secret !== true,
+  );
+  const canProbeConfig = Boolean(
+    storage.endpoint &&
+    storage.bucket &&
+    storage.publicBaseUrl &&
+    storage.accessKeyId &&
+    storage.hasSecret &&
+    storage.secretAvailable,
+  );
+
+  useEffect(() => {
+    if (probeResult || !shownProbeResult) return;
+    if (motionTier('list') === 'off') {
+      const frame = requestAnimationFrame(() => setShownProbeResult(null));
+      return () => cancelAnimationFrame(frame);
+    }
+    const timer = setTimeout(() => setShownProbeResult(null), COLLAPSE_WATCHDOG_MS);
+    return () => clearTimeout(timer);
+  }, [probeResult, shownProbeResult]);
+
+  const clearProbeResult = () => {
+    setProbeResult(null);
+    if (motionTier('list') === 'off') setShownProbeResult(null);
+  };
+
+  const change = (next: Values) => {
+    setDraft({ values: next });
+    setErrors({});
+    if (probeResult) clearProbeResult();
+  };
+
+  const submit = () => {
+    if (busy) return;
+    let parsed: ReturnType<typeof storagePayload>;
+    try {
+      parsed = storagePayload(values);
+    } catch (error) {
+      setErrors(fieldErrors(error));
+      return;
+    }
+    if (endpointChangedWithSecret) {
+      setErrors({ secret_access_key: '修改 Endpoint 时请重新填写 Secret Access Key，或勾选清除已保存的密钥' });
+      return;
+    }
+    if (parsed.enabled && !parsed.secret_access_key && !(storage.hasSecret && storage.secretAvailable)) {
+      setErrors({
+        secret_access_key: storage.hasSecret
+          ? '已保存的密钥当前无法解密，启用前请重新填写 Secret Access Key'
+          : '启用对象存储前请先填写 Secret Access Key',
+      });
+      return;
+    }
+    setErrors({});
+    const snapshot = { ...values };
+    const confirmation = parsed.clear_secret
+      ? '确定要保存图片对象存储设置吗？已保存的 Secret Access Key 将被清除，图片对象存储将停用直至重新配置密钥。'
+      : parsed.enabled
+        ? '确定要保存并启用 Cloudflare R2 图片对象存储吗？保留轮数内的聊天图片将上传至 R2 并通过自定义域名展示。'
+        : '确定要保存图片对象存储设置吗？当前处于停用状态，新发送的聊天图片不会上传至 R2。';
+    confirmThen(
+      '确认保存图片对象存储',
+      confirmation,
+      () =>
+        void save.run(
+          () => api.saveAssistantStorageConfig(token, storage.revision, snapshot),
+          (saved) => {
+            setDraft({ values: saved.values, savedFrom: saved.values });
+            clearProbeResult();
+            showToast('已保存图片对象存储设置', 'success');
+          },
+          '图片对象存储保存失败',
+          {
+            onCommitted: (saved) => {
+              assistantStorageQuery.write(token, saved);
+              assistantStorageQuery.invalidate(token);
+              assistantRuntime.invalidate({ token });
+            },
+          },
+        ),
+      { tone: parsed.clear_secret ? 'danger' : 'filled' },
+    );
+  };
+
+  const runProbe = () => {
+    if (busy || unsaved || !canProbeConfig) return;
+    void probe.run(
+      () => api.probeAssistantStorage(token, storage.revision),
+      (result) => {
+        setShownProbeResult(result);
+        setProbeResult(result);
+      },
+      '对象存储连接测试失败',
+      { key: 'storage-probe' },
+    );
+  };
+
+  return (
+    <>
+      <AdminForm onSubmit={submit} aria-labelledby={heading}>
+        <SectionHeading
+          as="h3"
+          id={heading}
+          aside={
+            <Badge size="sm" tone={statusBadge.tone}>
+              {statusBadge.label}
+            </Badge>
+          }
+        >
+          图片对象存储（Cloudflare R2）
+        </SectionHeading>
+        <AdminNote tone={statusSummary.tone}>{statusSummary.text}</AdminNote>
+        {endpointChangedWithSecret && (
+          <AdminNote tone="warning">
+            修改 S3 API Endpoint 时须同时重新填写 Secret Access Key，或勾选清除已保存的密钥。
+          </AdminNote>
+        )}
+        <SettingsFields fields={fields} values={values} onChange={change} busy={busy} errors={errors} />
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              variant="tonal"
+              loading={probe.pendingKeys.has('storage-probe')}
+              disabled={busy || unsaved || !canProbeConfig}
+              onClick={() =>
+                confirmThen(
+                  '确认测试对象存储连接',
+                  '确定要使用已保存的配置向 R2 写入并读取一个临时测试文件（完成后自动删除）吗？',
+                  runProbe,
+                  { tone: 'filled' },
+                )
+              }
+            >
+              测试连接
+            </Button>
+            {storage.updatedAt && (
+              <span className="text-body-s tabular-nums text-on-surface-variant">
+                上次更新：{formatDateTime(storage.updatedAt)}
+              </span>
+            )}
+          </div>
+          {unsaved ? (
+            <p className="text-body-s text-on-surface-variant">配置已变更，请先保存后再测试连接。</p>
+          ) : !canProbeConfig ? (
+            <p className="text-body-s text-on-surface-variant">
+              {storage.hasSecret && !storage.secretAvailable
+                ? '已保存的 Secret Access Key 无法解密，请重新填写并保存后再测试连接。'
+                : '请先填写并保存完整的 Endpoint、存储桶、自定义公开域名与访问密钥后再测试连接。'}
+            </p>
+          ) : null}
+          <Collapse
+            open={Boolean(probeResult)}
+            onTransitionEnd={(event) => {
+              if (event.target === event.currentTarget && event.propertyName === 'grid-template-rows' && !probeResult) {
+                setShownProbeResult(null);
+              }
+            }}
+          >
+            {shownProbeResult && (
+              <div className="pt-1">
+                <Card variant="filled" padding="sm" className="space-y-2">
+                  <p role="status" className="text-body-m tabular-nums">
+                    {shownProbeResult.ok
+                      ? `连接正常，耗时 ${shownProbeResult.latency_ms} 毫秒`
+                      : `连接测试未通过，耗时 ${shownProbeResult.latency_ms} 毫秒`}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge size="sm" tone={shownProbeResult.put_ok ? 'success' : 'error'}>
+                      {shownProbeResult.put_ok ? 'PUT 上传通过' : 'PUT 上传失败'}
+                    </Badge>
+                    <Badge size="sm" tone={shownProbeResult.public_read_ok ? 'success' : 'error'}>
+                      {shownProbeResult.public_read_ok ? '自定义域名读取通过' : '自定义域名读取失败'}
+                    </Badge>
+                    <Badge size="sm" tone={shownProbeResult.delete_ok ? 'success' : 'error'}>
+                      {shownProbeResult.delete_ok ? 'DELETE 清理通过' : 'DELETE 清理失败'}
+                    </Badge>
+                  </div>
+                  {shownProbeResult.error && (
+                    <p role="alert" className="text-body-s text-error wrap-anywhere">
+                      {shownProbeResult.error}
+                    </p>
+                  )}
+                </Card>
+              </div>
+            )}
+          </Collapse>
+        </div>
+        {errors.form && (
+          <p role="alert" className="text-body-s text-error">
+            {errors.form}
+          </p>
+        )}
+        <FormActions>
+          <Button type="submit" variant="filled" loading={save.busy} disabled={probe.busy}>
+            保存图片对象存储
+          </Button>
+        </FormActions>
+      </AdminForm>
+      {confirmDialog}
+    </>
+  );
+}
+
 function AssistantTab({ token }: AdminPanelProps) {
   const assistant = useAdminQuery(assistantQuery, token);
+  const storage = useAdminQuery(assistantStorageQuery, token);
   const quota = useAdminQuery(quotaQuery, token);
   const [editingModel, setEditingModel] = useState<string | 'new' | null>(null);
   const [modelPrefill, setModelPrefill] = useState<ModelPrefill | null>(null);
   const prefillSeq = useRef(0);
 
-  /* Hold initial parallel loading behind a single centred indicator until both reads settle
-     (data or error), so whichever answers first never paints above the other and shifts it down. */
-  const initialLoading = assistant.loading || quota.loading;
+  /* Hold initial parallel loading behind a single centred indicator until all reads settle
+     (data or error), so whichever answers first never paints above another and shifts it down. */
+  const initialLoading = assistant.loading || storage.loading || quota.loading;
   const config = assistant.data;
   const harness = config?.harness ?? null;
   const compactionSummary = harness
@@ -1384,9 +1631,10 @@ function AssistantTab({ token }: AdminPanelProps) {
         section="ai-assistant"
         onRefresh={() => {
           assistant.refresh();
+          storage.refresh();
           quota.refresh();
         }}
-        isLoading={assistant.refreshing || quota.refreshing}
+        isLoading={assistant.refreshing || storage.refreshing || quota.refreshing}
       />
       {initialLoading ? (
         <PageLoadingIndicator size="pane" holdFooter delay={120} label="正在加载彩彩 AI 设置…" className="min-h-60" />
@@ -1441,6 +1689,14 @@ function AssistantTab({ token }: AdminPanelProps) {
                 )}
               </div>
             )}
+          </ReadState>
+          <ReadState
+            title="图片对象存储配置加载失败"
+            loading={storage.loading}
+            error={storage.error}
+            retry={storage.retryable ? storage.refresh : undefined}
+          >
+            {storage.data && <StorageSection token={token} storage={storage.data} />}
           </ReadState>
           <ReadState
             title="额度规则加载失败"

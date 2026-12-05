@@ -33,12 +33,16 @@ import {
   ratePayload,
   optionalCount,
   epochStamp,
+  IMAGE_RETAIN_TURNS_DEFAULT,
   normalizeCompactionStatus,
   normalizeModelStatus,
   normalizeProviderType,
+  normalizeStorageStatus,
   normalizeThinking,
   harnessPayload,
   harnessValues,
+  storagePayload,
+  storageValues,
   type Row,
   type Values,
   type RateRule,
@@ -48,6 +52,7 @@ import {
   type AssistantConfig,
   type CompactionModelChoice,
   type CompactionStatus,
+  type StorageStatus,
   type ProviderDraft,
   type ModelDraft,
 } from '@/lib/adminSiteTools/model';
@@ -576,6 +581,7 @@ export interface AssistantHarnessConfig {
   values: Values;
   systemPrompt: string;
   modelRoundsPerRun: number;
+  imageRetainTurns: number;
   maxCumulativeRounds: number;
   contextMaxTurns: number | null;
   contextMaxTokens: number | null;
@@ -592,6 +598,7 @@ interface WireAssistantHarnessConfig {
   revision: number;
   system_prompt: string;
   model_rounds_per_run: number;
+  image_retain_turns?: number;
   max_cumulative_rounds: number;
   context_max_turns: number | null;
   context_max_tokens: number | null;
@@ -606,6 +613,10 @@ interface WireAssistantHarnessConfig {
 
 function assistantHarnessConfig(d: WireAssistantHarnessConfig): AssistantHarnessConfig {
   const systemPrompt = typeof d.system_prompt === 'string' ? d.system_prompt : '';
+  const imageRetainTurns =
+    typeof d.image_retain_turns === 'number' && Number.isSafeInteger(d.image_retain_turns)
+      ? d.image_retain_turns
+      : IMAGE_RETAIN_TURNS_DEFAULT;
   const compactionModelId =
     typeof d.compaction_model_id === 'string' && d.compaction_model_id.trim() ? d.compaction_model_id.trim() : null;
   const contextMaxTurns = typeof d.context_max_turns === 'number' ? d.context_max_turns : null;
@@ -615,12 +626,14 @@ function assistantHarnessConfig(d: WireAssistantHarnessConfig): AssistantHarness
     values: harnessValues({
       system_prompt: systemPrompt,
       model_rounds_per_run: d.model_rounds_per_run,
+      image_retain_turns: imageRetainTurns,
       context_max_turns: contextMaxTurns,
       context_max_tokens: contextMaxTokens,
       compaction_model_id: compactionModelId,
     }),
     systemPrompt,
     modelRoundsPerRun: d.model_rounds_per_run,
+    imageRetainTurns,
     maxCumulativeRounds: d.max_cumulative_rounds,
     contextMaxTurns,
     contextMaxTokens,
@@ -652,6 +665,126 @@ export async function saveAssistantHarnessConfig(
     ...harnessPayload(values, models),
   });
   return assistantHarnessConfig(saved);
+}
+
+// ---- 彩彩 AI：图片对象存储（Cloudflare R2） ----------------------------------------------
+
+export interface AssistantStorageConfig {
+  revision: number;
+  values: Values;
+  enabled: boolean;
+  endpoint: string;
+  bucket: string;
+  publicBaseUrl: string;
+  keyPrefix: string;
+  accessKeyId: string;
+  hasSecret: boolean;
+  secretAvailable: boolean;
+  secretHint: string | null;
+  ready: boolean;
+  status: StorageStatus;
+  updatedAt: string | null;
+}
+
+interface WireAssistantStorageConfig {
+  revision: number;
+  enabled: boolean;
+  endpoint: string;
+  bucket: string;
+  public_base_url: string;
+  key_prefix: string;
+  access_key_id: string;
+  has_secret: boolean;
+  secret_available: boolean;
+  secret_hint: string | null;
+  ready: boolean;
+  status: string;
+  updated_at: string | null;
+}
+
+export interface AssistantStorageProbe {
+  ok: boolean;
+  latency_ms: number;
+  put_ok: boolean;
+  public_read_ok: boolean;
+  delete_ok: boolean;
+  error: string | null;
+}
+
+function assistantStorageConfig(d: WireAssistantStorageConfig): AssistantStorageConfig {
+  const enabled = d.enabled === true;
+  const endpoint = typeof d.endpoint === 'string' ? d.endpoint : '';
+  const bucket = typeof d.bucket === 'string' ? d.bucket : '';
+  const publicBaseUrl = typeof d.public_base_url === 'string' ? d.public_base_url : '';
+  const keyPrefix = typeof d.key_prefix === 'string' ? d.key_prefix : '';
+  const accessKeyId = typeof d.access_key_id === 'string' ? d.access_key_id : '';
+  const status = normalizeStorageStatus(d.status);
+  return {
+    revision: d.revision,
+    values: storageValues({
+      enabled,
+      endpoint,
+      bucket,
+      public_base_url: publicBaseUrl,
+      key_prefix: keyPrefix,
+      access_key_id: accessKeyId,
+    }),
+    enabled,
+    endpoint,
+    bucket,
+    publicBaseUrl,
+    keyPrefix,
+    accessKeyId,
+    hasSecret: d.has_secret === true,
+    secretAvailable: d.secret_available === true,
+    secretHint: typeof d.secret_hint === 'string' && d.secret_hint.trim() ? d.secret_hint.trim() : null,
+    ready: d.ready === true && status === 'ready',
+    status,
+    updatedAt: typeof d.updated_at === 'string' ? d.updated_at : null,
+  };
+}
+
+export async function readAssistantStorageConfig(token: string, signal?: AbortSignal): Promise<AssistantStorageConfig> {
+  return assistantStorageConfig(
+    await api<WireAssistantStorageConfig>('GET', '/admin/assistant/storage-config', { token, signal, ...READ }),
+  );
+}
+
+/** Saves Cloudflare R2 object storage settings under CAS `expected_revision` with `Idempotency-Key`. */
+export async function saveAssistantStorageConfig(
+  token: string,
+  revision: number,
+  values: Values,
+): Promise<AssistantStorageConfig> {
+  const { secret_access_key, clear_secret, ...config } = storagePayload(values);
+  const json = {
+    expected_revision: revision,
+    ...config,
+    ...(secret_access_key ? { secret_access_key } : {}),
+    clear_secret,
+  };
+  const saved = await write<WireAssistantStorageConfig>(token, 'PUT', '/admin/assistant/storage-config', json);
+  return assistantStorageConfig(saved);
+}
+
+/** Runs a live PUT -> public GET -> DELETE probe against the saved R2 storage settings. */
+export async function probeAssistantStorage(token: string, revision: number): Promise<AssistantStorageProbe> {
+  const d = await write<{
+    ok: boolean;
+    latency_ms: number;
+    put_ok: boolean;
+    public_read_ok: boolean;
+    delete_ok: boolean;
+    error?: string | null;
+  }>(token, 'POST', '/admin/assistant/storage-config/probe', { expected_revision: revision });
+  return {
+    ok: d.ok === true,
+    latency_ms: typeof d.latency_ms === 'number' && Number.isFinite(d.latency_ms) ? d.latency_ms : 0,
+    put_ok: d.put_ok === true,
+    public_read_ok: d.public_read_ok === true,
+    delete_ok: d.delete_ok === true,
+    error: typeof d.error === 'string' && d.error.trim() ? d.error.trim() : null,
+  };
 }
 
 // ---- 彩彩 AI：供应商（最多 8 个）与模型配置（最多 32 个） ----------------------------

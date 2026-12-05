@@ -211,6 +211,10 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
   onPreview: (slides: PicLightboxSlide[], index: number) => void;
   onDelete: (id: string) => void;
 }) {
+  const [failedSrcs, setFailedSrcs] = useState<string[]>([]);
+  const handleImageError = useCallback((src: string) => {
+    setFailedSrcs((prev) => (prev.includes(src) ? prev : [...prev, src]));
+  }, []);
   const own = message.role === 'user';
   const formatted = own ? message.content : formatAssistantMarkdown(message.content);
   const deleteAction = message.id ? (
@@ -227,7 +231,7 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
   if (own) {
     const images = message.images;
     const hasText = Boolean(formatted.trim());
-    const imageOnlyPreview = Boolean(images?.length && !hasText && hasPreviewImages(images));
+    const imageOnlyPreview = Boolean(images?.length && !hasText && hasPreviewImages(images, failedSrcs));
     return (
       <li className={cn('group', index > 0 && (startOfRun ? 'mt-5' : 'mt-0.5'))}>
         <ChatBubble
@@ -244,11 +248,23 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
           {images?.length ? (
             hasText ? (
               <div className="flex flex-col gap-2">
-                <MessageImageGrid images={images} insideBubble onPreview={onPreview} />
+                <MessageImageGrid
+                  images={images}
+                  insideBubble
+                  failedSrcs={failedSrcs}
+                  onImageError={handleImageError}
+                  onPreview={onPreview}
+                />
                 <span>{formatted}</span>
               </div>
             ) : (
-              <MessageImageGrid images={images} insideBubble={false} onPreview={onPreview} />
+              <MessageImageGrid
+                images={images}
+                insideBubble={false}
+                failedSrcs={failedSrcs}
+                onImageError={handleImageError}
+                onPreview={onPreview}
+              />
             )
           ) : (
             formatted
@@ -413,26 +429,53 @@ function dataTransferHasFiles(data: DataTransfer | null): boolean {
   return Boolean(data && Array.from(data.types ?? []).includes('Files'));
 }
 
-function hasPreviewImages(images?: readonly AssistantMessageImage[]): boolean {
-  return Boolean(images?.some((image) => Boolean(image.previewUrl)));
+export function imageDisplaySrc(image: AssistantMessageImage): string | undefined {
+  return image.previewUrl ?? image.url;
 }
 
-/** Renders attached images inside a user turn: live preview thumbnails or reloaded history metadata. */
-function MessageImageGrid({
+export function hasPreviewImages(
+  images?: readonly AssistantMessageImage[],
+  failedSrcs: readonly string[] = [],
+): boolean {
+  return Boolean(
+    images?.some((image) => {
+      const src = imageDisplaySrc(image);
+      return Boolean(src && !failedSrcs.includes(src));
+    }),
+  );
+}
+
+/** Renders attached images inside a user turn: live/R2 preview thumbnails or fallback metadata pill. */
+export function MessageImageGrid({
   images,
   insideBubble,
   onPreview,
+  failedSrcs,
+  onImageError,
 }: {
   images: readonly AssistantMessageImage[];
   insideBubble: boolean;
   onPreview: (slides: PicLightboxSlide[], index: number) => void;
+  failedSrcs?: readonly string[];
+  onImageError?: (src: string) => void;
 }) {
-  const liveImages = images.filter((image): image is AssistantMessageImage & { previewUrl: string } =>
-    Boolean(image.previewUrl),
-  );
+  const [localFailedSrcs, setLocalFailedSrcs] = useState<string[]>([]);
+  const broken = failedSrcs ?? localFailedSrcs;
+  const reportError = (src: string) => {
+    if (onImageError) {
+      onImageError(src);
+      return;
+    }
+    setLocalFailedSrcs((prev) => (prev.includes(src) ? prev : [...prev, src]));
+  };
+
+  const liveImages = images.flatMap((image) => {
+    const src = imageDisplaySrc(image);
+    return src && !broken.includes(src) ? [{ ...image, src }] : [];
+  });
   if (liveImages.length > 0) {
     const slides: PicLightboxSlide[] = liveImages.map((image, idx) => ({
-      src: image.previewUrl,
+      src: image.src,
       alt: `已发送的图片 ${idx + 1}`,
       ...(image.width ? { width: image.width } : {}),
       ...(image.height ? { height: image.height } : {}),
@@ -452,12 +495,16 @@ function MessageImageGrid({
           )}
         >
           <span data-ripple-host="" aria-hidden="true" />
-          {/* eslint-disable-next-line @next/next/no-img-element -- local ephemeral blob: preview URL */}
+          {/* eslint-disable-next-line @next/next/no-img-element -- ephemeral blob: or R2 custom-domain attachment preview */}
           <img
-            src={single.previewUrl}
+            src={single.src}
             alt="已发送的图片 1"
             width={single.width}
             height={single.height}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => reportError(single.src)}
             className="block max-h-52 w-auto max-w-full object-cover"
           />
         </button>
@@ -467,7 +514,7 @@ function MessageImageGrid({
       <div className="grid w-56 max-w-full grid-cols-2 gap-1.5">
         {liveImages.map((image, idx) => (
           <button
-            key={`${image.previewUrl}-${idx}`}
+            key={image.id ?? `${image.src}-${idx}`}
             type="button"
             onClick={() => onPreview(slides, idx)}
             aria-label={`查看第 ${idx + 1} 张图片`}
@@ -479,12 +526,16 @@ function MessageImageGrid({
             )}
           >
             <span data-ripple-host="" aria-hidden="true" />
-            {/* eslint-disable-next-line @next/next/no-img-element -- local ephemeral blob: preview URL */}
+            {/* eslint-disable-next-line @next/next/no-img-element -- ephemeral blob: or R2 custom-domain attachment preview */}
             <img
-              src={image.previewUrl}
+              src={image.src}
               alt={`已发送的图片 ${idx + 1}`}
               width={image.width}
               height={image.height}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => reportError(image.src)}
               className="size-full object-cover"
             />
           </button>

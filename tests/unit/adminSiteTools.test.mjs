@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { plain } from '../helpers/env.mjs';
 import { createTsLoader } from '../helpers/vmLoader.mjs';
+import { opOf } from '../../scripts/lib/rustRoutes.mjs';
 
 function load(file, overrides = {}, globals = {}, cache = new Map()) {
   return createTsLoader({ jsx: false, overrides, globals, cache })(file);
@@ -284,6 +285,7 @@ test('assistant harness config validates global system_prompt, rounds, turn/toke
         {
           system_prompt: '温柔地回答',
           model_rounds_per_run: '8',
+          image_retain_turns: '0',
           context_max_turns: '12',
           context_max_tokens: '',
           compaction_model_id: '',
@@ -294,6 +296,7 @@ test('assistant harness config validates global system_prompt, rounds, turn/toke
     {
       system_prompt: '温柔地回答',
       model_rounds_per_run: 8,
+      image_retain_turns: 0,
       context_max_turns: 12,
       context_max_tokens: null,
       compaction_model_id: null,
@@ -305,6 +308,7 @@ test('assistant harness config validates global system_prompt, rounds, turn/toke
         {
           system_prompt: '',
           model_rounds_per_run: '20',
+          image_retain_turns: '50',
           context_max_turns: '',
           context_max_tokens: '32000',
           compaction_model_id: modelA,
@@ -315,6 +319,7 @@ test('assistant harness config validates global system_prompt, rounds, turn/toke
     {
       system_prompt: '',
       model_rounds_per_run: 20,
+      image_retain_turns: 50,
       context_max_turns: null,
       context_max_tokens: 32000,
       compaction_model_id: modelA,
@@ -326,6 +331,7 @@ test('assistant harness config validates global system_prompt, rounds, turn/toke
       {
         system_prompt: '',
         model_rounds_per_run: '8',
+        image_retain_turns: '3',
         context_max_turns: '',
         context_max_tokens: '',
         compaction_model_id: '',
@@ -338,6 +344,9 @@ test('assistant harness config validates global system_prompt, rounds, turn/toke
     { system_prompt: 'x'.repeat(12001) },
     { model_rounds_per_run: '0' },
     { model_rounds_per_run: '21' },
+    { image_retain_turns: '' },
+    { image_retain_turns: '-1' },
+    { image_retain_turns: '51' },
     { context_max_turns: '1' },
     { context_max_turns: '201' },
     { context_max_tokens: '1999' },
@@ -350,6 +359,7 @@ test('assistant harness config validates global system_prompt, rounds, turn/toke
         {
           system_prompt: '',
           model_rounds_per_run: '8',
+          image_retain_turns: '3',
           context_max_turns: '12',
           context_max_tokens: '32000',
           compaction_model_id: '',
@@ -360,6 +370,9 @@ test('assistant harness config validates global system_prompt, rounds, turn/toke
     );
   }
   const fieldsWithDeleted = model.harnessFieldsFor(choices, deletedId);
+  const retainField = fieldsWithDeleted.find((f) => f.key === 'image_retain_turns');
+  assert.equal(retainField.min, 0);
+  assert.equal(retainField.max, 50);
   const compactionOptions = fieldsWithDeleted.find((f) => f.key === 'compaction_model_id').options;
   assert.equal(compactionOptions[0].value, '');
   assert.ok(compactionOptions.some((o) => o.value === deletedId));
@@ -371,6 +384,7 @@ test('assistant harness config validates global system_prompt, rounds, turn/toke
     revision: 4,
     system_prompt: '全局人设',
     model_rounds_per_run: 8,
+    image_retain_turns: 5,
     max_cumulative_rounds: 24,
     context_max_turns: 16,
     context_max_tokens: 32000,
@@ -388,6 +402,7 @@ test('assistant harness config validates global system_prompt, rounds, turn/toke
   assert.equal(f.calls[0].path, '/admin/assistant/harness-config');
   assert.equal(read.revision, 4);
   assert.equal(read.systemPrompt, '全局人设');
+  assert.equal(read.imageRetainTurns, 5);
   assert.equal(read.maxCumulativeRounds, 24);
   assert.equal(read.contextMaxTokens, 32000);
   assert.equal(read.compactionModelId, modelA);
@@ -396,6 +411,7 @@ test('assistant harness config validates global system_prompt, rounds, turn/toke
   assert.deepEqual(plain(read.values), {
     system_prompt: '全局人设',
     model_rounds_per_run: '8',
+    image_retain_turns: '5',
     context_max_turns: '16',
     context_max_tokens: '32000',
     compaction_model_id: modelA,
@@ -407,6 +423,7 @@ test('assistant harness config validates global system_prompt, rounds, turn/toke
     {
       system_prompt: '新版人设',
       model_rounds_per_run: '10',
+      image_retain_turns: '0',
       context_max_turns: '16',
       context_max_tokens: '',
       compaction_model_id: '',
@@ -420,11 +437,186 @@ test('assistant harness config validates global system_prompt, rounds, turn/toke
     expected_revision: 4,
     system_prompt: '新版人设',
     model_rounds_per_run: 10,
+    image_retain_turns: 0,
     context_max_turns: 16,
     context_max_tokens: null,
     compaction_model_id: null,
   });
   assert.equal(saved.revision, 4);
+});
+
+test('assistant R2 storage config validates HTTPS URLs, safe prefixes, secret guards, and CRUD/probe wire contracts', async () => {
+  const validStorage = {
+    enabled: true,
+    endpoint: 'https://r2-api.example.test',
+    bucket: 'assistant-media-test',
+    public_base_url: 'https://cdn.example.test/r2',
+    key_prefix: 'assistant/chat-v1',
+    access_key_id: 'fake-access-key-id',
+    secret_access_key: '',
+    clear_secret: false,
+  };
+
+  // Defaults never expose secrets and clear_secret toggles visibility cleanly.
+  assert.equal(
+    model.storageValues({
+      ...model.storagePayload(validStorage),
+      secret_access_key: 'fake-leaked-secret',
+    }).secret_access_key,
+    '',
+  );
+  assert.equal(model.storageValues(null).key_prefix, 'assistant');
+  assert.equal(
+    model.storageFieldsFor({ showClearSecret: false }).some((f) => f.key === 'clear_secret'),
+    false,
+  );
+  assert.equal(
+    model.storageFieldsFor({ showClearSecret: true }).some((f) => f.key === 'clear_secret'),
+    true,
+  );
+
+  // Disabled storage permits blank fields; enabled storage requires endpoint, bucket, public_base_url, access_key_id.
+  assert.deepEqual(
+    plain(
+      model.storagePayload({
+        enabled: false,
+        endpoint: '',
+        bucket: '',
+        public_base_url: '',
+        key_prefix: '',
+        access_key_id: '',
+        secret_access_key: '',
+        clear_secret: false,
+      }),
+    ),
+    {
+      enabled: false,
+      endpoint: '',
+      bucket: '',
+      public_base_url: '',
+      key_prefix: '',
+      access_key_id: '',
+      secret_access_key: '',
+      clear_secret: false,
+    },
+  );
+  assert.deepEqual(plain(model.storagePayload(validStorage)), validStorage);
+
+  // Rejects non-HTTPS URLs, query/hash/credentials, unsafe prefixes/buckets, missing required fields when enabled, and conflicting secret flags.
+  for (const patch of [
+    { endpoint: '' },
+    { endpoint: 'http://r2-api.example.test' },
+    { endpoint: 'https://r2-api.example.test?foo=1' },
+    { endpoint: 'https://user:pass@r2-api.example.test' },
+    { public_base_url: '' },
+    { public_base_url: 'http://cdn.example.test' },
+    { public_base_url: 'https://cdn.example.test?token=1' },
+    { bucket: '' },
+    { bucket: 'bad/bucket' },
+    { bucket: 'bad..bucket' },
+    { key_prefix: '../escape' },
+    { key_prefix: '/leading' },
+    { key_prefix: 'trailing/' },
+    { key_prefix: 'a//b' },
+    { key_prefix: 'has space' },
+    { access_key_id: '' },
+    { access_key_id: 'bad key' },
+    { secret_access_key: 'bad secret' },
+    { enabled: false, secret_access_key: 'fake-secret', clear_secret: true },
+    { enabled: true, clear_secret: true },
+  ]) {
+    assert.throws(() => model.storagePayload({ ...validStorage, ...patch }), `should reject ${JSON.stringify(patch)}`);
+  }
+
+  assert.equal(model.storageStatusSummary('ready', { hasSecret: true, secretHint: 'abcd...wxyz' }).tone, 'neutral');
+  assert.equal(model.storageStatusSummary('disabled', { hasSecret: false }).tone, 'neutral');
+  assert.equal(model.storageStatusSummary('incomplete', { hasSecret: false }).tone, 'warning');
+  assert.equal(model.storageStatusSummary('secret_unavailable', { hasSecret: true }).tone, 'warning');
+  assert.equal(model.storageStatusBadge('ready').tone, 'success');
+  assert.equal(model.storageStatusBadge('secret_unavailable').tone, 'error');
+
+  // Wire contracts: GET, PUT (with Idempotency-Key), POST probe (with Idempotency-Key).
+  const storageWire = {
+    revision: 7,
+    enabled: true,
+    endpoint: 'https://r2-api.example.test',
+    bucket: 'assistant-media-test',
+    public_base_url: 'https://cdn.example.test',
+    key_prefix: 'assistant',
+    access_key_id: 'fake-access-key-id',
+    has_secret: true,
+    secret_available: true,
+    secret_hint: 'fake...hint',
+    ready: true,
+    status: 'ready',
+    updated_at: '2026-12-05T12:00:00Z',
+  };
+  const f = fixture((call) => {
+    if (call.path === '/admin/assistant/storage-config/probe') {
+      return {
+        ok: true,
+        latency_ms: 84,
+        put_ok: true,
+        public_read_ok: true,
+        delete_ok: true,
+        error: null,
+      };
+    }
+    return storageWire;
+  });
+
+  const read = await f.api.readAssistantStorageConfig('fixture-token');
+  assert.equal(f.calls[0].method, 'GET');
+  assert.equal(f.calls[0].path, '/admin/assistant/storage-config');
+  assert.equal(read.revision, 7);
+  assert.equal(read.ready, true);
+  assert.equal(read.status, 'ready');
+  assert.equal(read.hasSecret, true);
+  assert.equal(read.secretHint, 'fake...hint');
+  assert.equal(read.values.secret_access_key, '');
+  assert.equal(read.values.clear_secret, false);
+
+  await f.api.saveAssistantStorageConfig('fixture-token', 7, validStorage);
+  assert.equal(f.calls[1].write, true);
+  assert.equal(f.calls[1].method, 'PUT');
+  assert.equal(f.calls[1].path, '/admin/assistant/storage-config');
+  assert.equal('secret_access_key' in f.calls[1].options.json, false, 'empty secret is omitted');
+  assert.deepEqual(plain(f.calls[1].options.json), {
+    expected_revision: 7,
+    enabled: true,
+    endpoint: 'https://r2-api.example.test',
+    bucket: 'assistant-media-test',
+    public_base_url: 'https://cdn.example.test/r2',
+    key_prefix: 'assistant/chat-v1',
+    access_key_id: 'fake-access-key-id',
+    clear_secret: false,
+  });
+
+  await f.api.saveAssistantStorageConfig('fixture-token', 8, {
+    ...validStorage,
+    secret_access_key: 'fake-new-secret-key',
+  });
+  assert.equal(f.calls[2].options.json.secret_access_key, 'fake-new-secret-key');
+
+  const probe = await f.api.probeAssistantStorage('fixture-token', 9);
+  assert.equal(f.calls[3].write, true);
+  assert.equal(f.calls[3].method, 'POST');
+  assert.equal(f.calls[3].path, '/admin/assistant/storage-config/probe');
+  assert.deepEqual(plain(f.calls[3].options.json), { expected_revision: 9 });
+  assert.deepEqual(plain(probe), {
+    ok: true,
+    latency_ms: 84,
+    put_ok: true,
+    public_read_ok: true,
+    delete_ok: true,
+    error: null,
+  });
+  assert.equal(opOf('GET', '/api/v1/admin/assistant/storage-config'), 'GET /admin/assistant/storage-config');
+  assert.equal(opOf('PUT', '/api/v1/admin/assistant/storage-config'), 'PUT /admin/assistant/storage-config');
+  assert.equal(
+    opOf('POST', '/api/v1/admin/assistant/storage-config/probe'),
+    'POST /admin/assistant/storage-config/probe',
+  );
 });
 test('URL, origin, IP and date validation fails before submitting any setting', () => {
   for (const s of [
@@ -555,6 +747,7 @@ test('config secrets never become form defaults, clear and replace are mutually 
     model.harnessPayload({
       system_prompt: 'x'.repeat(12001),
       model_rounds_per_run: '8',
+      image_retain_turns: '3',
       context_max_turns: '12',
       context_max_tokens: '',
       compaction_model_id: '',
