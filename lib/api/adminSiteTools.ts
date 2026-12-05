@@ -33,14 +33,19 @@ import {
   ratePayload,
   optionalCount,
   epochStamp,
+  normalizeCompactionStatus,
   normalizeProviderType,
   normalizeThinking,
+  harnessPayload,
+  harnessValues,
   type Row,
   type Values,
   type RateRule,
   type ProviderType,
   type ThinkingLevel,
   type AssistantConfig,
+  type CompactionProviderChoice,
+  type CompactionStatus,
   type ProviderDraft,
 } from '@/lib/adminSiteTools/model';
 
@@ -561,6 +566,85 @@ export const saveAiQuota = (token: string, revision: number, values: Values) =>
     ...fieldsPayload(quotaFields, values),
   });
 
+// ---- 彩彩 AI：对话与上下文策略 ----------------------------------------------------
+
+export interface AssistantHarnessConfig {
+  revision: number;
+  values: Values;
+  modelRoundsPerRun: number;
+  maxCumulativeRounds: number;
+  contextMaxTurns: number | null;
+  contextMaxChars: number | null;
+  compactionProviderId: string | null;
+  compactionProviderName: string | null;
+  compactionProviderModel: string | null;
+  compactionReady: boolean;
+  compactionStatus: CompactionStatus;
+  updatedAt: string | null;
+}
+
+interface WireAssistantHarnessConfig {
+  revision: number;
+  model_rounds_per_run: number;
+  max_cumulative_rounds: number;
+  context_max_turns: number | null;
+  context_max_chars: number | null;
+  compaction_provider_id: string | null;
+  compaction_provider_name: string | null;
+  compaction_provider_model: string | null;
+  compaction_ready: boolean;
+  compaction_status: string;
+  updated_at: string | null;
+}
+
+function assistantHarnessConfig(d: WireAssistantHarnessConfig): AssistantHarnessConfig {
+  const compactionProviderId =
+    typeof d.compaction_provider_id === 'string' && d.compaction_provider_id.trim()
+      ? d.compaction_provider_id.trim()
+      : null;
+  const contextMaxTurns = typeof d.context_max_turns === 'number' ? d.context_max_turns : null;
+  const contextMaxChars = typeof d.context_max_chars === 'number' ? d.context_max_chars : null;
+  return {
+    revision: d.revision,
+    values: harnessValues({
+      model_rounds_per_run: d.model_rounds_per_run,
+      context_max_turns: contextMaxTurns,
+      context_max_chars: contextMaxChars,
+      compaction_provider_id: compactionProviderId,
+    }),
+    modelRoundsPerRun: d.model_rounds_per_run,
+    maxCumulativeRounds: d.max_cumulative_rounds,
+    contextMaxTurns,
+    contextMaxChars,
+    compactionProviderId,
+    compactionProviderName: typeof d.compaction_provider_name === 'string' ? d.compaction_provider_name : null,
+    compactionProviderModel: typeof d.compaction_provider_model === 'string' ? d.compaction_provider_model : null,
+    compactionReady: d.compaction_ready === true,
+    compactionStatus: normalizeCompactionStatus(d.compaction_status),
+    updatedAt: typeof d.updated_at === 'string' ? d.updated_at : null,
+  };
+}
+
+export async function readAssistantHarnessConfig(token: string, signal?: AbortSignal): Promise<AssistantHarnessConfig> {
+  return assistantHarnessConfig(
+    await api<WireAssistantHarnessConfig>('GET', '/admin/assistant/harness-config', { token, signal, ...READ }),
+  );
+}
+
+/** Names the revision read (409 conflict when another admin saved since); carries `Idempotency-Key`. */
+export async function saveAssistantHarnessConfig(
+  token: string,
+  revision: number,
+  values: Values,
+  providers?: readonly CompactionProviderChoice[],
+): Promise<AssistantHarnessConfig> {
+  const saved = await write<WireAssistantHarnessConfig>(token, 'PUT', '/admin/assistant/harness-config', {
+    expected_revision: revision,
+    ...harnessPayload(values, providers),
+  });
+  return assistantHarnessConfig(saved);
+}
+
 // ---- 彩彩 AI：模型配置（主备，最多 8 个） -------------------------------------------
 
 export interface Provider {
@@ -572,7 +656,6 @@ export interface Provider {
   model_catalog: string[];
   timeout_ms: number;
   max_tokens: number;
-  temperature: number | null;
   thinking: ThinkingLevel;
   system_prompt: string;
   enabled: boolean;
@@ -585,10 +668,9 @@ export interface Provider {
   updated_at: string;
 }
 export const PROVIDER_LIMIT = 8;
-interface WireProvider extends Omit<Provider, 'provider_type' | 'thinking' | 'temperature'> {
+interface WireProvider extends Omit<Provider, 'provider_type' | 'thinking'> {
   provider_type?: string;
   thinking?: string;
-  temperature?: number | null;
 }
 
 /** A failed probe's static code as a sentence: the backend never forwards the upstream's body. */
@@ -624,11 +706,9 @@ export function probeFailure(failure: { code: string; upstream_status?: number |
 }
 function provider(row: WireProvider): Provider {
   const providerType = normalizeProviderType(row.provider_type);
-  const temperature = typeof row.temperature === 'number' && Number.isFinite(row.temperature) ? row.temperature : null;
   return {
     ...row,
     provider_type: providerType,
-    temperature,
     thinking: normalizeThinking(providerType, row.thinking),
   };
 }

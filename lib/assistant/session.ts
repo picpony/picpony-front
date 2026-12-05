@@ -3,17 +3,17 @@
 import {
   AssistantRefusal,
   assertAssistantAccount,
-  assistantChat,
-  cancelAssistantTask,
+  cancelAssistantTurn,
+  claimAssistantAction,
   clearAssistantHistory,
+  createAssistantTurn,
   decideAssistantAction,
   deleteAssistantMessage,
-  getAssistantRuntime,
-  getAssistantPending,
-  getAssistantState,
+  ensureAssistantConversation,
+  getAssistantConversationState,
   getAssistantPermission,
-  claimAssistantAction,
-  pollAssistantTask,
+  getAssistantRuntime,
+  getAssistantTurn,
   saveAssistantReceipt,
   streamAssistantTask,
 } from '@/lib/api/assistant';
@@ -30,7 +30,6 @@ import {
   newRequestId,
   parsePendingChat,
   readJournalText,
-  sessionKeyFor,
   writeJournalText,
   type PendingChat,
 } from './journal';
@@ -45,15 +44,18 @@ import {
   str,
   uuid,
   type AssistantAction,
+  type AssistantCompactingState,
   type AssistantLiveTool,
   type AssistantMessage,
   type AssistantMessageImage,
+  type AssistantPending,
   type AssistantReceipt,
   type AssistantTask,
   type AssistantTaskPoll,
   type JsonObject,
 } from './protocol';
 import { validateChatImages, type CompressedAssistantImage } from './imageCompress';
+import { createStreamPacer, type StreamChunkKind } from './streamPacer';
 
 /** One piece of the live reply, in the order the turn produced it. */
 export type AssistantLiveBlock =
@@ -81,6 +83,8 @@ export interface AssistantSnapshot {
   receipts: AssistantReceipt[];
   error: string;
   status: string;
+  /** Live context-compaction status before model generation begins, or `null` when idle. */
+  compacting: AssistantCompactingState | null;
   /** The reply as it is being written; the persisted message replaces it when the turn ends. */
   streaming: string;
   /** Tools this turn has asked for, newest last. Cleared when the turn ends or parks. */
@@ -107,6 +111,7 @@ const INITIAL: AssistantSnapshot = {
   receipts: [],
   error: '',
   status: '',
+  compacting: null,
   streaming: '',
   tools: [],
   live: [],
@@ -127,17 +132,13 @@ const ENDED: Record<string, string> = {
 export const THINKING_STATUS = '彩彩 AI 正在思考…';
 /** The status once visible answer text has started streaming. */
 export const REPLYING_STATUS = '彩彩 AI 正在回复…';
+/** Live status text while the compaction provider compresses prior conversation turns. */
+export function compactingStatusText(compacting: AssistantCompactingState): string {
+  return compacting.attempt > 1
+    ? `正在压缩历史上下文（第 ${compacting.attempt}/${compacting.maxAttempts} 次重试）…`
+    : '正在压缩历史上下文…';
+}
 
-/**
- * The panel's conversation with the Rust backend's legacy bridge. A sent message queues a turn
- * (`chat`); the turn runs on the server and is followed by polling (`state {task_id}`). When it
- * parks on a write the user must decide (`waiting_confirmation`), the card shows the server's
- * pending action (`run-task`); the decision goes to the per-action confirmation resource. Every
- * call the server issues to this page — a page observation or click, a site read, a confirmed or
- * fully granted write — is listed on the poll (`task.client_calls`) and executed once (claim →
- * dispatch → receipt); the last receipt resumes the model and the turn is followed on. Receipts
- * settle no quota: the turn settles once when it ends, and the panel re-reads the quota then.
- */
 /**
  * A reply worth putting in the thread. Blank output, or output with no letter, digit, Han
  * character, or emoji, is a failed answer — a stray `.` or `—` is not something the visitor can read.
@@ -148,17 +149,44 @@ export function usableReply(raw: string): string {
   return /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(text) ? text : '';
 }
 
+function hasVisibleText(blocks: readonly AssistantLiveBlock[]): boolean {
+  return blocks.some((block) => block.type === 'text' && block.text.length > 0);
+}
+
+/**
+ * The panel's conversation with the Rust backend's native `/me/assistant/conversations` API. A sent
+ * message queues a turn (`POST /conversations/{id}/turns`); the turn runs on the server and is
+ * followed via SSE + polling (`GET /conversations/{id}/turns/{turn_id}`). When it parks on a write
+ * the user must decide (`waiting_confirmation`), the turn projection itself returns
+ * `pending_confirmation`; the decision goes to `/action-requests/{id}/confirmations`. Every call
+ * the server issues to this page — a page observation or click, a site read, a confirmed or fully
+ * granted write — is listed on the poll (`client_calls`) and executed once (claim → dispatch →
+ * receipt); the last receipt resumes the model and the turn is followed on. Receipts settle no
+ * quota: the turn settles once when it ends, and the panel re-reads the quota then.
+ */
 export function createAssistantSession(
   token: string,
   accountId: string,
   env: { active(): boolean; navigate(href: string): Promise<void> },
 ) {
   let snapshot = INITIAL;
-  let key = '';
+  let conversationId = '';
+  let conversationRevision = 0;
   let disposed = false;
   let active = false;
   let continuingNavigation = false;
   let restoring: Promise<void> | null = null;
+  const syncConversationRevision = (revision: number) => {
+    if (Number.isSafeInteger(revision) && revision >= 0) conversationRevision = revision;
+  };
+  const ensureConversation = async (signal?: AbortSignal) => {
+    if (conversationId) return conversationId;
+    const conv = await ensureAssistantConversation(token, signal);
+    assertCurrent();
+    conversationId = conv.id;
+    syncConversationRevision(conv.revision);
+    return conversationId;
+  };
   const listeners = new Set<() => void>();
   const controller = new AbortController();
   const pageInstance = `p_${newRequestId()}`;
@@ -197,10 +225,6 @@ export function createAssistantSession(
   let live: AbortController | null = null;
   let liveTaskId = '';
   let nextThinkingId = 1;
-  let pendingThinking = '';
-  let pendingDelta = '';
-  let flushHandle: number | ReturnType<typeof setTimeout> | null = null;
-  let flushKind: 'raf' | 'timer' | null = null;
   let pollWake: (() => void) | null = null;
   const wakePoll = () => {
     const wake = pollWake;
@@ -228,21 +252,27 @@ export function createAssistantSession(
       pollWake = onWake;
       signal.addEventListener('abort', onAbort, { once: true });
     });
-  const cancelScheduledFlush = () => {
-    if (flushHandle === null) return;
-    if (flushKind === 'raf' && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(flushHandle as number);
+  const emitPacedChunk = (kind: StreamChunkKind, chunk: string) => {
+    if (!chunk || disposed) return;
+    let nextLive = snapshot.live;
+    if (kind === 'thinking') {
+      nextLive = appendThinking(nextLive, chunk);
     } else {
-      clearTimeout(flushHandle);
+      nextLive = appendText(nextLive, chunk);
     }
-    flushHandle = null;
-    flushKind = null;
+    const textAppended = kind === 'delta' && nextLive !== snapshot.live;
+    if (nextLive === snapshot.live && !snapshot.compacting) return;
+    const patch: Partial<AssistantSnapshot> = { live: nextLive };
+    if (snapshot.compacting) patch.compacting = null;
+    if (textAppended) patch.streaming = snapshot.streaming + chunk;
+    if (hasVisibleText(nextLive) && (snapshot.status === THINKING_STATUS || snapshot.compacting)) {
+      patch.status = REPLYING_STATUS;
+    } else if (snapshot.compacting) {
+      patch.status = THINKING_STATUS;
+    }
+    publish(patch);
   };
-  const clearPendingDeltas = () => {
-    cancelScheduledFlush();
-    pendingThinking = '';
-    pendingDelta = '';
-  };
+  const streamPacer = createStreamPacer({ onEmit: emitPacedChunk });
   const isActive = () => (active || continuingNavigation) && env.active();
   const journal = createReceiptJournal(browserJournalStorage(), accountId);
   const assertCurrent = () => {
@@ -357,98 +387,81 @@ export function createAssistantSession(
     );
   }
 
-  function flushPendingDeltas() {
-    cancelScheduledFlush();
-    if ((!pendingThinking && !pendingDelta) || disposed) {
-      pendingThinking = '';
-      pendingDelta = '';
-      return;
-    }
-    const thinkingChunk = pendingThinking;
-    const deltaChunk = pendingDelta;
-    pendingThinking = '';
-    pendingDelta = '';
-    let nextLive = snapshot.live;
-    if (thinkingChunk) nextLive = appendThinking(nextLive, thinkingChunk);
-    const beforeDelta = nextLive;
-    if (deltaChunk) nextLive = appendText(nextLive, deltaChunk);
-    const textAppended = nextLive !== beforeDelta;
-    if (nextLive === snapshot.live) return;
-    const hasVisibleText = nextLive.some((block) => block.type === 'text' && block.text.length > 0);
-    const patch: Partial<AssistantSnapshot> = { live: nextLive };
-    if (textAppended) patch.streaming = snapshot.streaming + deltaChunk;
-    if (hasVisibleText && snapshot.status === THINKING_STATUS) {
-      patch.status = REPLYING_STATUS;
-    }
-    publish(patch);
-  }
-
-  function scheduleFlush() {
-    if (flushHandle !== null || disposed) return;
-    if (typeof requestAnimationFrame === 'function' && (typeof document === 'undefined' || !document.hidden)) {
-      flushKind = 'raf';
-      flushHandle = requestAnimationFrame(() => {
-        flushHandle = null;
-        flushKind = null;
-        flushPendingDeltas();
-      });
-    } else {
-      flushKind = 'timer';
-      flushHandle = setTimeout(() => {
-        flushHandle = null;
-        flushKind = null;
-        flushPendingDeltas();
-      }, 32);
-    }
-  }
-
   function settleTurn(turn: AssistantTaskPoll) {
-    flushPendingDeltas();
+    streamPacer.flush();
+    syncConversationRevision(turn.conversation_revision);
     const userStopped = turn.status === 'cancelled' && cancelledTasks.has(turn.id);
     cancelledTasks.delete(turn.id);
     const finished = turn.status === 'done';
-    const text = finished ? usableReply(turn.reply) : '';
     const liveThinking = snapshot.live
       .flatMap((block) => (block.type === 'thinking' ? [block.text] : []))
       .join('\n\n')
       .trim();
-    const thinking = finished ? turn.thinking.trim() || liveThinking : '';
     const tools = snapshot.live.flatMap((block) => (block.type === 'tool' ? [block.tool] : []));
     const completedReceipt = [...snapshot.receipts].reverse().find((r) => r.task_id === turn.id && r.ok);
-    if (text || tools.length) add('assistant', text, '', tools, thinking || undefined);
+    const usableMessages = finished
+      ? turn.messages
+          .map((message) => ({
+            id: message.id,
+            content: usableReply(message.content),
+            thinking: message.thinking.trim(),
+          }))
+          .filter((message) => message.content.length > 0)
+      : [];
+    const fallbackText = finished && !usableMessages.length ? usableReply(turn.reply) : '';
+    const hasUsableText = usableMessages.length > 0 || fallbackText.length > 0;
+    if (usableMessages.length > 0) {
+      usableMessages.forEach((message, index) => {
+        const isLast = index === usableMessages.length - 1;
+        const thinking = isLast ? message.thinking || turn.thinking.trim() || liveThinking : message.thinking;
+        add(
+          'assistant',
+          message.content,
+          message.id,
+          isLast && tools.length ? tools : undefined,
+          thinking || undefined,
+        );
+      });
+    } else if (fallbackText || tools.length) {
+      const thinking = finished ? turn.thinking.trim() || liveThinking : '';
+      add('assistant', fallbackText, fallbackText ? turn.message_id : '', tools, thinking || undefined);
+    }
+    const failureNotice = turn.notice.trim() || ENDED[turn.status] || '彩彩 AI 未能完成此次请求，请稍后再试';
+    abortStream();
     publish({
       task: null,
       cancelling: false,
+      compacting: null,
       streaming: '',
       streamingActive: false,
       tools: [],
       live: [],
       status: userStopped
         ? '已停止生成'
-        : finished && !text && !tools.length && completedReceipt
+        : finished && !hasUsableText && !tools.length && completedReceipt
           ? completedReceipt.summary
           : '',
       /* A turn that ends without readable words is a failure, not an empty bubble. A failed
-         or cancelled turn names its state unless the visitor explicitly stopped it. */
+         or interrupted turn shows the backend's own notice unless the visitor explicitly stopped it. */
       error: userStopped
         ? ''
         : finished
-          ? text || tools.length || completedReceipt
+          ? hasUsableText || tools.length || completedReceipt
             ? ''
             : '彩彩 AI 未返回有效回复，请重新发送'
-          : (ENDED[turn.status] ?? '彩彩 AI 未能完成此次请求，请稍后再试'),
+          : failureNotice,
     });
-    stopStream();
   }
 
   /** Settle a turn that finished while tailed passively after `restore()` (outside `follow()`). */
   async function settleRestoredTurn(taskId: string) {
-    if (disposed || snapshot.busy || snapshot.task?.id !== taskId) return;
+    if (disposed || snapshot.busy || snapshot.task?.id !== taskId || !conversationId) return;
     try {
       assertCurrent();
-      const turn = await pollAssistantTask(token, taskId, controller.signal);
+      const turn = await getAssistantTurn(token, conversationId, taskId, controller.signal);
       assertCurrent();
       if (disposed || snapshot.busy || snapshot.task?.id !== taskId) return;
+      syncConversationRevision(turn.conversation_revision);
       if (!ACTIVE_STATES.includes(turn.status)) {
         settleTurn(turn);
         assistantQuota.expire({ token });
@@ -463,8 +476,7 @@ export function createAssistantSession(
     if (options.preserveIfOpen && live && liveTaskId === taskId && !live.signal.aborted) {
       return;
     }
-    live?.abort();
-    clearPendingDeltas();
+    abortStream();
     const stream = new AbortController();
     live = stream;
     liveTaskId = taskId;
@@ -475,28 +487,90 @@ export function createAssistantSession(
       (event) => {
         if (stream.signal.aborted || disposed) return;
         if (event.type === 'thinking') {
-          if (pendingDelta) flushPendingDeltas();
-          pendingThinking += event.text;
-          scheduleFlush();
+          if (snapshot.compacting) publish({ compacting: null, status: THINKING_STATUS });
+          streamPacer.push('thinking', event.text);
           return;
         }
         if (event.type === 'delta') {
-          if (pendingThinking) flushPendingDeltas();
-          pendingDelta += event.text;
-          scheduleFlush();
+          if (snapshot.compacting) {
+            publish({ compacting: null, status: event.text.trim() ? REPLYING_STATUS : THINKING_STATUS });
+          }
+          streamPacer.push('delta', event.text);
           return;
         }
-        /* Flush queued thinking/text tokens before any structural event so block order is exact. */
-        flushPendingDeltas();
         if (event.type === 'sync') {
-          /* Authoritative replay from server history (on reconnect or lag recovery): replace local
-             live state cleanly so replayed thinking/text/tools never duplicate. */
-          publish({ streaming: '', tools: [], live: [] });
+          /* Authoritative replay from server history (on reconnect or lag recovery): drop any
+             stale queued characters and replace local live state cleanly so replayed thinking/text/
+             tools never duplicate, and hydrate active compaction progress when refreshing mid-compaction. */
+          streamPacer.clear();
+          const nextCompacting = event.compacting ?? null;
+          publish({
+            streaming: '',
+            tools: [],
+            live: [],
+            compacting: nextCompacting,
+            ...(nextCompacting
+              ? { status: compactingStatusText(nextCompacting) }
+              : snapshot.compacting
+                ? { status: THINKING_STATUS }
+                : {}),
+          });
+          return;
+        }
+        if (event.type === 'reset') {
+          /* A fallback attempt starts after a failed provider call: drop queued partial characters
+             and trim trailing partial thinking, text, and uncompleted tool calls (`ok === undefined`)
+             emitted by that attempt while keeping earlier completed tool rounds intact. */
+          streamPacer.clear();
+          let end = snapshot.live.length;
+          while (end > 0) {
+            const tail = snapshot.live[end - 1];
+            if (tail.type === 'tool' && tail.tool.ok !== undefined) break;
+            end -= 1;
+          }
+          const nextLive = end === snapshot.live.length ? snapshot.live : snapshot.live.slice(0, end);
+          const keptTools = nextLive.flatMap((block) => (block.type === 'tool' ? [block.tool] : []));
+          publish({
+            compacting: null,
+            streaming: '',
+            tools: keptTools,
+            live: nextLive,
+            ...(snapshot.compacting || (!hasVisibleText(nextLive) && snapshot.status === REPLYING_STATUS)
+              ? { status: THINKING_STATUS }
+              : {}),
+          });
+          return;
+        }
+        /* Flush queued thinking/text tokens immediately before any structural or terminal event
+           so final text and tool transitions never lag behind paced characters. */
+        streamPacer.flush();
+        if (event.type === 'compacting') {
+          if (event.active) {
+            const nextCompacting: AssistantCompactingState = {
+              attempt: event.attempt,
+              maxAttempts: event.max_attempts,
+            };
+            publish({
+              compacting: nextCompacting,
+              status: compactingStatusText(nextCompacting),
+            });
+          } else {
+            publish({
+              compacting: null,
+              ...(snapshot.compacting
+                ? { status: hasVisibleText(snapshot.live) ? REPLYING_STATUS : THINKING_STATUS }
+                : {}),
+            });
+          }
         } else if (event.type === 'tool') {
           const tool = { id: event.id, name: event.name, arguments: event.arguments };
           publish({
+            compacting: null,
             tools: mergeTool(snapshot.tools, tool),
             live: mergeLiveTool(snapshot.live, tool),
+            ...(snapshot.compacting
+              ? { status: hasVisibleText(snapshot.live) ? REPLYING_STATUS : THINKING_STATUS }
+              : {}),
           });
         } else if (event.type === 'tool_result') {
           publish({
@@ -507,25 +581,6 @@ export function createAssistantSession(
                 : block,
             ),
           });
-        } else if (event.type === 'reset') {
-          /* A fallback attempt starts after a failed provider call: drop trailing partial thinking,
-             text, and any uncompleted tool calls (`ok === undefined`) emitted by that attempt while
-             keeping earlier completed tool rounds intact. */
-          let end = snapshot.live.length;
-          while (end > 0) {
-            const tail = snapshot.live[end - 1];
-            if (tail.type === 'tool' && tail.tool.ok !== undefined) break;
-            end -= 1;
-          }
-          const nextLive = end === snapshot.live.length ? snapshot.live : snapshot.live.slice(0, end);
-          const keptTools = nextLive.flatMap((block) => (block.type === 'tool' ? [block.tool] : []));
-          const hasVisibleText = nextLive.some((block) => block.type === 'text' && block.text.length > 0);
-          publish({
-            streaming: '',
-            tools: keptTools,
-            live: nextLive,
-            ...(!hasVisibleText && snapshot.status === REPLYING_STATUS ? { status: THINKING_STATUS } : {}),
-          });
         } else if (event.type === 'done') {
           /* Surface non-streamed fallback reply/thinking immediately before `follow` settles. */
           let nextLive = snapshot.live;
@@ -535,19 +590,19 @@ export function createAssistantSession(
           if (event.reply?.trim() && !nextLive.some((block) => block.type === 'text')) {
             nextLive = appendText(nextLive, event.reply);
           }
-          if (nextLive !== snapshot.live) {
-            publish({ live: nextLive, streaming: event.reply });
+          if (nextLive !== snapshot.live || snapshot.compacting) {
+            publish({ live: nextLive, streaming: event.reply, compacting: null });
           }
           stream.abort();
           wakePoll();
           if (!snapshot.busy) void settleRestoredTurn(taskId);
         } else if (event.type === 'paused') {
           /* Parked for client tool or confirmation: stop the stream, keep prior blocks visible. */
-          publish({ streaming: '', streamingActive: false });
+          publish({ compacting: null, streaming: '', streamingActive: false });
           stream.abort();
           wakePoll();
         } else if (event.type === 'failed') {
-          publish({ streaming: '', streamingActive: false });
+          publish({ compacting: null, streaming: '', streamingActive: false });
           stream.abort();
           wakePoll();
           if (!snapshot.busy) void settleRestoredTurn(taskId);
@@ -559,20 +614,24 @@ export function createAssistantSession(
         /* polling is the source of truth; `follow` reconnects while the turn remains active */
       })
       .finally(() => {
-        flushPendingDeltas();
         if (live === stream) {
+          streamPacer.flush();
           live = null;
           liveTaskId = '';
           if (!disposed) publish({ streamingActive: false });
         }
       });
   }
-  function stopStream() {
-    clearPendingDeltas();
-    live?.abort();
+  function abortStream() {
+    streamPacer.clear();
+    const prev = live;
     live = null;
     liveTaskId = '';
-    publish({ streaming: '', streamingActive: false });
+    prev?.abort();
+  }
+  function stopStream() {
+    abortStream();
+    publish({ compacting: null, streaming: '', streamingActive: false });
   }
 
   /** Poll one turn until it ends, parks on a confirmation, or outlives the backend's budget. */
@@ -585,6 +644,7 @@ export function createAssistantSession(
     followAbort = turnAbort;
     activeRunTaskId = taskId;
     try {
+      const cid = await ensureConversation(turnAbort.signal);
       startStream(taskId, { preserveIfOpen: true });
       const started = Date.now();
       let streamReconnects = 0;
@@ -592,12 +652,13 @@ export function createAssistantSession(
       for (;;) {
         assertCurrent();
         if (turnAbort.signal.aborted || (cancelledTasks.has(taskId) && snapshot.task?.id !== taskId)) return;
-        const turn = await pollAssistantTask(token, taskId, turnAbort.signal);
+        const turn = await getAssistantTurn(token, cid, taskId, turnAbort.signal);
         assertCurrent();
+        syncConversationRevision(turn.conversation_revision);
         if (turnAbort.signal.aborted || (cancelledTasks.has(taskId) && snapshot.task?.id !== taskId)) return;
         if (turn.status === 'waiting_confirmation') {
           stopStream();
-          await showPending(taskId, turnAbort.signal);
+          presentPending(taskId, turn.status, turn.pending_confirmation);
           return;
         }
         /* Calls the server issued to this page while the turn runs (page observations, clicks, reads
@@ -648,8 +709,11 @@ export function createAssistantSession(
             nextReconnectAt = Date.now() + Math.min(4000, 500 * 2 ** (streamReconnects - 1));
             startStream(taskId);
           }
-          const hasVisibleText = snapshot.live.some((block) => block.type === 'text' && block.text.length > 0);
-          const nextStatus = hasVisibleText ? REPLYING_STATUS : THINKING_STATUS;
+          const nextStatus = snapshot.compacting
+            ? compactingStatusText(snapshot.compacting)
+            : hasVisibleText(snapshot.live)
+              ? REPLYING_STATUS
+              : THINKING_STATUS;
           if (snapshot.task?.id !== taskId || snapshot.task?.status !== turn.status || snapshot.status !== nextStatus) {
             publish({ task: following(taskId, turn.status), status: nextStatus });
           }
@@ -664,11 +728,9 @@ export function createAssistantSession(
       if (followAbort === turnAbort) followAbort = null;
     }
   }
-  /** The server's pending action for a turn that waits on the user, as a card to decide. */
-  async function showPending(taskId: string, signal: AbortSignal = controller.signal) {
-    const { status, pending } = await getAssistantPending(token, taskId, signal);
-    assertCurrent();
-    if (signal.aborted || cancelledTasks.has(taskId)) return;
+  /** Present a turn's pending action as a confirmation card without an extra round-trip. */
+  function presentPending(taskId: string, status: string, pending: AssistantPending | null) {
+    if (cancelledTasks.has(taskId)) return;
     if (!pending) {
       publish({
         task: ACTIVE_STATES.includes(status) ? following(taskId, status) : null,
@@ -721,6 +783,7 @@ export function createAssistantSession(
    */
   async function applyDecision(taskId: string, action: AssistantAction, result: JsonObject) {
     activeRunTaskId = taskId;
+    if (typeof result.conversation_revision === 'number') syncConversationRevision(result.conversation_revision);
     if (result.success === false) {
       publish({ task: null, status: str(result.message, 300) || '操作未执行' });
       return;
@@ -857,7 +920,6 @@ export function createAssistantSession(
         publish({ loading: true, error: '' });
         try {
           assertCurrent();
-          key = sessionKeyFor(accountId);
           approvals = parseApprovals(readJournalText(accountId, 'approved-tasks'));
           publish({
             draft: (readJournalText(accountId, 'draft') ?? '').slice(0, MAX_MESSAGE),
@@ -875,8 +937,13 @@ export function createAssistantSession(
             });
             return;
           }
-          const state = await getAssistantState(token, controller.signal);
+          const conv = await ensureAssistantConversation(token, controller.signal);
           assertCurrent();
+          conversationId = conv.id;
+          syncConversationRevision(conv.revision);
+          const state = await getAssistantConversationState(token, conversationId, controller.signal);
+          assertCurrent();
+          syncConversationRevision(state.revision);
           /* Active tasks come newest first. */
           const activeTask = state.tasks.find((task) => ACTIVE_STATES.includes(task.status));
           const stillReferenced = new Set<string>();
@@ -953,7 +1020,7 @@ export function createAssistantSession(
     },
     send() {
       return run(async () => {
-        if (!snapshot.available || !key || !isActive()) return;
+        if (!snapshot.available || !isActive()) return;
         if (snapshot.pending?.imageCount && !pendingAttachmentItems.length) {
           throw new Error('刷新页面后原图片附件已失效，请核对记录或保留草稿后重新添加图片');
         }
@@ -977,15 +1044,33 @@ export function createAssistantSession(
           pendingImages: toMessageImages(outgoingAttachments),
           status: THINKING_STATUS,
         });
-        let turn: { task_id: string };
-        try {
-          turn = await assistantChat(token, {
-            message,
+        const cid = await ensureConversation(controller.signal);
+        const submitTurn = (expectedRevision: number) =>
+          createAssistantTurn(token, cid, {
+            prompt: message,
             ...(outgoingPayloads.length ? { images: outgoingPayloads } : {}),
             request_id: pending.requestId,
-            session_key: key,
+            expected_revision: expectedRevision,
             page_context: assistantPageContext(pageInstance),
           });
+        let turn: AssistantTaskPoll;
+        try {
+          try {
+            turn = await submitTurn(conversationRevision);
+          } catch (error) {
+            /* Another tab or a prior rejection advanced the conversation revision: refresh once
+               and replay with the same idempotent `request_id`. */
+            if (error instanceof AssistantRefusal && error.status === 409 && error.code === 'HISTORY_CONFLICT') {
+              assertCurrent();
+              const latest = await getAssistantConversationState(token, cid, controller.signal);
+              assertCurrent();
+              syncConversationRevision(latest.revision);
+              publish({ messages: latest.messages });
+              turn = await submitTurn(conversationRevision);
+            } else {
+              throw error;
+            }
+          }
         } catch (error) {
           if (error instanceof AssistantRefusal) {
             assertCurrent();
@@ -1006,6 +1091,7 @@ export function createAssistantSession(
           throw error;
         }
         assertCurrent();
+        syncConversationRevision(turn.conversation_revision);
         const sentImages = outgoingAttachments.length ? toMessageImages(outgoingAttachments) : undefined;
         add('user', message, '', undefined, undefined, sentImages);
         writeJournalText(accountId, 'pending-chat', null);
@@ -1016,16 +1102,21 @@ export function createAssistantSession(
           attachments: [],
           pending: null,
           pendingImages: [],
-          task: following(turn.task_id, 'queued'),
+          task: following(turn.id, turn.status),
+          compacting: null,
           streaming: '',
           tools: [],
           live: [],
         });
-        await follow(turn.task_id);
+        if (!ACTIVE_STATES.includes(turn.status)) {
+          settleTurn(turn);
+          return;
+        }
+        await follow(turn.id);
       });
     },
     /**
-     * Stop the currently running/queued turn (`POST /me/assistant/tasks/cancellation`).
+     * Stop the currently running/queued turn (`POST /me/assistant/conversations/{cid}/turns/{tid}/cancellation`).
      * Runs outside `run()` because `send()` holds `snapshot.busy = true` while `follow()` is active.
      */
     async cancel() {
@@ -1037,16 +1128,33 @@ export function createAssistantSession(
       publish({ cancelling: true, error: '' });
       try {
         assertCurrent();
-        const result = await cancelAssistantTask(token, taskId);
+        const cid = await ensureConversation(controller.signal);
+        let result: AssistantTaskPoll;
+        try {
+          result = await cancelAssistantTurn(token, cid, taskId, conversationRevision);
+        } catch (error) {
+          if (error instanceof AssistantRefusal && error.status === 409 && error.code === 'HISTORY_CONFLICT') {
+            assertCurrent();
+            const latest = await getAssistantTurn(token, cid, taskId, controller.signal);
+            assertCurrent();
+            syncConversationRevision(latest.conversation_revision);
+            result = ACTIVE_STATES.includes(latest.status)
+              ? await cancelAssistantTurn(token, cid, taskId, conversationRevision)
+              : latest;
+          } else {
+            throw error;
+          }
+        }
         assertCurrent();
-        if (result.quota) assistantQuota.write({ token }, result.quota);
-        else assistantQuota.expire({ token });
+        syncConversationRevision(result.conversation_revision);
+        assistantQuota.expire({ token });
         if (result.status === 'cancelled') {
           followAbort?.abort();
-          stopStream();
+          abortStream();
           publish({
             task: null,
             cancelling: false,
+            compacting: null,
             streaming: '',
             streamingActive: false,
             tools: [],
@@ -1061,7 +1169,7 @@ export function createAssistantSession(
           cancelledTasks.delete(taskId);
           publish({ cancelling: false });
           wakePoll();
-          if (!snapshot.busy && snapshot.task?.id === taskId) void settleRestoredTurn(taskId);
+          if (!snapshot.busy && snapshot.task?.id === taskId) settleTurn(result);
         }
       } catch (error) {
         cancelledTasks.delete(taskId);
@@ -1109,8 +1217,18 @@ export function createAssistantSession(
       if (!task) return Promise.resolve();
       return run(async () => {
         if (task.status === 'waiting_confirmation' && !task.pending_id) {
-          await showPending(task.id);
-          return;
+          const cid = await ensureConversation(controller.signal);
+          const turn = await getAssistantTurn(token, cid, task.id, controller.signal);
+          assertCurrent();
+          syncConversationRevision(turn.conversation_revision);
+          if (turn.status === 'waiting_confirmation') {
+            presentPending(task.id, turn.status, turn.pending_confirmation);
+            return;
+          }
+          if (!ACTIVE_STATES.includes(turn.status)) {
+            settleTurn(turn);
+            return;
+          }
         }
         const record = approvals.find((item) => item.taskId === task.id && item.decision === 'confirm');
         const action = record && approvedActionOf(record);
@@ -1125,8 +1243,10 @@ export function createAssistantSession(
     },
     removeMessage(id: string) {
       return run(async () => {
-        await deleteAssistantMessage(token, id);
+        const cid = await ensureConversation(controller.signal);
+        const saved = await deleteAssistantMessage(token, cid, conversationRevision, id);
         assertCurrent();
+        syncConversationRevision(saved.revision);
         const removed = snapshot.messages.find((m) => m.id === id);
         if (removed?.images) {
           for (const image of removed.images) revokeUrl(image.previewUrl);
@@ -1136,10 +1256,12 @@ export function createAssistantSession(
     },
     clear() {
       return run(async () => {
-        await clearAssistantHistory(token);
+        const cid = await ensureConversation(controller.signal);
+        const saved = await clearAssistantHistory(token, cid, conversationRevision);
         assertCurrent();
+        syncConversationRevision(saved.revision);
         writeJournalText(accountId, 'pending-chat', null);
-        stopStream();
+        abortStream();
         pendingAttachmentItems = [];
         revokeAllUrls();
         publish({
@@ -1149,6 +1271,9 @@ export function createAssistantSession(
           task: null,
           pending: null,
           pendingImages: [],
+          compacting: null,
+          streaming: '',
+          streamingActive: false,
           status: '已清空聊天记录',
           tools: [],
           live: [],
@@ -1184,15 +1309,12 @@ export function createAssistantSession(
     },
     dispose() {
       disposed = true;
-      clearPendingDeltas();
+      abortStream();
       followAbort?.abort();
       followAbort = null;
       activeRunTaskId = '';
       cancelledTasks.clear();
       wakePoll();
-      live?.abort();
-      live = null;
-      liveTaskId = '';
       pendingAttachmentItems = [];
       revokeAllUrls();
       controller.abort();

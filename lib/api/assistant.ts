@@ -4,16 +4,17 @@ import { ApiError } from './errors';
 import { api, apiRequest, seg, type ApiOptions } from './http';
 import { parseSemanticQuery } from './semantic';
 import {
-  MAX_THINKING,
   obj,
   parseState,
-  str,
+  parseTurnProjection,
+  positiveId,
   uuid,
   type AssistantClientCall,
+  type AssistantCompactingState,
   type AssistantImageInput,
-  type AssistantPending,
   type AssistantQuota,
   type AssistantReceipt,
+  type AssistantState,
   type AssistantStreamEvent,
   type AssistantTaskPoll,
   type JsonObject,
@@ -24,16 +25,15 @@ import { READ_ENDPOINTS } from '@/lib/assistant/actions';
 export type { AssistantClientCall };
 
 /*
- * 彩彩 on the Rust backend. Two families of resources, both under `/api/v1/me/assistant`:
+ * 彩彩 on the Rust backend (`/api/v1/me/assistant`):
  *
- * - the legacy bridge (`pg::assistant_legacy`): `chat`, `state`, `run-task`, `api-claims`,
- *   `receipts` — task-style envelopes that still carry `success`, which is the backend's real
- *   answer on these routes (`chat` answers HTTP 200 `{success:false,error:'assistant_not_ready'}`);
- * - native resources: runtime, quota, preferences, permissions, conversations, and the per-action
- *   confirmation (`action-requests/{id}/confirmations`).
+ * - native resources: runtime, quota, preferences, permissions, conversations, messages, turns,
+ *   turn cancellation, SSE task events, and per-action confirmations (`action-requests/{id}/confirmations`);
+ * - client-call endpoints (`pg::assistant_client_calls`): `api-claims` and `receipts`.
  *
- * A turn runs on the server. `chat` only queues it (`status:'queued'`, empty reply); the client
- * polls `state` with the task id until it is terminal or waiting for a confirmation.
+ * A turn runs on the server. `POST /conversations/{id}/turns` queues it (`202 Accepted`); the client
+ * streams live events via SSE and polls `GET /conversations/{id}/turns/{turn_id}` until terminal or
+ * waiting for a confirmation.
  */
 
 export function assertAssistantAccount(token: string) {
@@ -56,8 +56,8 @@ async function call<T>(
 
 /**
  * A definitive refusal: the backend answered and nothing happened (a 4xx other than an expired
- * session or a rate limit), or `chat` reported the model not ready. Callers drop their retry
- * journal on it; anything else may have reached the backend.
+ * session or a rate limit), or turn creation reported the model not ready (`503 MODEL_NOT_CONFIGURED`).
+ * Callers drop their retry journal on it; anything else may have reached the backend.
  */
 export class AssistantRefusal extends ApiError {
   constructor(message?: string, init: { status?: number; code?: string } = {}) {
@@ -65,15 +65,16 @@ export class AssistantRefusal extends ApiError {
   }
 }
 function refusal(error: unknown): never {
-  if (
-    error instanceof ApiError &&
-    error.kind === 'http' &&
-    error.status &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    ![401, 408, 429].includes(error.status)
-  ) {
-    throw new AssistantRefusal(error.serverMessage, { status: error.status, code: error.code });
+  if (error instanceof ApiError && error.kind === 'http' && error.status) {
+    if (error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status)) {
+      throw new AssistantRefusal(error.serverMessage, { status: error.status, code: error.code });
+    }
+    if (error.status === 503 && error.code === 'MODEL_NOT_CONFIGURED') {
+      throw new AssistantRefusal(error.serverMessage || '彩彩 AI 暂未就绪，请稍后再试', {
+        status: error.status,
+        code: error.code,
+      });
+    }
   }
   throw error;
 }
@@ -130,62 +131,70 @@ export async function getAssistantRuntime(token: string, signal?: AbortSignal): 
   };
 }
 
-/** `POST /me/assistant/state {}` — the account's one cloud conversation: last 30 messages, active tasks and their issued `client_calls`. */
-export async function getAssistantState(token: string, signal?: AbortSignal) {
+/** The account's single cloud conversation key (preserving existing cloud history across clients). */
+export const CLOUD_CONVERSATION_KEY = 'account-cloud-v1';
+const CLOUD_CONVERSATION_TITLE = '彩彩 AI';
+
+/**
+ * `GET /me/assistant/conversations` → find `account-cloud-v1`, or create it once via
+ * `POST /me/assistant/conversations`. Returns `{ id, revision }`.
+ */
+export async function ensureAssistantConversation(
+  token: string,
+  signal?: AbortSignal,
+): Promise<{ id: string; revision: number }> {
+  const data = await call<{
+    conversations: { id: string; client_key: string; revision: number }[];
+  }>('GET', '/me/assistant/conversations', token, { signal, cache: 'no-store' });
+  const found = data.conversations.find((row) => row.client_key === CLOUD_CONVERSATION_KEY);
+  if (found) return { id: found.id, revision: found.revision };
+  const created = await call<{ id: string; revision: number }>('POST', '/me/assistant/conversations', token, {
+    json: { client_key: CLOUD_CONVERSATION_KEY, title: CLOUD_CONVERSATION_TITLE },
+    idempotencyKey: randomId(),
+    signal,
+  });
+  const id = uuid(created.id);
+  if (!id) throw new ApiError('invalid');
+  return { id, revision: created.revision };
+}
+
+/**
+ * `GET /me/assistant/conversations/{id}/messages` — the account's cloud conversation: revision,
+ * visible messages, active turns, and issued `client_calls`.
+ */
+export async function getAssistantConversationState(
+  token: string,
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<AssistantState> {
   return parseState(
-    await call<JsonObject>('POST', '/me/assistant/state', token, {
-      json: {},
+    await call<JsonObject>('GET', `/me/assistant/conversations/${seg(conversationId)}/messages`, token, {
       signal,
       timeoutMs: 15_000,
+      cache: 'no-store',
     }),
   );
 }
 
 /**
- * `POST /me/assistant/state {task_id}` — one turn: its state, its final visible reply and the calls
- * the server issued to this client that still wait for a receipt (`task.client_calls`).
+ * `GET /me/assistant/conversations/{cid}/turns/{tid}` — one turn's state, persisted messages,
+ * pending confirmation, issued `client_calls`, and failure/interruption notice.
  */
-export async function pollAssistantTask(
+export async function getAssistantTurn(
   token: string,
-  taskId: string,
+  conversationId: string,
+  turnId: string,
   signal?: AbortSignal,
 ): Promise<AssistantTaskPoll> {
-  const data = await call<{
-    task: {
-      id: string;
-      status: string;
-      result: { reply: string; thinking?: string; ok: boolean };
-      client_calls: AssistantClientCall[];
-    };
-  }>('POST', '/me/assistant/state', token, {
-    json: { task_id: taskId },
-    signal,
-    timeoutMs: 15_000,
-  });
-  const { task } = data;
-  return {
-    id: task.id,
-    status: task.status,
-    reply: task.result.reply,
-    thinking: str(task.result.thinking, MAX_THINKING),
-    ok: task.result.ok,
-    client_calls: task.client_calls,
-  };
-}
-
-/** `POST /me/assistant/run-task {task_id}` — the turn's state and its pending confirmation, if any. */
-export async function getAssistantPending(
-  token: string,
-  taskId: string,
-  signal?: AbortSignal,
-): Promise<{ status: string; pending: AssistantPending | null }> {
-  const data = await call<{ status: string; pending_confirmation: AssistantPending | null }>(
-    'POST',
-    '/me/assistant/run-task',
+  const data = await call<JsonObject>(
+    'GET',
+    `/me/assistant/conversations/${seg(conversationId)}/turns/${seg(turnId)}`,
     token,
-    { json: { task_id: taskId }, signal, timeoutMs: 15_000 },
+    { signal, timeoutMs: 15_000, cache: 'no-store' },
   );
-  return { status: data.status, pending: data.pending_confirmation };
+  const turn = parseTurnProjection(data);
+  if (!turn.id) throw new ApiError('invalid');
+  return turn;
 }
 
 export async function getAssistantQuota(token: string, signal?: AbortSignal) {
@@ -240,54 +249,62 @@ export async function exchangeAssistantQuota(
 }
 
 /**
- * `POST /me/assistant/chat` — queues one turn. `request_id` must be a UUID and stays the same on a
- * retry (the backend's quota hold is idempotent on it). `message` is at most 2000 characters and
- * may be empty when `images` is non-empty (up to 4 compressed images).
+ * `POST /me/assistant/conversations/{cid}/turns` — queues one native turn. `request_id` must be a
+ * UUID and stays the same on a retry (the backend's quota hold and turn record are idempotent on
+ * it). `prompt` may be empty when `images` is non-empty (up to 4 compressed images).
  */
-export async function assistantChat(
+export async function createAssistantTurn(
   token: string,
+  conversationId: string,
   body: {
-    message: string;
+    prompt: string;
     images?: AssistantImageInput[];
     request_id: string;
-    session_key: string;
+    expected_revision: number;
     page_context: JsonObject;
   },
-): Promise<{ task_id: string }> {
+): Promise<AssistantTaskPoll> {
   const payload = body.images?.length ? body : { ...body, images: undefined };
-  const data = await call<{ success: boolean; task_id?: string; error?: string }>('POST', '/me/assistant/chat', token, {
+  const data = await call<JsonObject>('POST', `/me/assistant/conversations/${seg(conversationId)}/turns`, token, {
     json: payload,
   }).catch(refusal);
-  if (data.success === false)
-    throw new AssistantRefusal(
-      data.error === 'assistant_not_ready' ? '彩彩 AI 暂未就绪，请稍后再试' : '彩彩 AI 暂时无法回复',
-    );
-  const taskId = uuid(data.task_id);
-  if (!taskId) throw new ApiError('invalid');
-  return { task_id: taskId };
+  const turn = parseTurnProjection(data);
+  if (!turn.id) throw new ApiError('invalid');
+  return turn;
 }
 
 /**
- * `POST /me/assistant/tasks/cancellation {task_id}` — cancels a queued, running, or parked turn.
- * Releases the quota hold at zero cost, scrubs any active turn images, and closes the live stream.
+ * `POST /me/assistant/conversations/{cid}/turns/{tid}/cancellation` — cancels a queued, running,
+ * or parked turn under CAS `expected_revision` and an `Idempotency-Key`. Releases the quota hold
+ * at zero cost, scrubs any active turn images, and closes the live stream.
  */
-export async function cancelAssistantTask(
+export async function cancelAssistantTurn(
   token: string,
-  taskId: string,
-): Promise<{ status: string; quota?: AssistantQuota }> {
-  const data = await call<{ success?: boolean; status?: string; message?: string; quota?: QuotaWire }>(
+  conversationId: string,
+  turnId: string,
+  expectedRevision: number,
+): Promise<AssistantTaskPoll> {
+  const data = await call<JsonObject>(
     'POST',
-    '/me/assistant/tasks/cancellation',
+    `/me/assistant/conversations/${seg(conversationId)}/turns/${seg(turnId)}/cancellation`,
     token,
-    { json: { task_id: taskId } },
+    {
+      json: { expected_revision: expectedRevision },
+      idempotencyKey: randomId(),
+    },
   ).catch(refusal);
-  if (data.success === false) {
-    throw new AssistantRefusal(str(data.message, 300) || '未能取消当前操作');
-  }
-  return {
-    status: typeof data.status === 'string' ? data.status : 'cancelled',
-    ...(data.quota ? { quota: parseQuota(data.quota) } : {}),
-  };
+  const turn = parseTurnProjection(data);
+  if (!turn.id) throw new ApiError('invalid');
+  return turn;
+}
+
+function parseCompactingState(raw: unknown): AssistantCompactingState | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  if (rec.active !== true) return null;
+  const attempt = positiveId(rec.attempt) || 1;
+  const maxAttempts = Math.max(attempt, positiveId(rec.max_attempts) || 1);
+  return { attempt, maxAttempts };
 }
 
 /** Validate one `data:` frame. An unknown type is ignored so the browser can outlive the server. */
@@ -298,7 +315,21 @@ export function parseStreamEvent(raw: unknown): AssistantStreamEvent | null {
   const name = typeof event.name === 'string' ? event.name.slice(0, 64) : '';
   switch (event.type) {
     case 'sync':
+      if ('compacting' in event) {
+        return { type: 'sync', compacting: parseCompactingState(event.compacting) };
+      }
       return { type: 'sync' };
+    case 'compacting':
+      if (event.active === true) {
+        const state = parseCompactingState(event);
+        return state
+          ? { type: 'compacting', active: true, attempt: state.attempt, max_attempts: state.maxAttempts }
+          : null;
+      }
+      if (event.active === false) {
+        return { type: 'compacting', active: false };
+      }
+      return null;
     case 'reset':
       return { type: 'reset' };
     case 'thinking':
@@ -381,9 +412,10 @@ export function createSseParser(onEvent: (event: AssistantStreamEvent) => void) 
 
 /**
  * `GET /me/assistant/tasks/{task_id}/events` — the turn's live text and tool calls. The turn
- * still persists its answer and the panel still polls `state`; this only removes the wait from
- * what the user sees. Reading stops when the server closes the stream, the signal aborts, or the
- * connection drops — the caller treats all three the same and keeps polling / reconnecting.
+ * still persists its answer and the panel still polls the turn projection; this only removes the
+ * wait from what the user sees. Reading stops when the server closes the stream, the signal
+ * aborts, or the connection drops — the caller treats all three the same and keeps polling /
+ * reconnecting.
  */
 export async function streamAssistantTask(
   token: string,
@@ -456,32 +488,40 @@ export const saveAssistantReceipt = (token: string, receipt: AssistantReceipt) =
     json: { task_id: receipt.task_id, call_id: receipt.call_id, result: receipt },
   });
 
-/** The legacy bridge keeps every session in one conversation per account, under this client key. */
-const LEGACY_CONVERSATION = 'account-cloud-v1';
-async function legacyConversation(token: string): Promise<{ id: string; revision: number } | null> {
-  const data = await call<{
-    conversations: { id: string; client_key: string; revision: number }[];
-  }>('GET', '/me/assistant/conversations', token);
-  const found = data.conversations.find((row) => row.client_key === LEGACY_CONVERSATION);
-  return found ? { id: found.id, revision: found.revision } : null;
-}
 /** `DELETE /me/assistant/conversations/{id}/messages/{message}` — CAS on the conversation revision. */
-export async function deleteAssistantMessage(token: string, messageId: string) {
-  const conversation = await legacyConversation(token);
-  if (!conversation) return;
-  await call('DELETE', `/me/assistant/conversations/${seg(conversation.id)}/messages/${seg(messageId)}`, token, {
-    json: { expected_revision: conversation.revision },
-    idempotencyKey: randomId(),
-  });
+export async function deleteAssistantMessage(
+  token: string,
+  conversationId: string,
+  expectedRevision: number,
+  messageId: string,
+): Promise<{ revision: number }> {
+  const data = await call<{ revision?: number }>(
+    'DELETE',
+    `/me/assistant/conversations/${seg(conversationId)}/messages/${seg(messageId)}`,
+    token,
+    {
+      json: { expected_revision: expectedRevision },
+      idempotencyKey: randomId(),
+    },
+  );
+  return { revision: typeof data.revision === 'number' ? data.revision : expectedRevision };
 }
 /** `DELETE /me/assistant/conversations/{id}/messages` — clears the history and cancels an active turn. */
-export async function clearAssistantHistory(token: string) {
-  const conversation = await legacyConversation(token);
-  if (!conversation) return;
-  await call('DELETE', `/me/assistant/conversations/${seg(conversation.id)}/messages`, token, {
-    json: { expected_revision: conversation.revision },
-    idempotencyKey: randomId(),
-  });
+export async function clearAssistantHistory(
+  token: string,
+  conversationId: string,
+  expectedRevision: number,
+): Promise<{ revision: number }> {
+  const data = await call<{ revision?: number }>(
+    'DELETE',
+    `/me/assistant/conversations/${seg(conversationId)}/messages`,
+    token,
+    {
+      json: { expected_revision: expectedRevision },
+      idempotencyKey: randomId(),
+    },
+  );
+  return { revision: typeof data.revision === 'number' ? data.revision : expectedRevision };
 }
 
 /**

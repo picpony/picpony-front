@@ -31,7 +31,7 @@ const ACCEPTED_EXTENSION_TO_MIME: Record<string, string> = {
 
 export interface CompressedAssistantImage {
   id: string;
-  /** Wire payload ready for `POST /me/assistant/chat` (`data` is pure base64 without data: prefix). */
+  /** Wire payload ready for `POST /me/assistant/conversations/{id}/turns` (`data` is pure base64 without data: prefix). */
   payload: AssistantImageInput;
   /** Ephemeral `blob:` URL for thumbnail & lightbox preview in this page session (never persisted). */
   previewUrl: string;
@@ -125,7 +125,7 @@ export function isAllowedChatImageMime(value: string): value is AssistantImageMi
 }
 
 /**
- * Validate outbound `images` against the shared wire contract before hitting `/me/assistant/chat`.
+ * Validate outbound `images` against the shared wire contract before submitting a turn.
  * Throws a readable Chinese `Error` on count, MIME, dimension, prefix, or byte-size violations.
  */
 export function validateChatImages(images: readonly AssistantImageInput[]): void {

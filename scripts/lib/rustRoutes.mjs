@@ -344,7 +344,7 @@ export const ROUTES = [
   'GET /me/app/devices/:device/offline-cache',
   'PUT /me/app/devices/:device/offline-cache',
 
-  // Assistant (native & bridged client-call routes)
+  // Assistant (native & client-call routes)
   'GET /me/assistant/runtime',
   'GET /me/assistant/account',
   'GET /me/assistant/capabilities',
@@ -364,13 +364,6 @@ export const ROUTES = [
   'POST /me/assistant/conversations/:id/turns/:turn_id/cancellation',
   'GET /me/assistant/tasks/:id/events',
   'POST /me/assistant/action-requests/:id/confirmations',
-  'POST /me/assistant/chat',
-  'POST /me/assistant/state',
-  'POST /me/assistant/tasks/cancellation',
-  'POST /me/assistant/capabilities',
-  'POST /me/assistant/error-reply',
-  'POST /me/assistant/confirm',
-  'POST /me/assistant/run-task',
   'POST /me/assistant/api-claims',
   'POST /me/assistant/receipts',
   'POST /me/assistant/action-results',
@@ -381,6 +374,8 @@ export const ROUTES = [
   'GET /admin/assistant/providers/:id/models',
   'POST /admin/assistant/providers/:id/model-discoveries',
   'POST /admin/assistant/providers/:id/model-benchmarks',
+  'GET /admin/assistant/harness-config',
+  'PUT /admin/assistant/harness-config',
   'GET /admin/assistant/quota-config',
   'PUT /admin/assistant/quota-config',
   'GET /admin/users/:id/assistant-quota',

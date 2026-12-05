@@ -83,7 +83,7 @@
    so CSS Modules hashes both the keyframe definition and its reference identically. */
 .streamingActive {
   --stream-caret-iterations: infinite;
-  --stream-caret-opacity: 0.9;
+  --stream-caret-opacity: 0.85;
 }
 
 .streamingActive > :last-child :global(.rich-text-content) > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
@@ -97,15 +97,15 @@
 .streamingActive > :last-child :global(.rich-text-content) > pre:last-child > code::after {
   content: '';
   display: inline-block;
-  width: 0.25rem;
-  height: 1em;
-  margin-inline-start: 0.25rem;
+  width: 0.1875rem;
+  height: 1.05em;
+  margin-inline-start: 0.2rem;
   vertical-align: -0.15em;
   border-radius: 9999px;
   background-color: var(--md-sys-color-primary-ink);
   opacity: var(--stream-caret-opacity);
   animation-name: stream-caret-pulse;
-  animation-duration: 1s;
+  animation-duration: 0.9s;
   animation-timing-function: ease-in-out;
   animation-iteration-count: var(--stream-caret-iterations);
 }
@@ -121,15 +121,15 @@
     > li:last-child:not(:has(> p))::after {
     content: '';
     display: inline-block;
-    width: 0.25rem;
-    height: 1em;
-    margin-inline-start: 0.25rem;
+    width: 0.1875rem;
+    height: 1.05em;
+    margin-inline-start: 0.2rem;
     vertical-align: -0.15em;
     border-radius: 9999px;
     background-color: var(--md-sys-color-primary-ink);
     opacity: var(--stream-caret-opacity);
     animation-name: stream-caret-pulse;
-    animation-duration: 1s;
+    animation-duration: 0.9s;
     animation-timing-function: ease-in-out;
     animation-iteration-count: var(--stream-caret-iterations);
   }
@@ -138,10 +138,10 @@
 @keyframes stream-caret-pulse {
   0%,
   100% {
-    opacity: 0.9;
+    opacity: 0.85;
   }
   50% {
-    opacity: 0.2;
+    opacity: 0.25;
   }
 }
 
