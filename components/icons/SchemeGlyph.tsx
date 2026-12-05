@@ -67,8 +67,9 @@ const TWINKLE_MS = SWEEP_MS * 1.5;
 /** How far the twinkle takes the star from its rest pose at the middle of a cycle. */
 const STAR_DIM = 0.7;
 const STAR_SHRINK = 0.3;
-/** The rays are eight-fold, so every 45° is the upright pose; a return only ever goes that far. */
-const RAY_STEP = 45;
+/** The rays are eight-fold, so a turn of 45° is the same picture — but only the four quarter turns
+ *  read as upright: a return goes to the nearest of those, never to a diagonal. */
+const UPRIGHT_STEP = 90;
 /** How far into the first of the morph's two steps the second one begins, as a fraction of that
  *  step's duration. Below 1 the two overlap slightly; the steps stay distinct. */
 const FOLLOW_OVERLAP = 0.85;
@@ -262,7 +263,7 @@ function SchemeMorph({ scheme, size }: { scheme: ColorScheme; size: number }) {
     const onLeave = () => {
       // The nearest upright pose, kept unwrapped: 360° is the same picture as 0°, and wrapping the
       // target would send the rays the long way round.
-      home = { angle, twinkle, target: Math.round(angle / RAY_STEP) * RAY_STEP, start: performance.now() };
+      home = { angle, twinkle, target: Math.round(angle / UPRIGHT_STEP) * UPRIGHT_STEP, start: performance.now() };
       run();
     };
 
