@@ -235,8 +235,9 @@ function spacer(spec: SpacerSpec) {
   return box;
 }
 
-/** Shows a decoded image inside a `FadeInImage` clone and hides its sibling shimmer immediately. */
+/** Shows a decoded image inside a `FadeInImage` or rich-text clone and hides its sibling shimmer immediately. */
 export function revealCloneImage(img: HTMLImageElement) {
+  img.removeAttribute('data-loading');
   img.style.transition = 'none';
   img.style.opacity = '1';
   img.style.visibility = 'visible';
@@ -388,9 +389,17 @@ export function captureVisualClone(
   for (const panel of source.querySelectorAll<HTMLElement>('[data-tab-panel]')) {
     for (const pane of panel.querySelectorAll<HTMLElement>(':scope > [data-tab-pane]')) {
       /* Concealed is `content-visibility: hidden` (the pane keeps its layout for the next
-         switch), or `display: none` in an engine without the property. */
+         switch), `display: none` in an engine without the property, or a pane still finishing its
+         tab-strip exit (`data-tab-pane-leaving`) when the user navigates before the tail settles:
+         leaving it unpruned after stripping `data-tab-panel` stacks it above the active pane. */
       const style = getComputedStyle(pane);
-      if (style.display !== 'none' && style.contentVisibility !== 'hidden') continue;
+      if (
+        style.display !== 'none' &&
+        style.contentVisibility !== 'hidden' &&
+        !pane.hasAttribute('data-tab-pane-leaving')
+      ) {
+        continue;
+      }
       /* Nested groups exist (the admin console has a `TabPanes` inside one of its own panes),
          and a pane inside a concealed pane computes `display: none` from the same rule — both
          would be collected and the discount below would subtract the inner subtree twice,
@@ -485,7 +494,17 @@ export function captureVisualClone(
     } else if (element.tagName === 'IMG') {
       const img = element as HTMLImageElement;
       if (img.complete && img.naturalWidth > 0) imgSrcByIndex.set(i, img.currentSrc || img.src || null);
-      else if (keepImages && !img.complete && (img.hasAttribute('src') || img.hasAttribute('srcset')))
+      else if (
+        keepImages &&
+        !img.complete &&
+        /* Intrinsic-size rich-text pictures (`img[data-loading]`) have no aspect box until they
+           decode: revealing one mid-flight inside a fixed-height container clone either pins it to
+           the 16rem placeholder well or reflows and clips content beneath it. Already-decoded
+           copies enter `imgSrcByIndex` above; still-loading ones stay disarmed here and fade in
+           smoothly on the live card once ready. */
+        !img.hasAttribute('data-loading') &&
+        (img.hasAttribute('src') || img.hasAttribute('srcset'))
+      )
         loadingImgIndices.push(i);
       else if (keepLoading && !img.complete && img.loading !== 'lazy') loadingImgIndices.push(i);
       else imgSrcByIndex.set(i, null);

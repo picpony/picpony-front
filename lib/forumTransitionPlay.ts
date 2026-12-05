@@ -80,11 +80,18 @@ export function playForumContainerTransform(card: HTMLElement, origin: ForumOrig
       reveal(hidden);
       return;
     }
-    /* The route may have committed its placeholder first and this card a round trip later,
-       by when the list's still frame is already fading: its row is not brought back. */
-    const listFrame = crossFade?.firstElementChild;
-    const leaving = listFrame ? parseFloat(getComputedStyle(listFrame).opacity) > 0.9 : false;
-    const outgoing = leaving ? { el: rowCopy.cloneNode(true) as HTMLElement, box: rowBox } : null;
+    /* If the route's hold already timed out and cross-faded into the loading indicator, stand down
+       instead of launching a headless container transform out of a vanished row. A 0.5 opacity
+       floor still admits the rare same-frame ordering where `playUnderContainer` ran its 1-frame
+       lead (~0.73 opacity on FastEffects) ahead of this callback before anything painted. */
+    const listFrame = crossFade?.firstElementChild as HTMLElement | null;
+    const expired = !listFrame || listFrame.hasAttribute('data-container-hold-expired');
+    const leaving = !expired && parseFloat(getComputedStyle(listFrame).opacity) > 0.5;
+    if (!leaving) {
+      reveal(hidden);
+      return;
+    }
+    const outgoing = { el: rowCopy.cloneNode(true) as HTMLElement, box: rowBox };
     hide(rowCopy, 'visibility', hidden);
     flight = flyOnRoute(
       {

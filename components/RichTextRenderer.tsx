@@ -17,6 +17,8 @@ interface RichTextRendererProps {
    */
   format?: RichTextFormat;
   className?: string;
+  /** Load the first N (or all) embedded BBCode pictures eagerly instead of lazily. */
+  eagerImages?: boolean | number;
 }
 
 /** A BBCode tag the original front end or this one writes — the evidence `auto` goes by. Exact
@@ -28,9 +30,9 @@ export function isBBCode(text: string): boolean {
   return BBCODE_TAG.test(text);
 }
 
-export default function RichTextRenderer({ content, format = 'auto', className }: RichTextRendererProps) {
+export default function RichTextRenderer({ content, format = 'auto', className, eagerImages }: RichTextRendererProps) {
   const bbcode = format === 'bbcode' || (format === 'auto' && isBBCode(content));
-  if (bbcode) return <BBCodeRenderer content={content} className={className} />;
+  if (bbcode) return <BBCodeRenderer content={content} className={className} eagerImages={eagerImages} />;
   if (className) {
     return (
       <div className={className}>

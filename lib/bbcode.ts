@@ -393,6 +393,10 @@ export interface RichImageAttributes {
   src: string;
   srcSet?: string;
   sizes?: string;
+  /** Already decoded in this session: omit `data-loading`, decode eagerly/synchronously with known dimensions. */
+  loaded?: boolean;
+  width?: number;
+  height?: number;
 }
 
 export interface BBCodeRenderOptions {
@@ -406,9 +410,11 @@ export interface BBCodeRenderOptions {
   zoomable?: boolean;
   /** Whether a link stays inside the app, where it navigates in place rather than in a new tab. */
   isInternal?: (href: string) => boolean;
+  /** Load pictures eagerly (`true` for all, or a count for the first N above the fold) instead of lazily. */
+  eagerImages?: boolean | number;
 }
 
-type Presentation = { editor: boolean; options: BBCodeRenderOptions };
+type Presentation = { editor: boolean; options: BBCodeRenderOptions; imageIndex: number };
 
 /** The colours in force on a run of text, for the editor: it keeps only the outermost span's
  *  styles when two are nested, so a colour inside a highlight came back without the colour. One
@@ -722,14 +728,30 @@ function inkSpan(tag: 'color' | 'bg', color: string): [string, string] {
       ];
 }
 
-function imageHtml(url: string, inLink: boolean, { editor, options }: Presentation): string {
+function imageHtml(url: string, inLink: boolean, presentation: Presentation): string {
+  const { editor, options } = presentation;
   /* A paragraph around it: the editor throws on a picture at the top level of its document. */
   if (editor) return `<p><img src="${escapeHTML(url)}" alt="" /></p>`;
+  const index = presentation.imageIndex++;
   const attributes = options.image?.(url) ?? { src: url };
   const src = safeUrl(attributes.src) ?? url;
-  const srcSet = attributes.srcSet ? ` srcset="${escapeHTML(attributes.srcSet)}"` : '';
-  const sizes = attributes.srcSet && attributes.sizes ? ` sizes="${escapeHTML(attributes.sizes)}"` : '';
-  const img = `<img src="${escapeHTML(src)}"${srcSet}${sizes} alt="" loading="lazy" decoding="async" data-loading="" />`;
+  const loaded = Boolean(attributes.loaded);
+  const srcSet = !loaded && attributes.srcSet ? ` srcset="${escapeHTML(attributes.srcSet)}"` : '';
+  const sizes = !loaded && attributes.srcSet && attributes.sizes ? ` sizes="${escapeHTML(attributes.sizes)}"` : '';
+  const width =
+    loaded && typeof attributes.width === 'number' && Number.isFinite(attributes.width) && attributes.width > 0
+      ? ` width="${Math.round(attributes.width)}"`
+      : '';
+  const height =
+    loaded && typeof attributes.height === 'number' && Number.isFinite(attributes.height) && attributes.height > 0
+      ? ` height="${Math.round(attributes.height)}"`
+      : '';
+  const eager =
+    loaded || (typeof options.eagerImages === 'number' ? index < options.eagerImages : Boolean(options.eagerImages));
+  const loading = eager ? 'eager' : 'lazy';
+  const decoding = loaded ? 'sync' : 'async';
+  const loadingAttr = loaded ? '' : ' data-loading=""';
+  const img = `<img src="${escapeHTML(src)}"${srcSet}${sizes}${width}${height} alt="" loading="${loading}" decoding="${decoding}"${loadingAttr} />`;
   return options.zoomable && !inLink
     ? `<button type="button" class="rt-image" data-rt-zoom="" aria-label="查看大图">${img}</button>`
     : img;
@@ -858,12 +880,12 @@ function renderBBCode(bbcode: string | null | undefined, presentation: Presentat
 
 /** The published presentation. */
 export function bbcodeToSafeHtml(bbcode: string | null | undefined, options: BBCodeRenderOptions = {}): string {
-  return renderBBCode(bbcode, { editor: false, options });
+  return renderBBCode(bbcode, { editor: false, options, imageIndex: 0 });
 }
 
 /** The editor's presentation — the HTML shapes the rich-text editor parses back into its own model. */
 export function bbcodeToHtml(bbcode: string | null | undefined): string {
-  return renderBBCode(bbcode, { editor: true, options: {} }) || '<p><br></p>';
+  return renderBBCode(bbcode, { editor: true, options: {}, imageIndex: 0 }) || '<p><br></p>';
 }
 
 // ---------------------------------------------------------------------------

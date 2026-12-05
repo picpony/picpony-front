@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useRef, type MouseEvent } from 'react';
+import { memo, useEffect, useRef, type MouseEvent } from 'react';
 import Link from 'next/link';
 import { MdChatBubbleOutline, MdForum, MdImage } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
@@ -15,7 +15,7 @@ import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import { isPlainActivation } from '@/lib/richTextLinks';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { formatCompactDateTime } from '@/lib/format';
-import { cn } from '@/lib/utils';
+import { cn, runWhenIdle } from '@/lib/utils';
 import { ICON } from '@/lib/icons';
 import type { UserComment } from '@/lib/types/user';
 import Badge from '@/components/Badge';
@@ -81,24 +81,22 @@ function CommentRow({ comment, token, now }: { comment: UserComment; token: stri
     const row = event.currentTarget.parentElement;
     if (isPost) {
       if (!row) return;
-      const warmed = forumThread.peek({ id: String(comment.target_id), page: 1, token }).data;
+      const args = { id: String(comment.target_id), page: 1, token };
+      const warmed = forumThread.peek(args).data;
+      void forumThread.read(args, { priority: 'immediate' }).catch(() => {});
       const hasReplyOnFirstPage = Boolean(warmed?.comments.some((reply) => reply.id === comment.id));
-      /* Fly straight into `#reply-{id}` when page 1 already holds it; if it sits on a later page,
-         skip the opening transform onto page 1 while still recording the source row so Back
-         shrinks `#reply-{id}` into this comment row once located. */
-      const canFlyReply = Boolean(warmed?.post && hasReplyOnFirstPage);
-      const canFlyPostFallback = Boolean(warmed?.post && warmed.total_pages <= 1 && !hasReplyOnFirstPage);
-      const options = canFlyReply
-        ? { replyId: comment.id }
-        : canFlyPostFallback
+      /* Fly straight into `#reply-{id}` whenever page 1 holds it (including cold opens whose
+         thread lands within `CONTAINER_HOLD_MS`); if already cached on a later page, skip the
+         opening transform onto page 1 while still recording the source row so Back shrinks
+         `#reply-{id}` into this comment row once located. */
+      const knownLaterPage = Boolean(warmed?.post && warmed.total_pages > 1 && !hasReplyOnFirstPage);
+      const knownPostFallback = Boolean(warmed?.post && warmed.total_pages <= 1 && !hasReplyOnFirstPage);
+      const options = knownLaterPage
+        ? { replyId: comment.id, allowFly: false }
+        : knownPostFallback
           ? undefined
-          : { replyId: comment.id, allowFly: false };
-      rememberForumOrigin(
-        comment.target_id,
-        row,
-        canFlyReply || canFlyPostFallback ? warmed?.post : undefined,
-        options,
-      );
+          : { replyId: comment.id };
+      rememberForumOrigin(comment.target_id, row, warmed?.post && !knownLaterPage ? warmed.post : undefined, options);
     } else {
       rememberDetailOrigin(comment.target_id, row);
       warmImage('immediate');
@@ -179,6 +177,10 @@ export default function CommentsPane({ profile, id, own, ready, active, token, n
   });
   const rootRef = useRef<HTMLDivElement>(null);
   useForumReturn(rootRef, { active, deps: read.data?.comments });
+  useEffect(() => {
+    if (!active || !visible) return;
+    return runWhenIdle(warmForumTransition);
+  }, [active, visible]);
 
   if (!ready) return <ListRowsSkeleton />;
   if (!visible) return <PaneHidden />;

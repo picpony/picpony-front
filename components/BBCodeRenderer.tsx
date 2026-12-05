@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import dynamic from 'next/dynamic';
 import { getImageProps } from 'next/image';
 import { useRouter } from 'next/navigation';
 import { bbcodeToSafeHtml, type RichImageAttributes } from '@/lib/bbcode';
+import { forgetLoadedImageSrc, getLoadedImage, loadedImageKey, rememberLoadedImageSrc } from '@/lib/loadedImages';
 import { IMAGE_QUALITY, MEDIA_SIZES } from '@/lib/mediaSize';
+import { useMounted } from '@/lib/overlay';
 import { useRichTextScrollbars } from '@/lib/overlayScrollbar';
 import { inAppHref, isInternalHref, isPlainActivation } from '@/lib/richTextLinks';
 import { cn } from '@/lib/utils';
@@ -20,6 +22,30 @@ const PicLightbox = dynamic(() => import('@/components/PicLightbox'), {
 interface BBCodeRendererProps {
   content: string;
   className?: string;
+  /** Load the first N (or all) embedded pictures eagerly instead of lazily. */
+  eagerImages?: boolean | number;
+}
+
+function isOptimizableDerpi(src: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(src);
+  } catch {
+    return false;
+  }
+  return (
+    url.protocol === 'https:' &&
+    url.hostname === 'derpicdn.net' &&
+    url.pathname.startsWith('/img/') &&
+    !url.search &&
+    !/\.gif$/i.test(url.pathname)
+  );
+}
+
+function richImageCacheKey(rawSrc: string): string {
+  return isOptimizableDerpi(rawSrc)
+    ? loadedImageKey(rawSrc, true, { quality: IMAGE_QUALITY, sizes: MEDIA_SIZES.content })
+    : loadedImageKey(rawSrc, false);
 }
 
 /**
@@ -28,16 +54,17 @@ interface BBCodeRendererProps {
  * not be widened for this) — so a 2527px upload is not what a 789px column downloads. A GIF keeps
  * its own URL: the optimizer passes animations through unresized. Anything else is its own URL.
  * In development the optimizer is off and this is the same URL.
+ *
+ * On client-mounted renders (`mounted === true`), a picture already decoded in this session
+ * reuses its winning URL and intrinsic dimensions (`lib/loadedImages.ts`), painting synchronously
+ * without `data-loading` or a placeholder-to-natural size jump.
  */
-function richImage(src: string): RichImageAttributes {
-  let url: URL;
-  try {
-    url = new URL(src);
-  } catch {
-    return { src };
+function richImage(src: string, mounted: boolean): RichImageAttributes {
+  if (mounted) {
+    const cached = getLoadedImage(richImageCacheKey(src));
+    if (cached) return { src: cached.src, loaded: true, width: cached.width, height: cached.height };
   }
-  const derpi = url.hostname === 'derpicdn.net' && url.pathname.startsWith('/img/') && !url.search;
-  if (url.protocol !== 'https:' || !derpi || /\.gif$/i.test(url.pathname)) return { src };
+  if (!isOptimizableDerpi(src)) return { src };
   const { props } = getImageProps({
     src,
     alt: '',
@@ -46,6 +73,24 @@ function richImage(src: string): RichImageAttributes {
     quality: IMAGE_QUALITY,
   });
   return { src: props.src, srcSet: props.srcSet, sizes: props.sizes };
+}
+
+/** The canonical raw URL matching what `richImage(src)` was called with. */
+function canonicalImageSrc(img: HTMLImageElement): string {
+  const attr = img.getAttribute('src') ?? '';
+  if (attr.startsWith('/_next/image')) {
+    return new URLSearchParams(attr.split('?')[1] ?? '').get('url') ?? attr;
+  }
+  return attr;
+}
+
+/** Normalised `currentSrc` for session storage (keeps same-origin URLs path-relative). */
+function storedImageSrc(img: HTMLImageElement): string {
+  const current = img.currentSrc || img.src;
+  if (typeof window !== 'undefined' && current.startsWith(`${window.location.origin}/`)) {
+    return current.slice(window.location.origin.length);
+  }
+  return current;
 }
 
 /** The URL a picture was written with, from an optimizer URL (`/_next/image?url=…`) or itself. */
@@ -61,10 +106,15 @@ function originalOf(img: HTMLImageElement): string {
  * failed picture too, so the test is `naturalWidth` (docs/design/primitives.md#loading-and-failure).
  */
 function settleImage(img: HTMLImageElement, failed: boolean) {
+  const key = richImageCacheKey(canonicalImageSrc(img));
   if (!failed) {
+    if (key && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      rememberLoadedImageSrc(key, storedImageSrc(img), img.naturalWidth, img.naturalHeight);
+    }
     img.removeAttribute('data-loading');
     return;
   }
+  if (key) forgetLoadedImageSrc(key);
   if (img.getAttribute('src')?.startsWith('/_next/image')) {
     const original = originalOf(img);
     img.removeAttribute('srcset');
@@ -85,10 +135,17 @@ function settleImage(img: HTMLImageElement, failed: boolean) {
  * opens the viewer on itself, with the text's other pictures beside it; and a picture holds a
  * placeholder's box until it has arrived, then fades in (globals.css).
  */
-export default function BBCodeRenderer({ content, className }: BBCodeRendererProps) {
+export default function BBCodeRenderer({ content, className, eagerImages }: BBCodeRendererProps) {
+  const mounted = useMounted();
   const html = useMemo(
-    () => bbcodeToSafeHtml(content, { image: richImage, zoomable: true, isInternal: isInternalHref }),
-    [content],
+    () =>
+      bbcodeToSafeHtml(content, {
+        image: (src) => richImage(src, mounted),
+        zoomable: true,
+        isInternal: isInternalHref,
+        eagerImages,
+      }),
+    [content, mounted, eagerImages],
   );
   const ref = useRef<HTMLDivElement>(null);
   useRichTextScrollbars(ref, html);
@@ -99,7 +156,7 @@ export default function BBCodeRenderer({ content, className }: BBCodeRendererPro
     open: boolean;
   } | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
     const onLoad = (event: Event) => {
@@ -110,9 +167,18 @@ export default function BBCodeRenderer({ content, className }: BBCodeRendererPro
     };
     root.addEventListener('load', onLoad, true);
     root.addEventListener('error', onError, true);
-    /* Whatever settled before this ran — a server-rendered picture that arrived before hydration. */
-    for (const img of root.querySelectorAll<HTMLImageElement>('img[data-loading]')) {
-      if (img.complete) settleImage(img, img.naturalWidth === 0);
+    /* Synchronous before paint so cached pictures clear `data-loading` before container-transform
+       geometry is measured or cloned, and a failed cached entry falls back cleanly. */
+    for (const img of root.querySelectorAll<HTMLImageElement>('img')) {
+      if (!img.complete) continue;
+      if (img.hasAttribute('data-loading') || img.naturalWidth === 0) {
+        settleImage(img, img.naturalWidth === 0);
+      } else {
+        const key = richImageCacheKey(canonicalImageSrc(img));
+        if (key && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          rememberLoadedImageSrc(key, storedImageSrc(img), img.naturalWidth, img.naturalHeight);
+        }
+      }
     }
     return () => {
       root.removeEventListener('load', onLoad, true);

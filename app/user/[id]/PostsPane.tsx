@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useRef, type MouseEvent } from 'react';
+import { memo, useEffect, useRef, type MouseEvent } from 'react';
 import Link from 'next/link';
 import { MdArticle, MdComment, MdThumbUp } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
@@ -13,7 +13,7 @@ import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import { isPlainActivation } from '@/lib/richTextLinks';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { formatCompactDateTime } from '@/lib/format';
-import { cn, getAssetUrl } from '@/lib/utils';
+import { cn, getAssetUrl, runWhenIdle } from '@/lib/utils';
 import { ICON } from '@/lib/icons';
 import { MEDIA_SIZES } from '@/lib/mediaSize';
 import type { UserPost } from '@/lib/types/user';
@@ -40,7 +40,9 @@ function PostRow({ post, token, now }: { post: UserPost; token: string | null; n
   });
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!isPlainActivation(event)) return;
-    const warmed = forumThread.peek({ id: String(post.id), page: 1, token }).data?.post;
+    const args = { id: String(post.id), page: 1, token };
+    const warmed = forumThread.peek(args).data?.post;
+    void forumThread.read(args, { priority: 'immediate' }).catch(() => {});
     rememberForumOrigin(post.id, event.currentTarget, warmed);
   };
 
@@ -55,6 +57,7 @@ function PostRow({ post, token, now }: { post: UserPost; token: string | null; n
       onBlur={page.onBlur}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
+        warmForumTransition();
         page.onPointerDown(event);
         intent.onPointerDown(event);
       }}
@@ -116,6 +119,10 @@ export default function PostsPane({ profile, id, own, ready, active, token, now 
   });
   const rootRef = useRef<HTMLDivElement>(null);
   useForumReturn(rootRef, { active, deps: read.data?.posts });
+  useEffect(() => {
+    if (!active || !visible) return;
+    return runWhenIdle(warmForumTransition);
+  }, [active, visible]);
 
   if (!ready) return <ListRowsSkeleton />;
   if (!visible) return <PaneHidden />;
