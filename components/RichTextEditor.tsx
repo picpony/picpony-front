@@ -848,6 +848,12 @@ export default function RichTextEditor({
   const editorRef = useRef<Editor | null>(null);
   const shortcutRef = useRef<(() => boolean) | null>(null);
   const isUpdatingRef = useRef(false);
+  /* The value `writeValue` last put in the document, or null once the writer has changed it.
+     A preview that arrives after an upload redraws only while this still matches: comparing
+     the re-serialised document against the value never matched in Markdown, because
+     `docToMarkdown` normalises what it is given (a run of blank lines, an escape), so a
+     picture whose preview arrived late stayed on the path `<img>` cannot read. */
+  const writtenRef = useRef<string | null>(null);
   const uploadsRef = useRef(new Set<AbortController>());
   const uploadingRef = useRef(0);
   const pendingFocusRef = useRef(false);
@@ -966,6 +972,8 @@ export default function RichTextEditor({
     },
     onUpdate: ({ editor: current }) => {
       if (isUpdatingRef.current) return;
+      /* Whatever was written is no longer what the document holds. */
+      writtenRef.current = null;
       latest.current.onChange(editorValue(current, latest.current.converter));
     },
   });
@@ -999,6 +1007,7 @@ export default function RichTextEditor({
           );
         } finally {
           isUpdatingRef.current = false;
+          writtenRef.current = next;
         }
       };
       const focused = current.isFocused;
@@ -1009,7 +1018,7 @@ export default function RichTextEditor({
       if (!token || missing.length === 0) return;
       void Promise.all(missing.map((path) => mediaPreview(token, path))).then((previews) => {
         if (!previews.some(Boolean) || current.isDestroyed || current.isFocused) return;
-        if (editorValue(current, converter) === next) redraw();
+        if (writtenRef.current === next) redraw();
       });
     },
     [converter],
