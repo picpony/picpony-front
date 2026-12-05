@@ -802,7 +802,7 @@ function ToolControls({
 }
 
 export default function RichTextEditor({
-  value,
+  value = '',
   onChange,
   placeholder = '请输入内容…',
   disabled = false,
@@ -1073,7 +1073,13 @@ export default function RichTextEditor({
 
   useEffect(() => {
     if (!editor) return;
-    editor.setEditable(!disabled && ready);
+    /* `emitUpdate: false`: this call only carries the field's editable state. Tiptap emits an
+       `update` for it by default, and the Markdown format is where that did damage — its
+       `ready` flips only once the converter has arrived, so this ran with the document still
+       empty, reported that empty value to `onChange`, and the parent wrote it back over the
+       description it had just handed down. The editor then had nothing to load, because the
+       value it was comparing against was the one it had wiped. */
+    editor.setEditable(!disabled && ready, false);
     if (disabled) panelsRef.current?.close();
     if (pendingFocusRef.current && !disabled && ready) {
       pendingFocusRef.current = false;
