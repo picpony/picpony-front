@@ -41,7 +41,7 @@ export interface AssistantQuota {
  * One action the client carries out for a turn. On the Rust backend that is a site call the user
  * confirmed (`call_site_api`, `call_id` = the server's issued call UUID), a server-side write
  * awaiting confirmation (`claim_task_reward`, `call_id` = the pending action's UUID), or a page
- * action (`get_page_controls` / `interact_page`).
+ * action (`get_page_controls` / `interact_page` / `open_search` / `open_image`).
  */
 export interface AssistantAction {
   name: string;
@@ -71,6 +71,8 @@ export interface AssistantMessage {
   thinking?: string;
   /** Tool calls this page saw for the reply; the persisted history does not carry them. */
   tools?: AssistantLiveTool[];
+  /** Client-executed action receipts belonging to this turn (rendered inside the turn, never pinned over the composer). */
+  receipts?: AssistantReceipt[];
   /** Attached images (live session previews or lightweight metadata returned by conversation messages). */
   images?: AssistantMessageImage[];
 }

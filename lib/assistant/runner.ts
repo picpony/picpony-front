@@ -11,8 +11,14 @@ import {
 } from './protocol';
 import type { createReceiptJournal } from './journal';
 
-/** Tools the server dispatches to the client (`assistant_runner::CLIENT_TOOLS`). */
-export const CLIENT_CALLS: readonly string[] = ['call_site_api', 'get_page_controls', 'interact_page'];
+/** Tools the server dispatches to the client (`assistant_tools::ToolKind::ClientDispatch`). */
+export const CLIENT_CALLS: readonly string[] = [
+  'call_site_api',
+  'get_page_controls',
+  'interact_page',
+  'open_search',
+  'open_image',
+];
 
 export class UncertainAction extends Error {
   constructor(message = '操作结果尚未确认，已停止重复提交，请先核对站内结果后再继续') {
@@ -53,9 +59,9 @@ export function createActionRunner(deps: ActionDependencies) {
         error: 'missing_identity',
       });
     }
-    /* Every call the server dispatches to the browser (`assistant_runner::CLIENT_TOOLS`) is an issued
-       `assistant_client_calls` row: it is claimed before it runs and answered with a receipt, which is
-       what resumes the model. */
+    /* Every call the server dispatches to the browser (`assistant_tools::ToolKind::ClientDispatch`)
+       is an issued `assistant_client_calls` row: it is claimed before it runs and answered with a
+       receipt, which is what resumes the model. */
     const claimed = CLIENT_CALLS.includes(action.name);
     const previous = deps.journal.get(taskId, action.call_id);
     if (previous?.state === 'receipt' && previous.receipt) {

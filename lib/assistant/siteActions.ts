@@ -14,8 +14,8 @@ import { getAvailablePonies, saveMyPonies, ponyNames } from '@/lib/api/desktopPo
 import { myPonies } from '@/lib/desktopPonies/queries';
 import { recentContacts, conversationPage, tagSubscriptions } from '@/lib/resources';
 import { SYNCED_SETTINGS } from '@/lib/settingsSync';
-import { getBrowsingSettings } from '@/lib/api/client';
-import { assertAssistantAccount, readAssistantSiteInfo, resolveAssistantSearch } from '@/lib/api/assistant';
+import { assertAssistantAccount, readAssistantSiteInfo } from '@/lib/api/assistant';
+import { hasCjk } from '@/lib/searchQuery';
 import { searchHref, readSearchLocation, SEARCH_SORT_FIELDS } from '@/lib/searchState';
 import {
   obj,
@@ -310,7 +310,36 @@ export async function dispatchAssistantAction(
       },
     );
   }
-  if (action.name === 'open_image') return navigate(`/pic/${requireId(args.image_id)}`);
+  if (action.name === 'open_image') {
+    const id = requireId(args.image_id);
+    const reqImageId = positiveId(obj(claim.request).image_id);
+    if (reqImageId && reqImageId !== id) throw new ActionRejected('图片参数与服务端确认不一致，未打开');
+    const href = `/pic/${id}`;
+    return {
+      ...navigate(href),
+      summary: `已请求打开图片 #${id}`,
+      data: { path: href, image_id: id },
+    };
+  }
+  if (action.name === 'open_search') {
+    const req = obj(obj(claim.request).search);
+    const query = requireText(req.query ?? args.query, 300);
+    if (str(args.query, 300).trim() && str(args.query, 300).trim() !== query) {
+      throw new ActionRejected('搜索参数与服务端确认不一致，未打开');
+    }
+    const sort = str(req.sort ?? args.sort, 40) || 'created_at';
+    if (!(SEARCH_SORT_FIELDS as readonly string[]).includes(sort)) {
+      throw new ActionRejected('此排序方式暂不支持，未打开搜索页');
+    }
+    const direction = (req.direction ?? args.direction) === 'asc' ? 'asc' : 'desc';
+    const page = positiveId(req.page ?? args.page) || 1;
+    const href = searchHref(query, sort, direction, Math.min(page, 50), hasCjk(query) ? { literal: true } : undefined);
+    return {
+      ...navigate(href),
+      summary: `已请求打开搜索结果页：${query}`,
+      data: { path: href, query, sort, direction, page: Math.min(page, 50) },
+    };
+  }
   if (action.name === 'open_folder' || action.name === 'open_main_folder') {
     const list = await favorites.getFaveFolders(token);
     assertAssistantAccount(token);
@@ -320,39 +349,6 @@ export async function dispatchAssistantAction(
         : list.folders.find((f) => f.id === requireId(args.folder_id));
     if (!folder) throw new Error('未找到该收藏夹');
     return navigate(`/favorites/folder/${folder.id}`);
-  }
-  if (action.name === 'search_images' || action.name === 'set_search_filters') {
-    const current = readSearchLocation(new URLSearchParams(window.location.search));
-    const hasQuery = Object.hasOwn(args, 'query');
-    const query = hasQuery ? requireText(args.query, 300) : current.query || '*';
-    const resolution = hasQuery ? await resolveAssistantSearch(query) : { tags: current.tags ?? [query] };
-    assertAssistantAccount(token);
-    const rating = str(args.rating, 30),
-      contentFilter = getBrowsingSettings().contentFilter;
-    if (
-      (rating === 'suggestive' && contentFilter === 'safe') ||
-      (['questionable', 'explicit'].includes(rating) && contentFilter !== 'developer')
-    )
-      throw new Error('当前内容过滤器不允许此分级，请在设置中手动调整');
-    if (rating && !['safe', 'suggestive', 'questionable', 'explicit', 'all'].includes(rating))
-      throw new Error('搜索分级无效');
-    const tags = [...resolution.tags];
-    if (rating && rating !== 'all' && !tags.includes(rating)) tags.push(rating);
-    const sort = str(args.sort, 40) || current.sort || 'created_at';
-    if (!(SEARCH_SORT_FIELDS as readonly string[]).includes(sort))
-      throw new Error('此排序方式暂不支持，请在搜索页面选择');
-    const href = searchHref(
-      query,
-      sort,
-      args.direction === 'asc' ? 'asc' : args.direction === 'desc' ? 'desc' : current.direction,
-      1,
-      { tags },
-    );
-    return {
-      ...navigate(href),
-      data: { query, final_query: tags.join(', '), sort },
-      summary: '搜索条件已确认，将打开结果页面；图片数量尚未确认',
-    };
   }
   return {
     ok: false,

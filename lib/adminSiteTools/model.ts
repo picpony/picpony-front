@@ -1064,8 +1064,16 @@ export function storagePayload(values: Values): StorageConfigDraft {
 
   if (enabled && !bucket) {
     problems.bucket = '启用对象存储时请填写存储桶名称';
-  } else if (bucket && (!/^[A-Za-z0-9._-]+$/.test(bucket) || bucket.includes('..'))) {
-    problems.bucket = '存储桶名称只能包含字母、数字、点、短横线或下划线';
+  } else if (
+    bucket &&
+    (!/^[a-z0-9._-]+$/.test(bucket) ||
+      bucket.startsWith('.') ||
+      bucket.endsWith('.') ||
+      bucket.startsWith('-') ||
+      bucket.endsWith('-') ||
+      bucket.includes('..'))
+  ) {
+    problems.bucket = '存储桶名称须为小写字母、数字、点、短横线或下划线（不能以点或短横线开头结尾）';
   }
 
   if (
@@ -1078,8 +1086,8 @@ export function storagePayload(values: Values): StorageConfigDraft {
 
   if (enabled && !accessKeyId) {
     problems.access_key_id = '启用对象存储时请填写 Access Key ID';
-  } else if (accessKeyId && !/^[\x21-\x7e]+$/.test(accessKeyId)) {
-    problems.access_key_id = 'Access Key ID 包含无效字符';
+  } else if (accessKeyId && !/^[A-Za-z0-9_-]+$/.test(accessKeyId)) {
+    problems.access_key_id = 'Access Key ID 仅支持字母、数字、下划线或短横线';
   }
 
   if (secretAccessKey && !/^[\x21-\x7e]+$/.test(secretAccessKey)) {

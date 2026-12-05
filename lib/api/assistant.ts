@@ -2,7 +2,6 @@ import { readToken } from '@/lib/hooks';
 import { randomId } from '@/lib/utils';
 import { ApiError } from './errors';
 import { api, apiRequest, seg, type ApiOptions } from './http';
-import { parseSemanticQuery } from './semantic';
 import {
   obj,
   parseState,
@@ -557,16 +556,4 @@ export async function readAssistantSiteInfo(
   const read = SITE_READS[endpoint];
   if (!READ_ENDPOINTS.has(endpoint) || !read) throw new ApiError('envelope', { serverMessage: '此读取操作不受支持' });
   return read(token, query);
-}
-
-/**
- * The words of an assistant search turned into tags by the site's semantic parse
- * (`POST /api/v1/semantic-searches` via `lib/api/semantic.ts`).
- */
-export async function resolveAssistantSearch(query: string): Promise<{ tags: string[] }> {
-  const parsed = await parseSemanticQuery(query, { timeoutMs: 45_000 });
-  const tags = parsed.tags.filter((tag) => tag.length <= 300).slice(0, 24);
-  if (!parsed.enabled || !tags.length)
-    throw new ApiError('envelope', { serverMessage: '未能将此查询转换为标签，未执行搜索' });
-  return { tags };
 }

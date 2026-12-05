@@ -86,12 +86,13 @@ export function assistantHref(value: unknown): string | null {
 }
 /**
  * Page actions this client performs itself. The backend's tool registry (`assistant_tools::NAMES`)
- * dispatches only `get_page_controls` and `interact_page` to the client today; the others are this
- * front end's own page actions, kept for when the registry offers them again.
+ * dispatches `get_page_controls`, `interact_page`, `open_search`, and `open_image` to the client;
+ * the others are this front end's own page actions, kept for when the registry offers them again.
  */
 const PAGE_ACTIONS = [
   'get_page_controls',
   'get_capabilities',
+  'open_search',
   'search_images',
   'set_search_filters',
   'navigate',
@@ -201,6 +202,7 @@ export function actionLabel(action: AssistantAction, folderName?: (id: number) =
     return task ? `领取任务奖励（${task}）` : '领取任务奖励';
   }
   const labels: Record<string, string> = {
+    open_search: '打开搜索结果页',
     search_images: '查找图片',
     set_search_filters: '调整搜索条件',
     navigate: '打开站内页面',
@@ -225,6 +227,8 @@ const TOOL_LABELS: Record<string, string> = {
   call_site_api: '执行站内操作',
   get_page_controls: '查看页面控件',
   interact_page: '操作页面控件',
+  open_search: '打开搜索结果页',
+  open_image: '打开图片详情页',
   lookup_tags: '查询标签',
   search_by_image: '以图搜图',
   search_images: '按标签搜图',
@@ -282,6 +286,18 @@ export function toolLabel(name: string, args: JsonObject): string {
     if (control)
       return args.action === 'click' || args.action === undefined ? `前往页面 · ${control}` : `操作页面 · ${control}`;
     return TOOL_LABELS[name];
+  }
+  if (name === 'open_search' || name === 'lookup_tags' || name === 'search_images') {
+    const query = str(args.query, 80).trim();
+    if (query) {
+      const shown = query.length > 24 ? `${query.slice(0, 24)}…` : query;
+      return `${TOOL_LABELS[name]} · ${shown}`;
+    }
+    return TOOL_LABELS[name];
+  }
+  if (name === 'open_image') {
+    const id = positiveId(args.image_id);
+    return id ? `打开图片 #${id}` : TOOL_LABELS[name];
   }
   return TOOL_LABELS[name] ?? '执行操作';
 }

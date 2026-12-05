@@ -403,8 +403,8 @@ test('an issued client call becomes an action; only a server-issued write_confir
   );
   assert.deepEqual(
     CLIENT_CALLS,
-    ['call_site_api', 'get_page_controls', 'interact_page'],
-    'assistant_runner::CLIENT_TOOLS',
+    ['call_site_api', 'get_page_controls', 'interact_page', 'open_search', 'open_image'],
+    'assistant_tools::ToolKind::ClientDispatch',
   );
   const state = parseState({
     conversation: { id: T(1), revision: 3 },
@@ -943,7 +943,11 @@ test('session.cancel() stops a streaming turn via native /conversations/{cid}/tu
     assert.equal(final.cancelling, false);
     assert.equal(final.live.length, 0);
     assert.equal(final.error, '', 'user-initiated stop does not trigger an ErrorRetry banner');
-    assert.equal(final.status, '已停止生成');
+    assert.equal(
+      final.status,
+      '',
+      'persisted cancelled message stays inside conversation without duplicating status above composer',
+    );
     assert.equal(
       final.messages.filter((m) => m.id === cancelMsgId).length,
       1,
@@ -970,7 +974,7 @@ test('session.cancel() stops a streaming turn via native /conversations/{cid}/tu
   }
 });
 
-test('all 11 backend tools, 8 reward tasks, and 22 call_site_api endpoints have clean Chinese labels with zero snake_case leaks', async () => {
+test('all 14 backend tools, 8 reward tasks, and 22 call_site_api endpoints have clean Chinese labels with zero snake_case leaks', async () => {
   assert.equal(READ_ENDPOINTS.size, 12);
   assert.equal(WRITE_ENDPOINTS.size, 10);
   const backendTools = [
@@ -983,10 +987,16 @@ test('all 11 backend tools, 8 reward tasks, and 22 call_site_api endpoints have 
     'call_site_api',
     'get_page_controls',
     'interact_page',
+    'open_search',
+    'open_image',
+    'lookup_tags',
     'search_by_image',
     'search_images',
   ];
   assert.equal(toolLabel('search_images', {}), '按标签搜图');
+  assert.equal(toolLabel('open_search', { query: 'oc:黄昏夜雨' }), '打开搜索结果页 · oc:黄昏夜雨');
+  assert.equal(toolLabel('open_image', { image_id: 2001 }), '打开图片 #2001');
+  assert.equal(toolLabel('lookup_tags', { query: '紫悦' }), '查询标签 · 紫悦');
   for (const name of backendTools) {
     const label = toolLabel(name, {});
     assert.ok(label.length > 0 && !/[a-z]_[a-z]/.test(label), `toolLabel(${name}) must be Chinese: ${label}`);
@@ -1410,7 +1420,9 @@ test('session handles native turns, confirmed interact_page, confirmed server wr
     await session2.decide('confirm');
     assert.equal(rewardPolls, 2);
     assert.equal(session2.getSnapshot().error, '', 'confirmed server write does not show empty-reply error');
-    assert.equal(session2.getSnapshot().status, '已完成 领取任务奖励（每周上传）');
+    assert.equal(session2.getSnapshot().status, '', 'receipt moves into conversation instead of composer status bar');
+    assert.equal(session2.getSnapshot().receipts.length, 0);
+    assert.equal(session2.getSnapshot().messages.at(-1)?.receipts?.[0]?.summary, '已完成 领取任务奖励（每周上传）');
   } finally {
     session2.dispose();
   }
@@ -2348,7 +2360,11 @@ test('WYSIWYG context parity: failed, cancelled, rejected, and expired turns set
     assert.equal(liveSnap.live.length, 0, 'clears pre-confirmation live tool blocks on reject');
     assert.equal(liveSnap.tools.length, 0);
     assert.equal(liveSnap.error, '');
-    assert.equal(liveSnap.status, '已取消此操作');
+    assert.equal(
+      liveSnap.status,
+      '',
+      'persisted rejection message lives inside conversation without duplicating status above composer',
+    );
     assert.deepEqual(liveSnap.messages.at(-1), {
       role: 'assistant',
       content: '已取消本次操作。',
@@ -2541,7 +2557,7 @@ test('WYSIWYG context parity: failed, cancelled, rejected, and expired turns set
     const raceSnap = sRace.getSnapshot();
     assert.equal(raceSnap.task, null);
     assert.equal(raceSnap.error, '');
-    assert.equal(raceSnap.status, '已停止生成');
+    assert.equal(raceSnap.status, '', 'persisted cancelled message does not duplicate status text above composer');
     assert.equal(
       raceSnap.messages.filter((m) => m.id === raceMsgId).length,
       1,
@@ -2762,5 +2778,380 @@ test('R2 attachment URLs parse safely, render thumbnails with graceful 404 fallb
     assert.deepEqual(revoked, [blobUrl], 'local blob: preview URLs are still revoked cleanly');
   } finally {
     URL.revokeObjectURL = origRevoke;
+  }
+});
+
+test('open_search and open_image navigate verbatim with raw=1 on CJK, and receipts attach to their settled turn message', async () => {
+  const { writeUserInfo } = await import('@/lib/hooks.ts');
+  const { dispatchAssistantAction } = await import('@/lib/assistant/siteActions.ts');
+  writeUserInfo({ token: 'tok-nav', csrfToken: 'csrf-nav' });
+
+  const cjkSearch = await dispatchAssistantAction(
+    'tok-nav',
+    'p_1',
+    {
+      name: 'open_search',
+      arguments: { query: 'oc:黄昏夜雨', sort: 'score', direction: 'desc', page: 2 },
+      call_id: 'c-1',
+    },
+    {
+      request: {
+        search: { query: 'oc:黄昏夜雨', sort: 'score', direction: 'desc', page: 2 },
+      },
+    },
+  );
+  assert.equal(cjkSearch.ok, true);
+  assert.equal(
+    cjkSearch.defer_navigation,
+    '/search?q=oc%3A%E9%BB%84%E6%98%8F%E5%A4%9C%E9%9B%A8&sort=score&dir=desc&raw=1&page=2',
+  );
+  assert.equal(cjkSearch.summary, '已请求打开搜索结果页：oc:黄昏夜雨');
+
+  // Every backend `OPEN_SEARCH_SORT_FIELDS` value must succeed; unsupported Derpibooru-only sorts must be rejected.
+  for (const sort of ['created_at', 'updated_at', 'score', 'wilson_score', 'width', 'height', 'size', 'random']) {
+    const res = await dispatchAssistantAction(
+      'tok-nav',
+      'p_1',
+      { name: 'open_search', arguments: { query: 'safe', sort }, call_id: `c-sort-${sort}` },
+      { request: { search: { query: 'safe', sort, direction: 'desc', page: 1 } } },
+    );
+    assert.equal(res.ok, true, `open_search sort=${sort} should succeed`);
+  }
+  for (const badSort of ['faves', 'upvotes', 'comment_count']) {
+    await assert.rejects(
+      () =>
+        dispatchAssistantAction(
+          'tok-nav',
+          'p_1',
+          { name: 'open_search', arguments: { query: 'safe', sort: badSort }, call_id: `c-bad-${badSort}` },
+          { request: { search: { query: 'safe', sort: badSort, direction: 'desc', page: 1 } } },
+        ),
+      /暂不支持/,
+      `open_search sort=${badSort} must reject`,
+    );
+  }
+
+  const enSearch = await dispatchAssistantAction(
+    'tok-nav',
+    'p_1',
+    { name: 'open_search', arguments: { query: 'twilight sparkle, safe' }, call_id: 'c-2' },
+    { request: { search: { query: 'twilight sparkle, safe', sort: 'created_at', direction: 'desc', page: 1 } } },
+  );
+  assert.equal(enSearch.ok, true);
+  assert.equal(enSearch.defer_navigation, '/search?q=twilight+sparkle%2C+safe&sort=created_at&dir=desc');
+
+  const openedImg = await dispatchAssistantAction(
+    'tok-nav',
+    'p_1',
+    { name: 'open_image', arguments: { image_id: 2001 }, call_id: 'c-3' },
+    { request: { image_id: 2001 } },
+  );
+  assert.equal(openedImg.ok, true);
+  assert.equal(openedImg.defer_navigation, '/pic/2001');
+  assert.equal(openedImg.summary, '已请求打开图片 #2001');
+
+  await assert.rejects(
+    () =>
+      dispatchAssistantAction(
+        'tok-nav',
+        'p_1',
+        { name: 'open_search', arguments: { query: 'evil' }, call_id: 'c-4' },
+        { request: { search: { query: 'twilight sparkle' } } },
+      ),
+    /不一致/,
+  );
+
+  // End-to-end session check: receipts attach inside the settled assistant message and `state.receipts` clears.
+  const { createAssistantSession } = await import('@/lib/assistant/session.ts');
+  env.window.location = { origin: 'https://app.invalid', pathname: '/', search: '' };
+  const cid = T(910);
+  const taskId = T(911);
+  const callId = T(912);
+  const msgId = T(913);
+  const navigated = [];
+  let receiptSaved = false;
+  writeUserInfo({ token: 'tok-nav', csrfToken: 'csrf-nav', user: { id: 910, username: 'pony' } });
+  const quotaPayload = {
+    enabled: true,
+    user_enabled: true,
+    revision: 1,
+    config_revision: 1,
+    daily_points: 20,
+    points_per_coin: 1,
+    daily_remaining: 20,
+    purchased_remaining: 0,
+    remaining: 20,
+    reserved: 0,
+    coins: 50,
+  };
+  env.setFetch(async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (pathname === '/api/v1/me/assistant/runtime') {
+      return Response.json({ model_configured: true, quota: quotaPayload });
+    }
+    if (pathname === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
+      return Response.json({
+        conversations: [{ id: cid, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 0 }],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cid, revision: 0 },
+        messages: [],
+        active_turns: [],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid}/turns` && method === 'POST') {
+      return Response.json(
+        {
+          id: taskId,
+          state: 'running',
+          code: null,
+          conversation_revision: 1,
+          messages: [],
+          pending_confirmation: null,
+          client_calls: [
+            {
+              id: callId,
+              task_id: taskId,
+              operation: 'open_search',
+              arguments: { query: 'oc:黄昏夜雨', sort: 'score', direction: 'desc', page: 1 },
+              request: { search: { query: 'oc:黄昏夜雨', sort: 'score', direction: 'desc', page: 1 } },
+              risk: 'read',
+            },
+          ],
+          notice: null,
+        },
+        { status: 202 },
+      );
+    }
+    if (pathname === `/api/v1/me/assistant/tasks/${taskId}/events`) {
+      const payload = receiptSaved
+        ? 'data: {"type":"done","reply":"","thinking":""}\n\n'
+        : 'data: {"type":"paused"}\n\n';
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(payload));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid}/turns/${taskId}` && method === 'GET') {
+      if (!receiptSaved) {
+        return Response.json({
+          id: taskId,
+          state: 'running',
+          code: null,
+          conversation_revision: 1,
+          messages: [],
+          pending_confirmation: null,
+          client_calls: [
+            {
+              id: callId,
+              task_id: taskId,
+              operation: 'open_search',
+              arguments: { query: 'oc:黄昏夜雨', sort: 'score', direction: 'desc', page: 1 },
+              request: { search: { query: 'oc:黄昏夜雨', sort: 'score', direction: 'desc', page: 1 } },
+              risk: 'read',
+            },
+          ],
+          notice: null,
+        });
+      }
+      return Response.json({
+        id: taskId,
+        state: 'done',
+        code: null,
+        conversation_revision: 2,
+        messages: [{ id: msgId, sequence: 2, content: '已为你打开搜索结果页。', thinking: '' }],
+        pending_confirmation: null,
+        client_calls: [],
+        notice: null,
+      });
+    }
+    if (pathname === '/api/v1/me/assistant/api-claims' && method === 'POST') {
+      return Response.json({
+        success: true,
+        call_id: callId,
+        request: { search: { query: 'oc:黄昏夜雨', sort: 'score', direction: 'desc', page: 1 } },
+      });
+    }
+    if (pathname === '/api/v1/me/assistant/receipts' && method === 'POST') {
+      receiptSaved = true;
+      const body = JSON.parse(String(init.body));
+      return Response.json({ success: true, result: body.result });
+    }
+    throw new Error(`unexpected fetch ${method} ${pathname}`);
+  });
+  const session = createAssistantSession('tok-nav', '910', {
+    active: () => true,
+    navigate: async (href) => {
+      navigated.push(href);
+    },
+  });
+  try {
+    session.setActive(true);
+    await session.restore();
+    session.setDraft('帮我搜 oc:黄昏夜雨');
+    await session.send();
+    const snap = session.getSnapshot();
+    assert.deepEqual(navigated, ['/search?q=oc%3A%E9%BB%84%E6%98%8F%E5%A4%9C%E9%9B%A8&sort=score&dir=desc&raw=1']);
+    assert.deepEqual(snap.receipts, [], 'session.receipts clears on turn settlement so nothing lingers above composer');
+    assert.equal(snap.status, '');
+    const reply = snap.messages.find((m) => m.id === msgId);
+    assert.ok(reply, 'settled assistant reply exists');
+    assert.equal(reply.receipts?.length, 1);
+    assert.equal(reply.receipts[0].summary, '已请求打开搜索结果页：oc:黄昏夜雨');
+  } finally {
+    session.dispose();
+  }
+
+  // Refused confirmation without persisted message clears any in-turn receipts cleanly (no orphan live group).
+  const cid2 = T(920);
+  const taskId2 = T(921);
+  const callId2 = T(922);
+  const pendingId2 = T(923);
+  let receiptSaved2 = false;
+  let refusedDecide = false;
+  env.setFetch(async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (pathname === '/api/v1/me/assistant/runtime') {
+      return Response.json({ model_configured: true, quota: quotaPayload });
+    }
+    if (pathname === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
+      return Response.json({
+        conversations: [{ id: cid2, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 0 }],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid2}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cid2, revision: 0 },
+        messages: [],
+        active_turns: [],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid2}/turns` && method === 'POST') {
+      return Response.json(
+        {
+          id: taskId2,
+          state: 'running',
+          code: null,
+          conversation_revision: 1,
+          messages: [],
+          pending_confirmation: null,
+          client_calls: [
+            {
+              id: callId2,
+              task_id: taskId2,
+              operation: 'get_page_controls',
+              arguments: {},
+              request: {},
+              risk: 'read',
+            },
+          ],
+          notice: null,
+        },
+        { status: 202 },
+      );
+    }
+    if (pathname === `/api/v1/me/assistant/tasks/${taskId2}/events`) {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"type":"paused"}\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid2}/turns/${taskId2}` && method === 'GET') {
+      if (!receiptSaved2) {
+        return Response.json({
+          id: taskId2,
+          state: 'running',
+          code: null,
+          conversation_revision: 1,
+          messages: [],
+          pending_confirmation: null,
+          client_calls: [
+            {
+              id: callId2,
+              task_id: taskId2,
+              operation: 'get_page_controls',
+              arguments: {},
+              request: {},
+              risk: 'read',
+            },
+          ],
+          notice: null,
+        });
+      }
+      if (!refusedDecide) {
+        return Response.json({
+          id: taskId2,
+          state: 'waiting_confirmation',
+          code: null,
+          conversation_revision: 1,
+          messages: [],
+          pending_confirmation: {
+            id: pendingId2,
+            operation: 'claim_task_reward',
+            arguments: { task: 'login' },
+            expires_at: '2099-01-01T00:00:00Z',
+          },
+          client_calls: [],
+          notice: null,
+        });
+      }
+      return Response.json({
+        id: taskId2,
+        state: 'cancelled',
+        code: 'CONFIRMATION_EXPIRED',
+        conversation_revision: 2,
+        messages: [],
+        pending_confirmation: null,
+        client_calls: [],
+        notice: null,
+      });
+    }
+    if (pathname === '/api/v1/me/assistant/api-claims' && method === 'POST') {
+      return Response.json({ success: true, call_id: callId2, request: {} });
+    }
+    if (pathname === '/api/v1/me/assistant/receipts' && method === 'POST') {
+      receiptSaved2 = true;
+      const body = JSON.parse(String(init.body));
+      return Response.json({ success: true, result: body.result });
+    }
+    if (pathname === `/api/v1/me/assistant/action-requests/${pendingId2}/confirmations` && method === 'POST') {
+      refusedDecide = true;
+      return Response.json(
+        { error: { code: 'CONFIRMATION_EXPIRED', message: '确认已超时，请重新发起' } },
+        { status: 409 },
+      );
+    }
+    throw new Error(`unexpected fetch ${method} ${pathname}`);
+  });
+  const session2 = createAssistantSession('tok-nav', '910', { active: () => true });
+  try {
+    session2.setActive(true);
+    await session2.restore();
+    session2.setDraft('领签到');
+    await session2.send();
+    assert.equal(session2.getSnapshot().receipts.length, 1, 'in-turn receipt collected prior to confirmation');
+    assert.equal(session2.getSnapshot().status, '', 'confirmation card does not duplicate status above composer');
+    await session2.decide('confirm');
+    const afterRefusal = session2.getSnapshot();
+    assert.deepEqual(afterRefusal.receipts, [], 'refused confirmation clears stale in-turn receipts');
+    assert.equal(afterRefusal.task, null);
+  } finally {
+    session2.dispose();
   }
 });

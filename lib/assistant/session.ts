@@ -292,15 +292,17 @@ export function createAssistantSession(
     tools?: AssistantLiveTool[],
     thinking?: string,
     images?: AssistantMessageImage[],
+    receipts?: AssistantReceipt[],
   ) => {
     if (
-      (!content && !tools?.length && !images?.length) ||
+      (!content && !tools?.length && !images?.length && !receipts?.length) ||
       (id && snapshot.messages.some((message) => message.id === id))
     )
       return;
     const message: AssistantMessage = { role, content, id };
     if (thinking?.trim()) message.thinking = thinking.trim();
     if (tools?.length) message.tools = tools;
+    if (receipts?.length) message.receipts = receipts;
     if (images?.length) message.images = images;
     const nextMessages = [...snapshot.messages, message];
     if (nextMessages.length > MAX_HISTORY) {
@@ -447,7 +449,8 @@ export function createAssistantSession(
       .trim();
     const liveTools = snapshot.live.flatMap((block) => (block.type === 'tool' ? [block.tool] : []));
     const tools = finished ? liveTools : cancelled ? [] : liveTools.filter((tool) => tool.ok !== undefined);
-    const completedReceipt = [...snapshot.receipts].reverse().find((r) => r.task_id === turn.id && r.ok);
+    const turnReceipts = snapshot.receipts.filter((r) => r.task_id === turn.id);
+    const completedReceipt = [...turnReceipts].reverse().find((r) => r.ok);
     const usableMessages = usableTurnMessages(turn);
     const fallbackText = !usableMessages.length ? usableReply(turn.reply) : '';
     const hasUsableText = usableMessages.length > 0 || fallbackText.length > 0;
@@ -463,9 +466,11 @@ export function createAssistantSession(
           message.id,
           isLast && tools.length ? tools : undefined,
           thinking || undefined,
+          undefined,
+          isLast && turnReceipts.length ? turnReceipts : undefined,
         );
       });
-    } else if (fallbackText || tools.length) {
+    } else if (fallbackText || tools.length || turnReceipts.length) {
       const thinking = finished ? turn.thinking.trim() || liveThinking : turn.thinking.trim();
       add(
         'assistant',
@@ -473,6 +478,8 @@ export function createAssistantSession(
         fallbackText ? turn.message_id : '',
         tools.length ? tools : undefined,
         thinking || undefined,
+        undefined,
+        turnReceipts.length ? turnReceipts : undefined,
       );
     }
     const failureNotice = turn.notice.trim() || ENDED[turn.status] || '彩彩 AI 未能完成此次请求，请稍后再试';
@@ -485,11 +492,8 @@ export function createAssistantSession(
       streamingActive: false,
       tools: [],
       live: [],
-      status: userStopped
-        ? '已停止生成'
-        : finished && !hasUsableText && !tools.length && completedReceipt
-          ? completedReceipt.summary
-          : '',
+      receipts: [],
+      status: userStopped && !hasUsableText ? '已停止生成' : '',
       /* A turn that ends without readable words is a failure, not an empty bubble. When a failed,
          interrupted, or cancelled turn persisted its own assistant message, that message is the
          visible record (matching page reload 1:1); only fall back to `turn.notice` / `ENDED` when
@@ -651,11 +655,21 @@ export function createAssistantSession(
           if (!snapshot.busy) void settleRestoredTurn(taskId);
         } else if (event.type === 'paused') {
           /* Parked for client tool or confirmation: stop the stream, keep prior blocks visible. */
-          publish({ compacting: null, streaming: '', streamingActive: false });
+          publish({
+            compacting: null,
+            streaming: '',
+            streamingActive: false,
+            ...(snapshot.compacting ? { status: '' } : {}),
+          });
           stream.abort();
           wakePoll();
         } else if (event.type === 'failed') {
-          publish({ compacting: null, streaming: '', streamingActive: false });
+          publish({
+            compacting: null,
+            streaming: '',
+            streamingActive: false,
+            ...(snapshot.compacting ? { status: '' } : {}),
+          });
           stream.abort();
           wakePoll();
           if (!snapshot.busy) void settleRestoredTurn(taskId);
@@ -684,7 +698,12 @@ export function createAssistantSession(
   }
   function stopStream() {
     abortStream();
-    publish({ compacting: null, streaming: '', streamingActive: false });
+    publish({
+      compacting: null,
+      streaming: '',
+      streamingActive: false,
+      ...(snapshot.compacting ? { status: '' } : {}),
+    });
   }
 
   /** Poll one turn until it ends, parks on a confirmation, or outlives the backend's budget. */
@@ -746,7 +765,7 @@ export function createAssistantSession(
             stopStream();
             publish({
               task: following(taskId, turn.status),
-              status: '彩彩 AI 仍在处理，可稍后核对任务',
+              status: '',
             });
             return;
           }
@@ -803,7 +822,7 @@ export function createAssistantSession(
         actions: [pendingAction(pending)],
         confirmed: false,
       },
-      status: '请核对以下操作',
+      status: '',
     });
   }
   /** Execute client actions the server issued for this turn, receipting each. */
@@ -822,7 +841,20 @@ export function createAssistantSession(
         // The same explicitly requested task can continue on its own destination after the
         // modal's history layer closes. A user closing chat before navigation still pauses it.
         continuingNavigation = true;
-        await env.navigate(result.defer_navigation);
+        try {
+          await env.navigate(result.defer_navigation);
+        } catch (navError) {
+          if (!disposed) {
+            publish({
+              receipts: snapshot.receipts.map((item) =>
+                item.task_id === result.task_id && item.call_id === result.call_id
+                  ? { ...item, ok: false, summary: apiErrorMessage(navError) }
+                  : item,
+              ),
+            });
+          }
+          throw navError;
+        }
         assertCurrent();
       }
     }
@@ -871,6 +903,7 @@ export function createAssistantSession(
       streamingActive: false,
       tools: [],
       live: [],
+      receipts: [],
       status: persisted && !keepStatusWhenPersisted ? '' : fallbackStatus,
       error: '',
     });
@@ -890,7 +923,7 @@ export function createAssistantSession(
       return;
     }
     if (result.status === 'cancelled') {
-      await settleDecisionTermination(taskId, result, '已取消此操作', true);
+      await settleDecisionTermination(taskId, result, '已取消此操作', false);
       return;
     }
     const first = obj(Array.isArray(result.results) ? result.results[0] : undefined);
@@ -1064,8 +1097,9 @@ export function createAssistantSession(
             ready: true,
             available: true,
             messages: state.messages,
+            receipts: [],
             task: activeTask ? following(activeTask.id, activeTask.status) : null,
-            status: activeTask ? '上次任务尚未完成，可核对后继续' : '',
+            status: '',
           });
           /* A turn still running here lost its page's stream on reload; tail it again. A parked
              confirmation is not streamed — the card is the whole of that state. */
@@ -1208,6 +1242,7 @@ export function createAssistantSession(
           streaming: '',
           tools: [],
           live: [],
+          receipts: [],
         });
         if (!ACTIVE_STATES.includes(turn.status)) {
           settleTurn(turn);
@@ -1252,7 +1287,7 @@ export function createAssistantSession(
         if (result.status === 'cancelled') {
           followAbort?.abort();
           abortStream();
-          appendPersistedTurnMessages(result);
+          const persisted = appendPersistedTurnMessages(result);
           publish({
             task: null,
             cancelling: false,
@@ -1261,7 +1296,8 @@ export function createAssistantSession(
             streamingActive: false,
             tools: [],
             live: [],
-            status: '已停止生成',
+            receipts: [],
+            status: persisted ? '' : '已停止生成',
             error: '',
           });
           wakePoll();
@@ -1339,6 +1375,7 @@ export function createAssistantSession(
                 streamingActive: false,
                 tools: [],
                 live: [],
+                receipts: [],
               });
             }
           }
@@ -1392,7 +1429,7 @@ export function createAssistantSession(
         if (removed?.images) {
           for (const image of removed.images) revokeUrl(image.previewUrl);
         }
-        publish({ messages: snapshot.messages.filter((m) => m.id !== id), status: '已删除消息' });
+        publish({ messages: snapshot.messages.filter((m) => m.id !== id), status: '' });
       });
     },
     clear() {
@@ -1415,7 +1452,7 @@ export function createAssistantSession(
           compacting: null,
           streaming: '',
           streamingActive: false,
-          status: '已清空聊天记录',
+          status: '',
           tools: [],
           live: [],
         });

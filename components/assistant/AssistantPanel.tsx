@@ -88,6 +88,7 @@ import {
   type AssistantMessage,
   type AssistantMessageImage,
   type AssistantQuota,
+  type AssistantReceipt,
 } from '@/lib/assistant/protocol';
 import { ICON } from '@/lib/icons';
 import { isImeEvent } from '@/lib/ime';
@@ -274,6 +275,7 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
     );
   }
 
+  const visibleReceipts = filterVisibleReceipts(message.receipts, message.tools);
   return (
     <li className={cn('group flex flex-col', index > 0 && (startOfRun ? 'mt-5' : 'mt-1.5'))}>
       {startOfRun && <AssistantEyebrow />}
@@ -287,6 +289,7 @@ const MemoizedMessageRow = memo(function MemoizedMessageRow({
               ))}
             </div>
           ) : null}
+          {visibleReceipts.length ? <MessageReceiptList receipts={visibleReceipts} /> : null}
           {formatted ? (
             <div className={styles.assistantProse}>
               <MarkdownRenderer content={formatted} />
@@ -563,6 +566,45 @@ export function MessageImageGrid({
   );
 }
 
+const READONLY_TOOL_PILL_RECEIPTS = new Set(['get_page_controls', 'interact_page', 'open_search', 'open_image']);
+
+/**
+ * Filter receipts to display inline inside a turn. Successful read-only navigation/inspection
+ * receipts already represented by a `LiveToolRow` pill are suppressed to avoid stacking a duplicate
+ * box beneath the pill; failures, write receipts, and tool-less turns remain visible.
+ */
+function filterVisibleReceipts(
+  receipts: readonly AssistantReceipt[] | undefined,
+  tools: readonly AssistantLiveTool[] | undefined,
+): AssistantReceipt[] {
+  if (!receipts?.length) return [];
+  const toolNames = new Set((tools ?? []).map((tool) => tool.name));
+  return receipts.filter(
+    (receipt) => !(receipt.ok && READONLY_TOOL_PILL_RECEIPTS.has(receipt.name) && toolNames.has(receipt.name)),
+  );
+}
+
+function MessageReceiptList({ receipts }: { receipts: readonly AssistantReceipt[] }) {
+  if (!receipts.length) return null;
+  return (
+    <ul
+      className="flex flex-col gap-1.5 rounded-md bg-surface-container px-3.5 py-2.5 text-body-s text-on-surface-variant forced-boundary"
+      aria-label="操作结果"
+    >
+      {receipts.slice(-8).map((receipt, index) => (
+        <li key={`${receipt.task_id}:${receipt.call_id}:${index}`} className="flex items-start gap-2">
+          {receipt.ok ? (
+            <MdCheckCircleOutline size={ICON.dense} aria-hidden="true" className="mt-0.5 shrink-0 text-success" />
+          ) : (
+            <MdErrorOutline size={ICON.dense} aria-hidden="true" className="mt-0.5 shrink-0 text-error" />
+          )}
+          <span className="min-w-0 wrap-anywhere">{receipt.summary}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Copies an assistant reply with brief visual check feedback and a shared toast. */
 function CopyReplyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -716,7 +758,10 @@ function Conversation({
           })) &&
           readToken() === token
         ) {
-          void session.removeMessage(id);
+          await session.removeMessage(id);
+          if (readToken() === token && !session.getSnapshot().error) {
+            showToast('已删除消息', 'success');
+          }
         }
       })();
     },
@@ -926,7 +971,10 @@ function Conversation({
       setHistory(false);
       setHeaderDivided(false);
       setShowScrollDown(false);
-      void session.clear();
+      await session.clear();
+      if (current() && !session.getSnapshot().error) {
+        showToast('已清空聊天记录', 'success');
+      }
     }
   }
 
@@ -1084,13 +1132,14 @@ function Conversation({
     !state.compacting &&
     !state.live.length &&
     !state.streaming;
+  const liveVisibleReceipts = filterVisibleReceipts(state.receipts, state.tools);
   const hasTrailing = Boolean(
     state.pending ||
     state.compacting ||
     state.live.length > 0 ||
     state.streaming ||
     state.task ||
-    state.receipts.length > 0 ||
+    liveVisibleReceipts.length > 0 ||
     state.error,
   );
   const isWelcome = !isThreadLoading && state.available && !messages.length && !hasTrailing;
@@ -1184,10 +1233,15 @@ function Conversation({
   );
 
   const showCounter = text.length >= COUNTER_THRESHOLD;
-  const liveStatusText = state.compacting ? compactingStatusText(state.compacting) : state.status;
-  const quotaExhausted = !liveStatusText && quota.data?.remaining === 0;
+  /* Context compaction and unavailable empty state are already rendered inside the conversation
+     area above, so do not duplicate them in the composer strip above the text input. */
+  const liveStatusText = state.compacting || !state.available ? '' : state.status;
+  const quotaExhausted = !liveStatusText && !state.compacting && quota.data?.remaining === 0;
   const isLiveStatus =
-    Boolean(state.compacting) || state.status === THINKING_STATUS || state.status === REPLYING_STATUS;
+    state.status === THINKING_STATUS ||
+    state.status === REPLYING_STATUS ||
+    state.status === '彩彩 AI 正在操作页面…' ||
+    state.status === '彩彩 AI 正在执行操作…';
   const hasStatusStrip = Boolean(liveStatusText || quotaExhausted);
   const hasAttachmentStrip = state.attachments.length > 0 || compressingCount > 0;
   const submittingPending = state.busy && Boolean(state.pending);
@@ -1425,9 +1479,9 @@ function Conversation({
               </div>
             )}
 
-            {/* Live streaming turn in server emission order: context compaction, thinking, text and
-                tool blocks interleaved seamlessly until replaced by the persisted message. */}
-            {(state.compacting || state.live.length > 0 || state.streaming) && (
+            {/* Live streaming turn in server emission order: context compaction, thinking, text,
+                tool blocks, and in-turn client receipts interleaved inside the conversation. */}
+            {(state.compacting || state.live.length > 0 || state.streaming || liveVisibleReceipts.length > 0) && (
               <div role="group" aria-label="彩彩 AI 正在回复" className="flex flex-col gap-2.5">
                 <AssistantEyebrow />
                 {state.compacting && (
@@ -1473,6 +1527,7 @@ function Conversation({
                 ) : state.streaming ? (
                   <StreamingMarkdown content={state.streaming} active={isStreamingTurn} />
                 ) : null}
+                {liveVisibleReceipts.length > 0 ? <MessageReceiptList receipts={liveVisibleReceipts} /> : null}
               </div>
             )}
 
@@ -1511,29 +1566,6 @@ function Conversation({
                   </Button>
                 </div>
               </Card>
-            )}
-
-            {/* Completed client-action receipts for the current session. */}
-            {state.receipts.length > 0 && (
-              <ul
-                className="flex flex-col gap-1.5 rounded-md bg-surface-container px-3.5 py-2.5 text-body-s text-on-surface-variant forced-boundary"
-                aria-label="操作结果"
-              >
-                {state.receipts.slice(-8).map((receipt, index) => (
-                  <li key={`${receipt.task_id}:${receipt.call_id}:${index}`} className="flex items-start gap-2">
-                    {receipt.ok ? (
-                      <MdCheckCircleOutline
-                        size={ICON.dense}
-                        aria-hidden="true"
-                        className="mt-0.5 shrink-0 text-success"
-                      />
-                    ) : (
-                      <MdErrorOutline size={ICON.dense} aria-hidden="true" className="mt-0.5 shrink-0 text-error" />
-                    )}
-                    <span className="min-w-0 wrap-anywhere">{receipt.summary}</span>
-                  </li>
-                ))}
-              </ul>
             )}
 
             {/* Paused or reloaded unfinished turn resume strip. */}
