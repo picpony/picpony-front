@@ -225,6 +225,7 @@ const TOOL_LABELS: Record<string, string> = {
   call_site_api: '执行站内操作',
   get_page_controls: '查看页面控件',
   interact_page: '操作页面控件',
+  lookup_tags: '查询标签',
   search_by_image: '以图搜图',
   search_images: '按标签搜图',
 };
