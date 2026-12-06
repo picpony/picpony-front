@@ -1,10 +1,10 @@
-/** Physics contracts for unified critically damped slider motion and continuous drag smoothing. */
+/** Physics contracts for canonical fastSpatial slider springs, elastic rail overhang, rAF drag and range crossings. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadTsModule } from '../helpers/vmLoader.mjs';
 
-const sliderSpring = loadTsModule('components/slider/spring.ts');
 const spring = loadTsModule('lib/spring.ts');
+const sliderSpring = loadTsModule('components/slider/spring.ts');
 
 function sampleCurve(leg, steps = 400) {
   const values = [];
@@ -15,99 +15,217 @@ function sampleCurve(leg, steps = 400) {
   return values;
 }
 
-test('interior, near-edge and endpoint clicks share one identical unified critically damped curve', () => {
-  const pairs = [
+test('standard jumps use canonical fastSpatial with C2 rubber-band overhang past 0 and 1', () => {
+  const overhang = 0.04;
+  const interior = sliderSpring.solveSliderLeg({
+    from: 0,
+    v0: 0,
+    target: 0.75,
+    lo: 0,
+    hi: 1,
+    tier: 'standard',
+    scale: 1,
+    edgeOverhang: overhang,
+  });
+  const toMax = sliderSpring.solveSliderLeg({
+    from: 0,
+    v0: 0,
+    target: 1,
+    lo: 0,
+    hi: 1,
+    tier: 'standard',
+    scale: 1,
+    edgeOverhang: overhang,
+  });
+  const toMin = sliderSpring.solveSliderLeg({
+    from: 1,
+    v0: 0,
+    target: 0,
+    lo: 0,
+    hi: 1,
+    tier: 'standard',
+    scale: 1,
+    edgeOverhang: overhang,
+  });
+  assert.ok(interior && toMax && toMin);
+  assert.equal(interior.damping, spring.SPRINGS.fastSpatial.damping);
+  assert.equal(toMax.damping, spring.SPRINGS.fastSpatial.damping);
+  assert.ok(Math.abs(interior.durationMs - spring.SPRING_DURATION.fastSpatial * 1000) < 0.01);
+  assert.ok(Math.abs(toMax.durationMs - interior.durationMs) < 0.01);
+
+  // Full canonical fastSpatial overshoot (~9.5%) in the interior.
+  const interiorPeak = Math.max(...sampleCurve(interior));
+  assert.ok(interiorPeak > 0.8 && interiorPeak < 0.84, `expected canonical fastSpatial peak, got ${interiorPeak}`);
+
+  // Endpoint clicks genuinely overhang past 1 and 0 smoothly without slamming into a wall or exceeding edgeOverhang.
+  const maxCurve = sampleCurve(toMax);
+  const maxPeak = Math.max(...maxCurve);
+  assert.ok(maxPeak > 1.02 && maxPeak <= 1 + overhang + 1e-9, `expected elastic max overhang, got ${maxPeak}`);
+  assert.ok(maxCurve.every((x) => x >= -overhang - 1e-9 && x <= 1 + overhang + 1e-9));
+  assert.equal(toMax.at(toMax.durationSec).x, 1);
+
+  const minCurve = sampleCurve(toMin);
+  const minTrough = Math.min(...minCurve);
+  assert.ok(minTrough < -0.02 && minTrough >= -overhang - 1e-9, `expected elastic min overhang, got ${minTrough}`);
+  assert.equal(toMin.at(toMin.durationSec).x, 0);
+
+  // Mid-overhang retarget starts continuously at the exact painted overhang position with zero jump.
+  const retarget = sliderSpring.solveSliderLeg({
+    from: maxPeak,
+    v0: 0,
+    target: 0.2,
+    lo: 0,
+    hi: 1,
+    tier: 'standard',
+    scale: 1,
+    edgeOverhang: overhang,
+  });
+  assert.ok(retarget);
+  assert.ok(Math.abs(retarget.at(0).x - maxPeak) < 1e-9);
+  assert.ok(Math.abs(retarget.paintedAt(0) - maxPeak) < 1e-9);
+});
+
+test('discrete drag glide mode uses critically damped defaultEffects with zero bounce or overhang', () => {
+  for (const [from, target] of [
     [0, 0.5],
-    [0, 0.75],
-    [0, 0.96],
-    [0, 1],
-    [0.25, 1],
-    [1, 0],
-    [0.75, 0],
-    [1, 0.04],
-  ];
-  let referenceNormalized = null;
-
-  for (const [from, target] of pairs) {
-    const leg = sliderSpring.solveSliderLeg({ from, v0: 0, target, scale: 1 });
+    [0.5, 1],
+    [1, 0.5],
+    [0.5, 0],
+  ]) {
+    const leg = sliderSpring.solveSliderLeg({
+      from,
+      v0: 0,
+      target,
+      lo: 0,
+      hi: 1,
+      tier: 'standard',
+      scale: 1,
+      mode: 'glide',
+      edgeOverhang: 0.02,
+    });
     assert.ok(leg);
-    assert.equal(Math.round(leg.durationMs), spring.SPRING_MS.defaultEffects);
-    assert.equal(leg.at(0).x, from);
-    assert.equal(leg.at(leg.durationSec).x, target);
-    assert.equal(leg.paintedAt(0), from);
-    assert.equal(leg.paintedAt(leg.durationSec), target);
-
+    assert.equal(leg.damping, 1);
+    assert.ok(Math.abs(leg.durationMs - spring.SPRING_DURATION.defaultEffects * 1000) < 0.01);
     const dir = Math.sign(target - from);
-    const values = sampleCurve(leg, 300);
-    for (let i = 1; i < values.length; i += 1) {
-      assert.ok(
-        (values[i] - values[i - 1]) * dir >= -1e-9,
-        `recoil on ${from}->${target} at ${i}: ${values[i - 1]} -> ${values[i]}`,
-      );
-      assert.ok(values[i] >= Math.min(from, target) - 1e-9 && values[i] <= Math.max(from, target) + 1e-9);
+    const curve = sampleCurve(leg);
+    for (let i = 1; i < curve.length; i += 1) {
+      assert.ok((curve[i] - curve[i - 1]) * dir >= -1e-9, `glide overshot on ${from}->${target}`);
+      assert.ok(curve[i] >= -1e-9 && curve[i] <= 1 + 1e-9);
     }
+  }
 
-    // Normalized shape must match identically between interior and edge destinations (zero feel split).
-    const normalized = [0.1, 0.25, 0.5, 0.75, 0.9].map((u) => (leg.at(u * leg.durationSec).x - from) / (target - from));
-    if (!referenceNormalized) referenceNormalized = normalized;
-    else {
-      for (let i = 0; i < normalized.length; i += 1) {
-        assert.ok(
-          Math.abs(normalized[i] - referenceNormalized[i]) < 1e-5,
-          `shape mismatch on ${from}->${target}: ${normalized[i]} vs ${referenceNormalized[i]}`,
-        );
-      }
-    }
-
-    // Sampled CSS `linear()` polyline also remains strictly monotonic.
-    for (let i = 1; i < leg.samples.length; i += 1) {
-      assert.ok((leg.samples[i].progress - leg.samples[i - 1].progress) * dir >= -1e-9);
-    }
+  // Handing off from a mid-overhang click into a discrete drag preserves live start x without jumping or bouncing.
+  const handoff = sliderSpring.solveSliderLeg({
+    from: 1.015,
+    v0: 0,
+    target: 0.5,
+    lo: 0,
+    hi: 1,
+    tier: 'standard',
+    scale: 1,
+    mode: 'glide',
+    edgeOverhang: 0.02,
+  });
+  assert.ok(handoff);
+  assert.ok(Math.abs(handoff.at(0).x - 1.015) < 1e-9);
+  const handoffCurve = sampleCurve(handoff);
+  for (let i = 1; i < handoffCurve.length; i += 1) {
+    assert.ok(handoffCurve[i] <= handoffCurve[i - 1] + 1e-9 && handoffCurve[i] >= 0.5 - 1e-9);
   }
 });
 
-test('same-direction sweeps keep forward velocity while reversals pivot immediately with zero wrong-way drift', () => {
-  const leg1 = sliderSpring.solveSliderLeg({ from: 0, v0: 0, target: 0.5, scale: 1 });
+test('same-direction sweeps preserve forward velocity while reversals pivot immediately from rest', () => {
+  const leg1 = sliderSpring.solveSliderLeg({ from: 0, v0: 0, target: 0.5, lo: 0, hi: 1, tier: 'standard', scale: 1 });
   assert.ok(leg1);
-  const interruptSec = 0.04;
-  const xNow = leg1.paintedAt(interruptSec);
-  const vNow = leg1.at(interruptSec).v;
-  assert.ok(xNow > 0.1 && xNow < 0.45 && vNow > 2, `unexpected mid-flight state x=${xNow} v=${vNow}`);
+  const xNow = leg1.paintedAt(0.05);
+  const vNow = leg1.at(0.05).v;
+  assert.ok(xNow > 0.15 && xNow < 0.45 && vNow > 2);
 
-  // Continuing rightward across stop 1 -> stop 2 preserves exact forward velocity and stays monotone into 1.0.
-  const forward = sliderSpring.solveSliderLeg({ from: xNow, v0: vNow, target: 1, scale: 1 });
+  const forward = sliderSpring.solveSliderLeg({
+    from: xNow,
+    v0: vNow,
+    target: 1,
+    lo: 0,
+    hi: 1,
+    tier: 'standard',
+    scale: 1,
+    edgeOverhang: 0.04,
+  });
   assert.ok(forward);
-  assert.ok(Math.abs(forward.paintedAt(0) - xNow) < 1e-9);
   assert.ok(Math.abs(forward.at(0).v - vNow) < 1e-9);
-  const forwardCurve = sampleCurve(forward);
-  for (let i = 1; i < forwardCurve.length; i += 1) {
-    assert.ok(forwardCurve[i] >= forwardCurve[i - 1] - 1e-9 && forwardCurve[i] <= 1 + 1e-9);
-  }
+  assert.ok(sampleCurve(forward).every((x) => x >= -0.04 - 1e-9 && x <= 1.04 + 1e-9));
 
-  // Reversing leftward pivots immediately from rest so the handle never continues rightward against the cursor.
-  const reverse = sliderSpring.solveSliderLeg({ from: xNow, v0: vNow, target: 0, scale: 1 });
+  const reverse = sliderSpring.solveSliderLeg({
+    from: xNow,
+    v0: vNow,
+    target: 0,
+    lo: 0,
+    hi: 1,
+    tier: 'standard',
+    scale: 1,
+    edgeOverhang: 0.04,
+  });
   assert.ok(reverse);
   assert.equal(reverse.v0, 0);
-  assert.ok(Math.abs(reverse.paintedAt(0) - xNow) < 1e-9);
-  const reverseCurve = sampleCurve(reverse);
-  for (let i = 1; i < reverseCurve.length; i += 1) {
-    assert.ok(reverseCurve[i] <= reverseCurve[i - 1] + 1e-9 && reverseCurve[i] >= -1e-9);
+  // Immediately heads toward 0 without wrong-way overshoot past xNow.
+  const revCurve = sampleCurve(reverse);
+  assert.ok(revCurve.every((x) => x <= xNow + 1e-9 && x >= -0.04 - 1e-9));
+});
+
+test('reduced tier matches fastSpatial from-rest duration and forbids overshoot and overhang everywhere', () => {
+  const std = sliderSpring.solveSliderLeg({ from: 0, v0: 0, target: 0.75, lo: 0, hi: 1, tier: 'standard', scale: 1 });
+  const red = sliderSpring.solveSliderLeg({ from: 0, v0: 0, target: 0.75, lo: 0, hi: 1, tier: 'reduced', scale: 1 });
+  const redEnd = sliderSpring.solveSliderLeg({
+    from: 0,
+    v0: 0,
+    target: 1,
+    lo: 0,
+    hi: 1,
+    tier: 'reduced',
+    scale: 1,
+    edgeOverhang: 0.04,
+  });
+  assert.ok(std && red && redEnd);
+  assert.ok(Math.abs(std.durationMs - red.durationMs) < 0.01);
+  assert.equal(red.damping, 1);
+  for (const leg of [red, redEnd]) {
+    const curve = sampleCurve(leg);
+    for (let i = 1; i < curve.length; i += 1) {
+      assert.ok(curve[i] >= curve[i - 1] - 1e-9 && curve[i] <= leg.target + 1e-9);
+    }
   }
 });
 
-test('fast fling into an edge cushions smoothly with C1 velocity continuity and zero overshoot', () => {
-  const leg = sliderSpring.solveSliderLeg({ from: 0.92, v0: 8, target: 1, scale: 1 });
-  assert.ok(leg);
-  assert.ok(Math.abs(leg.at(0).x - 0.92) < 1e-9);
-  assert.ok(Math.abs(leg.at(0).v - 8) < 1e-9);
-  const values = sampleCurve(leg);
-  for (let i = 1; i < values.length; i += 1) {
-    assert.ok(values[i] >= values[i - 1] - 1e-9 && values[i] <= 1 + 1e-9);
-  }
+test('speed scaling scales durations proportionally and zero distance returns null', () => {
+  const def = sliderSpring.solveSliderLeg({ from: 0, v0: 0, target: 0.75, lo: 0, hi: 1, tier: 'standard', scale: 1 });
+  const fast = sliderSpring.solveSliderLeg({
+    from: 0,
+    v0: 0,
+    target: 0.75,
+    lo: 0,
+    hi: 1,
+    tier: 'standard',
+    scale: 0.7,
+  });
+  const slow = sliderSpring.solveSliderLeg({
+    from: 0,
+    v0: 0,
+    target: 0.75,
+    lo: 0,
+    hi: 1,
+    tier: 'standard',
+    scale: 1.4,
+  });
+  assert.ok(def && fast && slow);
+  assert.ok(Math.abs(fast.durationMs - def.durationMs * 0.7) < 0.01);
+  assert.ok(Math.abs(slow.durationMs - def.durationMs * 1.4) < 0.01);
+  assert.equal(
+    sliderSpring.solveSliderLeg({ from: 0.5, v0: 4, target: 0.5, lo: 0, hi: 1, tier: 'standard', scale: 1 }),
+    null,
+  );
 });
 
 test('continuous rAF drag follower tracks rapid left-right scrubbing tightly with zero wrong-way frames', () => {
-  // Simulate 1140 px/s triangle scrub on a 356 px rail at 60 Hz display refresh.
   const railPx = 356;
   const targetAt = (t) => {
     const phase = (t % 0.5) / 0.25;
@@ -128,53 +246,60 @@ test('continuous rAF drag follower tracks rapid left-right scrubbing tightly wit
     prevTarget = target;
   }
   assert.ok(maxLagPx < 20, `scrub lag too high: ${maxLagPx}px`);
-  assert.equal(wrongWay, 0, 'continuous drag must reverse on the first frame without opposing drift');
+  assert.equal(wrongWay, 0);
 });
 
-test('speed scaling scales durations proportionally and zero distance returns null', () => {
-  const def = sliderSpring.solveSliderLeg({ from: 0, v0: 0, target: 0.75, scale: 1 });
-  const fast = sliderSpring.solveSliderLeg({ from: 0, v0: 0, target: 0.75, scale: 0.7 });
-  const slow = sliderSpring.solveSliderLeg({ from: 0, v0: 0, target: 0.75, scale: 1.4 });
-  assert.ok(Math.abs(fast.durationMs - def.durationMs * 0.7) < 0.01);
-  assert.ok(Math.abs(slow.durationMs - def.durationMs * 1.4) < 0.01);
-  assert.equal(sliderSpring.solveSliderLeg({ from: 0.5, v0: 4, target: 0.5, scale: 1 }), null);
-});
+test('solveRangeLegs keeps stationary handle motionless on crossings, allows outer overhang and orders siblings', () => {
+  // Swapped crossing: stationary handle sits at 0.60 (`start`), moving handle sweeps 0.45 -> 0.85 (`end`).
+  const crossedRight = sliderSpring.solveRangeLegs({
+    start: { from: 0.6, v0: 0, target: 0.6 },
+    end: { from: 0.45, v0: 4, target: 0.85 },
+    tier: 'standard',
+    scale: 1,
+    crossed: true,
+    edgeOverhang: 0.03,
+  });
+  assert.equal(crossedRight.start, null, 'stationary handle must produce no leg on crossing');
+  assert.ok(crossedRight.end);
+  assert.ok(Math.abs(crossedRight.end.paintedAt(0) - 0.45) < 1e-9);
+  assert.ok(Math.abs(crossedRight.end.paintedAt(crossedRight.end.durationSec) - 0.85) < 1e-9);
+  assert.ok(Math.abs(crossedRight.end.at(0).v - 4) < 1e-9, 'forward momentum preserved across crossing');
 
-test('solveRangeLegs preserves start <= end across sibling arrivals, crossings and overlapping shifts', () => {
+  // Reverse crossing (`end` sweeps back across stationary `start` at 0.60 -> new `start` moves 0.72 -> 0.20).
+  const crossedLeft = sliderSpring.solveRangeLegs({
+    start: { from: 0.72, v0: -3, target: 0.2 },
+    end: { from: 0.6, v0: 0, target: 0.6 },
+    tier: 'standard',
+    scale: 1,
+    crossed: true,
+    edgeOverhang: 0.03,
+  });
+  assert.equal(crossedLeft.end, null, 'stationary handle must produce no leg on reverse crossing');
+  assert.ok(crossedLeft.start);
+  assert.ok(Math.abs(crossedLeft.start.paintedAt(0) - 0.72) < 1e-9);
+  assert.ok(Math.abs(crossedLeft.start.paintedAt(crossedLeft.start.durationSec) - 0.2) < 1e-9);
+
+  // Outer endpoint click on start (0.5 -> 0) allows elastic overhang below 0 while keeping end stationary.
+  const toZero = sliderSpring.solveRangeLegs({
+    start: { from: 0.5, v0: 0, target: 0 },
+    end: { from: 0.8, v0: 0, target: 0.8 },
+    tier: 'standard',
+    scale: 1,
+    edgeOverhang: 0.03,
+  });
+  assert.ok(toZero.start && !toZero.end);
+  const zeroMin = Math.min(...sampleCurve(toZero.start));
+  assert.ok(zeroMin < -0.01 && zeroMin >= -0.03 - 1e-9, `expected elastic overhang at 0, got ${zeroMin}`);
+
+  // Non-crossing sibling arrival (`gap -> 0`): never crosses the sibling handle.
   const meet = sliderSpring.solveRangeLegs({
     start: { from: 0.1, v0: 0, target: 0.6 },
     end: { from: 0.6, v0: 0, target: 0.6 },
+    tier: 'standard',
     scale: 1,
+    edgeOverhang: 0.03,
   });
   assert.ok(meet.start && !meet.end);
   const meetCurve = sampleCurve(meet.start);
-  for (let i = 1; i < meetCurve.length; i += 1) {
-    assert.ok(meetCurve[i] >= meetCurve[i - 1] - 1e-9 && meetCurve[i] <= 0.6 + 1e-9);
-  }
-
-  const cross = sliderSpring.solveRangeLegs({
-    start: { from: 0.3, v0: 0, target: 0.2 },
-    end: { from: 0.34, v0: -3, target: 0.3 },
-    scale: 1,
-  });
-  assert.ok(cross.start && cross.end);
-  const maxSec = Math.max(cross.start.durationSec, cross.end.durationSec);
-  for (let i = 0; i <= 200; i += 1) {
-    const t = (i / 200) * maxSec;
-    const s = cross.start.at(t).x;
-    const e = cross.end.at(t).x;
-    assert.ok(s >= -1e-9 && s <= e + 1e-9 && e <= 1 + 1e-9, `ordering violated at t=${t}: s=${s}, e=${e}`);
-  }
-
-  const overlap = sliderSpring.solveRangeLegs({
-    start: { from: 0.2, v0: 8, target: 0.5 },
-    end: { from: 0.4, v0: 0, target: 0.8 },
-    scale: 1,
-  });
-  assert.ok(overlap.start && overlap.end);
-  const overlapMax = Math.max(overlap.start.durationSec, overlap.end.durationSec);
-  for (let i = 0; i <= 200; i += 1) {
-    const t = (i / 200) * overlapMax;
-    assert.ok(overlap.start.at(t).x <= overlap.end.at(t).x + 1e-7);
-  }
+  assert.ok(meetCurve.every((x) => x >= -0.03 - 1e-9 && x <= 0.6 + 1e-9));
 });

@@ -3,9 +3,9 @@ import { useMotionScale, useMotionTier } from '@/lib/appearance';
 import { sampledTrack } from '@/lib/sampledAnimation';
 import { clamp, clamp01 } from '@/lib/utils';
 import { sliderPose, type SliderSize } from './paint';
-import { solveRangeLegs, solveSliderLeg, stepDragFollow, type SliderLeg } from './spring';
+import { DEFAULT_EDGE_OVERHANG, solveRangeLegs, solveSliderLeg, stepDragFollow, type SliderLeg } from './spring';
 
-export type SliderMotionKind = 'jump' | 'drag';
+export type SliderMotionKind = 'jump' | 'drag' | 'drag-snap';
 
 interface ActiveChannel {
   leg: SliderLeg;
@@ -26,6 +26,12 @@ interface ActiveDrag {
 }
 
 const DRAG_SETTLE_EPS = 0.0004;
+
+/** Maximum elastic overhang past `0%` / `100%` (1 px below each rail's `8px` / `6px` track gap). */
+const OVERHANG_PX: Record<SliderSize, number> = {
+  default: 7,
+  compact: 5,
+};
 
 function readCurrentTimeMs(animation: Animation): number {
   const time = animation.currentTime;
@@ -75,34 +81,55 @@ function playSingleChannel(
   });
 }
 
-function playCombinedActiveTrack(
-  element: HTMLElement,
-  startLeg: SliderLeg,
-  endLeg: SliderLeg,
+function playOrderedRangeTracks(
+  elements: { inactiveStart: HTMLElement; active: HTMLElement; inactive: HTMLElement },
+  startAt: (tSec: number) => number,
+  endAt: (tSec: number) => number,
+  offsets: readonly number[],
+  durationMs: number,
   size: SliderSize,
-): Animation {
-  const maxMs = Math.max(startLeg.durationMs, endLeg.durationMs);
-  const maxSec = maxMs / 1000;
-  const offsetSet = new Set<number>([0, 1]);
-  for (const sample of startLeg.samples) offsetSet.add(clamp01((sample.offset * startLeg.durationMs) / maxMs));
-  for (const sample of endLeg.samples) offsetSet.add(clamp01((sample.offset * endLeg.durationMs) / maxMs));
-  const offsets = [...offsetSet].sort((a, b) => a - b);
-  const keyframes = offsets.map((offset) => {
-    const tSec = offset * maxSec;
-    const start = startLeg.paintedAt(tSec);
-    const end = Math.max(start, endLeg.paintedAt(tSec));
-    return { clipPath: sliderPose(start, end, size).active, offset };
-  });
-  return element.animate(keyframes, { duration: maxMs, easing: 'linear' });
+): Animation[] {
+  const durationSec = durationMs / 1000;
+  const inactiveStartFrames: Keyframe[] = [];
+  const activeFrames: Keyframe[] = [];
+  const inactiveFrames: Keyframe[] = [];
+  for (const offset of offsets) {
+    const tSec = offset * durationSec;
+    const s = startAt(tSec);
+    const e = endAt(tSec);
+    const pose = sliderPose(Math.min(s, e), Math.max(s, e), size);
+    inactiveStartFrames.push({ clipPath: pose.inactiveStart, offset });
+    activeFrames.push({ clipPath: pose.active, offset });
+    inactiveFrames.push({ clipPath: pose.inactive, offset });
+  }
+  const timing: KeyframeAnimationOptions = { duration: durationMs, easing: 'linear' };
+  return [
+    elements.inactiveStart.animate(inactiveStartFrames, timing),
+    elements.active.animate(activeFrames, timing),
+    elements.inactive.animate(inactiveFrames, timing),
+  ];
+}
+
+function combinedOffsets(startLeg: SliderLeg | null, endLeg: SliderLeg | null, maxMs: number): number[] {
+  const set = new Set<number>([0, 1]);
+  if (startLeg) {
+    for (const sample of startLeg.samples) set.add(clamp01((sample.offset * startLeg.durationMs) / maxMs));
+  }
+  if (endLeg) {
+    for (const sample of endLeg.samples) set.add(clamp01((sample.offset * endLeg.durationMs) / maxMs));
+  }
+  return [...set].sort((a, b) => a - b);
 }
 
 /**
- * Pointer-driven slider paint on `feedback`:
- * - Track clicks and discrete node jumps run on one unified critically damped spring
- *   (`SPRINGS.defaultEffects`, `212 ms`) across the entire rail so interior, near-edge,
- *   endpoints and sibling arrivals feel identical with zero edge recoil.
- * - High-frequency continuous drags run on a 1-frame refresh-rate-independent rAF follower
- *   so 125–1000 Hz pointer streams stay smoothly locked to the cursor with instant reversal.
+ * Pointer-driven slider paint on `feedback` with unified click vs drag semantics across all sliders:
+ * - Track clicks (`jump`) run on canonical `fastSpatial` (`ζ = 0.6, k = 800`) with a tight rubber-band
+ *   elastic overhang (`7px` default / `5px` compact) past `0%` / `100%` (`reduced` drops overshoot).
+ * - Discrete node drags (`drag-snap`) glide monotonically on critically damped `defaultEffects`
+ *   (`ζ = 1, k = 1600`) with zero bounce or overhang.
+ * - Continuous drags (`drag`) run on a 1-frame refresh-rate-independent rAF follower (`τ = 16 ms`)
+ *   with zero bounce and instant reversal.
+ * - RangeSlider handle crossings swap painted channels so the stationary handle never budges.
  * - Keyboard, external updates and the `off` tier remain immediate.
  * See docs/motion.md#controls-and-feedback and docs/design/layout.md#slider.
  */
@@ -128,18 +155,27 @@ export function useSliderPaint(
     size,
   });
   const motionArmed = useRef<SliderMotionKind | null>(null);
+  const motionCrossed = useRef(false);
   const tier = useMotionTier('feedback');
   const scale = useMotionScale('feedback');
 
   const writeDomPose = useCallback((startX: number, endX: number, range: boolean, targetSize: SliderSize) => {
-    const nextPose = sliderPose(startX, range ? endX : undefined, targetSize);
-    if (positionRef.current) positionRef.current.style.transform = nextPose.transform;
-    if (activeRef.current) activeRef.current.style.clipPath = nextPose.active;
-    if (inactiveRef.current) inactiveRef.current.style.clipPath = nextPose.inactive;
-    if (range) {
-      if (endPositionRef.current) endPositionRef.current.style.transform = nextPose.endTransform;
-      if (inactiveStartRef.current) inactiveStartRef.current.style.clipPath = nextPose.inactiveStart;
+    if (!range) {
+      const nextPose = sliderPose(startX, undefined, targetSize);
+      if (positionRef.current) positionRef.current.style.transform = nextPose.transform;
+      if (activeRef.current) activeRef.current.style.clipPath = nextPose.active;
+      if (inactiveRef.current) inactiveRef.current.style.clipPath = nextPose.inactive;
+      return;
     }
+    // Keep physical handle transforms independent during a crossing while track clips use ordered [lo, hi].
+    const lo = Math.min(startX, endX);
+    const hi = Math.max(startX, endX);
+    const trackPose = sliderPose(lo, hi, targetSize);
+    if (positionRef.current) positionRef.current.style.transform = `translateX(${startX * 100}%)`;
+    if (endPositionRef.current) endPositionRef.current.style.transform = `translateX(${endX * 100}%)`;
+    if (inactiveStartRef.current) inactiveStartRef.current.style.clipPath = trackPose.inactiveStart;
+    if (activeRef.current) activeRef.current.style.clipPath = trackPose.active;
+    if (inactiveRef.current) inactiveRef.current.style.clipPath = trackPose.inactive;
   }, []);
 
   const cancelWaapi = useCallback(() => {
@@ -167,16 +203,19 @@ export function useSliderPaint(
     cancelDrag(true);
   }, [cancelWaapi, cancelDrag]);
 
-  const armMotion = useCallback((kind: SliderMotionKind = 'jump') => {
+  const armMotion = useCallback((kind: SliderMotionKind = 'jump', crossed = false) => {
     motionArmed.current = kind;
+    if (crossed) motionCrossed.current = !motionCrossed.current;
   }, []);
 
   const disarmMotion = useCallback(() => {
     motionArmed.current = null;
+    motionCrossed.current = false;
   }, []);
 
   const cancelMotion = useCallback(() => {
     motionArmed.current = null;
+    motionCrossed.current = false;
     stop();
   }, [stop]);
 
@@ -191,15 +230,29 @@ export function useSliderPaint(
 
   useLayoutEffect(() => {
     const kind = motionArmed.current;
+    const crossed = motionCrossed.current;
     motionArmed.current = null;
+    motionCrossed.current = false;
     const prev = lastTarget.current;
     const range = endFraction !== undefined;
     const targetEnd = endFraction ?? fraction;
     lastTarget.current = { start: fraction, end: targetEnd, range, size };
 
     const activeDrag = dragRef.current;
-    const liveStart = activeDrag ? { x: activeDrag.startX, v: 0 } : sampleChannel(channels.current.start, prev.start);
-    const liveEnd = activeDrag ? { x: activeDrag.endX, v: 0 } : sampleChannel(channels.current.end, prev.end);
+    let liveStart = activeDrag ? { x: activeDrag.startX, v: 0 } : sampleChannel(channels.current.start, prev.start);
+    let liveEnd = activeDrag ? { x: activeDrag.endX, v: 0 } : sampleChannel(channels.current.end, prev.end);
+
+    if (range && crossed) {
+      // Swap live painted channels across a handle crossing so the stationary physical handle never budges,
+      // and snap swapped pressed-ink transitions immediately onto the matching physical handles.
+      [liveStart, liveEnd] = [liveEnd, liveStart];
+      for (const host of [positionRef.current, endPositionRef.current]) {
+        const ink = host?.querySelector('[data-slider-ink]');
+        if (ink && typeof ink.getAnimations === 'function') {
+          for (const animation of ink.getAnimations()) animation.finish();
+        }
+      }
+    }
 
     const position = positionRef.current;
     const active = activeRef.current;
@@ -220,6 +273,10 @@ export function useSliderPaint(
     if (kind === 'drag') {
       cancelWaapi();
       if (activeDrag) {
+        if (range && crossed) {
+          activeDrag.startX = liveStart.x;
+          activeDrag.endX = liveEnd.x;
+        }
         activeDrag.targetStart = fraction;
         activeDrag.targetEnd = targetEnd;
         activeDrag.range = range;
@@ -230,8 +287,8 @@ export function useSliderPaint(
         return;
       }
 
-      const startX = clamp01(liveStart.x);
-      const endX = range ? clamp(liveEnd.x, startX, 1) : startX;
+      const startX = liveStart.x;
+      const endX = range ? liveEnd.x : startX;
       if (Math.abs(fraction - startX) < DRAG_SETTLE_EPS && (!range || Math.abs(targetEnd - endX) < DRAG_SETTLE_EPS)) {
         writeDomPose(fraction, targetEnd, range, size);
         return;
@@ -259,11 +316,6 @@ export function useSliderPaint(
         drag.startX = stepDragFollow(drag.startX, drag.targetStart, dtSec, drag.scale);
         if (drag.range) {
           drag.endX = stepDragFollow(drag.endX, drag.targetEnd, dtSec, drag.scale);
-          if (drag.startX > drag.endX) {
-            const mid = (drag.startX + drag.endX) / 2;
-            drag.startX = mid;
-            drag.endX = mid;
-          }
         }
         const startDone = Math.abs(drag.targetStart - drag.startX) < DRAG_SETTLE_EPS;
         const endDone = !drag.range || Math.abs(drag.targetEnd - drag.endX) < DRAG_SETTLE_EPS;
@@ -280,17 +332,25 @@ export function useSliderPaint(
       return;
     }
 
-    // Track clicks and discrete node jumps: unified critically damped WAAPI spring.
+    // Track clicks (`jump` -> `fastSpatial` spring) and discrete drags (`drag-snap` -> critically damped glide).
     cancelWaapi();
     cancelDrag(true);
 
+    const legMode = kind === 'drag-snap' ? 'glide' : 'spring';
+    const railWidth = railRef.current?.getBoundingClientRect().width ?? 0;
+    const edgeOverhang = railWidth > 0 ? OVERHANG_PX[size] / railWidth : DEFAULT_EDGE_OVERHANG;
     const startedAt = performance.now();
     if (!range) {
       const leg = solveSliderLeg({
         from: liveStart.x,
         v0: liveStart.v,
         target: fraction,
+        lo: 0,
+        hi: 1,
+        tier,
         scale,
+        mode: legMode,
+        edgeOverhang,
       });
       if (!leg) return;
       const runs = playSingleChannel(leg, [
@@ -305,18 +365,47 @@ export function useSliderPaint(
 
     const endPosition = endPositionRef.current!;
     const inactiveStart = inactiveStartRef.current!;
+    const inverted = liveStart.x > liveEnd.x;
     const { start: startLeg, end: endLeg } = solveRangeLegs({
       start: { from: liveStart.x, v0: liveStart.v, target: fraction },
       end: { from: liveEnd.x, v0: liveEnd.v, target: endFraction },
+      tier,
       scale,
+      mode: legMode,
+      crossed: crossed || inverted,
+      edgeOverhang,
     });
     if (!startLeg && !endLeg) return;
 
     const runs: Animation[] = [];
     let startChannel: ActiveChannel | null = null;
     let endChannel: ActiveChannel | null = null;
+    const crossingPath = inverted;
 
-    if (startLeg && !endLeg) {
+    if (crossingPath) {
+      const maxMs = Math.max(startLeg?.durationMs ?? 0, endLeg?.durationMs ?? 0);
+      if (startLeg) {
+        const handleRuns = playSingleChannel(startLeg, [[position, (f) => ({ transform: `translateX(${f * 100}%)` })]]);
+        runs.push(...handleRuns);
+        startChannel = { leg: startLeg, animation: handleRuns[0]!, startedAt };
+      }
+      if (endLeg) {
+        const handleRuns = playSingleChannel(endLeg, [
+          [endPosition, (f) => ({ transform: `translateX(${f * 100}%)` })],
+        ]);
+        runs.push(...handleRuns);
+        endChannel = { leg: endLeg, animation: handleRuns[0]!, startedAt };
+      }
+      const trackRuns = playOrderedRangeTracks(
+        { inactiveStart, active, inactive },
+        (tSec) => (startLeg ? startLeg.paintedAt(tSec) : fraction),
+        (tSec) => (endLeg ? endLeg.paintedAt(tSec) : endFraction),
+        combinedOffsets(startLeg, endLeg, maxMs),
+        maxMs,
+        size,
+      );
+      runs.push(...trackRuns);
+    } else if (startLeg && !endLeg) {
       const channelRuns = playSingleChannel(startLeg, [
         [position, (f) => ({ transform: sliderPose(f, endFraction, size).transform })],
         [inactiveStart, (f) => ({ clipPath: sliderPose(f, endFraction, size).inactiveStart })],
@@ -341,7 +430,16 @@ export function useSliderPaint(
         [endPosition, (f) => ({ transform: sliderPose(fraction, f, size).endTransform })],
         [inactive, (f) => ({ clipPath: sliderPose(fraction, f, size).inactive })],
       ]);
-      const activeRun = playCombinedActiveTrack(active, startLeg, endLeg, size);
+      const maxMs = Math.max(startLeg.durationMs, endLeg.durationMs);
+      const offsets = combinedOffsets(startLeg, endLeg, maxMs);
+      const maxSec = maxMs / 1000;
+      const activeFrames = offsets.map((offset) => {
+        const tSec = offset * maxSec;
+        const s = startLeg.paintedAt(tSec);
+        const e = Math.max(s, endLeg.paintedAt(tSec));
+        return { clipPath: sliderPose(s, e, size).active, offset };
+      });
+      const activeRun = active.animate(activeFrames, { duration: maxMs, easing: 'linear' });
       runs.push(...startRuns, ...endRuns, activeRun);
       startChannel = { leg: startLeg, animation: startRuns[0]!, startedAt };
       endChannel = { leg: endLeg, animation: endRuns[0]!, startedAt };

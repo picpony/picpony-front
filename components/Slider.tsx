@@ -53,9 +53,9 @@ function discreteTicks(min: number, max: number, step: number): { active: number
 /**
  * Native range semantics with M3 Expressive paint. Press/focus changes only the
  * handle's ink; its layout and the native grab target stay fixed. Track clicks
- * and discrete node drags share one unified critically damped spring, continuous
- * drags follow tightly via a 1-frame rAF smoother, and keyboard/external updates
- * stay immediate.
+ * spring on `fastSpatial`, drags glide without bounce (1-frame rAF on continuous
+ * rails, critically damped `defaultEffects` across discrete stops), and
+ * keyboard/external updates stay immediate.
  * Geometry, source references and motion: docs/design/layout.md#slider.
  */
 export default function Slider({
@@ -148,7 +148,7 @@ export default function Slider({
           const next = Number(event.target.value);
           if (!disabled && next !== value && (pointer.current !== null || recentRelease.current)) {
             const dragging = Boolean(pointer.current?.moved);
-            armMotion(dragging && !isDiscrete ? 'drag' : 'jump');
+            armMotion(dragging ? (isDiscrete ? 'drag-snap' : 'drag') : 'jump');
           }
           onValueChange(next);
         }}

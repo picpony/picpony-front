@@ -127,9 +127,9 @@ export default function RangeSlider({
   } = useSliderPaint(startFraction, disabled, endFraction);
 
   const apply = useCallback(
-    (next: RangeValue, motionKind: SliderMotionKind | null = null) => {
+    (next: RangeValue, motionKind: SliderMotionKind | null = null, crossed = false) => {
       if (sameRange(draftRef.current, next)) return;
-      if (motionKind) armMotion(motionKind);
+      if (motionKind) armMotion(motionKind, crossed);
       draftRef.current = next;
       setState((previous) => ({ ...previous, draft: next }));
       onValueChange?.(next);
@@ -173,7 +173,7 @@ export default function RangeSlider({
   const moveHandle = useCallback(
     (handle: RangeHandle, number: number, motionKind: SliderMotionKind | null = null) => {
       const moved = moveRangeHandle(draftRef.current, handle, snapRangeValue(number, min, upper, increment));
-      apply(moved.value, motionKind);
+      apply(moved.value, motionKind, moved.handle !== handle);
       if (moved.handle !== handle) {
         if (pointer.current) {
           pointer.current.handle = moved.handle;
@@ -273,7 +273,7 @@ export default function RangeSlider({
     held.x = event.clientX;
     held.y = event.clientY;
     const index = indexAt(event.clientX - held.grabOffset);
-    if (index !== null) moveHandle(held.handle, index, isDiscrete ? 'jump' : 'drag');
+    if (index !== null) moveHandle(held.handle, index, isDiscrete ? 'drag-snap' : 'drag');
   }
 
   function onPointerUp(event: PointerEvent<HTMLDivElement>) {
