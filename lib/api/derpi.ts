@@ -5,7 +5,7 @@ import type { DerpiProfileResponse } from '@/lib/types/user';
 import { proxyFetch, fetchDerpiImages, buildSearchQuery } from './client';
 import { listOf, readObject } from './http';
 import { ApiError } from './errors';
-import { withoutOverflowBlacklisted } from '@/lib/searchQuery';
+import { DERPI_EVERYTHING_FILTER_ID, withoutOverflowBlacklisted } from '@/lib/searchQuery';
 
 /*
  * Derpibooru reads. Every one resolves with a validated payload or throws `ApiError`
@@ -61,6 +61,13 @@ function derpiAvatar(value: unknown): string | null {
 /**
  * One page of the comments Derpibooru holds for a picture, newest first (Philomena's own order),
  * with the total, so a screen can offer the next page and name the whole count.
+ *
+ * Always reads through Derpibooru's Everything filter (`filter_id=56027`): Philomena applies the
+ * active image filter to `/search/comments`, so requests without `filter_id` fall under the
+ * anonymous Default filter (100073) and return zero comments for restricted (`explicit`,
+ * `questionable`, `grimdark`, `grotesque`) and other default-hidden pictures even on an opened
+ * picture detail page. Scoped strictly to `image_id:${imageId}`, the answer depends only on the
+ * picture and page, matching `derpiComments`'s cache key.
  */
 export async function getImageComments(
   imageId: number,
@@ -69,7 +76,7 @@ export async function getImageComments(
 ): Promise<{ comments: Comment[]; total: number }> {
   const query = encodeURIComponent(`image_id:${imageId}`);
   const res = await proxyFetch(
-    `${DERPIBOORU_API_BASE}/search/comments?q=${query}&page=${page}&per_page=${DERPI_COMMENTS_PER_PAGE}`,
+    `${DERPIBOORU_API_BASE}/search/comments?q=${query}&page=${page}&per_page=${DERPI_COMMENTS_PER_PAGE}&filter_id=${DERPI_EVERYTHING_FILTER_ID}`,
     { cache: 'no-store', signal },
   );
   const data = await readObject<{ comments?: unknown; total?: unknown }>(res);

@@ -209,6 +209,51 @@ test('each comment source fails on its own terms, as an error rather than an emp
   assert.deepEqual(await derpi.getImageComments(123, 1), { comments: [], total: 0 });
 });
 
+test('Derpibooru image comments always pass the Everything filter so restricted images keep their thread', async () => {
+  /* Philomena applies the active image filter to /search/comments; without filter_id=56027,
+     restricted images (explicit, questionable, grimdark, grotesque) answer with zero comments. */
+  const requested = [];
+  env.setFetch(async (url) => {
+    const target = new URL(String(url));
+    requested.push(target);
+    assert.ok(target.pathname.endsWith('/search/comments'));
+    if (target.searchParams.get('filter_id') !== '56027') return json({ total: 0, comments: [] });
+    return json({
+      total: 6,
+      comments: [
+        {
+          id: 9001,
+          body: 'visible on restricted picture',
+          created_at: '2026-01-01T00:00:00Z',
+          user_id: 7,
+          author: 'reader',
+          avatar: null,
+        },
+      ],
+    });
+  });
+
+  for (const contentFilter of ['safe', 'spoilers', 'developer']) {
+    env.values.set(LS_KEYS.contentFilter, contentFilter);
+    const result = await derpi.getImageComments(3943837, 2);
+    assert.equal(result.total, 6, `${contentFilter} mode must still receive restricted image comments`);
+    assert.equal(result.comments.length, 1);
+    assert.equal(requested.at(-1).searchParams.get('q'), 'image_id:3943837');
+    assert.equal(requested.at(-1).searchParams.get('page'), '2');
+    assert.equal(requested.at(-1).searchParams.get('filter_id'), '56027');
+  }
+
+  /* withDerpiContentFilter also covers /search/comments in developer mode without touching other endpoints. */
+  const commentSearch = 'https://trixiebooru.org/api/v1/json/search/comments?q=image_id%3A1';
+  assert.equal(
+    new URL(query.withDerpiContentFilter(commentSearch, 'developer')).searchParams.get('filter_id'),
+    '56027',
+  );
+  assert.equal(new URL(query.withDerpiContentFilter(commentSearch, 'safe')).searchParams.has('filter_id'), false);
+  const tagSearch = 'https://trixiebooru.org/api/v1/json/search/tags?q=name%3Apony';
+  assert.equal(new URL(query.withDerpiContentFilter(tagSearch, 'developer')).searchParams.has('filter_id'), false);
+});
+
 test('user ids, featured keys and explicit search sorts cannot append URL parameters', async () => {
   const urls = [];
   env.setFetch(async (url) => {

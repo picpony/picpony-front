@@ -34,16 +34,19 @@ export function parseContentFilter(raw: unknown): 'safe' | 'spoilers' | 'develop
   return raw === 'spoilers' || raw === 'developer' ? raw : 'safe';
 }
 
+/** Derpibooru's Everything filter preset — the one preset that withholds nothing. */
+export const DERPI_EVERYTHING_FILTER_ID = '56027';
+
 /**
  * Removing the local exclusions does not disable Derpibooru's default filter.
- * Developer image reads use its Everything preset (56027), as the original frontend does.
+ * Developer image and comment reads use its Everything preset (56027), as the original frontend does.
  * Shared by SSR and the client, before a proxy wraps the URL; other endpoints are unchanged.
  */
 export function withDerpiContentFilter(url: string, contentFilter: unknown): string {
   if (parseContentFilter(contentFilter) !== 'developer') return url;
   const target = new URL(url);
-  if (!/\/(?:search\/images|images(?:\/(?:\d+|featured))?)$/.test(target.pathname)) return url;
-  target.searchParams.set('filter_id', '56027');
+  if (!/\/(?:search\/(?:images|comments)|images(?:\/(?:\d+|featured))?)$/.test(target.pathname)) return url;
+  target.searchParams.set('filter_id', DERPI_EVERYTHING_FILTER_ID);
   return target.toString();
 }
 

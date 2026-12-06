@@ -603,7 +603,11 @@ export const siteComments = /* @__PURE__ */ defineResource<{ imageId: number }, 
   fetch: ({ imageId }, signal) => picpony.getSiteComments(imageId, signal),
 });
 
-/** One page of the comments Derpibooru holds for a picture, newest first, with the total. */
+/**
+ * One page of the comments Derpibooru holds for a picture, newest first, with the total.
+ * Read through Derpibooru's Everything filter (`getImageComments`), so restricted pictures keep
+ * their thread under every browsing mode and the `{ imageId, page }` cache key stays pure.
+ */
 export const derpiComments = /* @__PURE__ */ defineResource<
   { imageId: number; page: number },
   { comments: Comment[]; total: number }

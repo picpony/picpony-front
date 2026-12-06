@@ -69,7 +69,7 @@ Do not seed random sorting, `本站讨论` or an unmirrorable browsing fingerpri
 
 The public blacklist applies to every Derpibooru image search, including `developer` mode. `buildSearchQuery` excludes the newest hundred IDs and `searchImagesByIds` filters them. The anonymous five-minute server cache is invalidated after accepted admin changes and included in the browsing fingerprint.
 
-The featured banner and a directly opened picture are not searches. The banner still applies the device's content settings and spoiler cover.
+The featured banner and a directly opened picture are not searches. The banner still applies the device's content settings and spoiler cover. Picture comment reads (`derpiComments`) pass Derpibooru's Everything filter (`filter_id=56027`) for `image_id:<id>` so restricted pictures keep their comments under every browsing mode and cache key.
 
 ## Search queries
 
