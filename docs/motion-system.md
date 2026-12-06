@@ -31,6 +31,7 @@ Named component springs also live there:
 - `FLIGHT_SPRING`: Hero and container transforms.
 - `PAGER_SPRING`: tab strip and lightbox paging.
 - `PROGRESS_SPRING`: determinate values; waiters use `COMPONENT_SPRING_MS.progress`.
+- `BELL_SPRING`: the app bar's message bell, struck — it rings down instead of arriving.
 - Theme reveal: its radius spring ends when it first covers the screen.
 
 Springs settle at 1/512 of their travel. Do not shorten that tail with a call-site cutoff.

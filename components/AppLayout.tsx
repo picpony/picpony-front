@@ -14,16 +14,11 @@ import {
 } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams, useSelectedLayoutSegments } from 'next/navigation';
-import {
-  MdMenu,
-  MdSearch,
-  MdNotifications,
-  MdPhotoLibrary,
-  MdOutlinePhotoLibrary,
-  MdForum,
-  MdOutlineForum,
-} from '@/components/icons/shell';
+import { MdPhotoLibrary, MdOutlinePhotoLibrary, MdForum, MdOutlineForum } from '@/components/icons/shell';
+import { BellGlyph } from '@/components/icons/BellGlyph';
+import { MenuGlyph } from '@/components/icons/MenuGlyph';
 import { SchemeGlyph } from '@/components/icons/SchemeGlyph';
+import { SearchGlyph } from '@/components/icons/SearchGlyph';
 
 import dynamic from 'next/dynamic';
 import { ICON } from '@/lib/icons';
@@ -180,7 +175,7 @@ function SearchBar() {
         size="md"
         className="touch-size"
         aria-label="搜索"
-        icon={<MdSearch />}
+        icon={<SearchGlyph />}
       />
     </form>
   );
@@ -1117,7 +1112,7 @@ export default function AppLayout({
               aria-expanded={drawerVisible}
               aria-controls="app-sidebar"
               className="mr-1 touch-size sm:mr-3"
-              icon={<MdMenu />}
+              icon={<MenuGlyph />}
             />
             <Link
               scroll={false}
@@ -1176,7 +1171,7 @@ export default function AppLayout({
                 className={cn(iconButtonClasses({ variant: 'on-primary', size: 'md' }), 'touch-size')}
               >
                 <span data-ripple-host="" aria-hidden="true" />
-                <MdNotifications aria-hidden="true" />
+                <BellGlyph aria-hidden="true" />
               </Link>
               <span className="pointer-events-none absolute top-1.5 right-1.5">
                 <CountBadge count={totalUnread} />

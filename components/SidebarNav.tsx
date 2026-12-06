@@ -14,42 +14,26 @@ import Link, { useLinkStatus } from 'next/link';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import { prefetchRoute } from '@/lib/prefetchRoute';
 import { requestHomeTab, type HomeTab } from '@/lib/homeTabs';
-import {
-  MdHome,
-  MdForum,
-  MdSearch,
-  MdCloudUpload,
-  MdNoteAdd,
-  MdCollectionsBookmark,
-  MdNotifications,
-  MdHistory,
-  MdEmojiEvents,
-  MdShield,
-  MdBookmarks,
-  MdSettings,
-  MdDashboard,
-  MdSubscriptions,
-  MdStore,
-  MdOutlineHome,
-  MdOutlineForum,
-  MdOutlineSearch,
-  MdOutlineCloudUpload,
-  MdOutlineNoteAdd,
-  MdOutlineCollectionsBookmark,
-  MdOutlineNotifications,
-  MdOutlineHistory,
-  MdOutlineEmojiEvents,
-  MdOutlineShield,
-  MdOutlineBookmarks,
-  MdOutlineSettings,
-  MdOutlineDashboard,
-  MdOutlineLogout,
-  MdOutlineSubscriptions,
-  MdOutlineStore,
-} from '@/components/icons/shell';
+import { MdOutlineLogout } from '@/components/icons/shell';
 import { useBackgroundSearchParams } from './BackgroundLocation';
 import { useSubscriptionUpdates } from './subscriptions/actions';
 import { CountBadge } from './Badge';
+import { BellGlyph } from './icons/BellGlyph';
+import { BlockGroupsGlyph } from './icons/BlockGroupsGlyph';
+import { DashboardGlyph } from './icons/DashboardGlyph';
+import { FavoritesGlyph } from './icons/FavoritesGlyph';
+import { ForumGlyph } from './icons/ForumGlyph';
+import { HistoryGlyph } from './icons/HistoryGlyph';
+import { HomeGlyph } from './icons/HomeGlyph';
+import { NoteAddGlyph } from './icons/NoteAddGlyph';
+import { RowGlyphContext } from './icons/rowGlyph';
+import { SearchGlyph } from './icons/SearchGlyph';
+import { SettingsGlyph } from './icons/SettingsGlyph';
+import { StoreGlyph } from './icons/StoreGlyph';
+import { SubscriptionsGlyph } from './icons/SubscriptionsGlyph';
+import { TagGroupsGlyph } from './icons/TagGroupsGlyph';
+import { TasksGlyph } from './icons/TasksGlyph';
+import { UploadGlyph } from './icons/UploadGlyph';
 import SidebarContentFilter from './SidebarContentFilter';
 import Spinner from './Spinner';
 import { isSidebarFilterVisible } from '@/lib/contentFilterSlider';
@@ -120,14 +104,22 @@ function RowTrailing({ badge, badgeLabel }: { badge?: number; badgeLabel?: strin
 }
 
 /** Icon-only navigation reports progress in the glyph's existing 24dp cell.
- * See docs/design/layout.md#navigation-geometry. */
+ * See docs/design/layout.md#navigation-geometry.
+ *
+ * The glyph stays mounted under the ring, hidden rather than swapped out: its gesture belongs to
+ * the row's arrival, so it has to still be there when the row's 正在打开 finishes. */
 function RowIcon({ icon }: { icon: ReactNode }) {
   const { pending } = useLinkStatus();
   const compact = useContext(CompactSidebar);
   const loading = compact && pending;
   return (
-    <span className="grid h-6 w-6 shrink-0 place-items-center [&>svg]:block" aria-hidden={loading ? undefined : true}>
-      {loading ? <Spinner size="md" tone="inherit" /> : icon}
+    <span className="grid h-6 w-6 shrink-0 place-items-center" aria-hidden={loading ? undefined : true}>
+      <span className={cn('col-start-1 row-start-1 [&>svg]:block', loading && 'invisible')}>{icon}</span>
+      {loading ? (
+        <span className="col-start-1 row-start-1">
+          <Spinner size="md" tone="inherit" />
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -175,16 +167,22 @@ function NavItem({
   );
 
   const mark = active && activeIcon ? activeIcon : icon;
-  const glyph = href ? (
-    <RowIcon icon={mark} />
-  ) : (
-    /* A fixed, centred cell rather than a bare span around the glyph: an inline svg sits on
-       the text baseline, which left each icon a fraction low and by a different amount per
-       glyph. The active row swaps its outlined glyph for the filled one — M3's navigation
-       drawer convention, and it repeats the pill's own state without a second cue. */
-    <span className="grid h-6 w-6 shrink-0 place-items-center [&>svg]:block" aria-hidden="true">
-      {mark}
-    </span>
+  /* The glyph plays its gesture when the row arrives — its own destination is the page on screen and
+     its 正在打开 has finished — so the context tells it which row it is in. */
+  const glyph = (
+    <RowGlyphContext value={Boolean(current)}>
+      {href ? (
+        <RowIcon icon={mark} />
+      ) : (
+        /* A fixed, centred cell rather than a bare span around the glyph: an inline svg sits on
+           the text baseline, which left each icon a fraction low and by a different amount per
+           glyph. The active row swaps its outlined glyph for the filled one — M3's navigation
+           drawer convention, and it repeats the pill's own state without a second cue. */
+        <span className="grid h-6 w-6 shrink-0 place-items-center [&>svg]:block" aria-hidden="true">
+          {mark}
+        </span>
+      )}
+    </RowGlyphContext>
   );
   const text = <span className="sidebar-label min-w-0 flex-1 truncate text-left">{label}</span>;
   const content = (
@@ -342,8 +340,7 @@ export default function SidebarNav({
               `lib/scrollMemory.ts` owns every other case and skips a search-only change. */}
           <NavItem
             href="/"
-            icon={<MdOutlineHome size={ICON.standard} />}
-            activeIcon={<MdHome size={ICON.standard} />}
+            icon={<HomeGlyph filled={onHome && !forumTab} size={ICON.standard} />}
             label="首页"
             active={onHome && !forumTab}
             homeTab="gallery"
@@ -353,8 +350,7 @@ export default function SidebarNav({
           <SidebarContentFilter visible={showHomeFilter} />
           <NavItem
             href="/?tab=forum"
-            icon={<MdOutlineForum size={ICON.standard} />}
-            activeIcon={<MdForum size={ICON.standard} />}
+            icon={<ForumGlyph filled={(onHome && forumTab) || inThread} size={ICON.standard} />}
             label="论坛"
             active={(onHome && forumTab) || inThread}
             current={onHome && forumTab}
@@ -365,11 +361,11 @@ export default function SidebarNav({
             onReselect={onReselect}
           />
           {/* Material Icons' magnifier has no filled form — both sets draw the same glyph — so
-              here the active pill alone carries the state. Every other row swaps. */}
+              here the active pill alone carries the state, and the glyph animates itself. Every
+              other row swaps. */}
           <NavItem
             href="/search"
-            icon={<MdOutlineSearch size={ICON.standard} />}
-            activeIcon={<MdSearch size={ICON.standard} />}
+            icon={<SearchGlyph size={ICON.standard} />}
             label="搜索"
             active={backgroundPathname === '/search'}
             onClick={onNavigate}
@@ -381,8 +377,7 @@ export default function SidebarNav({
           <Section label="创作">
             <NavItem
               href="/upload"
-              icon={<MdOutlineCloudUpload size={ICON.standard} />}
-              activeIcon={<MdCloudUpload size={ICON.standard} />}
+              icon={<UploadGlyph filled={backgroundPathname === '/upload'} size={ICON.standard} />}
               label="发布图片"
               active={backgroundPathname === '/upload'}
               onClick={onNavigate}
@@ -390,8 +385,7 @@ export default function SidebarNav({
             />
             <NavItem
               href="/forum/create"
-              icon={<MdOutlineNoteAdd size={ICON.standard} />}
-              activeIcon={<MdNoteAdd size={ICON.standard} />}
+              icon={<NoteAddGlyph filled={backgroundPathname === '/forum/create'} size={ICON.standard} />}
               label="发布帖子"
               active={backgroundPathname === '/forum/create'}
               onClick={onNavigate}
@@ -404,8 +398,7 @@ export default function SidebarNav({
           <Section label="我的">
             <NavItem
               href="/favorites"
-              icon={<MdOutlineCollectionsBookmark size={ICON.standard} />}
-              activeIcon={<MdCollectionsBookmark size={ICON.standard} />}
+              icon={<FavoritesGlyph filled={backgroundPathname === '/favorites'} size={ICON.standard} />}
               label="我的收藏"
               active={backgroundPathname === '/favorites'}
               onClick={onNavigate}
@@ -413,8 +406,7 @@ export default function SidebarNav({
             />
             <NavItem
               href="/subscriptions"
-              icon={<MdOutlineSubscriptions size={ICON.standard} />}
-              activeIcon={<MdSubscriptions size={ICON.standard} />}
+              icon={<SubscriptionsGlyph filled={backgroundPathname === '/subscriptions'} size={ICON.standard} />}
               label="标签订阅"
               active={backgroundPathname === '/subscriptions' || backgroundPathname.startsWith('/subscriptions/')}
               current={backgroundPathname === '/subscriptions'}
@@ -425,8 +417,7 @@ export default function SidebarNav({
             />
             <NavItem
               href="/messages"
-              icon={<MdOutlineNotifications size={ICON.standard} />}
-              activeIcon={<MdNotifications size={ICON.standard} />}
+              icon={<BellGlyph filled={backgroundPathname === '/messages'} size={ICON.standard} />}
               label="消息"
               active={backgroundPathname === '/messages'}
               badge={unread}
@@ -435,8 +426,7 @@ export default function SidebarNav({
             />
             <NavItem
               href="/history"
-              icon={<MdOutlineHistory size={ICON.standard} />}
-              activeIcon={<MdHistory size={ICON.standard} />}
+              icon={<HistoryGlyph size={ICON.standard} />}
               label="浏览历史"
               active={backgroundPathname === '/history'}
               onClick={onNavigate}
@@ -444,8 +434,7 @@ export default function SidebarNav({
             />
             <NavItem
               href="/tasks"
-              icon={<MdOutlineEmojiEvents size={ICON.standard} />}
-              activeIcon={<MdEmojiEvents size={ICON.standard} />}
+              icon={<TasksGlyph filled={backgroundPathname === '/tasks'} size={ICON.standard} />}
               label="任务"
               active={backgroundPathname === '/tasks'}
               onClick={onNavigate}
@@ -453,8 +442,7 @@ export default function SidebarNav({
             />
             <NavItem
               href="/shop"
-              icon={<MdOutlineStore size={ICON.standard} />}
-              activeIcon={<MdStore size={ICON.standard} />}
+              icon={<StoreGlyph filled={backgroundPathname === '/shop'} size={ICON.standard} />}
               label="金币商店"
               active={backgroundPathname === '/shop'}
               onClick={onNavigate}
@@ -462,8 +450,7 @@ export default function SidebarNav({
             />
             <NavItem
               href="/block-groups"
-              icon={<MdOutlineShield size={ICON.standard} />}
-              activeIcon={<MdShield size={ICON.standard} />}
+              icon={<BlockGroupsGlyph filled={backgroundPathname === '/block-groups'} size={ICON.standard} />}
               label="屏蔽组"
               active={backgroundPathname === '/block-groups'}
               onClick={onNavigate}
@@ -471,8 +458,7 @@ export default function SidebarNav({
             />
             <NavItem
               href="/tag-groups"
-              icon={<MdOutlineBookmarks size={ICON.standard} />}
-              activeIcon={<MdBookmarks size={ICON.standard} />}
+              icon={<TagGroupsGlyph filled={backgroundPathname === '/tag-groups'} size={ICON.standard} />}
               label="标签组"
               active={backgroundPathname === '/tag-groups'}
               onClick={onNavigate}
@@ -490,8 +476,7 @@ export default function SidebarNav({
         <Section>
           <NavItem
             href="/settings"
-            icon={<MdOutlineSettings size={ICON.standard} />}
-            activeIcon={<MdSettings size={ICON.standard} />}
+            icon={<SettingsGlyph filled={backgroundPathname === '/settings'} size={ICON.standard} />}
             label="设置"
             active={backgroundPathname === '/settings'}
             onClick={onNavigate}
@@ -500,8 +485,7 @@ export default function SidebarNav({
           {staff && (
             <NavItem
               href="/admin"
-              icon={<MdOutlineDashboard size={ICON.standard} />}
-              activeIcon={<MdDashboard size={ICON.standard} />}
+              icon={<DashboardGlyph filled={backgroundPathname.startsWith('/admin')} size={ICON.standard} />}
               label="管理面板"
               active={backgroundPathname.startsWith('/admin')}
               current={backgroundPathname === '/admin'}

@@ -1207,6 +1207,7 @@ body {
   --motion-base-spring-flight: 268ms; /* ζ1 k1000 */
   --motion-base-spring-pager: 424ms; /* ζ1 k400 */
   --motion-base-spring-progress: 1200ms; /* ζ1 k50 */
+  --motion-base-spring-bell: 1333ms; /* ζ0.2 k500 */
   --motion-base-handoff: 69ms; /* half a fast-effects fade: a follower starts as its leader is ~90% there */
   /* @motion-generated:end */
 
@@ -1945,6 +1946,28 @@ html:is([data-motion='reduced'], [data-motion='custom'][data-motion-feedback='re
 @keyframes text-shimmer {
   to {
     background-position: 0% 0;
+  }
+}
+
+/* The search glyph's lens glint — the same idea as the sweep above, on a click instead of a wait:
+   a bar of light crosses the glass inside the lens rim once. A sweep has no arrival, so it takes
+   `--ease-sweep` rather than a spring, and it shares the lift's own clock
+   (`--duration-spring-fast-spatial`), because one gesture is one clock. The bar rests and ends off
+   the glass — 8 units clears its 4.5 radius plus half the bar's own width — so nothing shows until
+   `data-sweep` plays the pass. */
+@layer components {
+  .search-glyph-sheen {
+    transform: translateX(-8px);
+  }
+
+  .search-glyph-sheen[data-sweep] {
+    animation: search-glyph-sheen var(--duration-spring-fast-spatial) var(--ease-sweep) both;
+  }
+}
+
+@keyframes search-glyph-sheen {
+  to {
+    transform: translateX(8px);
   }
 }
 

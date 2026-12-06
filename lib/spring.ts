@@ -11,7 +11,7 @@
  * ## The springs
  *
  * Six **roles** from `MotionScheme` — what Compose's own components ask for — plus a **layout**
- * spring and three named **component springs** (`COMPONENT_SPRINGS`):
+ * spring and four named **component springs** (`COMPONENT_SPRINGS`):
  *
  *                       damping  stiffness   settle   use (the Compose component that asks for it)
  *   fastSpatial            0.6       800     ~350ms   a small component moving: switch handle, radio
@@ -43,6 +43,8 @@
  *                                                     container transform
  *   PAGER_SPRING           1.0       400     ~424ms   a pager turning: the tab strip, the lightbox
  *   PROGRESS_SPRING        1.0        50    ~1200ms   a determinate meter's value
+ *   BELL_SPRING            0.2       500    ~1330ms   the app bar's message bell, struck: a bell
+ *                                                     does not arrive, it rings down
  *
  * The six roles are the **expressive** scheme — `MaterialExpressiveTheme`'s default motion scheme —
  * verbatim. `layout` is Compose's `DampingRatioNoBouncy` docking spring at k700 rather than its
@@ -166,12 +168,22 @@ export const FLIGHT_SPRING = { damping: 1, stiffness: 1000 } as const satisfies 
  */
 export const PROGRESS_SPRING = { damping: 1, stiffness: 50 } as const satisfies SpringSpec;
 
+/**
+ * The app bar's message bell, struck. A bell is not an arrival: it swings past its rest and comes
+ * back, and no scheme role does that — the liveliest, `fastSpatial` (ζ0.6), is home after one
+ * swing with a 9% rebound. Owner-tuned: at ζ0.2 k500 a swing takes ~143ms and each one is about
+ * half the last, so a strike reads as four swings and is quiet inside a second, while the settle
+ * time below still covers the whole ring-down.
+ */
+export const BELL_SPRING = { damping: 0.2, stiffness: 500 } as const satisfies SpringSpec;
+
 /** The named component springs, each a Compose constant or an owner-tuned docking spring. CSS
  * tokens `--motion-base-spring-<name>` are generated from these (`scripts/gen/motionTokens.mjs`). */
 export const COMPONENT_SPRINGS = {
   flight: FLIGHT_SPRING,
   pager: PAGER_SPRING,
   progress: PROGRESS_SPRING,
+  bell: BELL_SPRING,
 } as const satisfies Record<string, SpringSpec>;
 
 /** The six scheme roles and the layout spring, by name. The component springs are `COMPONENT_SPRINGS`. */
