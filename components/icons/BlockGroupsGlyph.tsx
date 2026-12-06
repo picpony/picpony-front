@@ -11,12 +11,13 @@ import { useSolidStyle } from './useSolidStyle';
 
 /**
  * Material's `shield`, as the two styles the row asks for: the outlined shield, which leaves its
- * inside hollow, and the solid one — Material draws the solid shield a unit larger all round, and
- * the fill takes the glyph to that silhouette as it covers the hollow.
+ * inside hollow, and the solid one, which is that same silhouette filled. Material draws its own
+ * solid shield a unit larger all round; the row's two styles share one silhouette instead, so
+ * switching between them never grows the glyph.
  */
-const OUTLINE =
-  'M12 2 4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5zm6 9.09c0 4-2.55 7.7-6 8.83-3.45-1.13-6-4.82-6-8.83v-4.7l6-2.25 6 2.25z';
-const SOLID = 'M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5z';
+const SILHOUETTE = 'M12 2 4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5z';
+const OUTLINE = SILHOUETTE + 'm6 9.09c0 4-2.55 7.7-6 8.83-3.45-1.13-6-4.82-6-8.83v-4.7l6-2.25 6 2.25z';
+const SOLID = SILHOUETTE;
 
 /** The fill's circle: it opens from the shield's point at the bottom and reaches the whole
  *  silhouette from there, so the solid climbs the shield from its tip. */

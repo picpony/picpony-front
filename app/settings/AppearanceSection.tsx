@@ -146,112 +146,145 @@ function MiniatureTags({ widths }: { widths: readonly number[] }) {
   );
 }
 
-/** Schematic preview of one image-detail layout, drawn strictly from surface/container tokens.
- * Mirrors the real `PicDetail` anatomy at ~1:4 scale (header, artwork, primary actions, matched-
- * width action capsule, quiet vote meter, rounded-rectangle tags and stacked comment rows).
- * Concentric inside the 12dp card's 4dp bezel (12 − 4 = 8dp, `rounded-sm`). Layered at `-z-10`
- * inside the card's isolated stacking context (matching `PaletteTileFace`) so the `-1` state layer
- * and `ripple-secondary` press wave sweep cleanly across the whole card while the text below stays
- * crisp above the wave. Restores `forced-color-adjust: auto` so a selected card's opt-out never
- * leaks colour fills into only one preview under forced colours. */
-function DetailLayoutPreview({ layout }: { layout: DetailLayout }) {
+/** Miniature replica of one comment row — an avatar and two text lines. */
+function MiniatureComment({ tone }: { tone: 'primary' | 'secondary' }) {
+  return (
+    <div className="forced-boundary flex h-full items-center gap-1.5 rounded-xs bg-surface-container px-1.5">
+      <span
+        className={cn(
+          'forced-boundary size-2.5 shrink-0 rounded-full',
+          tone === 'primary' ? 'bg-primary-container' : 'bg-secondary-container',
+        )}
+      />
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="forced-mark h-1 w-2/3 rounded-full bg-outline-variant" />
+        <span className="h-1 w-2/5 rounded-full bg-surface-container-highest" />
+      </div>
+    </div>
+  );
+}
+
+/** Where each block of the layout preview sits, as percentages of the panel. Both layouts draw the
+ *  same blocks, so switching the layout moves them on `defaultSpatial` instead of swapping two
+ *  pictures: the artwork leaves the centred column for the left pane, the header, actions, tags
+ *  and comments travel to the right pane, and the column rule and the second comment arrive. */
+type PreviewRect = { left: string; top: string; width: string; height: string; opacity?: number };
+
+const PREVIEW_RECTS: Record<DetailLayout, Record<string, PreviewRect>> = {
+  stacked: {
+    avatar: { left: '2.5%', top: '6%', width: '8px', height: '8px' },
+    dots: { left: 'calc(100% - 2.5% - 20px)', top: '6%', width: '20px', height: '8px' },
+    titleA: { left: '22%', top: '6%', width: '20%', height: '6px' },
+    titleB: { left: '58%', top: '6%', width: '20%', height: '6px' },
+    artwork: { left: '22%', top: '14%', width: '56%', height: '36%' },
+    actions: { left: '22%', top: '54%', width: '56%', height: '10px' },
+    tags: { left: '22%', top: '65%', width: '30%', height: '8px' },
+    rule: { left: '22%', top: '73%', width: '56%', height: '1px' },
+    commentA: { left: '22%', top: '78%', width: '56%', height: '15%' },
+    commentB: { left: '22%', top: '78%', width: '56%', height: '15%', opacity: 0 },
+    divider: { left: '50%', top: '0%', width: '1px', height: '100%', opacity: 0 },
+    scrollbar: { left: 'calc(100% - 6px)', top: '20%', width: '2px', height: '24%' },
+  },
+  split: {
+    avatar: { left: '2.5%', top: '6%', width: '8px', height: '8px' },
+    dots: { left: 'calc(50% - 2.5% - 20px)', top: '6%', width: '20px', height: '8px' },
+    titleA: { left: '54%', top: '7%', width: '28%', height: '6px' },
+    titleB: { left: '54%', top: '15%', width: '18%', height: '4px' },
+    artwork: { left: '4%', top: '22%', width: '42%', height: '44%' },
+    actions: { left: '54%', top: '26%', width: '40%', height: '10px' },
+    tags: { left: '54%', top: '38%', width: '26%', height: '8px' },
+    rule: { left: '54%', top: '47%', width: '40%', height: '1px' },
+    commentA: { left: '54%', top: '52%', width: '40%', height: '14%' },
+    commentB: { left: '54%', top: '70%', width: '40%', height: '14%' },
+    divider: { left: '50%', top: '0%', width: '1px', height: '100%' },
+    scrollbar: { left: 'calc(100% - 6px)', top: '22%', width: '2px', height: '24%' },
+  },
+};
+
+/** Travel on `defaultSpatial`, presence on `defaultEffects`: the pair every layout change uses. */
+const PREVIEW_TRANSITION = [
+  'left var(--duration-spring-default-spatial) var(--ease-spring-default-spatial)',
+  'top var(--duration-spring-default-spatial) var(--ease-spring-default-spatial)',
+  'width var(--duration-spring-default-spatial) var(--ease-spring-default-spatial)',
+  'height var(--duration-spring-default-spatial) var(--ease-spring-default-spatial)',
+  'opacity var(--duration-spring-default-effects) var(--ease-spring-effects)',
+].join(', ');
+
+function PreviewBlock({
+  rect,
+  className,
+  children,
+}: {
+  rect: PreviewRect;
+  className?: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div
+      className={cn('absolute', className)}
+      style={{ ...rect, opacity: rect.opacity ?? 1, transition: PREVIEW_TRANSITION }}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** Schematic preview of the image-detail layout, drawn strictly from surface/container tokens.
+ * Mirrors the real `PicDetail` anatomy at ~1:4 scale (header, artwork, primary actions, quiet vote
+ * meter, rounded-rectangle tags and comment rows). One thumbnail serves both layouts: the blocks
+ * travel to the other layout's rects when the choice changes. */
+function DetailLayoutPreview({ layout, className }: { layout: DetailLayout; className?: string }) {
+  const rect = PREVIEW_RECTS[layout];
   return (
     <div
       aria-hidden="true"
-      className="forced-boundary forced-color-adjust-auto forced-colors:text-[color:CanvasText] relative -z-10 h-44 w-full overflow-hidden rounded-sm bg-surface-container-lowest"
-    >
-      {layout === 'stacked' ? (
-        <div className="relative flex h-full w-full flex-col px-9 pt-2.5 pb-2">
-          <span className="forced-boundary absolute top-2.5 left-2.5 size-2 rounded-full bg-surface-container-highest" />
-          <div className="absolute top-2.5 right-2.5 flex gap-1">
-            <span className="forced-boundary size-2 rounded-full bg-surface-container-highest" />
-            <span className="forced-boundary size-2 rounded-full bg-surface-container-highest" />
-          </div>
-          <div className="mx-auto flex min-h-0 w-full max-w-56 flex-1 flex-col gap-1.5">
-            <div className="flex h-2 items-center justify-between gap-2">
-              <span className="forced-boundary h-1.5 w-14 rounded-full bg-surface-container-highest" />
-              <span className="forced-boundary h-1.5 w-14 rounded-full bg-surface-container-highest" />
-            </div>
-            <div className="forced-boundary flex min-h-0 flex-1 items-center justify-center rounded-xs bg-primary-container">
-              <MiniatureArtwork />
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="flex shrink-0 items-center gap-1">
-                <span className="forced-mark h-2.5 w-7 rounded-full bg-primary" />
-                <span className="forced-boundary h-2.5 w-6 rounded-full bg-secondary-container" />
-              </div>
-              <MiniatureVotes className="min-w-0 flex-1" />
-              <span className="forced-boundary h-2.5 w-14 shrink-0 rounded-full bg-surface-container-highest" />
-            </div>
-            <MiniatureTags widths={[20, 30, 24, 18]} />
-            <div className="border-t border-outline-variant pt-1.5">
-              <div className="forced-boundary flex items-center gap-1.5 rounded-xs bg-surface-container px-1.5 py-1.5">
-                <span className="forced-boundary size-2.5 shrink-0 rounded-full bg-primary-container" />
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                  <span className="forced-mark h-1 w-2/3 rounded-full bg-outline-variant" />
-                  <span className="h-1 w-2/5 rounded-full bg-surface-container-highest" />
-                </div>
-              </div>
-            </div>
-          </div>
-          <span className="forced-mark absolute top-8 right-1 h-10 w-0.5 rounded-full bg-outline-variant" />
-        </div>
-      ) : (
-        <div className="relative grid h-full w-full grid-cols-2">
-          <div className="relative flex items-center justify-center px-2.5 pt-7 pb-3">
-            <span className="forced-boundary absolute top-2.5 left-2.5 size-2 rounded-full bg-surface-container-highest" />
-            <div className="absolute top-2.5 right-2.5 flex gap-1">
-              <span className="forced-boundary size-2 rounded-full bg-surface-container-highest" />
-              <span className="forced-boundary size-2 rounded-full bg-surface-container-highest" />
-            </div>
-            <div className="forced-boundary flex h-28 w-full items-center justify-center rounded-xs bg-primary-container">
-              <MiniatureArtwork />
-            </div>
-          </div>
-          <div className="flex min-w-0 flex-col border-l border-outline-variant">
-            <div className="flex flex-col gap-1 border-b border-outline-variant py-2 pl-2.5 pr-3.5">
-              <span className="forced-boundary h-1.5 w-16 rounded-full bg-surface-container-highest" />
-              <span className="h-1 w-12 rounded-full bg-surface-container-high" />
-            </div>
-            <div className="flex min-h-0 flex-1 flex-col gap-2 py-2 pl-2.5 pr-3.5">
-              <div className="flex flex-col gap-1">
-                <div className="grid grid-cols-2 gap-1">
-                  <span className="forced-mark h-2.5 rounded-full bg-primary" />
-                  <span className="forced-boundary h-2.5 rounded-full bg-secondary-container" />
-                </div>
-                <span className="forced-boundary h-2.5 w-full rounded-full bg-surface-container-highest" />
-                <MiniatureVotes />
-              </div>
-              <MiniatureTags widths={[18, 28, 22]} />
-              <div className="flex min-h-0 flex-1 flex-col gap-1 border-t border-outline-variant pt-1.5">
-                <span className="mb-0.5 h-1 w-7 shrink-0 rounded-full bg-outline-variant" />
-                <div className="forced-boundary flex items-center gap-1.5 rounded-xs bg-surface-container px-1.5 py-1.5">
-                  <span className="forced-boundary size-2.5 shrink-0 rounded-full bg-primary-container" />
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <span className="forced-mark h-1 w-4/5 rounded-full bg-outline-variant" />
-                    <span className="h-1 w-1/2 rounded-full bg-surface-container-highest" />
-                  </div>
-                </div>
-                <div className="forced-boundary flex items-center gap-1.5 rounded-xs bg-surface-container px-1.5 py-1.5">
-                  <span className="forced-boundary size-2.5 shrink-0 rounded-full bg-secondary-container" />
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <span className="forced-mark h-1 w-3/4 rounded-full bg-outline-variant" />
-                    <span className="h-1 w-2/5 rounded-full bg-surface-container-highest" />
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-          <span className="forced-mark absolute top-9 right-1 h-10 w-0.5 rounded-full bg-outline-variant" />
-        </div>
+      className={cn(
+        'forced-boundary forced-colors:text-[color:CanvasText] relative h-52 w-full overflow-hidden rounded-md bg-surface-container-lowest',
+        className,
       )}
+    >
+      <PreviewBlock rect={rect.avatar} className="forced-boundary rounded-full bg-surface-container-highest" />
+      <PreviewBlock rect={rect.dots} className="flex gap-1">
+        <span className="forced-boundary size-2 rounded-full bg-surface-container-highest" />
+        <span className="forced-boundary size-2 rounded-full bg-surface-container-highest" />
+      </PreviewBlock>
+      <PreviewBlock rect={rect.titleA} className="forced-boundary rounded-full bg-surface-container-highest" />
+      <PreviewBlock rect={rect.titleB} className="forced-boundary rounded-full bg-surface-container-highest" />
+      <PreviewBlock
+        rect={rect.artwork}
+        className="forced-boundary flex items-center justify-center rounded-xs bg-primary-container"
+      >
+        <MiniatureArtwork />
+      </PreviewBlock>
+      <PreviewBlock rect={rect.actions} className="flex items-center gap-2">
+        <span className="forced-mark h-2.5 w-7 shrink-0 rounded-full bg-primary" />
+        <span className="forced-boundary h-2.5 w-6 shrink-0 rounded-full bg-secondary-container" />
+        <MiniatureVotes className="min-w-0 flex-1" />
+        <span className="forced-boundary h-2.5 w-14 shrink-0 rounded-full bg-surface-container-highest" />
+      </PreviewBlock>
+      <PreviewBlock rect={rect.tags}>
+        <MiniatureTags widths={[20, 30, 24]} />
+      </PreviewBlock>
+      <PreviewBlock rect={rect.rule} className="bg-outline-variant" />
+      <PreviewBlock rect={rect.commentA}>
+        <MiniatureComment tone="primary" />
+      </PreviewBlock>
+      <PreviewBlock rect={rect.commentB}>
+        <MiniatureComment tone="secondary" />
+      </PreviewBlock>
+      <PreviewBlock rect={rect.divider} className="bg-outline-variant" />
+      <PreviewBlock rect={rect.scrollbar} className="forced-mark rounded-full bg-outline-variant" />
     </div>
   );
 }
 
 /**
- * 图片详情页样式 — visual radio-card selector inside 个性化, matching `PaletteSection`'s
- * tone-separated selection style and roving-tabindex radiogroup keyboard navigation.
+ * 图片详情页样式 — one shared layout preview beside a visual radio-card selector, matching
+ * `PaletteSection`'s tone-separated selection style and roving-tabindex radiogroup keyboard
+ * navigation. The preview is a single thumbnail: choosing a layout moves its blocks to the other
+ * layout's rects rather than swapping one picture for another. The section's own arrangement
+ * follows its width: the preview sits above the choices on a narrow screen and beside them on a
+ * wide one.
  */
 export function DetailLayoutSection({ signedIn }: { signedIn: boolean }) {
   const layout = useSyncedSetting('detailLayout');
@@ -281,57 +314,63 @@ export function DetailLayoutSection({ signedIn }: { signedIn: boolean }) {
     >
       <div className={ROW_STACK_CLASS}>
         <div className="@container w-full">
-          <div role="radiogroup" aria-label="图片详情页样式" className="grid grid-cols-1 gap-3 @md:grid-cols-2">
-            {DETAIL_LAYOUT_OPTIONS.map((option, index) => {
-              const selected = option.value === layout;
-              const titleId = `${idPrefix}-${option.value}-title`;
-              const descId = `${idPrefix}-${option.value}-desc`;
-              return (
-                <button
-                  key={option.value}
-                  ref={(node) => {
-                    refs.current[index] = node;
-                  }}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  aria-labelledby={titleId}
-                  aria-describedby={descId}
-                  tabIndex={selected ? 0 : -1}
-                  onClick={() => changeSyncedSetting('detailLayout', option.value)}
-                  onKeyDown={(event) => onKeyDown(event, index)}
-                  data-ripple
-                  className={cn(
-                    'state-layer focus-ring ripple-secondary flex min-w-0 cursor-pointer flex-col items-stretch gap-3 rounded-md p-1 pb-3 text-left transition-ui select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2',
-                    selected
-                      ? 'forced-selected bg-secondary-container text-on-secondary-container'
-                      : 'forced-boundary bg-surface-container-high text-on-surface',
-                  )}
-                >
-                  <DetailLayoutPreview layout={option.value} />
-                  <div className="my-auto flex items-center justify-between gap-3 px-2">
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <p id={titleId} className={selected ? 'text-label-l-emphasized' : 'text-label-l'}>
-                        {option.label}
-                      </p>
-                      <p id={descId} className={cn('text-body-s', !selected && 'text-on-surface-variant')}>
-                        {option.description}
-                      </p>
+          <div className="flex flex-col gap-3 @xl:flex-row @xl:items-start">
+            <DetailLayoutPreview layout={layout} className="@xl:w-1/2" />
+            <div
+              role="radiogroup"
+              aria-label="图片详情页样式"
+              className="grid flex-1 grid-cols-1 gap-3 @md:grid-cols-2 @xl:grid-cols-1"
+            >
+              {DETAIL_LAYOUT_OPTIONS.map((option, index) => {
+                const selected = option.value === layout;
+                const titleId = `${idPrefix}-${option.value}-title`;
+                const descId = `${idPrefix}-${option.value}-desc`;
+                return (
+                  <button
+                    key={option.value}
+                    ref={(node) => {
+                      refs.current[index] = node;
+                    }}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-labelledby={titleId}
+                    aria-describedby={descId}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => changeSyncedSetting('detailLayout', option.value)}
+                    onKeyDown={(event) => onKeyDown(event, index)}
+                    data-ripple
+                    className={cn(
+                      'state-layer focus-ring ripple-secondary flex min-w-0 cursor-pointer flex-col items-stretch rounded-md p-3 text-left transition-ui select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2',
+                      selected
+                        ? 'forced-selected bg-secondary-container text-on-secondary-container'
+                        : 'forced-boundary bg-surface-container-high text-on-surface',
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <p id={titleId} className={selected ? 'text-label-l-emphasized' : 'text-label-l'}>
+                          {option.label}
+                        </p>
+                        <p id={descId} className={cn('text-body-s', !selected && 'text-on-surface-variant')}>
+                          {option.description}
+                        </p>
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'grid size-5 shrink-0 place-items-center rounded-full',
+                          selected &&
+                            'bg-primary-ink text-on-primary-ink forced-colors:bg-[color:HighlightText] forced-colors:text-[color:Highlight]',
+                        )}
+                      >
+                        {selected && <CheckGlyph className="size-3.5" />}
+                      </span>
                     </div>
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'grid size-5 shrink-0 place-items-center rounded-full',
-                        selected &&
-                          'bg-primary-ink text-on-primary-ink forced-colors:bg-[color:HighlightText] forced-colors:text-[color:Highlight]',
-                      )}
-                    >
-                      {selected && <CheckGlyph className="size-3.5" />}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>

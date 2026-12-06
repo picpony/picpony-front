@@ -82,6 +82,26 @@ SAMPLE = """(selector) => new Promise((resolve) => {
   f();
 })"""
 
+LIFT = """(ms) => new Promise((resolve) => {
+  const button = [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === '点赞');
+  const out = [];
+  const t0 = performance.now();
+  button.click();
+  const f = () => {
+    const group = button.querySelector('svg g');
+    out.push(group ? group.getAttribute('transform') : null);
+    if (performance.now() - t0 < ms) requestAnimationFrame(f);
+    else resolve(out);
+  };
+  f();
+})"""
+
+
+def lift_angles(samples):
+    """The angle of every frame the thumb was turned by, and whether it came back to rest."""
+    angles = [float(re.search(r'rotate\\(([-\\d.]+)', s).group(1)) for s in samples if s]
+    return angles, samples[-1] is None
+
 
 def load_spring_durations():
     """Read base spring durations (ms) directly from `app/globals.css`."""
@@ -244,14 +264,22 @@ def main():
             page.route('**/me/forum/posts/1/like', like_route)
             page.goto(base + '/forum/1')
             page.wait_for_timeout(3000)
-            like = page.get_by_role('button', name='点赞').first
-            items = capture(page, lambda: like.click(), 900)
-            got = durations(items, lambda a: a['name'] == 'reaction-fill')
-            check(tier, 'like press plays the fill once', got == [fs], got)
+            angles, at_rest = lift_angles(page.evaluate(LIFT, 900))
+            plays = motion == 'standard'
+            check(
+                tier,
+                'like press lifts the thumb about its bottom-left corner and settles back',
+                (min(angles) < 0 if angles else False) == plays and at_rest,
+                angles[:6],
+            )
             page.wait_for_timeout(300)
-            items = capture(page, lambda: like.click(), 900)
-            got = [a for a in items if a['name'] == 'reaction-fill']
-            check(tier, 'no fill when a failed un-like restores the thumb', not got, got)
+            angles, at_rest = lift_angles(page.evaluate(LIFT, 900))
+            check(
+                tier,
+                'un-like press lifts the thumb again',
+                (min(angles) < 0 if angles else False) == plays and at_rest,
+                angles[:6],
+            )
             check(tier, 'no page errors', not errors, errors[:3])
         finally:
             context.close()

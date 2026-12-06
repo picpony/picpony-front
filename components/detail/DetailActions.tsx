@@ -1,19 +1,11 @@
 'use client';
 
-import { useLayoutEffect, useRef, type ComponentProps, type ReactNode, type Ref } from 'react';
-import {
-  MdDownload,
-  MdFlag,
-  MdLibraryAdd,
-  MdOpenInNew,
-  MdShare,
-  MdStar,
-  MdStarBorder,
-  MdTranslate,
-} from 'react-icons/md';
+import { useEffect, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type Ref } from 'react';
+import { MdFlag, MdLibraryAdd, MdOpenInNew, MdShare, MdStar, MdStarBorder, MdTranslate } from 'react-icons/md';
 import Button from '@/components/Button';
 import IconButton, { iconButtonClasses } from '@/components/IconButton';
 import { useTooltip } from '@/components/Tooltip';
+import { DownloadGlyph, type DownloadGlyphHandle } from '@/components/icons/DownloadGlyph';
 import { cn } from '@/lib/utils';
 
 const DERPI_LABEL = '在 Derpibooru 查看';
@@ -81,11 +73,20 @@ export default function DetailActions({
   const ActionIcon = passive ? ActionIconCopy : IconButton;
   const rootRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLDivElement>(null);
+  const downloadGlyph = useRef<DownloadGlyphHandle>(null);
+  const wasDownloading = useRef(downloading);
   const {
     anchorRef: derpiRef,
     anchorProps: derpiProps,
     tooltip: derpiTooltip,
   } = useTooltip(passive ? undefined : DERPI_LABEL);
+
+  /* The button wears its spinner for the whole download, so the arrow is only on screen once the
+     wait is over: its gesture belongs to that moment, not to the press that started it. */
+  useEffect(() => {
+    if (wasDownloading.current && !downloading) downloadGlyph.current?.strike();
+    wasDownloading.current = downloading;
+  }, [downloading]);
 
   /* Match the wide-row secondary capsule to the primary actions' total width.
      Both favourite labels share one grid cell so toggling never shifts the row.
@@ -122,7 +123,7 @@ export default function DetailActions({
         <div ref={primaryRef} className="grid grid-cols-2 gap-2 @3xl:flex @3xl:items-center @3xl:justify-self-start">
           <Button
             variant="filled"
-            icon={<MdDownload />}
+            icon={<DownloadGlyph ref={downloadGlyph} />}
             loading={downloading}
             onClick={onDownload}
             className="w-full @3xl:w-auto"
