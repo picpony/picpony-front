@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { motionTier, scaledMs } from '@/lib/appearance';
+import { glyphMotion, scaledMs } from '@/lib/appearance';
 import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
 import { shapeFor } from '@/lib/springTiming';
 import { HANDOFF_MS } from '@/lib/motionTokens';
@@ -28,8 +28,9 @@ const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
  * the unfolding slower (`defaultSpatial`), the second starting just before the first has settled,
  * which is what makes it read as a snap shut and a relaxed open without a dead beat between them.
  * A click landing mid-gesture continues from the length each bar is at, so a second press never
- * snaps the glyph back to rest. Reduced motion keeps both moves and drops their overshoot; the off
- * tier does not move the glyph at all.
+ * snaps the glyph back to rest. `glyphMotion()` — the gate this glyph asks directly, since it
+ * wires its own listener rather than going through `useGlyphTrigger` — keeps 减弱 and 关闭 from
+ * playing the fold at all.
  */
 export function MenuGlyph(props: IconProps) {
   const glyph = useRef<SVGGElement>(null);
@@ -83,7 +84,7 @@ export function MenuGlyph(props: IconProps) {
 
     const strike = () => {
       // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (motionTier('feedback') === 'off') return;
+      if (!glyphMotion()) return;
       contract = springEase(SHAPE_SPEC[shapeFor('fastSpatial', 'feedback')]);
       expand = springEase(SHAPE_SPEC[shapeFor('defaultSpatial', 'feedback')]);
       contractMs = scaledMs(SPRING_MS.fastSpatial, 'feedback');

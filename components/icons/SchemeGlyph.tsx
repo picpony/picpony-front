@@ -3,7 +3,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { motionTier, scaledMs, useMotionTier, type ColorScheme } from '@/lib/appearance';
 import { SPRINGS, springDurationMs, springEase } from '@/lib/spring';
-import { cn } from '@/lib/utils';
 import { MdDarkMode, MdLightMode } from '@/components/icons/shell';
 
 /** Material's `light_mode` rays, kept whole: the relative `m` commands only hold in one path. */
@@ -77,8 +76,6 @@ const FOLLOW_OVERLAP = 0.85;
 interface SchemeGlyphProps {
   scheme: ColorScheme;
   size: number;
-  /** The scheme a press asked for. Only the reduced tier's glyph reads it. */
-  swapTo: ColorScheme | null;
 }
 
 /**
@@ -96,28 +93,17 @@ interface SchemeGlyphProps {
  * for the length of the wipe, and a mask's contents have no CSS-animatable geometry in every
  * engine this app supports.
  *
- * Reduced motion and off do not get a quieter morph: they get the glyph this control had before it
- * learned to morph, since two stepped moves across the icon are exactly the travel those tiers
- * remove.
+ * 减弱 and 关闭 do not get a quieter morph: they get the glyph this control had before it learned
+ * to morph, with no motion of its own — the state change is the whole of it.
  */
-export function SchemeGlyph({ scheme, size, swapTo }: SchemeGlyphProps) {
+export function SchemeGlyph({ scheme, size }: SchemeGlyphProps) {
   const tier = useMotionTier('feedback');
-  return tier === 'standard' ? (
-    <SchemeMorph scheme={scheme} size={size} />
-  ) : (
-    <SchemeSwap scheme={scheme} size={size} swapTo={swapTo} />
-  );
+  return tier === 'standard' ? <SchemeMorph scheme={scheme} size={size} /> : <SchemeSwap scheme={scheme} size={size} />;
 }
 
-/** The glyph this control had before it learned to morph: Material's own sun and moon, turned in
- *  by `animate-icon-swap` — and only in answer to a press, never on a load or on a change made
- *  from /settings. */
-function SchemeSwap({ scheme, size, swapTo }: SchemeGlyphProps) {
-  return (
-    <span key={scheme} className={cn('block', swapTo === scheme && 'animate-icon-swap')}>
-      {scheme === 'dark' ? <MdDarkMode size={size} /> : <MdLightMode size={size} />}
-    </span>
-  );
+/** The glyph this control had before it learned to morph: Material's own sun and moon, still. */
+function SchemeSwap({ scheme, size }: { scheme: ColorScheme; size: number }) {
+  return <span className="block">{scheme === 'dark' ? <MdDarkMode size={size} /> : <MdLightMode size={size} />}</span>;
 }
 
 function SchemeMorph({ scheme, size }: { scheme: ColorScheme; size: number }) {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef } from 'react';
-import { motionTier, scaledMs } from '@/lib/appearance';
+import { glyphMotion, scaledMs } from '@/lib/appearance';
 import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
 import { shapeFor } from '@/lib/springTiming';
 import { clamp01 } from '@/lib/utils';
@@ -29,8 +29,8 @@ const FILL = { x: 12, y: 13, radius: 15 };
  * `filled` is the style the row asks for: outlined until the row is lit, solid from then on, and
  * fading back to the outline when the row is left — after the fill has finished, if one is still
  * spreading. An arrival landing mid-fill carries on from where the circle is, so a second arrival
- * never snaps the glyph back to rest. Reduced motion keeps the spread and drops its overshoot; the
- * off tier does not move the glyph at all.
+ * never snaps the glyph back to rest. 减弱 and 关闭 play nothing: the glyph takes its row's style as
+ * it is.
  */
 export function ForumGlyph({ filled = false, ...props }: IconProps & { filled?: boolean }) {
   const outlined = useRef<SVGGElement>(null);
@@ -78,7 +78,7 @@ export function ForumGlyph({ filled = false, ...props }: IconProps & { filled?: 
 
     const strike = () => {
       // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (motionTier('feedback') === 'off') return;
+      if (!glyphMotion()) return;
       begin();
       /* The fill is the whole gesture, so it takes the slowest spatial role: long enough to read as
          a spread rather than a blink. */

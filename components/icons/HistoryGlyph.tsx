@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { motionTier, scaledMs } from '@/lib/appearance';
+import { glyphMotion, scaledMs } from '@/lib/appearance';
 import { SHAPE_SPEC, SPRING_MS } from '@/lib/spring';
 import { shapeFor } from '@/lib/springTiming';
 import { clamp01 } from '@/lib/utils';
@@ -35,8 +35,7 @@ const TURN = 360;
  * round, not the clock.
  *
  * An arrival landing mid-gesture carries on round from the angle the ring is at, so a second arrival
- * never snaps it back to rest. Reduced motion keeps the turn and drops its overshoot; the off tier
- * does not move the glyph at all.
+ * never snaps it back to rest. 减弱 and 关闭 play nothing: the glyph takes its row's style as it is.
  */
 export function HistoryGlyph(props: IconProps) {
   const ring = useRef<SVGPathElement>(null);
@@ -76,7 +75,7 @@ export function HistoryGlyph(props: IconProps) {
 
     const strike = () => {
       // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (motionTier('feedback') === 'off') return;
+      if (!glyphMotion()) return;
       const shape = SHAPE_SPEC[shapeFor('slowSpatial', 'feedback')];
       ease = launchedEase(shape, launchFor(shape));
       stepMs = scaledMs(SPRING_MS.slowSpatial, 'feedback');

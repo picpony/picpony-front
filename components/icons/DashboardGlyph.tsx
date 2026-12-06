@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { motionTier, scaledMs } from '@/lib/appearance';
+import { glyphMotion, scaledMs } from '@/lib/appearance';
 import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
 import { shapeFor } from '@/lib/springTiming';
 import { clamp01 } from '@/lib/utils';
@@ -91,8 +91,7 @@ function planesPath(shift: number, fill: number) {
  * then on, and fading back to the outline when the row is left — after the gesture has finished, if
  * one is still running. An arrival landing mid-gesture continues from where the blocks and the fill
  * are, so a second arrival never snaps the glyph back to rest; a solid glyph only replays the trade.
- * Reduced motion keeps every move and drops their overshoot; the off tier does not move the glyph
- * at all.
+ * 减弱 and 关闭 play nothing: the glyph takes its row's style as it is.
  */
 export function DashboardGlyph({ filled = false, ...props }: IconProps & { filled?: boolean }) {
   const frames = useRef<SVGPathElement>(null);
@@ -162,7 +161,7 @@ export function DashboardGlyph({ filled = false, ...props }: IconProps & { fille
 
     const strike = () => {
       // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (motionTier('feedback') === 'off') return;
+      if (!glyphMotion()) return;
       begin();
       swapEase = springEase(SHAPE_SPEC[shapeFor('fastSpatial', 'feedback')]);
       fillEase = springEase(SHAPE_SPEC[shapeFor('defaultSpatial', 'feedback')]);

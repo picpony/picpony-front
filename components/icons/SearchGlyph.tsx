@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
-import { motionTier, scaledMs } from '@/lib/appearance';
+import { useEffect, useId, useRef } from 'react';
+import { glyphMotion, scaledMs } from '@/lib/appearance';
 import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
 import { shapeFor } from '@/lib/springTiming';
 import { useGlyphTrigger } from './rowGlyph';
@@ -39,12 +39,14 @@ const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
  * lift belongs to the row's arrival instead of to the press (`useGlyphTrigger`).
  *
  * A strike landing mid-gesture continues from the angle the glyph is at, so a second one never
- * snaps it back to rest. Reduced motion keeps both moves and drops their overshoot; the off tier
- * does not move the glyph at all.
+ * snaps it back to rest. 减弱 and 关闭 play nothing: the glyph takes its row's style as it is.
  */
 export function SearchGlyph(props: IconProps) {
   const glyph = useRef<SVGGElement>(null);
   const sheen = useRef<SVGRectElement>(null);
+  /* Two of these can be on the page at once — the app bar's and the drawer's — so the clip takes
+     an id of its own. */
+  const clip = `search-glyph-lens-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const strikeRef = useRef<() => void>(() => {});
   useGlyphTrigger(strikeRef, glyph);
 
@@ -84,7 +86,7 @@ export function SearchGlyph(props: IconProps) {
 
     const strike = () => {
       // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (motionTier('feedback') === 'off') return;
+      if (!glyphMotion()) return;
       ease = springEase(SHAPE_SPEC[shapeFor('fastSpatial', 'feedback')]);
       stepMs = scaledMs(SPRING_MS.fastSpatial, 'feedback');
       from = angle;
@@ -107,7 +109,7 @@ export function SearchGlyph(props: IconProps) {
   return (
     <SvgIcon {...props}>
       <defs>
-        <clipPath id="search-glyph-lens">
+        <clipPath id={clip}>
           <circle cx={LENS.x} cy={LENS.y} r={LENS.radius} />
         </clipPath>
       </defs>
@@ -115,7 +117,7 @@ export function SearchGlyph(props: IconProps) {
         <path d={SEARCH_PATH} />
         {/* The clip sits on a group of its own so the window stays on the lens while the bar
             travels through it. */}
-        <g clipPath="url(#search-glyph-lens)">
+        <g clipPath={`url(#${clip})`}>
           <g transform={`rotate(${SHEEN.angle} ${LENS.x} ${LENS.y})`}>
             <rect
               ref={sheen}

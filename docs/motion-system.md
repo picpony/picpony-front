@@ -82,7 +82,7 @@ Use `motionTier(category)`, `motionScale(category)` and their hooks. Pass the sa
 
 ### Reduced and off behaviour
 
-Reduced motion keeps fades, short travel, state layers, ripple and indicators. It removes Hero/container flights, full-window travel, stagger, overshoot, decorative loops and all Lottie playback. On `/about` (`logoNonParallel.json`) and in `AuthModal` (`login.json`), the Lottie illustration renders statically on its last frame without playback when ambient motion is below `standard` (and on `/about` when entrance motion is off); other Lottie call sites keep their static fallbacks.
+Reduced motion keeps fades, short travel, state layers, ripple and indicators. It removes Hero/container flights, full-window travel, stagger, overshoot, decorative loops and all Lottie playback; a navigation glyph's own gesture — a drawer row's arrival drum or the app bar's strike — goes whole as well, so `glyphMotion()` is false at both 减弱 and 关闭 and the glyph takes its row's style without moving. On `/about` (`logoNonParallel.json`) and in `AuthModal` (`login.json`), the Lottie illustration renders statically on its last frame without playback when ambient motion is below `standard` (and on `/about` when entrance motion is off); other Lottie call sites keep their static fallbacks.
 
 Use `TRAVEL_PX.small` / `--motion-travel-small` for the shared 8 px reduced travel. Standard entrance travel uses `TRAVEL_PX.standard`. Reduced spatial springs retain their duration but use the critically damped shape. Skeleton shimmer slows calmly (1.5× cadence) under reduced motion and pauses inside concealed tab panes, `inert` overlays and `hidden` subtrees.
 

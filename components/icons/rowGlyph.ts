@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { glyphMotion } from '@/lib/appearance';
 
 /**
  * A drawer's row tells the glyph inside it whether the row's own destination is the page on screen.
@@ -17,6 +18,11 @@ export const RowGlyphContext = createContext<boolean | null>(null);
  * In a row the gesture starts when the row arrives, and in a layout effect so that it owns the
  * style before the solid-style hook's own effect would snap the glyph solid; a press on the row
  * starts nothing. Outside a row the glyph keeps its click.
+ *
+ * **The tier gate lives here, once, so every icon inherits it.** `glyphMotion()` is false at 减弱
+ * and 关闭, and then neither trigger calls `strike` at all: the glyph arrives in the style its row
+ * asks for, without the drumming. The hook still tracks the arrival, so a tier chosen later does
+ * not leave it thinking it is somewhere else.
  */
 export function useGlyphTrigger(strike: RefObject<() => void>, host: RefObject<Element | null>) {
   const row = useContext(RowGlyphContext);
@@ -25,14 +31,16 @@ export function useGlyphTrigger(strike: RefObject<() => void>, host: RefObject<E
   useLayoutEffect(() => {
     if (row === arrived.current) return;
     arrived.current = row === true;
-    if (row === true) strike.current();
+    if (row === true && glyphMotion()) strike.current();
   }, [row, strike]);
 
   useEffect(() => {
     if (row !== null) return;
     const control = host.current?.closest('a, button');
     if (!control) return;
-    const onClick = () => strike.current();
+    const onClick = () => {
+      if (glyphMotion()) strike.current();
+    };
     control.addEventListener('click', onClick);
     return () => control.removeEventListener('click', onClick);
   }, [row, host, strike]);

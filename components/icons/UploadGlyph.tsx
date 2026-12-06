@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef } from 'react';
-import { motionTier, scaledMs } from '@/lib/appearance';
+import { glyphMotion, scaledMs } from '@/lib/appearance';
 import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
 import { shapeFor } from '@/lib/springTiming';
 import { clamp01 } from '@/lib/utils';
@@ -56,8 +56,8 @@ function hollowPath(radius: number) {
  * `filled` is the style the row asks for: outlined until the row is the page on screen, solid from
  * then on, and fading back to the outline when the row is left — after the gesture has finished, if
  * one is still running. An arrival landing mid-gesture continues from where the arrow and the fill
- * are, so a second arrival never snaps the glyph back to rest. Reduced motion keeps every move and
- * drops their overshoot; the off tier does not move the glyph at all.
+ * are, so a second arrival never snaps the glyph back to rest. 减弱 and 关闭 play nothing: the glyph
+ * takes its row's style as it is.
  */
 export function UploadGlyph({ filled = false, ...props }: IconProps & { filled?: boolean }) {
   const ink = useRef<SVGPathElement>(null);
@@ -169,7 +169,7 @@ export function UploadGlyph({ filled = false, ...props }: IconProps & { filled?:
 
     const strike = () => {
       // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (motionTier('feedback') === 'off') return;
+      if (!glyphMotion()) return;
       begin();
       fly = springEase(SHAPE_SPEC[shapeFor('fastSpatial', 'feedback')]);
       back = springEase(SHAPE_SPEC[shapeFor('fastSpatial', 'feedback')]);

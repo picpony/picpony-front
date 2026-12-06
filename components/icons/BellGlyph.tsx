@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef } from 'react';
-import { motionScale, motionTier, scaledMs } from '@/lib/appearance';
+import { glyphMotion, motionScale, scaledMs } from '@/lib/appearance';
 import {
   BELL_SPRING,
   COMPONENT_SPRING_MS,
@@ -76,9 +76,9 @@ function swingAt(spec: SpringSpec, from: number, launch: number, seconds: number
  * pose is written as SVG attributes on a frame clock, because a spring's ring-down has no
  * two-keyframe form to hand a CSS transition.
  *
- * Reduced motion keeps the strike and loses the ringing — the same critically damped substitution
- * every spatial spring makes under that tier, one tilt out and back — and the fill spreads without
- * overshoot. The off tier does not move the glyph at all.
+ * 减弱 and 关闭 play nothing — `glyphMotion()` is checked at the strike and at the arrival alike —
+ * so the bell is drawn in the style its row asks for, and an outline becomes solid as a commit
+ * rather than as a spread.
  */
 export function BellGlyph({ filled = true, className, ...props }: IconProps & { filled?: boolean }) {
   const bell = useRef<SVGGElement>(null);
@@ -160,10 +160,9 @@ export function BellGlyph({ filled = true, className, ...props }: IconProps & { 
 
     const strike = () => {
       // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      const tier = motionTier('feedback');
-      if (tier === 'off') return;
+      if (!glyphMotion()) return;
       begin();
-      spec = tier === 'reduced' ? { ...BELL_SPRING, damping: 1 } : BELL_SPRING;
+      spec = BELL_SPRING;
       ring = springDuration(spec);
       scale = motionScale('feedback');
       from.bell = pose.bell;

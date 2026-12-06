@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef } from 'react';
-import { motionTier, scaledMs } from '@/lib/appearance';
+import { glyphMotion, scaledMs } from '@/lib/appearance';
 import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
 import { shapeFor } from '@/lib/springTiming';
 import { clamp01 } from '@/lib/utils';
@@ -32,8 +32,8 @@ const FILL = { x: 12, y: 14, radius: 14 };
  *
  * `filled` is the style the row asks for: outlined until the row is the page on screen, solid from
  * then on, and fading back to the outline when the row is left — after the fill has finished, if one
- * is still spreading. A solid glyph has nothing left to fill. Reduced motion keeps the spread and
- * drops its overshoot; the off tier does not move the glyph at all.
+ * is still spreading. A solid glyph has nothing left to fill. 减弱 and 关闭 play nothing: the glyph
+ * takes its row's style as it is.
  */
 export function TasksGlyph({ filled = false, ...props }: IconProps & { filled?: boolean }) {
   const outlined = useRef<SVGGElement>(null);
@@ -81,7 +81,7 @@ export function TasksGlyph({ filled = false, ...props }: IconProps & { filled?: 
 
     const strike = () => {
       // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (motionTier('feedback') === 'off') return;
+      if (!glyphMotion()) return;
       begin();
       fill = springEase(SHAPE_SPEC[shapeFor('defaultSpatial', 'feedback')]);
       fillMs = scaledMs(SPRING_MS.defaultSpatial, 'feedback');

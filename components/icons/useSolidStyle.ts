@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { motionTier, scaledMs } from '@/lib/appearance';
+import { glyphMotion, scaledMs } from '@/lib/appearance';
 import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
 import { shapeFor } from '@/lib/springTiming';
 import { clamp01 } from '@/lib/utils';
@@ -20,6 +20,9 @@ import { clamp01 } from '@/lib/utils';
  * the fill has reached; it is called with `true` when a fade begins and `false` when one is cut
  * short. `onFade` is handed the solid amount on every frame of a fade, for the glyphs whose two
  * styles differ in more than the fill — so nothing snaps when the fade hands the markup back.
+ *
+ * At 减弱 and 关闭 there is no fade either (`glyphMotion`): the solid is dropped in one commit and
+ * the markup's own style is the row's, as it would be on first paint.
  */
 export function useSolidStyle(
   filled: boolean,
@@ -71,8 +74,8 @@ export function useSolidStyle(
 
   const fadeOut = useCallback(() => {
     if (fading.current || !solidNow.current) return;
-    if (motionTier('feedback') === 'off') {
-      /* Nothing moves at this tier, so the style is the row's at once. */
+    if (!glyphMotion()) {
+      /* 减弱 and 关闭 carry no gesture and no fade, so the style is the row's at once. */
       show(false);
       return;
     }
