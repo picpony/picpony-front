@@ -1,0 +1,73 @@
+/* Two four-pointed sparkles for 彩彩 AI's "working" strip: a large star bottom-left and a small
+   one top-right. One loop is a single hand-off — the large star turns 90° into the small slot
+   while shrinking, the small star turns another 90° towards the top-right corner and fades out,
+   and a new large star spins into the vacated bottom-left slot — followed by a 1 s hold on the
+   settled two-star pose.
+
+   Each star's track therefore spans three loops (arrive, travel, leave), with the same hold
+   between them, and the three instances sit one loop apart, so every loop plays the hand-off
+   exactly once and the large slot is still handed over seamlessly (a star rotated 90° is the
+   same star). */
+.root {
+  /* One loop = 0.7 s of motion + 1 s hold; a star's track is three loops. The keyframe
+     percentages below are derived from this ratio, so change both together. */
+  --star-cycle: 5.1s;
+}
+
+.star {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  animation: star-cycle var(--star-cycle) infinite both;
+  will-change: transform, opacity;
+}
+
+.star:nth-child(2) {
+  animation-delay: calc(var(--star-cycle) / -3);
+}
+
+.star:nth-child(3) {
+  animation-delay: calc(var(--star-cycle) / -3 * 2);
+}
+
+.paused .star {
+  animation-play-state: paused;
+}
+
+/* Indeterminate progress slows rather than freezing under the off tier
+   (docs/motion-system.md#reduced-and-off-behaviour); scaling the track keeps the motion/hold
+   ratio the keyframes assume. The reduced tier keeps the cadence and loses only the overshoot,
+   which the root spring tokens already swap for the damped shape. */
+:global(html[data-motion='off']) .root,
+:global(html[data-motion='custom'][data-motion-feedback='off']) .root {
+  --star-cycle: 10.2s;
+}
+
+@keyframes star-cycle {
+  /* Arriving in the large bottom-left slot. */
+  0% {
+    transform: translate(-16%, 12%) rotate(-90deg) scale(0.2);
+    opacity: 0;
+    animation-timing-function: var(--ease-spring-fast-spatial);
+  }
+  /* Settled in the large slot, held through the pause. */
+  13.7255%,
+  33.3333% {
+    transform: translate(-16%, 12%) rotate(0deg) scale(1);
+    opacity: 1;
+    animation-timing-function: var(--ease-spring-fast-spatial);
+  }
+  /* Turned 90° into the small top-right slot, held through the pause. */
+  47.0588%,
+  66.6667% {
+    transform: translate(22%, -20%) rotate(90deg) scale(0.52);
+    opacity: 1;
+    animation-timing-function: var(--ease-spring-effects);
+  }
+  /* Turned another 90° on towards the top-right corner, gone and staying gone. */
+  80.3922%,
+  100% {
+    transform: translate(40%, -40%) rotate(180deg) scale(0.2);
+    opacity: 0;
+  }
+}

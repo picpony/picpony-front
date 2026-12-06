@@ -144,7 +144,7 @@ Between `首页` and `论坛`, `SidebarContentFilter` docks a quiet tonal sub-sh
 
 Icon-only rows retain the leading icon position, use 16 dp trailing padding and omit the label gap. Unread badges sit at the indicator's upper trailing edge. The account block uses 8 dp symmetric padding in the icon rail, keeping its 40 dp avatar centred.
 
-During navigation, an icon-only row replaces its 24 dp glyph with a progress ring and omits the trailing `正在打开` indicator. The original glyph returns when navigation settles. Expanded desktop and phone rows retain the trailing progress ring and text.
+During navigation, an icon-only row replaces its 24 dp glyph with a progress ring and omits the trailing `正在打开` indicator. The original glyph returns when navigation settles. The glyph stays mounted behind the ring — hidden, not unmounted — because its gesture belongs to the row's arrival ([Component motion](../motion.md#controls-and-feedback)). Expanded desktop and phone rows retain the trailing progress ring and text.
 
 The account block is a separate 64 dp surface with 16 dp corners, a 40 dp avatar and `title-s` name. Its leading content aligns with navigation; it does not take the selected row's fill.
 
