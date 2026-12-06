@@ -3,12 +3,29 @@ import { useMotionScale, useMotionTier } from '@/lib/appearance';
 import { sampledTrack } from '@/lib/sampledAnimation';
 import { clamp, clamp01 } from '@/lib/utils';
 import { sliderPose, type SliderSize } from './paint';
-import { solveRangeLegs, solveSliderLeg, type SliderLeg } from './spring';
+import { solveRangeLegs, solveSliderLeg, stepDragFollow, type SliderLeg } from './spring';
+
+export type SliderMotionKind = 'jump' | 'drag';
 
 interface ActiveChannel {
   leg: SliderLeg;
   animation: Animation;
+  startedAt: number;
 }
+
+interface ActiveDrag {
+  rafId: number;
+  lastTime: number;
+  startX: number;
+  endX: number;
+  targetStart: number;
+  targetEnd: number;
+  range: boolean;
+  size: SliderSize;
+  scale: number;
+}
+
+const DRAG_SETTLE_EPS = 0.0004;
 
 function readCurrentTimeMs(animation: Animation): number {
   const time = animation.currentTime;
@@ -20,13 +37,27 @@ function readCurrentTimeMs(animation: Animation): number {
   return 0;
 }
 
+function readElapsedMs(channel: ActiveChannel): number {
+  const { animation, startedAt } = channel;
+  const state = animation.playState;
+  if (state === 'paused') return readCurrentTimeMs(animation);
+  if (state === 'running') {
+    const current = readCurrentTimeMs(animation);
+    if (animation.startTime !== null && current > 0) return current;
+    // WAAPI stays pending (`startTime === null`, `currentTime === 0`) until the next vsync;
+    // fall back to wall clock so rapid retargets never stall at `t = 0`.
+    return Math.max(0, performance.now() - startedAt);
+  }
+  return 0;
+}
+
 function sampleChannel(channel: ActiveChannel | null, fallback: number): { x: number; v: number } {
   if (!channel) return { x: fallback, v: 0 };
   const { leg, animation } = channel;
   const state = animation.playState;
   if (state === 'finished') return { x: leg.target, v: 0 };
   if (state !== 'running' && state !== 'paused') return { x: fallback, v: 0 };
-  const tSec = clamp(readCurrentTimeMs(animation) / 1000, 0, leg.durationSec);
+  const tSec = clamp(readElapsedMs(channel) / 1000, 0, leg.durationSec);
   if (tSec >= leg.durationSec) return { x: leg.target, v: 0 };
   return {
     x: leg.paintedAt(tSec),
@@ -66,9 +97,13 @@ function playCombinedActiveTrack(
 }
 
 /**
- * Pointer-driven slider paint on `feedback`'s `fastSpatial` spring: animates both track clicks and
- * drags smoothly with velocity continuity and boundary-safe damping (no wall collision or recoil at
- * `0` / `1` or between range handles), while keyboard and external value updates stay immediate.
+ * Pointer-driven slider paint on `feedback`:
+ * - Track clicks and discrete node jumps run on one unified critically damped spring
+ *   (`SPRINGS.defaultEffects`, `212 ms`) across the entire rail so interior, near-edge,
+ *   endpoints and sibling arrivals feel identical with zero edge recoil.
+ * - High-frequency continuous drags run on a 1-frame refresh-rate-independent rAF follower
+ *   so 125–1000 Hz pointer streams stay smoothly locked to the cursor with instant reversal.
+ * - Keyboard, external updates and the `off` tier remain immediate.
  * See docs/motion.md#controls-and-feedback and docs/design/layout.md#slider.
  */
 export function useSliderPaint(
@@ -85,58 +120,176 @@ export function useSliderPaint(
   const inactiveStartRef = useRef<HTMLSpanElement>(null);
   const animations = useRef<Animation[]>([]);
   const channels = useRef<{ start: ActiveChannel | null; end: ActiveChannel | null }>({ start: null, end: null });
-  const lastTarget = useRef<[number, number]>([fraction, endFraction ?? fraction]);
-  const motionArmed = useRef(false);
+  const dragRef = useRef<ActiveDrag | null>(null);
+  const lastTarget = useRef<{ start: number; end: number; range: boolean; size: SliderSize }>({
+    start: fraction,
+    end: endFraction ?? fraction,
+    range: endFraction !== undefined,
+    size,
+  });
+  const motionArmed = useRef<SliderMotionKind | null>(null);
   const tier = useMotionTier('feedback');
   const scale = useMotionScale('feedback');
 
-  const stop = useCallback(() => {
+  const writeDomPose = useCallback((startX: number, endX: number, range: boolean, targetSize: SliderSize) => {
+    const nextPose = sliderPose(startX, range ? endX : undefined, targetSize);
+    if (positionRef.current) positionRef.current.style.transform = nextPose.transform;
+    if (activeRef.current) activeRef.current.style.clipPath = nextPose.active;
+    if (inactiveRef.current) inactiveRef.current.style.clipPath = nextPose.inactive;
+    if (range) {
+      if (endPositionRef.current) endPositionRef.current.style.transform = nextPose.endTransform;
+      if (inactiveStartRef.current) inactiveStartRef.current.style.clipPath = nextPose.inactiveStart;
+    }
+  }, []);
+
+  const cancelWaapi = useCallback(() => {
     for (const animation of animations.current) animation.cancel();
     animations.current = [];
     channels.current = { start: null, end: null };
   }, []);
 
-  const armMotion = useCallback(() => {
-    motionArmed.current = true;
+  const cancelDrag = useCallback(
+    (restoreDom: boolean) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      cancelAnimationFrame(drag.rafId);
+      dragRef.current = null;
+      if (restoreDom) {
+        const last = lastTarget.current;
+        writeDomPose(last.start, last.end, last.range, last.size);
+      }
+    },
+    [writeDomPose],
+  );
+
+  const stop = useCallback(() => {
+    cancelWaapi();
+    cancelDrag(true);
+  }, [cancelWaapi, cancelDrag]);
+
+  const armMotion = useCallback((kind: SliderMotionKind = 'jump') => {
+    motionArmed.current = kind;
   }, []);
 
   const disarmMotion = useCallback(() => {
-    motionArmed.current = false;
+    motionArmed.current = null;
   }, []);
 
   const cancelMotion = useCallback(() => {
-    motionArmed.current = false;
+    motionArmed.current = null;
     stop();
   }, [stop]);
 
-  // Cancel running WAAPI tracks only on unmount so mid-flight retargets can read `currentTime` first.
-  useLayoutEffect(() => stop, [stop]);
+  // Cancel running WAAPI/rAF work only on unmount so mid-flight retargets can sample live state first.
+  useLayoutEffect(
+    () => () => {
+      cancelWaapi();
+      cancelDrag(false);
+    },
+    [cancelWaapi, cancelDrag],
+  );
 
   useLayoutEffect(() => {
-    const armed = motionArmed.current;
-    motionArmed.current = false;
-    const [prevStart, prevEnd] = lastTarget.current;
+    const kind = motionArmed.current;
+    motionArmed.current = null;
+    const prev = lastTarget.current;
+    const range = endFraction !== undefined;
     const targetEnd = endFraction ?? fraction;
-    const liveStart = sampleChannel(channels.current.start, prevStart);
-    const liveEnd = sampleChannel(channels.current.end, prevEnd);
-    lastTarget.current = [fraction, targetEnd];
+    lastTarget.current = { start: fraction, end: targetEnd, range, size };
 
-    stop();
+    const activeDrag = dragRef.current;
+    const liveStart = activeDrag ? { x: activeDrag.startX, v: 0 } : sampleChannel(channels.current.start, prev.start);
+    const liveEnd = activeDrag ? { x: activeDrag.endX, v: 0 } : sampleChannel(channels.current.end, prev.end);
 
     const position = positionRef.current;
     const active = activeRef.current;
     const inactive = inactiveRef.current;
-    if (disabled || tier === 'off' || !armed || !position || !active || !inactive) return;
+    if (disabled || tier === 'off' || !kind || !position || !active || !inactive) {
+      cancelWaapi();
+      cancelDrag(true);
+      return;
+    }
 
-    const range = endFraction !== undefined;
+    if (range && (!endPositionRef.current || !inactiveStartRef.current)) {
+      cancelWaapi();
+      cancelDrag(true);
+      return;
+    }
+
+    // Continuous pointer drag: keep one rAF loop smoothly following live targets without WAAPI pending stalls.
+    if (kind === 'drag') {
+      cancelWaapi();
+      if (activeDrag) {
+        activeDrag.targetStart = fraction;
+        activeDrag.targetEnd = targetEnd;
+        activeDrag.range = range;
+        activeDrag.size = size;
+        activeDrag.scale = scale;
+        // Re-apply painted pose synchronously before paint so React's style commit never flashes ahead.
+        writeDomPose(activeDrag.startX, activeDrag.endX, range, size);
+        return;
+      }
+
+      const startX = clamp01(liveStart.x);
+      const endX = range ? clamp(liveEnd.x, startX, 1) : startX;
+      if (Math.abs(fraction - startX) < DRAG_SETTLE_EPS && (!range || Math.abs(targetEnd - endX) < DRAG_SETTLE_EPS)) {
+        writeDomPose(fraction, targetEnd, range, size);
+        return;
+      }
+
+      const drag: ActiveDrag = {
+        rafId: 0,
+        lastTime: performance.now(),
+        startX,
+        endX,
+        targetStart: fraction,
+        targetEnd,
+        range,
+        size,
+        scale,
+      };
+      dragRef.current = drag;
+      writeDomPose(startX, endX, range, size);
+
+      const tick = () => {
+        if (dragRef.current !== drag) return;
+        const now = performance.now();
+        const dtSec = Math.max(0, (now - drag.lastTime) / 1000);
+        drag.lastTime = now;
+        drag.startX = stepDragFollow(drag.startX, drag.targetStart, dtSec, drag.scale);
+        if (drag.range) {
+          drag.endX = stepDragFollow(drag.endX, drag.targetEnd, dtSec, drag.scale);
+          if (drag.startX > drag.endX) {
+            const mid = (drag.startX + drag.endX) / 2;
+            drag.startX = mid;
+            drag.endX = mid;
+          }
+        }
+        const startDone = Math.abs(drag.targetStart - drag.startX) < DRAG_SETTLE_EPS;
+        const endDone = !drag.range || Math.abs(drag.targetEnd - drag.endX) < DRAG_SETTLE_EPS;
+        if (startDone && endDone) {
+          dragRef.current = null;
+          writeDomPose(drag.targetStart, drag.targetEnd, drag.range, drag.size);
+          return;
+        }
+        writeDomPose(drag.startX, drag.endX, drag.range, drag.size);
+        drag.rafId = requestAnimationFrame(tick);
+      };
+
+      drag.rafId = requestAnimationFrame(tick);
+      return;
+    }
+
+    // Track clicks and discrete node jumps: unified critically damped WAAPI spring.
+    cancelWaapi();
+    cancelDrag(true);
+
+    const startedAt = performance.now();
     if (!range) {
       const leg = solveSliderLeg({
         from: liveStart.x,
         v0: liveStart.v,
         target: fraction,
-        lo: 0,
-        hi: 1,
-        tier,
         scale,
       });
       if (!leg) return;
@@ -146,18 +299,15 @@ export function useSliderPaint(
         [inactive, (f) => ({ clipPath: sliderPose(f, undefined, size).inactive })],
       ]);
       animations.current = runs;
-      channels.current = { start: { leg, animation: runs[0]! }, end: null };
+      channels.current = { start: { leg, animation: runs[0]!, startedAt }, end: null };
       return;
     }
 
-    const endPosition = endPositionRef.current;
-    const inactiveStart = inactiveStartRef.current;
-    if (!endPosition || !inactiveStart) return;
-
+    const endPosition = endPositionRef.current!;
+    const inactiveStart = inactiveStartRef.current!;
     const { start: startLeg, end: endLeg } = solveRangeLegs({
       start: { from: liveStart.x, v0: liveStart.v, target: fraction },
       end: { from: liveEnd.x, v0: liveEnd.v, target: endFraction },
-      tier,
       scale,
     });
     if (!startLeg && !endLeg) return;
@@ -173,7 +323,7 @@ export function useSliderPaint(
         [active, (f) => ({ clipPath: sliderPose(f, endFraction, size).active })],
       ]);
       runs.push(...channelRuns);
-      startChannel = { leg: startLeg, animation: channelRuns[0]! };
+      startChannel = { leg: startLeg, animation: channelRuns[0]!, startedAt };
     } else if (!startLeg && endLeg) {
       const channelRuns = playSingleChannel(endLeg, [
         [endPosition, (f) => ({ transform: sliderPose(fraction, f, size).endTransform })],
@@ -181,7 +331,7 @@ export function useSliderPaint(
         [active, (f) => ({ clipPath: sliderPose(fraction, f, size).active })],
       ]);
       runs.push(...channelRuns);
-      endChannel = { leg: endLeg, animation: channelRuns[0]! };
+      endChannel = { leg: endLeg, animation: channelRuns[0]!, startedAt };
     } else if (startLeg && endLeg) {
       const startRuns = playSingleChannel(startLeg, [
         [position, (f) => ({ transform: sliderPose(f, endFraction, size).transform })],
@@ -193,13 +343,13 @@ export function useSliderPaint(
       ]);
       const activeRun = playCombinedActiveTrack(active, startLeg, endLeg, size);
       runs.push(...startRuns, ...endRuns, activeRun);
-      startChannel = { leg: startLeg, animation: startRuns[0]! };
-      endChannel = { leg: endLeg, animation: endRuns[0]! };
+      startChannel = { leg: startLeg, animation: startRuns[0]!, startedAt };
+      endChannel = { leg: endLeg, animation: endRuns[0]!, startedAt };
     }
 
     animations.current = runs;
     channels.current = { start: startChannel, end: endChannel };
-  }, [fraction, endFraction, disabled, tier, scale, stop, size]);
+  }, [fraction, endFraction, disabled, tier, scale, size, cancelWaapi, cancelDrag, writeDomPose]);
 
   return {
     railRef,

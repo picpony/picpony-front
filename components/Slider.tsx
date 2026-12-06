@@ -11,6 +11,7 @@ import {
   SliderTrack,
   type SliderSize,
 } from '@/components/slider/paint';
+import { DISCRETE_STEP_FRACTION } from '@/components/slider/spring';
 import { useSliderPaint } from '@/components/slider/useSliderPaint';
 
 interface SliderProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'onChange' | 'size'> {
@@ -32,6 +33,7 @@ interface SliderProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'
 }
 
 const MAX_DISCRETE_TICKS = 12;
+const DRAG_SLOP_PX = 2;
 
 function discreteTicks(min: number, max: number, step: number): { active: number[]; inactive: number[] } | null {
   if (!(step > 0 && max > min)) return null;
@@ -50,9 +52,10 @@ function discreteTicks(min: number, max: number, step: number): { active: number
 
 /**
  * Native range semantics with M3 Expressive paint. Press/focus changes only the
- * handle's ink; its layout and the native grab target stay fixed. Pointer track
- * selection and dragging animate smoothly with boundary-safe spring physics,
- * while keyboard and external updates remain immediate.
+ * handle's ink; its layout and the native grab target stay fixed. Track clicks
+ * and discrete node drags share one unified critically damped spring, continuous
+ * drags follow tightly via a 1-frame rAF smoother, and keyboard/external updates
+ * stay immediate.
  * Geometry, source references and motion: docs/design/layout.md#slider.
  */
 export default function Slider({
@@ -78,11 +81,12 @@ export default function Slider({
   ...rest
 }: SliderProps) {
   const generatedId = useId();
-  const pointerId = useRef<number | null>(null);
+  const pointer = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
   const recentRelease = useRef(false);
   const releaseTimer = useRef<number | null>(null);
   const fraction = max > min ? clamp01((value - min) / (max - min)) : 0;
   const stopTicks = ticks ? discreteTicks(min, max, step) : null;
+  const isDiscrete = Boolean(stopTicks) || (max > min && step > 0 && step / (max - min) >= DISCRETE_STEP_FRACTION);
   const { railRef, positionRef, activeRef, inactiveRef, armMotion, disarmMotion, cancelMotion, pose } = useSliderPaint(
     fraction,
     disabled,
@@ -101,8 +105,8 @@ export default function Slider({
   useEffect(() => clearRecentRelease, []);
 
   function endPointer(event: PointerEvent<HTMLInputElement>, cancel: boolean) {
-    if (pointerId.current !== event.pointerId) return;
-    pointerId.current = null;
+    if (pointer.current?.id !== event.pointerId) return;
+    pointer.current = null;
     if (cancel) {
       clearRecentRelease();
       cancelMotion();
@@ -142,8 +146,9 @@ export default function Slider({
         aria-valuetext={valueText?.(value)}
         onChange={(event) => {
           const next = Number(event.target.value);
-          if (!disabled && next !== value && (pointerId.current !== null || recentRelease.current)) {
-            armMotion();
+          if (!disabled && next !== value && (pointer.current !== null || recentRelease.current)) {
+            const dragging = Boolean(pointer.current?.moved);
+            armMotion(dragging && !isDiscrete ? 'drag' : 'jump');
           }
           onValueChange(next);
         }}
@@ -151,10 +156,19 @@ export default function Slider({
           onPointerDown?.(event);
           if (event.defaultPrevented || disabled || !event.isPrimary || event.button !== 0) return;
           clearRecentRelease();
-          pointerId.current = event.pointerId;
+          pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
           event.currentTarget.setPointerCapture(event.pointerId);
         }}
         onPointerMove={(event) => {
+          const held = pointer.current;
+          if (
+            held &&
+            held.id === event.pointerId &&
+            !held.moved &&
+            (Math.abs(event.clientX - held.x) >= DRAG_SLOP_PX || Math.abs(event.clientY - held.y) >= DRAG_SLOP_PX)
+          ) {
+            held.moved = true;
+          }
           onPointerMove?.(event);
         }}
         onPointerUp={(event) => {
@@ -177,7 +191,7 @@ export default function Slider({
           }
         }}
         onBlur={(event) => {
-          pointerId.current = null;
+          pointer.current = null;
           clearRecentRelease();
           cancelMotion();
           onBlur?.(event);

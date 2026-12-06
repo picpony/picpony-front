@@ -20,7 +20,8 @@ import {
   type RangeHandle,
   type RangeValue,
 } from '@/components/slider/range';
-import { useSliderPaint } from '@/components/slider/useSliderPaint';
+import { DISCRETE_STEP_FRACTION } from '@/components/slider/spring';
+import { useSliderPaint, type SliderMotionKind } from '@/components/slider/useSliderPaint';
 
 export type RangeSliderValue = RangeValue;
 
@@ -112,6 +113,7 @@ export default function RangeSlider({
   const fraction = (number: number) => (upper > min ? clamp01((number - min) / (upper - min)) : 0);
   const startFraction = fraction(shown.start);
   const endFraction = fraction(shown.end);
+  const isDiscrete = upper > min && increment / (upper - min) >= DISCRETE_STEP_FRACTION;
   const {
     railRef,
     positionRef,
@@ -125,9 +127,9 @@ export default function RangeSlider({
   } = useSliderPaint(startFraction, disabled, endFraction);
 
   const apply = useCallback(
-    (next: RangeValue, animate = false) => {
+    (next: RangeValue, motionKind: SliderMotionKind | null = null) => {
       if (sameRange(draftRef.current, next)) return;
-      if (animate) armMotion();
+      if (motionKind) armMotion(motionKind);
       draftRef.current = next;
       setState((previous) => ({ ...previous, draft: next }));
       onValueChange?.(next);
@@ -169,9 +171,9 @@ export default function RangeSlider({
   }, []);
 
   const moveHandle = useCallback(
-    (handle: RangeHandle, number: number, animate = false) => {
+    (handle: RangeHandle, number: number, motionKind: SliderMotionKind | null = null) => {
       const moved = moveRangeHandle(draftRef.current, handle, snapRangeValue(number, min, upper, increment));
-      apply(moved.value, animate);
+      apply(moved.value, motionKind);
       if (moved.handle !== handle) {
         if (pointer.current) {
           pointer.current.handle = moved.handle;
@@ -262,7 +264,7 @@ export default function RangeSlider({
     setFocusVisible(null);
     setDragging(handle);
     event.currentTarget.setPointerCapture(event.pointerId);
-    if (!onThumb) moveHandle(handle, index, true);
+    if (!onThumb) moveHandle(handle, index, 'jump');
   }
 
   function onPointerMove(event: PointerEvent<HTMLDivElement>) {
@@ -271,7 +273,7 @@ export default function RangeSlider({
     held.x = event.clientX;
     held.y = event.clientY;
     const index = indexAt(event.clientX - held.grabOffset);
-    if (index !== null) moveHandle(held.handle, index, true);
+    if (index !== null) moveHandle(held.handle, index, isDiscrete ? 'jump' : 'drag');
   }
 
   function onPointerUp(event: PointerEvent<HTMLDivElement>) {

@@ -484,6 +484,9 @@ function rangeFixture() {
       SliderRail: {},
       SliderTrack: {},
     },
+    '@/components/slider/spring': {
+      DISCRETE_STEP_FRACTION: 0.05,
+    },
     '@/components/slider/useSliderPaint': {
       useSliderPaint: () => ({
         railRef: paintRef,

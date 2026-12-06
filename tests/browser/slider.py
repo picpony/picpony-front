@@ -232,42 +232,49 @@ def main():
                 assert len(read(slider)['runs']) == 3
                 before_drag = freeze(slider, 0.12)
                 page.mouse.move(*point(slider, 0.55))
-                after_drag = freeze(slider, 0)
-                assert len(after_drag['runs']) == 3 and abs(before_drag['x'] - after_drag['x']) < 0.1, (
-                    before_drag,
-                    after_drag,
-                )
-                for fraction in (0.35, 1.15, -0.15):
-                    prev_drag = freeze(slider, 0.15)
-                    page.mouse.move(*point(slider, fraction))
-                    next_drag = freeze(slider, 0)
-                    assert len(next_drag['runs']) == 3, next_drag
-                    assert abs(prev_drag['x'] - next_drag['x']) < 0.1, (prev_drag, next_drag)
-                    mid_drag = freeze(slider, 0.4)
-                    assert -0.0001 <= mid_drag['fraction'] <= 1.0001, mid_drag
-                    assert abs(mid_drag['activeFraction'] - mid_drag['fraction']) < 0.001, mid_drag
-                    assert abs(mid_drag['inactiveFraction'] - mid_drag['fraction']) < 0.001, mid_drag
+                # Drag handoff preserves live painted position (no teleport to 0.55) and glides smoothly via rAF.
+                after_drag = read(slider)
+                assert before_drag['fraction'] - 0.001 <= after_drag['fraction'] < 0.52, (before_drag, after_drag)
+                assert abs(after_drag['activeFraction'] - after_drag['fraction']) < 0.002, after_drag
+                assert abs(after_drag['inactiveFraction'] - after_drag['fraction']) < 0.002, after_drag
+                page.wait_for_timeout(140)
+                aligned(read(slider))
+
+                # High-frequency continuous left-right scrubbing (166Hz mouse moves): must never stall at t=0
+                # and must track tightly with synced active/inactive clips across reversals.
+                scrub_targets = [0.25 + 0.05 * i for i in range(13)] + [0.85 - 0.05 * i for i in range(13)]
+                max_scrub_lag = 0.0
+                for target_f in scrub_targets:
+                    page.mouse.move(*point(slider, target_f))
+                    page.wait_for_timeout(6)
+                    cur = read(slider)
+                    assert -0.0001 <= cur['fraction'] <= 1.0001, cur
+                    assert abs(cur['activeFraction'] - cur['fraction']) < 0.002, cur
+                    assert abs(cur['inactiveFraction'] - cur['fraction']) < 0.002, cur
+                    max_scrub_lag = max(max_scrub_lag, abs(cur['fraction'] - target_f))
+                assert max_scrub_lag < 0.25, f'continuous scrub lagged too far behind pointer: {max_scrub_lag}'
+                for target_f in (1.15, -0.15):
+                    page.mouse.move(*point(slider, target_f))
+                    page.wait_for_timeout(120)
+                    aligned(read(slider))
                 page.mouse.up()
                 settle(slider)
                 state = read(slider)
                 assert state['value'] == 0.01 and abs(state['ink'] - 4) < 0.01, state
                 aligned(state)
 
-                for start_frac, end_frac in ((0.25, 1), (0.75, 0), (0, 1), (1, 0)):
+                # Interior, near-edge and endpoint clicks share identical unified critically damped duration and monotonicity.
+                jump_durations = []
+                for start_frac, end_frac in ((0.0, 0.5), (0.0, 0.96), (0.25, 1), (0.75, 0), (0, 1), (1, 0)):
                     page.mouse.click(*point(slider, start_frac))
                     settle(slider)
                     page.mouse.click(*point(slider, end_frac))
-                    assert len(read(slider)['runs']) == 3
+                    runs = read(slider)['runs']
+                    assert len(runs) == 3, runs
+                    jump_durations.append(runs[0]['duration'])
                     assert_monotone_frames(slider, 1 if end_frac > start_frac else -1)
                     settle(slider)
-
-                # Near-endpoint clicks damp smoothly so overshoot stays inside [0, 1] without pinning at the wall.
-                reset(slider)
-                page.mouse.click(*point(slider, 0.96))
-                near_frames = [freeze(slider, i / 40) for i in range(41)]
-                assert all(-0.0001 <= f['fraction'] <= 1.0001 for f in near_frames), near_frames
-                assert sum(1 for f in near_frames if f['fraction'] > 0.999) <= 4, near_frames
-                settle(slider)
+                assert max(jump_durations) - min(jump_durations) < 1, jump_durations
 
                 pending = []
                 page.route('**/api/search/api/reverse-search', lambda route: pending.append(route))
@@ -318,14 +325,15 @@ def main():
                 x, y = point(slider, 0.35)
                 cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': x, 'y': y, 'id': 1}]})
                 moving = read(slider)
-                assert len(moving['runs']) == 3 and -0.0001 <= moving['fraction'] <= 1.0001, moving
+                assert -0.0001 <= moving['fraction'] <= 1.0001, moving
                 cdp.send('Input.dispatchTouchEvent', {'type': 'touchCancel', 'touchPoints': []})
                 page.wait_for_timeout(50)
                 finish_ink(slider)
                 state = read(slider)
                 assert abs(state['ink'] - 4) < 0.01 and not state['runs'], state
+                aligned(state)
                 page.touchscreen.tap(*point(slider, 0.9))
-                assert read(slider)['runs']
+                assert len(read(slider)['runs']) == 3
                 settle(slider)
                 page.screenshot(path=str(output / 'touch.png'))
                 print('ok slider touch tap, drag, cancellation and next gesture', flush=True)
@@ -411,14 +419,27 @@ def main():
                 assert_monotone_frames(slider, 1)
                 settle(slider)
 
-                # Clicking the interior middle stop retains expressive fastSpatial overshoot inside [0, 1].
+                # Clicking the interior middle stop shares the exact same unified critically damped curve as the ends.
                 page.mouse.click(*point(slider, 0.5))
-                assert read(slider)['value'] == 1 and len(read(slider)['runs']) == 3
-                center_frames = [freeze(slider, i / 40) for i in range(41)]
-                assert min(f['fraction'] for f in center_frames) < 0.48, center_frames
-                assert all(-0.0001 <= f['fraction'] <= 1.0001 for f in center_frames), center_frames
+                center_runs = read(slider)['runs']
+                assert read(slider)['value'] == 1 and len(center_runs) == 3
+                assert_monotone_frames(slider, -1)
                 settle(slider)
-                print('ok discrete ticked slider drag continuity, monotone endpoints and interior spring', flush=True)
+
+                # Reversing mid-flight during discrete drag pivots immediately without wrong-way drift.
+                page.mouse.move(*point(slider, 0))
+                page.mouse.click(*point(slider, 0))
+                settle(slider)
+                page.mouse.move(*point(slider, 0))
+                page.mouse.down()
+                page.mouse.move(*point(slider, 0.5))
+                rev_before = freeze(slider, 0.25)
+                page.mouse.move(*point(slider, 0))
+                rev_frames = assert_monotone_frames(slider, -1)
+                assert abs(rev_before['x'] - rev_frames[0]['x']) < 0.15, (rev_before, rev_frames[0])
+                page.mouse.up()
+                settle(slider)
+                print('ok discrete ticked slider drag continuity, instant reversal and unified endpoints', flush=True)
             finally:
                 context.close()
 
@@ -530,17 +551,18 @@ def main():
                     assert -0.0001 <= b['startFrac'] <= b['endFrac'] + 0.0001 <= 1.0002, b
                 settle_range()
 
-                # Drag start handle right across days: animates smoothly without teleporting.
+                # Drag start handle right across days (30-day fine step): follows smoothly via rAF without stalling.
                 r1 = range_root.evaluate(read_range)
                 page.mouse.move(r1['startX'], r1['y'])
                 page.mouse.down()
                 page.mouse.move(r1['left'] + r1['width'] * 0.4, r1['y'])
-                drag1 = range_root.evaluate(read_range)
-                assert len(drag1['runs']) == 3, drag1
-                before_r = freeze_range(0.15)
+                page.wait_for_timeout(120)
+                mid_r = range_root.evaluate(read_range)
+                assert abs(mid_r['startFrac'] - 0.4) < 0.06, mid_r
                 page.mouse.move(r1['left'] + r1['width'] * 0.7, r1['y'])
-                after_r = freeze_range(0)
-                assert len(after_r['runs']) == 3 and abs(before_r['startX'] - after_r['startX']) < 0.15, (before_r, after_r)
+                page.wait_for_timeout(120)
+                far_r = range_root.evaluate(read_range)
+                assert abs(far_r['startFrac'] - 0.7) < 0.06, far_r
                 page.mouse.up()
                 settle_range()
 
@@ -556,10 +578,10 @@ def main():
                 page.mouse.move(r4['startX'], r4['y'])
                 page.mouse.down()
                 page.mouse.move(r4['endX'], r4['y'])
-                meet_frames = [freeze_range(i / 30) for i in range(31)]
-                for a, b in zip(meet_frames, meet_frames[1:]):
-                    assert b['startFrac'] >= a['startFrac'] - 0.0005, (a, b)
-                    assert b['startFrac'] <= b['endFrac'] + 0.0005, b
+                page.wait_for_timeout(140)
+                met = range_root.evaluate(read_range)
+                assert met['startFrac'] <= met['endFrac'] + 0.001, met
+                assert abs(met['startFrac'] - met['endFrac']) < 0.04, met
                 page.mouse.up()
                 settle_range()
                 print('ok range slider monotone endpoints, drag continuity and sibling convergence', flush=True)
