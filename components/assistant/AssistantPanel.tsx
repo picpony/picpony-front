@@ -52,7 +52,7 @@ import MarkdownRenderer, { warmMarkdownDocument } from '@/components/MarkdownRen
 import type { PicLightboxSlide } from '@/components/PicLightbox';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
-import LoadingIndicator, { PageLoadingIndicator } from '@/components/LoadingIndicator';
+import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import Spinner from '@/components/Spinner';
 import { useTooltip } from '@/components/Tooltip';
 import { showToast } from '@/components/Toast';
@@ -97,6 +97,7 @@ import { settle } from '@/lib/settle';
 import { cn, copyText } from '@/lib/utils';
 import QuotaExchangeDialog from './QuotaExchangeDialog';
 import ThinkingBlock from './ThinkingBlock';
+import AssistantStars from './AssistantStars';
 import styles from './AssistantPanel.module.css';
 
 const PicLightbox = dynamic(() => import('@/components/PicLightbox'), { ssr: false });
@@ -1597,14 +1598,7 @@ function Conversation({
           <div className="pb-2">
             {isLiveStatus ? (
               <div className="flex items-center gap-2 rounded-sm bg-surface-container px-3 py-1.5 forced-boundary">
-                <LoadingIndicator
-                  size="xs"
-                  variant="default"
-                  tone="primary"
-                  decorative
-                  paused={!isOpen}
-                  className="size-4.5"
-                />
+                <AssistantStars paused={!isOpen} />
                 <span className="min-w-0 flex-1 truncate text-body-s tabular-nums text-shimmer">{liveStatusText}</span>
               </div>
             ) : quotaExhausted ? (
