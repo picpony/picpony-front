@@ -1,0 +1,127 @@
+# Fast manual production deployment without re-running lint, unit tests, or generators.
+#
+# By default this verifies in ~2 seconds that `ci.yml` already passed on the exact commit SHA
+# being deployed, then runs `bun run build`, packages `dist/picpony-front-linux-x64/`, and deploys
+# via `scripts/build/deployServer.sh` (sync, BaoTa restart, `/sw.js` health check, auto-rollback).
+# Set `skip_ci_check=true` only for an emergency hotfix that cannot wait for push CI.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      skip_ci_check:
+        description: 'Skip verifying that CI already passed on this commit (emergency hotfix only)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+  NODE_OPTIONS: '--unhandled-rejections=strict'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  package:
+    name: Build and package standalone artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      artifact-name: ${{ steps.artifact.outputs.name }}
+    steps:
+      - name: Verify CI passed on this commit
+        if: ${{ !inputs.skip_ci_check }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          passed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&status=completed" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')
+          if [ "${passed:-0}" -lt 1 ]; then
+            echo "::error::No passing CI run found for commit ${GITHUB_SHA}. Wait for CI to pass or re-run with skip_ci_check=true."
+            exit 1
+          fi
+          echo "Verified ${passed} passing CI run(s) for ${GITHUB_SHA}."
+
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+
+      - name: Production build
+        env:
+          NEXT_PUBLIC_BUILD_ID: ${{ github.sha }}
+        run: bun run build
+
+      - name: Package standalone artifact
+        run: bun run package:standalone -- --platform linux-x64
+
+      - name: Name the artifact
+        id: artifact
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: echo "name=picpony-front-linux-x64-${REF_NAME//\//-}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload runnable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: dist/picpony-front-linux-x64
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
+
+  deploy:
+    name: Deploy to the Ubuntu server
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: deploy-picpony-front
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.package.outputs.artifact-name }}
+          path: pkg
+
+      - name: Check the download
+        run: |
+          test -f pkg/server.js
+          test -d pkg/.next/static
+          test -d pkg/node_modules
+
+      - name: SSH setup
+        run: |
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "${{ secrets.DEPLOY_SSH_KEY }}" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Upload the release
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          RELEASE_ID: ${{ github.run_id }}
+        run: |
+          ssh -p "$PORT" -i "$HOME/.ssh/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes \
+            "$USER@$HOST" "mkdir -p /www/wwwroot/picpony-front-releases/$RELEASE_ID"
+          rsync -a --no-owner --no-group --delete \
+            -e "ssh -p $PORT -i $HOME/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes" \
+            pkg/ "$USER@$HOST:/www/wwwroot/picpony-front-releases/$RELEASE_ID/"
+
+      - name: Restart and health check
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          RELEASE_ID: ${{ github.run_id }}
+        run: |
+          ssh -p "$PORT" -i "$HOME/.ssh/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes \
+            "$USER@$HOST" "RELEASE_ID=$RELEASE_ID bash -s" < scripts/build/deployServer.sh

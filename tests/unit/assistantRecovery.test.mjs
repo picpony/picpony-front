@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
-import { createStorage, deferred, installBrowserEnv, readRepoFile } from '../helpers/env.mjs';
+import { createStorage, deferred, installBrowserEnv, plain, readRepoFile } from '../helpers/env.mjs';
 import { createReactHarness, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('assistantRecovery');
@@ -795,6 +795,7 @@ test('session.cancel() stops a streaming turn via native /conversations/{cid}/tu
 
   const cid = T(70);
   const taskId = T(77);
+  const cancelMsgId = T(78);
   const quotaPayload = {
     enabled: true,
     user_enabled: true,
@@ -813,6 +814,7 @@ test('session.cancel() stops a streaming turn via native /conversations/{cid}/tu
   let cancelBody = null;
   let cancelIdempotencyKey = '';
   let streamAborted = false;
+  let deletedBody = null;
 
   env.setFetch(async (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;
@@ -862,7 +864,7 @@ test('session.cancel() stops a streaming turn via native /conversations/{cid}/tu
         state: cancelled ? 'cancelled' : 'running',
         code: cancelled ? 'USER_CANCELLED' : null,
         conversation_revision: cancelled ? 5 : 4,
-        messages: [],
+        messages: cancelled ? [{ id: cancelMsgId, sequence: 2, content: '已取消本次回复。', thinking: '' }] : [],
         pending_confirmation: null,
         client_calls: [],
         notice: null,
@@ -899,11 +901,15 @@ test('session.cancel() stops a streaming turn via native /conversations/{cid}/tu
         state: 'cancelled',
         code: 'USER_CANCELLED',
         conversation_revision: 5,
-        messages: [],
+        messages: [{ id: cancelMsgId, sequence: 2, content: '已取消本次回复。', thinking: '' }],
         pending_confirmation: null,
         client_calls: [],
         notice: null,
       });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid}/messages/${cancelMsgId}` && method === 'DELETE') {
+      deletedBody = JSON.parse(String(init.body));
+      return Response.json({ revision: 6 });
     }
     throw new Error(`Unexpected fetch in cancel test: ${method} ${pathname}`);
   });
@@ -938,6 +944,27 @@ test('session.cancel() stops a streaming turn via native /conversations/{cid}/tu
     assert.equal(final.live.length, 0);
     assert.equal(final.error, '', 'user-initiated stop does not trigger an ErrorRetry banner');
     assert.equal(final.status, '已停止生成');
+    assert.equal(
+      final.messages.filter((m) => m.id === cancelMsgId).length,
+      1,
+      'appends persisted cancelled message once with real UUID',
+    );
+    assert.deepEqual(final.messages.at(-1), {
+      role: 'assistant',
+      content: '已取消本次回复。',
+      id: cancelMsgId,
+    });
+
+    await session.removeMessage(cancelMsgId);
+    assert.deepEqual(
+      deletedBody,
+      { expected_revision: 5 },
+      'cancelled message can be deleted immediately without reload',
+    );
+    assert.equal(
+      session.getSnapshot().messages.some((m) => m.id === cancelMsgId),
+      false,
+    );
   } finally {
     session.dispose();
   }
@@ -2093,4 +2120,647 @@ test('streamPacer smooths bursts adaptively, preserves UTF-16 graphemes & atomic
   assert.equal(timers.length, 1);
   timers[0]();
   assert.deepEqual(reducedEmitted, [['delta', burst]], 'reduced motion delivers whole burst without pacing');
+});
+
+test('WYSIWYG context parity: failed, cancelled, rejected, and expired turns settle persisted UUID messages without duplication', async () => {
+  const { writeUserInfo } = await import('@/lib/hooks.ts');
+  const { createAssistantSession } = await import('@/lib/assistant/session.ts');
+  writeUserInfo({ token: 'tok-parity', csrfToken: 'csrf-parity' });
+
+  const quotaPayload = {
+    enabled: true,
+    user_enabled: true,
+    revision: 1,
+    config_revision: 1,
+    daily_points: 10,
+    points_per_coin: 5,
+    daily_remaining: 10,
+    purchased_remaining: 0,
+    remaining: 10,
+    reserved: 0,
+    coins: 20,
+  };
+
+  // 1. Failed turn with persisted assistant message UUID appends it directly (no duplicate error banner) and allows immediate deletion.
+  const cidFail = T(700);
+  const taskFail = T(701);
+  const failMsgId = T(702);
+  let deletedFailRevision = null;
+  env.setFetch(async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (pathname === '/api/v1/me/assistant/runtime') {
+      return Response.json({ model_configured: true, quota: quotaPayload });
+    }
+    if (pathname === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
+      return Response.json({
+        conversations: [{ id: cidFail, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 1 }],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidFail}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cidFail, revision: 1 },
+        messages: [],
+        active_turns: [],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidFail}/turns` && method === 'POST') {
+      return Response.json(
+        {
+          id: taskFail,
+          state: 'queued',
+          code: null,
+          conversation_revision: 2,
+          messages: [],
+          pending_confirmation: null,
+          client_calls: [],
+          notice: null,
+        },
+        { status: 202 },
+      );
+    }
+    if (pathname === `/api/v1/me/assistant/tasks/${taskFail}/events`) {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"type":"thinking","text":"先想一下"}\n\n'));
+          controller.enqueue(new TextEncoder().encode('data: {"type":"failed"}\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidFail}/turns/${taskFail}` && method === 'GET') {
+      return Response.json({
+        id: taskFail,
+        state: 'failed',
+        code: 'MODEL_TIMEOUT',
+        conversation_revision: 3,
+        messages: [
+          { id: failMsgId, sequence: 2, content: '等待模型响应超时，本次未扣额度，请稍后重试。', thinking: '' },
+        ],
+        pending_confirmation: null,
+        client_calls: [],
+        notice: '等待模型响应超时，本次未扣额度，请稍后重试。',
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidFail}/messages/${failMsgId}` && method === 'DELETE') {
+      deletedFailRevision = JSON.parse(String(init.body)).expected_revision;
+      return Response.json({ revision: 4 });
+    }
+    throw new Error(`Unexpected fetch in failed parity test: ${method} ${pathname}`);
+  });
+
+  const sFail = createAssistantSession('tok-parity', '701', { active: () => true, navigate: async () => {} });
+  try {
+    sFail.setActive(true);
+    await sFail.restore();
+    sFail.setDraft('触发超时');
+    await sFail.send();
+    const snap = sFail.getSnapshot();
+    assert.equal(snap.error, '', 'persisted failed assistant message avoids duplicate ErrorRetry banner');
+    assert.deepEqual(snap.messages.at(-1), {
+      role: 'assistant',
+      content: '等待模型响应超时，本次未扣额度，请稍后重试。',
+      id: failMsgId,
+    });
+    assert.equal(
+      'thinking' in (snap.messages.at(-1) ?? {}),
+      false,
+      'unpersisted live thinking is not attached to failed notice',
+    );
+    await sFail.removeMessage(failMsgId);
+    assert.equal(deletedFailRevision, 3, 'failed assistant message is immediately deletable with real UUID');
+  } finally {
+    sFail.dispose();
+  }
+
+  // 2. Rejected waiting_confirmation turn fetches persisted cancelled UUID message, clears stale live blocks, and matches reload 1:1.
+  const cidReject = T(710);
+  const taskReject = T(711);
+  const pendingReject = T(712);
+  const rejectMsgId = T(713);
+  let rejected = false;
+  env.setFetch(async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (pathname === '/api/v1/me/assistant/runtime') {
+      return Response.json({ model_configured: true, quota: quotaPayload });
+    }
+    if (pathname === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
+      return Response.json({
+        conversations: [{ id: cidReject, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 4 }],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidReject}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cidReject, revision: rejected ? 6 : 4 },
+        messages: rejected ? [{ id: rejectMsgId, role: 'assistant', content: '已取消本次操作。' }] : [],
+        active_turns: [],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidReject}/turns` && method === 'POST') {
+      return Response.json(
+        {
+          id: taskReject,
+          state: 'queued',
+          code: null,
+          conversation_revision: 5,
+          messages: [],
+          pending_confirmation: null,
+          client_calls: [],
+          notice: null,
+        },
+        { status: 202 },
+      );
+    }
+    if (pathname === `/api/v1/me/assistant/tasks/${taskReject}/events`) {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            new TextEncoder().encode(
+              'data: {"type":"tool","id":"call-claim","name":"claim_task_reward","arguments":{"task":"login"}}\n\n',
+            ),
+          );
+          controller.enqueue(new TextEncoder().encode('data: {"type":"paused"}\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidReject}/turns/${taskReject}` && method === 'GET') {
+      if (!rejected) {
+        return Response.json({
+          id: taskReject,
+          state: 'waiting_confirmation',
+          code: null,
+          conversation_revision: 5,
+          messages: [],
+          pending_confirmation: {
+            id: pendingReject,
+            operation: 'claim_task_reward',
+            arguments: { task: 'login' },
+            expires_at: '2099-01-01T00:00:00Z',
+          },
+          client_calls: [],
+          notice: null,
+        });
+      }
+      return Response.json({
+        id: taskReject,
+        state: 'cancelled',
+        code: 'CONFIRMATION_REJECTED',
+        conversation_revision: 6,
+        messages: [{ id: rejectMsgId, sequence: 2, content: '已取消本次操作。', thinking: '' }],
+        pending_confirmation: null,
+        client_calls: [],
+        notice: null,
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/action-requests/${pendingReject}/confirmations` && method === 'POST') {
+      rejected = true;
+      return Response.json({
+        success: true,
+        status: 'cancelled',
+        message: '已取消这次操作',
+        already_applied: false,
+      });
+    }
+    throw new Error(`Unexpected fetch in reject parity test: ${method} ${pathname}`);
+  });
+
+  const sReject = createAssistantSession('tok-parity', '711', { active: () => true, navigate: async () => {} });
+  try {
+    sReject.setActive(true);
+    await sReject.restore();
+    sReject.setDraft('帮我领登录奖励');
+    await sReject.send();
+    assert.equal(sReject.getSnapshot().task?.pending_id, pendingReject);
+
+    await sReject.decide('reject');
+    const liveSnap = sReject.getSnapshot();
+    assert.equal(liveSnap.task, null);
+    assert.equal(liveSnap.live.length, 0, 'clears pre-confirmation live tool blocks on reject');
+    assert.equal(liveSnap.tools.length, 0);
+    assert.equal(liveSnap.error, '');
+    assert.equal(liveSnap.status, '已取消此操作');
+    assert.deepEqual(liveSnap.messages.at(-1), {
+      role: 'assistant',
+      content: '已取消本次操作。',
+      id: rejectMsgId,
+    });
+    assert.equal(liveSnap.messages.filter((m) => m.id === rejectMsgId).length, 1);
+
+    await sReject.restore();
+    assert.deepEqual(sReject.getSnapshot().messages, [
+      { id: rejectMsgId, role: 'assistant', content: '已取消本次操作。' },
+    ]);
+  } finally {
+    sReject.dispose();
+  }
+
+  // 3. Expired waiting_confirmation turn (409 CONFIRMATION_EXPIRED on decide) settles persisted timeout message cleanly.
+  const cidExp = T(720);
+  const taskExp = T(721);
+  const pendingExp = T(722);
+  const expMsgId = T(723);
+  let expired = false;
+  env.setFetch(async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (pathname === '/api/v1/me/assistant/runtime') {
+      return Response.json({ model_configured: true, quota: quotaPayload });
+    }
+    if (pathname === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
+      return Response.json({
+        conversations: [{ id: cidExp, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 2 }],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidExp}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cidExp, revision: 2 },
+        messages: [],
+        active_turns: [{ id: taskExp, state: 'waiting_confirmation' }],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidExp}/turns/${taskExp}` && method === 'GET') {
+      if (!expired) {
+        return Response.json({
+          id: taskExp,
+          state: 'waiting_confirmation',
+          code: null,
+          conversation_revision: 2,
+          messages: [],
+          pending_confirmation: {
+            id: pendingExp,
+            operation: 'claim_task_reward',
+            arguments: { task: 'login' },
+            expires_at: '2020-01-01T00:00:00Z',
+          },
+          client_calls: [],
+          notice: null,
+        });
+      }
+      return Response.json({
+        id: taskExp,
+        state: 'cancelled',
+        code: 'CONFIRMATION_EXPIRED',
+        conversation_revision: 3,
+        messages: [{ id: expMsgId, sequence: 2, content: '确认已超时，本次操作未执行。', thinking: '' }],
+        pending_confirmation: null,
+        client_calls: [],
+        notice: null,
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/action-requests/${pendingExp}/confirmations` && method === 'POST') {
+      expired = true;
+      return Response.json(
+        { error: { code: 'CONFIRMATION_EXPIRED', message: '确认已超时，额度已释放；请重新发起这条指令' } },
+        { status: 409 },
+      );
+    }
+    throw new Error(`Unexpected fetch in expired parity test: ${method} ${pathname}`);
+  });
+
+  const sExp = createAssistantSession('tok-parity', '721', { active: () => true, navigate: async () => {} });
+  try {
+    sExp.setActive(true);
+    await sExp.restore();
+    await sExp.resume();
+    assert.equal(sExp.getSnapshot().task?.pending_id, pendingExp);
+    await sExp.decide('confirm');
+    const expSnap = sExp.getSnapshot();
+    assert.equal(expSnap.task, null, 'expired confirmation card dismisses cleanly');
+    assert.equal(expSnap.error, '', 'persisted timeout message replaces redundant error banner');
+    assert.deepEqual(expSnap.messages.at(-1), {
+      role: 'assistant',
+      content: '确认已超时，本次操作未执行。',
+      id: expMsgId,
+    });
+  } finally {
+    sExp.dispose();
+  }
+
+  // 4. Racing cancel() + SSE failed -> settleRestoredTurn() deduplicates persisted cancelled message UUID to a single bubble.
+  const cidRace = T(730);
+  const taskRace = T(731);
+  const raceMsgId = T(732);
+  let raceSseController = null;
+  const raceSseReady = deferred();
+  const raceCancelGate = deferred();
+  const raceCancelStarted = deferred();
+  let raceCancelled = false;
+  env.setFetch(async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (pathname === '/api/v1/me/assistant/runtime') {
+      return Response.json({ model_configured: true, quota: quotaPayload });
+    }
+    if (pathname === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
+      return Response.json({
+        conversations: [{ id: cidRace, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 1 }],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidRace}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cidRace, revision: 1 },
+        messages: [],
+        active_turns: [{ id: taskRace, state: 'running' }],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/tasks/${taskRace}/events`) {
+      const stream = new ReadableStream({
+        start(controller) {
+          raceSseController = controller;
+          raceSseReady.resolve();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidRace}/turns/${taskRace}` && method === 'GET') {
+      return Response.json({
+        id: taskRace,
+        state: raceCancelled ? 'cancelled' : 'running',
+        code: raceCancelled ? 'USER_CANCELLED' : null,
+        conversation_revision: raceCancelled ? 2 : 1,
+        messages: raceCancelled ? [{ id: raceMsgId, sequence: 2, content: '已取消本次回复。', thinking: '' }] : [],
+        pending_confirmation: null,
+        client_calls: [],
+        notice: null,
+      });
+    }
+    if (
+      pathname === `/api/v1/me/assistant/conversations/${cidRace}/turns/${taskRace}/cancellation` &&
+      method === 'POST'
+    ) {
+      raceCancelled = true;
+      raceCancelStarted.resolve();
+      await raceCancelGate.promise;
+      return Response.json({
+        id: taskRace,
+        state: 'cancelled',
+        code: 'USER_CANCELLED',
+        conversation_revision: 2,
+        messages: [{ id: raceMsgId, sequence: 2, content: '已取消本次回复。', thinking: '' }],
+        pending_confirmation: null,
+        client_calls: [],
+        notice: null,
+      });
+    }
+    throw new Error(`Unexpected fetch in cancel-race parity test: ${method} ${pathname}`);
+  });
+
+  const sRace = createAssistantSession('tok-parity', '731', { active: () => true, navigate: async () => {} });
+  try {
+    sRace.setActive(true);
+    await sRace.restore();
+    await raceSseReady.promise;
+    const cancelPromise = sRace.cancel();
+    await raceCancelStarted.promise;
+    // Server emits SSE `failed` before HTTP cancel response returns, triggering `settleRestoredTurn()`.
+    raceSseController.enqueue(new TextEncoder().encode('data: {"type":"failed"}\n\n'));
+    raceSseController.close();
+    for (let i = 0; i < 30; i += 1) {
+      if (sRace.getSnapshot().messages.some((m) => m.id === raceMsgId)) break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    raceCancelGate.resolve();
+    await cancelPromise;
+
+    const raceSnap = sRace.getSnapshot();
+    assert.equal(raceSnap.task, null);
+    assert.equal(raceSnap.error, '');
+    assert.equal(raceSnap.status, '已停止生成');
+    assert.equal(
+      raceSnap.messages.filter((m) => m.id === raceMsgId).length,
+      1,
+      'concurrent settleRestoredTurn + cancel response never duplicate the persisted message UUID',
+    );
+  } finally {
+    sRace.dispose();
+  }
+});
+
+test('R2 attachment URLs parse safely, render thumbnails with graceful 404 fallback, and never revoke https URLs', async () => {
+  const imgId1 = T(801);
+  const imgId2 = T(802);
+  const safeUrl1 = 'https://cdn.example.test/assistant/turn-1/img-1.webp';
+  const safeUrl2 = 'https://cdn.example.test/assistant/turn-1/img-2.png';
+
+  // 1. parseState accepts safe http/https URLs + UUIDs on both `images` and `attachments`, rejects unsafe schemes/credentials, and preserves evicted metadata.
+  const parsed = parseState({
+    conversation: { id: T(800), revision: 4 },
+    messages: [
+      {
+        id: T(810),
+        role: 'user',
+        content: '帮我看看这两张图',
+        images: [
+          { id: imgId1, url: safeUrl1, mime_type: 'image/webp', width: 1280, height: 720 },
+          { id: 'not-a-uuid', url: 'javascript:alert(1)', mime_type: 'image/png', width: 640, height: 480 },
+          { url: 'https://user:pass@cdn.example.test/secret.png', mime_type: 'image/jpeg', width: 320, height: 240 },
+          { url: 'data:image/png;base64,AAAA', mime_type: 'image/png', width: 100, height: 100 },
+        ],
+      },
+      {
+        id: T(811),
+        role: 'user',
+        content: '',
+        attachments: [
+          { id: imgId2, url: safeUrl2, mime_type: 'image/png', width: 800, height: 600 },
+          { mime_type: 'image/jpeg', width: 1024, height: 768 },
+        ],
+      },
+    ],
+    active_turns: [],
+    client_calls: [],
+  });
+  assert.deepEqual(parsed.messages[0].images, [
+    { id: imgId1, url: safeUrl1, mime_type: 'image/webp', width: 1280, height: 720 },
+    { mime_type: 'image/png', width: 640, height: 480 },
+    { mime_type: 'image/jpeg', width: 320, height: 240 },
+    { mime_type: 'image/png', width: 100, height: 100 },
+  ]);
+  assert.deepEqual(parsed.messages[1].images, [
+    { id: imgId2, url: safeUrl2, mime_type: 'image/png', width: 800, height: 600 },
+    { mime_type: 'image/jpeg', width: 1024, height: 768 },
+  ]);
+
+  // 2. MessageImageGrid renders R2 thumbnails across reloads (preferring previewUrl when present) and falls back to dimension pill on 404 error.
+  const hooks = createReactHarness();
+  const { MessageImageGrid, hasPreviewImages, imageDisplaySrc } = loadTsModule(
+    'components/assistant/AssistantPanel.tsx',
+    {
+      fallbackProxy: true,
+      overrides: {
+        ...hooks.dependencies,
+        '@/lib/utils': { cn: (...parts) => parts.filter(Boolean).join(' ') },
+        '@/lib/icons': { ICON: { dense: 16, control: 20, standard: 24 } },
+        '@/lib/assistant/protocol': { MAX_CHAT_IMAGES: 4, MAX_MESSAGE: 2000 },
+      },
+    },
+  );
+  assert.equal(imageDisplaySrc({ url: safeUrl1, previewUrl: 'blob:local-1' }), 'blob:local-1');
+  assert.equal(imageDisplaySrc({ url: safeUrl1 }), safeUrl1);
+  assert.equal(hasPreviewImages([{ url: safeUrl1 }]), true);
+  assert.equal(hasPreviewImages([{ url: safeUrl1 }], [safeUrl1]), false);
+
+  const findNode = (tree, predicate) => {
+    if (!tree || typeof tree !== 'object') return null;
+    if (predicate(tree)) return tree;
+    const children = tree.props?.children;
+    for (const child of Array.isArray(children) ? children : [children]) {
+      const hit = findNode(child, predicate);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const collectText = (tree) => {
+    if (typeof tree === 'string' || typeof tree === 'number') return String(tree);
+    if (!tree || typeof tree !== 'object') return '';
+    const children = tree.props?.children;
+    return (Array.isArray(children) ? children : [children]).map(collectText).join('');
+  };
+
+  let openedSlides = null;
+  const reloadedImages = [{ id: imgId1, url: safeUrl1, mime_type: 'image/webp', width: 1280, height: 720 }];
+  const tree1 = hooks.render(() =>
+    MessageImageGrid({
+      images: reloadedImages,
+      insideBubble: true,
+      onPreview: (slides, idx) => {
+        openedSlides = { slides, idx };
+      },
+    }),
+  );
+  const imgNode = findNode(tree1, (node) => node.type === 'img');
+  assert.ok(imgNode, 'reloaded message with R2 URL renders thumbnail <img>');
+  assert.equal(imgNode.props.src, safeUrl1);
+  assert.equal(imgNode.props.loading, 'lazy');
+  assert.equal(imgNode.props.decoding, 'async');
+  assert.equal(imgNode.props.referrerPolicy, 'no-referrer');
+  tree1.props.onClick();
+  assert.deepEqual(plain(openedSlides), {
+    slides: [{ src: safeUrl1, alt: '已发送的图片 1', width: 1280, height: 720 }],
+    idx: 0,
+  });
+
+  // Simulate evicted/expired R2 URL returning 404: triggers graceful fallback to dimension pill.
+  imgNode.props.onError();
+  const treeAfter404 = hooks.render(() =>
+    MessageImageGrid({
+      images: reloadedImages,
+      insideBubble: true,
+      onPreview: () => {},
+    }),
+  );
+  assert.equal(
+    findNode(treeAfter404, (node) => node.type === 'img'),
+    null,
+  );
+  assert.match(collectText(treeAfter404), /已附带 1 张图片 · 1280×720/);
+
+  // 3. Session restore / removeMessage / clear / dispose NEVER call URL.revokeObjectURL on https: URLs, while blob: previews ARE revoked.
+  env.window.location = { origin: 'https://app.invalid', pathname: '/', search: '' };
+  const { writeUserInfo } = await import('@/lib/hooks.ts');
+  const { createAssistantSession } = await import('@/lib/assistant/session.ts');
+  writeUserInfo({ token: 'tok-r2-url', csrfToken: 'csrf-r2-url' });
+
+  const cid = T(820);
+  const msgId = T(821);
+  const quotaPayload = {
+    enabled: true,
+    user_enabled: true,
+    revision: 1,
+    config_revision: 1,
+    daily_points: 10,
+    points_per_coin: 1,
+    daily_remaining: 10,
+    purchased_remaining: 0,
+    remaining: 10,
+    reserved: 0,
+    coins: 5,
+  };
+  env.setFetch(async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const pathname = new URL(url, 'http://localhost').pathname;
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (pathname === '/api/v1/me/assistant/runtime') {
+      return Response.json({ model_configured: true, quota: quotaPayload });
+    }
+    if (pathname === '/api/v1/me/assistant/quota') return Response.json(quotaPayload);
+    if (pathname === '/api/v1/me/assistant/conversations' && method === 'GET') {
+      return Response.json({
+        conversations: [{ id: cid, client_key: 'account-cloud-v1', title: '彩彩 AI', revision: 2 }],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid}/messages` && method === 'GET') {
+      return Response.json({
+        conversation: { id: cid, revision: 2 },
+        messages: [
+          {
+            id: msgId,
+            role: 'user',
+            content: '上次发的图',
+            images: [{ id: imgId1, url: safeUrl1, mime_type: 'image/webp', width: 1280, height: 720 }],
+          },
+        ],
+        active_turns: [],
+        client_calls: [],
+      });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid}/messages/${msgId}` && method === 'DELETE') {
+      return Response.json({ revision: 3 });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cid}/messages` && method === 'DELETE') {
+      return Response.json({ revision: 4 });
+    }
+    throw new Error(`Unexpected fetch in R2 session test: ${method} ${pathname}`);
+  });
+
+  const revoked = [];
+  const origRevoke = URL.revokeObjectURL;
+  URL.revokeObjectURL = (target) => {
+    revoked.push(String(target));
+  };
+  const session = createAssistantSession('tok-r2-url', '820', { active: () => true, navigate: async () => {} });
+  try {
+    session.setActive(true);
+    await session.restore();
+    assert.equal(session.getSnapshot().messages[0].images[0].url, safeUrl1);
+
+    const blobUrl = 'blob:https://app.invalid/local-attachment-1';
+    session.addAttachments([
+      {
+        id: 'att-1',
+        name: 'pony.webp',
+        previewUrl: blobUrl,
+        bytes: 1234,
+        payload: { mime_type: 'image/webp', data: 'AAAA', width: 640, height: 480 },
+      },
+    ]);
+    await session.removeMessage(msgId);
+    await session.clear();
+    session.dispose();
+
+    assert.equal(
+      revoked.some((u) => u.startsWith('http://') || u.startsWith('https://')),
+      false,
+      'https/http attachment URLs must never be passed to URL.revokeObjectURL',
+    );
+    assert.deepEqual(revoked, [blobUrl], 'local blob: preview URLs are still revoked cleanly');
+  } finally {
+    URL.revokeObjectURL = origRevoke;
+  }
 });

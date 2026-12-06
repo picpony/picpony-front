@@ -9,8 +9,12 @@ export interface AssistantImageInput {
   width: number;
   height: number;
 }
-/** An image attachment rendered on a conversation message (in-memory preview or history metadata). */
+/** An image attachment rendered on a conversation message (in-memory preview, R2 URL, or history metadata). */
 export interface AssistantMessageImage {
+  /** Backend stored attachment UUID when persisted in object storage (R2). */
+  id?: string;
+  /** Safe `http:`/`https:` public image URL when persisted in object storage (omitted once evicted/compacted). */
+  url?: string;
   mime_type?: AssistantImageMime;
   width?: number;
   height?: number;
@@ -213,19 +217,37 @@ export function clientCallAction(call: AssistantClientCall): AssistantAction {
   };
 }
 
+function safeImageUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 2048) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || !parsed.hostname) return undefined;
+    if (parsed.username || parsed.password) return undefined;
+    return trimmed;
+  } catch {
+    return undefined;
+  }
+}
+
 function parseMessageImages(raw: unknown): AssistantMessageImage[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
   const out: AssistantMessageImage[] = [];
   for (const item of raw.slice(0, MAX_CHAT_IMAGES)) {
     const rec = obj(item);
+    const id = uuid(rec.id) || undefined;
+    const url = safeImageUrl(rec.url);
     const mime =
       typeof rec.mime_type === 'string' && (ALLOWED_CHAT_IMAGE_MIMES as readonly string[]).includes(rec.mime_type)
         ? (rec.mime_type as AssistantImageMime)
         : undefined;
     const width = positiveId(rec.width) || undefined;
     const height = positiveId(rec.height) || undefined;
-    if (mime || (width && height)) {
+    if (url || mime || (width && height)) {
       out.push({
+        ...(id ? { id } : {}),
+        ...(url ? { url } : {}),
         ...(mime ? { mime_type: mime } : {}),
         ...(width ? { width } : {}),
         ...(height ? { height } : {}),
@@ -248,17 +270,10 @@ function parsePendingConfirmation(raw: unknown): AssistantPending | null {
   };
 }
 
-/** `GET /me/assistant/conversations/{cid}/turns/{tid}` projection. */
-export function parseTurnProjection(raw: JsonObject): AssistantTaskPoll {
-  const id = uuid(raw.id);
-  const status = str(raw.state, 64);
-  const code = str(raw.code, 128);
-  const revision =
-    typeof raw.conversation_revision === 'number' && Number.isSafeInteger(raw.conversation_revision)
-      ? raw.conversation_revision
-      : 0;
-  const rawMessages = Array.isArray(raw.messages) ? raw.messages : [];
-  const messages: AssistantTurnMessage[] = rawMessages.flatMap((item) => {
+/** Parse persisted assistant messages returned on a turn projection or decision outcome. */
+export function parseTurnMessages(raw: unknown): AssistantTurnMessage[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item) => {
     const rec = obj(item);
     const content = str(rec.content);
     const thinking = str(rec.thinking, MAX_THINKING);
@@ -271,6 +286,18 @@ export function parseTurnProjection(raw: JsonObject): AssistantTaskPoll {
       },
     ];
   });
+}
+
+/** `GET /me/assistant/conversations/{cid}/turns/{tid}` projection. */
+export function parseTurnProjection(raw: JsonObject): AssistantTaskPoll {
+  const id = uuid(raw.id);
+  const status = str(raw.state, 64);
+  const code = str(raw.code, 128);
+  const revision =
+    typeof raw.conversation_revision === 'number' && Number.isSafeInteger(raw.conversation_revision)
+      ? raw.conversation_revision
+      : 0;
+  const messages = parseTurnMessages(raw.messages);
   const last = messages[messages.length - 1];
   const combinedThinking = messages
     .map((m) => m.thinking.trim())
@@ -304,13 +331,20 @@ export function parseState(raw: JsonObject): AssistantState {
       : 0;
   const rawMessages = Array.isArray(raw.messages) ? raw.messages : [];
   const messages = (
-    rawMessages as { id: string; role: string; content: string; thinking?: unknown; images?: unknown }[]
+    rawMessages as {
+      id: string;
+      role: string;
+      content: string;
+      thinking?: unknown;
+      images?: unknown;
+      attachments?: unknown;
+    }[]
   )
     .slice(-MAX_HISTORY)
     .flatMap((m) => {
       if (m.role !== 'user' && m.role !== 'assistant') return [];
       const thinking = typeof m.thinking === 'string' && m.thinking.trim() ? m.thinking.slice(0, MAX_THINKING) : '';
-      const images = parseMessageImages(m.images);
+      const images = parseMessageImages(m.images ?? m.attachments);
       const entry: AssistantMessage = {
         id: m.id,
         role: m.role,

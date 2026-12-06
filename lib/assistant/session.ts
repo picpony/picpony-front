@@ -40,6 +40,7 @@ import {
   MAX_MESSAGE,
   clientCallAction,
   obj,
+  parseTurnMessages,
   pendingAction,
   str,
   uuid,
@@ -206,7 +207,7 @@ export function createAssistantSession(
     if (url && url.startsWith('blob:')) ownedPreviewUrls.add(url);
   };
   const revokeUrl = (url?: string) => {
-    if (!url || !ownedPreviewUrls.has(url)) return;
+    if (!url || !url.startsWith('blob:') || !ownedPreviewUrls.has(url)) return;
     ownedPreviewUrls.delete(url);
     if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
   };
@@ -387,33 +388,75 @@ export function createAssistantSession(
     );
   }
 
+  /** Filter persisted assistant messages from a turn projection to readable entries with their UUIDs. */
+  function usableTurnMessages(turn: AssistantTaskPoll) {
+    return turn.messages
+      .map((message) => ({
+        id: message.id,
+        content: usableReply(message.content),
+        thinking: message.thinking.trim(),
+      }))
+      .filter((message) => message.content.length > 0);
+  }
+
+  /**
+   * Append persisted assistant messages from a terminal turn (deduplicating by UUID inside `add`).
+   * Returns `true` when at least one readable persisted message was present.
+   */
+  function appendPersistedTurnMessages(turn: AssistantTaskPoll): boolean {
+    const usableMessages = usableTurnMessages(turn);
+    if (usableMessages.length > 0) {
+      for (const message of usableMessages) {
+        add('assistant', message.content, message.id, undefined, message.thinking || undefined);
+      }
+      return true;
+    }
+    const fallbackText = usableReply(turn.reply);
+    if (fallbackText) {
+      add('assistant', fallbackText, turn.message_id, undefined, turn.thinking.trim() || undefined);
+      return true;
+    }
+    return false;
+  }
+
+  /** Extract persisted assistant messages carried directly on a confirmation decision payload, if any. */
+  function parseDecisionMessages(result: JsonObject) {
+    const fromArray = parseTurnMessages(result.messages)
+      .map((message) => ({
+        id: message.id,
+        content: usableReply(message.content),
+        thinking: message.thinking.trim(),
+      }))
+      .filter((message) => message.content.length > 0);
+    if (fromArray.length > 0) return fromArray;
+    const messageId = uuid(result.message_id);
+    const reply = usableReply(str(result.reply) || str(result.message));
+    return messageId && reply ? [{ id: messageId, content: reply, thinking: '' }] : [];
+  }
+
   function settleTurn(turn: AssistantTaskPoll) {
     streamPacer.flush();
     syncConversationRevision(turn.conversation_revision);
     const userStopped = turn.status === 'cancelled' && cancelledTasks.has(turn.id);
     cancelledTasks.delete(turn.id);
     const finished = turn.status === 'done';
+    const cancelled = turn.status === 'cancelled';
     const liveThinking = snapshot.live
       .flatMap((block) => (block.type === 'thinking' ? [block.text] : []))
       .join('\n\n')
       .trim();
-    const tools = snapshot.live.flatMap((block) => (block.type === 'tool' ? [block.tool] : []));
+    const liveTools = snapshot.live.flatMap((block) => (block.type === 'tool' ? [block.tool] : []));
+    const tools = finished ? liveTools : cancelled ? [] : liveTools.filter((tool) => tool.ok !== undefined);
     const completedReceipt = [...snapshot.receipts].reverse().find((r) => r.task_id === turn.id && r.ok);
-    const usableMessages = finished
-      ? turn.messages
-          .map((message) => ({
-            id: message.id,
-            content: usableReply(message.content),
-            thinking: message.thinking.trim(),
-          }))
-          .filter((message) => message.content.length > 0)
-      : [];
-    const fallbackText = finished && !usableMessages.length ? usableReply(turn.reply) : '';
+    const usableMessages = usableTurnMessages(turn);
+    const fallbackText = !usableMessages.length ? usableReply(turn.reply) : '';
     const hasUsableText = usableMessages.length > 0 || fallbackText.length > 0;
     if (usableMessages.length > 0) {
       usableMessages.forEach((message, index) => {
         const isLast = index === usableMessages.length - 1;
-        const thinking = isLast ? message.thinking || turn.thinking.trim() || liveThinking : message.thinking;
+        const thinking = isLast
+          ? message.thinking || (finished ? turn.thinking.trim() || liveThinking : '')
+          : message.thinking;
         add(
           'assistant',
           message.content,
@@ -423,8 +466,14 @@ export function createAssistantSession(
         );
       });
     } else if (fallbackText || tools.length) {
-      const thinking = finished ? turn.thinking.trim() || liveThinking : '';
-      add('assistant', fallbackText, fallbackText ? turn.message_id : '', tools, thinking || undefined);
+      const thinking = finished ? turn.thinking.trim() || liveThinking : turn.thinking.trim();
+      add(
+        'assistant',
+        fallbackText,
+        fallbackText ? turn.message_id : '',
+        tools.length ? tools : undefined,
+        thinking || undefined,
+      );
     }
     const failureNotice = turn.notice.trim() || ENDED[turn.status] || '彩彩 AI 未能完成此次请求，请稍后再试';
     abortStream();
@@ -441,15 +490,19 @@ export function createAssistantSession(
         : finished && !hasUsableText && !tools.length && completedReceipt
           ? completedReceipt.summary
           : '',
-      /* A turn that ends without readable words is a failure, not an empty bubble. A failed
-         or interrupted turn shows the backend's own notice unless the visitor explicitly stopped it. */
+      /* A turn that ends without readable words is a failure, not an empty bubble. When a failed,
+         interrupted, or cancelled turn persisted its own assistant message, that message is the
+         visible record (matching page reload 1:1); only fall back to `turn.notice` / `ENDED` when
+         no persisted message was returned. */
       error: userStopped
         ? ''
         : finished
           ? hasUsableText || tools.length || completedReceipt
             ? ''
             : '彩彩 AI 未返回有效回复，请重新发送'
-          : failureNotice,
+          : hasUsableText
+            ? ''
+            : failureNotice,
     });
   }
 
@@ -776,6 +829,54 @@ export function createAssistantSession(
     return true;
   }
   /**
+   * Settle a confirmation rejection or domain refusal into the live thread, preferring the
+   * backend's persisted assistant message UUID (either inline on `result` or from the turn
+   * projection) so live UI matches page reload 1:1 without duplicate bubbles.
+   */
+  async function settleDecisionTermination(
+    taskId: string,
+    result: JsonObject,
+    fallbackStatus: string,
+    keepStatusWhenPersisted: boolean,
+  ) {
+    const directMessages = parseDecisionMessages(result);
+    let persisted = false;
+    if (directMessages.length > 0) {
+      for (const message of directMessages) {
+        add('assistant', message.content, message.id, undefined, message.thinking || undefined);
+      }
+      persisted = true;
+    } else {
+      try {
+        const cid = await ensureConversation(controller.signal);
+        const turn = await getAssistantTurn(token, cid, taskId, controller.signal);
+        assertCurrent();
+        syncConversationRevision(turn.conversation_revision);
+        persisted = appendPersistedTurnMessages(turn);
+      } catch (error) {
+        if (isAborted(error) || disposed) throw error;
+        try {
+          assertCurrent();
+        } catch {
+          throw error;
+        }
+      }
+    }
+    abortStream();
+    publish({
+      task: null,
+      cancelling: false,
+      compacting: null,
+      streaming: '',
+      streamingActive: false,
+      tools: [],
+      live: [],
+      status: persisted && !keepStatusWhenPersisted ? '' : fallbackStatus,
+      error: '',
+    });
+  }
+
+  /**
    * What a confirmation answered. A confirmed site call is `{dispatched, call_id, request}` (or,
    * replayed after the pending row closed, `{status:'completed', results:[{dispatched, call_id}]}`);
    * a confirmed server write is `{status:'completed', results:[receipt]}`; a refused one is HTTP 200
@@ -785,11 +886,11 @@ export function createAssistantSession(
     activeRunTaskId = taskId;
     if (typeof result.conversation_revision === 'number') syncConversationRevision(result.conversation_revision);
     if (result.success === false) {
-      publish({ task: null, status: str(result.message, 300) || '操作未执行' });
+      await settleDecisionTermination(taskId, result, str(result.message, 300) || '操作未执行', false);
       return;
     }
     if (result.status === 'cancelled') {
-      publish({ task: null, status: '已取消此操作' });
+      await settleDecisionTermination(taskId, result, '已取消此操作', true);
       return;
     }
     const first = obj(Array.isArray(result.results) ? result.results[0] : undefined);
@@ -1151,6 +1252,7 @@ export function createAssistantSession(
         if (result.status === 'cancelled') {
           followAbort?.abort();
           abortStream();
+          appendPersistedTurnMessages(result);
           publish({
             task: null,
             cancelling: false,
@@ -1202,7 +1304,46 @@ export function createAssistantSession(
         approvals.push(approvalFor(task.id, task.actions, decision));
         approvals = approvals.slice(-64);
         writeJournalText(accountId, 'approved-tasks', JSON.stringify(approvals));
-        const result = await decideAssistantAction(token, pendingId, decision);
+        let result: JsonObject;
+        try {
+          result = await decideAssistantAction(token, pendingId, decision);
+        } catch (error) {
+          if (error instanceof AssistantRefusal) {
+            assertCurrent();
+            let settledTurn: AssistantTaskPoll | null = null;
+            try {
+              const cid = await ensureConversation(controller.signal);
+              const turn = await getAssistantTurn(token, cid, task.id, controller.signal);
+              assertCurrent();
+              syncConversationRevision(turn.conversation_revision);
+              if (!ACTIVE_STATES.includes(turn.status)) settledTurn = turn;
+            } catch (pollError) {
+              if (isAborted(pollError) || disposed) throw pollError;
+              try {
+                assertCurrent();
+              } catch {
+                throw pollError;
+              }
+            }
+            if (settledTurn) {
+              if (usableTurnMessages(settledTurn).length > 0 || usableReply(settledTurn.reply)) {
+                settleTurn(settledTurn);
+                return;
+              }
+              abortStream();
+              publish({
+                task: null,
+                cancelling: false,
+                compacting: null,
+                streaming: '',
+                streamingActive: false,
+                tools: [],
+                live: [],
+              });
+            }
+          }
+          throw error;
+        }
         assertCurrent();
         await applyDecision(task.id, task.actions[0], result);
       });

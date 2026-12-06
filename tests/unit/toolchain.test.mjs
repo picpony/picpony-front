@@ -143,7 +143,11 @@ test('P1-F3 / P7-N1: one lockfile, reproduced by CI, and a package.json npm can 
   assert.match(setupAction, /bun install --frozen-lockfile/);
   assert.doesNotMatch(setupAction, /npm install/);
 
-  for (const workflow of ['.github/workflows/ci.yml', '.github/workflows/browser.yml']) {
+  for (const workflow of [
+    '.github/workflows/ci.yml',
+    '.github/workflows/browser.yml',
+    '.github/workflows/deploy.yml',
+  ]) {
     const text = readRepo(workflow);
     assert.match(text, /uses:\s*\.\/\.github\/actions\/setup/, workflow);
     assert.doesNotMatch(text, /npm install/, workflow);
