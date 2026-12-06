@@ -2,7 +2,16 @@
 
 import { Suspense, use, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { MdDeleteOutline, MdEdit, MdIosShare, MdLink, MdMoreVert, MdShare } from 'react-icons/md';
+import {
+  MdDeleteOutline,
+  MdEdit,
+  MdIosShare,
+  MdLink,
+  MdMoreVert,
+  MdOutlineThumbUp,
+  MdShare,
+  MdThumbUp,
+} from 'react-icons/md';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import ErrorRetry from '@/components/ErrorRetry';
@@ -15,7 +24,6 @@ import PageBack from '@/components/PageBack';
 import { showToast } from '@/components/Toast';
 import { useAuthModal } from '@/components/AuthModal';
 import { useConfirm } from '@/components/ConfirmDialog';
-import { ThumbUpGlyph } from '@/components/icons/ThumbUpGlyph';
 import ForumAuthor from '@/components/forum/ForumAuthor';
 import ForumPostBody from '@/components/forum/ForumPostBody';
 import { CategoryBadge, PinnedBadge } from '@/components/forum/ForumBadges';
@@ -50,7 +58,7 @@ import { forumThread } from '@/lib/resources';
 import { useScreenStateFor } from '@/lib/screenState';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import { searchPage } from '@/lib/searchState';
-import { getAssetUrl } from '@/lib/utils';
+import { cn, getAssetUrl } from '@/lib/utils';
 import type { ForumComment, ForumPost, ForumPostDetailResponse } from '@/lib/types/forum';
 
 /** Writes the page of replies into the address — a replace: a page turn is not a place Back
@@ -344,6 +352,9 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
   /* The button reports the request, not only its optimistic result: a press that is still in
      flight wears the busy glyph, the way the share button beside it does. */
   const [likePending, setLikePending] = useState(false);
+  /* The thread whose like the user pressed on: the fill plays for that press only, never for a
+     thread that loads already liked. */
+  const [likeFillFor, setLikeFillFor] = useState<typeof id | null>(null);
   const { ref: likeButtonRef, toss: tossLikeIcon } = useIconToss(id);
   const liked = likeLocal?.liked ?? post?.is_liked ?? false;
   const likeCount = likeLocal?.count ?? post?.like_count ?? 0;
@@ -360,6 +371,8 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
     const cancelToss = liked ? tossLikeIcon() : undefined;
     likeBusy.current = true;
     setLikePending(true);
+    /* Cleared on an unlike, so a failed unlike putting the filled thumb back is not a press. */
+    setLikeFillFor(liked ? null : id);
     setLikeLocal({ liked: !liked, count: Math.max(0, likeCount + (liked ? -1 : 1)) });
     void sendLike(session, post.id, !before.liked).then((outcome) => {
       likeBusy.current = false;
@@ -761,7 +774,13 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
                 selectedTone="tertiary"
                 loading={likePending}
                 aria-label="点赞"
-                icon={<ThumbUpGlyph filled={liked} />}
+                icon={
+                  liked ? (
+                    <MdThumbUp className={cn(likeFillFor === id && 'animate-reaction-fill')} />
+                  ) : (
+                    <MdOutlineThumbUp />
+                  )
+                }
                 onClick={toggleLike}
                 className="-ms-2"
               />
