@@ -24,7 +24,7 @@ import {
   type SchemeSetting,
   type SkyPhaseId,
 } from '@/lib/appearance';
-import { heroOwnsScreen } from '@/lib/appScroller';
+import { getImageHeroRuntime, subscribeImageHeroRuntime } from '@/lib/hero/runtime';
 import { SPRINGS, springDurationMs, springEase } from '@/lib/spring';
 import { springTiming } from '@/lib/springTiming';
 import { notifyThemeWipeStart } from '@/lib/pageTransit';
@@ -45,6 +45,7 @@ interface ActiveThemeTransition {
   id: string;
   style: HTMLStyleElement;
   transition: ThemeViewTransition;
+  dispose: () => void;
 }
 
 let activeThemeTransition: ActiveThemeTransition | null = null;
@@ -149,6 +150,19 @@ function resolveRevealOrigin(origin: RevealPoint | undefined, box: { width: numb
 }
 
 /**
+ * Whether a Hero flight or pull-to-dismiss gesture currently owns the screen's pixels —
+ * narrower than `heroOwnsScreen()`, which stays true for as long as an image detail is open
+ * (`detail-idle` / `background`). A settled detail page is stationary and plays the reveal
+ * normally; only an active flight or pull drag would be frozen mid-motion by
+ * `startViewTransition`.
+ */
+function heroFlightInProgress(): boolean {
+  const { phase } = getImageHeroRuntime();
+  if (phase !== 'gallery-idle' && phase !== 'detail-idle') return true;
+  return typeof document !== 'undefined' && Boolean(document.querySelector('[data-image-hero-pulling]'));
+}
+
+/**
  * Circular reveal for theme changes, growing from `origin` (viewport coordinates —
  * pass the pressed control's centre) out to the farthest corner; `origin` is optional
  * and resolved by the fallback chain above. **reduced** cross-fades the two schemes in
@@ -161,9 +175,10 @@ function resolveRevealOrigin(origin: RevealPoint | undefined, box: { width: numb
  * as a cut, which is what the off tier does anyway.
  */
 export function circularReveal(applyChange: () => void, origin?: { x: number; y: number }) {
-  /* A flight owns these pixels; the wipe would snapshot the flyer mid-air and then
-   * let it teleport. Apply the theme with no animation and stand down. */
-  if (heroOwnsScreen()) {
+  /* A flight or active pull drag owns these pixels; the wipe would snapshot the flyer or
+   * dragged surface mid-motion and then let it teleport. Apply the theme with no animation
+   * and stand down. */
+  if (heroFlightInProgress()) {
     applyChange();
     return;
   }
@@ -258,8 +273,7 @@ export function circularReveal(applyChange: () => void, origin?: { x: number; y:
     }
   `;
 
-  activeThemeTransition?.transition.skipTransition();
-  activeThemeTransition?.style.remove();
+  activeThemeTransition?.dispose();
   document.head.append(style);
 
   /* The freeze attribute goes on **inside** the update callback, beside the change itself.
@@ -269,10 +283,11 @@ export function circularReveal(applyChange: () => void, origin?: { x: number; y:
      state is static), and then a second one for the change. In here both land in the one
      recalculation the scheme change pays anyway. The animation rule keyed on the same
      attribute is only read once the pseudo-elements exist, after this callback. */
+  let cancelled = false;
   let transition: ThemeViewTransition;
   try {
     transition = doc.startViewTransition!(() => {
-      root.dataset.themeVt = id;
+      if (!cancelled) root.dataset.themeVt = id;
       applyChange();
     });
   } catch {
@@ -280,15 +295,30 @@ export function circularReveal(applyChange: () => void, origin?: { x: number; y:
     applyChange();
     return;
   }
-  const active = { id, style, transition };
-  activeThemeTransition = active;
-
+  let unsubscribeHero: (() => void) | null = null;
   const cleanup = () => {
+    cancelled = true;
+    unsubscribeHero?.();
+    unsubscribeHero = null;
     if (activeThemeTransition !== active) return;
     activeThemeTransition = null;
     style.remove();
     if (root.dataset.themeVt === id) delete root.dataset.themeVt;
   };
+  const dispose = () => {
+    cleanup();
+    transition.skipTransition();
+  };
+  const active: ActiveThemeTransition = { id, style, transition, dispose };
+  activeThemeTransition = active;
+
+  /* A Hero flight that starts while the wipe is still expanding (for example pressing Back or
+     Escape on the detail page right after toggling the scheme) takes the pixels back immediately
+     instead of animating beneath `html[data-theme-vt]`'s transition freeze and clip circle. */
+  unsubscribeHero = subscribeImageHeroRuntime(() => {
+    if (activeThemeTransition !== active || !heroFlightInProgress()) return;
+    dispose();
+  });
   void transition.finished.then(cleanup, cleanup);
   /* A wipe the next one supersedes before its animation starts — arrowing through the palette
      tiles, two presses in a frame — is skipped above, and a skipped transition rejects `ready`.

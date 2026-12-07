@@ -6467,7 +6467,7 @@ html[data-palette='christmas']:not([data-festive='off']) .christmas-logo-hat-pom
   fill: var(--md-sys-color-on-primary-variant);
 }
 
-html[data-palette='christmas']:not([data-festive='off']) .christmas-wordmark-group:hover .christmas-logo-hat,
+html[data-palette='christmas']:not([data-festive='off']) .christmas-wordmark-link:hover .christmas-logo-hat,
 html[data-palette='christmas']:not([data-festive='off']) .christmas-wordmark-link:focus-visible .christmas-logo-hat {
   animation: christmas-hat-nod calc(640ms * var(--motion-scale-ambient)) var(--ease-spring-effects) 1;
 }
@@ -6500,7 +6500,7 @@ html.dark[data-palette='christmas']:not([data-festive='off']) .christmas-wordmar
   color: var(--md-sys-color-warning);
 }
 
-html[data-palette='christmas']:not([data-festive='off']) .christmas-wordmark-group:hover .christmas-wordmark-star,
+html[data-palette='christmas']:not([data-festive='off']) .christmas-wordmark-link:hover .christmas-wordmark-star,
 html[data-palette='christmas']:not([data-festive='off'])
   .christmas-wordmark-link:focus-visible
   .christmas-wordmark-star {
@@ -6850,10 +6850,10 @@ html[data-palette='christmas']:not([data-festive='off']) .app-scroller {
 
 /* Reduced ambient tier keeps stationary flecks without loops or hover twinkle. */
 html:is([data-motion='reduced'], [data-motion='custom'][data-motion-ambient='reduced'])
-  :is(.christmas-wordmark-group:hover, .christmas-wordmark-link:focus-visible)
+  :is(.christmas-wordmark-link:hover, .christmas-wordmark-link:focus-visible)
   .christmas-logo-hat,
 html:is([data-motion='reduced'], [data-motion='custom'][data-motion-ambient='reduced'])
-  :is(.christmas-wordmark-group:hover, .christmas-wordmark-link:focus-visible)
+  :is(.christmas-wordmark-link:hover, .christmas-wordmark-link:focus-visible)
   .christmas-wordmark-star,
 html:is([data-motion='reduced'], [data-motion='custom'][data-motion-ambient='reduced']) .christmas-flake,
 html:is([data-motion='reduced'], [data-motion='custom'][data-motion-ambient='reduced']) .christmas-flake-sway {
@@ -6868,10 +6868,10 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-ambient='off']) 
 }
 
 html:is([data-motion='off'], [data-motion='custom'][data-motion-ambient='off'])
-  :is(.christmas-wordmark-group:hover, .christmas-wordmark-link:focus-visible)
+  :is(.christmas-wordmark-link:hover, .christmas-wordmark-link:focus-visible)
   .christmas-logo-hat,
 html:is([data-motion='off'], [data-motion='custom'][data-motion-ambient='off'])
-  :is(.christmas-wordmark-group:hover, .christmas-wordmark-link:focus-visible)
+  :is(.christmas-wordmark-link:hover, .christmas-wordmark-link:focus-visible)
   .christmas-wordmark-star {
   animation: none;
 }

@@ -171,9 +171,103 @@ def main():
                 )
 
             page.mouse.move(5, 890)
+
+            # Header logo animation trigger area must match the enclosing <Link>'s full clickable
+            # hit box (including the top/bottom touch-size band outside `.logo-mask`).
+            logo_link = page.locator('a[aria-label="PicPony 首页"]').first
+            link_box = logo_link.bounding_box()
+            mask_box = logo_link.locator('.logo-mask').first.bounding_box()
+            top_y = link_box['y'] + 2
+            bottom_y = link_box['y'] + link_box['height'] - 2
+            mid_x = link_box['x'] + link_box['width'] / 2
+            in_padding_band = (top_y < mask_box['y']) and (bottom_y > mask_box['y'] + mask_box['height'])
+            page.mouse.move(mid_x, top_y)
+            if motion == 'standard':
+                page.wait_for_function(
+                    '() => Boolean(document.querySelector(\'a[aria-label="PicPony 首页"] .logo-trace[data-shown]\'))',
+                    timeout=5000,
+                )
+                shown_top = True
+                page.mouse.move(mid_x, bottom_y)
+                page.wait_for_timeout(100)
+                shown_bottom = page.evaluate(
+                    '() => Boolean(document.querySelector(\'a[aria-label="PicPony 首页"] .logo-trace[data-shown]\'))'
+                )
+                page.mouse.move(5, 890)
+                page.wait_for_function(
+                    '() => !document.querySelector(\'a[aria-label="PicPony 首页"] .logo-trace[data-shown]\')',
+                    timeout=5000,
+                )
+                cleared = True
+                check(
+                    tier,
+                    'header logo trace trigger matches full clickable link box',
+                    in_padding_band and shown_top and shown_bottom and cleared,
+                    {'link': link_box, 'mask': mask_box, 'top': shown_top, 'bottom': shown_bottom, 'cleared': cleared},
+                )
+            else:
+                page.wait_for_timeout(200)
+                shown = page.evaluate(
+                    '() => Boolean(document.querySelector(\'a[aria-label="PicPony 首页"] .logo-trace[data-shown]\'))'
+                )
+                page.mouse.move(5, 890)
+                check(
+                    tier,
+                    'header logo trace stays inactive below standard tier',
+                    in_padding_band and not shown,
+                    {'link': link_box, 'mask': mask_box, 'shown': shown},
+                )
+
             items = capture(page, lambda: page.get_by_role('link', name='图片 #2000').first.hover(), 500)
             got = durations(items, lambda a: 'media-hover-scrim' in a['cls'])
             check(tier, 'gallery hover scrim on FastEffects', got == ([fe] if scale else []), got)
+
+            # Open an image detail overlay from the gallery and verify light/dark switching plays
+            # the View Transition reveal while settled on `detail-idle` (both overlay and direct).
+            theme_toggle = page.locator('header[data-app-bar] button[aria-label*="切换为"]').first
+
+            def check_detail_theme_reveal(label):
+                before_dark = page.evaluate('() => document.documentElement.classList.contains("dark")')
+                items = capture(page, lambda: theme_toggle.click(), 900)
+                after_dark = page.evaluate('() => document.documentElement.classList.contains("dark")')
+                page.wait_for_function('() => !document.documentElement.hasAttribute("data-theme-vt")', timeout=5000)
+                vt_names = [
+                    a['name']
+                    for a in items
+                    if a['pseudo'] == '::view-transition-new(root)' and a['name'].startswith('theme-circular-reveal-')
+                ]
+                vt_durs = durations(
+                    items,
+                    lambda a: a['pseudo'] == '::view-transition-new(root)'
+                    and a['name'].startswith('theme-circular-reveal-'),
+                )
+                if not scale:
+                    ok = (after_dark != before_dark) and not vt_names
+                elif motion == 'reduced':
+                    ok = (after_dark != before_dark) and len(vt_names) == 1 and len(vt_durs) == 1 and near(vt_durs[0], se)
+                else:
+                    ok = (after_dark != before_dark) and len(vt_names) == 1 and bool(vt_durs) and vt_durs[0] > 0
+                check(tier, f'theme reveal on {label}', ok, {'before': before_dark, 'after': after_dark, 'vt': vt_durs})
+                theme_toggle.click()
+                page.wait_for_function(
+                    '(want) => document.documentElement.classList.contains("dark") === want && !document.documentElement.hasAttribute("data-theme-vt")',
+                    arg=before_dark,
+                    timeout=5000,
+                )
+
+            page.get_by_role('link', name='图片 #2000').first.click()
+            page.wait_for_function(
+                '() => document.documentElement.dataset.imageHeroState === "detail-idle" && Boolean(document.querySelector("[data-image-detail-overlay]"))',
+                timeout=10000,
+            )
+            page.wait_for_timeout(300)
+            check_detail_theme_reveal('image detail overlay')
+            page.keyboard.press('Escape')
+            page.wait_for_function(
+                '() => document.documentElement.dataset.imageHeroState === "gallery-idle" && !document.querySelector("[data-image-detail-overlay]")',
+                timeout=10000,
+            )
+            page.wait_for_timeout(300)
 
             items = capture(page, lambda: page.get_by_role('button', name='侧边栏仅显示图标').click(), 900)
             got = durations(items, lambda a: a['id'] == 'app-sidebar' and a['name'] in ('width', 'translate', 'margin-right'))
@@ -187,6 +281,7 @@ def main():
 
             page.goto(base + '/pic/1000')
             page.wait_for_timeout(3000)
+            check_detail_theme_reveal('direct image detail page')
             report = page.get_by_role('button', name='举报').first
             if scale:
                 page.evaluate(CAPTURE_START, 700)

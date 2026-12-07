@@ -689,8 +689,9 @@ export default function AppLayout({
   }, []);
 
   /* While following the system, an OS-level scheme flip re-runs the wipe — the one theme
-     change reachable with no user input, which is why `circularReveal` consults
-     `heroOwnsScreen()` before freezing rendering. Suspended while 天空 owns the scheme. */
+     change reachable with no user input, which is why `circularReveal` checks whether a Hero
+     flight or pull drag is in progress before freezing rendering. Suspended while 天空 owns
+     the scheme. */
   useEffect(() => {
     if (schemeSetting !== 'system' || skyLocked) return;
     const mediaQuery = window.matchMedia(MEDIA.dark);

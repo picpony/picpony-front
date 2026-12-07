@@ -378,30 +378,29 @@ export default function Logo({
     hostRef.current?.removeAttribute('data-shown');
   }, []);
 
-  /* The wordmark itself is a non-focusable `<span>` nested inside a `<Link>` (or button); listen
-     on the nearest enclosing focusable ancestor so keyboard focus triggers the trace too. */
+  /* The wordmark itself is a non-focusable `<span>` nested inside a `<Link>` (or button) whose
+     hit box can extend past the artwork (for example a 48 dp touch target in the app bar). Bind
+     pointer hover and keyboard focus on that interactive host so the clickable area and animation
+     trigger area are identical, falling back to the wordmark root when rendered standalone. */
   useEffect(() => {
     if (!interactive) return;
     const root = rootRef.current;
-    const host = root?.closest('a,button,[tabindex]');
-    if (!host || host === root) return;
-    host.addEventListener('focus', onEnter);
-    host.addEventListener('blur', onLeave);
+    if (!root) return;
+    const target = root.closest('a,button,[tabindex]') ?? root;
+    target.addEventListener('pointerenter', onEnter);
+    target.addEventListener('pointerleave', onLeave);
+    target.addEventListener('focus', onEnter);
+    target.addEventListener('blur', onLeave);
     return () => {
-      host.removeEventListener('focus', onEnter);
-      host.removeEventListener('blur', onLeave);
+      target.removeEventListener('pointerenter', onEnter);
+      target.removeEventListener('pointerleave', onLeave);
+      target.removeEventListener('focus', onEnter);
+      target.removeEventListener('blur', onLeave);
     };
   }, [interactive, onEnter, onLeave]);
 
   return (
-    <span
-      ref={rootRef}
-      className={cn('relative inline-block', intro && 'logo-intro')}
-      onPointerEnter={interactive ? onEnter : undefined}
-      onPointerLeave={interactive ? onLeave : undefined}
-      onFocus={interactive ? onEnter : undefined}
-      onBlur={interactive ? onLeave : undefined}
-    >
+    <span ref={rootRef} className={cn('relative inline-block', intro && 'logo-intro')}>
       <span role="img" aria-label="PicPony" className={cn('logo-mask', className)} />
       {traced && (
         <span

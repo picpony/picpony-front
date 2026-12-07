@@ -30,9 +30,10 @@ export function setHeroBusyCheck(fn: (() => boolean) | null) {
 }
 
 /**
- * Whether a shared-element flight owns the screen. The theme wipe and the tab shared axis
- * consult it; the route cross-fade gates equivalently by reading the runtime it already
- * imports; `lib/forumTransition` was given this after consulting nothing at all.
+ * Whether a shared-element flight or open image-detail overlay owns the page layer. The tab
+ * shared axis, focus landing, route scroll capture and forum/folder container transforms
+ * consult it; the theme wipe reads `lib/hero/runtime` directly so a settled detail page still
+ * plays its reveal.
  */
 export function heroOwnsScreen(): boolean {
   return isHeroBusy?.() ?? false;
