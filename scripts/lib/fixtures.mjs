@@ -239,6 +239,22 @@ const PICPONY = {
     revision: 1,
   }),
   'GET /maintenance-status': () => ({ maintenance_mode: false, maintenance_message: '' }),
+  'GET /seasonal-themes': () => ({
+    server_date: '2026-12-06',
+    themes: [
+      {
+        id: 'christmas',
+        mode: 'auto',
+        active: false,
+        auto_switch: false,
+        effective_start: '2026-12-10',
+        effective_end: '2027-01-09',
+        auto_epoch: null,
+        apply_epoch: 0,
+        restore_epoch: 0,
+      },
+    ],
+  }),
   'GET /bootstrap': () => ({
     routing_policy: {
       policy: {
@@ -251,6 +267,19 @@ const PICPONY = {
     maintenance: { maintenance_mode: false, maintenance_message: '' },
     block_tags: blockFiltersFixture(),
     image_blocklist: publicBlacklistPage([]),
+    seasonal_themes: [
+      {
+        id: 'christmas',
+        mode: 'auto',
+        active: false,
+        auto_switch: false,
+        effective_start: '2026-12-10',
+        effective_end: '2027-01-09',
+        auto_epoch: null,
+        apply_epoch: 0,
+        restore_epoch: 0,
+      },
+    ],
   }),
   'GET /me/maintenance-status': () => ({ maintenance_mode: false, maintenance_message: '' }),
   'GET /translations/settings': () => ({ translate_enabled: true }),

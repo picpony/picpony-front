@@ -79,12 +79,27 @@ import {
   DEFAULT_PALETTE,
   PALETTES,
   SKY_PALETTE,
-  commitCustomPalette,
-  commitPalette,
+  adoptCustomPaletteState,
+  adoptPaletteState,
+  commitFestiveEffects,
   commitPaletteHues,
+  getSeasonalThemes,
+  hasSeasonalSnapshot,
+  isSilentAppearanceSync,
+  readPaletteBeforeLimited,
+  readSeasonalSeen,
   subscribeAppearance,
+  syncFestiveEffects,
+  syncSeasonalCookies,
   type PaletteId,
 } from './appearance';
+import {
+  formatSeasonalSeen,
+  isLimitedPaletteId,
+  parseSeasonalSeen,
+  resolveEffectivePalette,
+  validNonLimitedPalette,
+} from './seasonalThemes';
 import { isPaletteHues, parseAccent, parseCustomSpec, type AccentChoice, type PaletteHues } from './paletteSpec';
 import {
   DEFAULT_PRIVACY_UNLOCK_SECONDS,
@@ -317,8 +332,12 @@ const BUILT_IN_PALETTES: readonly string[] = [...PALETTES.map((palette) => palet
 interface PaletteChoice {
   id: PaletteId;
   seed: string | null;
-  /** The custom palette's 副色相 — `null` for 自动, and for a built-in theme. */
+  /** The custom palette's 副色相 — `null` for 自动, and for a built-in theme (unless carried for `beforeLimited: 'custom'`). */
   accent: AccentChoice;
+  /** Non-limited palette remembered prior to switching into a seasonal limited-edition theme. */
+  beforeLimited: PaletteId | null;
+  /** Compact ASCII seasonal epoch record (`id=autoStart|apply|restore`, `''` when empty). */
+  seasonalSeen: string;
 }
 
 function seedOf(value: unknown): string | null {
@@ -326,9 +345,11 @@ function seedOf(value: unknown): string | null {
 }
 
 /**
- * 主题配色 (`theme`): built-in palette ids or `custom` plus `themeCustomSeed` and
+ * 主题配色 (`theme`): built-in palette ids or `custom` plus `themeCustomSeed`,
  * `themeCustomAccent` (`null` for 自动, written out so an older choice cannot ride through a
- * change back to 自动).
+ * change back to 自动), and seasonal restoration/epoch metadata (`themeBeforeLimited`,
+ * `themeSeasonalSeen`). `cloudKeys` stays `['theme']` so accounts with no seasonal metadata never
+ * force redundant palette writes on unrelated toggles.
  *
  * 配色方案 travels beside it (`paletteHuesSetting`), as part of what "my theme" means. The other
  * four appearance preferences stay on the device: they describe the screen (its lighting, its
@@ -338,7 +359,7 @@ let paletteVersion = 0;
 const paletteSetting: SyncedSetting<PaletteChoice> = {
   id: 'palette',
   cloudKeys: ['theme'],
-  fallback: { id: DEFAULT_PALETTE, seed: null, accent: null },
+  fallback: { id: DEFAULT_PALETTE, seed: null, accent: null, beforeLimited: null, seasonalSeen: '' },
   scope: 'device',
   /* The *stored* choice, not the attribute in force: restoring a custom palette whose cookie was
      lost (`recoverCustomPalette`) changes what is painted, not what was chosen, and must not read
@@ -346,18 +367,34 @@ const paletteSetting: SyncedSetting<PaletteChoice> = {
   read: () => {
     const stored = readStored(LS_KEYS.palette);
     const spec = parseCustomSpec(readStored(LS_KEYS.paletteCustom));
-    if (stored === CUSTOM_PALETTE && spec) return { id: CUSTOM_PALETTE, seed: spec.seed, accent: spec.accent };
+    const seasonalSeen = readSeasonalSeen();
+    if (stored === CUSTOM_PALETTE && spec) {
+      return { id: CUSTOM_PALETTE, seed: spec.seed, accent: spec.accent, beforeLimited: null, seasonalSeen };
+    }
+    const id = stored && BUILT_IN_PALETTES.includes(stored) ? (stored as PaletteId) : DEFAULT_PALETTE;
+    const beforeLimited = isLimitedPaletteId(id) ? readPaletteBeforeLimited() : null;
+    const carryCustom = beforeLimited === CUSTOM_PALETTE && spec !== null;
     return {
-      id: stored && BUILT_IN_PALETTES.includes(stored) ? (stored as PaletteId) : DEFAULT_PALETTE,
-      seed: null,
-      accent: null,
+      id,
+      seed: carryCustom ? spec.seed : null,
+      accent: carryCustom ? spec.accent : null,
+      beforeLimited,
+      seasonalSeen,
     };
   },
   write: (value) => {
     const version = ++paletteVersion;
     const token = readToken();
     if (value.id !== CUSTOM_PALETTE) {
-      adopting(() => commitPalette(value.id));
+      adopting(() =>
+        adoptPaletteState({
+          id: value.id,
+          beforeLimited: value.beforeLimited,
+          seasonalSeen: value.seasonalSeen,
+          customSpec:
+            value.beforeLimited === CUSTOM_PALETTE && value.seed ? { seed: value.seed, accent: value.accent } : null,
+        }),
+      );
       return;
     }
     const seed = value.seed;
@@ -369,7 +406,7 @@ const paletteSetting: SyncedSetting<PaletteChoice> = {
         /* The user picked something else while the recipe was on its way: theirs is newer. */
         if (!install || version !== paletteVersion || readToken() !== token || (changedAt.get('palette') ?? 0) >= asked)
           return;
-        adopting(() => commitCustomPalette(install));
+        adopting(() => adoptCustomPaletteState(install, value.seasonalSeen));
       })
       .catch(() => {
         /* The recipe chunk failed; the palette on screen stays, as it would have anyway. */
@@ -377,25 +414,80 @@ const paletteSetting: SyncedSetting<PaletteChoice> = {
   },
   fromCloud: (settings) => {
     const theme = settings.theme;
+    const cloudSeed = seedOf(settings.themeCustomSeed);
+    const cloudAccent = parseAccent(settings.themeCustomAccent) ?? null;
+    const hasValidCustom = cloudSeed !== null;
     if (theme === CUSTOM_PALETTE) {
-      const seed = seedOf(settings.themeCustomSeed);
-      return seed ? { id: CUSTOM_PALETTE, seed, accent: parseAccent(settings.themeCustomAccent) ?? null } : undefined;
+      if (!hasValidCustom) return undefined;
+    } else if (typeof theme !== 'string' || !BUILT_IN_PALETTES.includes(theme)) {
+      return undefined;
     }
-    return typeof theme === 'string' && BUILT_IN_PALETTES.includes(theme)
-      ? { id: theme as PaletteId, seed: null, accent: null }
-      : undefined;
-  },
-  toCloud: (value) => {
-    if (value.id === CUSTOM_PALETTE) {
+    const rawBefore = typeof settings.themeBeforeLimited === 'string' ? settings.themeBeforeLimited : null;
+    const rawSeen = typeof settings.themeSeasonalSeen === 'string' ? settings.themeSeasonalSeen : null;
+    if (hasSeasonalSnapshot()) {
+      const resolved = resolveEffectivePalette({
+        storedPalette: theme,
+        storedBefore: rawBefore,
+        hasValidCustom,
+        seen: rawSeen,
+        themes: getSeasonalThemes(),
+      });
+      const carryCustom =
+        hasValidCustom && (resolved.palette === CUSTOM_PALETTE || resolved.beforeLimited === CUSTOM_PALETTE);
       return {
-        theme: CUSTOM_PALETTE,
-        themeCustomSeed: value.seed,
-        themeCustomAccent: value.accent,
+        id: resolved.palette,
+        seed: carryCustom ? cloudSeed : null,
+        accent: carryCustom ? cloudAccent : null,
+        beforeLimited: resolved.beforeLimited,
+        seasonalSeen: resolved.seenRaw,
       };
     }
-    return { theme: value.id };
+    const id = theme as PaletteId;
+    const beforeLimited = isLimitedPaletteId(id) ? validNonLimitedPalette(rawBefore, hasValidCustom) : null;
+    const seasonalSeen = formatSeasonalSeen(parseSeasonalSeen(rawSeen));
+    const carryCustom = hasValidCustom && (id === CUSTOM_PALETTE || beforeLimited === CUSTOM_PALETTE);
+    return {
+      id,
+      seed: carryCustom ? cloudSeed : null,
+      accent: carryCustom ? cloudAccent : null,
+      beforeLimited,
+      seasonalSeen,
+    };
   },
-  equals: (a, b) => a.id === b.id && (a.id !== CUSTOM_PALETTE || (a.seed === b.seed && a.accent === b.accent)),
+  toCloud: (value, base) => {
+    const out: CloudObject =
+      value.id === CUSTOM_PALETTE
+        ? {
+            theme: CUSTOM_PALETTE,
+            themeCustomSeed: value.seed,
+            themeCustomAccent: value.accent,
+          }
+        : { theme: value.id };
+    if (value.beforeLimited !== null) {
+      out.themeBeforeLimited = value.beforeLimited;
+      if (
+        value.beforeLimited === CUSTOM_PALETTE &&
+        value.seed &&
+        (seedOf(base.themeCustomSeed) !== value.seed || (parseAccent(base.themeCustomAccent) ?? null) !== value.accent)
+      ) {
+        out.themeCustomSeed = value.seed;
+        out.themeCustomAccent = value.accent;
+      }
+    } else if ('themeBeforeLimited' in base) {
+      out.themeBeforeLimited = null;
+    }
+    if (value.seasonalSeen !== '') {
+      out.themeSeasonalSeen = value.seasonalSeen;
+    } else if ('themeSeasonalSeen' in base) {
+      out.themeSeasonalSeen = '';
+    }
+    return out;
+  },
+  equals: (a, b) =>
+    a.id === b.id &&
+    a.beforeLimited === b.beforeLimited &&
+    a.seasonalSeen === b.seasonalSeen &&
+    ((a.id !== CUSTOM_PALETTE && a.beforeLimited !== CUSTOM_PALETTE) || (a.seed === b.seed && a.accent === b.accent)),
 };
 
 /**
@@ -412,6 +504,24 @@ const paletteHuesSetting: SyncedSetting<PaletteHues> = {
   fromCloud: (settings) => (isPaletteHues(settings.themeHues) ? settings.themeHues : undefined),
   toCloud: (value) => ({ themeHues: value }),
   equals: (a, b) => a === b,
+};
+
+/**
+ * 节日装饰与飘雪 (`themeFestiveEffects`): follows the account beside the palette and 配色方案 as
+ * a device value filled into an account that lacks it. Absent or `true` keeps ornaments and snow
+ * enabled; explicit `false` sets `html[data-festive='off']` and mirrors into `COOKIE_KEYS.festiveEffects`.
+ */
+const festiveEffectsSetting: SyncedSetting<boolean> = {
+  id: 'festiveEffects',
+  cloudKeys: ['themeFestiveEffects'],
+  fallback: true,
+  scope: 'device',
+  cookie: COOKIE_KEYS.festiveEffects,
+  read: () => readStored(LS_KEYS.festiveEffects) !== 'false',
+  write: (value) => adopting(() => commitFestiveEffects(value)),
+  fromCloud: (settings) => cloudBoolean(settings.themeFestiveEffects),
+  toCloud: (value) => ({ themeFestiveEffects: value }),
+  equals: same,
 };
 
 const contentFilterSetting: SyncedSetting<string> = {
@@ -596,6 +706,7 @@ export const SYNCED_SETTINGS: readonly SyncedSetting<unknown>[] = [
   storedBoolean('useHongKongRelay', LS_KEYS.useHongKongRelay, true, { effects: ['lines'] }),
   paletteSetting,
   paletteHuesSetting,
+  festiveEffectsSetting,
   storedBoolean('showUploads', LS_KEYS.showUploads, true, { scope: 'account' }),
   storedBoolean('showFaves', LS_KEYS.showFaves, true, { scope: 'account' }),
   storedBoolean('showPosts', LS_KEYS.showPosts, true, { scope: 'account' }),
@@ -633,6 +744,7 @@ export interface SyncedValues {
   useHongKongRelay: boolean;
   palette: PaletteChoice;
   paletteHues: PaletteHues;
+  festiveEffects: boolean;
   showUploads: boolean;
   showFaves: boolean;
   showPosts: boolean;
@@ -708,7 +820,11 @@ const stateListeners = new Set<() => void>();
  * a stored choice that differs from the last one seen is a change to send — unless this engine is
  * the one adopting it.
  */
-const APPEARANCE_ENTRIES = [paletteSetting, paletteHuesSetting] as readonly SyncedSetting<unknown>[];
+const APPEARANCE_ENTRIES = [
+  paletteSetting,
+  paletteHuesSetting,
+  festiveEffectsSetting,
+] as readonly SyncedSetting<unknown>[];
 const lastSeen = new Map<string, unknown>();
 let adoptingAppearance = false;
 
@@ -728,6 +844,10 @@ function adopting(commit: () => void) {
 
 function appearanceMaybeChanged() {
   if (adoptingAppearance) return;
+  if (isSilentAppearanceSync()) {
+    rememberAppearance();
+    return;
+  }
   for (const entry of APPEARANCE_ENTRIES) {
     const now = entry.read();
     if (lastSeen.has(entry.id) && entry.equals(now, lastSeen.get(entry.id))) continue;
@@ -1158,6 +1278,18 @@ export function bindSettingsSync(next: SettingsSyncBridge): () => void {
       const next = detailMobileStepButtonsSetting.read();
       applyDetailMobileStepAttribute(next);
       mirrorCookie(COOKIE_KEYS.detailMobileStepButtons, next ? null : 'false');
+    }
+    if (event.key === null || event.key === LS_KEYS.festiveEffects) {
+      const next = festiveEffectsSetting.read();
+      adopting(() => syncFestiveEffects(next));
+    }
+    if (
+      event.key === null ||
+      event.key === LS_KEYS.palette ||
+      event.key === LS_KEYS.paletteBeforeLimited ||
+      event.key === LS_KEYS.seasonalSeen
+    ) {
+      adopting(() => syncSeasonalCookies());
     }
   };
   const onVisible = () => {

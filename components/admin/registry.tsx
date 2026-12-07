@@ -155,6 +155,7 @@ export const ADMIN_TABS = [
   entry('shop', 'admin', () => import('./ShopTab')),
   entry('mascots', 'admin', () => import('./catalogTools/MascotsTab')),
   entry('ponies', 'admin', () => import('./catalogTools/PoniesTab')),
+  entry('seasonal-themes', 'admin', () => import('./siteTools/SeasonalThemesTab')),
   entry('data-import', 'admin', () => import('./catalogTools/ImportToolsTab')),
   entry('reports', 'admin', () => import('./ReportsTab')),
   entry('blacklist', 'admin', () => import('./BlacklistTab')),

@@ -550,6 +550,7 @@ export default function Tabs<T extends string = string>({
         <span
           ref={indicatorRef}
           aria-hidden="true"
+          data-tab-indicator={tone === 'primary' ? 'primary' : undefined}
           /* 2dp and full-width of the tab: M3's *secondary* tab indicator, which
              is what a row of plain labels is. The primary tab's 3dp bar is for a
              tab set with icons above the labels. A painted mark, so forced colors

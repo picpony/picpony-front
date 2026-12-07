@@ -4,6 +4,118 @@ import { pathIcon, SvgIcon, type IconProps } from './SvgIcon';
 export const MdAutoAwesome = /*#__PURE__*/ pathIcon(
   'm19 9 1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25z',
 );
+/** Botanical twin-leaf scalloped holly sprig with a nestled 3-berry cluster for the Christmas theme card. */
+export interface HollySprigProps {
+  leafColor: string;
+  berryColor: string;
+  seamColor: string;
+  gleamColor?: string;
+  /** Selects the forced-colours seam colour (`Highlight` on a selected card, `Canvas` at rest). */
+  selected?: boolean;
+  className?: string;
+}
+
+const HOLLY_LEFT_LEAF =
+  'M20.6 13.7 C19.6 11.2 18.5 9.3 17.1 8.3 C16.0 9.0 14.9 8.9 14.0 8.1 C12.7 6.1 11.2 4.8 9.6 4.4 C8.4 5.7 7.2 6.0 5.9 5.5 C4.5 5.0 3.1 4.9 1.7 5.6 C2.5 7.4 3.1 8.8 3.6 10.3 C4.8 10.7 5.7 11.4 6.2 12.6 C7.7 12.9 8.9 13.6 9.8 15.0 C11.4 15.1 12.7 15.8 13.6 17.2 C15.3 17.1 16.6 17.6 17.8 18.6 C19.5 17.4 20.5 15.7 20.6 13.7 Z';
+
+const HOLLY_RIGHT_LEAF =
+  'M23.4 13.7 C24.4 11.2 25.5 9.3 26.9 8.3 C28.0 9.0 29.1 8.9 30.0 8.1 C31.3 6.1 32.8 4.8 34.4 4.4 C35.6 5.7 36.8 6.0 38.1 5.5 C39.5 5.0 40.9 4.9 42.3 5.6 C41.5 7.4 40.9 8.8 40.4 10.3 C39.2 10.7 38.3 11.4 37.8 12.6 C36.3 12.9 35.1 13.6 34.2 15.0 C32.6 15.1 31.3 15.8 30.4 17.2 C28.7 17.1 27.4 17.6 26.2 18.6 C24.5 17.4 23.5 15.7 23.4 13.7 Z';
+
+export function HollySprigIcon({
+  leafColor,
+  berryColor,
+  seamColor,
+  gleamColor = 'var(--md-sys-color-on-fill)',
+  selected = false,
+  className,
+}: HollySprigProps) {
+  const berryForcedClass = selected
+    ? 'forced-colors:fill-current forced-colors:stroke-[color:Highlight]'
+    : 'forced-colors:fill-current forced-colors:stroke-[color:Canvas]';
+  return (
+    <svg viewBox="0 0 44 28" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" className={className}>
+      <g>
+        <path d={HOLLY_LEFT_LEAF} fill={leafColor} className="forced-colors:fill-current" />
+        <path
+          d="M18.6 14.2 Q12.3 11.0 5.8 7.3"
+          stroke={seamColor}
+          strokeOpacity={0.3}
+          strokeWidth={0.9}
+          strokeLinecap="round"
+          className="forced-colors:hidden"
+        />
+      </g>
+      <g transform="rotate(-3 22 14.5)">
+        <path d={HOLLY_RIGHT_LEAF} fill={leafColor} className="forced-colors:fill-current" />
+        <path
+          d="M25.4 14.2 Q31.7 11.0 38.2 7.3"
+          stroke={seamColor}
+          strokeOpacity={0.3}
+          strokeWidth={0.9}
+          strokeLinecap="round"
+          className="forced-colors:hidden"
+        />
+      </g>
+      <circle
+        cx={24.5}
+        cy={20.4}
+        r={3.6}
+        fill={berryColor}
+        stroke={seamColor}
+        strokeWidth={0.85}
+        className={berryForcedClass}
+      />
+      <ellipse
+        cx={23.9}
+        cy={19.6}
+        rx={0.92}
+        ry={0.62}
+        transform="rotate(-35 23.9 19.6)"
+        fill={gleamColor}
+        fillOpacity={0.76}
+        className="forced-colors:hidden"
+      />
+      <circle
+        cx={19.1}
+        cy={19.8}
+        r={3.7}
+        fill={berryColor}
+        stroke={seamColor}
+        strokeWidth={0.85}
+        className={berryForcedClass}
+      />
+      <ellipse
+        cx={18.0}
+        cy={18.6}
+        rx={0.98}
+        ry={0.66}
+        transform="rotate(-35 18.0 18.6)"
+        fill={gleamColor}
+        fillOpacity={0.76}
+        className="forced-colors:hidden"
+      />
+      <circle
+        cx={21.9}
+        cy={14.9}
+        r={3.75}
+        fill={berryColor}
+        stroke={seamColor}
+        strokeWidth={0.85}
+        className={berryForcedClass}
+      />
+      <ellipse
+        cx={20.8}
+        cy={13.7}
+        rx={1}
+        ry={0.68}
+        transform="rotate(-35 20.8 13.7)"
+        fill={gleamColor}
+        fillOpacity={0.76}
+        className="forced-colors:hidden"
+      />
+    </svg>
+  );
+}
 export const MdBrightness6 = /*#__PURE__*/ pathIcon(
   'M20 15.31 23.31 12 20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20zM12 18V6c3.31 0 6 2.69 6 6s-2.69 6-6 6',
 );

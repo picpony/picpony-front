@@ -163,13 +163,188 @@ test('inline boot scripts (prePaint, motionCustomBootScript, inlineRoutePolicySc
   assert.equal(classes.has('dark'), true);
   assert.equal(rootEl.dataset.palette, 'default');
   assert.equal(rootEl.dataset.os, 'windows');
+  assert.equal(rootEl.dataset.festive, undefined);
   assert.equal(metaAttrs.get('content'), '#ffffff');
+
+  // Verify prePaint reconciles `picpony_festive_effects` into `data-festive="off"` and clears it when re-enabled.
+  vm.runInNewContext(prePaint.code, {
+    document: {
+      documentElement: rootEl,
+      querySelector: () => metaEl,
+    },
+    localStorage: {
+      getItem: (key) => (key === 'picpony_festive_effects' ? 'false' : null),
+    },
+    matchMedia: () => ({ matches: false }),
+    navigator: { userAgent: 'Mozilla/5.0 Chrome/109.0.0.0' },
+  });
+  assert.equal(rootEl.dataset.festive, 'off');
+
+  vm.runInNewContext(prePaint.code, {
+    document: {
+      documentElement: rootEl,
+      querySelector: () => metaEl,
+    },
+    localStorage: {
+      getItem: (key) => (key === 'picpony_festive_effects' ? 'true' : null),
+    },
+    matchMedia: () => ({ matches: false }),
+    navigator: { userAgent: 'Mozilla/5.0 Chrome/109.0.0.0' },
+  });
+  assert.equal(rootEl.dataset.festive, undefined);
 
   assert.doesNotMatch(routePolicy.code, /<\/script>/i, 'inlineRoutePolicyScript must escape </script>');
   const routeWin = {};
   vm.runInNewContext(routePolicy.code, { window: routeWin });
   assert.equal(routeWin.__picponyRoutePolicy.api, 'auto');
   assert.equal(routeWin.__picponyRoutePolicy.thirdPartyUrl, 'https://example.test/</script>');
+});
+
+test('inline prePaint script executes seasonal auto-switch, opt-out, manual enable, apply/restore epochs and sky/custom recovery', async () => {
+  const { scripts } = await extractInlineBootScripts();
+  const basePrePaint = scripts.find((s) => s.file === 'app/layout.tsx#prePaint').code;
+  const runSeasonalPrePaint = ({ storage, barColors, seasonalState, skySchedule }) => {
+    const code = basePrePaint.replace(/C=\{.*?\},S=\[\[.*?\]\],ST=\[\]/, () => {
+      const c = JSON.stringify(
+        barColors ?? {
+          default: ['#fdcad3', '#fdaebe'],
+          luna: ['#3d489a', '#2c3788'],
+          christmas: ['#2c5c3b', '#224a2f'],
+        },
+      );
+      const s = JSON.stringify(skySchedule ?? [[0, 'starlight', 1, '#364f67']]);
+      const st = JSON.stringify(seasonalState);
+      return `C=${c},S=${s},ST=${st}`;
+    });
+    const store = new Map(Object.entries(storage));
+    const classes = new Set();
+    const metaAttrs = new Map();
+    const rootEl = {
+      dataset: {},
+      classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) },
+      setAttribute: () => {},
+      style: { setProperty: () => {} },
+    };
+    const metaEl = {
+      removeAttribute: (name) => metaAttrs.delete(name),
+      setAttribute: (name, value) => metaAttrs.set(name, String(value)),
+    };
+    vm.runInNewContext(code, {
+      document: { documentElement: rootEl, querySelector: () => metaEl },
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+      matchMedia: () => ({ matches: false }),
+      navigator: { userAgent: 'Mozilla/5.0 Chrome/109.0.0.0' },
+    });
+    return { store, rootEl, classes, themeColor: metaAttrs.get('content') };
+  };
+
+  // 1. Auto-switch entering window saves beforeLimited and paints christmas bar colour.
+  const entered = runSeasonalPrePaint({
+    storage: { picpony_palette: 'luna' },
+    seasonalState: [['christmas', 1, 1, '2026-12-10', 0, 0]],
+  });
+  assert.equal(entered.rootEl.dataset.palette, 'christmas');
+  assert.equal(entered.store.get('picpony_palette'), 'christmas');
+  assert.equal(entered.store.get('picpony_palette_before_limited'), 'luna');
+  assert.equal(entered.store.get('picpony_seasonal_seen'), 'christmas=2026-12-10|0|0');
+  assert.equal(entered.themeColor, '#2c5c3b');
+
+  // 2. Opt-out remains sticky across reload.
+  const optedOut = runSeasonalPrePaint({
+    storage: { picpony_palette: 'luna', picpony_seasonal_seen: 'christmas=2026-12-10|0|0' },
+    seasonalState: [['christmas', 1, 1, '2026-12-10', 0, 0]],
+  });
+  assert.equal(optedOut.rootEl.dataset.palette, 'luna');
+  assert.equal(optedOut.store.get('picpony_palette'), 'luna');
+
+  // 3. Manual enable (active=1, autoSwitch=0) does not auto-switch, and clears stale prior-season zombies via restoreEpoch.
+  const manualNoAuto = runSeasonalPrePaint({
+    storage: { picpony_palette: 'luna' },
+    seasonalState: [['christmas', 1, 0, '', 0, 1]],
+  });
+  assert.equal(manualNoAuto.rootEl.dataset.palette, 'luna');
+  assert.equal(manualNoAuto.store.get('picpony_seasonal_seen'), 'christmas=|0|1');
+
+  const zombie = runSeasonalPrePaint({
+    storage: {
+      picpony_palette: 'christmas',
+      picpony_palette_before_limited: 'luna',
+      picpony_seasonal_seen: 'christmas=2025-12-10|0|0',
+    },
+    seasonalState: [['christmas', 1, 0, '', 0, 1]],
+  });
+  assert.equal(zombie.rootEl.dataset.palette, 'luna');
+  assert.equal(zombie.store.get('picpony_palette'), 'luna');
+  assert.equal(zombie.store.has('picpony_palette_before_limited'), false);
+  assert.equal(zombie.store.get('picpony_seasonal_seen'), 'christmas=2025-12-10|0|1');
+
+  // 4. Admin bulk apply bump switches opted-out user and preserves existing beforeLimited when already on christmas.
+  const bulkOptedOut = runSeasonalPrePaint({
+    storage: { picpony_palette: 'luna', picpony_seasonal_seen: 'christmas=2026-12-10|0|0' },
+    seasonalState: [['christmas', 1, 1, '2026-12-10', 1, 0]],
+  });
+  assert.equal(bulkOptedOut.rootEl.dataset.palette, 'christmas');
+  assert.equal(bulkOptedOut.store.get('picpony_palette_before_limited'), 'luna');
+  assert.equal(bulkOptedOut.store.get('picpony_seasonal_seen'), 'christmas=2026-12-10|1|0');
+
+  const bulkKeepBefore = runSeasonalPrePaint({
+    storage: {
+      picpony_palette: 'christmas',
+      picpony_palette_before_limited: 'luna',
+      picpony_seasonal_seen: 'christmas=2026-12-10|0|0',
+    },
+    seasonalState: [['christmas', 1, 1, '2026-12-10', 1, 0]],
+  });
+  assert.equal(bulkKeepBefore.rootEl.dataset.palette, 'christmas');
+  assert.equal(bulkKeepBefore.store.get('picpony_palette_before_limited'), 'luna');
+
+  // 5. Inactive restore handles sky (phase + dark + bar), custom (with and without SSR cookie), and missing fallback.
+  const skyRestore = runSeasonalPrePaint({
+    storage: { picpony_palette: 'christmas', picpony_palette_before_limited: 'sky' },
+    seasonalState: [['christmas', 0, 0, '', 0, 1]],
+  });
+  assert.equal(skyRestore.rootEl.dataset.palette, 'sky');
+  assert.equal(skyRestore.rootEl.dataset.skyPhase, 'starlight');
+  assert.equal(skyRestore.classes.has('dark'), true);
+  assert.equal(skyRestore.themeColor, '#364f67');
+
+  const customWithCookie = runSeasonalPrePaint({
+    storage: {
+      picpony_palette: 'christmas',
+      picpony_palette_before_limited: 'custom',
+      picpony_palette_custom: '#2266aa/240',
+    },
+    barColors: {
+      default: ['#fdcad3', '#fdaebe'],
+      christmas: ['#2c5c3b', '#224a2f'],
+      custom: ['#2266aa', '#114488'],
+    },
+    seasonalState: [['christmas', 0, 0, '', 0, 1]],
+  });
+  assert.equal(customWithCookie.rootEl.dataset.palette, 'custom');
+  assert.equal(customWithCookie.themeColor, '#2266aa');
+
+  const customWithoutCookie = runSeasonalPrePaint({
+    storage: {
+      picpony_palette: 'christmas',
+      picpony_palette_before_limited: 'custom',
+      picpony_palette_custom: '#2266aa/triadic',
+    },
+    seasonalState: [['christmas', 0, 0, '', 0, 1]],
+  });
+  assert.equal(customWithoutCookie.store.get('picpony_palette'), 'custom', 'preserves custom for recoverCustomPalette');
+  assert.equal(customWithoutCookie.rootEl.dataset.palette, 'default', 'paints default until style sheet is derived');
+
+  const missingFallback = runSeasonalPrePaint({
+    storage: { picpony_palette: 'christmas', picpony_palette_before_limited: 'custom', picpony_palette_custom: 'bad' },
+    seasonalState: [['christmas', 0, 0, '', 0, 1]],
+  });
+  assert.equal(missingFallback.rootEl.dataset.palette, 'default');
+  assert.equal(missingFallback.store.get('picpony_palette'), 'default');
 });
 
 test('compatAudit auditCssText rejects unguarded Chrome 109 / FF 115 / Safari 16.4 CSS and passes guarded equivalents', () => {

@@ -13,7 +13,8 @@
  */
 
 import { LS_KEYS, PICPONY_RELAY_PATH } from '@/lib/constants';
-import type { SiteStatusResponse, WebsiteRoutingPolicy } from '@/lib/types/site';
+import type { SeasonalThemePublic, SiteStatusResponse, WebsiteRoutingPolicy } from '@/lib/types/site';
+import { installSeasonalThemes } from '@/lib/seasonalThemes';
 import {
   installBlockFilters,
   installPublicBlacklist,
@@ -145,6 +146,8 @@ declare global {
       blockFilters?: BlockFilters;
       /** The public image blacklist, sorted ids (`lib/blockFilters.ts`). */
       blacklist?: number[];
+      /** Seasonal limited-edition theme snapshot from `GET /api/v1/bootstrap` (`lib/seasonalThemes.ts`). */
+      seasonalThemes?: SeasonalThemePublic[];
     };
   }
 }
@@ -175,6 +178,7 @@ function adoptInlinePolicy(): Promise<void> | null {
   if (!inline) return null;
   if (inline.blockFilters) installBlockFilters(inline.blockFilters);
   if (Array.isArray(inline.blacklist)) installPublicBlacklist(inline.blacklist);
+  if (Array.isArray(inline.seasonalThemes)) installSeasonalThemes(inline.seasonalThemes);
   if (!inline.api) return null;
   applyRoutePolicy({
     global_api_route_policy: inline.api,

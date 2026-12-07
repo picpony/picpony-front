@@ -13,6 +13,12 @@ import {
   type PublicBlacklistPage,
 } from '@/lib/blockFilters';
 import { BLOCK_FILTERS_CACHE_TAG, PUBLIC_BLACKLIST_CACHE_TAG, setRequestBootstrap } from '@/lib/blockFilters.server';
+import {
+  computeDefaultSeasonalThemes,
+  parseBootstrapSeasonalThemes,
+  seasonalThemeStateToPublic,
+  type SeasonalThemeState,
+} from '@/lib/seasonalThemes';
 import type { InlineRoutePolicy } from '@/lib/route.server';
 import type { MaintenanceState } from '@/lib/types/site';
 
@@ -51,6 +57,7 @@ export interface SiteBootstrap {
   maintenance: MaintenanceState;
   blockFilters: BlockFilters;
   blacklist: PublicBlacklist;
+  seasonalThemes: readonly SeasonalThemeState[];
 }
 
 interface RawBootstrap {
@@ -67,6 +74,7 @@ interface RawBootstrap {
   };
   block_tags?: unknown;
   image_blocklist?: Partial<PublicBlacklistPage> & { blocks?: unknown };
+  seasonal_themes?: unknown;
 }
 
 async function readDevMaintenanceOverride(): Promise<MaintenanceState | null> {
@@ -177,14 +185,16 @@ async function fetchSiteBootstrapRaw(): Promise<SiteBootstrap | null> {
           message: typeof maint.maintenance_message === 'string' ? maint.maintenance_message.trim() : '',
         }
       : { active: false, message: '' };
+    const seasonalThemes = parseBootstrapSeasonalThemes(raw?.seasonal_themes);
     const routePolicy: InlineRoutePolicy = {
       api: policy.api_policy,
       thirdPartyUrl: typeof policy.third_party_url === 'string' ? policy.third_party_url : '',
       thirdPartyPassApiKey: policy.third_party_pass_api_key === true,
       blockFilters,
       blacklist,
+      seasonalThemes: seasonalThemes.map(seasonalThemeStateToPublic),
     };
-    return { routePolicy, maintenance, blockFilters, blacklist };
+    return { routePolicy, maintenance, blockFilters, blacklist, seasonalThemes };
   } catch {
     return null;
   }
@@ -193,6 +203,7 @@ async function fetchSiteBootstrapRaw(): Promise<SiteBootstrap | null> {
 export async function readSiteBootstrap(): Promise<{
   routePolicy: InlineRoutePolicy;
   maintenance: MaintenanceState;
+  seasonalThemes: readonly SeasonalThemeState[];
 }> {
   /* Register the shared promises synchronously before awaiting so parallel server children
      (`readBlockFilters`, `readPublicBlacklist`) attach to this single read
@@ -211,11 +222,13 @@ export async function readSiteBootstrap(): Promise<{
     return {
       routePolicy: boot.routePolicy,
       maintenance: devOverride ?? boot.maintenance,
+      seasonalThemes: boot.seasonalThemes,
     };
   }
   return {
     routePolicy: FALLBACK_ROUTE_POLICY,
     maintenance: devOverride ?? OPEN_MAINTENANCE,
+    seasonalThemes: computeDefaultSeasonalThemes(),
   };
 }
 

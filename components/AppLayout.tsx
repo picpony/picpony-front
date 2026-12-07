@@ -30,6 +30,7 @@ import DevBanner from './DevBanner';
 import OfflineBanner from './OfflineBanner';
 import BannerAnnouncementBar from './BannerAnnouncementBar';
 import CompanionHost from './mascot/CompanionHost';
+import ChristmasAmbienceHost from './ChristmasAmbienceHost';
 import { MaintenanceNotice, useStaleStaffHintCleanup } from './MaintenanceScreen';
 import SidebarNav from './SidebarNav';
 import { useSidebarResize } from './useSidebarResize';
@@ -1092,8 +1093,12 @@ export default function AppLayout({
           <header
             data-app-bar
             inert={chromeInert || undefined}
-            className="box-content flex h-16 shrink-0 select-none items-center bg-primary text-on-primary-variant [--touch-floor:48px] pt-[env(safe-area-inset-top)] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(6.5rem,env(safe-area-inset-left))] sm:pr-[max(6.5rem,env(safe-area-inset-right))]"
+            className="relative box-content flex h-16 shrink-0 select-none items-center bg-primary text-on-primary-variant [--touch-floor:48px] pt-[env(safe-area-inset-top)] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(6.5rem,env(safe-area-inset-left))] sm:pr-[max(6.5rem,env(safe-area-inset-right))]"
           >
+            <span
+              aria-hidden="true"
+              className="christmas-only christmas-bar-filigree pointer-events-none absolute inset-0 overflow-hidden"
+            />
             <IconButton
               variant="on-primary"
               size="md"
@@ -1113,9 +1118,38 @@ export default function AppLayout({
                 if (coveredHomeGallery && reselectCovered()) event.preventDefault();
               }}
               aria-label="PicPony 首页"
-              className="relative mr-2 flex shrink-0 touch-size items-center rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-ring-on-primary"
+              className="christmas-wordmark-link relative mr-2 flex shrink-0 touch-size items-center rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-ring-on-primary"
             >
-              <Logo className="h-auto w-20 max-[359px]:w-16 sm:w-25" keyline />
+              <span className="christmas-wordmark-group relative isolate inline-flex items-center">
+                <Logo className="h-auto w-20 max-[359px]:w-16 sm:w-25" keyline />
+                {/* Flat Material 3 three-shape Santa hat with clean negative-space seams (no gloss/shadow). */}
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 28 22"
+                  fill="none"
+                  className="christmas-only christmas-logo-hat pointer-events-none absolute -top-[20%] -left-[0.5%] h-auto w-[23.5%] overflow-visible"
+                >
+                  <path
+                    className="christmas-logo-hat-crown"
+                    d="M21.0 13.9 C20.3 7.1 16.7 2.8 11.6 2.8 C8.3 2.8 6.0 5.3 4.9 8.7 C6.5 8.1 8.2 8.2 9.5 9.4 C8.8 10.9 8.3 12.4 8.0 13.9 Q14.5 12.4 21.0 13.9 Z"
+                  />
+                  <path
+                    className="christmas-logo-hat-brim"
+                    d="M6.4 17.0 Q14.4 15.2 22.4 17.0"
+                    strokeWidth={3.4}
+                    strokeLinecap="round"
+                  />
+                  <circle className="christmas-logo-hat-pom" cx={3.8} cy={11.3} r={2.1} />
+                </svg>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 16 16"
+                  fill="currentColor"
+                  className="christmas-only christmas-wordmark-star pointer-events-none absolute -top-[6%] -right-[8.5%] h-auto w-[12.5%] overflow-visible"
+                >
+                  <path d="M8 0.6 Q9.15 6.85 15.4 8 Q9.15 9.15 8 15.4 Q6.85 9.15 0.6 8 Q6.85 6.85 8 0.6 Z" />
+                </svg>
+              </span>
             </Link>
             <IconButton
               ref={themeButtonRef}
@@ -1315,7 +1349,7 @@ export default function AppLayout({
                   item absorbs the column's whole overflow and collapses to nothing. On the
                   drawer's 28dp content column, like the rule inside the nav: 12dp nav inset +
                   16dp — one kind of line, one geometry. */}
-              <div className="bg-outline-variant mx-7 my-2 h-px shrink-0" />
+              <div className="sidebar-divider bg-outline-variant mx-7 my-2 h-px shrink-0" />
               <SidebarNav
                 compact={compactSidebar}
                 expanded={isOverlayDrawer || dockedMode === 'expanded'}
@@ -1340,6 +1374,10 @@ export default function AppLayout({
             )}
           >
             <div className="relative min-h-0 flex-1">
+              {/* Seasonal winter ambience backdrop: mounted first at `--z-christmas-ambience` (0)
+                  over `<section>`'s `bg-surface`, strictly underneath `<ScrollArea>` and all page
+                  content, scrollbars, cross-fade clones, companions, chrome and overlays. */}
+              <ChristmasAmbienceHost />
               {/* Where `PageBack` lands: the back affordance is chrome, not content. Rendered
                   inside the page it was cloned by the route snapshot and translated by the
                   shared axis. A portal keeps the page as owner of handler and label while the
@@ -1405,7 +1443,9 @@ export default function AppLayout({
                           documented role for a *graphic* that should read quieter than the
                           prose beside it (clears the 3:1 non-text bar). Not interactive:
                           nobody points at a footer mark to see it draw. */}
-                      <Logo className="h-8 w-auto text-outline" interactive={false} />
+                      <div className="christmas-footer-mark flex items-center justify-center">
+                        <Logo className="h-8 w-auto text-outline" interactive={false} />
+                      </div>
                       <nav
                         aria-label="站内导航"
                         className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-label-l"

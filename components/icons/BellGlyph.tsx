@@ -26,6 +26,10 @@ const CLAPPER = 'M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2';
 /** The same silhouette with the hollow the outlined glyph leaves in it — what a fill grows into.
  *  The hollow keeps the original's winding, so it stays a hole under the nonzero rule. */
 const OUTLINE_BELL = `${BELL}M16 17H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5z`;
+/** Twin scalloped holly leaves flanking the bell's crown knob under the Christmas seasonal theme;
+ *  hidden on every other theme via `.christmas-only` and swung together with `<g ref={bell}>`. */
+const HOLLY_CROWN =
+  'M10.3 3.8Q9.5 2.1 8.1 1.7 7.2 2.4 5.5 2.5 6.5 3.6 6.8 4.9 8.4 4.4 10.3 3.8ZM13.7 3.8Q14.5 2.1 15.9 1.7 16.8 2.4 18.5 2.5 17.5 3.6 17.2 4.9 15.6 4.4 13.7 3.8Z';
 
 /** Where both parts hang from: the top of the glyph's box, directly above the bell. */
 const PIVOT = { x: 12, y: 0 };
@@ -205,6 +209,9 @@ export function BellGlyph({ filled = true, className, ...props }: IconProps & { 
         </g>
         <g ref={solidLayer}>
           <path d={BELL} clipPath={`url(#${clip})`} />
+        </g>
+        <g className="christmas-only">
+          <path d={HOLLY_CROWN} />
         </g>
       </g>
       <g ref={clapper}>

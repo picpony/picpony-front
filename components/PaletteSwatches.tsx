@@ -1,27 +1,35 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { MdImage, MdPalette } from '@/components/icons/common';
-import { MdColorize } from '@/components/icons/settings';
+import { HollySprigIcon, MdColorize } from '@/components/icons/settings';
 
+import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import PaletteTileFace, { tileRippleStyle } from '@/components/PaletteTileFace';
 import Select from '@/components/Select';
+import ToggleSwitch from '@/components/ToggleSwitch';
 import { showToast } from '@/components/Toast';
 import {
+  CHRISTMAS_PALETTE,
   CUSTOM_PALETTE,
   PALETTES,
   SKY_LABEL,
   SKY_PALETTE,
+  commitFestiveEffects,
+  isSeasonalThemeActive,
   notifySkyClock,
   unpackCustomTones,
   useCustomAccent,
   useCustomSeed,
   useCustomTonesRaw,
+  useFestiveEffects,
+  useMotionTier,
   usePalette,
   usePaletteHues,
   useScheme,
+  useSeasonalThemes,
   useSkyPhase,
   type AccentChoice,
   type CustomPaletteInstall,
@@ -91,6 +99,35 @@ const accentName = (accent: AccentChoice) =>
 /** The owner's own line for the choice, under its label. */
 const HUES_DESCRIPTION = '多色会在选中、收藏等处使用副色相与点缀色；单色仅使用主色';
 
+/** Seasonal limited-edition themes sit in a full-width showcase row above the 12-card regular
+ *  grid so the regular 3 / 4 / 6 container grid keeps even rows at every width with zero orphans. */
+type BuiltInPalette = (typeof PALETTES)[number];
+const isLimitedPalette = (palette: BuiltInPalette) => 'limited' in palette && Boolean(palette.limited);
+const LIMITED_PALETTES = PALETTES.filter(isLimitedPalette);
+const REGULAR_PALETTES = PALETTES.filter((palette) => !isLimitedPalette(palette));
+
+/** Editorial caption for seasonal showcase cards. */
+const LIMITED_SUBTITLE: Partial<Record<BuiltInPalette['id'], string>> = {
+  christmas: '云杉暖金与冬青莓红，附顶栏星纹与冬夜微雪',
+};
+
+/** Resolves token/generated colours for the Christmas holly ornament across scheme, harmony and selection states. */
+function hollyColors(palette: BuiltInPalette, scheme: 'light' | 'dark', hues: PaletteHues, selected: boolean) {
+  const seamColor = selected ? 'var(--md-sys-color-secondary-container)' : 'var(--md-sys-color-surface-container-high)';
+  if (selected) {
+    return {
+      leafColor: 'var(--md-sys-color-primary-ink)',
+      berryColor: 'var(--md-sys-color-tertiary)',
+      seamColor,
+    };
+  }
+  const face = THEME_FACES[palette.id][scheme];
+  const leafColor = scheme === 'light' ? palette.light.primary : 'var(--md-sys-color-success)';
+  const berryColor =
+    hues === 'multi' ? face.accent : scheme === 'light' ? palette.dark.primary : THEME_FACES[palette.id].light.monoPick;
+  return { leafColor, berryColor, seamColor };
+}
+
 /**
  * A palette's card: a full-width grid cell with a 12dp corner, a 4dp bezel around the concentric
  * 8dp miniature preview (`PaletteTileFace`) layered at `-z-10` inside the card's isolated stacking
@@ -103,17 +140,25 @@ const HUES_DESCRIPTION = '多色会在选中、收藏等处使用副色相与点
 const CARD_CLASS =
   'state-layer focus-ring flex min-w-0 cursor-pointer flex-col items-stretch gap-1.5 rounded-md p-1 pb-1.5 text-center transition-ui select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 disabled:cursor-not-allowed disabled:disabled-content';
 
+/** Full-width horizontal tonal radio card for a seasonal limited-edition theme: matches `CARD_CLASS`
+ *  bezel (4dp around concentric 8dp preview) while pairing editorial copy and a `节日限定` badge. */
+const FEATURED_CARD_CLASS =
+  'state-layer focus-ring flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-md p-1 pr-3 text-left transition-ui select-none touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 disabled:cursor-not-allowed disabled:disabled-content';
+
 /** Concentric inside the 12dp card with a 4dp bezel: 12 − 4 = 8dp (`rounded-sm`). Restores
  * `forced-color-adjust: auto` so a selected card's `forced-selected` opt-out never leaks raw
  * palette fills into only the active tile under forced colours. */
 const PREVIEW_CLASS = 'forced-boundary forced-color-adjust-auto relative -z-10 h-14 w-full overflow-hidden rounded-sm';
+const FEATURED_PREVIEW_CLASS =
+  'forced-boundary forced-color-adjust-auto relative -z-10 h-16 w-24 shrink-0 overflow-hidden rounded-sm @sm:w-36';
 
 /** The label inside a card; `px-1` pairs with the card's 4dp bezel for 8dp horizontal clearance. */
 const labelClass = (selected: boolean) => cn('truncate px-1', selected ? 'text-label-m-emphasized' : 'text-label-m');
 
 /**
- * The theme colour picker: ten static built-in palettes, the dynamic time-of-day 天空 palette and
- * the user's own custom palette, plus the 配色方案 they are shown in.
+ * The theme colour picker: the featured seasonal limited-edition palette above the twelve-card
+ * regular grid (ten static built-in palettes, the dynamic time-of-day 天空 palette and the user's
+ * own custom palette), plus the 配色方案 they are shown in.
  *
  * A screen-level component, not a design primitive — one call site, and no
  * primitive can hold it: `SelectOption` has nowhere to put a swatch, and a colour
@@ -159,10 +204,14 @@ const labelClass = (selected: boolean) => cn('truncate px-1', selected ? 'text-l
  * rather than leaving a dead disabled tile.
  */
 export default function PaletteSwatches({ className }: { className?: string }) {
+  const idPrefix = useId();
   const active = usePalette();
   const scheme = useScheme();
   const hues = usePaletteHues();
   const skyPhase = useSkyPhase();
+  const seasonalThemes = useSeasonalThemes();
+  const festiveEffects = useFestiveEffects();
+  const ambientTier = useMotionTier('ambient');
   const customSeed = useCustomSeed();
   const customAccent = useCustomAccent();
   const liveSkyPhase = skyPhaseEntry(skyPhase);
@@ -205,16 +254,25 @@ export default function PaletteSwatches({ className }: { className?: string }) {
   };
   const closePicker = () => setPicker((p) => ({ ...p, open: null }));
 
-  const skyIndex = PALETTES.length;
-  const customIndex = PALETTES.length + 1;
-  const count = PALETTES.length + 2;
+  const visibleLimited = LIMITED_PALETTES.filter((palette) => isSeasonalThemeActive(palette.id, seasonalThemes));
+  const regularStart = visibleLimited.length;
+  const skyIndex = regularStart + REGULAR_PALETTES.length;
+  const customIndex = skyIndex + 1;
+  const count = customIndex + 1;
+  const christmasVisible = visibleLimited.some((palette) => palette.id === CHRISTMAS_PALETTE);
+  const christmasSelected = christmasVisible && active === CHRISTMAS_PALETTE;
   const skySelected = active === SKY_PALETTE;
   const customActive = active === CUSTOM_PALETTE;
   const customSelected = Boolean(customSeed && customActive);
   /* A radiogroup with every stop at −1 is one the tab key cannot reach, which is
      what the per-tile tabIndex alone produces when nothing matches; this keeps
      the roving stop from depending on the id normalisation. */
-  const activeExists = customSelected || skySelected || PALETTES.some((p) => p.id === active);
+  const activeExists =
+    customSelected ||
+    skySelected ||
+    visibleLimited.some((p) => p.id === active) ||
+    REGULAR_PALETTES.some((p) => p.id === active);
+  const festiveStatusLabel = !festiveEffects ? '仅保留配色' : ambientTier !== 'standard' ? '微雪已静置' : '已开启';
 
   /* The recipe is ~7 KB of HCT behind a dynamic import. Warming it on mount keeps
      the resolve's `await` off the interaction's path — /settings is the only
@@ -314,24 +372,26 @@ export default function PaletteSwatches({ className }: { className?: string }) {
       if (customSeed) pick(CUSTOM_PALETTE, button);
     } else if (next === skyIndex) {
       pick(SKY_PALETTE, button);
+    } else if (next < regularStart) {
+      pick(visibleLimited[next]!.id, button);
     } else {
-      pick(PALETTES[next]!.id, button);
+      pick(REGULAR_PALETTES[next - regularStart]!.id, button);
     }
   };
 
   return (
     <div className={cn('flex w-full flex-col gap-4', className)}>
       {/* Measure the settings column rather than the viewport so sidebar mode changes re-flow the
-          grid cleanly. Twelve cards fill 3 (4×3), 4 (3×4) or 6 (2×6) columns evenly across the
-          full row width at every breakpoint. */}
+          grid cleanly. Active limited-edition themes occupy a featured showcase row above the
+          twelve regular cards (which fill 3, 4 or 6 columns evenly at every breakpoint with zero
+          orphans), all inside one radiogroup for unified roving focus and arrow navigation. */}
       <div className="@container w-full">
-        <div
-          role="radiogroup"
-          aria-label="主题配色"
-          className="grid grid-cols-3 gap-2 @sm:grid-cols-4 @sm:gap-3 @xl:grid-cols-6"
-        >
-          {PALETTES.map((palette, index) => {
+        <div role="radiogroup" aria-label="主题配色" className="flex flex-col gap-3">
+          {visibleLimited.map((palette, index) => {
             const selected = palette.id === active;
+            const titleId = `${idPrefix}-${palette.id}-title`;
+            const descId = `${idPrefix}-${palette.id}-desc`;
+            const subtitle = LIMITED_SUBTITLE[palette.id] ?? '节日限定主题配色';
             return (
               <button
                 key={palette.id}
@@ -341,116 +401,221 @@ export default function PaletteSwatches({ className }: { className?: string }) {
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                /* One stop for the group: the selected card, or the first if a stored id
-                   ever fails to match. Arrow keys move within it. */
+                aria-labelledby={titleId}
+                aria-describedby={descId}
                 tabIndex={selected || (!activeExists && index === 0) ? 0 : -1}
                 onClick={(event) => pick(palette.id, event.currentTarget)}
                 onKeyDown={(event) => onKeyDown(event, index)}
                 data-ripple
                 style={tileRippleStyle(palette[scheme], scheme)}
                 className={cn(
-                  CARD_CLASS,
+                  FEATURED_CARD_CLASS,
                   selected
                     ? 'forced-selected bg-secondary-container text-on-secondary-container'
                     : 'forced-boundary bg-surface-container-high text-on-surface',
                 )}
               >
-                <span aria-hidden="true" className={cn(PREVIEW_CLASS, 'block')}>
+                <span aria-hidden="true" className={cn(FEATURED_PREVIEW_CLASS, 'block')}>
                   <PaletteTileFace
                     tone={palette[scheme]}
                     face={THEME_FACES[palette.id][scheme]}
                     hues={hues}
                     selected={selected}
+                    size="featured"
+                    variant={palette.id === CHRISTMAS_PALETTE ? 'christmas' : 'default'}
                   />
                 </span>
-                <span className={labelClass(selected)}>{palette.label}</span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5 py-1">
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span id={titleId} className={selected ? 'text-label-l-emphasized' : 'text-label-l'}>
+                      {palette.label}
+                    </span>
+                    {/* Uses the active theme's accent container pair (点缀色); under monochrome harmony
+                        `tertiary-container` matches `secondary-container`, so the selected state adds
+                        a crisp 1px inset `outline` boundary to keep the badge distinct. */}
+                    <Badge
+                      size="sm"
+                      colors="bg-tertiary-container text-on-tertiary-container"
+                      className={cn(
+                        'forced-color-adjust-auto',
+                        selected && 'mono:inset-ring-1 mono:inset-ring-outline',
+                      )}
+                    >
+                      节日限定
+                    </Badge>
+                  </span>
+                  <span id={descId} className={cn('text-body-s', !selected && 'text-on-surface-variant')}>
+                    {subtitle}
+                  </span>
+                </span>
+                {palette.id === CHRISTMAS_PALETTE && (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'hidden h-8 w-12 shrink-0 place-items-center @sm:grid',
+                      selected ? 'forced-colors:text-[color:HighlightText]' : 'forced-colors:text-[color:CanvasText]',
+                    )}
+                  >
+                    <HollySprigIcon
+                      {...hollyColors(palette, scheme, hues, selected)}
+                      selected={selected}
+                      className="h-8 w-12"
+                    />
+                  </span>
+                )}
               </button>
             );
           })}
 
-          <button
-            ref={(node) => {
-              refs.current[skyIndex] = node;
-            }}
-            type="button"
-            role="radio"
-            aria-checked={skySelected}
-            aria-label={`${SKY_LABEL}（当前：${liveSkyPhase.label}）`}
-            tabIndex={skySelected ? 0 : -1}
-            onClick={(event) => pick(SKY_PALETTE, event.currentTarget)}
-            onKeyDown={(event) => onKeyDown(event, skyIndex)}
-            data-ripple
-            style={tileRippleStyle(skyTone, liveSkyPhase.scheme)}
-            className={cn(
-              CARD_CLASS,
-              skySelected
-                ? 'forced-selected bg-secondary-container text-on-secondary-container'
-                : 'forced-boundary bg-surface-container-high text-on-surface',
-            )}
-          >
-            <span aria-hidden="true" className={cn(PREVIEW_CLASS, 'block')}>
-              <PaletteTileFace tone={skyTone} face={SKY_FACES[liveSkyPhase.id]} hues={hues} selected={skySelected} />
-            </span>
-            <span aria-hidden="true" className={labelClass(skySelected)}>
-              {SKY_LABEL}
-            </span>
-          </button>
+          <div className="grid grid-cols-3 gap-2 @sm:grid-cols-4 @sm:gap-3 @xl:grid-cols-6">
+            {REGULAR_PALETTES.map((palette, offset) => {
+              const index = regularStart + offset;
+              const selected = palette.id === active;
+              return (
+                <button
+                  key={palette.id}
+                  ref={(node) => {
+                    refs.current[index] = node;
+                  }}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  /* One stop for the group: the selected card, or the first if a stored id
+                     ever fails to match. Arrow keys move within it. */
+                  tabIndex={selected || (!activeExists && index === 0) ? 0 : -1}
+                  onClick={(event) => pick(palette.id, event.currentTarget)}
+                  onKeyDown={(event) => onKeyDown(event, index)}
+                  data-ripple
+                  style={tileRippleStyle(palette[scheme], scheme)}
+                  className={cn(
+                    CARD_CLASS,
+                    selected
+                      ? 'forced-selected bg-secondary-container text-on-secondary-container'
+                      : 'forced-boundary bg-surface-container-high text-on-surface',
+                  )}
+                >
+                  <span aria-hidden="true" className={cn(PREVIEW_CLASS, 'block')}>
+                    <PaletteTileFace
+                      tone={palette[scheme]}
+                      face={THEME_FACES[palette.id][scheme]}
+                      hues={hues}
+                      selected={selected}
+                    />
+                  </span>
+                  <span className={labelClass(selected)}>{palette.label}</span>
+                </button>
+              );
+            })}
 
-          <button
-            ref={(node) => {
-              refs.current[customIndex] = node;
-            }}
-            type="button"
-            role="radio"
-            aria-checked={customSelected}
-            aria-label={customSeed ? `自定义 ${customSeed}` : '自定义颜色，点击选择'}
-            tabIndex={customSelected ? 0 : -1}
-            onPointerEnter={!customSeed ? () => warmDialog('hex') : undefined}
-            onPointerDown={!customSeed ? () => warmDialog('hex') : undefined}
-            onFocus={!customSeed ? () => warmDialog('hex') : undefined}
-            onClick={(event) => {
-              if (customSeed) pick(CUSTOM_PALETTE, event.currentTarget);
-              else openPicker('hex', event.currentTarget);
-            }}
-            onKeyDown={(event) => onKeyDown(event, customIndex)}
-            data-ripple
-            style={customTones ? tileRippleStyle(customTones[scheme], scheme) : undefined}
-            className={cn(
-              CARD_CLASS,
-              customSelected
-                ? 'forced-selected bg-secondary-container text-on-secondary-container'
-                : 'forced-boundary bg-surface-container-high text-on-surface',
-            )}
-          >
-            {customTones ? (
+            <button
+              ref={(node) => {
+                refs.current[skyIndex] = node;
+              }}
+              type="button"
+              role="radio"
+              aria-checked={skySelected}
+              aria-label={`${SKY_LABEL}（当前：${liveSkyPhase.label}）`}
+              tabIndex={skySelected ? 0 : -1}
+              onClick={(event) => pick(SKY_PALETTE, event.currentTarget)}
+              onKeyDown={(event) => onKeyDown(event, skyIndex)}
+              data-ripple
+              style={tileRippleStyle(skyTone, liveSkyPhase.scheme)}
+              className={cn(
+                CARD_CLASS,
+                skySelected
+                  ? 'forced-selected bg-secondary-container text-on-secondary-container'
+                  : 'forced-boundary bg-surface-container-high text-on-surface',
+              )}
+            >
               <span aria-hidden="true" className={cn(PREVIEW_CLASS, 'block')}>
-                <PaletteTileFace
-                  tone={customTones[scheme]}
-                  face={customTones.face[scheme]}
-                  hues={hues}
-                  selected={customSelected}
-                />
+                <PaletteTileFace tone={skyTone} face={SKY_FACES[liveSkyPhase.id]} hues={hues} selected={skySelected} />
               </span>
-            ) : (
-              /* With no colour chosen there is no theme to draw, so the preview well steps to
-                 `surface-container-low` inside the resting `surface-container-high` card — clearly
-                 distinct in both light and dark — and opens the colour picker directly on click. */
-              <span
-                aria-hidden="true"
-                className={cn(
-                  PREVIEW_CLASS,
-                  'grid place-items-center bg-surface-container-low text-on-surface-variant',
-                )}
-              >
-                <MdPalette size={ICON.standard} />
+              <span aria-hidden="true" className={labelClass(skySelected)}>
+                {SKY_LABEL}
               </span>
-            )}
-            <span aria-hidden="true" className={labelClass(customSelected)}>
-              自定义
-            </span>
-          </button>
+            </button>
+
+            <button
+              ref={(node) => {
+                refs.current[customIndex] = node;
+              }}
+              type="button"
+              role="radio"
+              aria-checked={customSelected}
+              aria-label={customSeed ? `自定义 ${customSeed}` : '自定义颜色，点击选择'}
+              tabIndex={customSelected ? 0 : -1}
+              onPointerEnter={!customSeed ? () => warmDialog('hex') : undefined}
+              onPointerDown={!customSeed ? () => warmDialog('hex') : undefined}
+              onFocus={!customSeed ? () => warmDialog('hex') : undefined}
+              onClick={(event) => {
+                if (customSeed) pick(CUSTOM_PALETTE, event.currentTarget);
+                else openPicker('hex', event.currentTarget);
+              }}
+              onKeyDown={(event) => onKeyDown(event, customIndex)}
+              data-ripple
+              style={customTones ? tileRippleStyle(customTones[scheme], scheme) : undefined}
+              className={cn(
+                CARD_CLASS,
+                customSelected
+                  ? 'forced-selected bg-secondary-container text-on-secondary-container'
+                  : 'forced-boundary bg-surface-container-high text-on-surface',
+              )}
+            >
+              {customTones ? (
+                <span aria-hidden="true" className={cn(PREVIEW_CLASS, 'block')}>
+                  <PaletteTileFace
+                    tone={customTones[scheme]}
+                    face={customTones.face[scheme]}
+                    hues={hues}
+                    selected={customSelected}
+                  />
+                </span>
+              ) : (
+                /* With no colour chosen there is no theme to draw, so the preview well steps to
+                   `surface-container-low` inside the resting `surface-container-high` card — clearly
+                   distinct in both light and dark — and opens the colour picker directly on click. */
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    PREVIEW_CLASS,
+                    'grid place-items-center bg-surface-container-low text-on-surface-variant',
+                  )}
+                >
+                  <MdPalette size={ICON.standard} />
+                </span>
+              )}
+              <span aria-hidden="true" className={labelClass(customSelected)}>
+                自定义
+              </span>
+            </button>
+          </div>
         </div>
       </div>
+
+      {christmasSelected && (
+        <div className="border-outline-variant flex flex-col gap-3 border-t pt-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <p className="text-label-l text-on-surface">节日氛围</p>
+              <p className="text-label-m text-primary-ink">{festiveStatusLabel}</p>
+            </div>
+            <p className="text-body-s text-on-surface-variant mt-0.5">
+              在圣诞夜主题下呈现冬夜微雪、顶栏松枝与节日徽饰；减弱或关闭装饰动效时飘雪将自动静置
+            </p>
+          </div>
+          <ToggleSwitch
+            layout="row"
+            checked={festiveEffects}
+            onChange={(on) => commitFestiveEffects(on)}
+            label="节日装饰与飘雪"
+            description={
+              festiveEffects && ambientTier !== 'standard'
+                ? '当前装饰动效已减弱或关闭，飘雪处于静置状态，仍保留静态节日徽饰'
+                : '关闭后仅保留圣诞夜配色方案'
+            }
+          />
+        </div>
+      )}
 
       {skySelected && (
         <div className="border-outline-variant @container flex flex-col gap-3 border-t pt-4">

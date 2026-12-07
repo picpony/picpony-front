@@ -471,7 +471,7 @@ export default function SidebarNav({
             separates where you can go from the app's own controls. `shrink-0` for the same
             reason as the structural rule in `AppLayout`: a 1px flex item in a column absorbs
             overflow and collapses to nothing. */}
-        <div className="bg-outline-variant mx-4 my-2 h-px shrink-0" />
+        <div className="sidebar-divider bg-outline-variant mx-4 my-2 h-px shrink-0" />
 
         <Section>
           <NavItem

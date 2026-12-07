@@ -85,7 +85,9 @@ Alpha-shaped surfaces use filter elevation: `--md-sys-elevation-filter-2` for bu
 
 ## Stacking order
 
-Application layers use the `--z-*` utilities from `app/globals.css`, such as `z-dialog`, `z-popover` and `z-toast`. Do not add raw application z-index values.
+Application layers use the `--z-*` utilities from `app/globals.css`, such as `z-christmas-ambience`, `z-dialog`, `z-popover` and `z-toast`. Do not add raw application z-index values.
+
+`--z-christmas-ambience` (`0`, `z-christmas-ambience`) mounts first inside the content host directly above its `bg-surface` and strictly beneath `<ScrollArea>` and all page content, scrollbars, `--z-route-crossfade` (`20`), `--z-companions` (`25`), `--z-page-chrome` (`30`) and every interactive overlay so non-interactive seasonal snowfall (`pointer-events: none`, `aria-hidden="true"`) drifts naturally across the full content backdrop while staying cleanly behind cards, artwork and prose.
 
 Children inside one component may use small local integers; they are not members of the global layer scale.
 

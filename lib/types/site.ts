@@ -68,3 +68,83 @@ export interface TeamMember {
   /** The bound account, if any. */
   user_id: number | null;
 }
+
+/** Schedule mode for a seasonal limited-edition theme (`seasonal_themes.mode`). */
+export type SeasonalThemeMode = 'auto' | 'enabled' | 'disabled';
+
+/**
+ * Public seasonal-theme snapshot embedded in `GET /api/v1/bootstrap` (`seasonal_themes[]`) and
+ * returned by `GET /api/v1/seasonal-themes` (`themes[]`).
+ */
+export interface SeasonalThemePublic {
+  id: string;
+  mode: SeasonalThemeMode;
+  active: boolean;
+  auto_switch: boolean;
+  /** Inclusive window start (`YYYY-MM-DD`, Beijing UTC+8). */
+  effective_start: string;
+  /** Inclusive window end (`YYYY-MM-DD`, Beijing UTC+8). */
+  effective_end: string;
+  /** `auto:<effective_start>` while `auto_switch` is true, else `null`. */
+  auto_epoch: string | null;
+  /** Monotonic counter bumped by `POST /api/v1/admin/seasonal-themes/{id}/apply`. */
+  apply_epoch: number;
+  /** Monotonic counter bumped when closing/disabling or clearing stale rows on manual enable. */
+  restore_epoch: number;
+}
+
+/** Response from `GET /api/v1/seasonal-themes`. */
+export interface SeasonalThemesPublicResponse {
+  server_date: string;
+  themes: SeasonalThemePublic[];
+}
+
+/** Admin seasonal-theme row returned by `GET /api/v1/admin/seasonal-themes` and admin mutations. */
+export interface SeasonalThemeAdmin extends SeasonalThemePublic {
+  label: string;
+  holiday_name: string;
+  holiday_date: string;
+  default_days_before: number;
+  default_days_after: number;
+  default_start_date: string;
+  default_end_date: string;
+  /** Custom override start date (`YYYY-MM-DD`), or `null` when using the automatic holiday window. */
+  start_date: string | null;
+  /** Custom override end date (`YYYY-MM-DD`), or `null` when using the automatic holiday window. */
+  end_date: string | null;
+  active_users_count: number;
+  last_applied_at: string | null;
+  last_applied_count: number;
+  last_restored_at: string | null;
+  last_restored_count: number;
+  revision: number;
+  updated_at: string;
+}
+
+/** Response from `GET /api/v1/admin/seasonal-themes`. */
+export interface SeasonalThemesAdminResponse {
+  server_date: string;
+  themes: SeasonalThemeAdmin[];
+}
+
+/** Body of `PUT /api/v1/admin/seasonal-themes/{id}` (`deny_unknown_fields`). */
+export interface UpdateSeasonalThemeInput {
+  mode: SeasonalThemeMode;
+  start_date: string | null;
+  end_date: string | null;
+  expected_revision: number;
+}
+
+/** Response from `PUT /api/v1/admin/seasonal-themes/{id}`. */
+export interface UpdateSeasonalThemeResult {
+  theme: SeasonalThemeAdmin;
+  restored_users_count: number;
+  already_applied: boolean;
+}
+
+/** Response from `POST /api/v1/admin/seasonal-themes/{id}/apply`. */
+export interface ApplySeasonalThemeResult {
+  theme: SeasonalThemeAdmin;
+  applied_users_count: number;
+  already_applied: boolean;
+}

@@ -193,7 +193,7 @@ test('every palette’s blocks declare one set of names per pair, and 单色 car
   assert.equal(rule.paletteBlocksCss('default', d, { multi: false }).includes("html[data-palette='default'] {"), false);
 });
 
-test('the generated file keeps the invariant for the ten static themes and eight sky phases', () => {
+test('the generated file keeps the invariant for all static themes and eight sky phases', () => {
   const css = readRepoFile('app/theme-palettes.css').replace(/\/\*[\s\S]*?\*\//g, '');
   const blocks = new Map(
     [...css.matchAll(/(html[^{]+)\{([^}]*)\}/g)].map(([, selector, body]) => [
@@ -220,7 +220,11 @@ test('the generated file keeps the invariant for the ten static themes and eight
     assert.deepEqual(blocks.get(twin), names, `${selector} and its dark twin differ`);
     pairs += 1;
   }
-  assert.equal(pairs, 19, 'nine themes × two 配色方案, and the default’s 单色');
+  assert.equal(
+    pairs,
+    appearance.PALETTES.length * 2 - 1,
+    'static non-default themes × two 配色方案, and the default’s 单色',
+  );
   assert.equal(skyMultiBlocks, appearance.SKY_PHASES.length, 'one multi block per sky phase');
   assert.equal(skyMonoBlocks, appearance.SKY_PHASES.length, 'one mono delta block per sky phase');
 });
@@ -374,6 +378,49 @@ test('配色方案 is an attribute present only for 单色, stored and mirrored 
   appearance.commitPaletteHues('multi');
   assert.equal('paletteHues' in env.root.dataset, false, '多色 is the absence');
   assert.equal(env.cookies.get(COOKIE_KEYS.paletteHues), 'multi');
+});
+
+test('the limited christmas palette keeps both schemes unlocked and festive effects toggle cleanly via data-festive', () => {
+  const christmas = appearance.PALETTES.find((p) => p.id === appearance.CHRISTMAS_PALETTE);
+  assert.ok(christmas, 'christmas is emitted in PALETTES');
+  assert.equal(christmas.limited, true);
+  assert.equal(appearance.isSchemeLocked(appearance.CHRISTMAS_PALETTE), false);
+
+  appearance.commitScheme('light');
+  appearance.commitPalette(appearance.CHRISTMAS_PALETTE);
+  assert.equal(appearance.currentPalette(), 'christmas');
+  assert.equal(env.root.dataset.palette, 'christmas');
+  assert.equal(env.cookies.get(COOKIE_KEYS.palette), 'christmas');
+  assert.equal(themeColorMeta.content, christmas.light.primary);
+
+  appearance.commitScheme('dark');
+  assert.equal(appearance.currentScheme(), 'dark');
+  assert.equal(themeColorMeta.content, christmas.dark.primary);
+
+  assert.equal(appearance.currentFestiveEffects(), true, 'festive decorations default on');
+  assert.equal('festive' in env.root.dataset, false);
+  appearance.commitFestiveEffects(false);
+  assert.equal(env.root.dataset.festive, 'off');
+  assert.equal(env.values.get(LS_KEYS.festiveEffects), 'false');
+  assert.equal(env.cookies.get(COOKIE_KEYS.festiveEffects), 'false');
+  assert.equal(appearance.currentFestiveEffects(), false);
+
+  appearance.commitFestiveEffects(true);
+  assert.equal('festive' in env.root.dataset, false, 'enabled state removes data-festive');
+  assert.equal(env.values.get(LS_KEYS.festiveEffects), 'true');
+  assert.equal(env.cookies.get(COOKIE_KEYS.festiveEffects), 'true');
+  assert.equal(appearance.currentFestiveEffects(), true);
+
+  /* Cross-tab sync updates root + cookie without overwriting localStorage. */
+  env.values.delete(LS_KEYS.festiveEffects);
+  appearance.syncFestiveEffects(false);
+  assert.equal(env.root.dataset.festive, 'off');
+  assert.equal(env.cookies.get(COOKIE_KEYS.festiveEffects), 'false');
+  assert.equal(env.values.has(LS_KEYS.festiveEffects), false);
+
+  appearance.commitFestiveEffects(true);
+  appearance.commitPalette('default');
+  appearance.commitScheme('light');
 });
 
 /** A whole tile's worth of hexes, each distinct, so a field packed out of order is caught. */
@@ -560,5 +607,21 @@ test('配色方案 and the 副色相 travel with the palette to the account', as
   appearance.commitCustomPalette({ seed: '#aa3355', accent: null, css: '', tones });
   await settleWrite();
   assert.equal(writes.at(-1).themeCustomAccent, null, '自动 is written out, so an old hue cannot ride through');
+
+  /* Christmas palette and festive effects preference travel beside themeHues. */
+  appearance.commitPalette(appearance.CHRISTMAS_PALETTE);
+  appearance.commitFestiveEffects(false);
+  await settleWrite();
+  assert.equal(writes.at(-1).theme, 'christmas');
+  assert.equal(writes.at(-1).themeBeforeLimited, 'custom');
+  assert.equal(writes.at(-1).themeFestiveEffects, false);
+
+  sync.adoptCloudSettings(
+    'token-p',
+    { ...serverUser, settings: { ...writes.at(-1), theme: 'christmas', themeFestiveEffects: true } },
+    Date.now() + 1,
+  );
+  assert.equal(env.values.get(LS_KEYS.festiveEffects), 'true');
+  assert.equal('festive' in env.root.dataset, false);
   assert.deepEqual(sync.settingsSyncSnapshot().pending, {});
 });

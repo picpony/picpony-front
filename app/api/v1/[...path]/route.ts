@@ -420,7 +420,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     } else if (resource.startsWith('/admin/image-blocklist/')) {
       revalidateTag(PUBLIC_BLACKLIST_CACHE_TAG, { expire: 0 });
       clearPublicBlacklistMemo();
-    } else if (STATUS_RESOURCES.has(resource)) {
+    } else if (STATUS_RESOURCES.has(resource) || resource.startsWith('/admin/seasonal-themes')) {
       revalidateTag(SITE_STATUS_CACHE_TAG, { expire: 0 });
     }
   }

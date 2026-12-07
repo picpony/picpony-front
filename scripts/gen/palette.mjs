@@ -130,6 +130,7 @@ const {
   HARMONY,
   ROLES,
   MULTI_TONES,
+  CHRISTMAS_PALETTE,
   CUSTOM_PALETTE,
   SKY_PALETTE,
   MIN_SEED_CHROMA,
@@ -290,6 +291,31 @@ const THEMES = [
     second: { hue: 226, chroma: 18, from: '可爱标志的气球 #7ED0F2（H227）与眼睛（H226）：气球蓝' },
     spark: { hue: 226, chroma: 40, from: '气球与眼睛 H226（黄气球 H108 落在橄榄区）' },
   },
+  {
+    id: CHRISTMAS_PALETTE,
+    label: '圣诞夜',
+    limited: true,
+    fill: { hue: 155, tone: 35, register: 'deep' },
+    rampChromaCap: 37,
+    from:
+      '冬夜北欧云杉松针（H155 T35 暗清色）：落于小蝶（H95.3）与天琴（H172.3）间 76.9° 空档，' +
+      'primary 阶彩度封顶 C37 贴合 M3 TonalSpot，避免浅色 primary-container 溢出荧光薄荷，同时守住 inkLight ≥ C35',
+    second: {
+      hue: 55,
+      chroma: 14,
+      from: '壁炉烛火香槟暖金（H55 C14，深色方案按 deepSecondChroma 升至古铜暖金）',
+    },
+    spark: {
+      hue: 4,
+      chroma: 50,
+      from: '热红酒冬青莓红（H4 C50，避开 error 保护带并与 error 保持 ΔE ≥ 7）',
+    },
+    neutral: {
+      light: 74,
+      dark: 160,
+      from: '浅色取雪缎暖白纸面（H74），深色取静谧冬松暗绒（H160）',
+    },
+  },
 ];
 
 /**
@@ -449,7 +475,16 @@ const accentsOf = (theme) => ({
 const generated = new Map(
   THEMES.map((theme) => {
     const fills = fillsOf(theme);
-    return [theme.id, deriveTheme(fills.light, fills.dark, accentsOf(theme), 'built-in')];
+    return [
+      theme.id,
+      deriveTheme(
+        fills.light,
+        fills.dark,
+        accentsOf(theme),
+        'built-in',
+        theme.rampChromaCap !== undefined ? { rampChromaCap: theme.rampChromaCap } : undefined,
+      ),
+    ];
   }),
 );
 
@@ -1936,6 +1971,7 @@ const themeColorsTs = (() => {
       '  {',
       `    id: '${theme.id}',`,
       `    label: '${theme.label}',`,
+      ...(theme.limited ? ['    limited: true,'] : []),
       `    light: ${shape('light')},`,
       `    dark: ${shape('dark')},`,
       '  },',
@@ -1979,6 +2015,7 @@ export interface PaletteScheme {
 export interface PaletteEntry {
   id: string;
   label: string;
+  limited?: boolean;
   light: PaletteScheme;
   dark: PaletteScheme;
 }
@@ -2000,6 +2037,9 @@ ${entries.join('\n')}
 export const SKY_PHASES = [
 ${skyEntries.join('\n')}
 ] as const satisfies readonly SkyPhaseEntry[];
+
+/** The seasonal limited-edition Christmas palette. Mirrors \`CHRISTMAS_PALETTE\` in \`lib/paletteRule.ts\`. */
+export const CHRISTMAS_PALETTE = '${CHRISTMAS_PALETTE}';
 
 /** The dynamic time-of-day palette. Mirrors \`SKY_PALETTE\` in \`lib/paletteRule.ts\`. */
 export const SKY_PALETTE = '${SKY_PALETTE}';

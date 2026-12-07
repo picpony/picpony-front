@@ -48,6 +48,7 @@ env.setFetch(defaultSyncFetch);
 
 const sync = await import('@/lib/settingsSync');
 const appearance = await import('@/lib/appearance');
+const seasonal = await import('@/lib/seasonalThemes');
 const { LS_KEYS } = await import('@/lib/constants');
 const { API_KEY_PATTERN } = await import('@/lib/validation');
 
@@ -305,6 +306,31 @@ test('a palette picked here is noticed through the appearance store and sent as 
   );
   assert.equal(values.get(LS_KEYS.palette), 'sky');
   assert.equal(sync.settingsSyncSnapshot().pending.palette, undefined);
+
+  /* The limited christmas palette and festiveEffects toggle sync through theme + themeFestiveEffects. */
+  appearance.commitPalette('christmas');
+  appearance.commitFestiveEffects(false);
+  assert.ok(sync.settingsSyncSnapshot().pending.palette);
+  assert.ok(sync.settingsSyncSnapshot().pending.festiveEffects);
+  await settle(t);
+  assert.equal(writes.at(-1).theme, 'christmas');
+  assert.equal(writes.at(-1).themeFestiveEffects, false);
+  assert.equal(root.dataset.festive, 'off');
+
+  /* Cross-tab storage event updates root dataset and cookie without queueing a redundant write. */
+  const writesBeforeTab = writes.length;
+  values.set(LS_KEYS.festiveEffects, 'true');
+  win.dispatchEvent(
+    Object.assign(new Event('storage'), {
+      key: LS_KEYS.festiveEffects,
+      oldValue: 'false',
+      newValue: 'true',
+    }),
+  );
+  assert.equal(root.dataset.festive, undefined);
+  assert.match(doc.cookie, /festiveEffects=true/);
+  assert.equal(sync.settingsSyncSnapshot().pending.festiveEffects, undefined);
+  assert.equal(writes.length, writesBeforeTab);
 });
 
 test('a record without settings is no base: nothing is written over it', async (t) => {
@@ -732,4 +758,163 @@ test('P5-F7: the one synced row under 仅保存在本设备 says that it follows
 test('P5-O7 / P5-O8: the avatar note drops GIF and profile bio counts characters', () => {
   assert.doesNotMatch(readRepoFile('app/settings/AccountPane.tsx'), /JPG、PNG 或 GIF/);
   assert.match(readRepoFile('app/settings/ProfileDialog.tsx'), /Array\.from\(text\)\.length/);
+});
+
+test('seasonal palette cloud sync avoids ping-pong writes, propagates opt-outs and restores custom seeds cleanly', async (t) => {
+  const user = { id: 42, token: 'token-seasonal', username: 'winter', birthday: '2000-01-01', settings_revision: 0 };
+  const autoWindow = {
+    id: 'christmas',
+    mode: 'auto',
+    active: true,
+    auto_switch: true,
+    effective_start: '2026-12-10',
+    effective_end: '2027-01-09',
+    auto_epoch: 'auto:2026-12-10',
+    apply_epoch: 0,
+    restore_epoch: 0,
+  };
+  try {
+    // 1. Entering auto window: simulate prePaint already switched local storage luna -> christmas.
+    seasonal.installSeasonalThemes([autoWindow]);
+    values.set(LS_KEYS.palette, 'christmas');
+    values.set(LS_KEYS.paletteBeforeLimited, 'luna');
+    values.set(LS_KEYS.seasonalSeen, 'christmas=2026-12-10|0|0');
+    appearance.applyPalette('christmas');
+    setupSignedIn(user, { theme: 'luna' });
+    await settle(t);
+    assert.equal(values.get(LS_KEYS.palette), 'christmas');
+    assert.equal(values.get(LS_KEYS.paletteBeforeLimited), 'luna');
+    assert.equal(writes.length, 0, 'cloud read matching prePaint auto-switch queues zero PUTs');
+
+    // 2. Unrelated toggle does not force seasonal metadata writes on accounts lacking them when idle.
+    // Opting out on Device 1 writes theme='luna' + themeSeasonalSeen so Device 2 honours the opt-out.
+    appearance.commitPalette('luna');
+    await settle(t);
+    assert.equal(writes.at(-1).theme, 'luna');
+    assert.equal(writes.at(-1).themeSeasonalSeen, 'christmas=2026-12-10|0|0');
+
+    // Simulate Device 2 still on auto-switched christmas adopting Device 1's cloud copy.
+    const optedOutCloud = structuredClone(writes.at(-1));
+    const writesBeforeAdopt = writes.length;
+    values.set(LS_KEYS.palette, 'christmas');
+    values.set(LS_KEYS.paletteBeforeLimited, 'luna');
+    values.set(LS_KEYS.seasonalSeen, 'christmas=2026-12-10|0|0');
+    appearance.applyPalette('christmas');
+    sync.adoptCloudSettings(user.token, { ...user, settings: optedOutCloud, settings_revision: 2 }, Date.now() + 100);
+    await settle(t);
+    assert.equal(values.get(LS_KEYS.palette), 'luna');
+    assert.equal(values.has(LS_KEYS.paletteBeforeLimited), false);
+    assert.equal(writes.length, writesBeforeAdopt, 'adopting opt-out queues zero PUTs');
+
+    // 3. Admin bulk apply + reconcileSeasonalThemes updates the live tab silently with zero PUT.
+    appearance.applySeasonalThemeSnapshot({ ...autoWindow, apply_epoch: 1 });
+    appearance.reconcileSeasonalThemes();
+    await settle(t);
+    assert.equal(values.get(LS_KEYS.palette), 'christmas');
+    assert.equal(values.get(LS_KEYS.paletteBeforeLimited), 'luna');
+    assert.equal(values.get(LS_KEYS.seasonalSeen), 'christmas=2026-12-10|1|0');
+    assert.equal(writes.length, writesBeforeAdopt, 'silent reconcile never triggers a PUT');
+
+    // 4. Adopting cloud christmas with beforeLimited='custom' preserves cloud custom seed on a fresh device.
+    values.delete(LS_KEYS.paletteCustom);
+    sync.adoptCloudSettings(
+      user.token,
+      {
+        ...user,
+        settings: {
+          theme: 'christmas',
+          themeBeforeLimited: 'custom',
+          themeCustomSeed: '#2266aa',
+          themeCustomAccent: 'triadic',
+          themeSeasonalSeen: 'christmas=2026-12-10|1|0',
+        },
+        settings_revision: 3,
+      },
+      Date.now() + 200,
+    );
+    assert.equal(values.get(LS_KEYS.paletteBeforeLimited), 'custom');
+    assert.equal(values.get(LS_KEYS.paletteCustom), '#2266aa/triadic');
+
+    // 5. After window closes, inactive cloud christmas with beforeLimited='custom' resolves back to custom with seed+accent.
+    appearance.applySeasonalThemeSnapshot({
+      ...autoWindow,
+      mode: 'disabled',
+      active: false,
+      auto_switch: false,
+      auto_epoch: null,
+      apply_epoch: 1,
+      restore_epoch: 1,
+    });
+    values.set(LS_KEYS.palette, 'luna');
+    values.delete(LS_KEYS.paletteCustom);
+    sync.adoptCloudSettings(
+      user.token,
+      {
+        ...user,
+        settings: {
+          theme: 'christmas',
+          themeBeforeLimited: 'custom',
+          themeCustomSeed: '#aa3355',
+          themeCustomAccent: 200,
+          themeSeasonalSeen: 'christmas=2026-12-10|1|0',
+        },
+        settings_revision: 4,
+      },
+      Date.now() + 300,
+    );
+    const lazy = await import('@/lib/paletteLazy');
+    await lazy.resolveCustomPalette({ seed: '#aa3355', accent: 200 });
+    await flush();
+    await flush();
+    assert.equal(values.get(LS_KEYS.palette), 'custom');
+    assert.equal(values.get(LS_KEYS.paletteCustom), '#aa3355/200');
+    assert.equal(values.has(LS_KEYS.paletteBeforeLimited), false);
+    assert.equal(writes.length, writesBeforeAdopt, 'inactive cloud restore triggers zero PUTs');
+
+    // 6. Changing custom seed/accent and switching to christmas before debounce flushes still writes the new seed/accent over an older cloud base.
+    appearance.applySeasonalThemeSnapshot({
+      ...autoWindow,
+      mode: 'enabled',
+      active: true,
+      auto_switch: false,
+      auto_epoch: null,
+      apply_epoch: 0,
+      restore_epoch: 2,
+    });
+    const tonesOf = (seed) => ({
+      light: { primary: seed, onPrimary: '#ffffff' },
+      dark: { primary: seed, onPrimary: '#ffffff' },
+      face: {
+        light: { page: '#ffffff', pick: seed, accent: seed, monoPage: '#ffffff', monoPick: seed },
+        dark: { page: '#111111', pick: seed, accent: seed, monoPage: '#111111', monoPick: seed },
+      },
+    });
+    const baseUser = {
+      ...user,
+      settings: { theme: 'custom', themeCustomSeed: '#111111', themeCustomAccent: 120 },
+      settings_revision: 5,
+    };
+    serverUser = structuredClone(baseUser);
+    sync.adoptCloudSettings(user.token, structuredClone(baseUser), Date.now() + 400);
+    await flush();
+    // Change custom seed + accent (and clear accent to 自动 on a second pass), then switch to christmas before the 600ms debounce fires.
+    appearance.commitCustomPalette({ seed: '#222222', accent: 'triadic', css: '', tones: tonesOf('#222222') });
+    appearance.commitPalette('christmas');
+    await settle(t);
+    assert.equal(writes.at(-1).theme, 'christmas');
+    assert.equal(writes.at(-1).themeBeforeLimited, 'custom');
+    assert.equal(writes.at(-1).themeCustomSeed, '#222222');
+    assert.equal(writes.at(-1).themeCustomAccent, 'triadic');
+
+    // Also verify switching accent back to 自动 (null) while keeping the same seed before entering christmas.
+    appearance.commitCustomPalette({ seed: '#222222', accent: null, css: '', tones: tonesOf('#222222') });
+    appearance.commitPalette('christmas');
+    await settle(t);
+    assert.equal(writes.at(-1).theme, 'christmas');
+    assert.equal(writes.at(-1).themeBeforeLimited, 'custom');
+    assert.equal(writes.at(-1).themeCustomSeed, '#222222');
+    assert.equal(writes.at(-1).themeCustomAccent, null);
+  } finally {
+    seasonal.resetSeasonalThemesForTest();
+  }
 });

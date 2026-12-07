@@ -11,6 +11,9 @@ const RAYS =
 
 /** The dark glyph's four-point star, drawn around the origin so it can be placed and scaled. */
 const STAR = 'M0 -3 L0.64 -0.64 L3 0 L0.64 0.64 L0 3 L-0.64 0.64 L-3 0 L-0.64 -0.64 Z';
+/** Diagonal four-point cross-glint layered under `.christmas-only` to form an 8-pointed Bethlehem
+ *  star inside the crescent moon while riding the existing hover twinkle loop. */
+const STAR_GLINT = 'M1.55 -1.55 L0.42 0 L1.55 1.55 L0 0.42 L-1.55 1.55 L-0.42 0 L-1.55 -1.55 L0 -0.42 Z';
 
 const CENTRE = 12;
 const SUN_RADIUS = 5;
@@ -112,7 +115,7 @@ function SchemeMorph({ scheme, size }: { scheme: ColorScheme; size: number }) {
   const hollow = useRef<SVGCircleElement>(null);
   const rays = useRef<SVGPathElement>(null);
   const star = useRef<SVGGElement>(null);
-  const starPath = useRef<SVGPathElement>(null);
+  const starPath = useRef<SVGGElement>(null);
   const previous = useRef(scheme);
 
   // The settled pose is what the markup carries, so a first paint and a server render show the
@@ -275,7 +278,10 @@ function SchemeMorph({ scheme, size }: { scheme: ColorScheme; size: number }) {
         transform={`translate(${drawn.starX} ${drawn.starY}) scale(${drawn.starScale})`}
         opacity={drawn.star}
       >
-        <path ref={starPath} d={STAR} />
+        <g ref={starPath}>
+          <path d={STAR} />
+          <path className="christmas-only" d={STAR_GLINT} />
+        </g>
       </g>
     </svg>
   );

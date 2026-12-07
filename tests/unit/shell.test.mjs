@@ -769,6 +769,7 @@ function loadBootstrap({ respond, env = {}, cookie } = {}) {
     return respond();
   };
   const blockFilters = load('lib/blockFilters.ts');
+  const seasonalThemes = loadTsModule('lib/seasonalThemes.ts');
   const mod = load(
     'lib/bootstrap.server.ts',
     {
@@ -787,6 +788,7 @@ function loadBootstrap({ respond, env = {}, cookie } = {}) {
         PUBLIC_BLACKLIST_CACHE_TAG: 'public-blacklist',
         setRequestBootstrap: () => {},
       },
+      '@/lib/seasonalThemes': seasonalThemes,
     },
     { fetch, process: { env: { NODE_ENV: 'production', ...env } } },
   );

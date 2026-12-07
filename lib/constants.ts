@@ -38,7 +38,7 @@ export const SEARCH_IMAGE_API = '/api/search/api/upload-search';
  * Complete, and it has to stay that way: no call site may restate a key
  * literal — new keys go in this table.
  */
-/** Cache invalidation tag for `GET /api/v1/bootstrap` (API routing policy and maintenance) and `/semantic-searches/settings`. */
+/** Cache invalidation tag for `GET /api/v1/bootstrap` (routing policy, maintenance and seasonal themes) and `/semantic-searches/settings`. */
 export const SITE_STATUS_CACHE_TAG = 'site-status';
 
 export const LS_KEYS = {
@@ -123,6 +123,12 @@ export const LS_KEYS = {
   paletteCustom: 'picpony_palette_custom',
   /** 配色方案: `mono` for 单色; anything else, or nothing, is 多色. */
   paletteHues: 'picpony_palette_hues',
+  /** 节日装饰与飘雪: `false` disables seasonal ornaments and snowfall; absent or `true` enables them. */
+  festiveEffects: 'picpony_festive_effects',
+  /** Non-limited palette to restore when a seasonal limited-edition theme expires or is disabled. */
+  paletteBeforeLimited: 'picpony_palette_before_limited',
+  /** Compact ASCII record of seasonal auto/apply/restore epochs already processed on this device. */
+  seasonalSeen: 'picpony_seasonal_seen',
   motion: 'picpony_motion',
   motionSpeed: 'picpony_motion_speed',
   motionCustom: 'picpony_motion_custom',
@@ -178,6 +184,12 @@ export const COOKIE_KEYS = {
   paletteCustom: 'paletteCustom',
   /** 配色方案 (`multi` / `mono`), so the server can put `data-palette-hues` on `<html>`. */
   paletteHues: 'paletteHues',
+  /** 节日装饰与飘雪 (`false` when disabled), so the server can put `data-festive="off"` on `<html>`. */
+  festiveEffects: 'festiveEffects',
+  /** Non-limited palette remembered before switching to a seasonal theme, mirrored for SSR restoration. */
+  paletteBeforeLimited: 'paletteBeforeLimited',
+  /** Compact ASCII seasonal epoch record (`id=autoStart|apply|restore`), mirrored for SSR first paint. */
+  seasonalSeen: 'seasonalSeen',
   /** 图片详情页样式 (`stacked` / `split`), so the server can put `data-detail-layout` on `<html>`. */
   detailLayout: 'detailLayout',
   /** 窄屏详情页左右切换按钮 (`false` when hidden), so the server can put `data-detail-mobile-step="off"` on `<html>`. */

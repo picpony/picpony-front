@@ -1029,6 +1029,141 @@ html.dark[data-palette='pinkie'][data-palette-hues='mono'] {
   --md-sys-color-on-tertiary-container: #fed9e6;
 }
 
+/* 圣诞夜 — 冬夜北欧云杉松针（H155 T35 暗清色）：落于小蝶（H95.3）与天琴（H172.3）间 76.9° 空档，primary 阶彩度封顶 C37 贴合 M3 TonalSpot，避免浅色 primary-container 溢出荧光薄荷，同时守住 inkLight ≥ C35. fill #2c5c3b / #224a2f, hue 155.0, ramp chroma 37.0, ink #205e37 / #88c797, on-primary white.
+   多色：第二色 H55 C14（深色方案 C18.9），壁炉烛火香槟暖金（H55 C14，深色方案按 deepSecondChroma 升至古铜暖金）；点缀 H4 C50，热红酒冬青莓红（H4 C50，避开 error 保护带并与 error 保持 ΔE ≥ 7）。 */
+html[data-palette='christmas'] {
+  --md-sys-color-primary: #2c5c3b;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-on-primary-variant: #c7e8cb;
+  --md-sys-color-primary-container: #b1f2be;
+  --md-sys-color-on-primary-container: #00210d;
+  --md-sys-color-inverse-primary: #95d5a4;
+  --md-sys-color-primary-ink: #205e37;
+  --md-sys-color-on-primary-ink: #ffffff;
+  --md-sys-color-link: #2d6a42;
+  --md-sys-color-link-hover: #205e37;
+  --md-sys-color-secondary: #725948;
+  --md-sys-color-secondary-ink: #a15814;
+  --md-sys-color-on-secondary: #ffffff;
+  --md-sys-color-secondary-container: #fedcc6;
+  --md-sys-color-on-secondary-container: #29180a;
+  --md-sys-color-tertiary: #b4516e;
+  --md-sys-color-on-tertiary: #ffffff;
+  --md-sys-color-tertiary-container: #ffc9d4;
+  --md-sys-color-on-tertiary-container: #3f0019;
+  --md-sys-color-focus: #506353;
+  --md-sys-color-chip-selected: #d2e8d3;
+  --md-sys-color-on-chip-selected: #0d1f12;
+  --md-sys-color-surface: #fff8f4;
+  --md-sys-color-surface-dim: #e4d8cc;
+  --md-sys-color-surface-bright: #fff8f4;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #fff1e5;
+  --md-sys-color-surface-container: #f9ecdf;
+  --md-sys-color-surface-container-high: #f3e6da;
+  --md-sys-color-surface-container-highest: #ede0d4;
+  --md-sys-color-surface-raised: #ffffff;
+  --md-sys-color-on-surface: #211b13;
+  --md-sys-color-on-surface-rgb: 33 27 19;
+  --md-sys-color-inverse-surface: #362f27;
+  --md-sys-color-inverse-on-surface: #fcefe2;
+  --md-sys-color-on-surface-variant: #4f4539;
+  --md-sys-color-outline: #817567;
+  --md-sys-color-outline-variant: #d3c4b4;
+}
+html.dark[data-palette='christmas'] {
+  --md-sys-color-primary: #224a2f;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-on-primary-variant: #c7e8cb;
+  --md-sys-color-primary-container: #11512c;
+  --md-sys-color-on-primary-container: #b1f2be;
+  --md-sys-color-inverse-primary: #2d6a42;
+  --md-sys-color-primary-ink: #88c797;
+  --md-sys-color-on-primary-ink: #00391b;
+  --md-sys-color-link: #95d5a4;
+  --md-sys-color-link-hover: #a3e3b1;
+  --md-sys-color-secondary: #e9bea1;
+  --md-sys-color-secondary-ink: #fab17e;
+  --md-sys-color-on-secondary: #452a16;
+  --md-sys-color-secondary-container: #5e402b;
+  --md-sys-color-on-secondary-container: #ffdcc5;
+  --md-sys-color-tertiary: #ffb1c3;
+  --md-sys-color-on-tertiary: #600e2d;
+  --md-sys-color-tertiary-container: #7e2743;
+  --md-sys-color-on-tertiary-container: #ffd9e0;
+  --md-sys-color-focus: #b6ccb8;
+  --md-sys-color-chip-selected: #384b3c;
+  --md-sys-color-on-chip-selected: #d2e8d3;
+  --md-sys-color-surface: #0f1511;
+  --md-sys-color-surface-dim: #0f1511;
+  --md-sys-color-surface-bright: #353b36;
+  --md-sys-color-surface-container-lowest: #0a0f0c;
+  --md-sys-color-surface-container-low: #171d19;
+  --md-sys-color-surface-container: #1b211d;
+  --md-sys-color-surface-container-high: #262b27;
+  --md-sys-color-surface-container-highest: #313632;
+  --md-sys-color-surface-raised: #434843;
+  --md-sys-color-on-surface: #dfe4dd;
+  --md-sys-color-on-surface-rgb: 223 228 221;
+  --md-sys-color-inverse-surface: #dfe4dd;
+  --md-sys-color-inverse-on-surface: #2c322d;
+  --md-sys-color-on-surface-variant: #c0c9c0;
+  --md-sys-color-outline: #8a938b;
+  --md-sys-color-outline-variant: #404942;
+}
+html[data-palette='christmas'][data-palette-hues='mono'] {
+  --md-sys-color-secondary: #506353;
+  --md-sys-color-secondary-ink: #217a45;
+  --md-sys-color-on-secondary: #ffffff;
+  --md-sys-color-secondary-container: #d2e8d3;
+  --md-sys-color-on-secondary-container: #0d1f12;
+  --md-sys-color-tertiary: #506353;
+  --md-sys-color-on-tertiary: #ffffff;
+  --md-sys-color-tertiary-container: #d2e8d3;
+  --md-sys-color-on-tertiary-container: #0d1f12;
+  --md-sys-color-surface: #f6fbf3;
+  --md-sys-color-surface-dim: #d7dbd4;
+  --md-sys-color-surface-bright: #f6fbf3;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #f0f5ed;
+  --md-sys-color-surface-container: #ebefe7;
+  --md-sys-color-surface-container-high: #e5eae2;
+  --md-sys-color-surface-container-highest: #dfe4dc;
+  --md-sys-color-on-surface: #181d18;
+  --md-sys-color-on-surface-rgb: 24 29 24;
+  --md-sys-color-inverse-surface: #2d322d;
+  --md-sys-color-inverse-on-surface: #edf2ea;
+  --md-sys-color-on-surface-variant: #414941;
+  --md-sys-color-outline: #717971;
+  --md-sys-color-outline-variant: #c1c9bf;
+}
+html.dark[data-palette='christmas'][data-palette-hues='mono'] {
+  --md-sys-color-secondary: #b6ccb8;
+  --md-sys-color-secondary-ink: #61d78c;
+  --md-sys-color-on-secondary: #223526;
+  --md-sys-color-secondary-container: #384b3c;
+  --md-sys-color-on-secondary-container: #d2e8d3;
+  --md-sys-color-tertiary: #b6ccb8;
+  --md-sys-color-on-tertiary: #223526;
+  --md-sys-color-tertiary-container: #384b3c;
+  --md-sys-color-on-tertiary-container: #d2e8d3;
+  --md-sys-color-surface: #101510;
+  --md-sys-color-surface-dim: #101510;
+  --md-sys-color-surface-bright: #353a35;
+  --md-sys-color-surface-container-lowest: #0a0f0b;
+  --md-sys-color-surface-container-low: #181d18;
+  --md-sys-color-surface-container: #1c211c;
+  --md-sys-color-surface-container-high: #262b26;
+  --md-sys-color-surface-container-highest: #313631;
+  --md-sys-color-on-surface: #dfe4dc;
+  --md-sys-color-on-surface-rgb: 223 228 220;
+  --md-sys-color-inverse-surface: #dfe4dc;
+  --md-sys-color-inverse-on-surface: #2d322d;
+  --md-sys-color-on-surface-variant: #c1c9bf;
+  --md-sys-color-outline: #8b938a;
+  --md-sys-color-outline-variant: #414941;
+}
+
 /* 天空 — dynamic time-of-day palette, eight phases, each with a single fixed scheme.
    多色 blocks sit at (0,2,1), 单色 delta blocks at (0,3,1); `html.dark` carries dark shared
    semantic/categorical/glass tokens during night phases while scheme switching is locked. */

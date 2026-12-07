@@ -48,6 +48,7 @@ import {
 export { MOTION_SPEED_SCALE } from './motionPreferences';
 export type { MotionSpeed, MotionTier } from './motionPreferences';
 import {
+  CHRISTMAS_PALETTE,
   CUSTOM_PALETTE,
   DEFAULT_PALETTE,
   DEFAULT_SKY_PHASE,
@@ -63,6 +64,22 @@ import {
 } from './generated/themeColors';
 import { skyPhaseAt, skyPhaseEntry } from './skyPalette';
 import {
+  EMPTY_SEASONAL_THEMES,
+  applySeasonalThemeSnapshot,
+  formatSeasonalSeen,
+  getSeasonalThemes,
+  hasSeasonalSnapshot,
+  installSeasonalThemes,
+  isLimitedPaletteId,
+  isSeasonalThemeActive,
+  parseSeasonalSeen,
+  resolveEffectivePalette,
+  subscribeSeasonalThemes,
+  validNonLimitedPalette,
+  type SeasonalThemeState,
+} from './seasonalThemes';
+import {
+  FESTIVE_ATTRIBUTE,
   formatCustomSpec,
   packTones,
   parseAccent,
@@ -79,15 +96,23 @@ import {
 } from './paletteSpec';
 
 export {
+  CHRISTMAS_PALETTE,
   CUSTOM_PALETTE,
   DEFAULT_PALETTE,
   DEFAULT_SKY_PHASE,
+  FESTIVE_ATTRIBUTE,
   PALETTES,
   SKY_LABEL,
   SKY_PALETTE,
   SKY_PHASES,
+  applySeasonalThemeSnapshot,
+  getSeasonalThemes,
+  hasSeasonalSnapshot,
+  installSeasonalThemes,
+  isSeasonalThemeActive,
   isSkyPhaseId,
   packTones,
+  subscribeSeasonalThemes,
   unpackCustomTones,
 };
 export type {
@@ -98,6 +123,7 @@ export type {
   PaletteHues,
   PaletteId,
   PaletteTone,
+  SeasonalThemeState,
   SkyPhaseEntry,
   SkyPhaseId,
   ThemeFace,
@@ -145,6 +171,14 @@ function writeStored(key: string, value: string) {
   }
 }
 
+function removeStored(key: string) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* no-op: the attribute and the cookie still carry this session */
+  }
+}
+
 function writeCookie(name: string, value: string) {
   try {
     document.cookie = `${name}=${value};path=/;max-age=${COOKIE_MAX_AGE};samesite=lax`;
@@ -152,6 +186,55 @@ function writeCookie(name: string, value: string) {
     /* A sandboxed or opaque-origin frame throws on any cookie write. The attribute and
        storage still carry the preference; only the server's first paint loses it. */
   }
+}
+
+function clearCookie(name: string) {
+  try {
+    document.cookie = `${name}=;path=/;max-age=0;samesite=lax`;
+  } catch {
+    /* Same sandboxed/opaque-origin guard as `writeCookie`. */
+  }
+}
+
+function writeSeasonalMeta(beforeLimited: PaletteId | null, seasonalSeen: string) {
+  if (beforeLimited) {
+    writeStored(LS_KEYS.paletteBeforeLimited, beforeLimited);
+    writeCookie(COOKIE_KEYS.paletteBeforeLimited, beforeLimited);
+  } else {
+    removeStored(LS_KEYS.paletteBeforeLimited);
+    clearCookie(COOKIE_KEYS.paletteBeforeLimited);
+  }
+  if (seasonalSeen) {
+    writeStored(LS_KEYS.seasonalSeen, seasonalSeen);
+    writeCookie(COOKIE_KEYS.seasonalSeen, seasonalSeen);
+  } else {
+    removeStored(LS_KEYS.seasonalSeen);
+    clearCookie(COOKIE_KEYS.seasonalSeen);
+  }
+}
+
+/** Read the validated non-limited palette remembered prior to entering a seasonal theme. */
+export function readPaletteBeforeLimited(): PaletteId | null {
+  const hasValidCustom = parseCustomSpec(readStored(LS_KEYS.paletteCustom)) !== null;
+  return validNonLimitedPalette(readStored(LS_KEYS.paletteBeforeLimited), hasValidCustom);
+}
+
+/** Read the normalised compact ASCII seasonal epoch token from storage (`''` when empty). */
+export function readSeasonalSeen(): string {
+  return formatSeasonalSeen(parseSeasonalSeen(readStored(LS_KEYS.seasonalSeen)));
+}
+
+/** Align SSR seasonal cookies after `prePaint` transitioned `localStorage` on cold load. */
+export function syncSeasonalCookies() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const storedPalette = readStored(LS_KEYS.palette);
+  if (isPaletteId(storedPalette)) writeCookie(COOKIE_KEYS.palette, storedPalette);
+  const before = readPaletteBeforeLimited();
+  if (before) writeCookie(COOKIE_KEYS.paletteBeforeLimited, before);
+  else clearCookie(COOKIE_KEYS.paletteBeforeLimited);
+  const seen = readSeasonalSeen();
+  if (seen) writeCookie(COOKIE_KEYS.seasonalSeen, seen);
+  else clearCookie(COOKIE_KEYS.seasonalSeen);
 }
 
 const oneOf = <T extends string>(value: string | null, allowed: readonly T[], fallback: T): T =>
@@ -250,6 +333,11 @@ export function currentCustomTonesRaw(): string | null {
 /** 配色方案 in force: `mono` only while the attribute says so — 多色 is its absence. */
 export function currentPaletteHues(): PaletteHues {
   return root()?.dataset.paletteHues === 'mono' ? 'mono' : 'multi';
+}
+
+/** 节日装饰与飘雪 in force: disabled only while `data-festive="off"` is present on `<html>`. */
+export function currentFestiveEffects(): boolean {
+  return root()?.dataset.festive !== 'off';
 }
 
 /** Non-reactive convenience for `applyThemeColorMeta`, which is already inside a commit. */
@@ -430,6 +518,25 @@ export function applyPaletteHues(hues: PaletteHues) {
 }
 
 /**
+ * 节日装饰与飘雪. The attribute is present only when disabled (`off`), so enabled — the default —
+ * needs no attribute on `<html>`; the cookie mirrors both states so SSR renders the chosen one.
+ */
+export function applyFestiveEffects(enabled: boolean) {
+  const el = root();
+  if (!el) return;
+  if (enabled) delete el.dataset.festive;
+  else el.dataset.festive = 'off';
+  writeCookie(COOKIE_KEYS.festiveEffects, String(enabled));
+}
+
+/** Mirror another tab's festive-effects toggle onto `<html>`, cookie and subscribers without re-writing storage. */
+export function syncFestiveEffects(enabled: boolean) {
+  if (currentFestiveEffects() === enabled) return;
+  applyFestiveEffects(enabled);
+  emit();
+}
+
+/**
  * The eleventh palette, resolved by `lib/paletteLazy.ts` and installed here without importing the
  * recipe — which keeps HCT out of every route that reads a preference.
  */
@@ -550,7 +657,13 @@ export function applyThemeColorMeta(id: PaletteId, scheme: ColorScheme, skyPhase
    when another moves costs a render and saves six subscriptions. --- */
 
 let version = 0;
+let silentSyncDepth = 0;
 const listeners = new Set<() => void>();
+
+/** True while `reconcileSeasonalThemes()` emits a schedule/admin transition (not a user edit). */
+export function isSilentAppearanceSync(): boolean {
+  return silentSyncDepth > 0;
+}
 
 function emit() {
   version += 1;
@@ -615,9 +728,75 @@ export function commitScheme(setting: SchemeSetting) {
   flushSync(emit);
 }
 
+function stampSeasonalEntry(
+  seenMap: ReturnType<typeof parseSeasonalSeen>,
+  themeId: string,
+  themes: readonly SeasonalThemeState[],
+) {
+  const theme = themes.find((entry) => entry.id === themeId);
+  if (!theme) return;
+  const cur = seenMap[themeId] ?? { auto: '', apply: 0, restore: 0 };
+  seenMap[themeId] = {
+    auto: theme.autoStart || cur.auto,
+    apply: Math.max(cur.apply, theme.applyEpoch),
+    restore: Math.max(cur.restore, theme.restoreEpoch),
+  };
+}
+
+function readStoredPaletteForTransition(hasValidCustom: boolean): PaletteId {
+  const stored = readStored(LS_KEYS.palette);
+  if (stored === CUSTOM_PALETTE) return hasValidCustom ? CUSTOM_PALETTE : DEFAULT_PALETTE;
+  return isPaletteId(stored) ? stored : currentPalette();
+}
+
 export function commitPalette(id: PaletteId) {
+  if (isLimitedPaletteId(id) && hasSeasonalSnapshot() && !isSeasonalThemeActive(id)) return;
+  const themes = getSeasonalThemes();
+  const hasValidCustom = parseCustomSpec(readStored(LS_KEYS.paletteCustom)) !== null;
+  const prevPalette = readStoredPaletteForTransition(hasValidCustom);
+  const prevBeforeRaw = readStored(LS_KEYS.paletteBeforeLimited);
+  const prevBefore = validNonLimitedPalette(prevBeforeRaw, hasValidCustom);
+  const seenMap = parseSeasonalSeen(readStored(LS_KEYS.seasonalSeen));
+  let nextBefore: PaletteId | null = null;
+  if (isLimitedPaletteId(id)) {
+    nextBefore = isLimitedPaletteId(prevPalette) ? prevBefore : prevPalette;
+    stampSeasonalEntry(seenMap, id, themes);
+  } else if (isLimitedPaletteId(prevPalette)) {
+    stampSeasonalEntry(seenMap, prevPalette, themes);
+  }
+  const nextSeen = formatSeasonalSeen(seenMap);
   writeStored(LS_KEYS.palette, id);
+  if (hasSeasonalSnapshot() || isLimitedPaletteId(id) || prevBeforeRaw !== null || nextSeen !== '') {
+    writeSeasonalMeta(nextBefore, nextSeen);
+  }
   applyPalette(id);
+  flushSync(emit);
+}
+
+/**
+ * Adopt a resolved cloud palette together with its exact `beforeLimited` and `seasonalSeen`
+ * metadata (`lib/settingsSync.ts`), so syncing `christmas` from another device keeps the account's
+ * remembered pre-seasonal theme rather than overwriting it with this device's prior palette.
+ */
+export function adoptPaletteState(next: {
+  id: PaletteId;
+  beforeLimited: PaletteId | null;
+  seasonalSeen: string;
+  customSpec?: CustomSpec | null;
+}) {
+  if (next.beforeLimited === CUSTOM_PALETTE && next.customSpec) {
+    const formatted = formatCustomSpec(next.customSpec);
+    if (readStored(LS_KEYS.paletteCustom) !== formatted) {
+      writeStored(LS_KEYS.paletteCustom, formatted);
+      writeCookie(COOKIE_KEYS.paletteCustom, formatted);
+    }
+  }
+  const hasValidCustom = parseCustomSpec(readStored(LS_KEYS.paletteCustom)) !== null;
+  const safeBefore = isLimitedPaletteId(next.id) ? validNonLimitedPalette(next.beforeLimited, hasValidCustom) : null;
+  const safeSeen = formatSeasonalSeen(parseSeasonalSeen(next.seasonalSeen));
+  writeStored(LS_KEYS.palette, next.id);
+  writeSeasonalMeta(safeBefore, safeSeen);
+  applyPalette(next.id);
   flushSync(emit);
 }
 
@@ -633,16 +812,91 @@ export function commitSkyPhase(phaseId: SkyPhaseId) {
  * it — that frame paints the default theme, and inside a View Transition it is the captured one.
  */
 export function commitCustomPalette(install: CustomPaletteInstall) {
+  const themes = getSeasonalThemes();
+  const prevStored = readStored(LS_KEYS.palette);
+  const prevPalette = isPaletteId(prevStored) ? prevStored : currentPalette();
+  const prevBeforeRaw = readStored(LS_KEYS.paletteBeforeLimited);
+  const seenMap = parseSeasonalSeen(readStored(LS_KEYS.seasonalSeen));
+  if (isLimitedPaletteId(prevPalette)) {
+    stampSeasonalEntry(seenMap, prevPalette, themes);
+  }
+  const nextSeen = formatSeasonalSeen(seenMap);
   writeStored(LS_KEYS.paletteCustom, formatCustomSpec(install));
   applyCustomPalette(install);
   writeStored(LS_KEYS.palette, CUSTOM_PALETTE);
+  if (hasSeasonalSnapshot() || isLimitedPaletteId(prevPalette) || prevBeforeRaw !== null || nextSeen !== '') {
+    writeSeasonalMeta(null, nextSeen);
+  }
   applyPalette(CUSTOM_PALETTE);
   flushSync(emit);
+}
+
+/** Adopt a cloud-resolved custom palette together with its exact `seasonalSeen` metadata. */
+export function adoptCustomPaletteState(install: CustomPaletteInstall, seasonalSeen: string) {
+  const safeSeen = formatSeasonalSeen(parseSeasonalSeen(seasonalSeen));
+  writeStored(LS_KEYS.paletteCustom, formatCustomSpec(install));
+  applyCustomPalette(install);
+  writeStored(LS_KEYS.palette, CUSTOM_PALETTE);
+  writeSeasonalMeta(null, safeSeen);
+  applyPalette(CUSTOM_PALETTE);
+  flushSync(emit);
+}
+
+/**
+ * Re-evaluate the active device palette against the live seasonal theme snapshot (after an admin
+ * save or bulk apply, or after the client `/seasonal-themes` fallback finishes). Updates storage,
+ * cookies, DOM and React subscribers without flagging a manual user write in `lib/settingsSync.ts`.
+ */
+export function reconcileSeasonalThemes(): boolean {
+  if (typeof window === 'undefined' || !hasSeasonalSnapshot()) return false;
+  const themes = getSeasonalThemes();
+  const storedPalette = readStored(LS_KEYS.palette);
+  const storedBefore = readStored(LS_KEYS.paletteBeforeLimited);
+  const storedSeen = readStored(LS_KEYS.seasonalSeen);
+  const customSpec = parseCustomSpec(readStored(LS_KEYS.paletteCustom));
+  const resolved = resolveEffectivePalette({
+    storedPalette,
+    storedBefore,
+    hasValidCustom: customSpec !== null,
+    seen: storedSeen,
+    themes,
+  });
+  const domDiffers = currentPalette() !== resolved.palette;
+  if (!resolved.changed && !domDiffers) return false;
+  if (resolved.changed) {
+    if (storedPalette !== null || resolved.palette !== DEFAULT_PALETTE) {
+      writeStored(LS_KEYS.palette, resolved.palette);
+    }
+    writeSeasonalMeta(resolved.beforeLimited, resolved.seenRaw);
+  }
+  silentSyncDepth += 1;
+  try {
+    if (resolved.palette === CUSTOM_PALETTE && customSpec && !sameCustomSpec(currentCustomSpec(), customSpec)) {
+      if (currentPalette() !== DEFAULT_PALETTE) applyPalette(DEFAULT_PALETTE);
+      flushSync(emit);
+      recoverCustomPalette();
+    } else {
+      if (domDiffers) applyPalette(resolved.palette);
+      else if (storedPalette !== null || resolved.palette !== DEFAULT_PALETTE) {
+        writeCookie(COOKIE_KEYS.palette, resolved.palette);
+      }
+      flushSync(emit);
+    }
+  } finally {
+    silentSyncDepth -= 1;
+  }
+  return true;
 }
 
 export function commitPaletteHues(hues: PaletteHues) {
   writeStored(LS_KEYS.paletteHues, hues);
   applyPaletteHues(hues);
+  flushSync(emit);
+}
+
+export function commitFestiveEffects(enabled: boolean) {
+  writeStored(LS_KEYS.festiveEffects, String(enabled));
+  applyFestiveEffects(enabled);
   flushSync(emit);
 }
 
@@ -738,6 +992,11 @@ export const useCustomSeed = () => useAppearance(currentCustomSeed, null as stri
 export const useCustomAccent = () => useAppearance(currentCustomAccent, null as AccentChoice);
 export const useCustomTonesRaw = () => useAppearance(currentCustomTonesRaw, null as string | null);
 export const usePaletteHues = () => useAppearance(currentPaletteHues, 'multi' as PaletteHues);
+export const useFestiveEffects = (serverValue = true) => useAppearance(currentFestiveEffects, serverValue);
+const serverSeasonalThemes = () => EMPTY_SEASONAL_THEMES;
+/** Reactive seasonal limited-edition theme snapshot; pass to `isSeasonalThemeActive(id, themes)` so SSR and hydration match. */
+export const useSeasonalThemes = (): readonly SeasonalThemeState[] =>
+  useSyncExternalStore(subscribeSeasonalThemes, getSeasonalThemes, serverSeasonalThemes);
 export const useMotionSetting = () => useAppearance(readMotionSetting, 'system' as MotionSetting);
 export const useMotionSpeed = () => useAppearance(motionSpeed, 'default' as MotionSpeed);
 export const useMotionCustom = () => parseMotionCustom(useAppearance(currentMotionCustomRaw, ''));

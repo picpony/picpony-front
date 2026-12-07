@@ -1945,6 +1945,7 @@ export async function extractInlineBootScripts(rootDir = REPO_ROOT) {
         prePaintScript = renderTemplateExpression(body, (expr) => {
           const text = expr.getText(layoutSf);
           if (text.includes('barColors')) return JSON.stringify({ default: ['#000000', '#ffffff'] });
+          if (text.includes('seasonalState') || text.includes('seasonalPrePaintState')) return '[]';
           if (text.includes('skyPrePaintSchedule')) return JSON.stringify([[0, 'night', true, '#000000']]);
           if (text.includes('SKY_PALETTE')) return 'sky';
           if (text.includes('motionCustomBootScript')) return motionBoot;

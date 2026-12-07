@@ -762,5 +762,88 @@ test('P1-F5: the status cache is invalidated by every write to a status field', 
     assert.match(routeSource, new RegExp(`'${resourcePath}'`), route);
   }
   assert.match(routeSource, /STATUS_RESOURCES\.has\(resource\)/);
+  assert.match(routeSource, /resource\.startsWith\('\/admin\/seasonal-themes'\)/);
   assert.match(routeSource, /upstream\.ok/);
+});
+
+test('seasonal theme admin writes expire the shared bootstrap cache tag and bootstrap parses seasonal_themes', async () => {
+  for (const [method, resource] of [
+    ['PUT', '/admin/seasonal-themes/christmas'],
+    ['POST', '/admin/seasonal-themes/christmas/apply'],
+  ]) {
+    assert.ok(opOf(method, `/api/v1${resource}`), `${method} ${resource} is registered in rustRoutes`);
+    invalidations.length = 0;
+    globalThis.fetch = async (url, init) => {
+      assert.equal(new URL(url).pathname, `/api/v1${resource}`);
+      assert.equal(init.method, method);
+      return Response.json({ already_applied: false });
+    };
+    const handler = method === 'POST' ? POST : PUT;
+    const res = await handler(request(resource, method), params(resource));
+    assert.equal(res.status, 200);
+    assert.deepEqual(invalidations, [{ tag: SITE_STATUS_CACHE_TAG, profile: { expire: 0 } }], `${method} ${resource}`);
+  }
+
+  // Refusals (e.g. 409 SEASONAL_THEME_INACTIVE) and GETs must not invalidate the cache tag.
+  for (const [method, resource, status] of [
+    ['POST', '/admin/seasonal-themes/christmas/apply', 409],
+    ['PUT', '/admin/seasonal-themes/christmas', 409],
+    ['GET', '/admin/seasonal-themes', 200],
+  ]) {
+    invalidations.length = 0;
+    globalThis.fetch = async () =>
+      Response.json({ error: { code: 'SEASONAL_THEME_INACTIVE', message: 'x' } }, { status });
+    const handler = method === 'GET' ? GET : method === 'POST' ? POST : PUT;
+    await handler(request(resource, method), params(resource));
+    assert.deepEqual(invalidations, [], `${method} ${resource} ${status}`);
+  }
+
+  // Bootstrap parses explicit `seasonal_themes` and inlines them onto `routePolicy`.
+  const seasonalWire = [
+    {
+      id: 'christmas',
+      mode: 'enabled',
+      active: true,
+      auto_switch: false,
+      effective_start: '2026-12-10',
+      effective_end: '2027-01-09',
+      auto_epoch: null,
+      apply_epoch: 2,
+      restore_epoch: 1,
+    },
+  ];
+  globalThis.fetch = async () =>
+    Response.json({
+      routing_policy: {
+        policy: { api_policy: 'auto', third_party_url: null, third_party_pass_api_key: false },
+        revision: 1,
+      },
+      maintenance: { maintenance_mode: false, maintenance_message: '' },
+      block_tags: {
+        tags: [],
+        filters: { safe: [], spoilers: [], banAnthro: [], banDiscomfort: [], onlyPony: [] },
+      },
+      image_blocklist: {
+        revision: 1,
+        blocks: [],
+        page: 1,
+        limit: 1000,
+        total_count: 0,
+        total_pages: 0,
+        has_more: false,
+      },
+      seasonal_themes: seasonalWire,
+    });
+  const boot = await readSiteBootstrap();
+  assert.deepEqual(boot.routePolicy.seasonalThemes, seasonalWire);
+  assert.equal(boot.seasonalThemes[0].active, true);
+  assert.equal(boot.seasonalThemes[0].restoreEpoch, 1);
+
+  // Failed bootstrap omits inline `seasonalThemes` so SettingsSync fetches `/seasonal-themes` once,
+  // while still returning deterministic Beijing default state for SSR first paint.
+  globalThis.fetch = async () => new Response('down', { status: 503 });
+  const failed = await readSiteBootstrap();
+  assert.equal(failed.routePolicy.seasonalThemes, undefined);
+  assert.equal(failed.seasonalThemes.length, 1);
+  assert.equal(failed.seasonalThemes[0].id, 'christmas');
 });

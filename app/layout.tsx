@@ -29,6 +29,7 @@ import {
 } from '@/lib/motionPreferences';
 import { CUSTOM_PALETTE, PALETTES, SKY_PALETTE, isSkyPhaseId } from '@/lib/generated/themeColors';
 import { skyPhaseAtBeijing, skyPhaseEntry, skyPrePaintSchedule } from '@/lib/skyPalette';
+import { resolveEffectivePalette, seasonalPrePaintState, type SeasonalPrePaintTuple } from '@/lib/seasonalThemes';
 import { deriveCustomThemeCached, paletteBlocksCss, paletteTones } from '@/lib/paletteRule';
 import { packTones, parseCustomSpec } from '@/lib/paletteSpec';
 import { inlineRoutePolicyScript } from '@/lib/route.server';
@@ -165,14 +166,63 @@ function customPalette(specCookie: string | undefined) {
 
    Keys are spelled out because this is a string, not a module — it cannot import
    `LS_KEYS`; they must stay in step with `lib/constants.ts`. */
-const prePaint = (barColors: Record<string, readonly string[]>) => `(function(){
-var d=document.documentElement,C=${JSON.stringify(barColors)},S=${JSON.stringify(skyPrePaintSchedule())};
+const prePaint = (
+  barColors: Record<string, readonly string[]>,
+  seasonalState: readonly SeasonalPrePaintTuple[],
+) => `(function(){
+var d=document.documentElement,C=${JSON.stringify(barColors)},S=${JSON.stringify(skyPrePaintSchedule())},ST=${JSON.stringify(seasonalState)};
 var get=function(k){try{return localStorage.getItem(k)}catch(e){return null}};
+var set=function(k,v){try{if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v)}catch(e){}};
 var q=function(m){try{return matchMedia(m).matches}catch(e){return false}};
-var p=get('picpony_palette'),k,bc;
+var rp=get('picpony_palette'),p=rp,k,bc;
+if(ST.length){
+var L={},i;for(i=0;i<ST.length;i++)L[ST[i][0]]=1;
+var cs=get('picpony_palette_custom');
+var cm=typeof cs==='string'?/^#[0-9a-f]{6}(?:\\/(analogous|triadic|complement|(\\d{1,3})))?$/i.exec(cs.replace(/^\\s+|\\s+$/g,'')):null;
+var hc=!!(cm&&(!cm[2]||Number(cm[2])<360));
+var vn=function(x){if(!x||L[x])return null;if(x==='custom')return hc?'custom':null;if(x==='${SKY_PALETTE}')return x;return C[x]?x:null;};
+var iso=function(x){var m=/^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(x);if(!m)return '';var dt=new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));return dt.getUTCFullYear()===+m[1]&&dt.getUTCMonth()===+m[2]-1&&dt.getUTCDate()===+m[3]?x:'';};
+var pe=function(x){if(/^\\d{1,12}$/.test(x)){var n=+x;if(n>=0&&n<=999999999999)return n;}return 0;};
+var fmt=function(o){var ks=Object.keys(o).sort(),out=[],x;for(x=0;x<ks.length;x++){var r=o[ks[x]];if(r&&(r[0]||r[1]||r[2]))out.push(ks[x]+'='+r[0]+'|'+r[1]+'|'+r[2]);}return out.join('~');};
+var sn={},rs=get('picpony_seasonal_seen');
+if(typeof rs==='string'&&rs.length>0&&rs.length<=512){
+var ds=rs.replace(/^\\s+|\\s+$/g,'');
+if(ds.indexOf('%')!==-1){try{ds=decodeURIComponent(ds);}catch(e){}}
+if(ds.length<=512){
+var chunks=ds.split(/[,;~]+/);
+for(i=0;i<chunks.length;i++){
+var ck=chunks[i];if(!ck)continue;
+var eq=ck.indexOf('=');if(eq<=0)continue;
+var sid=ck.slice(0,eq).replace(/^\\s+|\\s+$/g,'');if(!L[sid])continue;
+var ps=ck.slice(eq+1).split('|');if(ps.length<2||ps.length>3)continue;
+var sa=iso(ps[0].replace(/^\\s+|\\s+$/g,'')),sap=pe(ps[1].replace(/^\\s+|\\s+$/g,'')),sre=ps.length===3?pe(ps[2].replace(/^\\s+|\\s+$/g,'')):0;
+if(!sa&&!sap&&!sre)continue;
+var pv=sn[sid];
+sn[sid]=pv?[(sa&&(!pv[0]||sa>pv[0]))?sa:pv[0],Math.max(pv[1],sap),Math.max(pv[2],sre)]:[sa,sap,sre];
+}}}
+var s0=fmt(sn),rb=get('picpony_palette_before_limited');
+var ip=(rp==='custom')?(hc?'custom':'default'):((rp==='${SKY_PALETTE}'||C[rp])?rp:'default');
+p=ip;var bl=L[p]?vn(rb):null,ch=!!(!L[p]&&rb);
+for(i=0;i<ST.length;i++){
+var st=ST[i],id=st[0],ac=!!st[1],ae=st[4],re=st[5],cu=sn[id]||['',0,0];
+if(p===id&&(!ac||re>cu[2])){p=bl||'default';bl=null;sn[id]=[cu[0],ac?cu[1]:Math.max(cu[1],ae),Math.max(cu[2],re)];ch=true;}
+else if(p!==id){var nr=Math.max(cu[2],re),na=ac?cu[1]:Math.max(cu[1],ae);if(nr!==cu[2]||na!==cu[1]){sn[id]=[cu[0],na,nr];ch=true;}}
+}
+for(i=0;i<ST.length;i++){
+var st2=ST[i];if(!st2[1])continue;
+var id2=st2[0],asw=!!st2[2],ast=st2[3],ae2=st2[4],re2=st2[5],cu2=sn[id2]||['',0,0];
+if(ae2>cu2[1]||(asw&&ast&&cu2[0]!==ast)){if(!L[p])bl=p;p=id2;sn[id2]=[ast||cu2[0],Math.max(cu2[1],ae2),Math.max(cu2[2],re2)];ch=true;}
+}
+if(!L[p])bl=null;
+var s1=fmt(sn);
+if(ch||p!==ip||s1!==s0||(L[p]&&bl!==(rb||null))){
+if(rp!==null||p!=='default')set('picpony_palette',p);
+set('picpony_palette_before_limited',bl);
+set('picpony_seasonal_seen',s1||null);
+}}
 if(p==='${SKY_PALETTE}'){
 var h=new Date().getHours(),sp=S[0];
-for(var i=0;i<S.length;i++){if(h>=S[i][0])sp=S[i];}
+for(var j=0;j<S.length;j++){if(h>=S[j][0])sp=S[j];}
 k=!!sp[2];d.classList.toggle('dark',k);d.dataset.palette=p;d.dataset.skyPhase=sp[1];bc=sp[3];
 }else{
 if(!C[p])p='default';
@@ -181,6 +231,7 @@ k=(f===null||f==='true')?q('(prefers-color-scheme:dark)'):get('darkMode')==='tru
 d.classList.toggle('dark',k);d.dataset.palette=p;delete d.dataset.skyPhase;bc=C[p][k?1:0];
 }
 if(get('picpony_palette_hues')==='mono')d.dataset.paletteHues='mono';else delete d.dataset.paletteHues;
+if(get('picpony_festive_effects')==='false')d.dataset.festive='off';else delete d.dataset.festive;
 if(get('picpony_detail_layout')==='split')d.dataset.detailLayout='split';else delete d.dataset.detailLayout;
 if(get('picpony_detail_mobile_step_buttons')==='false')d.dataset.detailMobileStep='off';else delete d.dataset.detailMobileStep;
 var m=get('picpony_motion');
@@ -207,7 +258,7 @@ export default async function RootLayout({
      already makes this route dynamic, so overlapping costs nothing while serialising puts the
      latencies end to end. */
   const [cookieStore, headerStore, bootstrap] = await Promise.all([cookies(), headers(), readSiteBootstrapOnce()]);
-  const { routePolicy, maintenance } = bootstrap;
+  const { routePolicy, maintenance, seasonalThemes } = bootstrap;
   /* Windows takes a different Chinese face (see the note above `--font-han` in globals.css),
      so the first byte has to know. Chromium states the platform in a default client hint;
      other engines only in the User-Agent. The pre-paint script repeats the test in the
@@ -229,17 +280,29 @@ export default async function RootLayout({
      "standard" — the one outcome a user who asked for no animation must not get by
      accident. */
   const paletteCookie = cookieStore.get(COOKIE_KEYS.palette)?.value;
+  const beforeLimitedCookie = cookieStore.get(COOKIE_KEYS.paletteBeforeLimited)?.value;
+  const seasonalSeenCookie = cookieStore.get(COOKIE_KEYS.seasonalSeen)?.value;
   /* The user's own palette, derived here rather than shipped: `lib/paletteRule.ts` is a
      plain module, so the server can run it and put all sixty declarations in `<head>`. */
   const custom = customPalette(cookieStore.get(COOKIE_KEYS.paletteCustom)?.value);
-  const builtIn = PALETTES.find((p) => p.id === paletteCookie) ?? PALETTES[0];
-  const onSky = paletteCookie === SKY_PALETTE;
+  /* Resolve seasonal auto-switch, admin bulk-apply and restore before `sky`/`custom` handling so
+     restoring `sky` (or auto-switching out of `sky`) paints the right phase, scheme and chrome colour on byte 1. */
+  const effectivePalette = resolveEffectivePalette({
+    storedPalette: paletteCookie,
+    storedBefore: beforeLimitedCookie,
+    hasValidCustom: custom !== null,
+    seen: seasonalSeenCookie,
+    themes: seasonalThemes,
+  }).palette;
+  const builtIn = PALETTES.find((p) => p.id === effectivePalette) ?? PALETTES[0];
+  const onSky = effectivePalette === SKY_PALETTE;
   const skyPhaseCookie = cookieStore.get(COOKIE_KEYS.skyPhase)?.value;
   const skyPhase = onSky ? (isSkyPhaseId(skyPhaseCookie) ? skyPhaseEntry(skyPhaseCookie) : skyPhaseAtBeijing()) : null;
-  const onCustom = !onSky && paletteCookie === CUSTOM_PALETTE ? custom : null;
+  const onCustom = !onSky && effectivePalette === CUSTOM_PALETTE ? custom : null;
   const paletteId = onSky ? SKY_PALETTE : onCustom ? CUSTOM_PALETTE : builtIn.id;
   const effectiveDarkMode = skyPhase ? skyPhase.scheme === 'dark' : darkMode;
   const barColors = custom ? { ...BUILT_IN_BAR_COLORS, [CUSTOM_PALETTE]: custom.bar } : BUILT_IN_BAR_COLORS;
+  const seasonalState = seasonalPrePaintState(seasonalThemes);
   const motionCookie = cookieStore.get(COOKIE_KEYS.motion)?.value;
   /* The spoiler tags, so the gallery's covers are in the server's own HTML, not appearing
      after hydration. Bounded and split rather than trusted: it is a cookie reaching a
@@ -276,6 +339,9 @@ export default async function RootLayout({
   /* 单色 only on an explicit `mono`: a corrupt cookie means 多色, the default and the CSS's own
      attribute-free state. */
   const mono = cookieStore.get(COOKIE_KEYS.paletteHues)?.value === 'mono';
+  /* 节日装饰与飘雪: disabled only on an explicit `false`, so a missing or corrupt cookie keeps
+     seasonal decorations enabled by default. */
+  const hideFestive = cookieStore.get(COOKIE_KEYS.festiveEffects)?.value === 'false';
   /* 左右分栏 only on an explicit `split`: a corrupt cookie means 上下布局, the default and the
      CSS's own attribute-free state. */
   const splitDetailLayout = cookieStore.get(COOKIE_KEYS.detailLayout)?.value === 'split';
@@ -295,6 +361,7 @@ export default async function RootLayout({
       data-palette-accent={custom?.accent}
       data-palette-tones={custom?.tones}
       data-palette-hues={mono ? 'mono' : undefined}
+      data-festive={hideFestive ? 'off' : undefined}
       data-detail-layout={splitDetailLayout ? 'split' : undefined}
       data-detail-mobile-step={hideMobileDetailStep ? 'off' : undefined}
       data-motion={motion}
@@ -360,7 +427,7 @@ export default async function RootLayout({
             likely, a script-management extension) hands the server HTML a
             `type="text/javascript"` the client render does not produce, and React reports the
             mismatch on every load. Declaring the spec default makes both sides agree. */}
-        <script type="text/javascript" dangerouslySetInnerHTML={{ __html: prePaint(barColors) }} />
+        <script type="text/javascript" dangerouslySetInnerHTML={{ __html: prePaint(barColors, seasonalState) }} />
         {/* The request-line policy and the public rules. A plain inline script, not a prop
             into a client component: it must be in force before the first *effect* in the tree
             runs, and effect order across a tree is not something a layout can promise — a

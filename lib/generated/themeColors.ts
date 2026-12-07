@@ -22,6 +22,7 @@ export interface PaletteScheme {
 export interface PaletteEntry {
   id: string;
   label: string;
+  limited?: boolean;
   light: PaletteScheme;
   dark: PaletteScheme;
 }
@@ -96,6 +97,13 @@ export const PALETTES = [
     label: '碧琪',
     light: { primary: '#fdb9d5', onPrimary: '#63013e' },
     dark: { primary: '#efa2c3', onPrimary: '#63013e' },
+  },
+  {
+    id: 'christmas',
+    label: '圣诞夜',
+    limited: true,
+    light: { primary: '#2c5c3b', onPrimary: '#ffffff' },
+    dark: { primary: '#224a2f', onPrimary: '#ffffff' },
   },
 ] as const satisfies readonly PaletteEntry[];
 
@@ -173,6 +181,9 @@ export const SKY_PHASES = [
     onPrimary: '#ffffff',
   },
 ] as const satisfies readonly SkyPhaseEntry[];
+
+/** The seasonal limited-edition Christmas palette. Mirrors `CHRISTMAS_PALETTE` in `lib/paletteRule.ts`. */
+export const CHRISTMAS_PALETTE = 'christmas';
 
 /** The dynamic time-of-day palette. Mirrors `SKY_PALETTE` in `lib/paletteRule.ts`. */
 export const SKY_PALETTE = 'sky';

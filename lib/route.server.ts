@@ -1,4 +1,5 @@
 import type { BlockFilters } from '@/lib/blockFilters';
+import type { SeasonalThemePublic } from '@/lib/types/site';
 
 /**
  * Inline serialization for the server-read route policy and public rules (`lib/bootstrap.server.ts`):
@@ -8,18 +9,20 @@ import type { BlockFilters } from '@/lib/blockFilters';
  * Not a preference in `lib/appearance.ts`'s sense — no cookie, no `<html>` attribute, no pre-paint
  * script; appearance preferences belong to the *device* and travel in cookies, while this belongs
  * to the *server* and travels one way. When SSR `/bootstrap` fails, `app/layout.tsx` inlines an
- * empty `api` without `blockFilters` or `blacklist`, telling `ensureRoutePolicy()` (`lib/route.ts`)
- * to load them on the client without holding any request longer than `POLICY_WAIT_MS`.
+ * empty `api` without `blockFilters`, `blacklist` or `seasonalThemes`, telling `ensureRoutePolicy()`
+ * (`lib/route.ts`) and `SettingsSync` to load them on the client without holding any request longer
+ * than `POLICY_WAIT_MS`.
  */
 
 /** The API policy fields `lib/route.ts` consumes, plus the public rules every query needs before the
- *  first effect runs — the filter definitions and the public image blacklist. */
+ *  first effect runs — the filter definitions, public image blacklist and seasonal theme states. */
 export interface InlineRoutePolicy {
   api: string;
   thirdPartyUrl: string;
   thirdPartyPassApiKey: boolean;
   blockFilters?: BlockFilters;
   blacklist?: number[];
+  seasonalThemes?: SeasonalThemePublic[];
 }
 
 /**

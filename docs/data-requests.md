@@ -38,7 +38,7 @@ PicPony reads default to a 15-second deadline, overridable by `timeoutMs`. Write
 
 | Route | Server data |
 | --- | --- |
-| `/` | Addressed gallery page up to page 20 and anonymous featured image; layout startup reads `GET /api/v1/bootstrap` once and shares policy, maintenance, filter definitions and blacklist across the request |
+| `/` | Addressed gallery page up to page 20 and anonymous featured image; layout startup reads `GET /api/v1/bootstrap` once and shares policy, maintenance, filter definitions, blacklist and `seasonal_themes` across the request (when bootstrap fails, `SettingsSync` falls back once to `GET /api/v1/seasonal-themes` on mount; admin writes under `/admin/seasonal-themes*` expire `SITE_STATUS_CACHE_TAG`) |
 | `/?tab=forum` | Initial default forum list (`summary=1`) |
 | `/about` | Team roster |
 | `/stats` | Default seven-day statistics; other date windows read on the client |
@@ -137,7 +137,7 @@ Each entry declares storage keys, cloud keys, fallback and scope. Account reads 
 - A failed write retains the local setting, reports once and offers a retry action. Retry on reconnect, tab return or the next change, backing off to five minutes.
 - `device` scope survives logout and can fill a missing cloud key. `account` scope resets on logout and never takes its initial value from another account's device state.
 - Scheme, motion tier, speed, custom motion maps and media size preferences (`galleryImageSize`, `detailImageSize`, `detailVideoSize` in `lib/mediaSizeStore.ts`, mirrored into `COOKIE_KEYS` for SSR first paint) stay device-only.
-- Palette sync uses `theme`, `themeCustomSeed`, `themeCustomAccent` and `themeHues`. Write `null` for an automatic custom accent.
+- Palette sync uses `theme`, `themeCustomSeed`, `themeCustomAccent`, `themeBeforeLimited`, `themeSeasonalSeen`, `themeHues` and `themeFestiveEffects`. `paletteSetting` keeps `cloudKeys: ['theme']` so accounts without seasonal metadata do not send redundant palette writes on unrelated toggles. Write `null` for an automatic custom accent, and `null` to clear an existing `themeBeforeLimited`. `themeSeasonalSeen` stores compact ASCII tokens (`id=<autoStart>|<applyEpoch>|<restoreEpoch>`, `~`-delimited across multiple themes so unescaped cookies never truncate on `;`, tolerating legacy 2-part tokens). `fromCloud()` runs `resolveEffectivePalette` against the installed seasonal snapshot so automatic holiday entry, bulk apply and expiry match SSR and `prePaint` with zero spontaneous `PUT /me/preferences`. `COOKIE_KEYS.paletteBeforeLimited` and `COOKIE_KEYS.seasonalSeen` mirror the storage keys for byte-1 SSR restoration (including `sky` and `custom`). `themeFestiveEffects` defaults to `true`, uses `device` scope, and mirrors into `COOKIE_KEYS.festiveEffects` and `html[data-festive='off']` (reconciled in the pre-paint script and cross-tab `storage` listener) so seasonal decorations and snowfall stay consistent from first paint.
 - Entrance mode also syncs, through `introAnimationEnabled` and `introAnimationBlocking`. Its `device` scope controls logout retention, not whether it synchronizes.
 - Image detail layout (`detailLayout`: `stacked` / `split`) uses `device` scope, mirrors into `COOKIE_KEYS.detailLayout` and `html[data-detail-layout]` (reconciled in the pre-paint script and cross-tab `storage` listener) so direct `/pic/[id]` SSR and overlays render the active geometry on first paint.
 - Image detail touch-gesture and narrow-screen button toggles (`detailMobilePullDismiss`, `detailMobileSwipeStep`, `detailMobileStepButtons`, all defaulting to `true`) use `device` scope under `个性化` → `图片详情页`. `detailMobileStepButtons` mirrors into `COOKIE_KEYS.detailMobileStepButtons` and `html[data-detail-mobile-step='off']` (reconciled in the pre-paint script and cross-tab `storage` listener) so `HeroStage` and the routed overlay share identical narrow-screen geometry from first paint.
@@ -149,4 +149,4 @@ Add a setting through one registry entry. Mirror SSR-visible values into cookies
 
 Run `bun run check`. Read or prefetch changes also need `bun run net:audit`; paging changes need `bun run net:scroll`.
 
-Focused tests include `tests/unit/resources.test.mjs`, `tests/unit/netAuditActivity.test.mjs`, `tests/unit/settingsSync.test.mjs` and `tests/unit/palette.test.mjs`.
+Focused tests include `tests/unit/resources.test.mjs`, `tests/unit/netAuditActivity.test.mjs`, `tests/unit/settingsSync.test.mjs`, `tests/unit/palette.test.mjs` and `tests/unit/seasonalThemes.test.mjs`.

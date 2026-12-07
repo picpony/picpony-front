@@ -1,5 +1,11 @@
 import type { PonyImage } from '@/lib/types/image';
 import type { AdminBannerAnnouncement, BannerTone } from '@/lib/types/message';
+import type {
+  ApplySeasonalThemeResult,
+  SeasonalThemesAdminResponse,
+  UpdateSeasonalThemeInput,
+  UpdateSeasonalThemeResult,
+} from '@/lib/types/site';
 import { DERPIBOORU_API_BASE } from '@/lib/constants';
 import { beijingDateKey } from '@/lib/format';
 import { adminWrite, requestUuid, type AdminRow } from '@/lib/adminMutations';
@@ -1018,6 +1024,46 @@ export async function batchDeleteDictionaryTags(token: string, ids: number[]) {
     }
   }
   return { deleted_count: deleted };
+}
+
+// ---------------------------------------------------------------------------
+// Seasonal themes
+// ---------------------------------------------------------------------------
+
+/** Every configured seasonal limited-edition theme and the server's current Beijing date. */
+export async function adminGetSeasonalThemes(
+  token: string,
+  signal?: AbortSignal,
+): Promise<SeasonalThemesAdminResponse> {
+  return api<SeasonalThemesAdminResponse>('GET', '/admin/seasonal-themes', {
+    token,
+    signal,
+    ...READ,
+  });
+}
+
+/** Update a seasonal theme's mode and optional custom automatic date window (`expected_revision` guarded). */
+export async function adminUpdateSeasonalTheme(
+  token: string,
+  id: string,
+  body: UpdateSeasonalThemeInput,
+): Promise<UpdateSeasonalThemeResult> {
+  return adminWrite<UpdateSeasonalThemeResult>('PUT', `/admin/seasonal-themes/${seg(id)}`, {
+    token,
+    json: body,
+  });
+}
+
+/** Switch every user's theme to an active seasonal theme while preserving prior non-limited themes. */
+export async function adminApplySeasonalThemeAll(
+  token: string,
+  id: string,
+  expectedRevision: number,
+): Promise<ApplySeasonalThemeResult> {
+  return adminWrite<ApplySeasonalThemeResult>('POST', `/admin/seasonal-themes/${seg(id)}/apply`, {
+    token,
+    json: { expected_revision: expectedRevision },
+  });
 }
 
 // ---------------------------------------------------------------------------
