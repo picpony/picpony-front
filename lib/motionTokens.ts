@@ -68,3 +68,30 @@ export const LOOP_EASE = {
   sweep: 'cubic-bezier(0, 0, 0.58, 1)',
   skeleton: 'cubic-bezier(0.35, 0, 0.25, 1)',
 } as const;
+
+/** `--ease-sweep`'s control points, so the curve below is the same one the CSS twin draws. */
+const SWEEP_POINTS = [0, 0, 0.58, 1] as const;
+
+/**
+ * `--ease-sweep` as a function of progress, for the sweeps JavaScript has to drive itself — a bar
+ * another element has to follow, say. A sweep has no arrival, so it is not a spring; this is the
+ * one curve it takes, and it is read from the points above rather than restated at the call site.
+ */
+export function sweepEase(progress: number): number {
+  if (progress <= 0) return 0;
+  if (progress >= 1) return 1;
+  const [x1, y1, x2, y2] = SWEEP_POINTS;
+  const along = (a: number, b: number) => (t: number) =>
+    3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t;
+  const x = along(x1, x2);
+  const y = along(y1, y2);
+  /* Progress is x, and x is not invertible in closed form: bisect for the parameter, then read y. */
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 24; step += 1) {
+    const middle = (low + high) / 2;
+    if (x(middle) < progress) low = middle;
+    else high = middle;
+  }
+  return y((low + high) / 2);
+}
