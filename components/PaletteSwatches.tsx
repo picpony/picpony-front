@@ -272,7 +272,6 @@ export default function PaletteSwatches({ className }: { className?: string }) {
     skySelected ||
     visibleLimited.some((p) => p.id === active) ||
     REGULAR_PALETTES.some((p) => p.id === active);
-  const festiveStatusLabel = !festiveEffects ? '仅保留配色' : ambientTier !== 'standard' ? '微雪已静置' : '已开启';
 
   /* The recipe is ~7 KB of HCT behind a dynamic import. Warming it on mount keeps
      the resolve's `await` off the interaction's path — /settings is the only
@@ -593,16 +592,7 @@ export default function PaletteSwatches({ className }: { className?: string }) {
       </div>
 
       {christmasSelected && (
-        <div className="border-outline-variant flex flex-col gap-3 border-t pt-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-              <p className="text-label-l text-on-surface">节日氛围</p>
-              <p className="text-label-m text-primary-ink">{festiveStatusLabel}</p>
-            </div>
-            <p className="text-body-s text-on-surface-variant mt-0.5">
-              在圣诞夜主题下呈现冬夜微雪、顶栏松枝与节日徽饰；减弱或关闭装饰动效时飘雪将自动静置
-            </p>
-          </div>
+        <div className="border-outline-variant border-t pt-4">
           <ToggleSwitch
             layout="row"
             checked={festiveEffects}
