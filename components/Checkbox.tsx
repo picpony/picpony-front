@@ -108,6 +108,7 @@ export default function Checkbox({
         <span
           ref={rippleHostRef}
           aria-hidden="true"
+          data-checkbox-state={checked ? 'checked' : 'unchecked'}
           className={`ripple-primary pointer-events-none absolute isolate size-10 overflow-hidden rounded-full ${
             checked ? 'text-primary-ink' : 'text-on-surface'
           }`}
@@ -133,6 +134,7 @@ export default function Checkbox({
           the system highlight (and the tick the highlight's own ink). */}
         <span
           aria-hidden="true"
+          data-checkbox-box={checked ? 'checked' : 'unchecked'}
           className={`peer-focus-visible:focus-ring peer-focus-visible:outline-hidden forced-colors:peer-focus-visible:outline-solid forced-colors:peer-focus-visible:outline-2 forced-colors:peer-focus-visible:outline-offset-2 forced-colors:peer-focus-visible:outline-[color:Highlight] ${
             /* `Checkbox.kt`'s `colorAnimationSpecForState`: the box fills on DefaultEffects ("box
              in") and empties on FastEffects ("box out"). */
@@ -152,7 +154,7 @@ export default function Checkbox({
           }`}
         />
         <CheckGlyph
-          className="text-on-primary-ink pointer-events-none absolute size-3 forced-color-adjust-none forced-colors:text-[color:HighlightText]"
+          className="checkbox-check text-on-primary-ink pointer-events-none absolute size-3 forced-color-adjust-none forced-colors:text-[color:HighlightText]"
           pathProps={{
             /* Dash L, gap L, then a short dash before the period wraps (L = 10.5, the path is
              10.26): offset L is fully hidden, 0 fully drawn, and a *negative* offset — the

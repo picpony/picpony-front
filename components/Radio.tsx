@@ -85,6 +85,7 @@ export default function Radio({
         <span
           ref={rippleHostRef}
           aria-hidden="true"
+          data-radio-state={checked ? 'checked' : 'unchecked'}
           className={cn(
             /* The 40dp state-layer and press-wave circle (same structure as `Checkbox` and
                `ToggleSwitch`), clipped and isolated here so `touch-target` on the parent dial
@@ -105,6 +106,7 @@ export default function Radio({
         </span>
         <span
           aria-hidden="true"
+          data-radio-ring={checked ? 'checked' : 'unchecked'}
           className={cn(
             /* The ring's colour on DefaultEffects, as `RadioButton.kt`'s `animateColorAsState`. */
             'relative h-5 w-5 rounded-full border-2 spring-default-effects transition-[border-color,box-shadow] pointer-events-none',
@@ -125,6 +127,7 @@ export default function Radio({
             half the run, so more than half of every radio's fade was a stall. */}
         <span
           aria-hidden="true"
+          data-radio-dot=""
           className={cn(
             /* A painted mark, so forced colors repaints it in the system highlight
                rather than flattening it — and the selection with it. */

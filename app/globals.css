@@ -6445,23 +6445,6 @@ html[data-palette='christmas']:not([data-festive='off']) .christmas-bar-filigree
   }
 }
 
-html[data-palette='christmas']:not([data-festive='off']) [data-app-bar]::after {
-  content: '';
-  position: absolute;
-  inset-inline: 0;
-  bottom: 0;
-  height: 1px;
-  pointer-events: none;
-  background-image: linear-gradient(
-    90deg,
-    transparent,
-    var(--md-sys-color-on-primary-variant) 16%,
-    var(--md-sys-color-on-primary-variant) 84%,
-    transparent
-  );
-  opacity: 0.28;
-}
-
 /* Wordmark ornaments: flat Material 3 three-shape Santa hat perched over the initial `P` crown +
    tilted warm-gold 4-point sparkle star beside `y`. Both use block boxes so hover/focus transforms
    animate cleanly without touching `<Link aria-label="PicPony 首页">`'s transitions. */
@@ -6610,35 +6593,109 @@ html[data-palette='christmas'][data-palette-hues='mono']:not([data-festive='off'
   }
 }
 
-/* Footer wordmark colophon flanking hairlines (zero vertical shift). */
-html[data-palette='christmas']:not([data-festive='off']) .christmas-footer-mark {
-  gap: 0.875rem;
+/* Multi-hue Christmas palette distribution (`docs/design/colour.md#seasonal-christmas-palette`):
+   one unified semantic boundary — brand chrome and all command buttons (`Button`/`IconButton
+   variant="filled"` / `"accent"`, app bar, links, level/avatar badges, section icons) stay in
+   spruce pine `primary`, tonal actions and navigation containers stay in champagne
+   `secondary-container`, while all active states, selections, location indicators, progress fills
+   and featured marks unify under holly-berry `tertiary`.
+   Applies whenever multi-hue `christmas` is active — independent of `data-festive='off'` — and
+   steps aside automatically in monochrome (`data-palette-hues='mono'`) and `forced-colors: active`. */
+html[data-palette='christmas']:not([data-palette-hues='mono']),
+html.dark[data-palette='christmas']:not([data-palette-hues='mono']) {
+  --md-sys-color-chip-selected: var(--md-sys-color-tertiary-container);
+  --md-sys-color-on-chip-selected: var(--md-sys-color-on-tertiary-container);
 }
 
-html[data-palette='christmas']:not([data-festive='off']) .christmas-footer-mark::before,
-html[data-palette='christmas']:not([data-festive='off']) .christmas-footer-mark::after {
-  content: '';
-  width: 3rem;
-  height: 1px;
-  pointer-events: none;
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-pagination-active],
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-featured-badge] {
+  background-color: var(--md-sys-color-tertiary);
+  color: var(--md-sys-color-on-tertiary);
 }
 
-html[data-palette='christmas']:not([data-festive='off']) .christmas-footer-mark::before {
-  background-image: linear-gradient(90deg, transparent, var(--md-sys-color-outline-variant));
+html.dark[data-palette='christmas']:not([data-palette-hues='mono']) [data-pagination-active],
+html.dark[data-palette='christmas']:not([data-palette-hues='mono']) [data-featured-badge] {
+  background-color: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
 }
 
-html[data-palette='christmas']:not([data-festive='off']) .christmas-footer-mark::after {
-  background-image: linear-gradient(270deg, transparent, var(--md-sys-color-outline-variant));
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-selection-disc='checked'] {
+  border-color: var(--md-sys-color-tertiary);
+  background-color: var(--md-sys-color-tertiary);
+  color: var(--md-sys-color-on-tertiary);
 }
 
-/* Underline Tabs brand indicator: festive gradient ribbon (`primary-ink -> tertiary -> primary-ink`). */
-html[data-palette='christmas']:not([data-festive='off']) [data-tab-indicator='primary'] {
-  background-image: linear-gradient(
-    90deg,
-    var(--md-sys-color-primary-ink),
-    var(--md-sys-color-tertiary),
-    var(--md-sys-color-primary-ink)
-  );
+html.dark[data-palette='christmas']:not([data-palette-hues='mono']) [data-selection-disc='checked'] {
+  background-color: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-switch-track='checked'] {
+  border-color: var(--md-sys-color-tertiary);
+  background-color: var(--md-sys-color-tertiary);
+}
+
+html.dark[data-palette='christmas']:not([data-palette-hues='mono']) [data-switch-track='checked'] {
+  background-color: var(--md-sys-color-tertiary-container);
+}
+
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-switch-handle='checked'] {
+  background-color: var(--md-sys-color-on-tertiary);
+}
+
+html.dark[data-palette='christmas']:not([data-palette-hues='mono']) [data-switch-handle='checked'] {
+  background-color: var(--md-sys-color-on-tertiary-container);
+}
+
+html[data-palette='christmas']:not([data-palette-hues='mono']) .switch-check {
+  color: var(--md-sys-color-tertiary);
+}
+
+html.dark[data-palette='christmas']:not([data-palette-hues='mono']) .switch-check {
+  color: var(--md-sys-color-tertiary-container);
+}
+
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-checkbox-box='checked'] {
+  border-color: var(--md-sys-color-tertiary);
+  background-color: var(--md-sys-color-tertiary);
+}
+
+html[data-palette='christmas']:not([data-palette-hues='mono']) .checkbox-check {
+  color: var(--md-sys-color-on-tertiary);
+}
+
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-radio-ring='checked'] {
+  border-color: var(--md-sys-color-tertiary);
+}
+
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-radio-dot],
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-tab-indicator='primary'],
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-slider-track='active'],
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-slider-track='inactive'] [data-slider-tick],
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-slider-track='inactive-start'] [data-slider-tick],
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-slider-stop],
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-slider-ink],
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-progress-tone='secondary'] [data-progress-fill] {
+  background-color: var(--md-sys-color-tertiary);
+}
+
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-slider-track='active'] [data-slider-tick] {
+  background-color: var(--md-sys-color-on-tertiary);
+}
+
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-switch-state],
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-checkbox-state],
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-radio-state],
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-chip-accent='primary'] .ripple-primary,
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-tabs-tone='primary'] .ripple-primary,
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-pagination] .ripple-primary {
+  --ripple-color: var(--md-sys-color-tertiary);
+}
+
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-switch-state='checked'],
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-checkbox-state='checked'],
+html[data-palette='christmas']:not([data-palette-hues='mono']) [data-radio-state='checked'] {
+  color: var(--md-sys-color-tertiary);
 }
 
 /* Cold-load splash: quiet frosted winter-star architectural border frame. */
@@ -6822,18 +6879,35 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-ambient='off'])
 @media (forced-colors: active) {
   .christmas-only,
   .christmas-ambience,
-  html[data-palette='christmas']:not([data-festive='off']) [data-app-bar]::after,
   html[data-palette='christmas']:not([data-festive='off']) .sidebar-row[aria-current='page']::after,
   html[data-palette='christmas']:not([data-festive='off']) .sidebar-divider::before,
   html[data-palette='christmas']:not([data-festive='off']) .sidebar-divider::after,
-  html[data-palette='christmas']:not([data-festive='off']) .christmas-footer-mark::before,
-  html[data-palette='christmas']:not([data-festive='off']) .christmas-footer-mark::after,
   html[data-palette='christmas']:not([data-festive='off']) .app-splash::before,
   html[data-palette='christmas']:not([data-festive='off']) .app-splash::after {
     display: none !important;
   }
 
-  html[data-palette='christmas']:not([data-festive='off']) [data-tab-indicator='primary'] {
-    background-image: none !important;
+  html[data-palette='christmas']:not([data-palette-hues='mono']) [data-switch-track='checked'],
+  html[data-palette='christmas']:not([data-palette-hues='mono']) [data-checkbox-box='checked'],
+  html[data-palette='christmas']:not([data-palette-hues='mono']) [data-radio-ring='checked'],
+  html[data-palette='christmas']:not([data-palette-hues='mono']) [data-selection-disc='checked'] {
+    border-color: Highlight !important;
+  }
+
+  html[data-palette='christmas']:not([data-palette-hues='mono']) [data-switch-handle='checked'],
+  html[data-palette='christmas']:not([data-palette-hues='mono']) [data-slider-track='active'] [data-slider-tick] {
+    background-color: HighlightText !important;
+  }
+
+  html[data-palette='christmas']:not([data-palette-hues='mono']) .switch-check {
+    color: Highlight !important;
+  }
+
+  html[data-palette='christmas']:not([data-palette-hues='mono']) .checkbox-check {
+    color: HighlightText !important;
+  }
+
+  html[data-palette='christmas']:not([data-palette-hues='mono']) [data-slider-ink] {
+    background-color: CanvasText !important;
   }
 }

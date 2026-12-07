@@ -256,6 +256,7 @@ export const FolderCard = memo(function FolderCard({
         >
           <span
             aria-hidden="true"
+            data-selection-disc={selection.selectable && ticked ? 'checked' : undefined}
             className={cn(
               'absolute top-2 left-2 flex size-6 items-center justify-center rounded-full border-2',
               'transition-[background-color,border-color,scale] spring-fast-effects',

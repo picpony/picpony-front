@@ -541,6 +541,7 @@ export default function Tabs<T extends string = string>({
         ref={containerRef}
         role="tablist"
         aria-label={label}
+        data-tabs-tone={tone === 'primary' ? 'primary' : undefined}
         /* The row scrolls horizontally rather than wrapping: several tab sets
            here are four Chinese labels wide plus badges, which overflowed a 390px
            viewport and pushed the indicator's measurement out of sync with what

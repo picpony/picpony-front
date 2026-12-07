@@ -1443,9 +1443,7 @@ export default function AppLayout({
                           documented role for a *graphic* that should read quieter than the
                           prose beside it (clears the 3:1 non-text bar). Not interactive:
                           nobody points at a footer mark to see it draw. */}
-                      <div className="christmas-footer-mark flex items-center justify-center">
-                        <Logo className="h-8 w-auto text-outline" interactive={false} />
-                      </div>
+                      <Logo className="h-8 w-auto text-outline" interactive={false} />
                       <nav
                         aria-label="站内导航"
                         className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-label-l"

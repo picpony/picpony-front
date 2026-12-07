@@ -405,6 +405,7 @@ export default function FeaturedBanner({
           <div className="absolute bottom-0 left-0 right-0 p-4 sm:p-6 md:p-8">
             <Badge
               size="md"
+              data-featured-badge=""
               colors="bg-primary text-on-primary"
               className="mb-2 sm:mb-3"
               icon={

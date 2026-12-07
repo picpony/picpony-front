@@ -146,6 +146,7 @@ export function SliderTrack({
           ))
         : stopEdge && (
             <span
+              data-slider-stop=""
               className={cn(
                 'bg-primary-ink forced-mark absolute top-1/2 size-1 -translate-y-1/2 rounded-full',
                 stopEdge === 'start' ? startInset : endInset,

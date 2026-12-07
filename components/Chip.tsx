@@ -196,6 +196,7 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
 
   return (
     <span
+      data-chip-accent={rippleTone === 'ripple-primary' ? 'primary' : undefined}
       className={cn(
         'inline-flex max-w-full items-center rounded-sm spring-fast-effects transition-[color,background-color,opacity]',
         CHIP_HEIGHT,

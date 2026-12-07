@@ -381,7 +381,7 @@ export default function ChristmasAmbience({ reduced = false }: { reduced?: boole
   const heroBusy = useSyncExternalStore(subscribeImageHeroRuntime, readHeroBusy, () => false);
 
   const paused = !present || away || heroBusy;
-  const suppressed = pathname.startsWith('/admin') || pathname.startsWith('/messages');
+  const suppressed = pathname.startsWith('/admin');
 
   return (
     <div

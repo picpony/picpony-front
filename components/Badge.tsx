@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useState, type HTMLAttributes, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 export type BadgeTone =
@@ -16,7 +16,7 @@ export type BadgeTone =
   | 'custom';
 export type BadgeSize = 'sm' | 'md';
 
-interface BadgeProps {
+interface BadgeProps extends Omit<HTMLAttributes<HTMLSpanElement>, 'children'> {
   children?: ReactNode;
   tone?: BadgeTone;
   size?: BadgeSize;
@@ -24,9 +24,6 @@ interface BadgeProps {
   /** Container/ink pair as raw utilities, for a scale this component cannot know
    *  about — `lib/roles.ts` hands out categorical `accent-*` pairs this way. */
   colors?: string;
-  className?: string;
-  style?: React.CSSProperties;
-  title?: string;
 }
 
 /**
@@ -102,9 +99,11 @@ export default function Badge({
   className = '',
   style,
   title,
+  ...rest
 }: BadgeProps) {
   return (
     <span
+      {...rest}
       title={title}
       style={style}
       className={cn(

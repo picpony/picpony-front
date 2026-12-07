@@ -159,6 +159,7 @@ export default function Pagination({
     <nav
       ref={rootRef}
       aria-label="分页"
+      data-pagination=""
       className={cn(
         /* The default top margin stands down when the call site names its own,
            same guard as `Skeleton`'s radius: `cn` is a plain join, so both would
@@ -206,6 +207,7 @@ export default function Pagination({
               disabled={disabled}
               aria-label={`第 ${page} 页`}
               aria-current={active ? 'page' : undefined}
+              data-pagination-active={active ? '' : undefined}
               data-ripple
               className={cn(
                 /* 40dp with `touch-size`, for the reason on `navBtn` above:

@@ -173,6 +173,7 @@ export default function ToggleSwitch({
             parts on it the highlight's own ink. Focus draws around the visible 32×52 track. */}
         <span
           aria-hidden="true"
+          data-switch-track={checked ? 'checked' : 'unchecked'}
           className={`flex h-8 w-13 items-center justify-center rounded-full border-2 peer-focus-visible:ring-2 peer-focus-visible:focus-ring forced-colors:peer-focus-visible:outline-solid forced-colors:peer-focus-visible:outline-2 forced-colors:peer-focus-visible:outline-offset-2 forced-colors:peer-focus-visible:outline-[color:Highlight] ${TRACK_TRANSITION} ${
             checked
               ? 'border-primary-ink bg-primary forced-mark forced-colors:border-[color:Highlight]'
@@ -191,6 +192,7 @@ export default function ToggleSwitch({
                 `Radio`, pointer-events-none so the 4px overhang never fires a delegated ripple). */}
             <span
               ref={stateLayerRef}
+              data-switch-state={checked ? 'checked' : 'unchecked'}
               className={`ripple-primary pointer-events-none relative isolate grid h-10 w-10 place-items-center overflow-hidden rounded-full ${
                 checked ? 'text-primary-ink' : 'text-on-surface'
               }`}
@@ -219,6 +221,7 @@ export default function ToggleSwitch({
                   per branch so only one size class is ever emitted: `cn` is a
                   plain join and would leave Tailwind's output order to pick. */}
               <span
+                data-switch-handle={checked ? 'checked' : 'unchecked'}
                 className={cn(
                   'relative z-10 grid place-items-center rounded-full',
                   HANDLE_TRANSITION,
@@ -231,7 +234,7 @@ export default function ToggleSwitch({
               >
                 {/* Only the selected state carries a mark. */}
                 <CheckGlyph
-                  className={`absolute inset-0 m-auto size-4 text-primary forced-colors:text-[color:Highlight] ${ICON_TRANSITION} ${
+                  className={`switch-check absolute inset-0 m-auto size-4 text-primary forced-colors:text-[color:Highlight] ${ICON_TRANSITION} ${
                     checked ? 'opacity-100' : 'opacity-0'
                   }`}
                 />

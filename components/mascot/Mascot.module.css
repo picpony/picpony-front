@@ -450,30 +450,8 @@
   transform: translateX(-100%);
 }
 
-/* Christmas limited-edition theme: faint top-right engraved holly-star crest on the expanded
-   speech bubble (leaving the `.bubble::after` speech tail untouched). */
-:global(html[data-palette='christmas']:not([data-festive='off'])) .bubble::before {
-  content: '';
-  position: absolute;
-  top: 4px;
-  right: 6px;
-  width: 24px;
-  height: 24px;
-  pointer-events: none;
-  background-color: var(--md-sys-color-primary-ink);
-  opacity: 0.16;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23000'%3E%3Cpath d='M15.5 3.9l.38 3.68 1.46-.92-.92 1.46 3.68.38-3.68.38.92 1.46-1.46-.92-.38 3.68-.38-3.68-1.46.92.92-1.46-3.68-.38 3.68-.38-.92-1.46 1.46.92zM10.2 13.4c-2.6-1.2-5.4-.4-6.9 1.6 2.1.5 3.2 1.7 3.6 3.2 2.4-.5 4.2-2.2 3.3-4.8zM12.6 15.2c2.2-.8 4.9.1 6.4 2.1-2 .4-3.1 1.5-3.4 3-2.3-.5-3.9-2.4-3-5.1z'/%3E%3Ccircle cx='11.2' cy='13.9' r='1.05'/%3E%3Ccircle cx='12.8' cy='13.3' r='0.95'/%3E%3Ccircle cx='12.2' cy='15' r='0.95'/%3E%3C/svg%3E")
-    no-repeat center / contain;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23000'%3E%3Cpath d='M15.5 3.9l.38 3.68 1.46-.92-.92 1.46 3.68.38-3.68.38.92 1.46-1.46-.92-.38 3.68-.38-3.68-1.46.92.92-1.46-3.68-.38 3.68-.38-.92-1.46 1.46.92zM10.2 13.4c-2.6-1.2-5.4-.4-6.9 1.6 2.1.5 3.2 1.7 3.6 3.2 2.4-.5 4.2-2.2 3.3-4.8zM12.6 15.2c2.2-.8 4.9.1 6.4 2.1-2 .4-3.1 1.5-3.4 3-2.3-.5-3.9-2.4-3-5.1z'/%3E%3Ccircle cx='11.2' cy='13.9' r='1.05'/%3E%3Ccircle cx='12.8' cy='13.3' r='0.95'/%3E%3Ccircle cx='12.2' cy='15' r='0.95'/%3E%3C/svg%3E")
-    no-repeat center / contain;
-}
-
 @media (forced-colors: active) {
   .holdFill {
     background: Highlight;
-  }
-
-  :global(html[data-palette='christmas']:not([data-festive='off'])) .bubble::before {
-    display: none;
   }
 }

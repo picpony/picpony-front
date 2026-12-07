@@ -103,6 +103,7 @@ export default function ProgressBar({
   return (
     <div
       role="progressbar"
+      data-progress-tone={tone}
       aria-label={label || '加载中'}
       aria-valuenow={determinate ? Math.round(pct) : undefined}
       aria-valuemin={determinate ? 0 : undefined}
@@ -121,6 +122,7 @@ export default function ProgressBar({
       )}
     >
       <div
+        data-progress-fill=""
         className={cn(
           'h-full w-full origin-left rounded-full forced-mark',
           fill,
