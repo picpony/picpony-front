@@ -497,9 +497,10 @@ export function scheduleExposeGallery(ctx: HeroControllerContext, session: Closi
   exposeFallback = window.setTimeout(expose, 250);
   session.shared.add(cleanup);
   if (flyer) {
-    void flyer.ready
-      .then(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
-      .then(expose, expose);
+    void flyer.ready.then(() => {
+      if (done) return;
+      cancelFrame = afterFirstFrame(expose);
+    }, expose);
   } else {
     cancelFrame = afterFirstFrame(expose);
   }

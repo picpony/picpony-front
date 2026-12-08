@@ -183,6 +183,8 @@ export class HeroController implements HeroControllerContext {
   /** @internal */
   idleRecovery: Promise<void> | null = null;
   private cancelPendingFinalWarm: (() => void) | null = null;
+  private cancelPendingCloseLayerWarm: (() => void) | null = null;
+  private closeReadyLeases = new Map<HTMLElement, DomLease>();
   /** @internal */
   readonly stepSync = new DetailStepSync({
     canStart: (fromId) =>
@@ -410,6 +412,7 @@ export class HeroController implements HeroControllerContext {
       releaseMirror?.();
       const owner = this.foreground;
       if (owner?.kind === 'opening' && owner.adoption?.route === route) releaseAdoption(this, owner);
+      this.releaseCloseReadyFor(route.overlay, route.floatingBack);
       this.routes.unregister(route);
       this.syncOverlayAttributes();
       this.syncLeaving();
@@ -819,6 +822,7 @@ export class HeroController implements HeroControllerContext {
     this.flightLeases.clear();
     this.closingLeases.forEach((lease) => lease.release());
     this.closingLeases.clear();
+    this.releaseAllCloseReady();
     if (typeof this.routes.values === 'function') {
       for (const route of this.routes.values()) route.pull?.reset();
     }
@@ -869,25 +873,104 @@ export class HeroController implements HeroControllerContext {
     clearInactiveHeroBackground(getHeroBackgroundVisual(), options);
   }
 
+  private releaseCloseReadyFor(...nodes: Array<HTMLElement | null | undefined>) {
+    for (const node of nodes) {
+      if (!node) continue;
+      const lease = this.closeReadyLeases.get(node);
+      if (!lease) continue;
+      this.closeReadyLeases.delete(node);
+      lease.release();
+    }
+  }
+
+  private releaseAllCloseReady() {
+    this.closeReadyLeases.forEach((lease) => lease.release());
+    this.closeReadyLeases.clear();
+  }
+
   /** @internal */
   clearDetailFinalWarm() {
     this.cancelPendingFinalWarm?.();
     this.cancelPendingFinalWarm = null;
+    this.cancelPendingCloseLayerWarm?.();
+    this.cancelPendingCloseLayerWarm = null;
   }
 
   /** @internal */
-  scheduleDetailFinalWarm(route: { imageId: number; target: HTMLElement | null } | null) {
+  scheduleDetailFinalWarm(
+    route: {
+      imageId: number;
+      target: HTMLElement | null;
+      overlay?: HTMLElement;
+      floatingBack?: HTMLElement | null;
+    } | null,
+  ) {
     this.clearDetailFinalWarm();
-    if (!route?.target || typeof warmHeroDetailFinalFrame !== 'function') return;
+    if (!route) return;
     const settledImageId = route.imageId;
-    this.cancelPendingFinalWarm = warmHeroDetailFinalFrame(
-      route.target,
-      () =>
-        this.runtime.phase === 'detail-idle' &&
-        this.runtime.imageId === settledImageId &&
-        !this.foreground &&
-        !this.stepSync.isBusy,
-    );
+    const stillSettled = () =>
+      this.runtime.phase === 'detail-idle' &&
+      this.runtime.imageId === settledImageId &&
+      !this.foreground &&
+      !this.stepSync.isBusy;
+    if (route.target && typeof warmHeroDetailFinalFrame === 'function') {
+      this.cancelPendingFinalWarm = warmHeroDetailFinalFrame(route.target, stillSettled);
+    }
+    const overlay = route.overlay;
+    if (overlay) {
+      const floatingBack = route.floatingBack ?? null;
+      let cancelled = false;
+      let frame = 0;
+      let idleId = 0;
+      let timerId = 0;
+      let remaining = 4;
+      const cleanup = () => {
+        cancelled = true;
+        if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+        if (idleId && typeof window !== 'undefined' && typeof window.cancelIdleCallback === 'function') {
+          window.cancelIdleCallback(idleId);
+        }
+        if (timerId) window.clearTimeout(timerId);
+        frame = 0;
+        idleId = 0;
+        timerId = 0;
+      };
+      const commit = () => {
+        idleId = 0;
+        timerId = 0;
+        if (cancelled || !stillSettled() || !overlay.isConnected) return;
+        const wanted = new Set<HTMLElement>([overlay]);
+        if (floatingBack?.isConnected) wanted.add(floatingBack);
+        this.syncLeaseAttributeSet(this.closeReadyLeases, 'data-image-hero-close-ready', '', wanted);
+      };
+      const scheduleIdle = () => {
+        if (cancelled) return;
+        if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+          idleId = window.requestIdleCallback(commit, { timeout: 200 });
+        } else if (typeof window !== 'undefined') {
+          timerId = window.setTimeout(commit, 0);
+        } else {
+          commit();
+        }
+      };
+      const stepFrame = () => {
+        frame = 0;
+        if (cancelled) return;
+        if (!stillSettled()) return;
+        remaining -= 1;
+        if (remaining > 0 && typeof requestAnimationFrame === 'function') {
+          frame = requestAnimationFrame(stepFrame);
+          return;
+        }
+        scheduleIdle();
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        frame = requestAnimationFrame(stepFrame);
+      } else {
+        scheduleIdle();
+      }
+      this.cancelPendingCloseLayerWarm = cleanup;
+    }
   }
 
   private releaseRetainedStageVisual(sessionId: number) {
@@ -1060,7 +1143,6 @@ export class HeroController implements HeroControllerContext {
   exposeGallery(session: HeroSession) {
     if (!this.owns(session) || this.runtime.phase !== 'closing.flight' || this.runtime.galleryExposed) return;
     if (session.kind === 'closing') {
-      session.motion?.enableWindowScroll();
       session.applyRouteInert?.();
       session.applyRouteInert = null;
     }
@@ -1108,6 +1190,7 @@ export class HeroController implements HeroControllerContext {
     if (phase === 'detail-idle' && !session) this.settleDetailSurface();
     else if (phase === 'gallery-idle' && !session) {
       this.clearDetailFinalWarm();
+      this.releaseAllCloseReady();
       scheduleDeferredHeroBackgroundRelease?.(getHeroBackgroundVisual());
     } else if (phase === 'recovering' && !session) this.scheduleIdleRecovery();
     this.events.notify();

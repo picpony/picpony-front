@@ -615,6 +615,42 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     };
   }, [deferredBodyId, imageId]);
 
+  /* During a return flight at the top of the detail, `[data-image-detail-crossfade]` finishes
+     fading to `opacity: 0` by 30% of the leg (<=129ms even at slow speed). Pruning `<DetailBodyTail>`
+     in the idle mid-flight window (~140ms) moves heavy tag/comment Fiber unmount off `ensureBackground`'s
+     synchronous `popstate` commit at landing; reversing the close restores it via the effect above. */
+  useEffect(() => {
+    if (presentation !== 'overlay' || deferredBodyId === null) return;
+    let timer = 0;
+    const clear = () => {
+      if (!timer) return;
+      window.clearTimeout(timer);
+      timer = 0;
+    };
+    const sync = () => {
+      const runtime = getImageHeroRuntime();
+      if (runtime.phase === 'closing.flight' && runtime.direction === 'back') {
+        if (timer) return;
+        timer = window.setTimeout(() => {
+          timer = 0;
+          const live = getImageHeroRuntime();
+          if (live.phase !== 'closing.flight' || live.direction !== 'back') return;
+          const scroller = overlayScrollerRef.current;
+          if (scroller && scroller.scrollTop > 0.5) return;
+          startTransition(() => setDeferredBodyId(null));
+        }, 140);
+        return;
+      }
+      clear();
+    };
+    sync();
+    const unsub = subscribeImageHeroRuntime(sync);
+    return () => {
+      unsub();
+      clear();
+    };
+  }, [deferredBodyId, presentation]);
+
   // ---- Lightbox & gated warmup ----
   const pointerEnterPosRef = useRef<{ x: number; y: number } | null>(null);
   const cancelLightboxWarmRef = useRef<(() => void) | null>(null);

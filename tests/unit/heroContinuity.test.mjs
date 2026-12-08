@@ -5752,3 +5752,46 @@ test('HeroMotion defers followHeroWindowScroll on back launches until enableWind
   m2.dispose();
   assert.equal(releasedFollows, 2);
 });
+
+test('close-ready layers pre-warm after detail-idle settle, exposeGallery keeps ScrollTimeline lazy, and PicDetail prunes body tail mid-close', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync('app/globals.css', 'utf8');
+  assert.match(
+    css,
+    /\[data-image-detail-overlay\]\[data-image-hero-close-ready\]\s+\.image-detail-clip/,
+    'globals.css pre-promotes .image-detail-clip under close-ready',
+  );
+  assert.match(
+    css,
+    /\[data-image-detail-overlay\]\[data-image-hero-close-ready\]\s+\[data-image-detail-crossfade\]/,
+    'globals.css pre-promotes [data-image-detail-crossfade] under close-ready for close and step',
+  );
+
+  const controllerSrc = readFileSync('lib/hero/controller.ts', 'utf8');
+  const exposeStart = controllerSrc.indexOf('exposeGallery(session: HeroSession)');
+  const exposeSlice = controllerSrc.slice(exposeStart, exposeStart + 450);
+  assert.equal(
+    exposeSlice.includes('enableWindowScroll'),
+    false,
+    'exposeGallery must not eagerly attach ScrollTimeline on Close Frame 2',
+  );
+  assert.ok(
+    controllerSrc.includes("'data-image-hero-close-ready'"),
+    'HeroController schedules data-image-hero-close-ready pre-warming after detail-idle',
+  );
+
+  const closingSrc = readFileSync('lib/hero/closingFlow.ts', 'utf8');
+  const schedStart = closingSrc.indexOf('export function scheduleExposeGallery(');
+  const schedSlice = closingSrc.slice(schedStart, schedStart + 1000);
+  assert.ok(
+    schedSlice.includes('cancelFrame = afterFirstFrame(expose)'),
+    'scheduleExposeGallery runs expose via afterFirstFrame after flyer.ready to stay off Frame 2 BeginMainFrame',
+  );
+
+  const detailSrc = readFileSync('components/PicDetail.tsx', 'utf8');
+  assert.ok(
+    detailSrc.includes("runtime.phase === 'closing.flight' && runtime.direction === 'back'") &&
+      detailSrc.includes('startTransition(() => setDeferredBodyId(null))'),
+    'PicDetail prunes DetailBodyTail mid-close once content fade completes',
+  );
+});

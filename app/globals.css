@@ -4023,6 +4023,22 @@ a.image-hero-card-link:focus-visible::after {
   will-change: opacity;
 }
 
+/* `close-ready`: pre-warmed in the post-`detail-idle` idle slice (released on `gallery-idle` /
+   unmount) so Esc, Back and horizontal step move already-promoted layers instead of cold-promoting
+   and rasterizing `.image-detail-clip`, `.image-detail-unclip`, crossfade and back on Frame 1. */
+[data-image-detail-overlay][data-image-hero-close-ready] .image-detail-clip,
+[data-image-detail-overlay][data-image-hero-close-ready] .image-detail-unclip {
+  will-change: transform;
+}
+
+[data-image-detail-overlay][data-image-hero-close-ready] [data-image-detail-crossfade] {
+  will-change: transform, opacity;
+}
+
+[data-image-detail-floating-back][data-image-hero-close-ready] {
+  will-change: opacity;
+}
+
 /* Suppress component CSS transitions (notably `transition-icon-button`'s opacity rule on
    `DetailBack`) while pull-to-dismiss drives transform/opacity directly at pointer frequency,
    preventing per-frame `transitioncancel`/`transitionrun`/`transitionstart` churn and lag. */
