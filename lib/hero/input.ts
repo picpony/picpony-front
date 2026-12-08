@@ -29,6 +29,8 @@ let legacyTouchCount = 0;
 const activeTouchPointers = new Set<number>();
 let wheelActive = false;
 let wheelReleaseTimer = 0;
+let lastWheelAt = 0;
+let lastTouchAt = 0;
 let lastActivityAt = 0;
 let quietTimer = 0;
 let touchSafetyTimer = 0;
@@ -87,30 +89,41 @@ export function isHeroInteractionQuiet() {
   return quiet && !hasActiveHeroInput();
 }
 
+export function isHeroInteractionQuietFor(quietFor = QUIET_AFTER_MS) {
+  return isHeroInteractionQuiet() && now() - lastActivityAt >= quietFor;
+}
+
 function publishQuiet(next: boolean) {
   if (quiet === next) return;
   quiet = next;
   notify(activityListeners);
 }
 
-function scheduleQuietCheck() {
-  if (quietTimer) window.clearTimeout(quietTimer);
-  const remaining = Math.max(0, QUIET_AFTER_MS - (now() - lastActivityAt));
+function clearQuietTimer() {
+  if (!quietTimer) return;
+  window.clearTimeout(quietTimer);
+  quietTimer = 0;
+}
+
+function scheduleQuietCheck(at = now()) {
+  if (quietTimer || hasActiveHeroInput()) return;
+  const remaining = Math.max(0, QUIET_AFTER_MS - (at - lastActivityAt));
   quietTimer = window.setTimeout(() => {
     quietTimer = 0;
     if (hasActiveHeroInput()) return;
-    if (now() - lastActivityAt < QUIET_AFTER_MS) {
-      scheduleQuietCheck();
+    const current = now();
+    if (current - lastActivityAt < QUIET_AFTER_MS) {
+      scheduleQuietCheck(current);
       return;
     }
     publishQuiet(true);
   }, remaining + 1);
 }
 
-function markActivity() {
-  lastActivityAt = now();
+function markActivity(at = now()) {
+  lastActivityAt = at;
   publishQuiet(false);
-  scheduleQuietCheck();
+  scheduleQuietCheck(at);
 }
 
 function setLegacyTouchCount(next: number) {
@@ -119,22 +132,48 @@ function setLegacyTouchCount(next: number) {
   notify(inputReleaseListeners);
 }
 
-function armTouchSafety() {
-  if (touchSafetyTimer) window.clearTimeout(touchSafetyTimer);
-  if (activeTouchCount() <= 0) {
-    touchSafetyTimer = 0;
-    return;
-  }
+function scheduleTouchSafety(delay: number) {
   touchSafetyTimer = window.setTimeout(() => {
     touchSafetyTimer = 0;
-    const hadTouches = activeTouchCount() > 0;
+    if (activeTouchCount() <= 0) return;
+    const remaining = TOUCH_SAFETY_MS - (now() - lastTouchAt);
+    if (remaining > 0) {
+      scheduleTouchSafety(remaining + 1);
+      return;
+    }
     legacyTouchCount = 0;
     touchInputs = [];
     clearTouchTargets();
     activeTouchPointers.clear();
-    if (hadTouches) notify(inputReleaseListeners);
+    notify(inputReleaseListeners);
     markActivity();
-  }, TOUCH_SAFETY_MS);
+  }, delay);
+}
+
+function armTouchSafety(at = now()) {
+  if (activeTouchCount() <= 0) {
+    if (touchSafetyTimer) window.clearTimeout(touchSafetyTimer);
+    touchSafetyTimer = 0;
+    return;
+  }
+  lastTouchAt = at;
+  if (!touchSafetyTimer) scheduleTouchSafety(TOUCH_SAFETY_MS);
+}
+
+function scheduleWheelRelease(delay: number) {
+  if (wheelReleaseTimer) return;
+  wheelReleaseTimer = window.setTimeout(() => {
+    wheelReleaseTimer = 0;
+    if (!wheelActive) return;
+    const remaining = WHEEL_RELEASE_MS - (now() - lastWheelAt);
+    if (remaining > 0) {
+      scheduleWheelRelease(remaining + 1);
+      return;
+    }
+    wheelActive = false;
+    notify(inputReleaseListeners);
+    scheduleQuietCheck();
+  }, delay);
 }
 
 function resetInteraction() {
@@ -150,8 +189,7 @@ function resetInteraction() {
   if (hadInput) notify(inputReleaseListeners);
   if (touchSafetyTimer) window.clearTimeout(touchSafetyTimer);
   touchSafetyTimer = 0;
-  if (quietTimer) window.clearTimeout(quietTimer);
-  quietTimer = 0;
+  clearQuietTimer();
   lastActivityAt = now();
   publishQuiet(true);
 }
@@ -159,35 +197,33 @@ function resetInteraction() {
 let lastScrollAt = -Infinity;
 
 const handleScroll = () => {
-  lastScrollAt = now();
-  markActivity();
+  const current = now();
+  lastScrollAt = current;
+  markActivity(current);
 };
 
 const handleWheel = (event: WheelEvent) => {
-  const at = event.timeStamp || now();
+  const current = now();
+  const at = event.timeStamp || current;
   if (!wheelStream || at - wheelStream.at > HERO_INPUT_TRANSFER_QUIET_MS) {
-    wheelStream = { id: ++wheelSequence, target: event.target, at, seenAt: now() };
+    wheelStream = { id: ++wheelSequence, target: event.target, at, seenAt: current };
   } else {
     wheelStream.at = at;
-    wheelStream.seenAt = now();
+    wheelStream.seenAt = current;
   }
-  lastScrollAt = now();
+  lastScrollAt = current;
+  lastWheelAt = current;
   if (!wheelActive) {
     wheelActive = true;
+    clearQuietTimer();
     notify(inputReleaseListeners);
   }
-  if (wheelReleaseTimer) window.clearTimeout(wheelReleaseTimer);
-  wheelReleaseTimer = window.setTimeout(() => {
-    wheelReleaseTimer = 0;
-    if (!wheelActive) return;
-    wheelActive = false;
-    notify(inputReleaseListeners);
-    scheduleQuietCheck();
-  }, WHEEL_RELEASE_MS);
-  markActivity();
+  scheduleWheelRelease(WHEEL_RELEASE_MS);
+  markActivity(current);
 };
 
 const handleTouch = (event: TouchEvent) => {
+  const current = now();
   touchInputs = Array.from(event.touches, ({ identifier, clientX, clientY, target }) => ({
     identifier,
     clientX,
@@ -204,24 +240,28 @@ const handleTouch = (event: TouchEvent) => {
     activeTouchPointers.clear();
     notify(inputReleaseListeners);
   }
-  armTouchSafety();
-  markActivity();
+  if (activeTouchCount() > 0) clearQuietTimer();
+  armTouchSafety(current);
+  markActivity(current);
 };
 
 const handlePointerStart = (event: PointerEvent) => {
   if (event.pointerType !== 'touch') return;
+  const current = now();
   const size = activeTouchPointers.size;
   activeTouchPointers.add(event.pointerId);
   if (activeTouchPointers.size !== size) notify(inputReleaseListeners);
-  armTouchSafety();
-  markActivity();
+  clearQuietTimer();
+  armTouchSafety(current);
+  markActivity(current);
 };
 
 const handlePointerEnd = (event: PointerEvent) => {
   if (event.pointerType !== 'touch') return;
+  const current = now();
   if (activeTouchPointers.delete(event.pointerId)) notify(inputReleaseListeners);
-  armTouchSafety();
-  markActivity();
+  armTouchSafety(current);
+  markActivity(current);
 };
 
 const handleVisibility = () => {
@@ -238,6 +278,7 @@ const handleVisibility = () => {
 
 let viewportWidth = 0;
 let viewportHeight = 0;
+let trackedViewport: { width: number; height: number } = { width: 0, height: 0 };
 
 function readViewportSize() {
   const visual = window.visualViewport;
@@ -247,20 +288,38 @@ function readViewportSize() {
   };
 }
 
+function setTrackedViewport(width: number, height: number) {
+  viewportWidth = width;
+  viewportHeight = height;
+  trackedViewport = { width, height };
+}
+
 const handleViewportChange = () => {
   const { width, height } = readViewportSize();
   if (width === viewportWidth && height === viewportHeight) return;
-  viewportWidth = width;
-  viewportHeight = height;
+  setTrackedViewport(width, height);
   notify(viewportListeners);
 };
 
 /** Orientation changes may report the old size synchronously. */
 const handleOrientationChange = () => {
-  viewportWidth = 0;
-  viewportHeight = 0;
+  setTrackedViewport(0, 0);
   notify(viewportListeners);
 };
+
+/**
+ * Cached viewport dimensions updated on `resize`, `orientationchange`, and `visualViewport.resize`.
+ * Returns an immutable reference that changes identity on every real viewport invalidation,
+ * avoiding live `innerWidth`/`innerHeight` layout reads on click after DOM writes.
+ */
+export function getTrackedViewportSize() {
+  initializeHeroInput();
+  if (trackedViewport.width === 0 && trackedViewport.height === 0 && typeof window !== 'undefined') {
+    const { width, height } = readViewportSize();
+    setTrackedViewport(width, height);
+  }
+  return trackedViewport;
+}
 
 export function initializeHeroInput() {
   if (initialized || typeof window === 'undefined') return;
@@ -280,7 +339,8 @@ export function initializeHeroInput() {
   window.addEventListener('pagehide', resetInteraction);
   document.addEventListener('visibilitychange', handleVisibility);
 
-  ({ width: viewportWidth, height: viewportHeight } = readViewportSize());
+  const initialViewport = readViewportSize();
+  setTrackedViewport(initialViewport.width, initialViewport.height);
   window.addEventListener('resize', handleViewportChange, { passive: true });
   window.addEventListener('orientationchange', handleOrientationChange, { passive: true });
   window.visualViewport?.addEventListener('resize', handleViewportChange, { passive: true });

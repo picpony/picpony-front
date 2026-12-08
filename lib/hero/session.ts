@@ -138,7 +138,6 @@ export function waitForSignal<T>(
     unsubscribe = signal.subscribe(check);
     abortSignal?.addEventListener('abort', abort, { once: true });
     if (timeout !== undefined) timer = window.setTimeout(() => finish(null), timeout);
-    check();
   });
 }
 
@@ -182,11 +181,26 @@ export function runScheduledFrame<T>(abortSignal: AbortSignal, task: { read: () 
       finish(false);
     };
     abortSignal.addEventListener('abort', abort, { once: true });
-    heroFrameScheduler.request(owner, task);
-    void heroFrameScheduler.settled().then(
-      () => finish(!abortSignal.aborted),
-      () => finish(false),
-    );
+    // Resolve directly from this task's own flush rather than `heroFrameScheduler.settled()`:
+    // unrelated owners (wheel residuals, ResizeObserver sync) re-scheduling themselves in the
+    // same flush would otherwise starve this frame pass until global quiescence.
+    heroFrameScheduler.request(owner, {
+      read: () => {
+        try {
+          return task.read();
+        } catch (error) {
+          finish(false);
+          throw error;
+        }
+      },
+      write: (value) => {
+        try {
+          task.write(value);
+        } finally {
+          finish(!abortSignal.aborted);
+        }
+      },
+    });
     if (abortSignal.aborted) abort();
   });
 }

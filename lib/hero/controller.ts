@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  HERO_BACKGROUND_SELECTOR,
   HERO_ARM_TTL_MS,
   HERO_CONTENT_SELECTOR,
   HERO_DETAIL_ROUTE_TIMEOUT_MS,
@@ -25,7 +24,6 @@ import {
   getHeroRestingDetailRect,
   getHeroRectWithoutAncestorTransform,
   getVisualMedia,
-  isHeroTargetSticky,
   isHeroThumbnailInView,
   leaseAttribute,
   leaseHeroCardChrome,
@@ -36,8 +34,71 @@ import {
 import { LS_KEYS } from '@/lib/constants';
 import { isImeEvent } from '@/lib/ime';
 import { revealInImageSequence } from '@/lib/imageSequence';
+import { motionTier } from '@/lib/appearance';
 import { captureHeroFrame, isHeroFrameAlive, type FrameAsset } from './frameCache';
 import { heroRectsEqual, releaseSpeedAlong, type HeroRect } from './geometry';
+import { bindHeroDismissGesture, type HeroPullRelease } from './gestures';
+import {
+  currentHeroHref,
+  imageHeroHistory,
+  normalizeHeroHref,
+  type HeroHistoryNavigation,
+  type HeroHistoryRecord,
+} from './history';
+import {
+  getTrackedViewportSize,
+  hasActiveHeroInput,
+  initializeHeroInput,
+  isHeroInteractionQuiet,
+  isHeroInteractionQuietFor,
+  readHeroScrollInput,
+  subscribeHeroInteraction,
+  subscribeHeroViewportInvalidation,
+  waitForHeroInputRelease,
+  waitForHeroInteractionQuiet,
+  type HeroInteractionQuietResult,
+} from './input';
+import {
+  clearInactiveHeroBackground,
+  HeroMotion,
+  holdHeroMotion,
+  readHeroBackgroundAmount,
+  readHeroOverlayOpacities,
+} from './motion';
+import { getGalleryScrollPlane, type HeroScrollPlane } from './plane';
+import { createHeroFlight, type HeroFlight } from './flight';
+import { watchImageHeroFlightUpgrade } from './upgrade';
+import { HeroPullSurface } from './pull';
+import { HeroRouteRegistry, type HeroRoute } from './routes';
+import { bindImageHeroEngine, getImageHeroRuntime, INITIAL_HERO_RUNTIME, publishImageHeroRuntime } from './runtime';
+import { heroFrameScheduler } from './scheduler';
+import { HeroScrollContinuity } from './scroll';
+import { canFollowHeroScroll, type HeroScrollFollow } from './follow';
+import { HeroSignal, ResourceScope, runScheduledFrame, waitForFrame, waitForSignal, type Disposer } from './session';
+import { BackgroundScrollMemory, DETAIL_PATHNAME } from './backgroundScroll';
+import { DetailStepSync } from './stepSync';
+import {
+  createOpeningScrollBridge,
+  getOpeningPlane,
+  readOpeningScroll,
+  type OpeningScrollBridge,
+  type OpeningScrollMeasurement,
+} from './scrollBridge';
+import type {
+  HeroCloseIntent,
+  HeroControllerPhase,
+  HeroDetailStepIntent,
+  HeroNavigation,
+  HeroOpenIntent,
+  HeroRouteRegistration,
+  HeroStageNodes,
+  ImageHeroBackgroundLocation,
+  ImageHeroCloseOutcome,
+  ImageHeroRuntimeState,
+  ImageHeroSnapshot,
+  ImageHeroStageState,
+} from './types';
+import { heroProbeDisabled, heroProbeMark } from './probe';
 
 function isDetailMobilePullDismissEnabled(): boolean {
   if (typeof window === 'undefined') return true;
@@ -58,129 +119,12 @@ function unionHeroRects(a: HeroRect, b: HeroRect): HeroRect {
     height: Math.max(a.top + a.height, b.top + b.height) - top,
   };
 }
-import { bindHeroDismissGesture, type HeroPullRelease } from './gestures';
-import { imageHeroHistory, normalizeHeroHref, type HeroHistoryNavigation, type HeroHistoryRecord } from './history';
-import {
-  hasActiveHeroInput,
-  initializeHeroInput,
-  isHeroInteractionQuiet,
-  readHeroScrollInput,
-  subscribeHeroInteraction,
-  subscribeHeroViewportInvalidation,
-  waitForHeroInputRelease,
-  waitForHeroInteractionQuiet,
-  type HeroInteractionQuietResult,
-} from './input';
-import {
-  clearInactiveHeroBackground,
-  HeroMotion,
-  holdHeroMotion,
-  readHeroBackgroundAmount,
-  readHeroOverlayOpacities,
-} from './motion';
-import { getElementScrollPlane, getGalleryScrollPlane, type HeroScrollPlane } from './plane';
-import { createHeroFlight, type HeroFlight } from './flight';
-import { watchImageHeroFlightUpgrade } from './upgrade';
-import { HeroPullSurface } from './pull';
-import { HeroRouteRegistry, type HeroRoute } from './routes';
-import {
-  bindImageHeroEngine,
-  getImageHeroRuntime,
-  INITIAL_HERO_RUNTIME,
-  publishImageHeroRuntime,
-  subscribeImageHeroRuntime,
-} from './runtime';
-import { heroFrameScheduler } from './scheduler';
-import { HeroScrollContinuity, type HeroScrollOffset } from './scroll';
-import { canFollowHeroScroll, followHeroScroll, type HeroScrollFollow, type HeroScrollFollowStart } from './follow';
-import { motionTier } from '@/lib/appearance';
-import {
-  HeroSignal,
-  ResourceScope,
-  runScheduledFrame,
-  settleUnlessAborted,
-  waitForFrame,
-  waitForSignal,
-  type Disposer,
-} from './session';
-import type {
-  HeroCloseIntent,
-  HeroControllerPhase,
-  HeroDetailStepIntent,
-  HeroNavigation,
-  HeroOpenIntent,
-  HeroRouteRegistration,
-  HeroStageNodes,
-  ImageHeroBackgroundLocation,
-  ImageHeroCloseOutcome,
-  ImageHeroRuntimeState,
-  ImageHeroSnapshot,
-  ImageHeroStageState,
-} from './types';
-import { heroProbeDisabled, heroProbeMark } from './probe';
 
-type OpeningScrollMeasurement = {
-  top: number;
-  range: number;
-  routeTop: number;
-  routeLeft: number;
-  routeRange: number;
-};
-
-/** Read before installing mirror tracks or changing the route's visibility. */
-function readOpeningScroll(stage: HeroStageNodes, route: HeroRoute): OpeningScrollMeasurement {
-  return {
-    top: stage.scroller.scrollTop,
-    range: Math.max(0, stage.scroller.scrollHeight - stage.scroller.clientHeight),
-    routeTop: route.scroller.scrollTop,
-    routeLeft: route.scroller.scrollLeft,
-    routeRange: Math.max(0, route.scroller.scrollHeight - route.scroller.clientHeight),
-  };
+function findThumbnail(imageId: number, sourceKey?: string | null) {
+  return sourceKey
+    ? (findImageHeroThumbnail(imageId, sourceKey) ?? findImageHeroThumbnail(imageId))
+    : findImageHeroThumbnail(imageId);
 }
-
-/**
- * The opening flight's coordinate plane: the scroller's own plane in the stacked layout (so
- * native scroll carries the flyer for free), or the non-scrolling overlay plane when the media
- * target rides inside a sticky split pane (so scrolling the info feed mid-flight never drags
- * the flyer off its stationary landing box).
- */
-function getOpeningPlane(
-  surface: Pick<HeroStageNodes, 'overlay' | 'scroller' | 'anchor' | 'fixedAnchor'>,
-  target: HTMLElement | null,
-): HeroScrollPlane {
-  if (surface.fixedAnchor?.isConnected && isHeroTargetSticky(target)) {
-    return getElementScrollPlane(surface.fixedAnchor, surface.overlay, surface.overlay);
-  }
-  return getElementScrollPlane(surface.anchor, surface.scroller, surface.overlay);
-}
-
-/** Keeps the Stage scroller and the routed scroller at the same offset. */
-type OpeningScrollBridge = {
-  /** The route as a scroll peer: offsets mirrored from scroll events, on the main thread. */
-  addTarget: (scroller: HTMLElement, content?: HTMLElement) => void;
-  /**
-   * The route as a compositor follower of the Stage's scroll (`lib/hero/follow.ts`), sized from
-   * its content like a peer. Null where scroll-driven animations are missing — the caller then
-   * keeps the peer bridge and its old ordering.
-   */
-  follow: (
-    scroller: HTMLElement,
-    content: HTMLElement,
-    node: HTMLElement | readonly HTMLElement[],
-    initial: HeroScrollFollowStart,
-  ) => HeroScrollFollow | null;
-  sync: () => void;
-  /**
-   * The route as **the** scroller: the only continuity peer and input target, still sizing the
-   * Stage from its content so the Stage can take the scroll back at the same offset. No offset
-   * is mirrored anywhere while it owns — see `HeroController.promoteAdoption`.
-   */
-  own: (scroller: HTMLElement, content: HTMLElement, transferStageInput: boolean, initial: HeroScrollOffset) => void;
-  /** The Stage takes the scroll back, aligned once to where the route was. */
-  disown: () => void;
-  returnToGallery: (scroller: HTMLElement, outgoing?: HTMLElement) => void;
-  release: (options?: { preserveInput?: boolean }) => void;
-};
 
 /**
  * The routed detail shown in the Stage's place before the handoff — mid-flight, the moment it can
@@ -202,6 +146,8 @@ type OpeningAdoption = {
   input: DomLease;
   /** The route owns the scroll, the input and the flyer's plane — see `promoteAdoption`. */
   owned: boolean;
+  /** Whether the route carries the anchor matching its sticky/stacked layout. */
+  canOwn: boolean;
 };
 
 /**
@@ -319,44 +265,12 @@ type ClosingSession = HeroSessionBase & {
   /** Puts `inert` on the leaving route; deferred until the flight runs (`exposeGallery`). */
   applyRouteInert?: (() => void) | null;
   routeFreeze?: DomLease | null;
-  /**
-   * Everything the flight reads, read in `beginClosing` before its first write (the shield,
-   * the phase attributes). Consumed once by `runClosing`; null once spent.
-   */
-  launchGeometry?: ClosingGeometry | null;
-};
-
-type ClosingGeometry = {
-  plane: HeroScrollPlane;
-  from: HeroRect;
-  to: HeroRect;
-  cardRadius: number;
-  host: HeroRect;
-  /** Baselined here too: its constructor reads both scrollers' offsets and line height. */
-  continuity: HeroScrollContinuity;
 };
 
 type HeroSession = OpeningSession | ClosingSession;
 
-type StepTarget = {
-  imageId: number;
-  detailHref: string;
-  snapshot: ImageHeroSnapshot;
-};
-
 /** How long after a press made mid-flight its click may still arrive (`guardRouteClicks`). */
 const HERO_PRESS_TAIL_MS = 1000;
-/** Upper bound on the detail's own step transition, after which its swap is assumed done. */
-const STEP_SWAP_TIMEOUT_MS = 2000;
-/**
- * How long the history half of a step may wait for an idle slice once the swap has landed. The
- * rewrite is two router commits (the traversal onto the base entry, then its new URL), and each
- * re-renders every subscriber to the location — the list under the viewer included. Run beside
- * the swap, they landed inside the step's own frames (measured in development: the outgoing half
- * started 200ms after the press, behind them). After the swap they cost nothing anyone sees, and a
- * run of presses rewrites once, for the picture it stops on.
- */
-const STEP_SYNC_IDLE_TIMEOUT_MS = 600;
 /**
  * The ceiling on a close waiting for the list to bring a stepped-to card into view. Only a
  * fallback: the wait is sized by the list itself, whose `reveal` resolves once the card is in the
@@ -371,11 +285,6 @@ const STEP_REVEAL_SETTLE_MS = 500;
  * focus (`focusRevealedCard`). A ceiling only: the detail is gone within one closing flight.
  */
 const REVEAL_FOCUS_TIMEOUT_MS = 3000;
-const MAX_BACKGROUND_SCROLLS = 32;
-/** An idle slice arrives within a frame or two once a landing settles; this only bounds a busy page. */
-const BACKGROUND_SCROLL_READ_TIMEOUT_MS = 1000;
-/** How long a remounted list may take to grow back to the offset it is being returned to. */
-const BACKGROUND_SCROLL_RESTORE_MS = 1500;
 
 /* The store's own idle stage, so an idle update compares equal to the initial state. */
 const EMPTY_STAGE: ImageHeroStageState = INITIAL_HERO_RUNTIME.stage;
@@ -398,8 +307,6 @@ type ArmedOpen = {
   prepareFrame: number;
   prepared: PreparedFlight | null;
 };
-
-const DETAIL_PATHNAME = /^\/pic\/(\d+)\/?$/;
 
 function backgroundHref(background: ImageHeroBackgroundLocation) {
   return `${background.pathname}${background.search}`;
@@ -444,43 +351,26 @@ export class HeroController {
   /** A press on a card mounted the Stage ahead of the click; see `armOpen`. */
   private armed: ArmedOpen | null = null;
   private readonly events = new HeroSignal();
-  /** Fired when a route starts or stops being the visible surface of a running open. */
-  private readonly surface = new HeroSignal();
   private readonly routes = new HeroRouteRegistry(() => this.events.notify());
   private stage: { sessionId: number; nodes: HeroStageNodes } | null = null;
   private retainedStageVisuals = new Map<number, DomLease>();
   private foreground: HeroSession | null = null;
   private retiring: HeroSession | null = null;
   private pendingOpen: HeroOpenIntent | null = null;
-  /**
-   * The history half of an in-place step (上一张 / 下一张): rewriting the ladder to name the
-   * picture on screen. Settles `true` once the URL names the latest target.
-   */
-  private detailStep: Promise<boolean> | null = null;
-  private detailStepAbort: AbortController | null = null;
-  /** Holds the history half until the swap has landed and the main thread is quiet. */
-  private stepSyncGate: { arm(): void; open(): void } | null = null;
-  /** The picture the running step is heading for; the latest press wins. */
-  private stepTarget: StepTarget | null = null;
-  /** The detail's own visual swap is still ahead of it; `flush` completes it at once. */
-  private stepSwap: { imageId: number; flush: () => void } | null = null;
-  private stepSwapTimer = 0;
   /** `data-image-hero-leaving` on each detail surface a `back` leg is leaving. */
   private leavingLeases = new Map<HTMLElement, DomLease>();
-  /** The list's offset under the viewer, per viewer history entry (R12-017). */
-  private backgroundScrolls = new Map<string, number>();
-  private pendingBackgroundScroll: { key: string; top: number } | null = null;
-  private cancelBackgroundScrollRead: Disposer | null = null;
   /** A close waiting for the list to bring its card into view (`startClosing`). */
   private closePreparation: Promise<ImageHeroCloseOutcome> | null = null;
   /** A native stream may outlive the route and flight that handed it to the gallery. */
   private returnedScroll: HeroScrollContinuity | null = null;
   /** The frame a card the list revealed is waiting in for the detail to leave (`focusRevealedCard`). */
   private revealFocusFrame = 0;
+  /** The frame a close-shield tap is waiting in for the gallery to become interactive (`replayShieldTap`). */
+  private replayShieldTapFrame = 0;
   private detailRecord: HeroHistoryRecord | null = null;
   private currentSnapshot: ImageHeroSnapshot | null = null;
   private observedHref = '';
-  /** Opens a retarget replaced, flying home on their own until they land (`retargetOpening`). */
+  /** Opens a retarget replaced, flying home on their own until they land (`retargetReversing`). */
   private retiringOpenings = new Set<OpeningSession>();
   private router: HeroNavigation | null = null;
   private releaseHistory: Disposer | null = null;
@@ -488,6 +378,35 @@ export class HeroController {
   private releaseViewport: Disposer | null = null;
   private readonly viewportFrameOwner = {};
   private lifecycleAbort = new AbortController();
+  private readonly backgroundScroll = new BackgroundScrollMemory(() => this.runtime.phase === 'detail-idle');
+  private readonly stepSync = new DetailStepSync({
+    canStart: (fromId) =>
+      !this.foreground &&
+      !this.closePreparation &&
+      this.runtime.phase === 'detail-idle' &&
+      this.runtime.imageId === fromId,
+    getDetailRecord: () => this.detailRecord,
+    setDetailRecord: (record) => {
+      this.detailRecord = record;
+    },
+    onStepRequested: (toId, snapshot) => {
+      this.currentSnapshot = snapshot;
+      this.setPhase('detail-idle', null, this.runtime.background, toId);
+    },
+    onHistorySynced: () => {
+      this.backgroundScroll.remember();
+    },
+    onSettled: () => {
+      if (!this.foreground) this.reconcileIdleLocation();
+    },
+    onFailed: () => {
+      this.reconcileIdleLocation();
+    },
+    onStateChange: () => {
+      this.events.notify();
+    },
+    restoreGuardStrict: (record) => this.restoreGuardStrict(record),
+  });
 
   // -------------------------------------------------------------------------
   // Lifecycle
@@ -498,7 +417,7 @@ export class HeroController {
     if (this.initialized || typeof window === 'undefined') return;
     this.initialized = true;
     initializeHeroInput();
-    this.observedHref = normalizeHeroHref(window.location.href);
+    this.observedHref = currentHeroHref();
     this.releaseHistory = imageHeroHistory.initialize(this.handleHistoryNavigation);
     /* `this.events.notify()` and nothing else. The published runtime must not fold in
        `interactionQuiet` — no consumer reads it, and every quiet↔active transition would
@@ -519,12 +438,13 @@ export class HeroController {
     /* Never initialised (a server render evaluates this module too, and a development reload
        rebinds there): nothing was attached, and `window` may not exist. */
     if (!this.initialized || typeof window === 'undefined') return;
-    this.releaseReturnedScroll();
-    this.foreground?.scrollContinuity?.stopReturnInput();
-    this.cancelRevealFocus();
+    this.resetAllActiveState();
     this.releaseHistory?.();
+    this.releaseHistory = null;
     this.releaseInteraction?.();
+    this.releaseInteraction = null;
     this.releaseViewport?.();
+    this.releaseViewport = null;
     window.removeEventListener('pagehide', this.handlePageHide);
     window.removeEventListener('pageshow', this.handlePageShow);
     window.removeEventListener('keydown', this.handleEscape);
@@ -540,21 +460,6 @@ export class HeroController {
     return getImageHeroRuntime();
   }
 
-  getRuntime = () => getImageHeroRuntime();
-
-  subscribeRuntime = (listener: () => void) => subscribeImageHeroRuntime(listener);
-
-  getStage = () => getImageHeroRuntime().stage;
-
-  /**
-   * A route became (or stopped being) the visible surface of a running open. Not part of the
-   * published runtime on purpose: every runtime write re-renders the shell's subscribers, and
-   * only the detail's own publication gates care about this.
-   */
-  subscribeSurface = (listener: () => void) => this.surface.subscribe(listener);
-
-  subscribeStage = (listener: () => void) => subscribeImageHeroRuntime(listener);
-
   getOrigin(imageId: number) {
     const snapshot = this.currentSnapshot;
     if (!snapshot || snapshot.image.id !== imageId) return null;
@@ -562,7 +467,7 @@ export class HeroController {
   }
 
   isRunning() {
-    return Boolean(this.foreground || this.detailStep);
+    return Boolean(this.foreground || this.stepSync.promise);
   }
 
   /** A flight (or a pull's settle into one) owns the screen — the one thing a step waits for. */
@@ -583,7 +488,7 @@ export class HeroController {
       signal,
       read: () =>
         this.foreground === null &&
-        this.detailStep === null &&
+        this.stepSync.promise === null &&
         (this.runtime.phase === 'gallery-idle' || this.runtime.phase === 'detail-idle')
           ? true
           : null,
@@ -602,19 +507,6 @@ export class HeroController {
    */
   isPublicationQuiet() {
     return this.runtime.phase === 'detail-idle' || this.runtime.phase === 'gallery-idle';
-  }
-
-  /**
-   * The routed detail for this image is on screen, in the Stage's place, while its open is still
-   * running (`OpeningAdoption`).
-   */
-  isDetailSurfaceLive(imageId: number) {
-    const foreground = this.foreground;
-    return (
-      foreground?.kind === 'opening' &&
-      !foreground.reversing &&
-      (foreground.adoption?.route ?? foreground.handoffRoute)?.imageId === imageId
-    );
   }
 
   /** Tag values and rich content wait for settlement; actions and the regular tag heading do not.
@@ -734,6 +626,8 @@ export class HeroController {
     this.initialize();
     const normalized = normalizeHeroHref(href);
     if (normalized === this.observedHref) return;
+    // Any route change invalidates an armed press so its hidden Stage does not linger across routes.
+    this.disarmOpen();
     this.releaseReturnedScroll();
     this.observedHref = normalized;
     this.routes.bumpEpoch();
@@ -741,17 +635,17 @@ export class HeroController {
 
     /* A step owns the state it is producing: the URL it rewrote commits before the detail has
        swapped its picture, and reconciling there would seal the surface still showing the old
-       one. Whichever of the two halves finishes last reconciles (`settleStep`). */
-    if (this.detailStep || this.stepSwap) return;
+       one. Whichever of the two halves finishes last reconciles (`stepSync`). */
+    if (this.stepSync.isBusy) return;
     const foreground = this.foreground;
     if (!foreground) {
       this.reconcileIdleLocation();
-      this.applyPendingBackgroundScroll();
-      this.rememberBackgroundScroll();
+      this.backgroundScroll.applyPending();
+      this.backgroundScroll.remember();
       return;
     }
     if (foreground.kind === 'opening') {
-      const expected = normalizeHeroHref(foreground.intent.detailHref);
+      const expected = foreground.record.detailHref;
       if (normalized === expected) return;
       const background = normalizeHeroHref(backgroundHref(foreground.intent.background!));
       if (normalized === background) {
@@ -798,7 +692,7 @@ export class HeroController {
       !snapshot.canAnimate ||
       !source.isConnected ||
       this.foreground ||
-      this.detailStep ||
+      this.stepSync.promise ||
       this.closePreparation ||
       this.runtime.phase !== 'gallery-idle' ||
       heroProbeDisabled('arm')
@@ -890,8 +784,8 @@ export class HeroController {
     this.releaseReturnedScroll();
     this.foreground?.scrollContinuity?.stopReturnInput();
 
-    if (this.detailStep) {
-      this.queuePendingOpen(intent, this.detailStep);
+    if (this.stepSync.promise) {
+      this.queuePendingOpen(intent, this.stepSync.promise);
       return true;
     }
 
@@ -970,17 +864,17 @@ export class HeroController {
     this.initialize();
     this.router = intent.navigation;
     if (this.closePreparation) return this.closePreparation;
-    if (this.detailStep) {
+    if (this.stepSync.promise) {
       // The picture about to be on screen is the one that closes: finish the swap now, then let
       // the (brief) history rewrite land — now, not at the next idle slice — before measuring.
-      this.flushStepSwap();
-      this.stepSyncGate?.open();
+      this.stepSync.flushSwap();
+      this.stepSync.openGate();
       const retry = () =>
         this.requestClose({
           ...intent,
           imageId: this.runtime.imageId ?? intent.imageId,
         });
-      return this.detailStep.then(retry, retry);
+      return this.stepSync.promise.then(retry, retry);
     }
     const foreground = this.foreground;
     if (foreground?.kind === 'opening') {
@@ -1018,28 +912,7 @@ export class HeroController {
    */
   requestDetailStep(intent: HeroDetailStepIntent): Promise<boolean> | false {
     this.initialize();
-    if (
-      this.foreground ||
-      this.closePreparation ||
-      this.runtime.phase !== 'detail-idle' ||
-      this.runtime.imageId !== intent.fromId
-    ) {
-      return false;
-    }
-    this.stepTarget = {
-      imageId: intent.toId,
-      detailHref: normalizeHeroHref(`/pic/${intent.toId}`),
-      snapshot: intent.snapshot,
-    };
-    this.currentSnapshot = intent.snapshot;
-    this.stepSwap = { imageId: intent.toId, flush: intent.flush };
-    if (this.stepSwapTimer) window.clearTimeout(this.stepSwapTimer);
-    this.stepSwapTimer = window.setTimeout(() => {
-      this.stepSwapTimer = 0;
-      if (this.stepSwap?.imageId === intent.toId) this.settleDetailStep(intent.toId);
-    }, STEP_SWAP_TIMEOUT_MS);
-    this.setPhase('detail-idle', null, this.runtime.background, intent.toId);
-    return this.detailStep ?? this.startStepSync();
+    return this.stepSync.request(intent);
   }
 
   /**
@@ -1060,12 +933,7 @@ export class HeroController {
 
   /** The detail has painted the picture a step was heading for (or gave up on its transition). */
   settleDetailStep(imageId: number) {
-    if (this.stepSwap?.imageId !== imageId) return;
-    this.stepSwap = null;
-    if (this.stepSwapTimer) window.clearTimeout(this.stepSwapTimer);
-    this.stepSwapTimer = 0;
-    this.stepSyncGate?.arm();
-    this.settleStep();
+    this.stepSync.settleSwap(imageId);
   }
 
   interrupt(navigationHandled = false) {
@@ -1157,11 +1025,10 @@ export class HeroController {
   /** Hide the gallery card the detail will collapse back into. */
   private leaseRouteThumbnail(route: HeroRoute) {
     const record = this.detailRecord;
-    const thumbnail =
-      findImageHeroThumbnail(
-        route.imageId,
-        record?.imageId === route.imageId ? record.snapshot.sourceKey : undefined,
-      ) ?? findImageHeroThumbnail(route.imageId);
+    const thumbnail = findThumbnail(
+      route.imageId,
+      record?.imageId === route.imageId ? record.snapshot.sourceKey : undefined,
+    );
     if (!thumbnail) return null;
     return combineHeroLeases(leaseHeroCardChrome(thumbnail), leaseHeroVisibility(thumbnail, false));
   }
@@ -1230,7 +1097,9 @@ export class HeroController {
     scrollTop?: number,
   ) {
     const pull = session.pull;
-    if (!pull || !isDetailMobilePullDismissEnabled()) return;
+    // `bindOpeningDismiss` already gated `session.pull` creation on the pull-dismiss preference,
+    // so avoid a synchronous `localStorage.getItem` mid-flight during `promoteAdoption`.
+    if (!pull) return;
     session.pullRecognizer?.();
     session.pullRecognizer = bindHeroDismissGesture({
       target,
@@ -1280,8 +1149,10 @@ export class HeroController {
        style, and a read after it forced a style pass inside the tap (~4ms of a 4×-throttled
        tap, traced) that the frame's own pass would otherwise have absorbed. */
     const sourceRect = getHeroRect(intent.source);
-    // A picture opening owns focus from here; a card revealed by the last close no longer asks.
+    // A picture opening owns focus from here; a card revealed by the last close or a stale
+    // shield tap from a previous close no longer asks.
     this.cancelRevealFocus();
+    this.cancelReplayShieldTap();
     const background = intent.background ?? this.runtime.background ?? currentBackground();
     intent.background = background;
     const armed = this.adoptArmed(intent);
@@ -1333,6 +1204,9 @@ export class HeroController {
       follow: null,
     };
     if (armed?.prepared && session.prepared !== armed.prepared) armed.prepared.motion.dispose();
+    // Ensure a retarget's predecessor is always released even if this opening aborts, reverses
+    // or errors before `launchFlight` calls `takePredecessorSurface`.
+    if (session.predecessor) session.shared.add(() => this.dropPredecessor(session));
 
     // Plant a same-URL history entry now: it is a synchronous Back barrier while
     // the App Router is still preparing its asynchronous route commit.
@@ -1341,20 +1215,50 @@ export class HeroController {
     }
 
     this.foreground = session;
-    this.routes.sealAllExcept(null, session.owner);
     this.currentSnapshot = intent.snapshot;
+
+    // When the armed Stage is already registered and the opening can fly immediately, launch
+    // synchronously BEFORE `setPhase` mutates `documentElement.dataset` or notifies React. That
+    // skips an unnecessary microtask hop and keeps any unprepared geometry reads on clean layout.
+    let launchedStage: HeroStageNodes | null = null;
+    if (
+      !session.skipFlight &&
+      !session.collapseRecord &&
+      !session.predecessor &&
+      (session.historyRestore || session.routeNavigationStarted || session.provisionalClaimed) &&
+      this.stage?.sessionId === session.id &&
+      intent.source.isConnected &&
+      session.snapshot.previewFrame
+    ) {
+      launchedStage = this.stage.nodes;
+      try {
+        this.launchFlight(session, launchedStage, session.snapshot.previewFrame);
+      } catch (error) {
+        this.dropPreparedFlight(session);
+        launchedStage = null;
+        console.error('[hero] synchronous opening launch failed', error);
+      }
+    }
+
+    this.routes.sealAllExcept(null, session.owner);
     if (session.skipFlight) {
-      this.setStage('idle', null);
-      this.setPhase('recovering', session, background);
+      this.setPhase('recovering', session, background, undefined, EMPTY_STAGE);
     } else {
-      this.setStage('opening', session);
-      this.setPhase('opening.flight', session, background);
+      // Reuse the already-mounted Stage state when armed for the exact same session + snapshot
+      // so `HeroStageActive` skips a redundant full-tree React re-render on click.
+      const currentStage = this.runtime.stage;
+      const keepMountedStage =
+        adopted !== null && currentStage.sessionId === session.id && currentStage.snapshot === session.snapshot;
+      const nextStage: ImageHeroStageState | undefined = keepMountedStage
+        ? undefined
+        : { phase: 'opening', snapshot: session.snapshot, sessionId: session.id };
+      this.setPhase('opening.flight', session, background, undefined, nextStage);
     }
     heroProbeMark('hx:t:phase-set');
-    void this.runOpening(session);
+    void this.runOpening(session, launchedStage);
   }
 
-  private async runOpening(session: OpeningSession) {
+  private async runOpening(session: OpeningSession, launchedStage: HeroStageNodes | null = null) {
     const { intent } = session;
     try {
       let collapse: Promise<boolean> | null = null;
@@ -1387,11 +1291,15 @@ export class HeroController {
         return;
       }
 
-      const stage = await waitForSignal<HeroStageNodes>(this.events, {
-        signal: session.abort.signal,
-        timeout: 1000,
-        read: () => (this.stage?.sessionId === session.id ? this.stage.nodes : null),
-      });
+      const stage =
+        launchedStage ??
+        (this.stage?.sessionId === session.id
+          ? this.stage.nodes
+          : await waitForSignal<HeroStageNodes>(this.events, {
+              signal: session.abort.signal,
+              timeout: 1000,
+              read: () => (this.stage?.sessionId === session.id ? this.stage.nodes : null),
+            }));
       if (!this.owns(session)) {
         this.dropPreparedFlight(session);
         return;
@@ -1409,7 +1317,7 @@ export class HeroController {
       }
 
       if (!session.motion) this.launchFlight(session, stage, frame);
-      else this.scheduleOpeningBindings(session, stage, session.motion);
+      else if (!launchedStage) this.scheduleOpeningBindings(session, stage, session.motion);
       this.watchEarlyReveal(session, stage);
       /* **The detail URL is pushed after the picture's first frame, not before it.** The push is
          the App Router's whole navigate dispatch — reducer, prefetch-cache lookup, fetch, a
@@ -1428,7 +1336,6 @@ export class HeroController {
 
       await session.motion!.landed;
       if (!this.owns(session)) return;
-      this.setStage('landed', session);
       this.setPhase('opening.landed', session, intent.background!);
 
       if (collapse && !(await this.commitParallelCollapse(session, collapse))) return;
@@ -1437,13 +1344,15 @@ export class HeroController {
         return;
       }
 
-      const route = await waitForSignal<HeroRoute>(this.events, {
-        signal: session.abort.signal,
-        // Post-landing: see HERO_DETAIL_ROUTE_TIMEOUT_MS. Reversing here would
-        // undo a navigation the user has already seen complete.
-        timeout: HERO_DETAIL_ROUTE_TIMEOUT_MS,
-        read: () => this.findOpeningRoute(session, true),
-      });
+      const route =
+        this.findOpeningRoute(session, true) ??
+        (await waitForSignal<HeroRoute>(this.events, {
+          signal: session.abort.signal,
+          // Post-landing: see HERO_DETAIL_ROUTE_TIMEOUT_MS. Reversing here would
+          // undo a navigation the user has already seen complete.
+          timeout: HERO_DETAIL_ROUTE_TIMEOUT_MS,
+          read: () => this.findOpeningRoute(session, true),
+        }));
       if (!this.owns(session)) return;
       if (!route) {
         await this.reverseOpening(session, false);
@@ -1563,6 +1472,7 @@ export class HeroController {
     if (!frame) return;
     try {
       const sourceRect = getHeroRect(armed.source);
+      const viewport = getTrackedViewportSize();
       let built: ReturnType<HeroController['buildOpeningMotion']> | null = null;
       const motion = holdHeroMotion(() => {
         built = this.buildOpeningMotion(
@@ -1583,7 +1493,7 @@ export class HeroController {
         motion,
         sourceRect,
         stage: stage.nodes,
-        viewport: trackedViewportSize(),
+        viewport,
       };
     } catch {
       // The click builds it the ordinary way.
@@ -1602,11 +1512,11 @@ export class HeroController {
       Math.abs(a.height - b.height) < 0.5;
     /* The landing box is not re-read: the held tracks already hold the window at the card, so
        a read now measures the scaled-down box. Nothing can have moved it without moving the
-       viewport (a resize), which is checked, or the card, which is. */
+       viewport (a resize or orientation change, which replaces the tracked reference), or the
+       card, which is checked. */
     if (
       prepared.stage === stage &&
-      prepared.viewport.width === trackedViewportSize().width &&
-      prepared.viewport.height === trackedViewportSize().height &&
+      prepared.viewport === getTrackedViewportSize() &&
       same(prepared.sourceRect, session.sourceRect)
     ) {
       return prepared;
@@ -1738,8 +1648,12 @@ export class HeroController {
         scrollTop: measured.plane.scrollTop,
       };
     }
-    this.setStage('opening', session);
-    this.setPhase('opening.flight', session, session.intent.background!);
+    const currentStage = this.runtime.stage;
+    const nextStage: ImageHeroStageState | undefined =
+      currentStage.sessionId === session.id && currentStage.snapshot === session.snapshot
+        ? undefined
+        : { phase: 'opening', snapshot: session.snapshot, sessionId: session.id };
+    this.setPhase('opening.flight', session, session.intent.background!, undefined, nextStage);
     void this.runOpening(session);
     return true;
   }
@@ -1749,7 +1663,7 @@ export class HeroController {
     const pending = session.collapsePromise ?? session.predecessor?.unwind;
     if (pending && !(await pending)) return false;
     if (!(await imageHeroHistory.waitForStable()) || !this.owns(session)) return false;
-    const href = normalizeHeroHref(window.location.href);
+    const href = currentHeroHref();
     const marker = imageHeroHistory.currentMarker();
     if (marker && marker.token !== session.record.token) return false;
     if (href === session.record.detailHref) {
@@ -2005,7 +1919,7 @@ export class HeroController {
     const bridge = session.scrollBridge;
     const node = route.content.querySelector<HTMLElement>(HERO_CONTENT_SELECTOR);
     if (!bridge || !node || !route.target) return false;
-    const sticky = isHeroTargetSticky(route.target);
+    const sticky = scroll.sticky;
     const canOwn = Boolean(sticky ? route.fixedAnchor?.isConnected : route.anchor?.isConnected);
     const ownNow = canOwn && isHeroInteractionQuiet();
     if (!ownNow && !canFollowHeroScroll()) return false;
@@ -2051,7 +1965,7 @@ export class HeroController {
       detachMirror ? { release: detachMirror } : null,
     );
     const input = leaseInlineStyles(route.overlay, { pointerEvents: 'none' });
-    session.adoption = { route, stage, lease, input, owned: false };
+    session.adoption = { route, stage, lease, input, owned: false, canOwn };
     session.shared.add(lease);
     session.shared.add(input);
     if (follow) {
@@ -2062,7 +1976,6 @@ export class HeroController {
     } else {
       this.promoteAdoption(session, scroll);
     }
-    this.surface.notify();
     return true;
   }
 
@@ -2118,10 +2031,13 @@ export class HeroController {
     // A wheel may pause past its active flag while the browser still owns the same stream.
     // Preserve that stream independently of the Stage's visual lifetime.
     const input = readHeroScrollInput();
-    session.scrollBridge?.own(route.scroller, route.content, Boolean(input.wheel || input.touches.length), {
-      left: scroll.routeLeft,
-      top: parked,
-    });
+    session.scrollBridge?.own(
+      route.scroller,
+      route.content,
+      Boolean(input.wheel || input.touches.length),
+      { left: scroll.routeLeft, top: parked },
+      { left: 0, top: scroll.top },
+    );
     this.bindOpeningPullRecognizer(session, route.overlay, route.scroller, parked);
     heroProbeMark('hx:t:promote');
     this.events.notify();
@@ -2190,13 +2106,16 @@ export class HeroController {
    * a reversal, a route that unmounted, a session torn down. A route that owned the scroll gives
    * the Stage its offset and the flyer back first. The route is sealed again.
    */
-  private releaseAdoption(session: OpeningSession) {
+  private releaseAdoption(
+    session: OpeningSession,
+    preread?: { scrollTop: number; scrollHeight: number; stageScrollTop?: number },
+  ) {
     const adoption = session.adoption;
     if (!adoption) return;
     session.adoption = null;
     const { route, stage } = adoption;
     if (adoption.owned) {
-      session.scrollBridge?.disown();
+      session.scrollBridge?.disown(preread);
       const motion = session.motion;
       const layerParent = motion?.flight.layer.parentElement ?? null;
       const onRouteFixed = Boolean(route.fixedAnchor && layerParent === route.fixedAnchor);
@@ -2227,7 +2146,6 @@ export class HeroController {
       session.follow = null;
     }
     if (route.overlay.isConnected) this.routes.seal(route, session.owner);
-    this.surface.notify();
   }
 
   /**
@@ -2293,7 +2211,7 @@ export class HeroController {
        the route on the compositor; the route takes the input when the hand pauses
        (`watchPromotion`). The landing waits for that rather than handing a live stream over. */
     const pending = session.adoption;
-    if (pending && !pending.owned && (route.anchor || route.fixedAnchor)) {
+    if (pending && !pending.owned && pending.canOwn) {
       await waitForSignal(this.events, {
         signal: session.abort.signal,
         timeout: HERO_HANDOFF_FOLLOW_MAX_MS,
@@ -2347,8 +2265,11 @@ export class HeroController {
   private async revealOpeningHandoff(session: OpeningSession, route: HeroRoute, stage: HeroStageNodes) {
     let revealed = false;
     await runScheduledFrame(session.abort.signal, {
-      read: () => stage.scroller.scrollTop,
-      write: (scrollTop) => {
+      read: () =>
+        session.adoption?.route === route
+          ? null
+          : { stageTop: stage.scroller.scrollTop, routeTop: route.scroller.scrollTop },
+      write: (scroll) => {
         if (!this.owns(session)) return;
         const adoption = session.adoption?.route === route ? session.adoption : null;
         if (adoption) {
@@ -2361,12 +2282,11 @@ export class HeroController {
             session.shared.release(session.follow);
             session.follow = null;
           }
-          route.scroller.scrollTop = scrollTop;
+          if (scroll && scroll.routeTop !== scroll.stageTop) route.scroller.scrollTop = scroll.stageTop;
           if (!this.routes.reveal(route, session.owner)) return;
         }
         if (!session.follow && !adoption?.owned) {
           session.scrollBridge?.addTarget(route.scroller, route.content);
-          session.scrollBridge?.sync();
           session.scrollContinuity?.setInputTarget(route.scroller);
         }
         session.handoffRoute = route;
@@ -2388,7 +2308,6 @@ export class HeroController {
         session.shared.add(visual);
       },
     });
-    if (revealed) this.surface.notify();
     return revealed && this.owns(session);
   }
 
@@ -2434,7 +2353,10 @@ export class HeroController {
       listeners.forEach((type) => scroller.removeEventListener(type, fresh, true));
       return false;
     }
-    await runScheduledFrame(session.abort.signal, { read: () => null, write: commit });
+    // `fresh` may have already folded the follow into the route scroller; skip the extra frame.
+    if (session.follow === follow) {
+      await runScheduledFrame(session.abort.signal, { read: () => null, write: commit });
+    }
     listeners.forEach((type) => scroller.removeEventListener(type, fresh, true));
     return this.owns(session);
   }
@@ -2476,11 +2398,9 @@ export class HeroController {
     this.detailRecord = session.record;
     this.currentSnapshot = session.snapshot;
     this.foreground = null;
-    this.setStage('idle', null);
     session.shared.dispose();
-    this.setPhase('detail-idle', null, session.intent.background!, session.snapshot.image.id);
-    this.rememberBackgroundScroll();
-    this.events.notify();
+    this.setPhase('detail-idle', null, session.intent.background!, session.snapshot.image.id, EMPTY_STAGE);
+    this.backgroundScroll.remember();
     return true;
   }
 
@@ -2539,24 +2459,21 @@ export class HeroController {
     session.shared.dispose();
     session.visual.dispose();
 
-    const onDetail = normalizeHeroHref(window.location.href) === session.record.detailHref;
+    const onDetail = currentHeroHref() === session.record.detailHref;
     if (!(onDetail && (await this.establishOpeningGuard(session)))) {
       if (this.owns(session)) await this.reverseOpening(session, false);
       return;
     }
 
     const route =
-      this.findOpeningRoute(session, false) ??
-      this.routes.findByImage(session.snapshot.image.id, normalizeHeroHref(window.location.href));
+      this.findOpeningRoute(session, false) ?? this.routes.findByImage(session.snapshot.image.id, currentHeroHref());
     if (route) this.routes.reveal(route, route.sealOwner);
     this.concealRetainedStage(session.id);
     this.detailRecord = session.record;
     this.currentSnapshot = session.snapshot;
     this.foreground = null;
-    this.setStage('idle', null);
-    this.setPhase('detail-idle', null, session.intent.background!, session.snapshot.image.id);
-    this.rememberBackgroundScroll();
-    this.events.notify();
+    this.setPhase('detail-idle', null, session.intent.background!, session.snapshot.image.id, EMPTY_STAGE);
+    this.backgroundScroll.remember();
   }
 
   /** The parallel collapse failed; fall back to whichever view still exists. */
@@ -2577,18 +2494,34 @@ export class HeroController {
     // at the instant of the interruption for the reverse to be continuous.
     const source = session.intent.source.isConnected
       ? session.intent.source
-      : findImageHeroThumbnail(session.snapshot.image.id, session.snapshot.sourceKey);
+      : findThumbnail(session.snapshot.image.id, session.snapshot.sourceKey);
+    const adoptedOwner = session.adoption?.owned ? session.adoption : null;
+    const adoptedScrollTop = adoptedOwner ? adoptedOwner.route.scroller.scrollTop : 0;
+    const disownPreread = adoptedOwner
+      ? {
+          scrollTop: adoptedScrollTop,
+          scrollHeight: adoptedScrollTop > 0 ? adoptedOwner.route.content.scrollHeight : 0,
+          stageScrollTop: adoptedOwner.stage.scroller.scrollTop,
+        }
+      : undefined;
+    const inputSource = session.adoption?.route.scroller ?? session.handoffRoute?.scroller;
+    const inputSourceScroll = inputSource
+      ? {
+          left: inputSource.scrollLeft,
+          top: inputSource === adoptedOwner?.route.scroller ? adoptedScrollTop : inputSource.scrollTop,
+        }
+      : undefined;
+    const galleryPlane = getGalleryScrollPlane();
     const measurement =
       session.motion && source
         ? {
             destination: getGalleryLandingRect(source),
-            plane: getGalleryScrollPlane() ?? undefined,
+            plane: galleryPlane ?? undefined,
             pose: session.motion.measurePose(),
             /* The reversal's own reads, here with the rest: `releaseAdoption` below writes to
                the tree, and read inside `reverse` after it they forced a style pass between the
                Back and the reversed leg's first frame. */
             inputs: session.motion.readReverseInputs(),
-            inputSource: session.adoption?.route.scroller ?? session.handoffRoute?.scroller,
           }
         : null;
 
@@ -2600,7 +2533,7 @@ export class HeroController {
     /* A route shown early hands the screen back to the Stage, which never stopped wearing the
        same tracks — so the reverse below turns one surface around, in the pose it was in. The
        route cannot stay: undoing the navigation unmounts it mid-reverse. */
-    this.releaseAdoption(session);
+    this.releaseAdoption(session, disownPreread);
 
     /* The reversed leg starts before anything else in this task. Its first frame needs the main
        thread once, to hand the new animations to the compositor, and every write queued in front
@@ -2629,7 +2562,7 @@ export class HeroController {
     }
 
     const expectedBackground = normalizeHeroHref(backgroundHref(session.intent.background!));
-    const currentHref = normalizeHeroHref(window.location.href);
+    const currentHref = currentHeroHref();
     const currentRole = imageHeroHistory.currentRole();
     if (
       session.provisionalClaimed &&
@@ -2644,8 +2577,14 @@ export class HeroController {
       session.intent.navigation.replace(backgroundHref(session.intent.background!));
     }
 
-    const galleryScroller = measurement?.plane?.scroller ?? getGalleryScrollPlane()?.scroller;
-    if (galleryScroller) session.scrollBridge?.returnToGallery(galleryScroller, measurement?.inputSource);
+    if (galleryPlane) {
+      session.scrollBridge?.returnToGallery(
+        galleryPlane.scroller,
+        { left: galleryPlane.scrollLeft, top: galleryPlane.scrollTop },
+        inputSource,
+        inputSourceScroll,
+      );
+    }
     this.setPhase('reversing', session, session.intent.background!);
     session.shared.dispose();
 
@@ -2667,18 +2606,11 @@ export class HeroController {
     if (!released || this.foreground !== session) return;
 
     this.concealRetainedStage(session.id);
-    session.motion?.dispose();
-    session.motion = null;
-    session.scrollBridge?.release({ preserveInput });
-    if (preserveInput) this.retainReturnInput(continuity);
-    else continuity?.release();
-    session.scrollContinuity = null;
-    session.visual.dispose();
-    this.clearBackgroundVisual();
+    this.teardownSession(session, { preserveInput });
 
     const recordToRestore =
       restoreRecord ??
-      (session.collapseRecord && normalizeHeroHref(window.location.href) === session.collapseRecord.detailHref
+      (session.collapseRecord && currentHeroHref() === session.collapseRecord.detailHref
         ? session.collapseRecord
         : null);
     if (recordToRestore) {
@@ -2687,10 +2619,8 @@ export class HeroController {
     }
 
     if (this.foreground === session) this.foreground = null;
-    this.setStage('idle', null);
-    this.events.notify();
-    if (onBackground) this.setPhase('gallery-idle', null, null);
-    else this.reconcileIdleLocation();
+    if (onBackground) this.setPhase('gallery-idle', null, null, null, EMPTY_STAGE);
+    else this.reconcileIdleLocation(true, EMPTY_STAGE);
 
     const pending = this.pendingOpen;
     this.pendingOpen = null;
@@ -2776,7 +2706,7 @@ export class HeroController {
   private async restorePreviousDetail(session: OpeningSession, record: HeroHistoryRecord) {
     const route = session.previousRoute?.overlay.isConnected
       ? session.previousRoute
-      : this.routes.findByImage(record.imageId, normalizeHeroHref(window.location.href));
+      : this.routes.findByImage(record.imageId, currentHeroHref());
     route?.pull?.reset();
 
     const restored = await this.restoreGuardStrict(record);
@@ -2784,12 +2714,10 @@ export class HeroController {
 
     this.foreground = null;
     this.pendingOpen = null;
-    this.setStage('idle', null);
-    this.events.notify();
 
     if (!restored) {
       if (route) this.routes.seal(route, this.routes.idleOwner);
-      this.reconcileIdleLocation();
+      this.reconcileIdleLocation(true, EMPTY_STAGE);
       return;
     }
     if (route) {
@@ -2801,8 +2729,8 @@ export class HeroController {
     }
     this.detailRecord = record;
     this.currentSnapshot = record.snapshot;
-    this.setPhase('detail-idle', null, record.background, record.imageId);
-    this.rememberBackgroundScroll();
+    this.setPhase('detail-idle', null, record.background, record.imageId, EMPTY_STAGE);
+    this.backgroundScroll.remember();
   }
 
   // -------------------------------------------------------------------------
@@ -2813,7 +2741,7 @@ export class HeroController {
     // Already waiting for the list (a Back arriving during a button's close): one close.
     if (this.closePreparation) return this.closePreparation;
     // A step still mid-transition swaps now: the close measures the picture about to be shown.
-    this.flushStepSwap();
+    this.stepSync.flushSwap();
     const record = this.currentDetailRecord(intent.imageId, true);
     if (!record) {
       /* A viewer with no ladder (opened without a flight) closes by history alone, and there is
@@ -2827,10 +2755,9 @@ export class HeroController {
       return Promise.resolve('handled');
     }
 
-    const route = this.routes.findByImage(intent.imageId, normalizeHeroHref(window.location.href));
-    const findThumbnail = () =>
-      findImageHeroThumbnail(intent.imageId, record.snapshot.sourceKey) ?? findImageHeroThumbnail(intent.imageId);
-    const thumbnail = route?.target ? findThumbnail() : null;
+    const route = this.routes.findByImage(intent.imageId, currentHeroHref());
+    const findCard = () => findThumbnail(intent.imageId, record.snapshot.sourceKey);
+    const thumbnail = route?.target ? findCard() : null;
     if (!route?.target || isHeroThumbnailInView(thumbnail)) {
       return this.beginClosing(intent, record, route, thumbnail);
     }
@@ -2846,11 +2773,11 @@ export class HeroController {
         new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), STEP_REVEAL_TIMEOUT_MS)),
       ]);
       // In the DOM is not yet on screen: the list's own scroll to it may still be settling.
-      let shown = revealed ? findThumbnail() : null;
+      let shown = revealed ? findCard() : null;
       const settleBy = performance.now() + STEP_REVEAL_SETTLE_MS;
       while (revealed && !isHeroThumbnailInView(shown) && performance.now() < settleBy) {
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        shown = findThumbnail();
+        shown = findCard();
       }
       if (
         this.foreground ||
@@ -2949,25 +2876,37 @@ export class HeroController {
       return (await this.restoreGuardStrict(record)) ? 'restored' : 'handled';
     }
 
-    /* The flight's whole geometry, read here, before the first write of the close: the shield
-       and the phase attributes below dirty style, and every read `runClosing` used to make after
-       them (the plane, both boxes, the card's corner, the overlay's box) forced a full style and
-       layout pass in front of the return flight's first frame (~4–8ms at 4× CPU, traced). */
-    const launchGeometry: ClosingGeometry = {
-      plane,
-      from: getHeroRect(route.target),
-      to: getGalleryLandingRect(thumbnail),
-      cardRadius: getHeroCornerRadius(thumbnail),
-      host: getHeroRect(route.overlay),
-      continuity: new HeroScrollContinuity(plane.scroller),
-    };
+    /* Batch EVERY geometry and computed-style read here on the clean layout BEFORE the first
+       write of the close (flight DOM insertion, shield, `html[data-image-hero-transition]`).
+       Reading `opacities` or `backgroundAmount` after `setPhase('closing.flight')` previously
+       forced a synchronous style recalc right in front of the return flight's first frame. */
+    const from = getHeroRect(route.target);
+    const to = getGalleryLandingRect(thumbnail);
+    const cardRadius = getHeroCornerRadius(thumbnail);
+    const host = getHeroRect(route.overlay);
+    const routeScroll = { left: route.scroller.scrollLeft, top: route.scroller.scrollTop };
+    const detailRect =
+      intent.cause === 'dismiss' ? getHeroRectWithoutAncestorTransform(route.target, route.content) : from;
+    const background = getHeroBackgroundVisual();
+    const backgroundPivot =
+      background?.parentElement === plane.scroller ? plane.scrollTop + plane.viewportHeight / 2 : undefined;
+    const choreography = intent.cause === 'dismiss' ? 'dismiss' : 'container';
+    const continueBackground = intent.backgroundMode === 'continue';
+    const opacities = readHeroOverlayOpacities(
+      { overlay: route.overlay, floatingBack: route.floatingBack, choreography },
+      'back',
+    );
+    const backgroundAmount = continueBackground && background ? readHeroBackgroundAmount(background) : undefined;
+
+    const scrollContinuity = new HeroScrollContinuity(plane.scroller);
     // An opening may already have removed the original wheel receiver. Carry its lease into
     // this close before trying the route itself; see docs/hero.md#input.
     const inheritedInput = this.returnedScroll;
     this.returnedScroll = null;
-    inheritedInput?.transferInputTo(launchGeometry.continuity);
-    launchGeometry.continuity.addDeltaSource(route.scroller);
-    launchGeometry.continuity.takeOverReturnInput(route.scroller);
+    inheritedInput?.transferInputTo(scrollContinuity);
+    scrollContinuity.addDeltaSource(route.scroller, routeScroll);
+    scrollContinuity.takeOverReturnInput(route.scroller);
+
     const snapshot = { ...record.snapshot, previewFrame: liveAsset, createdAt: Date.now() };
     const id = ++this.sessionSequence;
 
@@ -2986,104 +2925,30 @@ export class HeroController {
       shared: new ResourceScope(),
       visual: new ResourceScope(),
       motion: null,
-      scrollContinuity: null,
+      scrollContinuity,
       retired: false,
       reversing: false,
       pull: null,
       pullSeized: false,
-      viewportBaseline: null,
+      viewportBaseline: {
+        destination: to,
+        planeWidth: plane.viewportWidth,
+        planeHeight: plane.viewportHeight,
+        scrollTop: plane.scrollTop,
+      },
       record,
       route,
       thumbnail,
       closePromise,
       resolveClose,
       retirement: null,
-      routeScroll: { left: route.scroller.scrollLeft, top: route.scroller.scrollTop },
-      detailRect:
-        intent.cause === 'dismiss'
-          ? getHeroRectWithoutAncestorTransform(route.target, route.content)
-          : launchGeometry.from,
-      launchGeometry,
+      routeScroll,
+      detailRect,
     };
-    this.foreground = session;
-    /* The leaving detail lets go of input in the same task as the gallery gets it back, and both
-       wait for the flight to be running (`exposeGallery`): a shield takes the pointer at once,
-       while `inert` on the detail and the lift of the gallery's `inert` — each a restyle of a
-       whole subtree — land together under the moving picture. Done in one task, the overlay's
-       focus trap can never pull back a focus the user has just given the gallery. */
-    this.freezeClosingRoute(session, launchGeometry.plane);
-    this.setPhase('closing.flight', session, record.background);
-    void this.runClosing(session, plane);
-    return closePromise;
-  }
 
-  private async runClosing(session: ClosingSession, measuredPlane: HeroScrollPlane) {
-    const { route, thumbnail } = session;
-    if (session.retired || !this.owns(session)) {
-      session.launchGeometry?.continuity.release();
-      session.launchGeometry = null;
-      this.resolveClosing(session, 'handled');
-      return;
-    }
     try {
-      /* No frame waits here any more. The gallery's `inert` restyle that the close used to wait
-         two frames for is now deferred until this flight is running (`exposeGallery`), so the
-         flight launches in the task that asked for the close: a released finger hands straight
-         over to the flight instead of freezing the picture for two frames. */
-      const exposeFallback = window.setTimeout(() => this.exposeGallery(session), 250);
-      session.shared.add(() => window.clearTimeout(exposeFallback));
-      /* Synchronous to the launch on purpose: the phase published by `beginClosing` re-renders
-         the shell in a microtask, and every rect read below would otherwise force that commit's
-         style and layout in front of the flight (~30ms at 4× CPU). The reads themselves were
-         taken in `beginClosing`, ahead of its shield and phase writes, on the clean layout the
-         detail was already showing; they are re-read only if something ran in between. */
-      let measured = session.launchGeometry ?? null;
-      session.launchGeometry = null;
-      if (session.retired || !this.owns(session)) {
-        // Something ran in between: the reads taken before the close are no longer current.
-        measured?.continuity.release();
-        measured = null;
-        if (!(await this.guardClosing(session))) {
-          this.exposeGallery(session);
-          return;
-        }
-      }
-      const asset = session.snapshot.previewFrame;
-      if (!route.target?.isConnected || !thumbnail.isConnected || !asset) {
-        measured?.continuity.release();
-        await this.abandonToCollapse(session);
-        return;
-      }
-      const plane = measured?.plane ?? getGalleryScrollPlane() ?? measuredPlane;
-      const from = measured?.from ?? getHeroRect(route.target);
-      const to = measured?.to ?? getGalleryLandingRect(thumbnail);
-      const cardRadius = measured?.cardRadius ?? getHeroCornerRadius(thumbnail);
-      const host = measured?.host;
-
-      let scrollContinuity = measured?.continuity ?? null;
-      if (!scrollContinuity) {
-        scrollContinuity = new HeroScrollContinuity(plane.scroller);
-        scrollContinuity.addDeltaSource(route.scroller);
-        scrollContinuity.takeOverReturnInput(route.scroller);
-      }
-      session.scrollContinuity = scrollContinuity;
-
-      /* Read before the flight's DOM writes below (see `HeroMotionOptions.preread`). */
-      const background = getHeroBackgroundVisual();
-      const backgroundPivot =
-        background?.parentElement === plane.scroller ? plane.scrollTop + plane.viewportHeight / 2 : undefined;
-      /* The shared tracks' starting values, on the same layout: read inside the motion's build
-         they came after the flyer's `animate()` and the leases' writes, and each forced a style
-         recalc on the close's first frame. */
-      const choreography = session.intent.cause === 'dismiss' ? 'dismiss' : 'container';
-      const continueBackground = session.intent.backgroundMode === 'continue';
-      const opacities = readHeroOverlayOpacities(
-        { overlay: route.overlay, floatingBack: route.floatingBack, choreography },
-        'back',
-      );
-      const backgroundAmount = continueBackground && background ? readHeroBackgroundAmount(background) : undefined;
       const flight = createHeroFlight({
-        asset,
+        asset: liveAsset,
         treatment: thumbnail,
         treatmentRadius: cardRadius,
         plane,
@@ -3119,25 +2984,39 @@ export class HeroController {
         speed: releaseSpeedAlong(session.intent.releaseVelocity, from, to),
       });
 
-      /* The flyer's animation is ready once the compositor has it; one more frame and it has been
-         presented. The gallery restyle runs after that, underneath a moving flight. */
-      const flyer = flight.flyer.getAnimations()[0];
-      void (flyer?.ready ?? Promise.resolve())
+      this.foreground = session;
+      /* The leaving detail lets go of input in the same task as the gallery gets it back, and both
+         wait for the flight to be running (`exposeGallery`): a shield takes the pointer at once,
+         while `aria-hidden`/`pointer-events` on the detail and the lift of the gallery's `inert`
+         land together under the moving picture. */
+      this.freezeClosingRoute(session, plane);
+      this.setPhase('closing.flight', session, record.background);
+      this.scheduleExposeGallery(session, flight.flyer.getAnimations()[0]);
+      void this.finishClosing(session);
+      return closePromise;
+    } catch (error) {
+      this.foreground = session;
+      await this.failClosing(session, error);
+      return closePromise;
+    }
+  }
+
+  /**
+   * Release the gallery under the moving return flight once its first frame is presented,
+   * with a 250ms timer backstop so hidden tabs (where rAF suspends) never leave the shield up.
+   */
+  private scheduleExposeGallery(session: ClosingSession, flyer?: Animation) {
+    const exposeFallback = window.setTimeout(() => this.exposeGallery(session), 250);
+    session.shared.add(() => window.clearTimeout(exposeFallback));
+    if (flyer) {
+      void flyer.ready
         .then(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
         .then(
           () => this.exposeGallery(session),
           () => this.exposeGallery(session),
         );
-      session.viewportBaseline = {
-        destination: to,
-        planeWidth: plane.viewportWidth,
-        planeHeight: plane.viewportHeight,
-        scrollTop: plane.scrollTop,
-      };
-
-      await this.finishClosing(session);
-    } catch (error) {
-      await this.failClosing(session, error);
+    } else {
+      afterFirstFrame(() => this.exposeGallery(session));
     }
   }
 
@@ -3147,7 +3026,11 @@ export class HeroController {
       await session.motion?.landed;
       if (!(await this.guardClosing(session))) return;
 
-      if (!(await this.waitForInputTransfer(session))) {
+      // Only pay the input-transfer wait + confirmation frame when input actually occurred
+      // inside the wheel/touch quiet window; an already-quiet close proceeds immediately.
+      const needsInputTransfer = () => hasActiveHeroInput() || !isHeroInteractionQuietFor(HERO_INPUT_TRANSFER_QUIET_MS);
+
+      if (needsInputTransfer() && !(await this.waitForInputTransfer(session))) {
         if (session.retired) await this.ensureRetirement(session);
         return;
       }
@@ -3167,27 +3050,22 @@ export class HeroController {
         await this.reverseClosing(session);
         return;
       }
-      if (!(await this.waitForInputTransfer(session))) {
+      if (needsInputTransfer() && !(await this.waitForInputTransfer(session))) {
         if (session.retired) await this.ensureRetirement(session);
         return;
       }
 
       // Seal before cancelling the window, so the route cannot flash its resting full-page pose.
-      this.routes.seal(session.route, session.owner);
-      session.route.pull?.reset();
-      session.motion?.dispose();
-      session.motion = null;
-      this.retainReturnInput(session.scrollContinuity);
-      session.scrollContinuity = null;
-      session.shared.dispose();
-      session.visual.dispose();
-      this.clearBackgroundVisual();
+      this.teardownSession(session, {
+        sealRoute: session.owner,
+        resetPull: true,
+        preserveInput: true,
+      });
 
       this.foreground = null;
       this.currentSnapshot = null;
       this.detailRecord = session.record;
       this.setPhase('gallery-idle', null, null);
-      this.events.notify();
       this.resolveClosing(session, 'closed');
     } catch (error) {
       await this.failClosing(session, error);
@@ -3223,21 +3101,58 @@ export class HeroController {
     });
   }
 
+  /**
+   * Single deterministic session teardown shared across closing settlement, fallback collapse,
+   * reversal cleanup, retirement, abandonment, and pagehide/destroy so no path drifts and leaks.
+   */
+  private teardownSession(
+    session: HeroSession,
+    {
+      abort = false,
+      sealRoute,
+      resetPull = false,
+      preserveInput = false,
+      clearBackground = true,
+      resolveClose,
+    }: {
+      abort?: boolean;
+      sealRoute?: symbol | null;
+      resetPull?: boolean;
+      preserveInput?: boolean;
+      clearBackground?: boolean;
+      resolveClose?: ImageHeroCloseOutcome;
+    } = {},
+  ) {
+    if (abort) session.abort.abort();
+    if (session.kind === 'closing') {
+      if (sealRoute) this.routes.seal(session.route, sealRoute);
+      if (resetPull) session.route.pull?.reset();
+    }
+    session.motion?.dispose();
+    session.motion = null;
+    const continuity = session.scrollContinuity;
+    if (session.kind === 'opening') {
+      session.scrollBridge?.release({ preserveInput });
+    }
+    if (preserveInput) this.retainReturnInput(continuity);
+    else continuity?.release();
+    session.scrollContinuity = null;
+    session.shared.dispose();
+    session.visual.dispose();
+    if (clearBackground) this.clearBackgroundVisual();
+    if (session.kind === 'closing' && resolveClose) this.resolveClosing(session, resolveClose);
+  }
+
   /** Release an unusable flight or failed reopening before falling back to history navigation. */
   private async abandonToCollapse(session: ClosingSession) {
     if (this.foreground !== session) return;
     // No flight to run under: hand the gallery back now rather than after the collapse.
     this.exposeGallery(session);
-    session.abort.abort();
-    this.routes.seal(session.route, session.owner);
-    session.route.pull?.reset();
-    session.motion?.dispose();
-    session.motion = null;
-    session.scrollContinuity?.release();
-    session.scrollContinuity = null;
-    session.shared.dispose();
-    session.visual.dispose();
-    this.clearBackgroundVisual();
+    this.teardownSession(session, {
+      abort: true,
+      sealRoute: session.owner,
+      resetPull: true,
+    });
     this.foreground = null;
     const sequence = this.sessionSequence;
     const lifecycle = this.lifecycleAbort.signal;
@@ -3319,7 +3234,7 @@ export class HeroController {
         .catch((error) => this.failClosing(session, error));
     }
     this.setPhase('closing.flight', session, session.record.background);
-    afterFirstFrame(() => this.exposeGallery(session));
+    this.scheduleExposeGallery(session);
     void this.finishClosing(session);
     return session;
   }
@@ -3392,14 +3307,7 @@ export class HeroController {
       session.route = route;
     }
 
-    session.route.pull?.reset();
-    session.motion?.dispose();
-    session.motion = null;
-    session.scrollContinuity?.release();
-    session.scrollContinuity = null;
-    session.shared.dispose();
-    session.visual.dispose();
-    this.clearBackgroundVisual();
+    this.teardownSession(session, { resetPull: true });
     if (this.foreground === session) this.foreground = null;
     this.events.notify();
 
@@ -3410,7 +3318,7 @@ export class HeroController {
       this.currentSnapshot = session.record.snapshot;
       this.detailRecord = session.record;
       this.setPhase('detail-idle', null, session.record.background, session.record.imageId);
-      this.rememberBackgroundScroll();
+      this.backgroundScroll.remember();
       this.resolveClosing(session, 'restored');
       return;
     }
@@ -3458,12 +3366,7 @@ export class HeroController {
   }
 
   private finishRetiring(session: HeroSession) {
-    session.motion?.dispose();
-    session.motion = null;
-    session.scrollContinuity?.release();
-    session.scrollContinuity = null;
-    session.visual.dispose();
-    session.shared.dispose();
+    this.teardownSession(session, { clearBackground: false });
     if (this.retiring === session) this.retiring = null;
   }
 
@@ -3476,19 +3379,14 @@ export class HeroController {
   /** The location moved somewhere unrelated; drop the close without animating. */
   private abandonClosing(session: ClosingSession) {
     if (this.foreground !== session) return;
-    session.abort.abort();
-    session.motion?.dispose();
-    session.motion = null;
-    session.scrollContinuity?.release();
-    session.scrollContinuity = null;
-    session.shared.dispose();
-    session.visual.dispose();
-    session.route.pull?.reset();
-    this.routes.seal(session.route, this.routes.idleOwner);
+    this.teardownSession(session, {
+      abort: true,
+      sealRoute: this.routes.idleOwner,
+      resetPull: true,
+      resolveClose: 'handled',
+    });
     this.foreground = null;
     this.events.notify();
-    this.resolveClosing(session, 'handled');
-    this.clearBackgroundVisual();
     this.reconcileIdleLocation();
   }
 
@@ -3503,330 +3401,24 @@ export class HeroController {
   // Scroll bridging
   // -------------------------------------------------------------------------
 
-  /**
-   * Keep the Stage and the routed scroller in lockstep across the handoff, and
-   * grow the Stage to the real content height so a scroll started on the Stage
-   * does not hit a shorter bottom than the route it becomes.
-   */
   private bindOpeningScroll(session: OpeningSession, stage: HeroStageNodes) {
-    const sizeOwner = {};
     const continuity = session.scrollContinuity ?? new HeroScrollContinuity(stage.scroller);
     continuity.replacePeers(stage.scroller);
     session.scrollContinuity = continuity;
 
-    let targetScroller: HTMLElement | null = null;
-    let targetContent: HTMLElement | null = null;
-    let heightLease: DomLease | null = null;
-    /** The route following on the compositor, until the handoff commits it into a peer. */
-    let following: HeroScrollFollow | null = null;
-    let released = false;
-    const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => syncHeight(true));
-
-    const sync = () => {
-      if (released || !this.owns(session)) return;
-      continuity.sync();
-    };
-    const syncHeight = (fromObserver = false) => {
-      if (released || !this.owns(session) || !targetContent) return;
-      /* A ResizeObserver delivers after layout, so this frame's heights and boxes are already
-         there. Read in the scheduler's read phase instead, they forced the just-committed route's
-         style and layout (~11ms of forced layout inside the flush, traced on a bare `scrollHeight`
-         — see `handleViewportInvalidation` for the re-aim's own half).
-         Undefined means "measure it in the read phase". */
-      const measuredHeight = fromObserver ? (targetContent?.scrollHeight ?? 0) : undefined;
-      const measured = fromObserver && session.adoption ? this.measureViewportDestination(session) : undefined;
-      heroFrameScheduler.request(sizeOwner, {
-        read: () => measuredHeight ?? targetContent?.scrollHeight ?? 0,
-        write: (height) => {
-          if (released || !this.owns(session) || !targetContent || height <= 0) return;
-          const next = leaseInlineStyles(stage.content, { minHeight: `${Math.ceil(height)}px` });
-          const previous = heightLease;
-          heightLease = next;
-          previous?.release();
-          /* Same task as the new height: the follow maps the Stage's whole range, so its
-             keyframes must describe the range the compositor will scroll next frame. */
-          following?.refresh();
-          sync();
-          /* The route's content moved under a route already on screen (its record arrived,
-             the body mounted): if that moved its picture, the flyer re-aims at it. */
-          if (measured !== undefined) this.handleViewportInvalidation(measured);
-          else if (session.adoption) this.handleViewportInvalidation();
-        },
-      });
-    };
-
-    const bridge: OpeningScrollBridge = {
-      addTarget: (target, content) => {
-        if (released || targetScroller === target) return;
-        if (targetContent) resizeObserver?.unobserve(targetContent);
-        if (targetScroller) continuity.removePeer(targetScroller);
-        targetScroller = target;
-        targetContent = content ?? null;
-        if (targetContent) resizeObserver?.observe(targetContent);
-        continuity.addPeer(target);
-        syncHeight();
-        sync();
-      },
-      follow: (target, content, node, initial) => {
-        if (released) return null;
-        if (targetContent) resizeObserver?.unobserve(targetContent);
-        if (targetScroller) continuity.removePeer(targetScroller);
-        targetScroller = null;
-        targetContent = content;
-        following?.release();
-        following = followHeroScroll(stage.scroller, target, node, initial);
-        if (!following) {
-          targetContent = null;
-          return null;
-        }
-        const follow = following;
-        resizeObserver?.observe(content);
-        syncHeight();
-        return {
-          refresh: follow.refresh,
-          commit: (offsets) => {
-            follow.commit(offsets);
-            if (following === follow) following = null;
-          },
-          release: () => {
-            follow.release();
-            if (following !== follow) return;
-            following = null;
-            if (targetContent === content) {
-              resizeObserver?.unobserve(content);
-              targetContent = null;
-            }
-          },
-        };
-      },
-      sync,
-      own: (target, content, transferStageInput, initial) => {
-        if (released) return;
-        following?.release();
-        following = null;
-        if (targetContent && targetContent !== content) resizeObserver?.unobserve(targetContent);
-        targetScroller = target;
-        targetContent = content;
-        resizeObserver?.observe(content);
-        continuity.replacePeers(target, initial);
-        if (transferStageInput) {
-          continuity.addDeltaSource(stage.scroller);
-          continuity.takeOverReturnInput(stage.scroller);
-        }
-        syncHeight();
-      },
-      disown: () => {
-        if (released || !targetScroller) return;
-        const owner = targetScroller;
-        if (targetContent) resizeObserver?.unobserve(targetContent);
-        targetScroller = null;
-        targetContent = null;
-        stage.scroller.scrollTop = owner.scrollTop;
-        continuity.replacePeers(stage.scroller);
-      },
-      returnToGallery: (galleryScroller, priorSource) => {
-        if (released) return;
-        const outgoing = [stage.scroller, targetScroller, priorSource].filter((element): element is HTMLElement =>
-          Boolean(element && element !== galleryScroller),
-        );
-        continuity.replacePeers(galleryScroller);
-        // The browser may still be delivering a wheel stream to the old
-        // scroller; keep it as a delta source so that momentum is not lost.
-        outgoing.forEach((element) => {
-          continuity.addDeltaSource(element);
-          continuity.takeOverReturnInput(element);
-        });
-      },
-      release: ({ preserveInput = false } = {}) => {
-        if (released) return;
-        released = true;
-        heroFrameScheduler.cancel(sizeOwner);
-        resizeObserver?.disconnect();
-        following?.release();
-        following = null;
-        heightLease?.release();
-        heightLease = null;
-        targetScroller = null;
-        targetContent = null;
-        if (!preserveInput) continuity.release();
-        if (session.scrollContinuity === continuity) session.scrollContinuity = null;
+    const bridge = createOpeningScrollBridge({
+      stage,
+      continuity,
+      isOwned: () => this.owns(session),
+      hasAdoption: () => Boolean(session.adoption),
+      measureDestination: () => this.measureViewportDestination(session),
+      onTargetResize: (measured) => this.handleViewportInvalidation(measured),
+      onRelease: (releasedContinuity) => {
+        if (session.scrollContinuity === releasedContinuity) session.scrollContinuity = null;
         if (session.scrollBridge === bridge) session.scrollBridge = null;
       },
-    };
-
-    session.scrollBridge = bridge;
-  }
-
-  // -------------------------------------------------------------------------
-  // Detail <-> detail: the history half of a step
-  // -------------------------------------------------------------------------
-
-  private startStepSync() {
-    const abort = new AbortController();
-    this.detailStepAbort = abort;
-    const opened = this.createStepSyncGate(abort.signal);
-    const tracked: Promise<boolean> = opened
-      .then(() => this.runStepSync(abort.signal))
-      .catch((error) => {
-        console.error('[hero] detail step failed', error);
-        return false;
-      })
-      .then((synced) => {
-        if (this.detailStep === tracked) {
-          this.detailStep = null;
-          this.detailStepAbort = null;
-        }
-        this.settleStep();
-        this.events.notify();
-        return synced;
-      });
-    this.detailStep = tracked;
-    this.events.notify();
-    return tracked;
-  }
-
-  /**
-   * The gate in front of the history half (see `STEP_SYNC_IDLE_TIMEOUT_MS`): it opens two frames
-   * after the swap lands, in the next idle slice, or at once when something needs the URL to be
-   * right — a close measures against the ladder. A press that starts another swap before it
-   * opens simply leaves it for that swap's landing to re-arm.
-   */
-  private createStepSyncGate(signal: AbortSignal) {
-    return new Promise<void>((resolve) => {
-      let frame = 0;
-      let idle = 0;
-      const clear = () => {
-        if (frame) cancelAnimationFrame(frame);
-        if (idle && 'cancelIdleCallback' in window) window.cancelIdleCallback(idle);
-        frame = 0;
-        idle = 0;
-      };
-      const open = () => {
-        clear();
-        if (this.stepSyncGate === gate) this.stepSyncGate = null;
-        signal.removeEventListener('abort', open);
-        resolve();
-      };
-      const arm = () => {
-        clear();
-        frame = requestAnimationFrame(() => {
-          frame = requestAnimationFrame(() => {
-            frame = 0;
-            const settle = () => {
-              idle = 0;
-              if (!this.stepSwap) open();
-            };
-            if ('requestIdleCallback' in window) {
-              idle = window.requestIdleCallback(settle, { timeout: STEP_SYNC_IDLE_TIMEOUT_MS });
-            } else {
-              settle();
-            }
-          });
-        });
-      };
-      const gate = { arm, open };
-      this.stepSyncGate = gate;
-      signal.addEventListener('abort', open, { once: true });
-      // The swap may already have landed — motion off makes it a cut in the press's own task.
-      if (!this.stepSwap) arm();
     });
-  }
-
-  /**
-   * Rewrite the history until the URL names the latest target. A press during a pass only moves
-   * the target, and the loop picks it up when the pass lands, so a held arrow key costs one
-   * same-document traversal per picture actually reached rather than a queue of them.
-   */
-  private async runStepSync(signal: AbortSignal): Promise<boolean> {
-    /* Aborted is not failed: the user's own traversal overtook the rewrite, and it — not this
-       loop — decides what the viewer shows next (it is leaving, in practice). The detail keeps
-       its picture; only a rewrite that could not happen sends it back to the location's. */
-    for (;;) {
-      const target = this.stepTarget;
-      if (signal.aborted) return true;
-      if (!target) return true;
-      const from = normalizeHeroHref(window.location.href);
-      if (from !== target.detailHref) {
-        const record = this.detailRecord;
-        if (record && imageHeroHistory.isGuard(record)) {
-          /* The signal reaches the rewrite itself, not only this wait: abandoned by a traversal of
-             the user's, it writes nothing even if its own step onto the base has landed. */
-          const updated = await settleUnlessAborted(imageHeroHistory.retarget(record, target, signal), signal);
-          if (signal.aborted) return true;
-          if (!updated) {
-            await this.recoverFailedStep(record);
-            return false;
-          }
-          this.detailRecord = updated;
-        } else if (!record && !imageHeroHistory.currentMarker()) {
-          // A detail opened without a flight has no ladder: its entry is the router's own.
-          const replaced = await settleUnlessAborted(
-            imageHeroHistory.replaceUnownedDetail(target.detailHref, from, signal),
-            signal,
-          );
-          if (signal.aborted) return true;
-          if (!replaced) {
-            this.failStep();
-            return false;
-          }
-        } else {
-          // A ladder that is not standing on its guard — a traversal of the user's is in flight.
-          this.failStep();
-          return false;
-        }
-        this.rememberBackgroundScroll();
-      }
-      if (this.stepTarget === target) this.stepTarget = null;
-    }
-  }
-
-  /** The rewrite did not happen. Put the guard back if the step onto the base did, and let the
-   *  location say which picture the viewer shows. */
-  private async recoverFailedStep(record: HeroHistoryRecord) {
-    if (!imageHeroHistory.isGuard(record) && normalizeHeroHref(window.location.href) === record.detailHref) {
-      await this.restoreGuardStrict(record);
-    }
-    this.failStep();
-  }
-
-  /**
-   * The URL still names the picture the step left, so that is what the viewer shows: the swap
-   * still ahead is dropped rather than completed, and the detail — told by the step's `false` —
-   * returns to the location's picture.
-   */
-  private failStep() {
-    this.stepTarget = null;
-    this.stepSwap = null;
-    if (this.stepSwapTimer) window.clearTimeout(this.stepSwapTimer);
-    this.stepSwapTimer = 0;
-    this.reconcileIdleLocation();
-  }
-
-  /** Both halves of a step have landed: the settled view is re-derived from the location. */
-  private settleStep() {
-    if (this.detailStep || this.stepSwap || this.foreground) return;
-    this.reconcileIdleLocation();
-  }
-
-  /** Complete the detail's own swap now — the next thing measured must be the picture it lands on. */
-  private flushStepSwap() {
-    const swap = this.stepSwap;
-    if (!swap) return;
-    try {
-      swap.flush();
-    } catch {
-      // The detail unmounted mid-transition; there is nothing left to swap.
-    }
-    this.settleDetailStep(swap.imageId);
-  }
-
-  /** The user's own traversal overtook a step: theirs is the truth, and the step stops here. */
-  private abortDetailStep() {
-    this.detailStepAbort?.abort();
-    this.detailStepAbort = null;
-    this.detailStep = null;
-    this.stepTarget = null;
-    this.flushStepSwap();
+    session.scrollBridge = bridge;
   }
 
   // -------------------------------------------------------------------------
@@ -3834,6 +3426,8 @@ export class HeroController {
   // -------------------------------------------------------------------------
 
   private handleHistoryNavigation = (navigation: HeroHistoryNavigation) => {
+    // A history traversal supersedes any armed press so its hidden Stage never lingers.
+    this.disarmOpen();
     const foreground = this.foreground;
 
     if (foreground?.kind === 'opening') {
@@ -3875,18 +3469,19 @@ export class HeroController {
       // A timed-out traversal can land after its session finalized. Reconcile the
       // observable location rather than leaving a stale detail-idle runtime on
       // the gallery, which would poison the next rapid open.
-      if (navigation.late && !this.detailStep) this.reconcileIdleLocation();
+      if (navigation.late && !this.stepSync.promise) this.reconcileIdleLocation();
       return;
     }
     /* The picture on screen as the traversal arrived: a step's target from its press on. */
-    const onScreen = this.stepTarget?.imageId ?? (this.runtime.phase === 'detail-idle' ? this.runtime.imageId : null);
-    if (this.detailStep) {
+    const onScreen =
+      this.stepSync.targetImageId ?? (this.runtime.phase === 'detail-idle' ? this.runtime.imageId : null);
+    if (this.stepSync.promise) {
       /* The user's own traversal overtook a step whose ladder rewrite had not landed: the ladder
          still names the picture the step left, while the viewer shows its target. A Back closes
          the viewer as the ladder has it — without a flight, since nothing on screen is that
          picture — and the list still follows the viewer to the picture on screen. */
-      const shown = this.stepTarget?.imageId ?? null;
-      this.abortDetailStep();
+      const shown = this.stepSync.targetImageId;
+      this.stepSync.abort();
       if (
         shown !== null &&
         navigation.previous === 'guard' &&
@@ -3950,7 +3545,7 @@ export class HeroController {
       }
       // A detail with no ladder, re-entered from another route: its list remounts under it.
       if (DETAIL_PATHNAME.test(window.location.pathname)) {
-        this.scheduleBackgroundScrollRestore();
+        this.backgroundScroll.scheduleRestore();
       } else if (this.runtime.phase === 'detail-idle' && this.runtime.imageId !== null) {
         // Back out of such a viewer: the list follows it to the picture last on screen.
         void this.revealInList(this.runtime.imageId);
@@ -3980,7 +3575,7 @@ export class HeroController {
       /* Back from a route the viewer was left for (a tag, an artist): the viewer returns as it
          was, and so must the list under it, which the router remounts at whatever offset the
          scroller was left with (R12-017). Applied once that commit lands (`observeRoute`). */
-      this.scheduleBackgroundScrollRestore();
+      this.backgroundScroll.scheduleRestore();
       this.reconcileIdleLocation();
       return;
     }
@@ -3989,8 +3584,7 @@ export class HeroController {
 
   private replayHistoryOpen(navigation: HeroHistoryNavigation) {
     const record = navigation.record!;
-    const source =
-      findImageHeroThumbnail(record.imageId, record.snapshot.sourceKey) ?? findImageHeroThumbnail(record.imageId);
+    const source = findThumbnail(record.imageId, record.snapshot.sourceKey);
     /* A ladder a step rewrote may carry no frame (the list never painted that picture); the card
        being flown from has one now. */
     const kept = isHeroFrameAlive(record.snapshot.previewFrame) ? record.snapshot.previewFrame : null;
@@ -4024,10 +3618,10 @@ export class HeroController {
     void this.waitForRouterCommit(navigation.href).then((committed) => {
       if (!committed) return;
       const marker = imageHeroHistory.currentMarker();
-      if (this.foreground || this.detailStep || marker?.token !== record.token) return;
+      if (this.foreground || this.stepSync.promise || marker?.token !== record.token) return;
 
       const role = imageHeroHistory.currentRole();
-      const href = normalizeHeroHref(window.location.href);
+      const href = currentHeroHref();
       const galleryHref = normalizeHeroHref(backgroundHref(record.background));
       if (role === 'guard') {
         this.reconcileIdleLocation();
@@ -4050,7 +3644,7 @@ export class HeroController {
 
   private isRecordBackground(record: HeroHistoryRecord) {
     return (
-      normalizeHeroHref(window.location.href) === normalizeHeroHref(backgroundHref(record.background)) &&
+      currentHeroHref() === normalizeHeroHref(backgroundHref(record.background)) &&
       imageHeroHistory.currentMarker() === null
     );
   }
@@ -4063,7 +3657,7 @@ export class HeroController {
       !record ||
       record.imageId !== imageId ||
       normalizeHeroHref(marker.detailHref) !== record.detailHref ||
-      normalizeHeroHref(window.location.href) !== record.detailHref
+      currentHeroHref() !== record.detailHref
     ) {
       return null;
     }
@@ -4086,90 +3680,97 @@ export class HeroController {
     return (await imageHeroHistory.restoreGuard(record, current)) && current() && imageHeroHistory.isGuard(record);
   }
 
-  /** Derive phase purely from the observable location, with no session running. */
-  private reconcileIdleLocation() {
+  /**
+   * Derive phase purely from the observable location, with no session running.
+   * When `repairGuard` is false (last resort after a failed idle recovery), presents the
+   * location's detail as plain without re-entering `recovering`.
+   */
+  private reconcileIdleLocation(repairGuard = true, stage?: ImageHeroStageState) {
     const detailMatch = window.location.pathname.match(DETAIL_PATHNAME);
     if (!detailMatch) {
       this.detailRecord = null;
       this.currentSnapshot = null;
       this.routes.sealAllExcept(null);
-      this.setPhase('gallery-idle', null, null);
+      this.setPhase('gallery-idle', null, null, null, stage);
       return;
     }
 
     const activeId = Number(detailMatch[1]);
     const record = this.currentDetailRecord(activeId);
-    if (record?.imageId === activeId && !imageHeroHistory.isGuard(record)) {
+    if (repairGuard && record?.imageId === activeId && !imageHeroHistory.isGuard(record)) {
       // On a detail URL but without the guard entry: a transaction is still
       // reconciling, so do not present this as a settled detail view.
       this.detailRecord = record;
       this.currentSnapshot = record.snapshot;
       this.routes.sealAllExcept(null);
-      this.setPhase('recovering', null, record.background, activeId);
+      this.setPhase('recovering', null, record.background, activeId, stage);
       return;
     }
 
-    if (record?.imageId === activeId) {
+    if (repairGuard && record?.imageId === activeId) {
       this.detailRecord = record;
       this.currentSnapshot = record.snapshot;
     } else {
       this.detailRecord = null;
       this.currentSnapshot = null;
     }
-    const activeRoute = this.routes.findByImage(activeId, normalizeHeroHref(window.location.href));
+    const activeRoute = this.routes.findByImage(activeId, currentHeroHref());
     if (activeRoute) this.routes.reveal(activeRoute, activeRoute.sealOwner);
     this.routes.sealAllExcept(activeRoute);
-    this.setPhase('detail-idle', null, record?.background ?? null, activeId);
+    this.setPhase('detail-idle', null, record?.background ?? null, activeId, stage);
   }
 
   // -------------------------------------------------------------------------
   // Page lifecycle
   // -------------------------------------------------------------------------
 
-  private handlePageHide = () => {
+  /** Deterministically tear down every active session, timer, rAF, and lease (pagehide / destroy). */
+  private resetAllActiveState() {
+    this.disarmOpen();
+    this.cancelRevealFocus();
+    this.cancelReplayShieldTap();
+    this.backgroundScroll.dispose();
     this.releaseReturnedScroll();
     this.lifecycleAbort.abort();
     const foreground = this.foreground;
     if (foreground) {
-      foreground.abort.abort();
-      foreground.motion?.dispose();
-      if (foreground.kind === 'opening') foreground.scrollBridge?.release();
-      foreground.scrollContinuity?.release();
-      foreground.scrollContinuity = null;
-      foreground.shared.dispose();
-      foreground.visual.dispose();
-      if (foreground.kind === 'closing') this.resolveClosing(foreground, 'handled');
+      this.teardownSession(foreground, {
+        abort: true,
+        clearBackground: false,
+        resolveClose: 'handled',
+      });
     }
     if (this.retiring) this.disposeRetiring(this.retiring);
+    for (const retiringOpening of [...this.retiringOpenings]) {
+      this.retiringOpenings.delete(retiringOpening);
+      this.teardownSession(retiringOpening, { abort: true, clearBackground: false });
+    }
     this.retainedStageVisuals.forEach((visual) => visual.release());
     this.retainedStageVisuals.clear();
+    this.leavingLeases.forEach((lease) => lease.release());
+    this.leavingLeases.clear();
     for (const route of this.routes.values()) route.pull?.reset();
 
     this.foreground = null;
     this.stage = null;
-    this.detailStepAbort?.abort();
-    this.detailStepAbort = null;
-    this.stepSyncGate = null;
-    this.detailStep = null;
-    this.stepTarget = null;
-    this.stepSwap = null;
-    if (this.stepSwapTimer) window.clearTimeout(this.stepSwapTimer);
-    this.stepSwapTimer = 0;
+    this.stepSync.dispose();
     this.closePreparation = null;
     this.pendingOpen = null;
-    this.setStage('idle', null);
-    this.setPhase('gallery-idle', null, null);
-    this.events.notify();
+    this.setPhase('gallery-idle', null, null, null, EMPTY_STAGE);
     heroFrameScheduler.cancel(this.viewportFrameOwner);
     heroFrameScheduler.dispose();
     this.clearBackgroundVisual();
+  }
+
+  private handlePageHide = () => {
+    this.resetAllActiveState();
   };
 
   private handlePageShow = (event: PageTransitionEvent) => {
     if (!event.persisted) return;
     this.lifecycleAbort = new AbortController();
     initializeHeroInput();
-    this.observedHref = normalizeHeroHref(window.location.href);
+    this.observedHref = currentHeroHref();
     this.reconcileIdleLocation();
   };
 
@@ -4188,6 +3789,8 @@ export class HeroController {
     const session = this.foreground;
     if (!session?.motion) return;
     if (measured !== undefined) {
+      // Cancel any redundant scheduled measurement queued earlier in the same frame.
+      heroFrameScheduler.cancel(this.viewportFrameOwner);
       this.applyViewportMeasurement(session, measured);
       return;
     }
@@ -4274,101 +3877,11 @@ export class HeroController {
   }
 
   private findOpeningRoute(session: OpeningSession, requirePreview: boolean) {
-    return this.routes.findForSession(session.snapshot.image.id, normalizeHeroHref(session.intent.detailHref), {
+    return this.routes.findForSession(session.snapshot.image.id, session.record.detailHref, {
       floor: session.routeFloor,
       requirePreview,
       allowExisting: session.allowExistingRoute,
     });
-  }
-
-  /** The viewer's history entry, as the key for what the list under it looked like. */
-  private viewerEntryKey() {
-    const nav = (window as unknown as { navigation?: { currentEntry?: { key?: string } | null } }).navigation;
-    const key = nav?.currentEntry?.key;
-    if (key) return `entry:${key}`;
-    // Without the Navigation API: the ladder's token, or for a detail with none, its URL.
-    const marker = imageHeroHistory.currentMarker();
-    return `${marker?.token ?? 'plain'}:${normalizeHeroHref(window.location.href)}`;
-  }
-
-  /**
-   * The list under a settled viewer cannot move until the viewer closes (it is inert and
-   * covered), so its offset now is the one to return to if the user leaves the viewer for another
-   * route and comes back with Back — the router remounts the list then (R12-017).
-   */
-  private rememberBackgroundScroll() {
-    if (typeof window === 'undefined' || this.runtime.phase !== 'detail-idle') return;
-    if (!DETAIL_PATHNAME.test(window.location.pathname)) return;
-    const key = this.viewerEntryKey();
-    // Not put back yet: the stored value is the one that counts.
-    if (this.pendingBackgroundScroll?.key === key) return;
-    /* Read in the next idle slice, not now: this runs at a landing and after a step, when the
-       layout is dirty, and reading `scrollTop` there forced a layout of the whole page — the
-       gallery and the detail together, 77ms on a first open measured in development. The list
-       cannot move in between (the viewer covers it and it is inert), so the later read is the
-       same number at a fraction of the cost. */
-    this.cancelBackgroundScrollRead?.();
-    const read = () => {
-      this.cancelBackgroundScrollRead = null;
-      if (this.runtime.phase !== 'detail-idle' || this.viewerEntryKey() !== key) return;
-      if (this.pendingBackgroundScroll?.key === key) return;
-      const scroller = document.querySelector<HTMLElement>(HERO_BACKGROUND_SELECTOR);
-      if (!scroller) return;
-      this.backgroundScrolls.delete(key);
-      this.backgroundScrolls.set(key, scroller.scrollTop);
-      while (this.backgroundScrolls.size > MAX_BACKGROUND_SCROLLS) {
-        const oldest = this.backgroundScrolls.keys().next().value;
-        if (oldest === undefined) break;
-        this.backgroundScrolls.delete(oldest);
-      }
-    };
-    // Safari shipped `requestIdleCallback` late; a timer is the same promise with less care.
-    const idle = (window as { requestIdleCallback?: Window['requestIdleCallback'] }).requestIdleCallback;
-    if (idle) {
-      const handle = window.requestIdleCallback(read, {
-        timeout: BACKGROUND_SCROLL_READ_TIMEOUT_MS,
-      });
-      this.cancelBackgroundScrollRead = () => window.cancelIdleCallback(handle);
-    } else {
-      const handle = window.setTimeout(read, 50);
-      this.cancelBackgroundScrollRead = () => window.clearTimeout(handle);
-    }
-  }
-
-  private scheduleBackgroundScrollRestore() {
-    const key = this.viewerEntryKey();
-    const top = this.backgroundScrolls.get(key);
-    this.pendingBackgroundScroll = top === undefined ? null : { key, top };
-  }
-
-  /**
-   * After the commit that remounted the list: put it back where it stood. Frame by frame while
-   * the list is still shorter than that (a feed's cached pages paint over a commit or two), up
-   * to a bound — the list is covered and inert, so nothing else can be moving it.
-   */
-  private applyPendingBackgroundScroll() {
-    const pending = this.pendingBackgroundScroll;
-    if (!pending) return;
-    const scroller = document.querySelector<HTMLElement>(HERO_BACKGROUND_SELECTOR);
-    if (!scroller) {
-      this.pendingBackgroundScroll = null;
-      return;
-    }
-    const deadline = performance.now() + BACKGROUND_SCROLL_RESTORE_MS;
-    const apply = () => {
-      if (this.pendingBackgroundScroll !== pending) return;
-      if (this.runtime.phase !== 'detail-idle' || this.viewerEntryKey() !== pending.key) {
-        this.pendingBackgroundScroll = null;
-        return;
-      }
-      scroller.scrollTop = pending.top;
-      if (Math.abs(scroller.scrollTop - pending.top) <= 1 || performance.now() >= deadline) {
-        this.pendingBackgroundScroll = null;
-        return;
-      }
-      requestAnimationFrame(apply);
-    };
-    apply();
   }
 
   private clearBackgroundVisual() {
@@ -4467,17 +3980,20 @@ export class HeroController {
   private async waitForRouterCommit(expectedHref: string, signal?: AbortSignal) {
     const expected = normalizeHeroHref(expectedHref);
     const lifecycleSignal = this.lifecycleAbort.signal;
+    if (lifecycleSignal.aborted || signal?.aborted) return false;
+    // `observeRoute` fires from React's post-commit `useEffect`; if the location already
+    // committed before we entered, skip waiting for extra animation frames.
+    if (this.observedHref === expected) return true;
     const observed = await waitForSignal(this.events, {
       signal,
       timeout: HERO_ROUTE_TIMEOUT_MS,
       read: () => (lifecycleSignal.aborted ? false : this.observedHref === expected ? true : null),
     });
     if (observed !== true || lifecycleSignal.aborted) return false;
-    // Two frames: one for the commit, one for the resulting paint.
+    // One frame for the resulting paint after React's commit effect. Hidden tabs suspend rAF:
+    // a frame timeout while already committed is not a commit failure (matches waitForInputTransfer).
     const signals = signal ? [signal, lifecycleSignal] : [lifecycleSignal];
-    for (let frame = 0; frame < 2; frame += 1) {
-      if (!(await waitForFrame(signals, HERO_ROUTE_TIMEOUT_MS))) return false;
-    }
+    await waitForFrame(signals, HERO_ROUTE_TIMEOUT_MS);
     return !lifecycleSignal.aborted && !signal?.aborted && this.observedHref === expected;
   }
 
@@ -4486,24 +4002,18 @@ export class HeroController {
   // -------------------------------------------------------------------------
 
   /**
-   * Hand the gallery back to the shell once a close is on screen.
-   *
-   * Lifting `inert` restyles every card (1,450 elements, ~66ms on a desktop and several times that
-   * on a phone at 4× CPU). That restyle used to land in the very commit that started the close,
-   * so the flight had to wait two frames for it — the picture froze under a released finger for
-   * 120–250ms before it moved. The flight's tracks are transform and opacity on the compositor,
-   * which keeps producing frames while the main thread restyles: so the flight goes first, and
-   * the restyle runs underneath it.
-   */
-  /**
    * A tap the close's shield caught (`watchShieldTap`), delivered to the card under it once the
    * gallery takes input again: the card's own click then does what a tap there always does — the
    * picture flying home turns round (`requestOpen` → `reverseClosing`), another card opens. Only a
    * card is replayed; a tap anywhere else during those frames meant nothing.
    */
   private replayShieldTap(x: number, y: number) {
+    this.cancelReplayShieldTap();
     const deadline = performance.now() + 400;
     const attempt = () => {
+      this.replayShieldTapFrame = 0;
+      // Stop immediately if a new opening started or the viewer settled back to detail-idle.
+      if (this.foreground?.kind === 'opening' || this.runtime.phase === 'detail-idle') return;
       const hits = document.elementsFromPoint(x, y);
       let link: HTMLAnchorElement | null = null;
       for (const hit of hits) {
@@ -4516,9 +4026,14 @@ export class HeroController {
         return;
       }
       /* Still under the shield, or the gallery's `inert` not lifted yet: next frame. */
-      if (performance.now() < deadline) requestAnimationFrame(attempt);
+      if (performance.now() < deadline) this.replayShieldTapFrame = requestAnimationFrame(attempt);
     };
     attempt();
+  }
+
+  private cancelReplayShieldTap() {
+    if (this.replayShieldTapFrame) cancelAnimationFrame(this.replayShieldTapFrame);
+    this.replayShieldTapFrame = 0;
   }
 
   private exposeGallery(session: HeroSession) {
@@ -4528,17 +4043,12 @@ export class HeroController {
     this.syncLeaving();
   }
 
-  private setStage(phase: ImageHeroStageState['phase'], session: OpeningSession | null) {
-    this.updateRuntime({
-      stage: session ? { phase, snapshot: session.snapshot, sessionId: session.id } : EMPTY_STAGE,
-    });
-  }
-
   private setPhase(
     phase: HeroControllerPhase,
     session: HeroSession | null,
     background: ImageHeroBackgroundLocation | null,
     imageId = session?.snapshot.image.id ?? null,
+    stage?: ImageHeroStageState,
   ) {
     const direction = phase.startsWith('opening')
       ? 'forward'
@@ -4549,7 +4059,7 @@ export class HeroController {
             ? 'forward'
             : 'back'
           : null;
-    this.updateRuntime({
+    const patch: Partial<ImageHeroRuntimeState> = {
       phase,
       direction,
       sessionId: session?.id ?? null,
@@ -4557,7 +4067,9 @@ export class HeroController {
       background,
       // Only a close holds the gallery back, and only until its flight is running.
       galleryExposed: phase !== 'closing.flight',
-    });
+    };
+    if (stage !== undefined) patch.stage = stage;
+    this.updateRuntime(patch);
     if (typeof document !== 'undefined') {
       const root = document.documentElement;
       if (direction) root.dataset.imageHeroTransition = direction;
@@ -4591,12 +4103,11 @@ export class HeroController {
    * other; with none running there is nobody to steal from.
    */
   private settleDetailSurface() {
-    if (this.foreground || this.detailStep || this.stepSwap) return;
+    if (this.foreground || this.stepSync.isBusy) return;
     const imageId = this.runtime.imageId;
     if (imageId === null) return;
-    const href = normalizeHeroHref(window.location.href);
     if (!DETAIL_PATHNAME.test(window.location.pathname)) return;
-    const route = this.routes.findByImage(imageId, href);
+    const route = this.routes.findByImage(imageId, currentHeroHref());
     if (!route) return; // Not mounted yet: `registerRoute` leaves it unsealed in `detail-idle`.
     this.routes.reveal(route, null);
     this.routes.sealAllExcept(route);
@@ -4618,14 +4129,14 @@ export class HeroController {
       const stable = await imageHeroHistory.waitForStable();
       /* A frame for the router: the traversal that put us here may still be committing. */
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      if (this.foreground || this.detailStep || this.runtime.phase !== 'recovering') return;
+      if (this.foreground || this.stepSync.promise || this.runtime.phase !== 'recovering') return;
       /* **Never wait for stability twice.** A queue that timed out once (a `go` whose popstate
          never came) used to end the recovery here, and nothing else ever starts one: the screen
          stayed `recovering` for good — every later tap queued behind it, so opens and closes
          simply stopped animating (stress run: fast tap/Esc on one picture). Unstable after the
          wait, the location is the only truth left: present it below, repairing nothing. */
       if (!stable) {
-        this.reconcileFromLocation();
+        this.reconcileIdleLocation(false);
         return;
       }
       const match = window.location.pathname.match(DETAIL_PATHNAME);
@@ -4646,12 +4157,12 @@ export class HeroController {
         this.detailRecord = record;
         this.currentSnapshot = record.snapshot;
         this.setPhase('detail-idle', null, record.background, record.imageId);
-        this.rememberBackgroundScroll();
+        this.backgroundScroll.remember();
         return;
       }
       if (this.foreground || this.runtime.phase !== 'recovering') return;
       /* The ladder could not be repaired: present what the location shows, as a plain detail. */
-      this.reconcileFromLocation();
+      this.reconcileIdleLocation(false);
     })();
     this.idleRecovery = run;
     void run.finally(() => {
@@ -4660,34 +4171,10 @@ export class HeroController {
     });
   }
 
-  /**
-   * Settle on whatever the address bar shows, without touching history: the list, or that
-   * picture as a plain detail (its background kept when a record still knows it). The last
-   * resort of a recovery whose ladder cannot be repaired.
-   */
-  private reconcileFromLocation() {
-    const match = window.location.pathname.match(DETAIL_PATHNAME);
-    if (!match) {
-      this.detailRecord = null;
-      this.currentSnapshot = null;
-      this.routes.sealAllExcept(null);
-      this.setPhase('gallery-idle', null, null);
-      return;
-    }
-    const activeId = Number(match[1]);
-    const record = this.currentDetailRecord(activeId);
-    this.detailRecord = null;
-    this.currentSnapshot = null;
-    const activeRoute = this.routes.findByImage(activeId, normalizeHeroHref(window.location.href));
-    if (activeRoute) this.routes.reveal(activeRoute, activeRoute.sealOwner);
-    this.routes.sealAllExcept(activeRoute);
-    this.setPhase('detail-idle', null, record?.background ?? null, activeId);
-  }
-
   /** A tap queued while the screen was unsettled, once nothing is running any more. */
   private drainPendingOpen() {
     const pending = this.pendingOpen;
-    if (!pending || this.foreground || this.detailStep) return;
+    if (!pending || this.foreground || this.stepSync.promise) return;
     if (this.runtime.phase !== 'gallery-idle') return;
     this.pendingOpen = null;
     if (pending.source.isConnected) this.startOpening(pending);
@@ -4703,11 +4190,13 @@ export class HeroController {
    */
   private syncLeaving() {
     if (typeof document === 'undefined') return;
-    const wanted = new Set<HTMLElement>();
     /* A close marks its surfaces once its flight runs (`exposeGallery`): the marker's
        leaving rule used to restyle the whole leaving detail (~230 nodes, 16–34ms at
        4× CPU), and the close shield already holds the pointer until then. */
-    if (this.runtime.direction === 'back' && this.runtime.galleryExposed) {
+    const active = this.runtime.direction === 'back' && this.runtime.galleryExposed;
+    if (!active && this.leavingLeases.size === 0) return;
+    const wanted = new Set<HTMLElement>();
+    if (active) {
       if (this.stage) wanted.add(this.stage.nodes.overlay);
       for (const route of this.routes.values()) {
         wanted.add(route.overlay);
@@ -4755,26 +4244,6 @@ if (typeof window !== 'undefined' && (globalThis as { __HERO_PROBE__?: boolean }
   });
 }
 bindImageHeroEngine(imageHeroController);
-
-let trackedViewport: { width: number; height: number } | null = null;
-
-/**
- * `innerWidth`/`innerHeight` as of the last `resize`. Read live, they bring style and layout up
- * to date first, and the click compares them (`takePreparedFlight`) right after the open has
- * dirtied both: a forced pass inside the tap (~5ms of a 4×-throttled tap, profiled) that the
- * frame redid after the flight's own writes. A resize is what changes them, and it is
- * dispatched before any frame shows the new size.
- */
-function trackedViewportSize() {
-  if (!trackedViewport) {
-    const read = () => {
-      trackedViewport = { width: window.innerWidth, height: window.innerHeight };
-    };
-    read();
-    window.addEventListener('resize', read, { passive: true });
-  }
-  return trackedViewport!;
-}
 
 /** Run `task` in the first task after the next frame has been produced. */
 function afterFirstFrame(task: () => void) {

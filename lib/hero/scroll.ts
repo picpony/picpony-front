@@ -1,6 +1,6 @@
 'use client';
 
-import { noteHeroInteraction } from './input';
+import { noteHeroInteraction, readHeroScrollInput } from './input';
 import { heroFrameScheduler } from './scheduler';
 import { takeOverHeroReturnInput, type HeroReturnInput } from './returnInput';
 import { clamp } from '@/lib/utils';
@@ -22,11 +22,17 @@ type DeltaListener = ScrollListener & {
   top: number;
   suppressScrollUntil: number;
   wheelListener: (event: WheelEvent) => void;
+  lineHeight: number | null;
+  pageHeight: number | null;
+};
+
+type InputSource = {
+  element: HTMLElement;
   lineHeight: number;
   pageHeight: number;
 };
 
-type InputSource = Pick<DeltaListener, 'element' | 'lineHeight' | 'pageHeight'>;
+type DeltaSourceInitial = Partial<Pick<InputSource, 'lineHeight' | 'pageHeight'>> & Partial<HeroScrollOffset>;
 
 type ResidualMeasurement = {
   target: HTMLElement;
@@ -54,6 +60,8 @@ export class HeroScrollContinuity {
   private readonly residualFrameOwner = {};
   private pendingResidualLeft = 0;
   private pendingResidualTop = 0;
+  private residualCurrentLeft: number | null = null;
+  private residualCurrentTop: number | null = null;
   private residualTargetLeft: number | null = null;
   private residualTargetTop: number | null = null;
   private residualSampleAt = 0;
@@ -91,15 +99,37 @@ export class HeroScrollContinuity {
     return this.returnManaged;
   }
 
+  private resolveLineHeight(state: DeltaListener) {
+    if (state.lineHeight !== null) return state.lineHeight;
+    const computed = state.element.isConnected ? Number.parseFloat(getComputedStyle(state.element).lineHeight) : NaN;
+    state.lineHeight = Number.isFinite(computed) ? computed : 16;
+    return state.lineHeight;
+  }
+
+  private resolvePageHeight(state: DeltaListener) {
+    if (state.pageHeight !== null) return state.pageHeight;
+    state.pageHeight = state.element.isConnected ? Math.max(1, state.element.clientHeight) : 1;
+    return state.pageHeight;
+  }
+
   takeOverReturnInput(source: HTMLElement) {
     if (this.released || this.returnInput || !this.primary) return;
     const dimensions = this.deltaSources.get(source);
     if (!dimensions) return;
+    // Check for an active native stream BEFORE resolving lineHeight/pageHeight: 99% of closes
+    // have no wheel stream to take over, so we avoid forcing getComputedStyle/clientHeight.
+    const snapshot = typeof readHeroScrollInput === 'function' ? readHeroScrollInput() : null;
+    const inside = (target: EventTarget | null) => target instanceof Node && source.contains(target);
+    const hasTouch = Boolean(snapshot && snapshot.touches.length === 1 && inside(snapshot.touches[0].target));
+    const hasWheel = Boolean(snapshot && snapshot.touches.length === 0 && inside(snapshot.wheel?.target ?? null));
+    if (snapshot && !hasTouch && !hasWheel) return;
+    const lineHeight = hasWheel || !snapshot ? this.resolveLineHeight(dimensions) : (dimensions.lineHeight ?? 16);
+    const pageHeight = hasWheel || !snapshot ? this.resolvePageHeight(dimensions) : (dimensions.pageHeight ?? 1);
     const input = takeOverHeroReturnInput({
       source,
       destination: this.primary,
-      lineHeight: dimensions.lineHeight,
-      pageHeight: dimensions.pageHeight,
+      lineHeight,
+      pageHeight,
       onWheel: (left, top) => this.queueWheelResidual(left, top),
       onTouch: (left, top) => {
         this.pendingTouchLeft += left;
@@ -117,7 +147,7 @@ export class HeroScrollContinuity {
     });
     this.returnInput = input;
     if (input) {
-      this.inputSource = dimensions;
+      this.inputSource = { element: dimensions.element, lineHeight, pageHeight };
       this.returnManaged = true;
       this.clearDeltaSources();
     }
@@ -241,25 +271,22 @@ export class HeroScrollContinuity {
     }
   }
 
-  addDeltaSource(element: HTMLElement, initial?: Pick<InputSource, 'lineHeight' | 'pageHeight'>) {
+  addDeltaSource(element: HTMLElement, initial?: DeltaSourceInitial) {
     if (this.released || this.returnInput || this.peers.has(element) || this.deltaSources.has(element)) return;
-    const computedLineHeight = initial?.lineHeight ?? Number.parseFloat(getComputedStyle(element).lineHeight);
-    const lineHeight = Number.isFinite(computedLineHeight) ? computedLineHeight : 16;
-    const pageHeight = initial?.pageHeight ?? Math.max(1, element.clientHeight);
     const state: DeltaListener = {
       element,
-      left: element.scrollLeft,
-      top: element.scrollTop,
+      left: initial?.left ?? element.scrollLeft,
+      top: initial?.top ?? element.scrollTop,
       suppressScrollUntil: 0,
-      lineHeight,
-      pageHeight,
+      lineHeight: initial?.lineHeight ?? null,
+      pageHeight: initial?.pageHeight ?? null,
       wheelListener: (event) => {
         if (this.released || event.ctrlKey) return;
         const unit =
           event.deltaMode === WheelEvent.DOM_DELTA_LINE
-            ? lineHeight
+            ? this.resolveLineHeight(state)
             : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-              ? pageHeight
+              ? this.resolvePageHeight(state)
               : 1;
         // A wheel stream may remain latched to the outgoing scroller after it
         // stops owning the screen. Claim only that stale receiver and carry its
@@ -364,13 +391,18 @@ export class HeroScrollContinuity {
   }
 
   private writePosition(element: HTMLElement, left: number, top: number) {
-    if (Math.abs(element.scrollLeft - left) >= SCROLL_EPSILON_PX) {
+    const currentLeft = element.scrollLeft;
+    const currentTop = element.scrollTop;
+    let wrote = false;
+    if (Math.abs(currentLeft - left) >= SCROLL_EPSILON_PX) {
       element.scrollLeft = Math.max(0, left);
+      wrote = true;
     }
-    if (Math.abs(element.scrollTop - top) >= SCROLL_EPSILON_PX) {
+    if (Math.abs(currentTop - top) >= SCROLL_EPSILON_PX) {
       element.scrollTop = Math.max(0, top);
+      wrote = true;
     }
-    this.recordWrite(element);
+    this.recordWrite(element, wrote ? undefined : { left: currentLeft, top: currentTop });
   }
 
   /**
@@ -472,8 +504,13 @@ export class HeroScrollContinuity {
       return;
     }
 
-    const startLeft = this.residualTargetLeft ?? measurement.left;
-    const startTop = this.residualTargetTop ?? measurement.top;
+    // Interpolate from a continuous floating-point cursor rather than DOM-read `measurement`:
+    // integer-quantized 1x-DPR scrollTop values would otherwise round a sub-0.5px step back
+    // to `measurement` every frame and spin rAF forever.
+    const currentLeft = this.residualCurrentLeft ?? measurement.left;
+    const currentTop = this.residualCurrentTop ?? measurement.top;
+    const startLeft = this.residualTargetLeft ?? currentLeft;
+    const startTop = this.residualTargetTop ?? currentTop;
     this.residualTargetLeft = clamp(
       startLeft + this.pendingResidualLeft + this.wheelRemainderLeft,
       0,
@@ -488,8 +525,8 @@ export class HeroScrollContinuity {
     const elapsed = clamp(measurement.at - (this.residualSampleAt || measurement.at), 1, 48);
     this.residualSampleAt = measurement.at;
     const amount = 1 - Math.exp(-elapsed / WHEEL_RESIDUAL_RESPONSE_MS);
-    let nextLeft = measurement.left + (this.residualTargetLeft - measurement.left) * amount;
-    let nextTop = measurement.top + (this.residualTargetTop - measurement.top) * amount;
+    let nextLeft = currentLeft + (this.residualTargetLeft - currentLeft) * amount;
+    let nextTop = currentTop + (this.residualTargetTop - currentTop) * amount;
 
     if (Math.abs(this.residualTargetLeft - nextLeft) < SCROLL_EPSILON_PX) {
       nextLeft = this.residualTargetLeft;
@@ -497,6 +534,8 @@ export class HeroScrollContinuity {
     if (Math.abs(this.residualTargetTop - nextTop) < SCROLL_EPSILON_PX) {
       nextTop = this.residualTargetTop;
     }
+    this.residualCurrentLeft = nextLeft;
+    this.residualCurrentTop = nextTop;
 
     this.writeResidual(measurement, nextLeft, nextTop);
 
@@ -521,21 +560,27 @@ export class HeroScrollContinuity {
   }
 
   private writeResidual(measurement: ResidualMeasurement, nextLeft: number, nextTop: number) {
+    let primaryWrote = false;
     if (Math.abs(nextLeft - measurement.left) >= SCROLL_EPSILON_PX) {
       measurement.target.scrollLeft = nextLeft;
+      primaryWrote = true;
     }
     if (Math.abs(nextTop - measurement.top) >= SCROLL_EPSILON_PX) {
       measurement.target.scrollTop = nextTop;
+      primaryWrote = true;
     }
-    // Attribute this frame's write, or the resulting scroll event reads as the
-    // user taking over and cuts the residual short.
-    this.recordWrite(measurement.target);
+    const otherPeers: HTMLElement[] = [];
     this.peers.forEach(({ element }) => {
       if (element === measurement.target || !element.isConnected) return;
-      element.scrollLeft = nextLeft;
-      element.scrollTop = nextTop;
-      this.recordWrite(element);
+      otherPeers.push(element);
+      const prev = this.written.get(element);
+      if (!prev || Math.abs(nextLeft - prev.left) >= SCROLL_EPSILON_PX) element.scrollLeft = nextLeft;
+      if (!prev || Math.abs(nextTop - prev.top) >= SCROLL_EPSILON_PX) element.scrollTop = nextTop;
     });
+    // Attribute this frame's write, or the resulting scroll event reads as the
+    // user taking over and cuts the residual short.
+    this.recordWrite(measurement.target, primaryWrote ? undefined : { left: measurement.left, top: measurement.top });
+    for (const element of otherPeers) this.recordWrite(element);
   }
 
   private hasWheelResidual() {
@@ -556,6 +601,8 @@ export class HeroScrollContinuity {
     this.pendingTouchTop = 0;
     this.touchTargetLeft = null;
     this.touchTargetTop = null;
+    this.residualCurrentLeft = null;
+    this.residualCurrentTop = null;
     this.residualTargetLeft = null;
     this.residualTargetTop = null;
     this.residualSampleAt = 0;

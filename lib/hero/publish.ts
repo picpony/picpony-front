@@ -1,6 +1,7 @@
 'use client';
 
 import { imageHeroController } from './controller';
+import { subscribeImageHeroRuntime } from './runtime';
 
 /**
  * Bounded idle wait. Long enough to yield a slice to an in-progress gesture,
@@ -47,17 +48,23 @@ export function publishWhenHeroSettled(callback: () => void, { idle = true, canP
     idleCallback = 0;
     if (cancelled || fired || blocked()) return;
     fired = true;
-    releaseRuntime();
+    stopRuntime();
     document.removeEventListener('visibilitychange', schedule);
     callback();
   };
 
   function schedule() {
-    clearScheduled();
-    if (cancelled || fired || blocked()) return;
+    if (cancelled || fired) return;
+    if (blocked()) {
+      clearScheduled();
+      return;
+    }
+    // Already counting down while unblocked: do not reset on unrelated phase updates.
+    if (firstFrame || secondFrame || idleCallback) return;
     // Two frames: let the transition's own frame commit and paint first.
     firstFrame = requestAnimationFrame(() => {
       firstFrame = 0;
+      if (cancelled || fired || blocked()) return;
       secondFrame = requestAnimationFrame(() => {
         secondFrame = 0;
         if (cancelled || fired || blocked()) return;
@@ -70,21 +77,14 @@ export function publishWhenHeroSettled(callback: () => void, { idle = true, canP
     });
   }
 
-  const stopRuntime = imageHeroController.subscribeRuntime(schedule);
-  /* A route shown early (the open's adoption) is not a runtime change, and it is exactly what a
-     gate asking `isImageHeroDetailSurfaceLive` waits for. */
-  const stopSurface = imageHeroController.subscribeSurface(schedule);
-  const releaseRuntime = () => {
-    stopRuntime();
-    stopSurface();
-  };
+  const stopRuntime = subscribeImageHeroRuntime(schedule);
   document.addEventListener('visibilitychange', schedule);
   schedule();
 
   return () => {
     cancelled = true;
     clearScheduled();
-    releaseRuntime();
+    stopRuntime();
     document.removeEventListener('visibilitychange', schedule);
   };
 }

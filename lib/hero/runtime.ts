@@ -33,16 +33,27 @@ export const INITIAL_HERO_RUNTIME: ImageHeroRuntimeState = {
 };
 
 let runtime = INITIAL_HERO_RUNTIME;
-const listeners = new Set<() => void>();
+const runtimeListeners = new Set<() => void>();
+const stageListeners = new Set<() => void>();
+
+function notifyListeners(set: Set<() => void>) {
+  set.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // Runtime subscriptions are external; one throwing must not starve the rest.
+    }
+  });
+}
 
 export function getImageHeroRuntime() {
   return runtime;
 }
 
 export function subscribeImageHeroRuntime(listener: () => void) {
-  listeners.add(listener);
+  runtimeListeners.add(listener);
   return () => {
-    listeners.delete(listener);
+    runtimeListeners.delete(listener);
   };
 }
 
@@ -50,18 +61,33 @@ export function getImageHeroStage() {
   return runtime.stage;
 }
 
-export const subscribeImageHeroStage = subscribeImageHeroRuntime;
+export function subscribeImageHeroStage(listener: () => void) {
+  stageListeners.add(listener);
+  return () => {
+    stageListeners.delete(listener);
+  };
+}
 
-/** Engine only: replace the published state and tell every subscriber. */
+/**
+ * Engine only: replace the published state atomically and notify only the
+ * subscriber sets whose slice actually changed. Stage-only arm/disarm writes
+ * never wake shell/detail runtime listeners, and phase/exposure changes never
+ * wake `HeroStage`.
+ */
 export function publishImageHeroRuntime(next: ImageHeroRuntimeState) {
+  const prev = runtime;
+  const stageChanged = prev.stage !== next.stage;
+  const runtimeChanged =
+    prev.phase !== next.phase ||
+    prev.direction !== next.direction ||
+    prev.sessionId !== next.sessionId ||
+    prev.imageId !== next.imageId ||
+    prev.background !== next.background ||
+    prev.galleryExposed !== next.galleryExposed;
+  if (!stageChanged && !runtimeChanged) return;
   runtime = next;
-  listeners.forEach((listener) => {
-    try {
-      listener();
-    } catch {
-      // Runtime subscriptions are external; one throwing must not starve the rest.
-    }
-  });
+  if (stageChanged) notifyListeners(stageListeners);
+  if (runtimeChanged) notifyListeners(runtimeListeners);
 }
 
 /** What the engine exposes to the shell. */

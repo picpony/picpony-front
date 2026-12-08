@@ -20,11 +20,7 @@ type StableHistoryRole = 'base' | 'guard';
 type HistoryRole = 'provisional' | StableHistoryRole;
 type HistoryPosition = 'background' | HistoryRole | 'unknown';
 
-/**
- * Normalized marker. Older deployments wrote a `version: 1` shape with `kind`
- * instead of `role`; it is translated on read so the protocol below only ever
- * deals with one form.
- */
+/** Normalized v2 Hero history marker stored in `history.state`. */
 export type HeroMarker = {
   token: string;
   role: HistoryRole;
@@ -77,17 +73,23 @@ type PopWaiter = {
  * parked the app in `recovering` for four seconds). A task posted during the dispatch runs after
  * it, so whatever the continuation does is ordered after the RESTORE, never under it.
  */
+let dispatchChannel: MessageChannel | null = null;
+const dispatchQueue: Array<() => void> = [];
+
 function afterDispatch(task: () => void) {
   if (typeof MessageChannel === 'undefined') {
     window.setTimeout(task, 0);
     return;
   }
-  const channel = new MessageChannel();
-  channel.port1.onmessage = () => {
-    channel.port1.close();
-    task();
-  };
-  channel.port2.postMessage(null);
+  if (!dispatchChannel) {
+    dispatchChannel = new MessageChannel();
+    dispatchChannel.port1.onmessage = () => {
+      const pending = dispatchQueue.splice(0);
+      for (const run of pending) run();
+    };
+  }
+  dispatchQueue.push(task);
+  if (dispatchQueue.length === 1) dispatchChannel.port2.postMessage(null);
 }
 
 type LatePopWaiter = {
@@ -96,14 +98,36 @@ type LatePopWaiter = {
   expiresAt: number;
 };
 
+/** ASCII root-relative path (+ optional non-empty query) without dots, fragments or double slashes. */
+const SIMPLE_RELATIVE_HREF = /^\/(?:[A-Za-z0-9_\-~:@!$&'()*+,;=]|\/(?!\/))*(?:\?[A-Za-z0-9_\-~:@!$&'()*+,;=/?-]+)?$/;
+
+function trimTrailingSlashes(pathname: string) {
+  return pathname.length > 1 ? pathname.replace(/\/+$/, '') || '/' : pathname;
+}
+
 function normalizeHref(href: string) {
+  if (
+    href.length > 0 &&
+    href.charCodeAt(0) === 47 /* '/' */ &&
+    href.charCodeAt(1) !== 47 &&
+    SIMPLE_RELATIVE_HREF.test(href)
+  ) {
+    const queryIndex = href.indexOf('?');
+    if (queryIndex === -1) return trimTrailingSlashes(href);
+    return `${trimTrailingSlashes(href.slice(0, queryIndex))}${href.slice(queryIndex)}`;
+  }
   try {
     const url = new URL(href, window.location.href);
-    const pathname = url.pathname.replace(/\/+$/, '') || '/';
-    return `${pathname}${url.search}`;
+    return `${trimTrailingSlashes(url.pathname)}${url.search}`;
   } catch {
     return href;
   }
+}
+
+export function currentHeroHref() {
+  const { pathname, search } = window.location;
+  const trimmed = trimTrailingSlashes(pathname);
+  return search ? `${trimmed}${search}` : trimmed;
 }
 
 export function normalizeHeroHref(href: string) {
@@ -239,7 +263,6 @@ class HeroHistoryDriver {
   private listener: ((navigation: HeroHistoryNavigation) => void) | null = null;
   private position: HistoryPosition = 'unknown';
   private records = new Map<string, HeroHistoryRecord>();
-  private activeRecord: HeroHistoryRecord | null = null;
   private waiters = new Set<PopWaiter>();
   /** Traversals that timed out but may still arrive. */
   private lateWaiters = new Set<LatePopWaiter>();
@@ -272,11 +295,6 @@ class HeroHistoryDriver {
     return this.currentMarker()?.role ?? null;
   }
 
-  currentRecord() {
-    const marker = this.currentMarker();
-    return marker ? this.recordForToken(marker.token) : this.activeRecord;
-  }
-
   recordForToken(token: string) {
     return this.records.get(token) ?? null;
   }
@@ -287,7 +305,7 @@ class HeroHistoryDriver {
       marker &&
       marker.token === record.token &&
       marker.role === 'guard' &&
-      normalizeHref(window.location.href) === record.detailHref &&
+      currentHeroHref() === record.detailHref &&
       !this.hasLateTraversal(),
     );
   }
@@ -311,14 +329,12 @@ class HeroHistoryDriver {
 
   remember(record: HeroHistoryRecord) {
     this.records.set(record.token, record);
-    this.activeRecord = record;
     this.trimRecords(record.token);
   }
 
   forget(record: HeroHistoryRecord) {
     this.records.delete(record.token);
     this.provisionalTokens.delete(record.token);
-    if (this.activeRecord?.token === record.token) this.activeRecord = null;
   }
 
   /**
@@ -328,7 +344,7 @@ class HeroHistoryDriver {
   claim(record: HeroHistoryRecord) {
     if (!this.isStableForWrite()) return false;
     const expected = normalizeHref(`${record.background.pathname}${record.background.search}`);
-    if (normalizeHref(window.location.href) !== expected) return false;
+    if (currentHeroHref() !== expected) return false;
 
     const current = this.currentMarker();
     const reuseCurrent = current?.role === 'provisional' || (!current && this.position === 'provisional');
@@ -353,7 +369,6 @@ class HeroHistoryDriver {
       return false;
     }
     this.records.set(record.token, record);
-    this.activeRecord = record;
     this.provisionalTokens.add(record.token);
     this.position = 'provisional';
     this.trimRecords(record.token);
@@ -363,7 +378,7 @@ class HeroHistoryDriver {
   /** Convert the committed detail entry into the base/guard pair. */
   install(record: HeroHistoryRecord) {
     if (!this.isStableForWrite()) return false;
-    if (normalizeHref(window.location.href) !== record.detailHref) return false;
+    if (currentHeroHref() !== record.detailHref) return false;
     const current = this.currentMarker();
     if (current && current.token !== record.token) return false;
     if (current?.role === 'guard') return true;
@@ -376,7 +391,6 @@ class HeroHistoryDriver {
     if (!this.isGuard(record)) return false;
     this.records.set(record.token, record);
     this.provisionalTokens.delete(record.token);
-    this.activeRecord = record;
     this.position = 'guard';
     this.trimRecords(record.token);
     return true;
@@ -387,7 +401,7 @@ class HeroHistoryDriver {
     return this.enqueue(false, async () => {
       if (!current()) return false;
       const expectedHref = normalizeHref(`${record.background.pathname}${record.background.search}`);
-      const currentHref = normalizeHref(window.location.href);
+      const currentHref = currentHeroHref();
       const marker = this.currentMarker();
       const ownsUnmarkedProvisional =
         !marker && this.position === 'provisional' && this.provisionalTokens.has(record.token);
@@ -419,8 +433,7 @@ class HeroHistoryDriver {
         (marker, href) => href === expectedHref && !marker,
         record.token,
       );
-      const landed =
-        current() && confirmed && !this.currentMarker() && normalizeHref(window.location.href) === expectedHref;
+      const landed = current() && confirmed && !this.currentMarker() && currentHeroHref() === expectedHref;
       if (landed) this.position = 'background';
       return landed;
     });
@@ -435,14 +448,13 @@ class HeroHistoryDriver {
     return this.enqueue(false, async () => {
       if (!current()) return false;
       const expected = normalizeHref(`${background.pathname}${background.search}`);
-      if (normalizeHref(window.location.href) === expected) {
+      if (currentHeroHref() === expected) {
         this.position = 'background';
         return true;
       }
       if (this.hasLateTraversal() || this.currentMarker()) return false;
       const confirmed = await this.goAndConfirm(-1, (marker, href) => !marker && href === expected, ownerToken);
-      const landed =
-        current() && confirmed && !this.currentMarker() && normalizeHref(window.location.href) === expected;
+      const landed = current() && confirmed && !this.currentMarker() && currentHeroHref() === expected;
       if (landed) this.position = 'background';
       return landed;
     });
@@ -452,7 +464,7 @@ class HeroHistoryDriver {
   recoverSkippedBackground(record: HeroHistoryRecord) {
     return this.enqueue(false, async () => {
       const expected = normalizeHref(`${record.background.pathname}${record.background.search}`);
-      if (normalizeHref(window.location.href) === expected && !this.currentMarker()) {
+      if (currentHeroHref() === expected && !this.currentMarker()) {
         this.position = 'background';
         return true;
       }
@@ -471,7 +483,7 @@ class HeroHistoryDriver {
 
       if (!marker || marker.token !== record.token) {
         const expectedBackground = normalizeHref(`${record.background.pathname}${record.background.search}`);
-        if (normalizeHref(window.location.href) !== expectedBackground) return false;
+        if (currentHeroHref() !== expectedBackground) return false;
         const restoredBase = await this.goAndConfirm(
           record.backgroundDepth,
           (next) => next?.token === record.token && next.role === 'base',
@@ -510,14 +522,14 @@ class HeroHistoryDriver {
       if (!current() || this.hasLateTraversal()) return false;
 
       const stillBase = this.currentMarker();
-      if (
-        stillBase?.token !== record.token ||
-        stillBase.role !== 'base' ||
-        normalizeHref(window.location.href) !== record.detailHref
-      ) {
+      if (stillBase?.token !== record.token || stillBase.role !== 'base' || currentHeroHref() !== record.detailHref) {
         return false;
       }
-      window.history.pushState(stateWithMarker(markerFor(record, 'guard')), '', window.location.href);
+      try {
+        window.history.pushState(stateWithMarker(markerFor(record, 'guard')), '', window.location.href);
+      } catch {
+        return false;
+      }
       if (!this.isGuard(record)) return false;
       this.position = 'guard';
       return true;
@@ -566,7 +578,7 @@ class HeroHistoryDriver {
         signal?.aborted ||
         landedAt !== this.popSerial ||
         this.hasLateTraversal() ||
-        !onBase(this.currentMarker(), normalizeHref(window.location.href))
+        !onBase(this.currentMarker(), currentHeroHref())
       ) {
         return null;
       }
@@ -585,7 +597,6 @@ class HeroHistoryDriver {
       }
       if (!this.isGuard(updated)) return null;
       this.records.set(updated.token, updated);
-      if (this.activeRecord?.token === updated.token) this.activeRecord = updated;
       this.position = 'guard';
       this.trimRecords(updated.token);
       return updated;
@@ -600,7 +611,7 @@ class HeroHistoryDriver {
    */
   replaceUnownedDetail(detailHref: string, fromHref: string, signal?: AbortSignal) {
     return this.enqueue(false, async () => {
-      if (signal?.aborted || this.currentMarker() || normalizeHref(window.location.href) !== normalizeHref(fromHref)) {
+      if (signal?.aborted || this.currentMarker() || currentHeroHref() !== normalizeHref(fromHref)) {
         return false;
       }
       window.history.replaceState(null, '', normalizeHref(detailHref));
@@ -624,10 +635,9 @@ class HeroHistoryDriver {
 
   reconcileLocation() {
     const marker = this.currentMarker();
-    const href = normalizeHref(window.location.href);
+    const href = currentHeroHref();
     this.consumeLateTraversal(marker, href);
     this.position = positionOf(window.history.state);
-    if (marker) this.activeRecord = this.records.get(marker.token) ?? this.activeRecord;
     return { marker, position: this.position, href, stable: this.isStableForWrite() };
   }
 
@@ -723,7 +733,7 @@ class HeroHistoryDriver {
       this.waiters.add(waiter);
       timeout = window.setTimeout(() => {
         const marker = this.currentMarker();
-        const href = normalizeHref(window.location.href);
+        const href = currentHeroHref();
         const matched = this.accepts(accept, marker, href);
         // Still pending: remember it so a very late arrival is not mistaken for
         // a fresh user gesture.
@@ -746,7 +756,7 @@ class HeroHistoryDriver {
     this.popSerial += 1;
     const previous = this.position;
     const marker = markerOf(event.state);
-    const href = normalizeHref(window.location.href);
+    const href = currentHeroHref();
     this.position = positionOf(event.state);
 
     const late = this.consumeLateTraversal(marker, href);
@@ -761,7 +771,6 @@ class HeroHistoryDriver {
     }
 
     const record = marker ? this.recordForToken(marker.token) : null;
-    if (record) this.activeRecord = record;
     try {
       this.listener?.({
         previous,

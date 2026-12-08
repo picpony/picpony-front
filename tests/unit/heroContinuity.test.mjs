@@ -978,13 +978,27 @@ function inputTransferHarness(t, history = {}) {
     ].map((name) => [name, {}]),
   );
   dependencies['./probe'] = { heroProbeMark() {}, heroProbeDisabled: () => false };
+  const historyDep = {
+    imageHeroHistory: history,
+    currentHeroHref: () => '/',
+    normalizeHeroHref: (href) => href,
+  };
+  const constantsDep = {
+    HERO_INPUT_TRANSFER_MAX_MS,
+    HERO_ROUTE_TIMEOUT_MS,
+    HERO_INPUT_TRANSFER_QUIET_MS: 320,
+    HERO_BACKGROUND_SELECTOR: '[data-image-detail-background]',
+  };
   Object.assign(dependencies, {
-    './history': { imageHeroHistory: history },
-    './constants': {
-      HERO_INPUT_TRANSFER_MAX_MS,
-      HERO_ROUTE_TIMEOUT_MS,
-      HERO_INPUT_TRANSFER_QUIET_MS: 320,
-    },
+    './history': historyDep,
+    './constants': constantsDep,
+    './backgroundScroll': load(
+      'lib/hero/backgroundScroll.ts',
+      { './constants': constantsDep, './history': historyDep },
+      globals,
+    ),
+    './stepSync': load('lib/hero/stepSync.ts', { './history': historyDep, './session': sessionHelpers }, globals),
+    './scrollBridge': { createOpeningScrollBridge() {}, getOpeningPlane() {}, readOpeningScroll() {} },
     './input': {
       ...input,
       waitForHeroInteractionQuiet(signal, quietFor, budget) {
@@ -1883,4 +1897,333 @@ test('hero history rejects silently dropped pushState writes instead of recordin
   realPush.call(h.window.history, { __NA: true }, '', '/pic/9');
   assert.equal(h.history.install(blocked), false);
   assert.equal(h.history.isGuard(blocked), false);
+});
+
+test('quantized 1x-DPR scrollTop converges on fractional 0.7px wheel deltas without spinning rAF', async (t) => {
+  const h = returnInputHarness(t);
+  let top = 200;
+  Object.defineProperty(h.destination, 'scrollTop', {
+    get: () => top,
+    set: (value) => {
+      top = Math.round(value);
+    },
+  });
+  h.wheel(h.leaf, { deltaY: 10 });
+  h.begin();
+  let retiredReleased = false;
+  h.continuity.retire(() => {
+    retiredReleased = true;
+  });
+  // 0.7px at 60Hz (and 0.5px at 120Hz) used to round back to 200 every frame and spin forever.
+  for (let packet = 0; packet < 10; packet += 1) {
+    h.wheel(h.destination, { deltaY: 0.7 });
+    let frames = 0;
+    while (h.clock.frames.size > 0 && frames < 20) {
+      await h.frame();
+      frames += 1;
+    }
+    assert.ok(frames < 20, `residual wheel loop failed to terminate on packet ${packet}`);
+    assert.equal(h.clock.frames.size, 0);
+  }
+  assert.equal(top, 207);
+  await h.clock.advanceTo(h.clock.now + 400);
+  assert.equal(retiredReleased, true);
+});
+
+test('runtime store isolates stage-only updates from runtime listeners and publishes atomically', () => {
+  const rt = load('lib/hero/runtime.ts', {}, {});
+  let runtimeCalls = 0;
+  let stageCalls = 0;
+  const stopRuntime = rt.subscribeImageHeroRuntime(() => {
+    runtimeCalls += 1;
+  });
+  const stopStage = rt.subscribeImageHeroStage(() => {
+    stageCalls += 1;
+  });
+
+  // Arming only touches `stage`: runtime subscribers must stay quiet.
+  const armedStage = { phase: 'armed', snapshot: { image: { id: 1 } }, sessionId: 1 };
+  rt.publishImageHeroRuntime({ ...rt.INITIAL_HERO_RUNTIME, stage: armedStage });
+  assert.equal(stageCalls, 1);
+  assert.equal(runtimeCalls, 0);
+
+  // Phase/exposure transitions without a stage change must not wake HeroStage.
+  rt.publishImageHeroRuntime({
+    ...rt.getImageHeroRuntime(),
+    phase: 'opening.flight',
+    direction: 'forward',
+    sessionId: 1,
+    imageId: 1,
+  });
+  assert.equal(stageCalls, 1);
+  assert.equal(runtimeCalls, 1);
+
+  // Atomic handoff clearing both stage and phase notifies each listener set once with consistent state.
+  let seenPhaseInStageListener = '';
+  const stopVerify = rt.subscribeImageHeroStage(() => {
+    seenPhaseInStageListener = rt.getImageHeroRuntime().phase;
+  });
+  rt.publishImageHeroRuntime({
+    ...rt.getImageHeroRuntime(),
+    phase: 'detail-idle',
+    direction: null,
+    sessionId: null,
+    stage: rt.INITIAL_HERO_RUNTIME.stage,
+  });
+  assert.equal(seenPhaseInStageListener, 'detail-idle');
+  assert.equal(stageCalls, 2);
+  assert.equal(runtimeCalls, 2);
+  stopVerify();
+  stopRuntime();
+  stopStage();
+});
+
+test('runScheduledFrame resolves on its own flush even when another scheduler owner reschedules', async () => {
+  const clock = transferClock();
+  const scheduler = load(
+    'lib/hero/scheduler.ts',
+    {},
+    {
+      requestAnimationFrame: clock.requestAnimationFrame,
+      cancelAnimationFrame: clock.cancelAnimationFrame,
+    },
+  ).heroFrameScheduler;
+  const session = load(
+    'lib/hero/session.ts',
+    { './scheduler': { heroFrameScheduler: scheduler } },
+    { window: { setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout } },
+  );
+  const noisyOwner = {};
+  let noisyTicks = 0;
+  const scheduleNoisy = () => {
+    scheduler.request(noisyOwner, {
+      read: () => null,
+      write: () => {
+        noisyTicks += 1;
+        if (noisyTicks < 5) scheduleNoisy();
+      },
+    });
+  };
+  scheduleNoisy();
+
+  let wrote = false;
+  let resolved;
+  const abort = new AbortController();
+  const done = session
+    .runScheduledFrame(abort.signal, {
+      read: () => 42,
+      write: (value) => {
+        wrote = value === 42;
+      },
+    })
+    .then((value) => {
+      resolved = value;
+      return value;
+    });
+
+  await clock.frame();
+  assert.equal(wrote, true);
+  assert.equal(resolved, true, 'must resolve on frame 1 without waiting for noisyOwner to stop');
+  assert.equal(await done, true);
+  scheduler.dispose();
+});
+
+test('publishWhenHeroSettled does not restart its countdown on unrelated runtime notifications while unblocked', async () => {
+  const clock = transferClock();
+  const listeners = new Set();
+  const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const { publishWhenHeroSettled } = load(
+    'lib/hero/publish.ts',
+    {
+      './controller': { imageHeroController: { isPublicationQuiet: () => true } },
+      './runtime': {
+        subscribeImageHeroRuntime(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      },
+    },
+    {
+      window: {
+        cancelIdleCallback() {},
+      },
+      document,
+      requestAnimationFrame: clock.requestAnimationFrame,
+      cancelAnimationFrame: clock.cancelAnimationFrame,
+    },
+  );
+  let fired = 0;
+  let allowed = true;
+  const stop = publishWhenHeroSettled(
+    () => {
+      fired += 1;
+    },
+    { idle: false, canPublish: () => allowed },
+  );
+  assert.equal(clock.frames.size, 1);
+  // Frame 1 advances to frame 2.
+  await clock.frame();
+  assert.equal(clock.frames.size, 1);
+  // An unrelated runtime publish while still unblocked must NOT reset back to frame 1.
+  for (const listener of listeners) listener();
+  await clock.frame();
+  assert.equal(fired, 1);
+  assert.equal(listeners.size, 0);
+  stop();
+
+  // Blocking mid-countdown still cancels publication until unblocked again.
+  let blockedFired = 0;
+  allowed = true;
+  const stop2 = publishWhenHeroSettled(
+    () => {
+      blockedFired += 1;
+    },
+    { idle: false, canPublish: () => allowed },
+  );
+  await clock.frame();
+  allowed = false;
+  for (const listener of listeners) listener();
+  assert.equal(clock.frames.size, 0, 'becoming blocked must cancel the pending frame');
+  await clock.frame();
+  assert.equal(blockedFired, 0);
+  stop2();
+});
+
+test('input monitor coalesces timers across scroll/wheel/touch bursts and invalidates viewport on orientationchange', async () => {
+  const clock = transferClock();
+  let setCount = 0;
+  let clearCount = 0;
+  const window = Object.assign(new EventTarget(), {
+    innerWidth: 390,
+    innerHeight: 844,
+    setTimeout(cb, delay) {
+      setCount += 1;
+      return clock.setTimeout(cb, delay);
+    },
+    clearTimeout(id) {
+      clearCount += 1;
+      return clock.clearTimeout(id);
+    },
+  });
+  const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const input = load('lib/hero/input.ts', {}, { window, document, performance: clock.performance });
+  input.initializeHeroInput();
+
+  // 30 scroll events in a burst should arm only 1 quiet timer (0 clearTimeout churn).
+  for (let i = 0; i < 30; i += 1) {
+    window.dispatchEvent(new Event('scroll'));
+    await clock.advanceTo(clock.now + 8);
+  }
+  assert.ok(setCount <= 4, `expected coalesced scroll timers, saw ${setCount} setTimeouts / ${clearCount} clears`);
+
+  // Viewport identity stays stable until resize/orientationchange.
+  const v1 = input.getTrackedViewportSize();
+  assert.equal(input.getTrackedViewportSize(), v1);
+  window.dispatchEvent(new Event('orientationchange'));
+  const v2 = input.getTrackedViewportSize();
+  assert.notEqual(v2, v1, 'orientationchange must replace tracked viewport reference');
+
+  window.dispatchEvent(new Event('blur'));
+  assert.equal(clock.timers.size, 0);
+});
+
+test('close shield removes window capture listeners immediately when no tap landed on it and replays active taps', () => {
+  const clock = transferClock();
+  const window = Object.assign(new Scroller(), {
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+  });
+  const createEl = () => {
+    const el = Object.assign(new Scroller(), {
+      isConnected: true,
+      style: { cssText: '', pointerEvents: '', visibility: '' },
+      dataset: {},
+      children: [],
+      attributes: new Map(),
+      setAttribute(name, value) {
+        this.attributes.set(name, value);
+      },
+      getAttribute(name) {
+        return this.attributes.get(name) ?? null;
+      },
+      hasAttribute(name) {
+        return this.attributes.has(name);
+      },
+      removeAttribute(name) {
+        this.attributes.delete(name);
+      },
+      appendChild(child) {
+        this.children.push(child);
+        return child;
+      },
+      remove() {},
+      contains: () => false,
+    });
+    return el;
+  };
+  const document = { createElement: () => createEl(), activeElement: null };
+  const domMock = {
+    combineHeroLeases: (...leases) => ({
+      release: () => leases.forEach((lease) => lease?.release?.()),
+    }),
+    leaseAttribute: () => ({ release() {} }),
+    leaseHeroRouteSealed: () => ({ release() {} }),
+    leaseHeroVisibility: () => ({ release() {} }),
+    leaseInlineStyles: () => ({ release() {} }),
+  };
+  const { HeroRouteRegistry } = load(
+    'lib/hero/routes.ts',
+    { './dom': domMock },
+    { window, document, HTMLElement: Object },
+  );
+  const registry = new HeroRouteRegistry(() => {});
+  const overlay = createEl();
+  const scroller = createEl();
+  const route = registry.register(
+    {
+      surfaceId: 's1',
+      imageId: 1,
+      overlay,
+      scroller,
+      content: createEl(),
+      surface: createEl(),
+      floatingBack: null,
+      target: null,
+      previewPaintable: true,
+      resolvedWithoutMedia: false,
+    },
+    '/pic/1',
+  );
+  // Idle shield: no press landed before applyInert -> zero leaked listeners or timers.
+  const freeze = registry.freeze(route, Symbol('close'), {
+    deferInert: true,
+    scrollPlane: { scroller, viewportWidth: 390, viewportHeight: 844, maxScrollTop: 1000 },
+    onShieldTap: () => {},
+  });
+  assert.equal(getEventListeners(window, 'pointerup').length, 1);
+  assert.equal(clock.timers.size, 1);
+  freeze.applyInert();
+  assert.equal(getEventListeners(window, 'pointerup').length, 0, 'idle shield must clean up window pointerup');
+  assert.equal(getEventListeners(window, 'pointercancel').length, 0, 'idle shield must clean up window pointercancel');
+  assert.equal(clock.timers.size, 0, 'idle shield must clear its fallback timer');
+  freeze.release();
+
+  // Active tap: press began on the shield before applyInert -> release still replays once and cleans up.
+  const taps = [];
+  const freeze2 = registry.freeze(route, Symbol('close-2'), {
+    deferInert: true,
+    scrollPlane: { scroller, viewportWidth: 390, viewportHeight: 844, maxScrollTop: 1000 },
+    onShieldTap: (x, y) => taps.push([x, y]),
+  });
+  const shield = scroller.children.at(-1);
+  shield.dispatchEvent(
+    Object.assign(new Event('pointerdown'), { button: 0, isPrimary: true, pointerId: 7, clientX: 40, clientY: 80 }),
+  );
+  freeze2.applyInert();
+  assert.equal(getEventListeners(window, 'pointerup').length, 1, 'active press must survive shield removal');
+  window.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 7, clientX: 42, clientY: 81 }));
+  assert.deepEqual(taps, [[42, 81]]);
+  assert.equal(getEventListeners(window, 'pointerup').length, 0);
+  assert.equal(clock.timers.size, 0);
+  freeze2.release();
 });

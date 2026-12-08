@@ -222,10 +222,14 @@ export class HeroRouteRegistry {
     route.interaction?.release();
     let lock: DomLease | null = null;
     let shield: HTMLElement | null = null;
+    let stopTapWatcher: ShieldTapWatcher | null = null;
     let released = false;
     const removeShield = () => {
       shield?.remove();
       shield = null;
+      // Tear down window capture listeners immediately whenever no press hit the shield.
+      stopTapWatcher?.releaseIfIdle();
+      stopTapWatcher = null;
     };
     const interaction: DomLease = {
       release: () => {
@@ -276,8 +280,8 @@ export class HeroRouteRegistry {
         `height:${scrollPlane.viewportHeight + scrollPlane.maxScrollTop}px;` +
         'z-index:var(--z-hero-back);background:transparent;pointer-events:auto;touch-action:pan-y pinch-zoom';
       scrollPlane.scroller.appendChild(shield);
-      /* Followed past the shield's own life: the release may land after it is gone. */
-      if (onShieldTap) watchShieldTap(shield, onShieldTap);
+      /* Followed past the shield's own life only if a press actually landed on it. */
+      if (onShieldTap) stopTapWatcher = watchShieldTap(shield, onShieldTap);
     } else {
       applyInert();
     }
@@ -328,12 +332,18 @@ export class HeroRouteRegistry {
 const SHIELD_TAP_MAX_MS = 600;
 const SHIELD_TAP_SLOP_PX = 10;
 
+type ShieldTapWatcher = {
+  releaseIfIdle: () => void;
+  stop: () => void;
+};
+
 /**
  * Replay a tap caught before `applyInert` lets the gallery accept commands. If the shield leaves
  * before pointerup, the native click need not reach the card. Follow the release on the window
- * and let the controller deliver the tap once the gallery is exposed.
+ * only when a press actually began on the shield, and let the controller deliver the tap once
+ * the gallery is exposed.
  */
-function watchShieldTap(shield: HTMLElement, onTap: (x: number, y: number) => void) {
+function watchShieldTap(shield: HTMLElement, onTap: (x: number, y: number) => void): ShieldTapWatcher {
   let start: { id: number; x: number; y: number; at: number } | null = null;
   const onDown = (event: PointerEvent) => {
     if (event.button !== 0 || !event.isPrimary) return;
@@ -355,7 +365,10 @@ function watchShieldTap(shield: HTMLElement, onTap: (x: number, y: number) => vo
     }
   };
   let timer = 0;
+  let stopped = false;
   const stop = () => {
+    if (stopped) return;
+    stopped = true;
     shield.removeEventListener('pointerdown', onDown);
     window.removeEventListener('pointerup', onUp, true);
     window.removeEventListener('pointercancel', onCancel, true);
@@ -368,5 +381,10 @@ function watchShieldTap(shield: HTMLElement, onTap: (x: number, y: number) => vo
   /* The shield lives one or two frames (250ms at the outside); a press on it is over well inside
      this. Nothing is left listening after. */
   timer = window.setTimeout(stop, 1500 + SHIELD_TAP_MAX_MS);
-  return stop;
+  return {
+    releaseIfIdle: () => {
+      if (!start) stop();
+    },
+    stop,
+  };
 }
