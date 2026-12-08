@@ -1,40 +1,18 @@
 'use client';
 
 import {
-  HERO_CONTAINER_SHAPE,
-  HERO_CONTENT_FADE,
-  HERO_RETURN_FADE,
   HERO_CLIP_SELECTOR,
   HERO_CONTENT_SELECTOR,
   HERO_DURATIONS,
-  HERO_PROGRESS_SAMPLES,
   HERO_REVERSE_BASE_RATIO,
   HERO_REVERSE_MIN_DURATION_MS,
   HERO_REVERSE_TRAVEL_RATIO,
-  HERO_REVEAL_SELECTOR,
   HERO_UNCLIP_SELECTOR,
-  HIDE_CONTENT_DURATION_MS,
   HIDE_EASING,
   FLIGHT_REBUILD_MIN_MS,
   FLIGHT_RETIRE_MS,
-  REVEAL_CONTENT_DURATION_MS,
-  REVEAL_EASING,
-  HERO_BACKGROUND_SINK_SCALE,
 } from './constants';
-import {
-  createHeroRectArc,
-  formatHeroContainerCompensator,
-  formatHeroContainerRadius,
-  formatHeroTransform,
-  getHeroContainerPose,
-  getHeroBackgroundSinkTransform,
-  heroRectCenterDistance,
-  solveHeroArcContainBows,
-  lerpHeroRectArc,
-  lerpHeroRect as lerpRect,
-  type HeroRect,
-} from './geometry';
-
+import { heroRectCenterDistance, solveHeroArcContainBows, type HeroRect } from './geometry';
 import {
   applyFlightPose,
   buildFlightKeyframes,
@@ -55,8 +33,7 @@ import {
   type HeroPlaneScroll,
   type HeroScrollPlane,
 } from './plane';
-import { intervalProgress, progressAt, sampleProgress, type ProgressFrame } from './progress';
-import { interpolate } from './spring';
+import { progressAt } from './progress';
 import type { HeroChoreography, HeroDirection } from './types';
 /* One reader for the app, and it is the attribute rather than the media query:
    `lib/appearance` resolves "follow the system" once and writes the result onto `<html>`,
@@ -64,103 +41,40 @@ import type { HeroChoreography, HeroDirection } from './types';
    here; a private `matchMedia` cannot see the second of those. */
 import { motionScale, motionTier, scaledMs } from '@/lib/appearance';
 import { clamp01 } from '@/lib/utils';
-import { sampledTrack, type SampledTrack } from '@/lib/sampledAnimation';
 import { heroProbeMark } from './probe';
 import { followHeroWindowScroll, type HeroWindowScroll } from './follow';
+import {
+  animateAt,
+  animateContainerKeyframes,
+  buildContainerKeyframeSet,
+  createContainerLeg,
+  evaluateContainerLeg,
+  holdMotionTracks,
+  isHoldingHeroMotion,
+  reverseContainerLeg,
+  settle,
+  type AnimationOwner,
+  type ContainerKeyframeSet,
+  type HeroContainer,
+  type HeroContainerLeg,
+} from './containerTracks';
+import { buildOverlayAnimations, readHeroOverlayOpacities, readOverlayPoses, type OverlayPose } from './overlayTracks';
+import {
+  buildBackgroundAnimation,
+  claimHeroBackgroundOwner,
+  clearInactiveHeroBackground,
+  disownHeroBackground,
+  ownsHeroBackground,
+  readBackgroundPivot,
+  readHeroBackgroundAmount,
+} from './backgroundTrack';
 
-type AnimationOwner = {
-  animation: Animation;
-  element: HTMLElement;
-};
-
-/** The three boxes a container transform needs, measured once at launch. */
-export type HeroContainer = {
-  /** The gallery card / thumbnail, in screen space. */
-  card: HeroRect;
-  /** The overlay's own box — what the window grows to or shrinks from. */
-  host: HeroRect;
-  /** The card's corner radius; a full-bleed overlay's is 0. */
-  cardRadius: number;
-};
-
-/**
- * One leg of the container transform, with both ends stated rather than derived, so a
- * reversal can rebase it without re-deriving which direction meant what.
- */
-type HeroContainerLeg = {
-  clipFrom: HeroRect;
-  clipTo: HeroRect;
-  radiusFrom: number;
-  radiusTo: number;
-  host: HeroRect;
-  /**
-   * The window's own bow, which is **not** the flyer's.
-   *
-   * It answers containment — the window has to hold the picture — while `HeroLeg.bow` answers
-   * the crop budget. They must not be one scalar: sharing it meant the picture paid for the
-   * window's aspect excursion by flying a straight line. `solveHeroArcContainBows` has the
-   * measurement; `settleBows` is the only place either is set once a leg exists.
-   */
-  bow: number;
-};
-
-/* `lerpRect` is `geometry.ts`'s `lerpHeroRect` — Flutter's `MaterialRectArcTween` — shared
-   with the flyer rather than re-typed here, and used at the sites that need a single sample
-   rather than a whole track. A loop builds its arc once with `createHeroRectArc` instead. */
-
-function createContainerLeg(container: HeroContainer, direction: HeroDirection): HeroContainerLeg {
-  const { card, host, cardRadius } = container;
-  /* `bow: 1` is a starting point rather than an answer — `settleBows` overwrites it as soon as the
-     flight leg exists, because the containment solve needs the picture's bow as its input. */
-  return direction === 'forward'
-    ? { clipFrom: card, clipTo: host, radiusFrom: cardRadius, radiusTo: 0, host, bow: 1 }
-    : { clipFrom: host, clipTo: card, radiusFrom: 0, radiusTo: cardRadius, host, bow: 1 };
-}
-
-/** Evaluate a container leg's interpolated box and corner radius at `progress`. */
-function evaluateContainerLeg(leg: HeroContainerLeg, direction: HeroDirection, progress: number) {
-  const shape = HERO_CONTAINER_SHAPE[direction];
-  return {
-    rect: lerpRect(leg.clipFrom, leg.clipTo, progress, leg.bow),
-    radius: interpolate(leg.radiusFrom, leg.radiusTo, intervalProgress(progress, shape.start, shape.end)),
-  };
-}
-
-/**
- * Turn around from wherever the box currently is, so a reversal never snaps.
- *
- * The bow it re-reads the box at is the *container's* own (`previous.bow`), not the flyer's —
- * reading it off the leg being rebased is what makes sharing one scalar unrepresentable.
- */
-function reverseContainerLeg(
-  previous: HeroContainerLeg,
-  direction: HeroDirection,
-  progress: number,
-  destination: HeroRect,
-  radius: number,
-  host: HeroRect,
-): HeroContainerLeg {
-  const current = evaluateContainerLeg(previous, direction, progress);
-  return {
-    ...previous,
-    clipFrom: current.rect,
-    // A viewport rebuild replaces clipFrom with a mid-flight pose. The endpoint must
-    // still be the actual card/host, never that earlier rebase point.
-    clipTo: destination,
-    radiusFrom: current.radius,
-    radiusTo: radius,
-    host,
-  };
-}
+export type { HeroContainer };
+export { clearInactiveHeroBackground, readHeroBackgroundAmount, readHeroOverlayOpacities };
 
 function readRect(element: HTMLElement): HeroRect {
   const { top, left, width, height } = element.getBoundingClientRect();
   return { top, left, width, height };
-}
-
-function readBackgroundPivot(element: HTMLElement): number {
-  const scroller = element.parentElement;
-  return scroller ? scroller.scrollTop + scroller.clientHeight / 2 : 0;
 }
 
 type Completion = {
@@ -168,6 +82,8 @@ type Completion = {
   resolve: () => void;
   settled: boolean;
 };
+
+type CancelBackgroundMode = 'keep' | 'freeze' | 'clear';
 
 export type HeroReverseInputs = {
   shared: Map<HTMLElement, OverlayPose>;
@@ -251,27 +167,6 @@ type HeroMirror = {
   windowScroll: HeroWindowScroll | null;
 };
 
-/**
- * Only one motion may own the shared gallery background at a time; a superseded
- * session must not reset a transform the new one is driving.
- */
-const backgroundOwners = new WeakMap<HTMLElement, symbol>();
-
-export function clearInactiveHeroBackground(element: HTMLElement | null) {
-  if (!element || backgroundOwners.has(element)) return false;
-  element.getAnimations().forEach((animation) => {
-    try {
-      animation.cancel();
-    } catch {
-      // A detached animation is already visually inert.
-    }
-  });
-  element.style.transform = '';
-  element.style.transformOrigin = '';
-  element.style.willChange = '';
-  return true;
-}
-
 function createCompletion(): Completion {
   let resolvePromise!: () => void;
   const completion: Completion = {
@@ -302,417 +197,8 @@ function timelineNow() {
   return performance.now();
 }
 
-/** Animations created inside `holdHeroMotion`, paused at their first frame. */
-let heldAnimations: Animation[] | null = null;
-
-/**
- * Start an animation **now**, meaning at the next frame the compositor produces — never at a
- * wall-clock instant this code picks. Explicitly setting `animation.startTime` anchors a leg
- * to an instant that has already passed (see `timelineNow`): if the first frame after the
- * press lands 200ms later, 200ms of the leg are already spent and only its tail plays. Let
- * the browser assign the start time; animations created in one task share it anyway.
- * `startedAt` survives as the analytic reference for interruption, rebased from the real
- * animation in `startVisual` so the two cannot drift.
- */
-/**
- * /perf's A/B switch (`data-perf-no-corner` on `<html>`): the corner tracks are the only
- * non-composited properties in a flight, and Gecko repaints the clipped picture on every frame
- * they tick. With the switch on, a borderRadius track becomes an empty animation with the same
- * timing (so ownership, seeking and cancel are unchanged) and the corner is held at its first
- * frame. Diagnostic only; never set outside a perf run.
- */
-function cornerAblation(element: HTMLElement, keyframes: Keyframe[]): Keyframe[] {
-  if (
-    typeof document === 'undefined' ||
-    !document.documentElement.hasAttribute('data-perf-no-corner') ||
-    !keyframes.some((frame) => 'borderRadius' in frame)
-  ) {
-    return keyframes;
-  }
-  const first = keyframes[0]?.borderRadius;
-  if (typeof first === 'string') element.style.borderRadius = first;
-  return keyframes.map(({ offset }) => ({ offset }));
-}
-
-function animateAt(element: HTMLElement, keyframes: Keyframe[], timing: KeyframeAnimationOptions): AnimationOwner {
-  const animation = element.animate(cornerAblation(element, keyframes), {
-    ...timing,
-    fill: 'both',
-  });
-  if (heldAnimations) {
-    animation.pause();
-    animation.currentTime = 0;
-    heldAnimations.push(animation);
-  }
-  return { animation, element };
-}
-
-/**
- * Build a motion without starting it: every track is created — keyframes parsed, effects
- * attached — and paused at its first frame, so `HeroMotion.release` later only has to `play()`
- * them. A press builds the opening this way inside its still-hidden Stage
- * (`HeroController.armOpen`), which takes the parse and the geometry off the click.
- */
-export function holdHeroMotion(build: () => HeroMotion) {
-  const previous = heldAnimations;
-  heldAnimations = [];
-  try {
-    const motion = build();
-    motion.held = heldAnimations;
-    return motion;
-  } finally {
-    heldAnimations = previous;
-  }
-}
-
-function settle(owners: AnimationOwner[], finish: boolean) {
-  owners.forEach(({ animation }) => {
-    try {
-      if (finish) animation.finish();
-      animation.cancel();
-    } catch {
-      // Already canceled by a superseding session.
-    }
-  });
-}
-
-/**
- * Every live opacity a back or dismiss leg starts from, read in one pass before the leg writes
- * anything. Read lazily inside the builders, each `getComputedStyle` landed right after an
- * `animate()` (the gallery's sink first of all) and forced a style recalc of everything dirtied
- * so far. On the slowest baseline machine (E5-2698 v3 + R5 240) that sat inside the 55–67ms
- * frames on Esc / Back.
- * Opacity is not inherited, so reading one element before another's track exists returns the
- * same value the lazy read did.
- */
-export function readHeroOverlayOpacities(
-  ctx: Pick<OverlayContext, 'overlay' | 'floatingBack' | 'fromCurrent'> & {
-    choreography: HeroChoreography;
-  },
-  direction: HeroLeg['direction'],
-) {
-  const reads = new Map<HTMLElement, number>();
-  const { overlay, floatingBack, choreography, fromCurrent } = ctx;
-  if (choreography === 'dismiss') {
-    const targets = new Set<HTMLElement>([
-      ...overlay.querySelectorAll<HTMLElement>(HERO_REVEAL_SELECTOR),
-      ...(floatingBack ? [floatingBack] : []),
-    ]);
-    targets.forEach((element) => reads.set(element, numericOpacity(element)));
-  } else if (floatingBack && direction !== 'forward' && !fromCurrent?.get(floatingBack)) {
-    reads.set(floatingBack, numericOpacity(floatingBack));
-  }
-  return reads;
-}
-
-function numericOpacity(element: HTMLElement) {
-  const value = Number.parseFloat(getComputedStyle(element).opacity);
-  return Number.isFinite(value) ? value : 1;
-}
-
-export function readHeroBackgroundAmount(element: HTMLElement) {
-  const transform = getComputedStyle(element).transform;
-  if (!transform || transform === 'none') return 0;
-  try {
-    const matrix = new DOMMatrixReadOnly(transform);
-    /* The cue is a scale now, so the amount comes off `a` rather than off the translation. A
-       gesture that hands the sink over mid-flight reads it back through here, so this has to
-       invert `getHeroBackgroundSinkTransform` exactly. */
-    return clamp01((1 - matrix.a) / (1 - HERO_BACKGROUND_SINK_SCALE));
-  } catch {
-    return 0;
-  }
-}
-
-/**
- * The detail side of a flight: a container transform, not a fade — one growing, clipping,
- * rounded box over a page that **does not move**. The box is the reveal: the destination is
- * laid out at its final size and position from the first frame (`formatHeroContainerCompensator`
- * is the window's exact inverse), and the growing edge uncovers it — the theme switch's circular
- * reveal, in a rounded rectangle. Grown to the whole navigator rather than the picture's box.
- *
- * One clock, two tracks — the window, and the content's cross-fade — plus the picture, which
- * keeps its own shared-element morph (a cropped thumbnail becoming a contained photo is worth
- * more than a plain cross-fade). The flyer is in screen space: the pair's identity leaves it
- * nothing to counter.
- */
-type OverlayContext = {
-  overlay: HTMLElement;
-  /** `[data-image-detail-crossfade]` — the full-width block whose contrast the fade carries. */
-  content: HTMLElement | null;
-  floatingBack: HTMLElement | null;
-  choreography: HeroChoreography;
-  fromCurrent?: Map<HTMLElement, OverlayPose>;
-  /** Live opacities read before the leg writes anything (`readHeroOverlayOpacities`). */
-  liveOpacity?: Map<HTMLElement, number>;
-};
-
-type OverlayPose = { opacity: number };
-
-/** Read all shared presentation before cancelling any track; one reversal, one pose. */
-function readOverlayPoses(overlay: HTMLElement | null, floatingBack: HTMLElement | null) {
-  const poses = new Map<HTMLElement, OverlayPose>();
-  const targets = new Set<HTMLElement>(floatingBack ? [floatingBack] : []);
-  overlay
-    ?.querySelectorAll<HTMLElement>(`${HERO_CONTENT_SELECTOR}, ${HERO_REVEAL_SELECTOR}`)
-    .forEach((element) => targets.add(element));
-  targets.forEach((element) => {
-    poses.set(element, { opacity: numericOpacity(element) });
-  });
-  return poses;
-}
-
-type ContainerKeyframeSet = {
-  clip: Keyframe[];
-  corner: Keyframe[];
-  cornerDuration: number;
-  counter: Keyframe[];
-};
-
-/**
- * Build the window's keyframe set once per leg so the Stage and any mid-flight mirror share
- * identical keyframe arrays without re-evaluating 48 arc poses and 144 CSS strings on attach.
- *
- * When the corner resolves to `0px` early in the leg (e.g. `forward` reaches `0px` at
- * `progress = 0.75`, ~85ms into a 268ms flight), the non-composited `borderRadius` track ends at
- * that exact offset with `fill: 'both'` — identical at every millisecond, with zero main-thread
- * corner repaints for the remaining ~68% of the flight. Leading constant `'0px'` frames on a
- * return leg are similarly collapsed.
- */
-function buildContainerKeyframeSet(container: HeroContainerLeg, leg: HeroLeg): ContainerKeyframeSet {
-  const { direction, duration } = leg;
-  const shape = HERO_CONTAINER_SHAPE[direction];
-  const frames = sampleProgress(leg.progress, HERO_PROGRESS_SAMPLES);
-  const clipArc = createHeroRectArc(container.clipFrom, container.clipTo, container.bow);
-  const clip: Keyframe[] = new Array(frames.length);
-  const rawCorner: string[] = new Array(frames.length);
-  const counter: Keyframe[] = new Array(frames.length);
-
-  for (let index = 0; index < frames.length; index += 1) {
-    const { offset, progress } = frames[index];
-    const pose = getHeroContainerPose(lerpHeroRectArc(clipArc, progress), container.host);
-    clip[index] = { offset, transform: formatHeroTransform(pose) };
-    rawCorner[index] = formatHeroContainerRadius(
-      pose,
-      container.host,
-      interpolate(container.radiusFrom, container.radiusTo, intervalProgress(progress, shape.start, shape.end)),
-    );
-    counter[index] = { offset, transform: formatHeroContainerCompensator(pose) };
-  }
-
-  let lastNonZero = -1;
-  let firstNonZero = -1;
-  for (let index = 0; index < frames.length; index += 1) {
-    if (rawCorner[index] !== '0px') {
-      if (firstNonZero < 0) firstNonZero = index;
-      lastNonZero = index;
-    }
-  }
-
-  let corner: Keyframe[] = [];
-  let cornerDuration = duration;
-  if (lastNonZero >= 0) {
-    if (lastNonZero + 1 < frames.length && frames[lastNonZero + 1].offset > 0) {
-      const endIndex = lastNonZero + 1;
-      const endOffset = frames[endIndex].offset;
-      corner = new Array(endIndex + 1);
-      for (let index = 0; index <= endIndex; index += 1) {
-        corner[index] = {
-          offset: index === endIndex ? 1 : frames[index].offset / endOffset,
-          borderRadius: rawCorner[index],
-        };
-      }
-      cornerDuration = Math.max(1, duration * endOffset);
-    } else if (firstNonZero > 1) {
-      // Collapse leading constant '0px' samples to [0, lastZeroOffset] without changing interpolation.
-      corner = [
-        { offset: 0, borderRadius: '0px' },
-        { offset: frames[firstNonZero - 1].offset, borderRadius: '0px' },
-      ];
-      for (let index = firstNonZero; index < frames.length; index += 1) {
-        corner.push({ offset: frames[index].offset, borderRadius: rawCorner[index] });
-      }
-    } else {
-      corner = new Array(frames.length);
-      for (let index = 0; index < frames.length; index += 1) {
-        corner[index] = { offset: frames[index].offset, borderRadius: rawCorner[index] };
-      }
-    }
-  }
-
-  return { clip, corner, cornerDuration, counter };
-}
-
-/**
- * The window, its corner, and the counter-scale — one group.
- *
- * Held apart from the rest of the overlay's animations because they are the only tracks a
- * mid-flight viewport change invalidates (`HeroMotion.rebuildContainer`).
- *
- * **The corner is its own `animate()` call, and that is load-bearing.** The compositor checks
- * the property set for the animation as a whole, so mixing `transform` with `borderRadius`
- * would pull the `transform` off the compositor too. Two animations on one element keep
- * position on the compositor while the corner stays an isolated paint update.
- */
-function animateContainerKeyframes(
-  nodes: { clip: HTMLElement; unclip: HTMLElement },
-  set: ContainerKeyframeSet,
-  duration: number,
-): AnimationOwner[] {
-  const timing = { duration, easing: 'linear' } satisfies KeyframeAnimationOptions;
-  const owners: AnimationOwner[] = [];
-  try {
-    owners.push(animateAt(nodes.clip, set.clip, timing));
-    if (set.corner.length > 0) {
-      owners.push(animateAt(nodes.clip, set.corner, { duration: set.cornerDuration, easing: 'linear' }));
-    }
-    owners.push(animateAt(nodes.unclip, set.counter, timing));
-    return owners;
-  } catch (error) {
-    settle(owners, false);
-    throw error;
-  }
-}
-
-/**
- * A scalar track uses two keyframes and a `linear()` easing where supported. Every
- * track below is one number driven through the leg's progress table (an opacity, a translate
- * distance, a scale), and both interpolate that number linearly between the same samples — so
- * the two forms draw the same frames. What differs is the press: Blink parses each keyframe's
- * value on `animate()`, 0.29ms for 49 transform keyframes against 0.04ms for one `linear()`
- * string (1×, measured), and a press creates ten of these. `linear()` easings run on the
- * compositor like any other timing function.
- *
- * `sampledTrack` preserves those samples as keyframes on Chrome 109; see
- * docs/motion-system.md#browser-compatibility.
- */
-function animateScalar(element: HTMLElement, track: SampledTrack, duration: number): AnimationOwner {
-  return animateAt(element, track.keyframes, { duration, easing: track.easing });
-}
-
-/**
- * An opacity threshold on the leg's **travel**, not on its wall clock —
- * `MaterialContainerTransform` applies `ProgressThresholds` to the animator's interpolated
- * fraction, so "0.60" means "when the box is 60% home". Every fade window must be sampled this
- * way or one gesture is measured on two clocks.
- */
-function fadeTrack(
-  frames: readonly ProgressFrame[],
-  interval: { start: number; end: number },
-  from: number,
-  to: number,
-): SampledTrack {
-  return sampledTrack(
-    frames,
-    (p) => ({ opacity: from + (to - from) * p }),
-    (progress) => intervalProgress(progress, interval.start, interval.end),
-  );
-}
-
-function buildOverlayAnimations(ctx: OverlayContext, leg: HeroLeg) {
-  const { overlay, content, floatingBack, choreography, fromCurrent, liveOpacity } = ctx;
-  const { direction, duration } = leg;
-  const owners: AnimationOwner[] = [];
-  if (choreography === 'dismiss') {
-    return buildDismissAnimations(overlay, floatingBack, leg, liveOpacity);
-  }
-  /* **The window is the reveal; the content only dissolves.** The page behind it is laid out at
-     its final size and position and held there — no travel, no scale. The plane never fades in
-     (it is the mask's own fill); the content cross-fades over 0.15 → 0.85 forward, following the
-     window in as `MaterialContainerTransform`'s children do, and over `HERO_RETURN_FADE`
-     (0 → 0.3) back, gone before the window has finished shrinking. A reversal continues from the
-     live opacity (`fromCurrent`), which is also what `readOverlayPoses` reads for a mid-leg
-     turn. */
-  const contentWindow = direction === 'forward' ? HERO_CONTENT_FADE.forward : HERO_RETURN_FADE;
-  if (content) {
-    owners.push(
-      animateScalar(
-        content,
-        fadeTrack(
-          sampleProgress(leg.progress, HERO_PROGRESS_SAMPLES),
-          fromCurrent ? { ...contentWindow, start: 0 } : contentWindow,
-          fromCurrent?.get(content)?.opacity ?? (direction === 'forward' ? 0 : 1),
-          direction === 'forward' ? 1 : 0,
-        ),
-        duration,
-      ),
-    );
-  }
-  // Only the content dissolves. The opaque surface is revealed by the window in both directions.
-  if (direction === 'forward' && fromCurrent) {
-    // A cancelled pull restores layout before this leg. Continue its faded elements from
-    // their captured opacity, so resetting the gesture cannot flash them back at full contrast.
-    for (const element of overlay.querySelectorAll<HTMLElement>(HERO_REVEAL_SELECTOR)) {
-      const current = fromCurrent.get(element);
-      if (!current || current.opacity >= 1) continue;
-      owners.push(
-        animateAt(element, [{ opacity: current.opacity }, { opacity: 1 }], {
-          duration: Math.min(duration, scaledMs(REVEAL_CONTENT_DURATION_MS, 'image')),
-          easing: REVEAL_EASING,
-        }),
-      );
-    }
-  }
-  /* The floating back button renders *outside* the overlay, so the mask never reaches it and
-     the container's parameter has no claim on it: it keeps the motion table's "small thing
-     entering" row. Do not "finish the job" by moving it onto the leg's progress.
-     **Opacity only** — the same rule as everything else in this transform: chrome dissolves,
-     it does not travel. Its 8px rise was the last element of the old staircase on screen. */
-  if (floatingBack) {
-    const current = fromCurrent?.get(floatingBack);
-    owners.push(
-      animateAt(
-        floatingBack,
-        direction === 'forward'
-          ? [{ opacity: current?.opacity ?? 0 }, { opacity: 1 }]
-          : [
-              {
-                opacity: current?.opacity ?? liveOpacity?.get(floatingBack) ?? numericOpacity(floatingBack),
-              },
-              { opacity: 0 },
-            ],
-        direction === 'forward'
-          ? {
-              duration: Math.min(duration, scaledMs(REVEAL_CONTENT_DURATION_MS, 'image')),
-              easing: REVEAL_EASING,
-            }
-          : {
-              duration: Math.min(duration, scaledMs(HIDE_CONTENT_DURATION_MS, 'image')),
-              easing: HIDE_EASING,
-            },
-      ),
-    );
-  }
-  return owners;
-}
-
-/**
- * Continue the finger's content fade in place while the opaque window returns to the card.
- */
-function buildDismissAnimations(
-  overlay: HTMLElement,
-  floatingBack: HTMLElement | null,
-  leg: HeroLeg,
-  liveOpacity?: Map<HTMLElement, number>,
-) {
-  const owners: AnimationOwner[] = [];
-  const targets = new Set<HTMLElement>([
-    ...overlay.querySelectorAll<HTMLElement>(HERO_REVEAL_SELECTOR),
-    ...(floatingBack ? [floatingBack] : []),
-  ]);
-  targets.forEach((element) => {
-    owners.push(
-      animateAt(
-        element,
-        [{ opacity: liveOpacity?.get(element) ?? numericOpacity(element) }, { opacity: 0 }],
-        // The leg's own duration, not the closing constant: an interrupted reverse runs
-        // short, and a fade outliving its own flight left the surface visibly settling
-        // after the flyer had landed.
-        { duration: leg.duration, easing: HIDE_EASING },
-      ),
-    );
-  });
-  return owners;
+export function holdHeroMotion(build: () => HeroMotion): HeroMotion {
+  return holdMotionTracks(build);
 }
 
 /**
@@ -840,7 +326,7 @@ export class HeroMotion {
 
     heroProbeMark('hx:t:leg');
     this.startVisual();
-    if (!heldAnimations) heroProbeMark(`hx:respond:${direction}`);
+    if (!isHoldingHeroMotion()) heroProbeMark(`hx:respond:${direction}`);
     this.startShared(continueBackground, options.sharedFrom);
     /* Only true for the build that read them: anything later (a rebuild, a reversal, a scroll
        since) reads live. */
@@ -854,6 +340,11 @@ export class HeroMotion {
 
   get finished() {
     return Promise.all([this.landedCompletion.promise, this.sharedCompletion.promise]).then(() => undefined);
+  }
+
+  /** Primary flyer animation reference so callers never need `flight.flyer.getAnimations()`. */
+  getPrimaryAnimation(): Animation | null {
+    return this.visual[0]?.animation ?? null;
   }
 
   /** Current visual state — sampled from the emitted tracks, with no layout reads. */
@@ -877,12 +368,6 @@ export class HeroMotion {
    * at every call site because the flyer's keyframes read `leg.bow`. The two arcs live in
    * different spaces, so the window's pair goes through the same `screenRectToPlane` the
    * flyer's did; at capture time the scroll terms cancel and the comparison is exact.
-   *
-   * **Where the window does not clip the picture there is nothing to solve, and the two
-   * share.** A closing leg's flyer is planted in the gallery
-   * plane, outside both overlays — neither arc constrains the other, and the shrinking surface
-   * and the picture have to read as one object. The gate is `containedFlightLayer`, the same
-   * DOM question the counter track asks (a direction test goes stale).
    */
   private settleBows() {
     const container = this.containerLeg;
@@ -914,10 +399,6 @@ export class HeroMotion {
    * Put a second surface on the shared tracks, from wherever the leg is now. Returns the
    * disposer that takes them off again (its nodes then show their resting CSS, so the caller
    * seals or hands over the surface in the same task).
-   *
-   * Only while the shared tracks are the leg's own: after a pull has taken them
-   * (`releaseShared`) or once the motion is retiring there is nothing to mirror, and the caller
-   * keeps the old handoff.
    */
   attachMirror(overlay: HTMLElement, floatingBack: HTMLElement | null = null): (() => void) | null {
     if (this.disposed || this.retired || this.sharedReleased || this.choreography === 'dismiss') {
@@ -1062,10 +543,12 @@ export class HeroMotion {
   }
 
   /** Every shared surface's presentation, read before any track is cancelled. */
-  private readSharedPoses() {
-    const poses = readOverlayPoses(this.overlay, this.floatingBack);
+  private readSharedPoses(includeReveal: boolean) {
+    const poses = readOverlayPoses(this.overlay, this.content, this.floatingBack, includeReveal);
     this.mirrors.forEach((mirror) => {
-      readOverlayPoses(mirror.overlay, mirror.floatingBack).forEach((pose, element) => poses.set(element, pose));
+      readOverlayPoses(mirror.overlay, mirror.content, mirror.floatingBack, includeReveal).forEach((pose, element) =>
+        poses.set(element, pose),
+      );
     });
     return poses;
   }
@@ -1075,12 +558,25 @@ export class HeroMotion {
   }
 
   /**
-   * Pull offset lives on the compensator rather than in the flight keyframes, so
-   * a dismiss drag can move the flyer without invalidating its spring.
+   * Record the live dismiss-drag offset for `measurePose()` and apply it to the compensator
+   * only when the flyer sits outside the translated pull container (sticky split `fixedAnchor`).
+   * In stacked layout the flyer lives inside `.image-detail-overlay-scroll` / `.os-detail-slot`,
+   * so writing `compensator.style.transform` there would double-translate it.
    */
-  setPullOffset(distance: number, x = 0) {
+  setPullOffset(distance: number, x = 0, pullTarget?: HTMLElement | null) {
     this.pullOffset = distance;
     this.pullOffsetX = x;
+    const layer = this.flight.layer;
+    const movedByPullTarget = Boolean(
+      pullTarget ? pullTarget.contains(layer) : layer.closest?.('.os-detail-slot, .image-detail-overlay-scroll'),
+    );
+    if (movedByPullTarget) {
+      if (this.flight.compensator.style.transform || this.flight.compensator.style.willChange) {
+        this.flight.compensator.style.willChange = '';
+        this.flight.compensator.style.transform = '';
+      }
+      return;
+    }
     const active = Boolean(distance || x);
     this.flight.compensator.style.willChange = active ? 'transform' : '';
     this.flight.compensator.style.transform = active ? `translate3d(${x}px, ${distance}px, 0)` : '';
@@ -1093,7 +589,9 @@ export class HeroMotion {
    * the reversed leg's first frame.
    */
   readReverseInputs(): HeroReverseInputs {
-    const shared = this.readSharedPoses();
+    const willDismiss = this.sharedReleased && this.leg.direction === 'forward';
+    const includeReveal = willDismiss || this.choreography === 'dismiss';
+    const shared = this.readSharedPoses(includeReveal);
     const host = this.containerLeg && this.overlay?.isConnected ? readRect(this.overlay) : null;
     const windowScroll = this.windowScroll?.offset() ?? 0;
     const planeScroll = readPlaneScroll(this.flight.plane);
@@ -1102,7 +600,6 @@ export class HeroMotion {
       this.background && ((backgroundAmount ?? 0) <= 0.001 || !this.background.style.transformOrigin)
         ? readBackgroundPivot(this.background)
         : undefined;
-    const willDismiss = this.sharedReleased && this.leg.direction === 'forward';
     const opacities =
       willDismiss && this.overlay
         ? readHeroOverlayOpacities(
@@ -1120,7 +617,9 @@ export class HeroMotion {
     const resolved = inputs ?? this.readReverseInputs();
     const { shared: sharedPose, host: hostRect, windowScroll } = resolved;
     const oldPlaneScroll = resolved.planeScroll ?? readPlaneScroll(this.flight.plane);
-    const newPlaneScroll = plane ? readPlaneScroll(plane) : oldPlaneScroll;
+    // Use the caller's freshly snapshotted plane offsets instead of reading live `scroller.scrollTop`
+    // after `releaseAdoption`/`seal` dirtied the DOM tree.
+    const newPlaneScroll = plane ? { top: plane.scrollTop, left: plane.scrollLeft } : oldPlaneScroll;
     const willDismiss = this.sharedReleased && this.leg.direction === 'forward';
     const backgroundAmount =
       resolved.backgroundAmount ?? (this.background ? readHeroBackgroundAmount(this.background) : undefined);
@@ -1168,12 +667,11 @@ export class HeroMotion {
     this.landedCompletion = createCompletion();
     this.sharedCompletion = createCompletion();
     this.cancelVisual(false);
-    this.cancelShared(false, false, Boolean(this.background));
+    this.cancelShared('keep', false);
 
     const previous = this.leg;
-    // The drag offset lives on the compensator, outside the flight keyframes: fold it
-    // into the starting box and clear the compensator so the reverse begins exactly
-    // where the flyer visually is, and no later frame stays shifted by a stale gesture.
+    // The drag offset lives outside the flight keyframes: fold it into the starting box and
+    // clear any compensator transform so the reverse begins exactly where the flyer visually is.
     const posed: HeroRect =
       pose.pullOffset || pose.pullOffsetX
         ? {
@@ -1264,10 +762,10 @@ export class HeroMotion {
     const previous = this.leg;
     // Batch all DOM/style reads before cancelling tracks or moving the flight layer.
     const oldPlaneScroll = readPlaneScroll(this.flight.plane);
-    const newPlaneScroll = plane ? readPlaneScroll(plane) : oldPlaneScroll;
+    const newPlaneScroll = plane ? { top: plane.scrollTop, left: plane.scrollLeft } : oldPlaneScroll;
     const windowScroll = this.windowScroll?.offset() ?? 0;
     const willRebuildShared = !this.landedCompletion.settled && !this.sharedReleased;
-    const sharedPose = willRebuildShared ? this.readSharedPoses() : undefined;
+    const sharedPose = willRebuildShared ? this.readSharedPoses(this.choreography === 'dismiss') : undefined;
     const host = willRebuildShared && this.containerLeg && this.overlay?.isConnected ? readRect(this.overlay) : null;
     const backgroundAmount =
       willRebuildShared && this.background ? readHeroBackgroundAmount(this.background) : undefined;
@@ -1304,7 +802,7 @@ export class HeroMotion {
       previous.duration > 0 ? pose.elapsed / previous.duration : 1,
     );
     this.foldWindowScroll(windowScroll);
-    if (!this.sharedReleased) this.cancelShared(false, false, Boolean(this.background));
+    if (!this.sharedReleased) this.cancelShared('keep', false);
 
     const duration = Math.max(scaledMs(FLIGHT_REBUILD_MIN_MS, 'image'), previous.duration - pose.elapsed);
     this.preread = {
@@ -1370,16 +868,6 @@ export class HeroMotion {
     };
   }
 
-  /**
-   * The flight layer, iff the window is one of its ancestors.
-   *
-   * **Containment, not direction, and that is deliberate.** A direction test would encode the
-   * planes' arrangement indirectly and go stale the moment a plane moves; asking the DOM is
-   * self-correcting for both legs, for every `moveFlightToPlane`, and for the reduced and
-   * dismiss paths — where no container track exists, so the layer correctly gets no transform.
-   * Both `reverse` and `rebuild` re-plant the layer *before* rebuilding these tracks, so this
-   * always sees the final parent.
-   */
   /** The flyer's layer when a window clips it — the Stage's, or a mirror's once replanted. */
   private containedFlightLayer(): HTMLElement | null {
     const layer = this.flight.layer;
@@ -1392,10 +880,7 @@ export class HeroMotion {
    * Move the flyer into another scroller's plane **without touching its animations**: the plane
    * passed in must describe the same screen geometry as the current one — the same host box and
    * origin, the new scroller at the old one's offset — so every keyframe already written stays
-   * true. The open's route taking over the Stage's scroll is that case
-   * (`HeroController.promoteAdoption`): the two scrollers are identical boxes, aligned in the
-   * same write. The layer keeps its inline top/left (the origin) and its counter track; the
-   * window it now sits in wears the same container transform as the one it left.
+   * true.
    */
   replant(plane: HeroScrollPlane) {
     if (this.disposed) return;
@@ -1409,7 +894,7 @@ export class HeroMotion {
     if (this.retired || this.disposed) return;
     this.retired = true;
     this.setRole('retiring');
-    this.cancelShared(false, true);
+    this.cancelShared('freeze', true);
   }
 
   private startRetiringFade(duration: number): Animation | null {
@@ -1425,9 +910,7 @@ export class HeroMotion {
     }
   }
 
-  /**
-   * Fade out a superseded flyer and dispose its layer when finished.
-   */
+  /** Fade out a superseded flyer and dispose its layer when finished. */
   fadeRetiring(duration = scaledMs(FLIGHT_RETIRE_MS, 'image')) {
     if (this.disposed) return Promise.resolve();
     const fade = this.startRetiringFade(duration);
@@ -1450,15 +933,16 @@ export class HeroMotion {
    * Give the surface to a successor opening, mid-leg: the window's live box and corner, and the
    * overlay's live poses, read **before** this motion lets go of them — then this motion retires
    * (its shared tracks frozen where they are, the background sink released) in the same task, so
-   * the successor's tracks, built next, start from exactly what is on screen. Null fields where
-   * nothing is running: the successor then starts from the resting pose.
+   * the successor's tracks, built next, start from exactly what is on screen.
    */
   handOver(): {
     window: { rect: HeroRect; radius: number } | null;
     shared: Map<HTMLElement, OverlayPose> | undefined;
   } {
     if (this.disposed) return { window: null, shared: undefined };
-    const shared = this.retired ? undefined : this.readSharedPoses();
+    const shared = this.retired
+      ? undefined
+      : this.readSharedPoses(this.choreography === 'dismiss' || this.sharedReleased);
     this.foldWindowScroll(this.windowScroll?.offset() ?? 0);
     let window: { rect: HeroRect; radius: number } | null = null;
     const container = this.containerLeg;
@@ -1487,7 +971,7 @@ export class HeroMotion {
   /** Hand the background + chrome tracks to a gesture. */
   releaseShared() {
     this.sharedReleased = true;
-    this.cancelShared(true, true);
+    this.cancelShared('clear', true);
   }
 
   /**
@@ -1500,7 +984,7 @@ export class HeroMotion {
     const held = this.held;
     if (!held || this.disposed) return;
     this.held = null;
-    if (this.background && backgroundOwners.get(this.background) === this.owner) {
+    if (this.background && ownsHeroBackground(this.background, this.owner)) {
       this.background.style.willChange = 'transform';
     }
     this.leg = { ...this.leg, startedAt: timelineNow() + 1 };
@@ -1525,9 +1009,9 @@ export class HeroMotion {
     this.landedCompletion.resolve();
     this.sharedCompletion.resolve();
     this.cancelVisual(false);
-    this.cancelShared(true, false);
+    this.cancelShared('clear', false);
     this.mirrors = [];
-    this.flight.release();
+    this.flight.release(true);
   }
 
   private startVisual() {
@@ -1541,7 +1025,16 @@ export class HeroMotion {
       // Pushed one at a time and settled in the catch: built as one array literal, a throw
       // on the second or third call orphaned the animations the first had created.
       owners.push(animateAt(this.flight.flyer, keyframes.flyer, timing));
-      owners.push(animateAt(this.flight.clip, keyframes.clip, timing));
+      if (keyframes.clip.length > 0) {
+        owners.push(
+          animateAt(this.flight.clip, keyframes.clip, {
+            duration: keyframes.clipDuration,
+            easing: 'linear',
+          }),
+        );
+      } else {
+        this.flight.clip.style.borderRadius = keyframes.clipStaticRadius;
+      }
       owners.push(animateAt(this.flight.image, keyframes.image, timing));
     } catch {
       settle(owners, false);
@@ -1551,11 +1044,6 @@ export class HeroMotion {
     }
     this.visual = owners;
     const revision = ++this.visualRevision;
-    /* Rebase the analytic clock onto the real one. `startedAt` is what `evaluateLeg` measures
-       elapsed time against, and nothing sets an animation's start time by hand — the browser
-       assigns it when the leg's first frame runs, which may be well after this task on a busy
-       device. Reading it back is what keeps a pose measured for an interruption agreeing with
-       what is on screen, and `ready` is the only point at which `startTime` is non-null. */
     this.rebaseOnStart(owners[0]?.animation, revision);
     void Promise.allSettled(owners.map(({ animation }) => animation.finished)).then(() => {
       if (revision !== this.visualRevision) return;
@@ -1593,8 +1081,6 @@ export class HeroMotion {
     this.stageTracksPaused = pauseStageTracks;
     this.clearMirrorTracks();
     try {
-      /* Reads first, writes after: see `readHeroOverlayOpacities`. The sink's own read
-         (`readHeroBackgroundAmount`) already sits before its first write. */
       const overlayCtx = this.overlay
         ? {
             overlay: this.overlay,
@@ -1608,8 +1094,16 @@ export class HeroMotion {
         ? (this.preread?.opacities ?? readHeroOverlayOpacities(overlayCtx, this.leg.direction))
         : undefined;
       if (this.background) {
-        backgroundOwners.set(this.background, this.owner);
-        owners.push(this.buildBackgroundAnimation(continueBackground));
+        claimHeroBackgroundOwner(this.background, this.owner);
+        owners.push(
+          buildBackgroundAnimation({
+            element: this.background,
+            leg: this.leg,
+            continueFromCurrent: continueBackground,
+            prereadAmount: this.preread?.backgroundAmount,
+            prereadPivot: this.preread?.backgroundPivot,
+          }),
+        );
         heroProbeMark('hx:t:s-background');
       }
       if (this.overlay) {
@@ -1659,7 +1153,7 @@ export class HeroMotion {
       this.windowScrollStart = null;
       this.clearMirrorTracks();
       settle([...owners, ...this.containerTracks], false);
-      this.disownBackground(true);
+      disownHeroBackground(this.background, this.owner, true);
       this.shared = [];
       this.containerTracks = [];
       this.containerKeyframes = null;
@@ -1697,51 +1191,20 @@ export class HeroMotion {
     });
   }
 
-  private buildBackgroundAnimation(continueFromCurrent: boolean) {
-    const element = this.background!;
-    const { direction, duration } = this.leg;
-    const from = continueFromCurrent
-      ? (this.preread?.backgroundAmount ?? readHeroBackgroundAmount(element))
-      : direction === 'forward'
-        ? 0
-        : 1;
-    const to = direction === 'forward' ? 1 : 0;
-    // A scale matrix excludes transform-origin. Moving the pivot while continuing from
-    // s<1 moves the grid by (1-s) * pivotDelta even though the scale did not change.
-    // Read the scroller pivot only when transformOrigin will actually be written.
-    if (!continueFromCurrent || from <= 0.001 || !element.style.transformOrigin) {
-      const centre = this.preread?.backgroundPivot ?? readBackgroundPivot(element);
-      element.style.transformOrigin = `center ${centre}px`;
-    }
-    // Defer promoting the entire gallery layer during `holdHeroMotion` (armed press) so
-    // presses that become scrolls never allocate a full-gallery GPU texture; `release()` sets it.
-    if (!heldAnimations) element.style.willChange = 'transform';
-    // Follow the entire spring. Compressing it into an early window spent the depth in ~60ms.
-    return animateScalar(
-      element,
-      sampledTrack(
-        sampleProgress(this.leg.progress, HERO_PROGRESS_SAMPLES),
-        (p) => ({ transform: getHeroBackgroundSinkTransform(from + (to - from) * p) }),
-        clamp01,
-      ),
-      duration,
-    );
-  }
-
   private cancelVisual(finish: boolean) {
     this.visualRevision += 1;
     settle(this.visual, finish);
     this.visual = [];
   }
 
-  private cancelShared(clearBackground: boolean, settleCompletion: boolean, skipBackgroundFreeze = false) {
+  private cancelShared(backgroundMode: CancelBackgroundMode, settleCompletion: boolean) {
     this.sharedRevision += 1;
     this.stageTracksPaused = false;
     this.windowScroll?.release();
     this.windowScroll = null;
     this.windowScrollStart = null;
-    if (!skipBackgroundFreeze && this.background && backgroundOwners.get(this.background) === this.owner) {
-      // Freeze the sink where it is so releasing to a gesture never snaps.
+    if (backgroundMode === 'freeze' && this.background && ownsHeroBackground(this.background, this.owner)) {
+      // Freeze the sink where it is so releasing to a successor/gesture never snaps.
       const transform = getComputedStyle(this.background).transform;
       this.background.style.transform = transform === 'none' ? 'none' : transform;
     }
@@ -1751,17 +1214,6 @@ export class HeroMotion {
     this.containerKeyframes = null;
     this.clearMirrorTracks();
     if (settleCompletion) this.sharedCompletion.resolve();
-    this.disownBackground(clearBackground);
-  }
-
-  private disownBackground(clear: boolean) {
-    const element = this.background;
-    if (!element || backgroundOwners.get(element) !== this.owner) return;
-    if (clear) {
-      element.style.transform = '';
-      element.style.transformOrigin = '';
-      element.style.willChange = '';
-    }
-    backgroundOwners.delete(element);
+    disownHeroBackground(this.background, this.owner, backgroundMode === 'clear');
   }
 }

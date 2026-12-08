@@ -99,6 +99,43 @@ export function applyPullTouchAction(scroller: HTMLElement, scrollTop = scroller
   return next;
 }
 
+/**
+ * Whether the current browsing environment can deliver native compositor touch gestures.
+ * Returns `true` when `window.matchMedia` is absent (SSR / Node test harnesses) so unit tests
+ * keep exercising `touch-action` writes directly; on non-touch desktop browsers, skipping eager
+ * `scroller.style.touchAction` writes avoids Blink's subtree-wide `touch-action` invalidation.
+ */
+function hasTouchCapability(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.maxTouchPoints === 'number' &&
+    navigator.maxTouchPoints > 0
+  ) {
+    return true;
+  }
+  if ('ontouchstart' in window) return true;
+  return window.matchMedia('(any-pointer: coarse)').matches;
+}
+
+/**
+ * Whether `scroller` already carries `next` via static CSS (`app/globals.css` / Tailwind utilities)
+ * with no inline override, so writing `scroller.style.touchAction` on Frame 2 would be a redundant
+ * style mutation triggering Blink's subtree-wide `UpdateLayoutTree`.
+ */
+function hasMatchingStaticTouchAction(scroller: HTMLElement, next: string): boolean {
+  if (scroller.style.touchAction) return false;
+  if (next !== resolvePullTouchAction(0)) return false;
+  if (scroller.hasAttribute?.('data-image-hero-stage-scroll')) return true;
+  const classes = scroller.classList;
+  return Boolean(
+    classes?.contains('image-detail-overlay-scroll') &&
+    classes.contains('touch-pan-x') &&
+    classes.contains('touch-pan-y') &&
+    classes.contains('touch-pinch-zoom'),
+  );
+}
+
 function findTouchById(touches: TouchList, id: number): Touch | null {
   for (let index = 0; index < touches.length; index += 1) {
     if (touches[index].identifier === id) return touches[index];
@@ -162,8 +199,13 @@ export function bindHeroDismissGesture({
   const supportsPanDown = supportsDirectionalPanDown();
   const originalTouchAction = scroller.style.touchAction;
   let writtenTouchAction = '';
-  const syncTouchAction = (scrollTop?: number) => {
-    const next = applyPullTouchAction(scroller, scrollTop);
+  const syncTouchAction = (scrollTop?: number, force = false) => {
+    const resolvedScrollTop = scrollTop ?? scroller.scrollTop;
+    const next = resolvePullTouchAction(resolvedScrollTop);
+    if (!force && !writtenTouchAction && (!hasTouchCapability() || hasMatchingStaticTouchAction(scroller, next))) {
+      return;
+    }
+    if (scroller.style.touchAction !== next) scroller.style.touchAction = next;
     writtenTouchAction = next;
   };
 
@@ -647,7 +689,11 @@ export function bindHeroDismissGesture({
     target.removeEventListener('click', handleClick, true);
     window.removeEventListener('blur', handlePageExit);
     window.removeEventListener('pagehide', handlePageExit);
-    if (scroller.style.touchAction === writtenTouchAction) {
+    if (
+      writtenTouchAction &&
+      writtenTouchAction !== originalTouchAction &&
+      scroller.style.touchAction === writtenTouchAction
+    ) {
       scroller.style.touchAction = originalTouchAction;
     }
     heroFrameScheduler.cancel(frameOwner);

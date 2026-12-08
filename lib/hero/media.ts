@@ -8,7 +8,7 @@ import {
 } from '@/lib/detail';
 import { HERO_GALLERY_ANCHOR_SELECTOR } from './constants';
 import { motionTier } from '@/lib/appearance';
-import { detailImageSource, isVideoImage } from '@/lib/mediaSize';
+import { detailImageSource, isVideoImage, renditionWidth } from '@/lib/mediaSize';
 import { derpiVideoPosterUrl } from '@/lib/videoFormat';
 import {
   findImageHeroThumbnail,
@@ -189,6 +189,27 @@ export function warmImageHero(imageId?: number, priority: DetailRequestPriority 
   return Promise.all([detailComponentWarmup, prefetchImageDetail(imageId, { priority }).catch(() => undefined)]);
 }
 
+/**
+ * Upper bound on the decoded upstream file width feeding `visual` so `getMediaPixelSize` can
+ * safely bypass its synchronous `new Image()` probe whenever the chosen `srcset` `w` descriptor
+ * fits inside the actual upstream rendition (never over-estimating portrait renditions).
+ */
+function resolveUpstreamSourceWidth(image: ImagePreview, visual: HTMLElement | null): number | undefined {
+  const width = image.width;
+  const height = image.height;
+  if (!(width > 0) || !(height > 0)) return undefined;
+  if (typeof HTMLImageElement === 'undefined' || !(visual instanceof HTMLImageElement) || !visual.currentSrc) {
+    return width;
+  }
+  const src = visual.currentSrc;
+  if (/(?:\/|%2f)small\./i.test(src)) return renditionWidth('small', width, height);
+  if (/(?:\/|%2f)medium\./i.test(src)) return renditionWidth('medium', width, height);
+  if (/(?:\/|%2f)large\./i.test(src)) return renditionWidth('large', width, height);
+  if (/(?:\/|%2f)thumb\./i.test(src)) return renditionWidth('thumb', width, height);
+  if (/(?:\/|%2f)thumb_small\./i.test(src)) return renditionWidth('thumb_small', width, height);
+  return width;
+}
+
 export function prepareImageHero(
   image: ImagePreview,
   source: HTMLElement | null,
@@ -201,7 +222,7 @@ export function prepareImageHero(
      cannot disagree. The card's bitmap is sized for a card; the flyer sharpens in the air from
      the detail's final `<img>` (`lib/hero/upgrade.ts`) rather than needing anything sharper
      before take-off. */
-  const captured = captureHeroFrame(visual);
+  const captured = captureHeroFrame(visual, resolveUpstreamSourceWidth(image, visual));
   const fallback = captured ? null : fallbackPressFrame(image.id);
   const previewFrame = captured ?? fallback?.asset ?? null;
   if (!previewFrame) return null;
@@ -232,7 +253,7 @@ export function prepareImageHeroStep(image: ImagePreview): ImageHeroSnapshot {
   const warmedEntry = warmedDetailFrames.get(image.id);
   const warmed = warmedEntry && isHeroFrameAlive(warmedEntry.asset) ? warmedEntry : undefined;
   if (warmedEntry && !warmed) warmedDetailFrames.delete(image.id);
-  const cardFrame = visual ? captureHeroFrame(visual) : null;
+  const cardFrame = visual ? captureHeroFrame(visual, resolveUpstreamSourceWidth(image, visual)) : null;
   const usedWarmed = Boolean(
     warmed && (!visual || !isVolatileVisualMedia(visual)) && (!cardFrame || warmed.asset.pixels > cardFrame.pixels),
   );

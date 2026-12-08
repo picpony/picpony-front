@@ -84,9 +84,14 @@ export function formatHeroTransform({ x, y, scaleX, scaleY }: HeroBoxTransform) 
 
 /** Local-space radius for the clip child, whose parent carries the scale. */
 export function formatHeroClipRadius(base: HeroRect, width: number, height: number, radius: number) {
+  if (!(radius > 0)) return '0px';
   const scaleX = width / base.width;
   const scaleY = height / base.height;
-  return `${radius / scaleX}px / ${radius / scaleY}px`;
+  const rx = radius / scaleX;
+  const ry = radius / scaleY;
+  // Emit a circular radius when both axes agree so Blink skips an elliptical mask layer.
+  if (Math.abs(rx - ry) < 0.01) return `${rx}px`;
+  return `${rx}px / ${ry}px`;
 }
 
 // ---------------------------------------------------------------------------

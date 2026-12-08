@@ -9,7 +9,7 @@ const HERO_FRAME_CACHE_MAX_PIXELS = HERO_FRAME_MAX_DIMENSION * HERO_FRAME_MAX_DI
 
 export type FrameLease = {
   canvas: HTMLCanvasElement;
-  release: () => void;
+  release: (animationsCleared?: boolean) => void;
 };
 
 export type FrameAsset = {
@@ -45,8 +45,8 @@ function getHeroFrameDimension(width: number, height: number) {
   return clamp(Math.ceil(Math.max(maxWidth, maxHeight) * dpr), 1, HERO_FRAME_MAX_DIMENSION);
 }
 
-function getHeroFrameCapture(media: VisualMedia): HeroFrameCapture | null {
-  const size = getMediaPixelSize(media);
+function getHeroFrameCapture(media: VisualMedia, originalWidth?: number): HeroFrameCapture | null {
+  const size = getMediaPixelSize(media, originalWidth);
   if (!size) return null;
   const { width: sourceWidth, height: sourceHeight } = size;
   const maxDimension = getHeroFrameDimension(sourceWidth, sourceHeight);
@@ -131,14 +131,16 @@ function trimHeroFrameCache() {
   }
 }
 
-function clearCanvasPresentation(canvas: HTMLCanvasElement) {
-  canvas.getAnimations?.().forEach((animation) => {
-    try {
-      animation.cancel();
-    } catch {
-      // The flight may already have settled and canceled this animation.
-    }
-  });
+function clearCanvasPresentation(canvas: HTMLCanvasElement, animationsCleared = false) {
+  if (!animationsCleared) {
+    canvas.getAnimations?.().forEach((animation) => {
+      try {
+        animation.cancel();
+      } catch {
+        // The flight may already have settled and canceled this animation.
+      }
+    });
+  }
   canvas.remove();
   canvas.removeAttribute('style');
   canvas.removeAttribute('class');
@@ -182,10 +184,10 @@ function createFrameAsset(source: string, primary: HTMLCanvasElement): FrameAsse
       let released = false;
       return {
         canvas,
-        release() {
+        release(animationsCleared = false) {
           if (released) return;
           released = true;
-          clearCanvasPresentation(canvas);
+          clearCanvasPresentation(canvas, animationsCleared);
           if (ownsPrimary) {
             primaryLeased = false;
           } else {
@@ -201,9 +203,9 @@ function createFrameAsset(source: string, primary: HTMLCanvasElement): FrameAsse
   return asset;
 }
 
-export function captureHeroFrame(media: VisualMedia | null): FrameAsset | null {
+export function captureHeroFrame(media: VisualMedia | null, originalWidth?: number): FrameAsset | null {
   if (!media) return null;
-  const capture = getHeroFrameCapture(media);
+  const capture = getHeroFrameCapture(media, originalWidth);
   if (!capture) return null;
 
   const volatile = isVolatileVisualMedia(media);
@@ -262,34 +264,51 @@ export function repaintHeroFrame(canvas: HTMLCanvasElement, media: VisualMedia):
   if (!capture) return false;
   if (capture.width * capture.height <= canvas.width * canvas.height) return false;
 
-  const scratch = document.createElement('canvas');
-  scratch.width = capture.width;
-  scratch.height = capture.height;
-  try {
-    const scratchContext = scratch.getContext('2d');
-    if (!scratchContext) return false;
-    scratchContext.imageSmoothingEnabled = capture.scale < 1;
-    scratchContext.imageSmoothingQuality = 'medium';
-    try {
-      scratchContext.drawImage(media, 0, 0, scratch.width, scratch.height);
-    } catch {
-      return false;
-    }
-
+  if (media instanceof HTMLImageElement && media.complete && media.naturalWidth > 0) {
+    // Already-decoded still images blit directly into the live canvas in one pass, avoiding a
+    // full-size temporary offscreen scratch canvas (~5MB) and double blit mid-flight.
     const context = canvas.getContext('2d');
     if (!context) return false;
     canvas.width = capture.width;
     canvas.height = capture.height;
-    context.imageSmoothingEnabled = false;
+    context.imageSmoothingEnabled = capture.scale < 1;
+    context.imageSmoothingQuality = 'medium';
     try {
-      context.drawImage(scratch, 0, 0);
+      context.drawImage(media, 0, 0, canvas.width, canvas.height);
     } catch {
       return false;
     }
-  } finally {
-    // Release the temporary offscreen backing store immediately rather than waiting for GC.
-    scratch.width = 0;
-    scratch.height = 0;
+  } else {
+    // Retain scratch staging for `HTMLVideoElement` (seek/DRM errors can throw after resize).
+    const scratch = document.createElement('canvas');
+    scratch.width = capture.width;
+    scratch.height = capture.height;
+    try {
+      const scratchContext = scratch.getContext('2d');
+      if (!scratchContext) return false;
+      scratchContext.imageSmoothingEnabled = capture.scale < 1;
+      scratchContext.imageSmoothingQuality = 'medium';
+      try {
+        scratchContext.drawImage(media, 0, 0, scratch.width, scratch.height);
+      } catch {
+        return false;
+      }
+
+      const context = canvas.getContext('2d');
+      if (!context) return false;
+      canvas.width = capture.width;
+      canvas.height = capture.height;
+      context.imageSmoothingEnabled = false;
+      try {
+        context.drawImage(scratch, 0, 0);
+      } catch {
+        return false;
+      }
+    } finally {
+      // Release the temporary offscreen backing store immediately rather than waiting for GC.
+      scratch.width = 0;
+      scratch.height = 0;
+    }
   }
 
   const owner = assetByPrimary.get(canvas);

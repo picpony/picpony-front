@@ -123,29 +123,108 @@ export function isHeroTargetSticky(target: HTMLElement | null): boolean {
   return getComputedStyle(pane).position === 'sticky';
 }
 
-/**
- * Measure an element as if a transformed ancestor were at rest.
- *
- * The gallery sinks under an open detail view, so a thumbnail measured during
- * that sink reports a shrunken box. The flyer must land on the box the
- * thumbnail will occupy once the sink unwinds.
- */
-export function getHeroRectWithoutAncestorTransform(element: HTMLElement, ancestor: HTMLElement | null): HeroRect {
-  const rect = getHeroRect(element);
-  if (!ancestor || !ancestor.contains(element)) return rect;
-  const style = getComputedStyle(ancestor);
-  if (!style.transform || style.transform === 'none') return rect;
+const MATRIX_2D_RE = /^matrix\(([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),([^)]+)\)$/;
 
-  try {
-    const matrix = new DOMMatrixReadOnly(style.transform);
-    // Hero background motion is axis-aligned. Refuse a rotated/skewed matrix
+export type ParsedMatrix2D = {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
+};
+
+/**
+ * Parse a computed 2D CSS `matrix(a, b, c, d, e, f)` string without allocating `DOMMatrixReadOnly`.
+ * Returns `null` for `matrix3d(...)`, `'none'`, or malformed strings so callers can fall back.
+ */
+export function parseMatrix2D(transform: string): ParsedMatrix2D | null {
+  const match = MATRIX_2D_RE.exec(transform);
+  if (!match) return null;
+  const a = Number(match[1]);
+  const b = Number(match[2]);
+  const c = Number(match[3]);
+  const d = Number(match[4]);
+  const e = Number(match[5]);
+  const f = Number(match[6]);
+  if (
+    !Number.isFinite(a) ||
+    !Number.isFinite(b) ||
+    !Number.isFinite(c) ||
+    !Number.isFinite(d) ||
+    !Number.isFinite(e) ||
+    !Number.isFinite(f)
+  ) {
+    return null;
+  }
+  return { a, b, c, d, e, f };
+}
+
+type RectInverter = (box: HeroRect) => HeroRect;
+
+function createAncestorRectInverter(
+  ancestor: HTMLElement,
+  priorInverters: readonly RectInverter[],
+): RectInverter | null {
+  const style = getComputedStyle(ancestor);
+  const transform = style.transform;
+  if (!transform || transform === 'none') return null;
+
+  const parsed = parseMatrix2D(transform);
+  if (parsed) {
+    // Hero background and pull motion are axis-aligned. Refuse a rotated/skewed matrix
     // rather than inventing a bounding box whose corners do not match media.
-    if (Math.abs(matrix.b) > 0.0001 || Math.abs(matrix.c) > 0.0001) return rect;
+    if (Math.abs(parsed.b) > 0.0001 || Math.abs(parsed.c) > 0.0001) return null;
+    if (Math.abs(parsed.a) <= 1e-9 || Math.abs(parsed.d) <= 1e-9) return null;
+    // Pure 2D translation (`a === 1, d === 1`): transform-origin cancels out identically,
+    // saving an extra `getBoundingClientRect()` and `transformOrigin` parse on every pull.
+    if (Math.abs(parsed.a - 1) <= 1e-6 && Math.abs(parsed.d - 1) <= 1e-6) {
+      const { e, f } = parsed;
+      return (box) => ({
+        top: box.top - f,
+        left: box.left - e,
+        width: box.width,
+        height: box.height,
+      });
+    }
     const [originX = 0, originY = 0] = style.transformOrigin
       .split(/\s+/)
       .slice(0, 2)
       .map((value) => Number.parseFloat(value) || 0);
-    const transformedAncestor = ancestor.getBoundingClientRect();
+    let transformedAncestor = getHeroRect(ancestor);
+    for (let i = 0; i < priorInverters.length; i += 1) {
+      transformedAncestor = priorInverters[i](transformedAncestor);
+    }
+    const { a, d, e, f } = parsed;
+    const worldOriginX = transformedAncestor.left - e + a * originX;
+    const worldOriginY = transformedAncestor.top - f + d * originY;
+    const mapX = (x: number) => (x - worldOriginX - e) / a + worldOriginX;
+    const mapY = (y: number) => (y - worldOriginY - f) / d + worldOriginY;
+    return (box) => {
+      const left = mapX(box.left);
+      const top = mapY(box.top);
+      const right = mapX(box.left + box.width);
+      const bottom = mapY(box.top + box.height);
+      return {
+        top,
+        left,
+        width: right - left,
+        height: bottom - top,
+      };
+    };
+  }
+
+  try {
+    const matrix = new DOMMatrixReadOnly(transform);
+    if (Math.abs(matrix.b) > 0.0001 || Math.abs(matrix.c) > 0.0001) return null;
+    const [originX = 0, originY = 0] = style.transformOrigin
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((value) => Number.parseFloat(value) || 0);
+    let transformedAncestor = getHeroRect(ancestor);
+    for (let i = 0; i < priorInverters.length; i += 1) {
+      transformedAncestor = priorInverters[i](transformedAncestor);
+    }
     const shiftX = originX + matrix.e - matrix.a * originX - matrix.c * originY;
     const shiftY = originY + matrix.f - matrix.b * originX - matrix.d * originY;
     const worldOriginX = transformedAncestor.left - shiftX + originX;
@@ -155,17 +234,61 @@ export function getHeroRectWithoutAncestorTransform(element: HTMLElement, ancest
       const point = new DOMPoint(x - worldOriginX, y - worldOriginY).matrixTransform(inverse);
       return { x: point.x + worldOriginX, y: point.y + worldOriginY };
     };
-    const topLeft = map(rect.left, rect.top);
-    const bottomRight = map(rect.left + rect.width, rect.top + rect.height);
-    return {
-      top: topLeft.y,
-      left: topLeft.x,
-      width: bottomRight.x - topLeft.x,
-      height: bottomRight.y - topLeft.y,
+    return (box) => {
+      const topLeft = map(box.left, box.top);
+      const bottomRight = map(box.left + box.width, box.top + box.height);
+      return {
+        top: topLeft.y,
+        left: topLeft.x,
+        width: bottomRight.x - topLeft.x,
+        height: bottomRight.y - topLeft.y,
+      };
     };
   } catch {
-    return rect;
+    return null;
   }
+}
+
+/**
+ * Measure an element as if transformed ancestor(s) were at rest.
+ *
+ * The gallery sinks under an open detail view, so a thumbnail measured during
+ * that sink reports a shrunken box. Likewise, a pull-to-dismiss translates the
+ * detail's pull container (`.os-detail-slot` or `.image-detail-overlay-scroll`),
+ * so passing either `content`, `pullTarget` or `[data-image-detail-overlay]` strips
+ * every pull-level transform strictly below `[data-image-detail-unclip]` without
+ * touching container-transform `clip`/`unclip` or window-scroll tracks.
+ */
+export function getHeroRectWithoutAncestorTransform(element: HTMLElement, ancestor: HTMLElement | null): HeroRect {
+  let rect = getHeroRect(element);
+  if (!ancestor || !ancestor.contains(element)) return rect;
+
+  const overlay = ancestor.closest?.<HTMLElement>('[data-image-detail-overlay]') ?? null;
+  if (!overlay) {
+    const inverter = createAncestorRectInverter(ancestor, []);
+    return inverter ? inverter(rect) : rect;
+  }
+
+  // Inside a detail overlay: collect ancestors from `element` upward up to (but excluding)
+  // `[data-image-detail-unclip]`, so passing `route.content`, `pullTarget`, or `overlay`
+  // consistently strips the pull transform regardless of which container owns it.
+  const unclip = overlay.querySelector?.<HTMLElement>(HERO_UNCLIP_SELECTOR) ?? null;
+  const stopAt = unclip && unclip.contains(element) ? unclip : overlay;
+  const chain: HTMLElement[] = [];
+  for (let current = element.parentElement; current && current !== stopAt; current = current.parentElement) {
+    chain.push(current);
+  }
+  if (stopAt === overlay && !chain.includes(overlay)) chain.push(overlay);
+
+  // Strip outermost-to-innermost so nested transforms unwind in exact screen-to-local order.
+  const inverters: RectInverter[] = [];
+  for (let index = chain.length - 1; index >= 0; index -= 1) {
+    const inverter = createAncestorRectInverter(chain[index], inverters);
+    if (!inverter) continue;
+    rect = inverter(rect);
+    inverters.push(inverter);
+  }
+  return rect;
 }
 
 export function findImageHeroThumbnail(imageId: number, sourceKey?: string | null) {
@@ -287,12 +410,27 @@ function writeCachedMediaPixelSize(key: string, value: { width: number; height: 
   return { width: entry.width, height: entry.height };
 }
 
-export function getMediaPixelSize(media: VisualMedia) {
+export function getMediaPixelSize(media: VisualMedia, originalWidth?: number) {
   const size = getMediaSize(media);
   if (!size || !(media instanceof HTMLImageElement) || !media.srcset || !media.currentSrc) return size;
   const cacheKey = `${media.currentSrc}\n${size.width}x${size.height}`;
   const cached = readCachedMediaPixelSize(cacheKey);
   if (cached) return cached;
+
+  const descriptor = getSrcsetWidth(media.srcset, media.currentSrc);
+  // When the chosen `srcset` `w` descriptor does not exceed the upstream source's known pixel
+  // width, Next.js's optimizer serves exact `w`-wide output — compute the decoded dimensions
+  // directly without allocating a synchronous `new Image()` probe on cold pointerdown.
+  if (descriptor > 0 && typeof originalWidth === 'number' && originalWidth > 0 && descriptor <= originalWidth) {
+    const resolved =
+      descriptor <= size.width
+        ? size
+        : {
+            width: descriptor,
+            height: Math.max(1, Math.round((size.height * descriptor) / size.width)),
+          };
+    return writeCachedMediaPixelSize(cacheKey, resolved);
+  }
 
   const probe = new Image();
   probe.src = media.currentSrc;
@@ -302,7 +440,6 @@ export function getMediaPixelSize(media: VisualMedia) {
     return writeCachedMediaPixelSize(cacheKey, resolved);
   }
   probe.removeAttribute('src');
-  const descriptor = getSrcsetWidth(media.srcset, media.currentSrc);
   const resolved =
     descriptor <= size.width
       ? size

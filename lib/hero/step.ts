@@ -6,6 +6,7 @@ import { sampledTrack } from '@/lib/sampledAnimation';
 import { SPRINGS, springRate } from '@/lib/spring';
 import { springTiming } from '@/lib/springTiming';
 import { DISMISS_RETREAT_VELOCITY_PX_PER_MS, TOUCH_AXIS_LOCK_PX } from './constants';
+import { parseMatrix2D } from './dom';
 import { HeroVelocityTracker } from './velocity';
 import { noteHeroInteraction } from './input';
 import { relaunch, sampleProgress } from './progress';
@@ -83,10 +84,15 @@ function readPose(element: HTMLElement) {
   const style = getComputedStyle(element);
   let x = 0;
   if (style.transform && style.transform !== 'none') {
-    try {
-      x = new DOMMatrixReadOnly(style.transform).m41;
-    } catch {
-      x = 0;
+    const parsed = parseMatrix2D(style.transform);
+    if (parsed) {
+      x = parsed.e;
+    } else {
+      try {
+        x = new DOMMatrixReadOnly(style.transform).m41;
+      } catch {
+        x = 0;
+      }
     }
   }
   const parsedOpacity = Number.parseFloat(style.opacity);
@@ -406,7 +412,6 @@ export function bindStepSwipe({
     pointerId = event.pointerId;
     startX = event.clientX;
     startY = event.clientY;
-    width = target.getBoundingClientRect().width || 1;
     offset = 0;
     claim = 0;
     tracker.reset();
@@ -428,6 +433,9 @@ export function bindStepSwipe({
         reset();
         return;
       }
+      // Measure width only once horizontal drag claims (not on every `pointerdown` after `pull.prime`
+      // dirtied style), and before `onStart()` writes any inline transform.
+      width = target.getBoundingClientRect().width || 1;
       dragging = true;
       // The slop boundary along the move, so the rest of this event already moves the picture.
       claim = Math.sign(dx) * TOUCH_AXIS_LOCK_PX;

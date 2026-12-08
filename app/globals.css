@@ -3067,15 +3067,6 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
   transform-origin: center top;
 }
 
-/* **Promoted only while a flight runs.** The sink scales the whole list under an opening
- * picture, and without a compositing hint Chromium re-rastered and re-layerized the page on
- * every frame of that scale (traced: ~6ms of Layerize per frame on an R5 240 at 66Hz, ~79
- * layerizations across one open). The hint is transient by design: a standing one would keep a
- * list-sized layer alive on an idle gallery, which is what the containers above refuse. */
-html[data-image-hero-transition] [data-image-detail-background-visual] {
-  will-change: transform;
-}
-
 /*
  * Each anchor lives in its native scroll coordinate system, positioned at the scroll origin
  * captured by the controller, so normal and inertial scrolling move the flyer with its
@@ -3757,9 +3748,8 @@ a.image-hero-card-link:focus-visible::after {
 
 /* Freeze route geometry only while Stage and route must be pixel-identical — the opening legs,
    which end in the handoff. After it, long-title expansion is allowed to grow the real header.
-   Not a close: no Stage is involved, and freezing there collapsed an expanded header under the
-   picture just as the return measured it, so the flight took off from a box that had moved. */
-html[data-image-hero-state^='opening'] .image-detail-header-route {
+   Scoped to `[data-image-detail-overlay]` so phase updates never invalidate `<html>`. */
+[data-image-detail-overlay][data-image-hero-opening] .image-detail-header-route {
   height: var(--image-detail-header-height);
   max-height: var(--image-detail-header-height);
   overflow: hidden;
@@ -3787,6 +3777,7 @@ html[data-image-hero-state^='opening'] .image-detail-header-route {
 
 .image-detail-stage-body {
   min-height: var(--image-detail-body-min-height);
+  contain: layout style;
 }
 
 /* The Canvas owns only the Hero flight. Once the native preview has decoded,
@@ -3822,9 +3813,16 @@ html[data-image-hero-state^='opening'] .image-detail-header-route {
  * children as a bare universal) gives Blink nothing to narrow the invalidation by, so the
  * attribute's arrival on <html> restyled the whole document — 653 of a gallery's 763 elements,
  * about 50ms on a phone, at take-off and again at landing. */
-html[data-image-hero-transition] :is([data-image-detail-zoom], [data-image-detail-step-arrow]) {
+[data-image-detail-overlay][data-image-hero-flight] :is([data-image-detail-zoom], [data-image-detail-step-arrow]) {
   opacity: 0 !important;
   transition: none !important;
+}
+
+/* Pause detail skeleton shimmer while a Hero flight runs so newly mounted skeletons do not
+   schedule per-frame animation invalidations and paints mid-flight. */
+[data-image-detail-overlay][data-image-hero-flight] .skeleton::after,
+[data-image-detail-overlay][data-image-hero-flight] .text-shimmer {
+  animation-play-state: paused !important;
 }
 
 /* There is no blur to stand down, and that is the fix rather than a workaround: the
@@ -3856,12 +3854,17 @@ html[data-image-hero-transition] :is([data-image-detail-zoom], [data-image-detai
  * with a leg and leaves with settle, which cancels rather than commits.
  */
 .image-detail-clip {
+  transform-origin: 0 0;
+}
+
+/* Clip and isolate the container-transform window only while a Hero flight drives it so the
+   idle detail scroller composites directly without a standing isolated clip wrapper. */
+[data-image-detail-overlay][data-image-hero-flight] > .image-detail-clip {
   overflow: clip;
   /* Creates a stacking context so Safari 16.4+ clips composited `.image-detail-unclip`
      layers cleanly to the animated border-radius without introducing a `fixed` containing
      block (unlike a resting `transform`). */
   isolation: isolate;
-  transform-origin: 0 0;
 }
 
 .image-detail-unclip {
@@ -3935,6 +3938,31 @@ html[data-image-hero-transition] :is([data-image-detail-zoom], [data-image-detai
 .image-detail-overlay-scroll {
   overscroll-behavior: contain;
   overflow-x: hidden;
+  /* Opaque surface colour lets Chromium composite the detail scroller on 1× DPR desktop
+     (LCD text check), eliminating `non_fast_scrollable_region` and main-thread wheel
+     hit-testing (`FindScrollTargetOnMainThread`). */
+  background-color: var(--md-sys-color-surface);
+}
+
+/* Pull-to-dismiss translates the scroller over stationary opaque `[data-image-detail-surface]`,
+   and an adopted opening Stage keeps its scroller over the revealed route; both flip the
+   scroller fill transparent while active. */
+[data-image-detail-overlay][data-image-hero-pulling] .image-detail-overlay-scroll,
+[data-image-detail-overlay][data-image-hero-adopted] .image-detail-overlay-scroll {
+  background-color: transparent;
+}
+
+/* Match `bindHeroDismissGesture`'s top-edge `touch-action` from first paint so Frame 2 binding
+   skips mutating `scroller.style.touchAction` across the Stage and route subtrees. */
+.image-detail-overlay-scroll[data-image-hero-stage-scroll] {
+  touch-action: pan-x pan-y pinch-zoom;
+}
+
+@supports (touch-action: pan-down) {
+  .image-detail-overlay-scroll[data-image-hero-stage-scroll],
+  .image-detail-overlay-scroll.touch-pan-x.touch-pan-y.touch-pinch-zoom {
+    touch-action: pan-x pan-down pinch-zoom;
+  }
 }
 
 /* During a close the detail surfaces are visually leaving, but new native input must reach the
@@ -3954,23 +3982,22 @@ html[data-image-hero-transition] :is([data-image-detail-zoom], [data-image-detai
    one frame, mid-flight), while these selectors' rightmost class/tag features invalidate only
    the handful of nodes that carry them. Keep this list in step with the `pointer-events: auto`
    rules a detail can contain. */
-[data-image-detail-overlay][data-image-hero-leaving] :is(.pointer-events-auto, .image-detail-back, .image-detail-final),
 [data-image-detail-overlay][data-image-hero-leaving]
-  [data-dropzone-content]
-  :is(a, button, input, select, textarea, [tabindex]) {
+  :is(.pointer-events-auto, .image-detail-back, .image-detail-final) {
   pointer-events: none !important;
 }
 
 /*
  * Pull-to-dismiss.
  *
- * The gesture writes transform/opacity directly to the moving/fading nodes. Inherited
- * custom properties would invalidate the entire detail tree at pointer frequency.
- * Promotion is scoped to the active gesture; settle restores the inline styles and
- * removes this attribute, leaving no resting transform or permanent full-page layer.
+ * The gesture translates the non-scrolling pull container (`.os-detail-slot` on routes,
+ * the Stage scroller on Stage) and fades reveal/chrome nodes directly. Promotion is scoped
+ * to the active gesture; settle restores inline styles and removes these attributes.
  */
-[data-image-hero-pulling] .image-detail-overlay-content,
-[data-image-hero-pull-ready] .image-detail-overlay-content {
+[data-image-hero-pulling] .os-detail-slot,
+[data-image-hero-pull-ready] .os-detail-slot,
+[data-image-hero-stage][data-image-hero-pulling] .image-detail-overlay-scroll,
+[data-image-hero-stage][data-image-hero-pull-ready] .image-detail-overlay-scroll {
   will-change: transform;
 }
 
@@ -3988,7 +4015,8 @@ html[data-image-hero-transition] :is([data-image-detail-zoom], [data-image-detai
 /* Suppress component CSS transitions (notably `transition-icon-button`'s opacity rule on
    `DetailBack`) while pull-to-dismiss drives transform/opacity directly at pointer frequency,
    preventing per-frame `transitioncancel`/`transitionrun`/`transitionstart` churn and lag. */
-[data-image-hero-pulling] .image-detail-overlay-content,
+[data-image-hero-pulling] .os-detail-slot,
+[data-image-hero-stage][data-image-hero-pulling] .image-detail-overlay-scroll,
 [data-image-hero-pulling] [data-image-detail-reveal],
 [data-image-hero-pulling] [data-image-detail-chrome],
 [data-image-detail-floating-back][data-image-hero-pulling] {
@@ -4782,10 +4810,11 @@ html:is(
   }
 }
 
-/* Covered gallery and in-flight Hero overlays hide only their sibling `.os-scrollbar` tracks:
+/* Covered gallery and active Hero overlays hide only their sibling `.os-scrollbar` tracks:
    zero inherited properties change on `<main>` or its gallery subtree. */
 [data-scroll-hidden] > .os-scrollbar,
-html[data-image-hero-transition] .os-detail-slot > .os-scrollbar,
+[data-image-detail-overlay][data-image-hero-flight] .os-detail-slot > .os-scrollbar,
+[data-image-detail-overlay][data-image-hero-pulling] .os-detail-slot > .os-scrollbar,
 [data-image-detail-overlay][data-image-hero-leaving] .os-detail-slot > .os-scrollbar {
   opacity: 0 !important;
   visibility: hidden !important;

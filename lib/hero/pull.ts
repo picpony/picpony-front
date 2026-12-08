@@ -4,6 +4,7 @@ import {
   BACKGROUND_REVEAL_DISTANCE_PX,
   DISMISS_DISTANCE_PX,
   DRAG_RESISTANCE_PX,
+  HERO_BACKGROUND_SINK_SCALE,
   HERO_CHROME_SELECTOR,
   HERO_REVEAL_SELECTOR,
   PULL_RELEASE_DURATION_MS,
@@ -11,26 +12,45 @@ import {
   PULL_RELEASE_RESPONSE,
   SURFACE_FADE_DISTANCE_PX,
 } from './constants';
+import { trackHeroBackgroundAnimation, untrackHeroBackgroundAnimation } from './backgroundTrack';
 import { getHeroBackgroundVisual, type DomLease } from './dom';
 import { getHeroBackgroundSinkTransform } from './geometry';
-import { heroFrameScheduler } from './scheduler';
-import { progressAt, relaunch } from './progress';
+import { progressAt, relaunch, sampleProgress, type HeroProgressModel } from './progress';
 /* One reader for the app; see the note in `lib/hero/motion.ts`. Only `off` is checked
    below: a drag release is the finger's own momentum being honoured, not an animation
    played at the user, which is the same line M3 draws when it settles a drawer's drag on
    a spring while closing it on an effects curve. */
 import { motionScale, motionTier } from '@/lib/appearance';
-import { clamp } from '@/lib/utils';
+import { sampledTrack, type SampledTrack } from '@/lib/sampledAnimation';
+import { clamp, clamp01 } from '@/lib/utils';
 import { heroProbeMark } from './probe';
 
 const PULL_ATTRIBUTE = 'imageHeroPulling';
 const PULL_READY_ATTRIBUTE = 'imageHeroPullReady';
+/** Keyframes per pull-settle spring — matches `step.ts`'s `RELEASE_SAMPLES`. */
+const PULL_SETTLE_SAMPLES = 24;
+const PULL_TARGET_SELECTOR = `.os-detail-slot, .image-detail-overlay-scroll, .image-detail-overlay-content, ${HERO_REVEAL_SELECTOR}, ${HERO_CHROME_SELECTOR}`;
+
 type PullStyle = {
   element: HTMLElement;
   property: 'transform' | 'opacity';
   original: string;
   rawWritten: string;
   cssWritten: string;
+};
+
+type PullSettleState = {
+  start: number;
+  startRawX: number;
+  duration: number;
+  startedAt: number;
+  model: HeroProgressModel;
+  animations: Animation[];
+  primary: Animation | null;
+  background: { element: HTMLElement; animation: Animation } | null;
+  transformTrack: SampledTrack;
+  opacityTrack: SampledTrack | null;
+  resolve: () => void;
 };
 
 export type HeroPullSample = {
@@ -48,7 +68,7 @@ export type HeroPullSample = {
 
 /** The nodes a dismissible detail surface is made of. */
 export type HeroPullNodes = {
-  /** Owns the moving content and fading reveal nodes. The surface stays opaque. */
+  /** Owns the moving pull container and fading reveal nodes. The surface stays opaque. */
   overlay: HTMLElement;
   /** Rendered outside the overlay; participates in the same veil. */
   floatingBack: HTMLElement | null;
@@ -68,6 +88,39 @@ export type HeroPullOptions = {
   /** Held for the duration of the gesture (e.g. the destination thumbnail). */
   acquireLease?: () => DomLease | null;
 };
+
+/**
+ * Resolve the non-scrolling container that receives the pull `transform`:
+ * `.os-detail-slot` on routed detail overlays (outside OverlayScrollbars' viewport so dragging
+ * never mutates scrollable overflow bounds or wakes its MutationObserver) or
+ * `.image-detail-overlay-scroll` on the Stage, keeping `[data-image-detail-surface]` stationary
+ * and opaque behind it.
+ */
+export function resolveHeroPullTarget(surface: HTMLElement): HTMLElement | null {
+  const scroller = surface.querySelector<HTMLElement>('.image-detail-overlay-scroll');
+  if (scroller) {
+    return scroller.closest<HTMLElement>('.os-detail-slot') ?? scroller;
+  }
+  return surface.querySelector<HTMLElement>('.image-detail-overlay-content');
+}
+
+function isRelevantPullNode(node: Node): boolean {
+  if (!(node instanceof Element)) return false;
+  return node.matches(PULL_TARGET_SELECTOR) || node.querySelector(PULL_TARGET_SELECTOR) !== null;
+}
+
+function hasRelevantPullMutation(records: readonly MutationRecord[]): boolean {
+  for (let i = 0; i < records.length; i += 1) {
+    const { addedNodes, removedNodes } = records[i];
+    for (let j = 0; j < addedNodes.length; j += 1) {
+      if (isRelevantPullNode(addedNodes[j])) return true;
+    }
+    for (let j = 0; j < removedNodes.length; j += 1) {
+      if (isRelevantPullNode(removedNodes[j])) return true;
+    }
+  }
+  return false;
+}
 
 function resistedDistance(raw: number) {
   const positive = Math.max(0, raw);
@@ -100,18 +153,18 @@ export const PULL_REST = createPullSample(0);
  * being dragged, so they share this one implementation and are therefore
  * identical by construction rather than by two parallel edits.
  *
- * Cache the few nodes that move/fade and write their non-inherited properties.
- * Inherited custom properties looked like constant work in JS but made the browser
- * recalculate the whole detail subtree on every frame. A child-list observer only
- * refreshes this list when asynchronous content actually replaces those nodes.
+ * Translates the non-scrolling pull container (`.os-detail-slot` / Stage scroller)
+ * rather than `.image-detail-overlay-content`, so dragging never mutates scrollable
+ * overflow bounds or wakes OverlayScrollbars per frame, and settles on the compositor
+ * through WAAPI `sampledTrack` (`linear()` + Chrome 109 / Safari 16.4 fallback).
  */
 export class HeroPullSurface {
-  private readonly settleOwner = {};
+  /** Non-scrolling pull container (`.os-detail-slot` on routes, scroller on Stage). */
+  readonly pullTarget: HTMLElement;
   private lease: DomLease | null = null;
   private active = false;
   private disposed = false;
-  private settling = false;
-  private settleResolve: (() => void) | null = null;
+  private settleState: PullSettleState | null = null;
   private latest: HeroPullSample = PULL_REST;
   private styles: PullStyle[] = [];
   private observer: MutationObserver | null = null;
@@ -131,7 +184,9 @@ export class HeroPullSurface {
   constructor(
     private readonly nodes: HeroPullNodes,
     private readonly options: HeroPullOptions = {},
-  ) {}
+  ) {
+    this.pullTarget = resolveHeroPullTarget(nodes.overlay) ?? nodes.overlay;
+  }
 
   get isActive() {
     return this.active;
@@ -164,7 +219,7 @@ export class HeroPullSurface {
   applyImmediate(sample: HeroPullSample) {
     if (this.disposed) return;
     this.begin(sample);
-    this.endSettle();
+    this.cancelSettle(false);
     this.latest = sample;
     this.write(sample);
   }
@@ -175,15 +230,14 @@ export class HeroPullSurface {
   }
 
   /**
-   * Spring home from the release pose, carrying the fling speed.
+   * Spring home from the release pose, carrying the fling speed, on the compositor via WAAPI
+   * `sampledTrack` (`linear()` where supported and explicit keyframes on Chrome 109 / Safari 16.4).
    *
-   * A fast flick returns decisively while a slow release sinks home; a fixed
-   * curve gave both the same lethargic tail. Because the spring is evaluated
-   * analytically each frame, a new drag simply retargets it — there is no
-   * animation to cancel and no epoch to guard.
+   * Mid-settle re-grabs call `cancelSettle()`, which evaluates the current analytical pose via
+   * `progressAt` without forcing layout reads.
    *
-   * Always settles, even if the surface is torn down mid-spring, so an awaiting
-   * caller can never be stranded.
+   * Always settles, even if the surface is torn down mid-spring, so an awaiting caller can
+   * never be stranded.
    */
   settle(sample: HeroPullSample, releaseVelocity = 0) {
     if (this.disposed || !this.active) {
@@ -199,11 +253,6 @@ export class HeroPullSurface {
       return Promise.resolve();
     }
 
-    /* Shorter pulls snap back proportionally faster, and the whole range rides the speed
-       preference — the release is evaluated in JS, so neither `--motion-scale` nor GSAP's `timeScale`
-       reaches it and the multiplication has to be here. The floor is scaled with it rather
-       than left absolute: it exists to stop a flick from a near-closed position reading as a
-       cut, which is a proportion of the gesture rather than a wall-clock minimum. */
     const scale = motionScale('image');
     const duration = clamp(
       PULL_RELEASE_DURATION_MS * scale * Math.sqrt(start / DISMISS_DISTANCE_PX),
@@ -212,43 +261,185 @@ export class HeroPullSurface {
     );
     // Travel runs start → 0, so a finger still moving away is negative progress
     // speed: the surface overshoots slightly before returning, as it should.
-    /* `relaunch` owns the spread that keeps the *whole* response, damping included —
-       rebuilt field by field it silently dropped ζ back to the default. One function that
-       can make that mistake instead of three call sites. The release is always a spring:
-       it continues a speed the hand supplied. */
     const model = relaunch(PULL_RELEASE_RESPONSE, -releaseVelocity, start, duration);
 
-    this.endSettle();
-    this.settling = true;
-    const startedAt = performance.now();
+    this.cancelSettle(false);
 
+    const frames = sampleProgress(model, PULL_SETTLE_SAMPLES);
+    const startSample = createPullSample(start, startRawX);
+    // Because `x / distance === startRawX / start` is constant along `raw(p)`, both axes share
+    // one scalar track driven by `1 - distance(p) / startDistance`.
+    const transformTrack = sampledTrack(
+      frames,
+      (u) => ({
+        transform: `translate3d(${startSample.x * (1 - u)}px, ${startSample.distance * (1 - u)}px, 0px)`,
+      }),
+      (progress) => {
+        const sampleAt = createPullSample(start * (1 - progress), startRawX * (1 - progress));
+        return startSample.distance > 0 ? 1 - sampleAt.distance / startSample.distance : 1;
+      },
+    );
+
+    const opacitySpan = 1 - startSample.opacity;
+    const opacityTrack =
+      opacitySpan > 0.001
+        ? sampledTrack(
+            frames,
+            (v) => ({ opacity: startSample.opacity + opacitySpan * v }),
+            (progress) => {
+              const rawAt = Math.max(0, start * (1 - progress));
+              const opAt = Math.max(0, 1 - rawAt / SURFACE_FADE_DISTANCE_PX);
+              return (opAt - startSample.opacity) / opacitySpan;
+            },
+          )
+        : null;
+
+    const bgSpan = 1 - startSample.backgroundAmount;
+    const backgroundTrack =
+      this.background && bgSpan > 0.001
+        ? sampledTrack(
+            frames,
+            (w) => {
+              const amount = clamp01(startSample.backgroundAmount + bgSpan * w);
+              return { transform: `scale(${1 - (1 - HERO_BACKGROUND_SINK_SCALE) * amount})` };
+            },
+            (progress) => {
+              const rawAt = Math.max(0, start * (1 - progress));
+              const bgAt = Math.max(0, 1 - rawAt / BACKGROUND_REVEAL_DISTANCE_PX);
+              return (bgAt - startSample.backgroundAmount) / bgSpan;
+            },
+          )
+        : null;
+
+    const animations: Animation[] = [];
+    let primary: Animation | null = null;
+    let backgroundEntry: { element: HTMLElement; animation: Animation } | null = null;
+
+    try {
+      for (const style of this.styles) {
+        if (!style.element.isConnected || typeof style.element.animate !== 'function') continue;
+        if (style.property === 'transform') {
+          const animation = style.element.animate(transformTrack.keyframes, {
+            duration,
+            easing: transformTrack.easing,
+            fill: 'both',
+          });
+          animations.push(animation);
+          if (!primary) primary = animation;
+        } else if (opacityTrack) {
+          const animation = style.element.animate(opacityTrack.keyframes, {
+            duration,
+            easing: opacityTrack.easing,
+            fill: 'both',
+          });
+          animations.push(animation);
+          if (!primary) primary = animation;
+        }
+      }
+
+      // In sticky split opening flights the flyer lives in `fixedAnchor` outside `pullTarget`,
+      // so animate its compensator in lockstep on the compositor as well.
+      if (this.options.onOffset && this.offsetOwned) {
+        const surfaces = [this.nodes.overlay, ...this.markedMirrors];
+        for (const surface of surfaces) {
+          const compensator = surface.querySelector<HTMLElement>('.image-hero-flight-compensator');
+          if (!compensator || !compensator.isConnected || typeof compensator.animate !== 'function') continue;
+          const surfacePullTarget = surface === this.nodes.overlay ? this.pullTarget : resolveHeroPullTarget(surface);
+          if (surfacePullTarget?.contains(compensator)) continue;
+          const animation = compensator.animate(transformTrack.keyframes, {
+            duration,
+            easing: transformTrack.easing,
+            fill: 'both',
+          });
+          animations.push(animation);
+        }
+      }
+
+      if (this.background && backgroundTrack && typeof this.background.animate === 'function') {
+        const bgAnim = this.background.animate(backgroundTrack.keyframes, {
+          duration,
+          easing: backgroundTrack.easing,
+          fill: 'both',
+        });
+        trackHeroBackgroundAnimation(this.background, bgAnim);
+        animations.push(bgAnim);
+        backgroundEntry = { element: this.background, animation: bgAnim };
+        if (!primary) primary = bgAnim;
+      }
+    } catch {
+      if (backgroundEntry) untrackHeroBackgroundAnimation(backgroundEntry.element, backgroundEntry.animation);
+      for (const animation of animations) {
+        try {
+          animation.cancel();
+        } catch {
+          // Ignore detached animations.
+        }
+      }
+      this.reset();
+      return Promise.resolve();
+    }
+
+    if (animations.length === 0) {
+      this.reset();
+      return Promise.resolve();
+    }
+
+    const startedAt = performance.now();
     return new Promise<void>((resolve) => {
-      this.settleResolve = resolve;
-      const step = () => {
-        if (this.disposed || !this.settling) {
-          this.endSettle();
-          return;
-        }
-        const elapsed = performance.now() - startedAt;
-        if (elapsed >= duration) {
-          this.reset();
-          return;
-        }
-        const progress = progressAt(model, elapsed / duration);
-        this.write(createPullSample(start * (1 - progress), startRawX * (1 - progress)));
-        heroFrameScheduler.request(this.settleOwner, { read: () => undefined, write: step });
+      const state: PullSettleState = {
+        start,
+        startRawX,
+        duration,
+        startedAt,
+        model,
+        animations,
+        primary,
+        background: backgroundEntry,
+        transformTrack,
+        opacityTrack,
+        resolve,
       };
-      heroFrameScheduler.request(this.settleOwner, { read: () => undefined, write: step });
+      this.settleState = state;
+      void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+        if (this.settleState !== state || this.disposed) return;
+        this.reset();
+      });
     });
   }
 
-  /** Stop the spring and release whoever is awaiting it. */
-  private endSettle() {
-    this.settling = false;
-    heroFrameScheduler.cancel(this.settleOwner);
-    const resolve = this.settleResolve;
-    this.settleResolve = null;
-    resolve?.();
+  /**
+   * Stop an active WAAPI settle, computing its current pose analytically via `progressAt`
+   * without forcing a layout read. Resolves any caller awaiting `settle()`.
+   */
+  cancelSettle(freezePose = false): HeroPullSample | null {
+    const state = this.settleState;
+    if (!state) return null;
+    this.settleState = null;
+
+    const currentTime = state.primary?.currentTime;
+    const elapsed =
+      typeof currentTime === 'number' && Number.isFinite(currentTime)
+        ? clamp(currentTime, 0, state.duration)
+        : clamp(performance.now() - state.startedAt, 0, state.duration);
+    const progress = state.duration > 0 ? progressAt(state.model, elapsed / state.duration) : 1;
+    const sample = createPullSample(state.start * (1 - progress), state.startRawX * (1 - progress));
+
+    if (state.background) {
+      untrackHeroBackgroundAnimation(state.background.element, state.background.animation);
+    }
+    for (const animation of state.animations) {
+      try {
+        animation.cancel();
+      } catch {
+        // Already cancelled or detached.
+      }
+    }
+    this.latest = sample;
+    if (freezePose && this.active && !this.disposed) {
+      this.write(sample);
+    }
+    state.resolve();
+    return sample;
   }
 
   /**
@@ -258,7 +449,7 @@ export class HeroPullSurface {
    * gallery sink — clearing it there would fight the incoming animation.
    */
   reset(restoreBackground = true) {
-    this.endSettle();
+    this.cancelSettle(false);
     this.latest = PULL_REST;
     this.clearPrime();
     if (!this.active) return;
@@ -335,10 +526,22 @@ export class HeroPullSurface {
     if (this.background) {
       this.background.style.transformOrigin = origin;
       this.background.style.willChange = 'transform';
+      // Re-apply after `onSeize` (`motion.releaseShared()`) releases the flight's background owner.
+      const bgTransform = getHeroBackgroundSinkTransform(sample.backgroundAmount);
+      this.background.style.transform = bgTransform;
+      this.lastBackgroundTransform = bgTransform;
     }
-    this.observer = new MutationObserver(() => {
+    this.observer = new MutationObserver((records) => {
       if (!this.active || this.disposed) return;
-      if (this.refreshTargets()) this.write(this.latest);
+      if (!hasRelevantPullMutation(records)) return;
+      const added = this.refreshTargets();
+      if (added.length === 0) return;
+      const settleState = this.settleState;
+      if (settleState) {
+        this.attachSettlingTargets(settleState, added);
+      } else {
+        this.write(this.latest);
+      }
     });
     this.observer.observe(this.nodes.overlay, { childList: true, subtree: true });
     this.markedMirrors.forEach((mirror) => {
@@ -348,7 +551,29 @@ export class HeroPullSurface {
     });
   }
 
-  private refreshTargets(): boolean {
+  private attachSettlingTargets(state: PullSettleState, added: PullStyle[]) {
+    for (const style of added) {
+      if (!style.element.isConnected || typeof style.element.animate !== 'function') continue;
+      const track = style.property === 'transform' ? state.transformTrack : state.opacityTrack;
+      if (!track) continue;
+      try {
+        const animation = style.element.animate(track.keyframes, {
+          duration: state.duration,
+          easing: track.easing,
+          fill: 'both',
+        });
+        if (state.primary) {
+          if (state.primary.startTime !== null) animation.startTime = state.primary.startTime;
+          else if (state.primary.currentTime !== null) animation.currentTime = state.primary.currentTime;
+        }
+        state.animations.push(animation);
+      } catch {
+        // Ignore detached nodes during settle.
+      }
+    }
+  }
+
+  private refreshTargets(): PullStyle[] {
     const { overlay, floatingBack } = this.nodes;
     if (this.styles.length > 0) {
       this.styles = this.styles.filter((style) => style.element.isConnected);
@@ -356,17 +581,25 @@ export class HeroPullSurface {
     if (this.markedMirrors.length > 0) {
       this.markedMirrors = this.markedMirrors.filter((mirror) => mirror.isConnected);
     }
-    let changed = false;
+    const added: PullStyle[] = [];
     const remember = (element: HTMLElement, property: PullStyle['property']) => {
       if (this.styles.some((style) => style.element === element && style.property === property)) return;
-      this.styles.push({ element, property, original: element.style[property], rawWritten: '', cssWritten: '' });
-      changed = true;
+      const entry: PullStyle = {
+        element,
+        property,
+        original: element.style[property],
+        rawWritten: '',
+        cssWritten: '',
+      };
+      this.styles.push(entry);
+      added.push(entry);
     };
     const surfaces = [overlay, ...(this.options.mirrors?.() ?? [])];
     surfaces.forEach((surface) => {
       if (!surface.isConnected) return;
-      const content = surface.querySelector<HTMLElement>('.image-detail-overlay-content');
-      if (content) remember(content, 'transform');
+      const target =
+        surface === overlay && this.pullTarget.isConnected ? this.pullTarget : resolveHeroPullTarget(surface);
+      if (target) remember(target, 'transform');
       surface
         .querySelectorAll<HTMLElement>(`${HERO_REVEAL_SELECTOR}, ${HERO_CHROME_SELECTOR}`)
         .forEach((element) => remember(element, 'opacity'));
@@ -377,11 +610,10 @@ export class HeroPullSurface {
           this.observedMirrors.add(surface);
           this.observer.observe(surface, { childList: true, subtree: true });
         }
-        changed = true;
       }
     });
     if (floatingBack?.isConnected) remember(floatingBack, 'opacity');
-    return changed;
+    return added;
   }
 
   private write(sample: HeroPullSample) {

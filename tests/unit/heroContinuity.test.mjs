@@ -1678,13 +1678,21 @@ test('a finger moving back up reports a negative release speed', () => {
 
 test('a pending first frame cannot spend the flight while the main thread is busy', () => {
   const dependencies = Object.fromEntries(
-    ['./constants', './geometry', './plane', './progress', './spring', './probe', './follow', '@/lib/appearance'].map(
-      (name) => [name, {}],
-    ),
+    [
+      './constants',
+      './geometry',
+      './plane',
+      './progress',
+      './probe',
+      './follow',
+      './containerTracks',
+      './overlayTracks',
+      './backgroundTrack',
+      '@/lib/appearance',
+    ].map((name) => [name, {}]),
   );
   dependencies['./flight'] = { evaluateLeg };
   dependencies['@/lib/utils'] = utils;
-  dependencies['@/lib/sampledAnimation'] = sampling;
   const { HeroMotion } = load('lib/hero/motion.ts', dependencies, {
     performance: { now: () => 5000 },
   });
@@ -2480,8 +2488,44 @@ test('HeroMotion setStageTracksPaused pauses hidden Stage container tracks while
   const progress = await import('@/lib/hero/progress.ts');
   const spring = await import('@/lib/hero/spring.ts');
   const geometry = await import('@/lib/hero/geometry.ts');
+  const domMod = await import('@/lib/hero/dom.ts');
   const planeMod = await import('@/lib/hero/plane.ts');
   const flightMod = await import('@/lib/hero/flight.ts');
+  const motionGlobals = {
+    performance: { now: () => 1000 },
+    document: { documentElement: { hasAttribute: () => false } },
+    getComputedStyle: (el) => ({ opacity: el.opacity ?? '1', transform: 'none' }),
+  };
+  const appearanceStub = { motionScale: () => 1, motionTier: () => 'standard', scaledMs: (ms) => ms };
+  const containerTracks = load(
+    'lib/hero/containerTracks.ts',
+    { './constants': constants, './geometry': geometry, './progress': progress, './spring': spring },
+    motionGlobals,
+  );
+  const overlayTracks = load(
+    'lib/hero/overlayTracks.ts',
+    {
+      './constants': constants,
+      './containerTracks': containerTracks,
+      './progress': progress,
+      '@/lib/appearance': appearanceStub,
+      '@/lib/sampledAnimation': sampling,
+    },
+    motionGlobals,
+  );
+  const backgroundTrack = load(
+    'lib/hero/backgroundTrack.ts',
+    {
+      './constants': constants,
+      './containerTracks': containerTracks,
+      './dom': domMod,
+      './geometry': geometry,
+      './progress': progress,
+      '@/lib/sampledAnimation': sampling,
+      '@/lib/utils': utils,
+    },
+    motionGlobals,
+  );
   const { HeroMotion } = load(
     'lib/hero/motion.ts',
     {
@@ -2490,18 +2534,15 @@ test('HeroMotion setStageTracksPaused pauses hidden Stage container tracks while
       './flight': flightMod,
       './plane': planeMod,
       './progress': progress,
-      './spring': spring,
       './probe': { heroProbeMark() {} },
       './follow': { followHeroWindowScroll: () => ({ offset: () => 0, release() {} }) },
-      '@/lib/appearance': { motionScale: () => 1, motionTier: () => 'standard', scaledMs: (ms) => ms },
+      './containerTracks': containerTracks,
+      './overlayTracks': overlayTracks,
+      './backgroundTrack': backgroundTrack,
+      '@/lib/appearance': appearanceStub,
       '@/lib/utils': utils,
-      '@/lib/sampledAnimation': sampling,
     },
-    {
-      performance: { now: () => 1000 },
-      document: { documentElement: { hasAttribute: () => false } },
-      getComputedStyle: (el) => ({ opacity: el.opacity ?? '1', transform: 'none' }),
-    },
+    motionGlobals,
   );
 
   // Construct motion WITHOUT background or floatingBack so only Stage + mirror tracks exist.

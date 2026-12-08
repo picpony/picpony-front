@@ -80,6 +80,31 @@ type StepView = {
 
 type PendingSwap = { id: number; direction: StepDirection };
 
+type StepLoadResult = { ok: true; toId: number; preview: ImagePreview } | { ok: false; error?: unknown };
+
+/**
+ * Resolve the target image ID (loading the next/previous sequence page if needed) and its
+ * preview record. Kept at module scope so `useDetailStep` has no `try/finally` inside the
+ * hook body and compiles cleanly under React Compiler.
+ */
+async function loadStepTarget(
+  fromId: number,
+  initialToId: number | null,
+  direction: StepDirection,
+): Promise<StepLoadResult> {
+  try {
+    const toId = initialToId ?? (await stepImageSequence(fromId, direction));
+    if (toId === null) return { ok: false };
+    const preview =
+      activeImageSequence()?.preview?.(toId) ??
+      peekImageDetail(toId)?.image ??
+      (await prefetchImageDetail(toId, { priority: 'immediate' })).image;
+    return { ok: true, toId, preview };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
 export type DetailStepOptions = {
   /** The picture this route was mounted for — the route's own `[id]`. */
   routeId: number;
@@ -93,6 +118,8 @@ export type DetailStepOptions = {
   isBlocked: () => boolean;
   /** A step could not reach its picture — its record could not be read, and the list had none. */
   onError: (error: unknown) => void;
+  /** Fires whenever horizontal drag or step exit/enter/return animation starts or settles. */
+  onStepAnimatingChange?: (active: boolean) => void;
 };
 
 export type DetailStep = {
@@ -128,6 +155,7 @@ export function useDetailStep({
   scrollerRef,
   isBlocked,
   onError,
+  onStepAnimatingChange,
 }: DetailStepOptions): DetailStep {
   const pathname = usePathname();
   const match = DETAIL_PATH.exec(pathname ?? '');
@@ -158,14 +186,22 @@ export function useDetailStep({
   const stepGenerationRef = useRef(0);
   const pendingSwapRef = useRef<PendingSwap | null>(null);
   const draggingRef = useRef(false);
+  const stepAnimatingRef = useRef(false);
   /** Where the content was when the finger took it over — the drag's offsets are added to it. */
   const dragOriginRef = useRef(0);
-  const optionsRef = useRef({ isBlocked, onError });
+  const optionsRef = useRef({ isBlocked, onError, onStepAnimatingChange });
 
   useLayoutEffect(() => {
     viewRef.current = view;
-    optionsRef.current = { isBlocked, onError };
+    optionsRef.current = { isBlocked, onError, onStepAnimatingChange };
   });
+
+  const syncStepAnimating = useCallback(() => {
+    const next = draggingRef.current || phaseRef.current !== 'idle';
+    if (stepAnimatingRef.current === next) return;
+    stepAnimatingRef.current = next;
+    optionsRef.current.onStepAnimatingChange?.(next);
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -174,27 +210,44 @@ export function useDetailStep({
       stepGenerationRef.current += 1;
       motionRef.current?.cancel();
       motionRef.current = null;
+      draggingRef.current = false;
       phaseRef.current = 'idle';
       pendingSwapRef.current = null;
+      syncStepAnimating();
     };
-  }, []);
+  }, [syncStepAnimating]);
 
-  const startReturnMotion = useCallback((element: HTMLElement | null, speed: number) => {
-    if (!element) return;
-    phaseRef.current = 'return';
-    const motion = playStepReturn(element, speed);
-    motionRef.current = motion;
-    void motion.finished.then(() => {
-      if (motionRef.current !== motion) return;
-      motionRef.current = null;
-      phaseRef.current = 'idle';
-    });
-  }, []);
+  const startReturnMotion = useCallback(
+    (element: HTMLElement | null, speed: number) => {
+      if (!element) {
+        syncStepAnimating();
+        return;
+      }
+      phaseRef.current = 'return';
+      syncStepAnimating();
+      const motion = playStepReturn(element, speed);
+      motionRef.current = motion;
+      void motion.finished.then(() => {
+        if (motionRef.current !== motion) return;
+        motionRef.current = null;
+        phaseRef.current = 'idle';
+        syncStepAnimating();
+      });
+    },
+    [syncStepAnimating],
+  );
 
-  const resetScroll = useCallback(() => {
-    const scroller = scrollerRef ? scrollerRef.current : getAppScroller();
-    scroller?.scrollTo({ top: 0, behavior: 'instant' });
-  }, [scrollerRef]);
+  const resetScroll = useCallback(
+    (knownScrolled?: boolean) => {
+      const scroller = scrollerRef ? scrollerRef.current : getAppScroller();
+      if (!scroller) return;
+      if (knownScrolled === false) return;
+      if (knownScrolled === true || scroller.scrollTop !== 0) {
+        scroller.scrollTo({ top: 0, behavior: 'instant' });
+      }
+    },
+    [scrollerRef],
+  );
 
   /**
    * The swap itself: one synchronous commit while nothing of the outgoing picture is visible,
@@ -210,24 +263,31 @@ export function useDetailStep({
       const element = contentRef.current;
       const active = document.activeElement;
       const focusWasInside = Boolean(element && active instanceof HTMLElement && element.contains(active));
+      // Read scroll position on the clean tree BEFORE `flushSync` dirties layout so swaps at
+      // `scrollTop === 0` skip the synchronous layout flush that `scrollTo({ top: 0 })` triggers.
+      const scroller = scrollerRef ? scrollerRef.current : getAppScroller();
+      const wasScrolled = scroller ? scroller.scrollTop !== 0 : false;
       flushSync(() => {
         setView((current) => ({ ...current, id: swap.id }));
       });
-      resetScroll();
+      if (wasScrolled) resetScroll(true);
       imageHeroController.settleDetailStep(swap.id);
       motionRef.current?.cancel();
       motionRef.current = null;
       if (!element || instant || motionTier('image') === 'off') {
         settleStepMotion(element);
         phaseRef.current = 'idle';
+        syncStepAnimating();
       } else {
         phaseRef.current = 'enter';
+        syncStepAnimating();
         const motion = playStepEnter(element, swap.direction);
         motionRef.current = motion;
         void motion.finished.then(() => {
           if (motionRef.current !== motion) return;
           motionRef.current = null;
           phaseRef.current = 'idle';
+          syncStepAnimating();
         });
       }
       /* The swap replaced the body the focus was in (its action row mounts again with the new
@@ -236,7 +296,7 @@ export function useDetailStep({
         rootRef.current?.focus({ preventScroll: true });
       }
     },
-    [contentRef, resetScroll, rootRef],
+    [contentRef, resetScroll, rootRef, scrollerRef, syncStepAnimating],
   );
 
   /** The history rewrite failed: the URL still names the picture the view last agreed with. */
@@ -246,6 +306,7 @@ export function useDetailStep({
     motionRef.current?.cancel();
     motionRef.current = null;
     phaseRef.current = 'idle';
+    syncStepAnimating();
     settleStepMotion(contentRef.current);
     flushSync(() => {
       setView((current) => ({
@@ -255,7 +316,7 @@ export function useDetailStep({
         stepping: false,
       }));
     });
-  }, [contentRef]);
+  }, [contentRef, syncStepAnimating]);
 
   /**
    * Start a step whose picture and record are in hand. `'busy'` when a flight still owns the
@@ -288,6 +349,7 @@ export function useDetailStep({
           commitSwap(true);
         } else {
           phaseRef.current = 'exit';
+          syncStepAnimating();
           const motion = playStepExit(element, direction, speed);
           motionRef.current = motion;
           void motion.finished.then((completed) => {
@@ -306,7 +368,7 @@ export function useDetailStep({
       });
       return 'started';
     },
-    [commitSwap, contentRef, revert],
+    [commitSwap, contentRef, revert, syncStepAnimating],
   );
 
   /** A step whose picture and record are in hand; waits out a flight still owning the screen. */
@@ -332,27 +394,17 @@ export function useDetailStep({
   /** Past the loaded window, or a picture the list holds no record for: read it, then step. */
   const loadThenStart = useCallback(
     async (fromId: number, toId: number | null, direction: StepDirection): Promise<boolean> => {
-      let preview: ImagePreview | undefined;
       setLoading(direction);
-      try {
-        if (toId === null) {
-          toId = await stepImageSequence(fromId, direction);
-          if (toId === null) return false;
-        }
-        preview =
-          activeImageSequence()?.preview?.(toId) ??
-          peekImageDetail(toId)?.image ??
-          (await prefetchImageDetail(toId, { priority: 'immediate' })).image;
-      } catch (error) {
-        if (mountedRef.current) optionsRef.current.onError(error);
+      const result = await loadStepTarget(fromId, toId, direction);
+      if (mountedRef.current) setLoading(null);
+      if (!result.ok) {
+        if ('error' in result && mountedRef.current) optionsRef.current.onError(result.error);
         return false;
-      } finally {
-        if (mountedRef.current) setLoading(null);
       }
       if (!mountedRef.current || viewRef.current.target !== fromId || optionsRef.current.isBlocked()) {
         return false;
       }
-      return start(fromId, toId, direction, preview, 0);
+      return start(fromId, result.toId, direction, result.preview, 0);
     },
     [start],
   );
@@ -455,6 +507,7 @@ export function useDetailStep({
         },
         onStart: () => {
           draggingRef.current = true;
+          syncStepAnimating();
           /* The finger takes the content over from where it is, as a native pager takes a new
              drag from its in-flight pose. Before the swap, the outgoing picture is already leaving
              and nearly gone: the swap lands now and the finger takes the incoming picture from
@@ -471,6 +524,7 @@ export function useDetailStep({
           motionRef.current = null;
           phaseRef.current = 'idle';
           dragOriginRef.current = takeOverStepMotion(contentRef.current);
+          syncStepAnimating();
         },
         onDrag: (offset) => {
           const element = contentRef.current;
@@ -489,12 +543,15 @@ export function useDetailStep({
           void runStep(direction, speed, true).then((started) => {
             if (!started && contentRef.current && phaseRef.current === 'idle') {
               startReturnMotion(contentRef.current, speed);
+            } else if (!started) {
+              syncStepAnimating();
             }
           });
+          syncStepAnimating();
         },
       });
     },
-    [commitSwap, contentRef, runStep, startReturnMotion],
+    [commitSwap, contentRef, runStep, startReturnMotion, syncStepAnimating],
   );
 
   /* Warm both neighbours once the viewer has arrived and settled: the record (background
