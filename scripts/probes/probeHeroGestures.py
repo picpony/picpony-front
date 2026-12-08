@@ -7,7 +7,7 @@
   retarget-reverse / retarget-same : Escape mid-open, then another/same card tapped mid-reverse
 
 Run: `bun run build && bun run perf:hero-gestures` (add `--cpu=4` to throttle)
-Flags: --only=<case prefix>  --repeat=<n>  --trace  --profile  --film=<dir>
+Flags: --only=<case prefix>  --repeat=<n>  --trace  --invalidations  --profile  --film=<dir>
        --dump  --marks  --click  --debug (include `zhit`/`ztaplog` diagnostic cases)
 """
 import base64
@@ -260,6 +260,22 @@ DEBUG_CASES = [
 ]
 
 
+def dedupe_tasks(tasks):
+    """Keep only outermost RunTask / ThreadControllerImpl::RunTask events per thread."""
+    kept = []
+    outer_end = {}
+    for task in sorted(tasks, key=lambda e: (e.get('ts', 0), -e.get('dur', 0))):
+        key = (task.get('pid'), task.get('tid'))
+        ts = task.get('ts', 0)
+        end = ts + task.get('dur', 0)
+        if ts < outer_end.get(key, -1):
+            outer_end[key] = max(outer_end[key], end)
+            continue
+        kept.append(task)
+        outer_end[key] = end
+    return kept
+
+
 def run_case(browser, base, fixtures_url, name, action, expect_end, opts):
     fixtures = SafeFixtures(base, fixtures_url, hold_uploads=False, hold_details=False)
     context = create_context(
@@ -294,16 +310,23 @@ def run_case(browser, base, fixtures_url, name, action, expect_end, opts):
         page.evaluate(SAMPLER)
         chunks = []
         if opts['trace']:
+            categories = [
+                'toplevel',
+                'devtools.timeline',
+                'blink.user_timing',
+                'v8.execute',
+                'disabled-by-default-devtools.timeline',
+                'benchmark',
+                'cc',
+                'disabled-by-default-devtools.timeline.frame',
+            ]
+            if opts['invalidations']:
+                categories.append('disabled-by-default-devtools.timeline.invalidationTracking')
             cdp.on('Tracing.dataCollected', lambda e: chunks.extend(e['value']))
             cdp.send(
                 'Tracing.start',
                 {
-                    'categories': (
-                        'toplevel,devtools.timeline,blink.user_timing,v8.execute,'
-                        'disabled-by-default-devtools.timeline.invalidationTracking,'
-                        'disabled-by-default-devtools.timeline,benchmark,cc,'
-                        'disabled-by-default-devtools.timeline.frame'
-                    ),
+                    'categories': ','.join(categories),
                     'transferMode': 'ReportEvents',
                 },
             )
@@ -375,19 +398,22 @@ def run_case(browser, base, fixtures_url, name, action, expect_end, opts):
                     phase = next((n.split(':', 1)[1] for ts, n in reversed(marks) if ts <= ev['ts']), '?')
                     states.setdefault('drops', []).append((round((ev['ts'] - begin) / 1000), phase))
             print('   frames', states, flush=True)
-            tasks = [
-                e
-                for e in chunks
-                if e.get('ph') == 'X'
-                and e.get('name') in ('RunTask', 'ThreadControllerImpl::RunTask')
-                and e.get('dur', 0) > 30000
-            ]
+            tasks = dedupe_tasks(
+                [
+                    e
+                    for e in chunks
+                    if e.get('ph') == 'X'
+                    and e.get('name') in ('RunTask', 'ThreadControllerImpl::RunTask')
+                    and e.get('dur', 0) > 30000
+                ]
+            )
             base_ts = min((e['ts'] for e in chunks if e.get('ts')), default=0)
-            for task in sorted(tasks, key=lambda e: e['ts']):
+            for task in tasks:
                 inner = [
                     e
                     for e in chunks
                     if e.get('ph') == 'X'
+                    and e.get('pid') == task.get('pid')
                     and e.get('tid') == task.get('tid')
                     and task['ts'] <= e.get('ts', 0) <= task['ts'] + task['dur']
                     and e.get('dur', 0) > 4000
@@ -439,7 +465,8 @@ def main():
         'film': next((a.split('=', 1)[1] for a in rest if a.startswith('--film=')), ''),
         'profile': '--profile' in rest,
         'profile_dir': pathlib.Path(profile_env) if profile_env else output_dir('hero-gestures', create=False),
-        'trace': '--trace' in rest,
+        'trace': '--trace' in rest or '--invalidations' in rest,
+        'invalidations': '--invalidations' in rest,
         'dump': '--dump' in rest,
         'marks': '--marks' in rest,
         'click': '--click' in rest,

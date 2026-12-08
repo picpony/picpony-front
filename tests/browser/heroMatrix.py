@@ -1,7 +1,7 @@
 """Strict acceptance for the hero interaction matrix: input-to-first-frame latency,
 compositor dropped frames, and main-thread long tasks read off a Chrome trace.
 
-Run: bun run test:hero-matrix [--cpu=1,4] [--runs=3] [--only=A1,C1]
+Run: bun run test:hero-matrix [--cpu=1,4] [--runs=3] [--only=A1,C1] [--breakdown]
 Exit status is non-zero when any row misses its budget.
 """
 import collections
@@ -165,6 +165,30 @@ class Trace:
     def longest_task(self, a, b):
         return max((e['dur'] / 1000 for e in self.tasks if a <= e['ts'] / 1000 <= b), default=0)
 
+    def phase_breakdown(self, a, b):
+        style_us = layout_us = paint_us = 0
+        style_n = layout_n = 0
+        for ev in self.main:
+            ts = ev['ts'] / 1000
+            if not (a <= ts <= b):
+                continue
+            name = ev['name']
+            if name == 'UpdateLayoutTree':
+                style_us += ev.get('dur', 0)
+                style_n += 1
+            elif name == 'Layout':
+                layout_us += ev.get('dur', 0)
+                layout_n += 1
+            elif name == 'Paint':
+                paint_us += ev.get('dur', 0)
+        return {
+            'style_ms': round(style_us / 1000, 1),
+            'layout_ms': round(layout_us / 1000, 1),
+            'paint_ms': round(paint_us / 1000, 1),
+            'style_n': style_n,
+            'layout_n': layout_n,
+        }
+
 
 def run_case(page, cdp, case, run, mobile, width, tap_hold):
     thumb = page.locator(f'[data-tab-pane-active] {THUMB}[data-image-hero-id="{3000 + run % 4}"]')
@@ -300,12 +324,14 @@ def measure(case, tr, inputs):
         out['latency'] = round(drawn - t_in, 1) if drawn else None
         out['present'] = round(present - t_in, 1) if present else None
         out['work'] = round(anchor - t_in, 1)
+        out['respond_to_draw'] = round(drawn - anchor, 1) if drawn else None
     else:
-        out['latency'] = out['present'] = None
+        out['latency'] = out['present'] = out['respond_to_draw'] = None
     start = t_in or 0
     drops, frames, _ = tr.dropped((out.get('latency') or 0) + start, end)
     out['dropped'], out['frames'] = drops, frames
     out['longtask'] = round(tr.longest_task(start - 5, end), 1)
+    out.update(tr.phase_breakdown(start - 5, end))
     p95 = lambda xs: round(sorted(xs)[min(len(xs) - 1, int(len(xs) * 0.95))], 1) if xs else None
     if case in ('C1', 'C2', 'D1'):
         writes = tr.marks('hx:pull-write' if case != 'D1' else 'hx:step-write')
@@ -377,6 +403,7 @@ def main():
     tap_hold = int(arg('hold', '80'))
     off = [f for f in arg('off', '').split(',') if f]
     out_path = arg('out', '')
+    breakdown = '--breakdown' in rest
 
     cases = [c for c in BUDGET if not only or c in only]
     report = []
@@ -466,6 +493,18 @@ def main():
                                 + f'  {mark}',
                                 flush=True,
                             )
+                            if breakdown:
+                                works = [r['work'] for r in rows if r.get('work') is not None]
+                                r2ds = [r['respond_to_draw'] for r in rows if r.get('respond_to_draw') is not None]
+                                med = lambda xs: round(statistics.median(xs), 1) if xs else None
+                                med_i = lambda xs: int(round(statistics.median(xs))) if xs else 0
+                                print(
+                                    f"         work {med(works)}ms r2d {med(r2ds)}ms "
+                                    f"style {med([r['style_ms'] for r in rows])}ms({med_i([r['style_n'] for r in rows])}) "
+                                    f"layout {med([r['layout_ms'] for r in rows])}ms({med_i([r['layout_n'] for r in rows])}) "
+                                    f"paint {med([r['paint_ms'] for r in rows])}ms",
+                                    flush=True,
+                                )
                 finally:
                     context.close()
 

@@ -155,7 +155,10 @@ def run_width(browser, base, fixtures_url, output, width, rounds, seed):
                     page.goto(base + '/user/1', wait_until='networkidle')
                     page.wait_for_timeout(600)
     finally:
-        context.close()
+        try:
+            context.unroute_all(behavior='ignoreErrors')
+        finally:
+            context.close()
     return failures, errors
 
 

@@ -46,6 +46,25 @@ TRACKED_EVENTS = (
 )
 
 
+SUMMARY_EVENTS = ('Layout', 'UpdateLayoutTree', 'Paint', 'Layerize', 'Commit')
+
+
+def dedupe_tasks(tasks):
+    """Keep only outermost RunTask / ThreadControllerImpl::RunTask events per thread."""
+    kept = []
+    outer_end = {}
+    for task in sorted(tasks, key=lambda e: (e.get('ts', 0), -e.get('dur', 0))):
+        key = (task.get('pid'), task.get('tid'))
+        ts = task.get('ts', 0)
+        end = ts + task.get('dur', 0)
+        if ts < outer_end.get(key, -1):
+            outer_end[key] = max(outer_end[key], end)
+            continue
+        kept.append(task)
+        outer_end[key] = end
+    return kept
+
+
 def analyse(events, label, window_arg=None):
     by_tid = collections.defaultdict(list)
     for ev in events:
@@ -57,7 +76,9 @@ def analyse(events, label, window_arg=None):
     main = max(by_tid.items(), key=lambda kv: sum(x.get('dur', 0) for x in kv[1] if x['name'] == 'FunctionCall'))[1]
     main.sort(key=lambda e: e['ts'])
     t0 = next((e['ts'] for e in events if e.get('name') == 'probe:press'), main[0]['ts'])
-    tasks = [e for e in main if e['name'] in ('RunTask', 'ThreadControllerImpl::RunTask') and e.get('dur', 0) > 40000]
+    tasks = dedupe_tasks(
+        [e for e in main if e['name'] in ('RunTask', 'ThreadControllerImpl::RunTask') and e.get('dur', 0) > 40000]
+    )
     print(label, 'tasks>40ms:', len(tasks))
     for task in tasks:
         kids = [e for e in main if task['ts'] < e['ts'] < task['ts'] + task['dur'] and e is not task]
@@ -77,6 +98,12 @@ def analyse(events, label, window_arg=None):
             ', '.join(f'{n} {round(v / 1000, 1)}' for n, v in agg.most_common(8)),
         )
         print('     ', ', '.join(f'{n} {round(v / 1000, 1)}' for n, v in fn.most_common(5)))
+    totals = []
+    for name in SUMMARY_EVENTS:
+        matched = [e for e in main if e['ts'] >= t0 and e['name'] == name]
+        ms = round(sum(e.get('dur', 0) for e in matched) / 1000, 1)
+        totals.append(f'{name} {ms}ms ({len(matched)})')
+    print('  totals:', ', '.join(totals))
     seen = set()
     marks = []
     for ev in sorted(events, key=lambda e: e.get('ts', 0)):
@@ -178,7 +205,10 @@ def main():
                     cdp.send(
                         'Tracing.start',
                         {
-                            'categories': 'devtools.timeline,blink.user_timing,v8,disabled-by-default-devtools.timeline.stack',
+                            'categories': (
+                                'toplevel,devtools.timeline,disabled-by-default-devtools.timeline,'
+                                'blink.user_timing,v8,disabled-by-default-devtools.timeline.stack'
+                            ),
                             'transferMode': 'ReportEvents',
                         },
                     )

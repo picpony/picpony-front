@@ -51,7 +51,7 @@ def start_trace(page, cdp):
     cdp.send(
         'Tracing.start',
         {
-            'categories': 'devtools.timeline,blink.user_timing',
+            'categories': 'toplevel,devtools.timeline,blink.user_timing',
             'options': 'record-as-much-as-possible',
             'transferMode': 'ReportEvents',
         },
@@ -172,11 +172,12 @@ def run_profile(browser, base, fixtures_url, name, width, *, pull_only, out_path
         page.wait_for_timeout(500)
         route = page.locator('[data-image-hero-surface-id] .image-detail-overlay-scroll')
         route.evaluate('n=>n.scrollTop=0')
+        cdp.send('Emulation.setTouchEmulationEnabled', {'enabled': True, 'maxTouchPoints': 1})
+        page.wait_for_timeout(50)
         box = route.bounding_box()
         x = box['x'] + box['width'] * 0.75
         y = box['y'] + 180
         trace = start_trace(page, cdp)
-        cdp.send('Emulation.setTouchEmulationEnabled', {'enabled': True, 'maxTouchPoints': 1})
         cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y}]})
         for step in range(1, 37):
             cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': x, 'y': y + step * 2}]})

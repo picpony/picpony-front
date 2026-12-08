@@ -6,6 +6,11 @@ import sys
 import urllib.parse
 from typing import NamedTuple
 
+try:
+    from playwright._impl._errors import TargetClosedError as _TargetClosedError
+except ImportError:
+    _TargetClosedError = None
+
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 
 
@@ -56,7 +61,17 @@ def launch_browser(playwright, *, headless=True, engine=None, **overrides):
     try:
         yield browser
     finally:
-        browser.close()
+        try:
+            browser.close()
+        except Exception as exc:
+            # Playwright 1.49 `crPage.js:497` can reject teardown with TargetClosedError on
+            # Edge 158 when an auxiliary target closes during `browser.close()`. Suppress only
+            # that teardown error so suite failures inside `yield` always propagate untouched.
+            if not (
+                (_TargetClosedError is not None and isinstance(exc, _TargetClosedError))
+                or type(exc).__name__ == 'TargetClosedError'
+            ):
+                raise
 
 
 def output_dir(suite, *parts, create=True):

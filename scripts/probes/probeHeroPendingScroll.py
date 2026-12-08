@@ -137,6 +137,9 @@ def run_case(browser, base, fixtures_url, width, touch, *, cpu, all_misses):
         page.goto(base + '/user/1', wait_until='networkidle')
         expect(page.locator('[data-tab-pane-active] ' + THUMB)).to_have_count(12)
         page.evaluate(RECORDER)
+        if touch:
+            cdp.send('Emulation.setTouchEmulationEnabled', {'enabled': True, 'maxTouchPoints': 1})
+            page.wait_for_timeout(50)
         cdp.send('Emulation.setCPUThrottlingRate', {'rate': cpu})
         page.wait_for_timeout(600)
         source = page.locator(f'[data-tab-pane-active] {THUMB}[data-image-hero-id="3001"]')
@@ -146,7 +149,7 @@ def run_case(browser, base, fixtures_url, width, touch, *, cpu, all_misses):
         cdp.send(
             'Tracing.start',
             {
-                'categories': 'cc,input,benchmark,disabled-by-default-devtools.timeline.frame,devtools.timeline',
+                'categories': 'toplevel,cc,input,benchmark,disabled-by-default-devtools.timeline.frame,devtools.timeline',
                 'transferMode': 'ReportEvents',
             },
         )
@@ -156,7 +159,6 @@ def run_case(browser, base, fixtures_url, width, touch, *, cpu, all_misses):
         states = [page.evaluate(STATE)]
         cx, cy = width / 2, 600
         if touch:
-            cdp.send('Emulation.setTouchEmulationEnabled', {'enabled': True, 'maxTouchPoints': 1})
             for _ in range(3):
                 swipe(cdp, page, cx, cy)
                 states.append(page.evaluate(STATE))
@@ -191,6 +193,7 @@ def run_case(browser, base, fixtures_url, width, touch, *, cpu, all_misses):
                 'Paint',
                 'EvaluateScript',
                 'RunTask',
+                'ThreadControllerImpl::RunTask',
                 'TimerFire',
                 'FireAnimationFrame',
                 'EventDispatch',
