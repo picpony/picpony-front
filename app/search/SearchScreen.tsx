@@ -428,11 +428,21 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
           previous.resolve(false);
         }
         pendingReveal.current = null;
-        if (targetPage === shownPage) {
+        const alreadyOnPage = targetPage === shownPage;
+        if (alreadyOnPage) {
           const card = findCard(gridRef.current, id);
-          if (card) bringIntoView(card);
-          resolve(Boolean(card));
-          return;
+          if (card) {
+            bringIntoView(card);
+            resolve(true);
+            return;
+          }
+          // A prior `reveal(id, targetPage)` (e.g. flightless Escape before `popstate`) may have
+          // already committed `shownPage = targetPage` via `pageOverride` while the deferred grid
+          // is still painting the previous page. Keep watching instead of dropping card focus.
+          if (previous?.id !== id) {
+            resolve(false);
+            return;
+          }
         }
         /* Watched for frame by frame rather than on this screen's own commits: the grid renders a
          new page in a deferred pass of its own (it keeps the page it had meanwhile), so the card
@@ -452,12 +462,14 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
         };
         pendingReveal.current = pending;
         pending.frame = requestAnimationFrame(watch);
-        /* The page-turn path when the list is on screen; under an open picture its entry is not
-         current, so the page changes through state and the URL catches up once it is. */
-        if (window.location.pathname === '/search') {
-          writeHistory(hrefOf({ ...liveLocation(), page: targetPage }, sortBy), 'replace');
-        } else {
-          setPageOverride({ set: resultSet, page: targetPage });
+        if (!alreadyOnPage) {
+          /* The page-turn path when the list is on screen; under an open picture its entry is not
+           current, so the page changes through state and the URL catches up once it is. */
+          if (window.location.pathname === '/search') {
+            writeHistory(hrefOf({ ...liveLocation(), page: targetPage }, sortBy), 'replace');
+          } else {
+            setPageOverride({ set: resultSet, page: targetPage });
+          }
         }
       });
     revealers.set(key, reveal);

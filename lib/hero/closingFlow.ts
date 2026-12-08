@@ -224,7 +224,11 @@ export function focusRevealedCard(ctx: HeroControllerContext, imageId: number) {
       !active.hasAttribute('data-route-focus');
     if (chosen) return;
     const link = findImageHeroCardLink(imageId);
-    if (link && !link.closest('[inert]')) link.focus({ preventScroll: true });
+    if (link?.closest('[inert]')) {
+      ctx.revealFocusFrame = requestAnimationFrame(attempt);
+      return;
+    }
+    if (link) link.focus({ preventScroll: true });
   };
   ctx.revealFocusFrame = requestAnimationFrame(attempt);
 }
@@ -316,6 +320,12 @@ async function beginClosing(
     return (await ctx.restoreGuardStrict(record)) ? 'restored' : 'handled';
   }
 
+  // Freeze any in-flight WAAPI pull-settle spring at its analytical pose BEFORE reading geometry,
+  // opacities, or background scale so `settle()`'s `fill: 'both'` tracks cannot compete with
+  // `closing.flight` or trigger `pull.reset()` mid-close.
+  route.pull?.cancelSettle(true);
+  const pullActive = Boolean(route.pull?.isActive);
+
   /* Batch EVERY geometry and computed-style read here on the clean layout BEFORE the first
      write of the close (flight DOM insertion, shield, `html[data-image-hero-transition]`).
      Reading `opacities` or `backgroundAmount` after `setPhase('closing.flight')` previously
@@ -326,14 +336,14 @@ async function beginClosing(
   const host = getHeroRect(route.overlay);
   const routeScroll = { left: route.scroller.scrollLeft, top: route.scroller.scrollTop };
   const detailRect =
-    intent.cause === 'dismiss'
+    intent.cause === 'dismiss' || pullActive
       ? getHeroRectWithoutAncestorTransform(route.target, getPullTransformBoundary(route))
       : from;
   const background = getHeroBackgroundVisual();
   const backgroundPivot =
     background?.parentElement === plane.scroller ? plane.scrollTop + plane.viewportHeight / 2 : undefined;
   const choreography = intent.cause === 'dismiss' ? 'dismiss' : 'container';
-  const continueBackground = intent.backgroundMode === 'continue';
+  const continueBackground = intent.backgroundMode === 'continue' || pullActive;
   const opacities = readHeroOverlayOpacities(
     { overlay: route.overlay, floatingBack: route.floatingBack, choreography },
     'back',

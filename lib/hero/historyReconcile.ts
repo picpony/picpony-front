@@ -126,7 +126,9 @@ export function handleHistoryNavigation(ctx: HeroControllerContext, navigation: 
       navigation.record &&
       navigation.record.imageId !== shown
     ) {
-      void ctx.revealInList(shown);
+      imageHeroHistory.runAfterPopDispatch(() => {
+        void ctx.revealInList(shown);
+      });
     }
   }
 
@@ -165,7 +167,11 @@ export function handleHistoryNavigation(ctx: HeroControllerContext, navigation: 
        router has already put the list back; it follows the viewer to the picture last on
        screen, and the rung is stepped off, or the next Back would land on the list's own
        entry at the same URL and seem to do nothing. */
-    if (onScreen !== null) void ctx.revealInList(onScreen);
+    if (onScreen !== null) {
+      imageHeroHistory.runAfterPopDispatch(() => {
+        void ctx.revealInList(onScreen);
+      });
+    }
     void imageHeroHistory.ensureBackground(navigation.record);
     ctx.reconcileIdleLocation();
     return;
@@ -185,7 +191,12 @@ export function handleHistoryNavigation(ctx: HeroControllerContext, navigation: 
       ctx.backgroundScroll.scheduleRestore();
     } else if (ctx.runtime.phase === 'detail-idle' && ctx.runtime.imageId !== null) {
       // Back out of such a viewer: the list follows it to the picture last on screen.
-      void ctx.revealInList(ctx.runtime.imageId);
+      // Defer past `popstate` dispatch (capturing `shown` before `reconcileIdleLocation` clears it)
+      // so `revealInList`'s `history.replaceState` never lands ahead of Next.js's `ACTION_RESTORE`.
+      const shown = ctx.runtime.imageId;
+      imageHeroHistory.runAfterPopDispatch(() => {
+        void ctx.revealInList(shown);
+      });
     }
     ctx.reconcileIdleLocation();
     return;

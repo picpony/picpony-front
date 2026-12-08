@@ -1571,6 +1571,69 @@ test('FollowHeight skips dead pre-commit height writes, batches sibling animatio
   c.props = { watch: 'c', children: null };
   assert.equal(c.getSnapshotBeforeUpdate({ watch: 'b', children: null }), null);
   assert.deepEqual(ops, []);
+
+  // Back-to-back synchronous commits before the microtask batch flushes preserve the original `from` height
+  // (`100 -> 150 -> 150`, `100 -> 150 -> 200`, and `100 -> 150 -> 100` revert).
+  stepAnimating = false;
+  const rapid = new FollowHeight({ watch: 'v1', children: null });
+  const rapidNode = makeBox('rapid', 100);
+  rapid.setNode(rapidNode);
+
+  ops.length = 0;
+  rapid.props = { watch: 'v2', children: null };
+  const s1 = rapid.getSnapshotBeforeUpdate({ watch: 'v1', children: null });
+  rapidNode._height = 150;
+  rapid.componentDidUpdate({ watch: 'v1', children: null }, null, s1);
+  // Second synchronous commit lands before microtask flush at the same height (150): must still animate 100->150.
+  rapid.props = { watch: 'v3', children: null };
+  const s2 = rapid.getSnapshotBeforeUpdate({ watch: 'v2', children: null });
+  assert.equal(s2.from, 100);
+  assert.equal(s2.pinned, true);
+  rapid.componentDidUpdate({ watch: 'v2', children: null }, null, s2);
+  await Promise.resolve();
+  assert.deepEqual(
+    ops.filter((op) => op.startsWith('animate:')),
+    ['animate:rapid:100px->150px'],
+  );
+
+  // `100 -> 150 -> 200` collapses cleanly into one `100px->200px` animation without jumping 100->150.
+  const rapidGrow = new FollowHeight({ watch: 'g1', children: null });
+  const growNode = makeBox('grow', 100);
+  rapidGrow.setNode(growNode);
+  ops.length = 0;
+  rapidGrow.props = { watch: 'g2', children: null };
+  const g1 = rapidGrow.getSnapshotBeforeUpdate({ watch: 'g1', children: null });
+  growNode._height = 150;
+  rapidGrow.componentDidUpdate({ watch: 'g1', children: null }, null, g1);
+  rapidGrow.props = { watch: 'g3', children: null };
+  const g2 = rapidGrow.getSnapshotBeforeUpdate({ watch: 'g2', children: null });
+  assert.equal(g2.from, 100);
+  growNode._height = 200;
+  rapidGrow.componentDidUpdate({ watch: 'g2', children: null }, null, g2);
+  await Promise.resolve();
+  assert.deepEqual(
+    ops.filter((op) => op.startsWith('animate:')),
+    ['animate:grow:100px->200px'],
+  );
+
+  // `100 -> 150 -> 100` cancels cleanly with zero animation.
+  const rapidRevert = new FollowHeight({ watch: 'r1', children: null });
+  const revertNode = makeBox('revert', 100);
+  rapidRevert.setNode(revertNode);
+  ops.length = 0;
+  rapidRevert.props = { watch: 'r2', children: null };
+  const r1 = rapidRevert.getSnapshotBeforeUpdate({ watch: 'r1', children: null });
+  revertNode._height = 150;
+  rapidRevert.componentDidUpdate({ watch: 'r1', children: null }, null, r1);
+  rapidRevert.props = { watch: 'r3', children: null };
+  const r2 = rapidRevert.getSnapshotBeforeUpdate({ watch: 'r2', children: null });
+  revertNode._height = 100;
+  rapidRevert.componentDidUpdate({ watch: 'r2', children: null }, null, r2);
+  await Promise.resolve();
+  assert.deepEqual(
+    ops.filter((op) => op.startsWith('animate:')),
+    [],
+  );
 });
 
 test('passive Stage chrome (DetailBack, DetailHeader, DetailActions) allocates zero hooks', () => {

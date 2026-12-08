@@ -1059,6 +1059,11 @@ export async function reverseOpening(
 ) {
   if (session.reversing || !ctx.owns(session)) return;
 
+  // Freeze any in-flight WAAPI pull-settle spring at its analytical pose BEFORE measuring so
+  // `motion.measurePose()` sees the live pull offset and `settle()`'s `fill: 'both'` tracks
+  // cannot compete with the reversal or later fire `pull.reset()` mid-flight.
+  session.pull?.cancelSettle(true);
+
   // Measure before flipping any state; the pose must reflect what is on screen
   // at the instant of the interruption for the reverse to be continuous.
   const source = session.intent.source.isConnected

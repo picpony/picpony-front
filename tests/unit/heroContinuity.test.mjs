@@ -3311,3 +3311,225 @@ test('touch armOpen triggers prepareArmedFlight deterministically on late regist
 
   unregisterStage();
 });
+
+test('HeroPullSurface cancelSettle(true) freezes analytical pose, untracks background, and suppresses post-cancel reset', async () => {
+  const constants = await import('@/lib/hero/constants.ts');
+  const geometry = await import('@/lib/hero/geometry.ts');
+  const progress = await import('@/lib/hero/progress.ts');
+  const trackedBg = new Set();
+  let now = 1000;
+  const animations = [];
+
+  const makeAnimatable = (extra = {}) => {
+    const style = { transform: '', transformOrigin: '', willChange: '', opacity: '' };
+    return {
+      isConnected: true,
+      dataset: {},
+      style,
+      contains: () => false,
+      closest: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      animate(_keyframes, timing) {
+        let resolveFinished;
+        const finished = new Promise((resolve) => {
+          resolveFinished = resolve;
+        });
+        const anim = {
+          timing,
+          currentTime: 0,
+          cancelled: false,
+          finished,
+          cancel() {
+            this.cancelled = true;
+            resolveFinished();
+          },
+        };
+        animations.push(anim);
+        return anim;
+      },
+      ...extra,
+    };
+  };
+
+  const background = makeAnimatable({ parentElement: { scrollTop: 0, clientHeight: 800 } });
+  const slot = makeAnimatable();
+  const scroller = makeAnimatable({ closest: (sel) => (sel === '.os-detail-slot' ? slot : null) });
+  const reveal = makeAnimatable();
+  const compensator = makeAnimatable();
+  const overlay = makeAnimatable({
+    querySelector: (sel) => {
+      if (sel === '.image-detail-overlay-scroll') return scroller;
+      if (sel === '.image-hero-flight-compensator') return compensator;
+      return null;
+    },
+    querySelectorAll: () => [reveal],
+  });
+
+  const offsets = [];
+  class FakeMutationObserver {
+    observe() {}
+    disconnect() {}
+  }
+
+  const { HeroPullSurface, createPullSample } = load(
+    'lib/hero/pull.ts',
+    {
+      './constants': constants,
+      './backgroundTrack': {
+        trackHeroBackgroundAnimation: (_el, anim) => trackedBg.add(anim),
+        untrackHeroBackgroundAnimation: (_el, anim) => trackedBg.delete(anim),
+      },
+      './dom': { getHeroBackgroundVisual: () => background },
+      './geometry': geometry,
+      './progress': progress,
+      '@/lib/appearance': { motionScale: () => 1, motionTier: () => 'standard' },
+      '@/lib/sampledAnimation': sampling,
+      '@/lib/utils': utils,
+      './probe': { heroProbeMark() {} },
+    },
+    {
+      performance: { now: () => now },
+      MutationObserver: FakeMutationObserver,
+    },
+  );
+
+  const pull = new HeroPullSurface({ overlay, floatingBack: null }, { onOffset: (y, x) => offsets.push({ x, y }) });
+  assert.equal(pull.pullTarget, slot);
+  const startSample = createPullSample(120, 40);
+  pull.applyImmediate(startSample);
+  assert.equal(pull.isActive, true);
+  assert.deepEqual(offsets.at(-1), { x: startSample.x, y: startSample.distance });
+
+  let settleResolved = false;
+  const settlePromise = pull.settle(startSample, 0).then(() => {
+    settleResolved = true;
+  });
+  assert.equal(animations.length, 4, 'animates pullTarget, reveal, fixed compensator, and background');
+  assert.equal(trackedBg.size, 1, 'tracks background WAAPI animation during settle');
+
+  // Interrupt mid-settle (e.g. Escape/Back calling cancelSettle(true) before pose measurement).
+  const midpoint = animations[0].timing.duration * 0.4;
+  animations[0].currentTime = midpoint;
+  now += midpoint;
+  const frozen = pull.cancelSettle(true);
+  assert.ok(frozen, 'returns frozen analytical mid-settle sample');
+  assert.ok(frozen.distance > 0 && frozen.distance < startSample.distance, 'distance interpolated strictly mid-spring');
+  assert.ok(frozen.x > 0 && frozen.x < startSample.x, 'horizontal follow interpolated strictly mid-spring');
+  assert.ok(frozen.opacity > startSample.opacity && frozen.opacity < 1, 'opacity interpolated strictly mid-spring');
+  assert.equal(
+    animations.every((a) => a.cancelled),
+    true,
+    'cancels every fill:both settle WAAPI animation',
+  );
+  assert.equal(trackedBg.size, 0, 'untracks background WAAPI animation on cancelSettle');
+  assert.equal(slot.style.transform, `translate3d(${frozen.x}px, ${frozen.distance}px, 0px)`);
+  assert.equal(reveal.style.opacity, String(frozen.opacity));
+  assert.deepEqual(offsets.at(-1), { x: frozen.x, y: frozen.distance });
+
+  await settlePromise;
+  assert.equal(settleResolved, true, 'settle() promise resolves immediately on cancelSettle');
+  // Flush microtasks for Promise.allSettled(animations.finished): must NOT call reset() mid-reversal/close.
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(pull.isActive, true, 'cancelled settle never runs reset() behind an interrupting flight');
+  assert.equal(slot.style.transform, `translate3d(${frozen.x}px, ${frozen.distance}px, 0px)`);
+  assert.notEqual(background.style.transform, '', 'background scale stays frozen for interrupting close/reversal');
+  assert.equal(pull.cancelSettle(true), null, 'second cancelSettle is a cheap no-op');
+
+  pull.reset();
+  assert.equal(pull.isActive, false);
+  assert.equal(slot.style.transform, '');
+  assert.equal(background.style.transform, '');
+});
+
+test('handleHistoryNavigation defers revealInList past popstate dispatch without losing runtime.imageId', () => {
+  const deferred = [];
+  const revealed = [];
+  const { handleHistoryNavigation } = load(
+    'lib/hero/historyReconcile.ts',
+    {
+      './backgroundScroll': { DETAIL_PATHNAME: /^\/pic\/[^/]+$/ },
+      './dom': { getVisualMedia: () => null },
+      './frameCache': { captureHeroFrame: () => null, isHeroFrameAlive: () => false },
+      './history': {
+        currentHeroHref: () => '/search?q=pony',
+        normalizeHeroHref: (href) => href,
+        imageHeroHistory: {
+          runAfterPopDispatch: (fn) => deferred.push(fn),
+          ensureBackground: async () => true,
+          collapseOrphanMarker: async () => {},
+        },
+      },
+      './sessionTypes': {
+        backgroundHref: (bg) => `${bg.pathname}${bg.search}`,
+        defaultNavigation: () => ({ push() {}, replace() {} }),
+        findThumbnail: () => null,
+      },
+    },
+    {
+      window: { location: { pathname: '/search', search: '?q=pony' } },
+    },
+  );
+
+  const ctx = {
+    disarmOpen() {},
+    foreground: null,
+    closePreparation: null,
+    stepSync: { targetImageId: null, promise: null, abort() {} },
+    runtime: { phase: 'detail-idle', imageId: 5050 },
+    backgroundScroll: { scheduleRestore() {} },
+    revealInList(id) {
+      revealed.push(id);
+      return Promise.resolve(true);
+    },
+    reconcileIdleLocation() {
+      this.runtime = { phase: 'gallery-idle', imageId: null };
+    },
+  };
+
+  handleHistoryNavigation(ctx, {
+    href: '/search?q=pony',
+    record: null,
+    marker: null,
+    previous: 'unknown',
+    position: 'background',
+    programmatic: false,
+    programmaticToken: null,
+    late: false,
+  });
+
+  assert.deepEqual(revealed, [], 'revealInList does not run synchronously ahead of Next.js onPopState');
+  assert.equal(ctx.runtime.imageId, null, 'reconcileIdleLocation already updated runtime to gallery-idle');
+  assert.equal(deferred.length, 1);
+  deferred.shift()();
+  assert.deepEqual(revealed, [5050], 'deferred revealInList preserves the detail imageId captured before reconcile');
+});
+
+test('reverseOpening and beginClosing cancel active WAAPI pull settle before measuring pose', async () => {
+  const { readFileSync } = await import('node:fs');
+  const openingSrc = readFileSync('lib/hero/openingFlow.ts', 'utf8');
+  const reverseIdx = openingSrc.indexOf('export async function reverseOpening(');
+  const reverseSlice = openingSrc.slice(reverseIdx, reverseIdx + 2500);
+  const cancelOpenIdx = reverseSlice.indexOf('session.pull?.cancelSettle(true)');
+  const measureOpenIdx = reverseSlice.indexOf('session.motion.measurePose()');
+  assert.ok(
+    cancelOpenIdx > 0 && cancelOpenIdx < measureOpenIdx,
+    'reverseOpening cancels pull settle before measurePose',
+  );
+
+  const closingSrc = readFileSync('lib/hero/closingFlow.ts', 'utf8');
+  const beginIdx = closingSrc.indexOf('async function beginClosing(');
+  const beginSlice = closingSrc.slice(beginIdx, beginIdx + 2500);
+  const cancelCloseIdx = beginSlice.indexOf('route.pull?.cancelSettle(true)');
+  const fromCloseIdx = beginSlice.indexOf('const from = getHeroRect(route.target)');
+  assert.ok(
+    cancelCloseIdx > 0 && cancelCloseIdx < fromCloseIdx,
+    'beginClosing cancels pull settle before reading from',
+  );
+  assert.match(
+    beginSlice,
+    /intent\.cause === 'dismiss' \|\| pullActive/,
+    'detailRect strips transform when pull is active',
+  );
+});

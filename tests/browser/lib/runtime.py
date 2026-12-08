@@ -52,6 +52,15 @@ def browser_options(*, engine=None, **overrides):
     return options
 
 
+def _is_teardown_close_error(exc):
+    """True for Edge 158 / Playwright 1.49 `crPage.js:497` `browser.close()` teardown crashes."""
+    return (
+        (_TargetClosedError is not None and isinstance(exc, _TargetClosedError))
+        or type(exc).__name__ == 'TargetClosedError'
+        or 'Connection closed while reading from the driver' in str(exc)
+    )
+
+
 @contextlib.contextmanager
 def launch_browser(playwright, *, headless=True, engine=None, **overrides):
     """Launch the configured Playwright browser engine via `browser_options()` and close it on exit."""
@@ -65,12 +74,11 @@ def launch_browser(playwright, *, headless=True, engine=None, **overrides):
             browser.close()
         except Exception as exc:
             # Playwright 1.49 `crPage.js:497` can reject teardown with TargetClosedError on
-            # Edge 158 when an auxiliary target closes during `browser.close()`. Suppress only
-            # that teardown error so suite failures inside `yield` always propagate untouched.
-            if not (
-                (_TargetClosedError is not None and isinstance(exc, _TargetClosedError))
-                or type(exc).__name__ == 'TargetClosedError'
-            ):
+            # Edge 158 when an auxiliary target closes during `browser.close()`, or terminate
+            # the Node.js driver with an uncaught TargetClosedError (closing the pipe with
+            # plain `Exception: Browser.close: Connection closed while reading from the driver`).
+            # Suppress only those teardown errors so suite failures inside `yield` propagate.
+            if not _is_teardown_close_error(exc):
                 raise
 
 

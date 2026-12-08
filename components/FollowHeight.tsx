@@ -451,11 +451,14 @@ export default class FollowHeight extends Component<FollowHeightProps> {
        off an active height animation or when a descendant `PresenceList` measures FLIP against
        this box in its own `componentDidUpdate` (e.g. a bottom-anchored sheet). Skipping the
        otherwise dead inline write keeps sibling `<FollowHeight>` updates as pure reads. */
-    const from = node.getBoundingClientRect().height;
+    const pendingFrom = this.pendingAnimation?.from;
+    const from = pendingFrom ?? node.getBoundingClientRect().height;
     const wasRunning = this.run !== null;
     const needsCommitPin =
-      wasRunning || (typeof node.querySelector === 'function' && Boolean(node.querySelector('[data-presence-key]')));
-    if (wasRunning || this.pendingAnimation) this.stop();
+      wasRunning ||
+      pendingFrom !== undefined ||
+      (typeof node.querySelector === 'function' && Boolean(node.querySelector('[data-presence-key]')));
+    if (wasRunning || pendingFrom !== undefined) this.stop();
     if (needsCommitPin) node.style.height = `${from}px`;
     return { from, pinned: needsCommitPin };
   }
