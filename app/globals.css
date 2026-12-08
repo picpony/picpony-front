@@ -4585,7 +4585,7 @@ html:is(
   }
 }
 
-/* Desktop navigation: bounds and insets share the drawer's overlay layout clock.
+/* Desktop navigation: bounds, insets and section corners share the drawer's overlay layout clock.
  * Labels use effects springs, so rapid mode changes reverse from the painted pose.
  * See docs/design/layout.md#navigation-geometry. */
 @media (width >= 48rem) {
@@ -4615,6 +4615,9 @@ html:is(
   }
   .sidebar-nav {
     transition: row-gap var(--sidebar-layout-duration) var(--ease-spring-effects);
+  }
+  .sidebar-destinations > .sidebar-run {
+    transition: border-radius var(--sidebar-layout-duration) var(--ease-spring-effects);
   }
   .sidebar-heading {
     height: calc(var(--text-title-s) * var(--text-title-s--line-height) + 0.75rem);
@@ -4657,6 +4660,12 @@ html:is(
   }
   .app-sidebar:not([data-sidebar-mode='expanded']) .sidebar-nav {
     row-gap: 0.125rem;
+  }
+  .app-sidebar:not([data-sidebar-mode='expanded']) .sidebar-destinations > .sidebar-run:not(:first-child) {
+    --sidebar-run-start-radius: var(--radius-xs);
+  }
+  .app-sidebar:not([data-sidebar-mode='expanded']) .sidebar-destinations > .sidebar-run:not(:last-child) {
+    --sidebar-run-end-radius: var(--radius-xs);
   }
   .app-sidebar:not([data-sidebar-mode='expanded']) .sidebar-heading {
     height: 0;
@@ -5244,20 +5253,27 @@ a[href] [data-tooltip-anchor] {
   }
 }
 
-/* The drawer's rows are one run per section, cut the way a list is. Not `.m3-row` itself: the
-   icon rail keeps a tooltip element between rows, and the positional `of` selectors ignore it. */
+/* Each drawer section supplies its corner radii to the rows at its ends. The `of`
+   selectors count rows among headings, filters and tooltips. */
+.sidebar-run {
+  border-start-start-radius: var(--sidebar-run-start-radius, var(--radius-lg));
+  border-start-end-radius: var(--sidebar-run-start-radius, var(--radius-lg));
+  border-end-start-radius: var(--sidebar-run-end-radius, var(--radius-lg));
+  border-end-end-radius: var(--sidebar-run-end-radius, var(--radius-lg));
+}
+
 .sidebar-run > .sidebar-row {
   border-radius: var(--radius-xs);
 }
 
 .sidebar-run > .sidebar-row:nth-child(1 of .sidebar-row) {
-  border-start-start-radius: var(--radius-lg);
-  border-start-end-radius: var(--radius-lg);
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
 }
 
 .sidebar-run > .sidebar-row:nth-last-child(1 of .sidebar-row) {
-  border-end-start-radius: var(--radius-lg);
-  border-end-end-radius: var(--radius-lg);
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
 }
 
 /* Chrome 109–110 lack `An+B of S` selector filtering (Chrome 111+). Gate the `:has()` / sibling
@@ -5269,8 +5285,8 @@ a[href] [data-tooltip-anchor] {
   }
 
   .sidebar-run > .sidebar-row {
-    border-start-start-radius: var(--radius-lg);
-    border-start-end-radius: var(--radius-lg);
+    border-start-start-radius: inherit;
+    border-start-end-radius: inherit;
   }
 
   .sidebar-run > .sidebar-row ~ .sidebar-row {
@@ -5279,8 +5295,8 @@ a[href] [data-tooltip-anchor] {
   }
 
   .sidebar-run > .sidebar-row:not(:has(~ .sidebar-row)) {
-    border-end-start-radius: var(--radius-lg);
-    border-end-end-radius: var(--radius-lg);
+    border-end-start-radius: inherit;
+    border-end-end-radius: inherit;
   }
 }
 

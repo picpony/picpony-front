@@ -18,11 +18,15 @@ POSE = """() => {
   const page = document.querySelector('.app-scroller');
   const card = page.querySelector('[data-masonry-id]')?.getBoundingClientRect();
   const label = side.querySelector('.sidebar-row .sidebar-label');
+  const search = side.querySelector('.sidebar-row[href="/search"]');
+  const upload = side.querySelector('.sidebar-row[href="/upload"]');
   return {width: box.width, right: box.right, page: host.left,
     contentWidth: page.getBoundingClientRect().width, heldWidth: page.style.minWidth,
     layoutWidth: page.querySelector('[data-image-detail-background-visual]').getBoundingClientRect().width,
     card: card ? {left: card.left - host.left, top: card.top, width: card.width, height: card.height} : null,
     mode: side.dataset.sidebarMode, inert: side.inert,
+    seamRadii: upload ? [parseFloat(getComputedStyle(search).borderBottomLeftRadius),
+                         parseFloat(getComputedStyle(upload).borderTopLeftRadius)] : [],
     label: Number(getComputedStyle(label).opacity)};
 }"""
 SETTLED = """() => !document.getAnimations().some(a => {
@@ -369,6 +373,24 @@ def assert_mode(page, mode):
     return pose
 
 
+def assert_section_seams(page, *, joined):
+    nav = page.locator('#app-sidebar .sidebar-nav')
+    for before_href, after_href, is_joined in (
+        ('/search', '/upload', joined),
+        ('/forum/create', '/favorites', joined),
+        ('/tag-groups', '/settings', False),
+    ):
+        before = nav.locator(f'a[href="{before_href}"]')
+        after = nav.locator(f'a[href="{after_href}"]')
+        radius = '4px' if is_joined else '16px'
+        for side in ('left', 'right'):
+            expect(before).to_have_css(f'border-bottom-{side}-radius', radius)
+            expect(after).to_have_css(f'border-top-{side}-radius', radius)
+        before_box = before.bounding_box()
+        gap = after.bounding_box()['y'] - (before_box['y'] + before_box['height'])
+        assert (abs(gap - 2) < 0.5 if is_joined else gap > 2), (before_href, after_href, gap)
+
+
 def cycle(page, target, animated=True):
     page.evaluate(
         """() => {
@@ -391,6 +413,7 @@ def cycle(page, target, animated=True):
     direction = 1 if after['page'] > before['page'] else -1
     positions = [f['page'] for f in frames]
     assert all(direction * (b - a) >= -1 for a, b in zip(positions, positions[1:])), positions
+    start_radii, end_radii = before['seamRadii'], after['seamRadii']
     if animated:
         assert any(min(before['page'], after['page']) + 1 < p < max(before['page'], after['page']) - 1 for p in positions), (
             positions
@@ -398,6 +421,13 @@ def cycle(page, target, animated=True):
         moving = [
             f for f in frames if min(before['page'], after['page']) + 1 < f['page'] < max(before['page'], after['page']) - 1
         ]
+        if start_radii != end_radii:
+            for frame in moving:
+                progress = (frame['page'] - before['page']) / (after['page'] - before['page'])
+                expected_radii = [start + (end - start) * progress for start, end in zip(start_radii, end_radii)]
+                assert all(
+                    abs(radius - expected) < 0.6 for radius, expected in zip(frame['seamRadii'], expected_radii)
+                ), (frame['page'], frame['seamRadii'], expected_radii)
         wider = max(before['contentWidth'], after['contentWidth'])
         assert all(abs(f['contentWidth'] - wider) < 1 for f in moving), moving
         assert all(abs(f['layoutWidth'] - after['layoutWidth']) < 1 for f in moving), moving
@@ -422,6 +452,7 @@ def cycle(page, target, animated=True):
         assert not any(
             min(before['page'], after['page']) + 1 < p < max(before['page'], after['page']) - 1 for p in positions
         ), positions
+        assert all(f['seamRadii'] in (start_radii, end_radii) for f in frames), frames
 
 
 def main():
@@ -444,6 +475,7 @@ def main():
                     page.on('pageerror', lambda error: errors.append(str(error)))
                     assert_mode(page, 'expanded')
                     cycle(page, 'icons', tier != 'off')
+                    assert_section_seams(page, joined=True)
                     home = page.locator('#app-sidebar a[href="/"]')
                     expect(home).to_have_accessible_name('首页')
                     page.keyboard.press('Shift')
@@ -466,6 +498,7 @@ def main():
                     assert_mode(page, 'icons')
                     cycle(page, 'hidden', tier != 'off')
                     cycle(page, 'expanded', tier != 'off')
+                    assert_section_seams(page, joined=False)
                     page.evaluate(
                         """async () => {
                           const button = document.querySelector('"""
@@ -486,6 +519,7 @@ def main():
                     expect(page.locator('#app-sidebar')).to_have_attribute('aria-modal', 'true')
                     page.wait_for_function(SETTLED)
                     assert page.evaluate(POSE)['label'] == 1
+                    assert_section_seams(page, joined=False)
                     page.keyboard.press('Escape')
                     expect(page.locator('#app-sidebar')).to_have_attribute('aria-hidden', 'true')
                     assert page.evaluate('localStorage.getItem("sidebar_collapsed")') == 'hidden'
