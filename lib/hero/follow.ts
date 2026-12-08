@@ -21,8 +21,8 @@
  */
 
 export type HeroScrollFollow = {
-  /** Re-read the source's range; call after anything changes its scroll height. */
-  refresh: () => void;
+  /** Re-read the source's range (or accept a caller-measured range) after scroll height changes. */
+  refresh: (knownRange?: number) => void;
   /** Turn the translate into a real scroll position (one task) and stop following. */
   commit: (offsets?: { source: number; target: number }) => void;
   /** Stop following without touching the target's scroll position. */
@@ -63,18 +63,23 @@ export function followHeroWindowScroll(
   source: HTMLElement,
   clip: HTMLElement,
   content: HTMLElement,
-  initial: { top: number; range: number },
+  initial: { top: number; range: number; currentTop?: number },
 ): HeroWindowScroll {
-  const { top, range } = initial;
+  const { top, range, currentTop } = initial;
   const animations: Animation[] = [];
   const original = { clip: clip.style.translate, content: content.style.translate };
   let fallback = false;
+  let wroteFallback = false;
+  let listening = false;
   let released = false;
   const offset = () => (released ? 0 : top - source.scrollTop);
-  const sync = () => {
-    const distance = offset();
+  const applyDistance = (distance: number) => {
+    wroteFallback = true;
     clip.style.translate = `0 ${distance}px`;
     content.style.translate = `0 ${-distance}px`;
+  };
+  const sync = () => {
+    applyDistance(offset());
   };
   const Ctor = scrollTimelineCtor();
   if (Ctor && range > 0) {
@@ -90,8 +95,15 @@ export function followHeroWindowScroll(
   }
   if (animations.length === 0) {
     fallback = true;
-    source.addEventListener('scroll', sync, { passive: true });
-    sync();
+    // Skip an eager `source.scrollTop` read & no-op `0 0px` write when the caller already knows
+    // the scroller is at `top` (normal return launch right after `animate()` calls); remounted
+    // mirrors omit `currentTop` so they still adopt scroll that already happened.
+    const initialDistance = currentTop !== undefined ? top - currentTop : offset();
+    if (initialDistance !== 0) applyDistance(initialDistance);
+    if (range > 0 || initialDistance !== 0) {
+      listening = true;
+      source.addEventListener('scroll', sync, { passive: true });
+    }
   }
   return {
     offset,
@@ -100,9 +112,11 @@ export function followHeroWindowScroll(
       released = true;
       animations.forEach((animation) => animation.cancel());
       if (fallback) {
-        source.removeEventListener('scroll', sync);
-        clip.style.translate = original.clip;
-        content.style.translate = original.content;
+        if (listening) source.removeEventListener('scroll', sync);
+        if (wroteFallback) {
+          clip.style.translate = original.clip;
+          content.style.translate = original.content;
+        }
       }
     },
   };
@@ -167,9 +181,9 @@ export function followHeroScroll(
   };
 
   return {
-    refresh: () => {
+    refresh: (knownRange?: number) => {
       if (done || animations.length === 0) return;
-      const next = Math.max(0, source.scrollHeight - source.clientHeight);
+      const next = knownRange ?? Math.max(0, source.scrollHeight - source.clientHeight);
       if (next === range) return;
       range = next;
       const frames = keyframes(next);

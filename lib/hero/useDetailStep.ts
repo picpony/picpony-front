@@ -154,7 +154,8 @@ export function useDetailStep({
     step: Promise<boolean>;
   } | null>(null);
   const motionRef = useRef<StepMotion | null>(null);
-  const phaseRef = useRef<'idle' | 'exit' | 'enter'>('idle');
+  const phaseRef = useRef<'idle' | 'exit' | 'enter' | 'return'>('idle');
+  const stepGenerationRef = useRef(0);
   const pendingSwapRef = useRef<PendingSwap | null>(null);
   const draggingRef = useRef(false);
   /** Where the content was when the finger took it over — the drag's offsets are added to it. */
@@ -170,10 +171,24 @@ export function useDetailStep({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      stepGenerationRef.current += 1;
       motionRef.current?.cancel();
       motionRef.current = null;
+      phaseRef.current = 'idle';
       pendingSwapRef.current = null;
     };
+  }, []);
+
+  const startReturnMotion = useCallback((element: HTMLElement | null, speed: number) => {
+    if (!element) return;
+    phaseRef.current = 'return';
+    const motion = playStepReturn(element, speed);
+    motionRef.current = motion;
+    void motion.finished.then(() => {
+      if (motionRef.current !== motion) return;
+      motionRef.current = null;
+      phaseRef.current = 'idle';
+    });
   }, []);
 
   const resetScroll = useCallback(() => {
@@ -226,6 +241,7 @@ export function useDetailStep({
 
   /** The history rewrite failed: the URL still names the picture the view last agreed with. */
   const revert = useCallback(() => {
+    stepGenerationRef.current += 1;
     pendingSwapRef.current = null;
     motionRef.current?.cancel();
     motionRef.current = null;
@@ -261,6 +277,7 @@ export function useDetailStep({
         flush: () => commitSwap(true),
       });
       if (synced === false) return imageHeroController.hasForeground() ? 'busy' : 'refused';
+      const generation = ++stepGenerationRef.current;
       viewRef.current = { ...viewRef.current, target: toId, stepping: true };
       readAhead(toId, direction);
       setView((current) => ({ ...current, target: toId, stepping: true }));
@@ -279,7 +296,8 @@ export function useDetailStep({
         }
       }
       void synced.then((ok) => {
-        if (!mountedRef.current) return;
+        // Ignore superseded step syncs so rapid A → B → C cannot drop `stepping` early or revert C.
+        if (!mountedRef.current || stepGenerationRef.current !== generation) return;
         if (!ok) {
           revert();
           return;
@@ -352,10 +370,7 @@ export function useDetailStep({
 
       /* Something must be read first. The page returns to rest under the finger while the arrow
          shows the wait, and pages when the read lands. */
-      if (fromSwipe) {
-        const element = contentRef.current;
-        if (element) playStepReturn(element, speed);
-      }
+      if (fromSwipe) startReturnMotion(contentRef.current, speed);
       const pending = pendingLoadRef.current;
       if (pending) {
         /* Already reading this way from this picture: this is the step that read will make — one
@@ -374,7 +389,7 @@ export function useDetailStep({
       });
       return step;
     },
-    [contentRef, loadThenStart, start],
+    [contentRef, loadThenStart, start, startReturnMotion],
   );
 
   const step = useCallback(
@@ -468,18 +483,18 @@ export function useDetailStep({
           draggingRef.current = false;
           const element = contentRef.current;
           if (direction === null) {
-            if (element) playStepReturn(element, speed);
+            startReturnMotion(element, speed);
             return;
           }
           void runStep(direction, speed, true).then((started) => {
             if (!started && contentRef.current && phaseRef.current === 'idle') {
-              playStepReturn(contentRef.current, speed);
+              startReturnMotion(contentRef.current, speed);
             }
           });
         },
       });
     },
-    [commitSwap, contentRef, runStep],
+    [commitSwap, contentRef, runStep, startReturnMotion],
   );
 
   /* Warm both neighbours once the viewer has arrived and settled: the record (background

@@ -32,8 +32,59 @@ let detailComponentWarmup: Promise<unknown> | null = null;
  * its frame is still good. A few entries, each a canvas the frame cache already budgets; checked
  * alive before use.
  */
-const lastPressFrames = new Map<number, { src: string; asset: FrameAsset }>();
+type RetainedFrameEntry = { src: string; asset: FrameAsset };
+
+const lastPressFrames = new Map<number, RetainedFrameEntry>();
 const MAX_LAST_PRESS_FRAMES = 6;
+/**
+ * Shared pixel cap across `lastPressFrames` and `warmedDetailFrames`, matching
+ * `HERO_FRAME_CACHE_MAX_PIXELS` (`1152 * 1152 * 2`) so secondary maps cannot pin
+ * evicted canvases past the phone memory budget. Kept local to preserve module
+ * isolation in unit tests that stub `./constants` and `./frameCache`.
+ */
+const MAX_RETAINED_FRAME_PIXELS = 1152 * 1152 * 2;
+
+function pruneDeadFrames(store: Map<number, RetainedFrameEntry>) {
+  store.forEach((entry, id) => {
+    if (!isHeroFrameAlive(entry.asset)) store.delete(id);
+  });
+}
+
+function countRetainedPixels() {
+  const seen = new Set<FrameAsset>();
+  let total = 0;
+  for (const store of [lastPressFrames, warmedDetailFrames]) {
+    store.forEach(({ asset }) => {
+      if (seen.has(asset)) return;
+      seen.add(asset);
+      total += asset.pixels;
+    });
+  }
+  return total;
+}
+
+function evictOldestFrame(
+  store: Map<number, RetainedFrameEntry>,
+  protectedStore: Map<number, RetainedFrameEntry>,
+  protectedId: number,
+) {
+  for (const id of store.keys()) {
+    if (store === protectedStore && id === protectedId) continue;
+    store.delete(id);
+    return true;
+  }
+  return false;
+}
+
+function trimRetainedFrames(protectedStore: Map<number, RetainedFrameEntry>, protectedId: number) {
+  pruneDeadFrames(lastPressFrames);
+  pruneDeadFrames(warmedDetailFrames);
+  while (countRetainedPixels() > MAX_RETAINED_FRAME_PIXELS) {
+    if (evictOldestFrame(lastPressFrames, protectedStore, protectedId)) continue;
+    if (evictOldestFrame(warmedDetailFrames, protectedStore, protectedId)) continue;
+    break;
+  }
+}
 
 function rememberPressFrame(imageId: number, src: string, asset: FrameAsset) {
   lastPressFrames.delete(imageId);
@@ -41,6 +92,7 @@ function rememberPressFrame(imageId: number, src: string, asset: FrameAsset) {
   while (lastPressFrames.size > MAX_LAST_PRESS_FRAMES) {
     lastPressFrames.delete(lastPressFrames.keys().next().value!);
   }
+  trimRetainedFrames(lastPressFrames, imageId);
 }
 
 function fallbackPressFrame(imageId: number): { src: string; asset: FrameAsset } | null {
@@ -71,7 +123,7 @@ function fallbackPressFrame(imageId: number): { src: string; asset: FrameAsset }
  * and nothing in the hero path reads pixels back. Do not add a readback here without giving
  * this an opt-in `crossOrigin`, which derpicdn may not answer.
  */
-const warmedDetailFrames = new Map<number, { src: string; asset: FrameAsset }>();
+const warmedDetailFrames = new Map<number, RetainedFrameEntry>();
 /**
  * Four, and the number is a memory bound rather than a mirror of `HERO_FRAME_CACHE_LIMIT`.
  * These canvases also land in `heroFrameCache`, whose per-entry budget a landscape `medium`
@@ -112,10 +164,12 @@ export function warmImageHeroSource(image: ImagePreview | null | undefined) {
       if (probe.naturalWidth <= 0 || warmedDetailFrames.has(image.id)) return;
       const asset = captureHeroFrame(probe);
       if (!asset) return;
-      if (warmedDetailFrames.size >= MAX_WARMED_DETAIL_FRAMES) {
+      warmedDetailFrames.delete(image.id);
+      warmedDetailFrames.set(image.id, { src: url, asset });
+      while (warmedDetailFrames.size > MAX_WARMED_DETAIL_FRAMES) {
         warmedDetailFrames.delete(warmedDetailFrames.keys().next().value!);
       }
-      warmedDetailFrames.set(image.id, { src: url, asset });
+      trimRetainedFrames(warmedDetailFrames, image.id);
     })
     .catch(() => {
       /* A network failure, a 404, or a format the browser will not decode. The step falls back to

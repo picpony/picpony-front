@@ -291,10 +291,11 @@ export function buildFlightKeyframes(flight: HeroFlight, leg: HeroLeg): FlightKe
 
   for (let index = 0; index < frames.length; index += 1) {
     const { offset, rect: display, radius } = frames[index];
+    const outer = getHeroBoxTransform(flight.base, display, host);
 
     flyer[index] = {
       offset,
-      transform: formatHeroTransform(getHeroBoxTransform(flight.base, display, host)),
+      transform: formatHeroTransform(outer),
     };
     clip[index] = {
       offset,
@@ -302,7 +303,7 @@ export function buildFlightKeyframes(flight: HeroFlight, leg: HeroLeg): FlightKe
     };
     image[index] = {
       offset,
-      transform: formatHeroTransform(getHeroCoverTransform(flight.base, display, host)),
+      transform: formatHeroTransform(getHeroCoverTransform(flight.base, display, host, outer)),
     };
   }
 
@@ -312,9 +313,10 @@ export function buildFlightKeyframes(flight: HeroFlight, leg: HeroLeg): FlightKe
 /** Write a pose directly, for a paused or just-rebased flight. */
 export function applyFlightPose(flight: HeroFlight, rect: HeroRect, radius: number) {
   const host = planeHost(flight);
-  flight.flyer.style.transform = formatHeroTransform(getHeroBoxTransform(flight.base, rect, host));
+  const outer = getHeroBoxTransform(flight.base, rect, host);
+  flight.flyer.style.transform = formatHeroTransform(outer);
   flight.clip.style.borderRadius = formatHeroClipRadius(flight.base, rect.width, rect.height, radius);
-  flight.image.style.transform = formatHeroTransform(getHeroCoverTransform(flight.base, rect, host));
+  flight.image.style.transform = formatHeroTransform(getHeroCoverTransform(flight.base, rect, host, outer));
 }
 
 export function moveFlightToPlane(flight: HeroFlight, plane: HeroScrollPlane, rect: HeroRect, radius: number) {
@@ -323,9 +325,10 @@ export function moveFlightToPlane(flight: HeroFlight, plane: HeroScrollPlane, re
      clearing any stale origin keeps a re-plant from inheriting an earlier window's. */
   flight.layer.style.transformOrigin = '';
   flight.plane = plane;
-  plane.anchor.appendChild(flight.layer);
+  // Style while detached so the single append lands with final geometry and pose.
   sizePlaneLayer(flight.layer, plane);
   applyFlightPose(flight, rect, radius);
+  plane.anchor.appendChild(flight.layer);
 }
 
 export function setFlightRole(flight: HeroFlight, role: HeroFlightRole) {
@@ -392,12 +395,14 @@ export function createHeroFlight({
     flyer.appendChild(clip);
     compensator.appendChild(flyer);
     layer.appendChild(compensator);
-    plane.anchor.appendChild(layer);
+    // Size and pose the detached layer using the plane's pre-read scroll offset before a
+    // single appendChild, avoiding two forced layouts from live scrollTop/scrollLeft reads.
     sizePlaneLayer(layer, plane);
+    const initialScroll = { top: plane.scrollTop, left: plane.scrollLeft };
 
     // Size the flyer to its destination box once; everything after is transform
     // only, so the flight never triggers layout.
-    const base = screenRectToPlane(direction === 'forward' ? to : from, plane);
+    const base = screenRectToPlane(direction === 'forward' ? to : from, plane, initialScroll);
     flyer.style.width = `${base.width}px`;
     flyer.style.height = `${base.height}px`;
     image.style.position = 'absolute';
@@ -428,10 +433,11 @@ export function createHeroFlight({
       },
     };
 
-    // Establish the exact source pose synchronously. Relying on the WAAPI
-    // backwards fill for the first paint can expose the untransformed base box
-    // while a slower compositor promotes and rasterizes the new canvas layer.
-    applyFlightPose(flight, screenRectToPlane(from, plane), getFlightRadii(flight, direction).from);
+    // Establish the exact source pose synchronously before inserting into the live tree.
+    // Relying on WAAPI backwards fill for the first paint can expose the untransformed base
+    // box while a slower compositor promotes and rasterizes the new canvas layer.
+    applyFlightPose(flight, screenRectToPlane(from, plane, initialScroll), getFlightRadii(flight, direction).from);
+    plane.anchor.appendChild(layer);
 
     let released = false;
     flight.release = () => {

@@ -31,12 +31,25 @@ type InlineStyleLeaseState = {
   entries: InlineStyleLeaseEntry[];
 };
 
+type AttributeLeaseEntry = {
+  id: symbol;
+  value: string | null;
+};
+
+type AttributeLeaseState = {
+  hadBaseline: boolean;
+  baseline: string | null;
+  entries: AttributeLeaseEntry[];
+};
+
 /**
  * Stacked inline-style ownership. Concurrent sessions (a retiring close beneath
  * a fresh open) routinely want the same property on the same node; last writer
  * wins visually and releasing out of order still restores the correct value.
  */
 const inlineStyleLeases = new WeakMap<HTMLElement, Map<LeasedStyleProperty, InlineStyleLeaseState>>();
+/** Stacked attribute ownership, mirroring `inlineStyleLeases` for overlapping route seals. */
+const attributeLeases = new WeakMap<HTMLElement, Map<string, AttributeLeaseState>>();
 
 function escapeSelector(value: string) {
   if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
@@ -253,22 +266,51 @@ export function getMediaSize(media: VisualMedia) {
  * chosen candidate's `w` descriptor is the file's width, at most a few percent over when the
  * optimizer would not upscale — and `drawImage` maps the whole bitmap either way.
  */
+const MAX_MEDIA_PIXEL_SIZE_CACHE = 64;
+const mediaPixelSizeCache = new Map<string, { readonly width: number; readonly height: number }>();
+
+function readCachedMediaPixelSize(key: string) {
+  const cached = mediaPixelSizeCache.get(key);
+  if (!cached) return null;
+  mediaPixelSizeCache.delete(key);
+  mediaPixelSizeCache.set(key, cached);
+  return { width: cached.width, height: cached.height };
+}
+
+function writeCachedMediaPixelSize(key: string, value: { width: number; height: number }) {
+  const entry = { width: value.width, height: value.height };
+  mediaPixelSizeCache.delete(key);
+  mediaPixelSizeCache.set(key, entry);
+  while (mediaPixelSizeCache.size > MAX_MEDIA_PIXEL_SIZE_CACHE) {
+    mediaPixelSizeCache.delete(mediaPixelSizeCache.keys().next().value!);
+  }
+  return { width: entry.width, height: entry.height };
+}
+
 export function getMediaPixelSize(media: VisualMedia) {
   const size = getMediaSize(media);
   if (!size || !(media instanceof HTMLImageElement) || !media.srcset || !media.currentSrc) return size;
+  const cacheKey = `${media.currentSrc}\n${size.width}x${size.height}`;
+  const cached = readCachedMediaPixelSize(cacheKey);
+  if (cached) return cached;
+
   const probe = new Image();
   probe.src = media.currentSrc;
   if (probe.complete && probe.naturalWidth > 0 && probe.naturalHeight > 0) {
-    if (probe.naturalWidth >= size.width) return { width: probe.naturalWidth, height: probe.naturalHeight };
-    return size;
+    const resolved =
+      probe.naturalWidth >= size.width ? { width: probe.naturalWidth, height: probe.naturalHeight } : size;
+    return writeCachedMediaPixelSize(cacheKey, resolved);
   }
   probe.removeAttribute('src');
   const descriptor = getSrcsetWidth(media.srcset, media.currentSrc);
-  if (descriptor <= size.width) return size;
-  return {
-    width: descriptor,
-    height: Math.max(1, Math.round((size.height * descriptor) / size.width)),
-  };
+  const resolved =
+    descriptor <= size.width
+      ? size
+      : {
+          width: descriptor,
+          height: Math.max(1, Math.round((size.height * descriptor) / size.width)),
+        };
+  return writeCachedMediaPixelSize(cacheKey, resolved);
 }
 
 function getSrcsetWidth(srcset: string, currentSrc: string) {
@@ -309,13 +351,18 @@ function getPresentedMediaOpacity(media: VisualMedia) {
 export function getVisualMedia(element: HTMLElement | null): VisualMedia | null {
   if (!element) return null;
   const directMedia = element instanceof HTMLImageElement || element instanceof HTMLVideoElement ? element : null;
-  const detailHost = directMedia?.hasAttribute('data-image-detail-layer')
-    ? directMedia.matches('[data-image-detail-hero-active]')
-      ? directMedia
-      : directMedia.closest<HTMLElement>('[data-image-detail-hero-active]')
-    : element.matches('[data-image-detail-hero-active]')
-      ? element
-      : element.querySelector<HTMLElement>('[data-image-detail-hero-active]');
+  const isThumbnail = !directMedia && element.dataset?.imageHeroRole === 'thumbnail';
+  const detailHost = isThumbnail
+    ? null
+    : directMedia?.hasAttribute('data-image-detail-layer')
+      ? directMedia.hasAttribute('data-image-detail-hero-active')
+        ? directMedia
+        : directMedia.closest<HTMLElement>('[data-image-detail-hero-active]')
+      : element.hasAttribute('data-image-detail-hero-active')
+        ? element
+        : directMedia
+          ? null
+          : element.querySelector<HTMLElement>('[data-image-detail-hero-active]');
 
   if (detailHost) {
     const layers = [
@@ -438,22 +485,60 @@ export function leaseInlineStyles(
   };
 }
 
-export function leaseAttribute(element: HTMLElement, name: string, value: string | null): DomLease {
-  const hadAttribute = element.hasAttribute(name);
-  const previous = element.getAttribute(name);
+function applyAttribute(element: HTMLElement, name: string, value: string | null) {
   if (value === null) element.removeAttribute(name);
   else element.setAttribute(name, value);
+}
+
+export function leaseAttribute(element: HTMLElement, name: string, value: string | null): DomLease {
+  const leaseId = Symbol('hero-attribute');
+  let elementLeases = attributeLeases.get(element);
+  if (!elementLeases) {
+    elementLeases = new Map();
+    attributeLeases.set(element, elementLeases);
+  }
+  const leases = elementLeases;
+  let state = leases.get(name);
+  if (!state) {
+    state = {
+      hadBaseline: element.hasAttribute(name),
+      baseline: element.getAttribute(name),
+      entries: [],
+    };
+    leases.set(name, state);
+  }
+  state.entries.push({ id: leaseId, value });
+  applyAttribute(element, name, value);
 
   let released = false;
   return {
     release() {
       if (released) return;
       released = true;
-      const current = element.getAttribute(name);
-      // A newer owner replaced this value; it owns the restore.
-      if (value === null ? current !== null : current !== value) return;
-      if (hadAttribute && previous !== null) element.setAttribute(name, previous);
-      else element.removeAttribute(name);
+      const currentState = leases.get(name);
+      if (!currentState) return;
+      const leaseIndex = currentState.entries.findIndex((entry) => entry.id === leaseId);
+      if (leaseIndex < 0) return;
+      const wasTop = leaseIndex === currentState.entries.length - 1;
+      currentState.entries.splice(leaseIndex, 1);
+      // Only the visible (top) owner may write; inner releases just unstack.
+      if (!wasTop) return;
+
+      const next = currentState.entries.at(-1);
+      if (!next) {
+        const current = element.getAttribute(name);
+        leases.delete(name);
+        if (leases.size === 0) attributeLeases.delete(element);
+        // Something outside the lease system took over this attribute; leave it.
+        if (value === null ? current !== null : current !== value) return;
+        if (currentState.hadBaseline && currentState.baseline !== null) {
+          element.setAttribute(name, currentState.baseline);
+        } else {
+          element.removeAttribute(name);
+        }
+        return;
+      }
+      applyAttribute(element, name, next.value);
     },
   };
 }

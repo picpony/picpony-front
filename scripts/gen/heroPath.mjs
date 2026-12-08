@@ -669,16 +669,38 @@ console.log(
 );
 
 /* The two shapes the flight flew before, beside it: the evidence for the contract in (d). */
+function cubicBezierAt(x1, y1, x2, y2, time) {
+  if (time <= 0) return 0;
+  if (time >= 1) return 1;
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  let low = 0;
+  let high = 1;
+  let u = time;
+  for (let i = 0; i < 30; i += 1) {
+    u = (low + high) / 2;
+    if (((ax * u + bx) * u + cx) * u < time) low = u;
+    else high = u;
+  }
+  return ((ay * u + by) * u + cy) * u;
+}
 const PREVIOUS = [
-  ['fastOutSlowIn (was)', { kind: 'curve', curve: { x1: 0.4, y1: 0, x2: 0.2, y2: 1 } }],
-  ['launched, 350 (was)', { kind: 'spring', response: { rate: 6.6408, velocity: 3.3204, damping: 1 } }],
+  ['fastOutSlowIn (was)', (t) => cubicBezierAt(0.4, 0, 0.2, 1, t)],
+  [
+    'launched, 350 (was)',
+    (t) => progressAt({ kind: 'spring', response: { rate: 6.6408, velocity: 3.3204, damping: 1 } }, t),
+  ],
 ];
 console.log('\nper-tenth travel');
-for (const [label, model] of [MODELS[0], ...PREVIOUS]) {
+for (const [label, sample] of [[MODELS[0][0], (t) => progressAt(MODELS[0][1], t)], ...PREVIOUS]) {
   const row = [];
   let previous = 0;
   for (let i = 1; i <= 10; i += 1) {
-    const value = progressAt(model, i / 10);
+    const value = sample(i / 10);
     row.push(((value - previous) * 100).toFixed(1).padStart(5));
     previous = value;
   }

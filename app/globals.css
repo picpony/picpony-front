@@ -3910,7 +3910,7 @@ html[data-image-hero-transition] :is([data-image-detail-zoom], [data-image-detai
 .image-hero-flyer-clip {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  overflow: clip;
   transform: translateZ(0);
   /* Isolate so rounded corners do not composite parent fill / AA fringe. */
   isolation: isolate;
@@ -3925,7 +3925,6 @@ html[data-image-hero-transition] :is([data-image-detail-zoom], [data-image-detai
   width: 0;
   height: 0;
   pointer-events: none;
-  will-change: transform;
 }
 
 /* The detail scrolls vertically and never sideways. Its only horizontal movement is its own —

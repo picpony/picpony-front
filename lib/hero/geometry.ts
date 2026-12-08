@@ -62,16 +62,17 @@ export function getHeroBoxTransform(
  * inner layer must morph its own crop as the outer box changes aspect ratio.
  * Expressed relative to the already-scaled outer box.
  */
-export function getHeroCoverTransform(base: HeroRect, display: HeroRect, host: HeroHost): HeroBoxTransform {
-  const outer = getHeroBoxTransform(base, display, host);
-  const localLeft = display.left - host.left;
-  const localTop = display.top - host.top;
-  const cover = Math.max(display.width / base.width, display.height / base.height);
-  const coverX = localLeft + (display.width - base.width * cover) / 2;
-  const coverY = localTop + (display.height - base.height * cover) / 2;
+export function getHeroCoverTransform(
+  base: HeroRect,
+  display: HeroRect,
+  host: HeroHost,
+  precomputedOuter?: HeroBoxTransform,
+): HeroBoxTransform {
+  const outer = precomputedOuter ?? getHeroBoxTransform(base, display, host);
+  const cover = Math.max(outer.scaleX, outer.scaleY);
   return {
-    x: (coverX - outer.x) / outer.scaleX,
-    y: (coverY - outer.y) / outer.scaleY,
+    x: (display.width - base.width * cover) / (2 * outer.scaleX),
+    y: (display.height - base.height * cover) / (2 * outer.scaleY),
     scaleX: cover / outer.scaleX,
     scaleY: cover / outer.scaleY,
   };
@@ -468,6 +469,32 @@ function sampleHeroRectArc(arc: HeroRectArc, samples: number): HeroRectArcSample
   };
 }
 
+/**
+ * Tiny pure LRU sharing sampled corner arcs between `solveHeroArcBow` and
+ * `solveHeroArcContainBows`, which evaluate the exact same inner `(from, to)` pair
+ * back-to-back on every opening, reversal and rebuild.
+ */
+const MAX_ARC_SAMPLE_CACHE = 4;
+const arcSampleCache = new Map<string, { arc: HeroRectArc; sampled: HeroRectArcSamples }>();
+
+function getSampledHeroRectArc(from: HeroRect, to: HeroRect, samples: number) {
+  const key = `${from.left},${from.top},${from.width},${from.height}|${to.left},${to.top},${to.width},${to.height}|${samples}`;
+  const cached = arcSampleCache.get(key);
+  if (cached) {
+    arcSampleCache.delete(key);
+    arcSampleCache.set(key, cached);
+    return cached;
+  }
+  const arc = createHeroRectArc(from, to, 1);
+  const entry = { arc, sampled: sampleHeroRectArc(arc, samples) };
+  arcSampleCache.set(key, entry);
+  if (arcSampleCache.size > MAX_ARC_SAMPLE_CACHE) {
+    const oldest = arcSampleCache.keys().next().value;
+    if (oldest !== undefined) arcSampleCache.delete(oldest);
+  }
+  return entry;
+}
+
 /** Writes `lerpHeroRectArc(arc @ bow, index / samples)` into `out` (no allocation). */
 function sampledRectAt(arc: HeroRectArcSamples, index: number, bow: number, out: HeroRect) {
   const { lead, trail } = arc;
@@ -488,6 +515,26 @@ function sampledRectAt(arc: HeroRectArcSamples, index: number, bow: number, out:
   out.width = Math.abs(bx - ax);
   out.height = Math.abs(by - ay);
   return out;
+}
+
+function sampledCropRetrace(
+  sampled: HeroRectArcSamples,
+  bow: number,
+  baseAspect: number,
+  samples: number,
+  rect: HeroRect,
+) {
+  const first = heroArcCoverFraction(sampledRectAt(sampled, 0, bow, rect), baseAspect);
+  const last = heroArcCoverFraction(sampledRectAt(sampled, samples, bow, rect), baseAspect);
+  const rising = last >= first;
+  let extreme = first;
+  let worst = 0;
+  for (let index = 1; index <= samples; index += 1) {
+    const value = heroArcCoverFraction(sampledRectAt(sampled, index, bow, rect), baseAspect);
+    if (rising ? value > extreme : value < extreme) extreme = value;
+    else worst = Math.max(worst, Math.abs(extreme - value));
+  }
+  return worst;
 }
 
 /**
@@ -542,28 +589,14 @@ export function heroArcCropRetrace(arc: HeroRectArc, baseAspect: number, samples
  * `leg.bow` — not per frame.
  */
 export function solveHeroArcBow(from: HeroRect, to: HeroRect, baseAspect: number, budget = HERO_ARC_CROP_BUDGET) {
-  const arc = createHeroRectArc(from, to, 1);
-  // Nothing bows: both corners are on an axis, so there is no arc to give back.
-  if (!arc.lead.center && !arc.trail.center) return 1;
   // A degenerate box makes the criterion meaningless rather than false.
   if (Math.min(from.width, from.height, to.width, to.height) < 1) return 1;
-  /* `heroArcCropRetrace` over one sampling of the pair, re-weighted per bow. */
   const samples = HERO_ARC_SOLVE_SAMPLES;
-  const sampled = sampleHeroRectArc(arc, samples);
+  const { arc, sampled } = getSampledHeroRectArc(from, to, samples);
+  // Nothing bows: both corners are on an axis, so there is no arc to give back.
+  if (!arc.lead.center && !arc.trail.center) return 1;
   const rect: HeroRect = { left: 0, top: 0, width: 0, height: 0 };
-  const retrace = (bow: number) => {
-    const first = heroArcCoverFraction(sampledRectAt(sampled, 0, bow, rect), baseAspect);
-    const last = heroArcCoverFraction(sampledRectAt(sampled, samples, bow, rect), baseAspect);
-    const rising = last >= first;
-    let extreme = first;
-    let worst = 0;
-    for (let index = 1; index <= samples; index += 1) {
-      const value = heroArcCoverFraction(sampledRectAt(sampled, index, bow, rect), baseAspect);
-      if (rising ? value > extreme : value < extreme) extreme = value;
-      else worst = Math.max(worst, Math.abs(extreme - value));
-    }
-    return worst;
-  };
+  const retrace = (bow: number) => sampledCropRetrace(sampled, bow, baseAspect, samples, rect);
   if (retrace(1) <= budget) return 1;
   let low = 0;
   let high = 1;
@@ -622,33 +655,26 @@ export function solveHeroArcContainBows(
   visible?: HeroRect,
   samples = HERO_ARC_SOLVE_SAMPLES,
 ) {
-  const clip = (rect: HeroRect): HeroRect => {
-    if (!visible) return rect;
-    const left = Math.max(rect.left, visible.left);
-    const top = Math.max(rect.top, visible.top);
-    return {
-      left,
-      top,
-      width: Math.max(0, Math.min(rect.left + rect.width, visible.left + visible.width) - left),
-      height: Math.max(0, Math.min(rect.top + rect.height, visible.top + visible.height) - top),
-    };
-  };
-  /**
-   * The worst visible escape over the leg. `settle` stops at the first sample over the slack,
-   * which is all a yes/no feasibility test needs; ranking windows against each other needs the
-   * whole leg, or every infeasible window reports whichever early sample first crossed the line
-   * and the "friendliest" choice below is made between truncated numbers (R10-012).
-   */
-  /* Both pairs sampled once; every bow below re-weights the same samples (see
-     `sampleHeroPointArc` — the results are bit-identical to rebuilding the arcs). */
-  const innerSamples = sampleHeroRectArc(createHeroRectArc(inner.from, inner.to, 1), samples);
-  const outerSamples = sampleHeroRectArc(createHeroRectArc(outer.from, outer.to, 1), samples);
+  const innerSamples = getSampledHeroRectArc(inner.from, inner.to, samples).sampled;
+  const outerSamples = getSampledHeroRectArc(outer.from, outer.to, samples).sampled;
   const innerRect: HeroRect = { left: 0, top: 0, width: 0, height: 0 };
+  const seenRect: HeroRect = { left: 0, top: 0, width: 0, height: 0 };
   const outerRect: HeroRect = { left: 0, top: 0, width: 0, height: 0 };
+  const visibleRight = visible ? visible.left + visible.width : 0;
+  const visibleBottom = visible ? visible.top + visible.height : 0;
   const escapeAt = (innerBow: number, outerBow: number, settle = true) => {
     let worst = -Infinity;
     for (let index = 0; index <= samples; index += 1) {
-      const seen = clip(sampledRectAt(innerSamples, index, innerBow, innerRect));
+      let seen = sampledRectAt(innerSamples, index, innerBow, innerRect);
+      if (visible) {
+        const left = Math.max(seen.left, visible.left);
+        const top = Math.max(seen.top, visible.top);
+        seenRect.left = left;
+        seenRect.top = top;
+        seenRect.width = Math.max(0, Math.min(seen.left + seen.width, visibleRight) - left);
+        seenRect.height = Math.max(0, Math.min(seen.top + seen.height, visibleBottom) - top);
+        seen = seenRect;
+      }
       if (!(seen.width > 0) || !(seen.height > 0)) continue;
       worst = Math.max(worst, heroRectEscape(seen, sampledRectAt(outerSamples, index, outerBow, outerRect)));
       if (settle && worst > HERO_ARC_CONTAIN_SLACK) return worst;

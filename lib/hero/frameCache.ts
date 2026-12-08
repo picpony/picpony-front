@@ -154,6 +154,8 @@ function copyCanvas(source: HTMLCanvasElement) {
   try {
     context.drawImage(source, 0, 0);
   } catch {
+    copy.width = 0;
+    copy.height = 0;
     return null;
   }
   return copy;
@@ -184,7 +186,12 @@ function createFrameAsset(source: string, primary: HTMLCanvasElement): FrameAsse
           if (released) return;
           released = true;
           clearCanvasPresentation(canvas);
-          if (ownsPrimary) primaryLeased = false;
+          if (ownsPrimary) {
+            primaryLeased = false;
+          } else {
+            canvas.width = 0;
+            canvas.height = 0;
+          }
         },
       };
     },
@@ -221,6 +228,8 @@ export function captureHeroFrame(media: VisualMedia | null): FrameAsset | null {
   try {
     context.drawImage(media, 0, 0, frame.width, frame.height);
   } catch {
+    frame.width = 0;
+    frame.height = 0;
     return null;
   }
 
@@ -256,25 +265,31 @@ export function repaintHeroFrame(canvas: HTMLCanvasElement, media: VisualMedia):
   const scratch = document.createElement('canvas');
   scratch.width = capture.width;
   scratch.height = capture.height;
-  const scratchContext = scratch.getContext('2d');
-  if (!scratchContext) return false;
-  scratchContext.imageSmoothingEnabled = capture.scale < 1;
-  scratchContext.imageSmoothingQuality = 'medium';
   try {
-    scratchContext.drawImage(media, 0, 0, scratch.width, scratch.height);
-  } catch {
-    return false;
-  }
+    const scratchContext = scratch.getContext('2d');
+    if (!scratchContext) return false;
+    scratchContext.imageSmoothingEnabled = capture.scale < 1;
+    scratchContext.imageSmoothingQuality = 'medium';
+    try {
+      scratchContext.drawImage(media, 0, 0, scratch.width, scratch.height);
+    } catch {
+      return false;
+    }
 
-  const context = canvas.getContext('2d');
-  if (!context) return false;
-  canvas.width = capture.width;
-  canvas.height = capture.height;
-  context.imageSmoothingEnabled = false;
-  try {
-    context.drawImage(scratch, 0, 0);
-  } catch {
-    return false;
+    const context = canvas.getContext('2d');
+    if (!context) return false;
+    canvas.width = capture.width;
+    canvas.height = capture.height;
+    context.imageSmoothingEnabled = false;
+    try {
+      context.drawImage(scratch, 0, 0);
+    } catch {
+      return false;
+    }
+  } finally {
+    // Release the temporary offscreen backing store immediately rather than waiting for GC.
+    scratch.width = 0;
+    scratch.height = 0;
   }
 
   const owner = assetByPrimary.get(canvas);

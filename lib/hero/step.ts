@@ -2,6 +2,7 @@
 
 import { motionTier } from '@/lib/appearance';
 import { TRAVEL_PX } from '@/lib/motionTokens';
+import { sampledTrack } from '@/lib/sampledAnimation';
 import { SPRINGS, springRate } from '@/lib/spring';
 import { springTiming } from '@/lib/springTiming';
 import { DISMISS_RETREAT_VELOCITY_PX_PER_MS, TOUCH_AXIS_LOCK_PX } from './constants';
@@ -93,6 +94,14 @@ function readPose(element: HTMLElement) {
   return { x, opacity };
 }
 
+/** Cancel any running step motion on `element` and clear inline drag offset without reading style. */
+function clearStepMotion(element: HTMLElement) {
+  running.get(element)?.forEach((animation) => animation.cancel());
+  running.delete(element);
+  arrivals.delete(element);
+  element.style.transform = '';
+}
+
 /**
  * Where `element` is right now — a finger's offset, or wherever an interrupted step motion had
  * got to — with this module's animations on it cancelled and the drag's inline offset cleared.
@@ -100,10 +109,7 @@ function readPose(element: HTMLElement) {
  */
 function takePose(element: HTMLElement) {
   const pose = readPose(element);
-  running.get(element)?.forEach((animation) => animation.cancel());
-  running.delete(element);
-  arrivals.delete(element);
-  element.style.transform = '';
+  clearStepMotion(element);
   return pose;
 }
 
@@ -127,18 +133,14 @@ function track(element: HTMLElement, animations: Animation[], arrival: Animation
   };
 }
 
-/** A spring leg from `from` to `to` that leaves at `speed` px/ms (along the travel), as keyframes. */
-function releasedKeyframes(
-  from: number,
-  to: number,
-  speed: number,
-  duration: number,
-  base: SpringResponse,
-): Keyframe[] {
+/**
+ * A spring leg from `from` to `to` leaving at `speed` px/ms: two keyframes plus `linear()` where
+ * supported, and the exact same 24 progress samples as explicit keyframes on Chrome 109 / Safari 16.4.
+ */
+function releasedTrack(from: number, to: number, speed: number, duration: number, base: SpringResponse) {
   const distance = Math.abs(to - from);
   const model = relaunch(base, speed, distance, duration);
-  return sampleProgress(model, RELEASE_SAMPLES).map(({ offset, progress }) => ({
-    offset,
+  return sampledTrack(sampleProgress(model, RELEASE_SAMPLES), (progress) => ({
     transform: translate(from + (to - from) * progress),
   }));
 }
@@ -158,18 +160,18 @@ export function playStepExit(element: HTMLElement, direction: StepDirection, spe
   const along = speed * -direction;
   const distance = Math.max(stepTravel(), (Math.max(0, along) * duration) / 2);
   const to = pose.x - direction * distance;
-  const slide =
-    along > 0
-      ? element.animate(releasedKeyframes(pose.x, to, along, duration, EFFECTS_RESPONSE), {
-          duration,
-          easing: 'linear',
-          fill: 'forwards',
-        })
-      : element.animate([{ transform: translate(pose.x) }, { transform: translate(to) }], {
-          duration,
-          easing,
-          fill: 'forwards',
-        });
+  const released = along > 0 ? releasedTrack(pose.x, to, along, duration, EFFECTS_RESPONSE) : null;
+  const slide = released
+    ? element.animate(released.keyframes, {
+        duration,
+        easing: released.easing,
+        fill: 'forwards',
+      })
+    : element.animate([{ transform: translate(pose.x) }, { transform: translate(to) }], {
+        duration,
+        easing,
+        fill: 'forwards',
+      });
   const fade = element.animate([{ opacity: pose.opacity }, { opacity: 0 }], {
     duration,
     easing,
@@ -180,7 +182,7 @@ export function playStepExit(element: HTMLElement, direction: StepDirection, spe
 
 /** The incoming half: in from the side the step points to, on the default spatial/effects pair. */
 export function playStepEnter(element: HTMLElement, direction: StepDirection): StepMotion {
-  takePose(element);
+  clearStepMotion(element);
   if (motionTier('image') === 'off') return DONE;
   const spatial = springTiming('defaultSpatial', 'image');
   const effects = springTiming('defaultEffects', 'image');
@@ -209,12 +211,12 @@ export function playStepReturn(element: HTMLElement, speed = 0): StepMotion {
   const animations: Animation[] = [];
   if (Math.abs(pose.x) >= 0.5) {
     const { duration } = springTiming('layout', 'image');
-    const base = LAYOUT_RESPONSE;
     const along = pose.x > 0 ? -speed : speed;
+    const released = releasedTrack(pose.x, 0, along, duration, LAYOUT_RESPONSE);
     animations.push(
-      element.animate(releasedKeyframes(pose.x, 0, along, duration, base), {
+      element.animate(released.keyframes, {
         duration,
-        easing: 'linear',
+        easing: released.easing,
       }),
     );
   }
@@ -232,7 +234,7 @@ export function playStepReturn(element: HTMLElement, speed = 0): StepMotion {
 
 /** Cancel whatever step motion is on `element`, leaving it at rest. */
 export function settleStepMotion(element: HTMLElement | null) {
-  if (element) takePose(element);
+  if (element) clearStepMotion(element);
 }
 
 /**
@@ -355,13 +357,6 @@ export function bindStepSwipe({
       event ? { time: event.timeStamp, x: event.clientX - startX, y: event.clientY - startY } : undefined,
     ).x;
 
-  const track = (event: PointerEvent) => {
-    const coalesced = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
-    for (const point of coalesced.length ? coalesced : [event]) {
-      tracker.add(point.timeStamp, point.clientX - startX, point.clientY - startY);
-    }
-  };
-
   const offsetFor = (fingerDx: number) => {
     const dx = fingerDx - claim;
     if (dx === 0) return 0;
@@ -424,7 +419,7 @@ export function bindStepSwipe({
 
   function handleMove(event: PointerEvent) {
     if (event.pointerId !== pointerId) return;
-    track(event);
+    tracker.addEvent(event, startX, startY);
     const dx = event.clientX - startX;
     const dy = event.clientY - startY;
     if (!dragging) {

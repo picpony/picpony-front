@@ -45,6 +45,22 @@ export class HeroVelocityTracker {
     if (this.samples.length > MAX_SAMPLES) this.samples.shift();
   }
 
+  /** Record every coalesced point on a pointer event relative to `(originX, originY)`. */
+  addEvent(
+    event: Pick<PointerEvent, 'timeStamp' | 'clientX' | 'clientY'> & {
+      getCoalescedEvents?: () => PointerEvent[];
+    },
+    originX: number,
+    originY: number,
+  ) {
+    const coalesced = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
+    const points = coalesced.length ? coalesced : [event];
+    for (let index = 0; index < points.length; index += 1) {
+      const point = points[index];
+      this.add(point.timeStamp, point.clientX - originX, point.clientY - originY);
+    }
+  }
+
   /**
    * px/ms on each axis at release; zero when the finger had come to rest.
    * @param releaseTime the pointerup's timestamp, when there is one.

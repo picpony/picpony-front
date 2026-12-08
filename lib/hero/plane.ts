@@ -53,6 +53,8 @@ function createPlane(anchor: HTMLElement, scroller: HTMLElement, host: HTMLEleme
   const scrollTop = scroller.scrollTop;
   const viewportWidth = scroller.clientWidth;
   const viewportHeight = scroller.clientHeight;
+  const maxScrollLeft = Math.max(0, scroller.scrollWidth - viewportWidth);
+  const maxScrollTop = Math.max(0, scroller.scrollHeight - viewportHeight);
   return {
     anchor,
     scroller,
@@ -63,14 +65,14 @@ function createPlane(anchor: HTMLElement, scroller: HTMLElement, host: HTMLEleme
       width: viewportWidth,
       height: viewportHeight,
     },
-    originLeft: scrollLeft,
-    originTop: scrollTop,
+    originLeft: clamp(scrollLeft, 0, maxScrollLeft),
+    originTop: clamp(scrollTop, 0, maxScrollTop),
     scrollLeft,
     scrollTop,
     viewportWidth,
     viewportHeight,
-    maxScrollLeft: Math.max(0, scroller.scrollWidth - viewportWidth),
-    maxScrollTop: Math.max(0, scroller.scrollHeight - viewportHeight),
+    maxScrollLeft,
+    maxScrollTop,
   };
 }
 
@@ -84,28 +86,41 @@ export function getElementScrollPlane(anchor: HTMLElement, scroller: HTMLElement
   return createPlane(anchor, scroller, host);
 }
 
+export type HeroPlaneScroll = { top: number; left: number };
+
+/** Snapshot the plane scroller's live scroll offset once, before DOM writes. */
+export function readPlaneScroll(plane: HeroScrollPlane): HeroPlaneScroll {
+  return {
+    top: plane.scroller.scrollTop,
+    left: plane.scroller.scrollLeft,
+  };
+}
+
 /**
  * Screen box → plane box.
  *
- * Uses the scroller's live offset rather than the captured one: the flyer moves
- * with its scroller, so once the user has scrolled during a flight the two
- * differ and only the live value describes where the flyer actually is. At
- * capture time they are equal, so this reduces to the plain host offset.
+ * Uses the scroller's live offset rather than the captured one unless the caller passes a
+ * pre-read `scroll` from earlier in the same task (avoiding forced layout after DOM writes).
+ * At capture time live and captured offsets are equal, reducing to the plain host offset.
  */
-export function screenRectToPlane(rect: HeroRect, plane: HeroScrollPlane): HeroRect {
+export function screenRectToPlane(rect: HeroRect, plane: HeroScrollPlane, scroll?: HeroPlaneScroll): HeroRect {
+  const scrollTop = scroll ? scroll.top : plane.scroller.scrollTop;
+  const scrollLeft = scroll ? scroll.left : plane.scroller.scrollLeft;
   return {
-    top: rect.top - plane.host.top + plane.scroller.scrollTop - plane.originTop,
-    left: rect.left - plane.host.left + plane.scroller.scrollLeft - plane.originLeft,
+    top: rect.top - plane.host.top + scrollTop - plane.originTop,
+    left: rect.left - plane.host.left + scrollLeft - plane.originLeft,
     width: rect.width,
     height: rect.height,
   };
 }
 
 /** Exact inverse of `screenRectToPlane`. */
-export function planeRectToScreen(rect: HeroRect, plane: HeroScrollPlane): HeroRect {
+export function planeRectToScreen(rect: HeroRect, plane: HeroScrollPlane, scroll?: HeroPlaneScroll): HeroRect {
+  const scrollTop = scroll ? scroll.top : plane.scroller.scrollTop;
+  const scrollLeft = scroll ? scroll.left : plane.scroller.scrollLeft;
   return {
-    top: rect.top + plane.host.top - plane.scroller.scrollTop + plane.originTop,
-    left: rect.left + plane.host.left - plane.scroller.scrollLeft + plane.originLeft,
+    top: rect.top + plane.host.top - scrollTop + plane.originTop,
+    left: rect.left + plane.host.left - scrollLeft + plane.originLeft,
     width: rect.width,
     height: rect.height,
   };

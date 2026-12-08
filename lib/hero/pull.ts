@@ -29,7 +29,8 @@ type PullStyle = {
   element: HTMLElement;
   property: 'transform' | 'opacity';
   original: string;
-  written: string;
+  rawWritten: string;
+  cssWritten: string;
 };
 
 export type HeroPullSample = {
@@ -105,7 +106,6 @@ export const PULL_REST = createPullSample(0);
  * refreshes this list when asynchronous content actually replaces those nodes.
  */
 export class HeroPullSurface {
-  private readonly frameOwner = {};
   private readonly settleOwner = {};
   private lease: DomLease | null = null;
   private active = false;
@@ -115,7 +115,9 @@ export class HeroPullSurface {
   private latest: HeroPullSample = PULL_REST;
   private styles: PullStyle[] = [];
   private observer: MutationObserver | null = null;
+  private observedMirrors = new WeakSet<HTMLElement>();
   private background: HTMLElement | null = null;
+  private lastBackgroundTransform: string | null = null;
   /**
    * The flyer's compensator is the pull's until a reversal takes the flyer over: the reverse
    * folds the drag into the leg's start and clears the compensator, so a later write from here —
@@ -135,6 +137,12 @@ export class HeroPullSurface {
     return this.active;
   }
 
+  private clearPrime() {
+    const { overlay, floatingBack } = this.nodes;
+    delete overlay.dataset[PULL_READY_ATTRIBUTE];
+    if (floatingBack) delete floatingBack.dataset[PULL_READY_ATTRIBUTE];
+  }
+
   /**
    * A finger is down where a pull could start. The pull's layers are promoted now, a frame or
    * two before the slop is crossed, so the first dragged frame moves layers instead of creating
@@ -142,36 +150,22 @@ export class HeroPullSurface {
    * screen against ~30 for the rest, 1× CPU). Undone when the candidate ends without a pull.
    */
   prime(ready: boolean) {
+    if (!ready) {
+      this.clearPrime();
+      return;
+    }
     if (this.disposed) return;
     const { overlay, floatingBack } = this.nodes;
-    if (ready) {
-      overlay.dataset[PULL_READY_ATTRIBUTE] = '';
-      if (floatingBack) floatingBack.dataset[PULL_READY_ATTRIBUTE] = '';
-    } else {
-      delete overlay.dataset[PULL_READY_ATTRIBUTE];
-      if (floatingBack) delete floatingBack.dataset[PULL_READY_ATTRIBUTE];
-    }
+    overlay.dataset[PULL_READY_ATTRIBUTE] = '';
+    if (floatingBack) floatingBack.dataset[PULL_READY_ATTRIBUTE] = '';
   }
 
-  /** Batched drag update. Safe to call at pointer rate. */
-  apply(sample: HeroPullSample) {
-    if (this.disposed) return;
-    this.begin(sample);
-    this.endSettle();
-    this.latest = sample;
-    heroFrameScheduler.request(this.frameOwner, {
-      read: () => this.latest,
-      write: (value) => this.write(value),
-    });
-  }
-
-  /** Write a live pose immediately, bypassing the frame queue. */
+  /** Write a live pose immediately (the recognizer already coalesces via the frame scheduler). */
   applyImmediate(sample: HeroPullSample) {
     if (this.disposed) return;
     this.begin(sample);
     this.endSettle();
     this.latest = sample;
-    heroFrameScheduler.cancel(this.frameOwner);
     this.write(sample);
   }
 
@@ -226,7 +220,6 @@ export class HeroPullSurface {
 
     this.endSettle();
     this.settling = true;
-    heroFrameScheduler.cancel(this.frameOwner);
     const startedAt = performance.now();
 
     return new Promise<void>((resolve) => {
@@ -265,23 +258,24 @@ export class HeroPullSurface {
    * gallery sink — clearing it there would fight the incoming animation.
    */
   reset(restoreBackground = true) {
-    heroFrameScheduler.cancel(this.frameOwner);
     this.endSettle();
     this.latest = PULL_REST;
+    this.clearPrime();
     if (!this.active) return;
     this.active = false;
 
     const { overlay, floatingBack } = this.nodes;
     this.observer?.disconnect();
     this.observer = null;
+    this.observedMirrors = new WeakSet<HTMLElement>();
     delete overlay.dataset[PULL_ATTRIBUTE];
     if (floatingBack) {
       delete floatingBack.dataset[PULL_ATTRIBUTE];
     }
     this.markedMirrors.forEach((mirror) => delete mirror.dataset[PULL_ATTRIBUTE]);
     this.markedMirrors = [];
-    this.styles.forEach(({ element, property, original, written }) => {
-      if (element.style[property] === written) element.style[property] = original;
+    this.styles.forEach(({ element, property, original, cssWritten }) => {
+      if (element.style[property] === cssWritten) element.style[property] = original;
     });
     this.styles = [];
 
@@ -292,6 +286,7 @@ export class HeroPullSurface {
       background.style.willChange = '';
     }
     this.background = null;
+    this.lastBackgroundTransform = null;
     if (this.offsetOwned) this.options.onOffset?.(0, 0);
 
     this.lease?.release();
@@ -325,6 +320,10 @@ export class HeroPullSurface {
     const origin =
       this.background?.style.transformOrigin ||
       `center ${scroller ? scroller.scrollTop + scroller.clientHeight / 2 : 0}px`;
+    // Acquire the thumbnail lease BEFORE mutating detail attributes/styles below:
+    // `leaseRouteThumbnail` calls `findImageHeroThumbnail` (`getClientRects`), which
+    // otherwise forced a full-document reflow on the very first frame of a pull.
+    this.lease = this.options.acquireLease?.() ?? null;
     this.active = true;
     this.refreshTargets();
     // Marking the surfaces themselves — rather than the document — keeps the
@@ -332,7 +331,6 @@ export class HeroPullSurface {
     this.nodes.overlay.dataset[PULL_ATTRIBUTE] = '';
     if (this.nodes.floatingBack) this.nodes.floatingBack.dataset[PULL_ATTRIBUTE] = '';
     this.write(sample);
-    this.lease = this.options.acquireLease?.() ?? null;
     this.options.onSeize?.();
     if (this.background) {
       this.background.style.transformOrigin = origin;
@@ -340,21 +338,33 @@ export class HeroPullSurface {
     }
     this.observer = new MutationObserver(() => {
       if (!this.active || this.disposed) return;
-      this.refreshTargets();
-      this.write(this.latest);
+      if (this.refreshTargets()) this.write(this.latest);
     });
     this.observer.observe(this.nodes.overlay, { childList: true, subtree: true });
-    this.options.mirrors?.().forEach((mirror) => this.observer?.observe(mirror, { childList: true, subtree: true }));
+    this.markedMirrors.forEach((mirror) => {
+      if (!mirror.isConnected || this.observedMirrors.has(mirror)) return;
+      this.observedMirrors.add(mirror);
+      this.observer?.observe(mirror, { childList: true, subtree: true });
+    });
   }
 
-  private refreshTargets() {
+  private refreshTargets(): boolean {
     const { overlay, floatingBack } = this.nodes;
+    if (this.styles.length > 0) {
+      this.styles = this.styles.filter((style) => style.element.isConnected);
+    }
+    if (this.markedMirrors.length > 0) {
+      this.markedMirrors = this.markedMirrors.filter((mirror) => mirror.isConnected);
+    }
+    let changed = false;
     const remember = (element: HTMLElement, property: PullStyle['property']) => {
       if (this.styles.some((style) => style.element === element && style.property === property)) return;
-      this.styles.push({ element, property, original: element.style[property], written: '' });
+      this.styles.push({ element, property, original: element.style[property], rawWritten: '', cssWritten: '' });
+      changed = true;
     };
     const surfaces = [overlay, ...(this.options.mirrors?.() ?? [])];
     surfaces.forEach((surface) => {
+      if (!surface.isConnected) return;
       const content = surface.querySelector<HTMLElement>('.image-detail-overlay-content');
       if (content) remember(content, 'transform');
       surface
@@ -363,9 +373,15 @@ export class HeroPullSurface {
       if (surface !== overlay && !this.markedMirrors.includes(surface)) {
         surface.dataset[PULL_ATTRIBUTE] = '';
         this.markedMirrors.push(surface);
+        if (this.observer && !this.observedMirrors.has(surface)) {
+          this.observedMirrors.add(surface);
+          this.observer.observe(surface, { childList: true, subtree: true });
+        }
+        changed = true;
       }
     });
-    if (floatingBack) remember(floatingBack, 'opacity');
+    if (floatingBack?.isConnected) remember(floatingBack, 'opacity');
+    return changed;
   }
 
   private write(sample: HeroPullSample) {
@@ -376,15 +392,20 @@ export class HeroPullSurface {
     this.styles.forEach((style) => {
       if (!style.element.isConnected) return;
       const value = style.property === 'transform' ? transform : veil;
-      if (style.written === value) return;
+      if (style.rawWritten === value) return;
       style.element.style[style.property] = value;
+      style.rawWritten = value;
       // Read CSSOM serialization (e.g. translate3d's px zero) for ownership-safe restore.
-      style.written = style.element.style[style.property];
+      style.cssWritten = style.element.style[style.property];
     });
 
     const background = this.background;
     if (background) {
-      background.style.transform = getHeroBackgroundSinkTransform(sample.backgroundAmount);
+      const nextTransform = getHeroBackgroundSinkTransform(sample.backgroundAmount);
+      if (nextTransform !== this.lastBackgroundTransform) {
+        this.lastBackgroundTransform = nextTransform;
+        background.style.transform = nextTransform;
+      }
     }
 
     heroProbeMark('hx:pull-write');

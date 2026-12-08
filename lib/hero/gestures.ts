@@ -145,6 +145,8 @@ export function bindHeroDismissGesture({
   let postCommitBridgeUntil = 0;
   /** Set when we synthesized a click, to swallow the browser's own duplicate. */
   let suppressNativeClickUntil = 0;
+  let postCommitListenersAttached = false;
+  let postCommitTimer = 0;
   let pointerWatchdog = 0;
   let settleGeneration = 0;
   let candidateListenersAttached = false;
@@ -161,11 +163,8 @@ export function bindHeroDismissGesture({
   const originalTouchAction = scroller.style.touchAction;
   let writtenTouchAction = '';
   const syncTouchAction = (scrollTop?: number) => {
-    const top = scrollTop ?? scroller.scrollTop;
-    const next = resolvePullTouchAction(top);
-    if (next === writtenTouchAction) return;
+    const next = applyPullTouchAction(scroller, scrollTop);
     writtenTouchAction = next;
-    scroller.style.touchAction = next;
   };
 
   const setGestureState = (state: 'dragging' | 'settling' | 'dismissing') => {
@@ -192,14 +191,17 @@ export function bindHeroDismissGesture({
     immediate: boolean,
   ) => {
     const generation = ++settleGeneration;
-    const run = () =>
-      Promise.resolve(callback(release))
+    const run = () => {
+      // A newer drag or recognizer disposal before `settled()` resolves retires this callback.
+      if (generation !== settleGeneration || disposed) return;
+      return Promise.resolve(callback(release))
         .catch(() => undefined)
         .finally(() => {
           if (generation !== settleGeneration || disposed) return;
           latest = PULL_REST;
           clearGestureState();
         });
+    };
 
     if (immediate) {
       // Commit the release pose and open the closing transaction inside this
@@ -222,14 +224,6 @@ export function bindHeroDismissGesture({
   const publish = (sample: HeroPullSample) => {
     latest = sample;
     heroFrameScheduler.request(frameOwner, { read: () => latest, write: onPull });
-  };
-
-  /** Feed every coalesced position to the tracker; publish only the newest pose. */
-  const track = (event: PointerEvent) => {
-    const coalesced = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
-    for (const point of coalesced.length ? coalesced : [event]) {
-      tracker.add(point.timeStamp, point.clientX - startX, point.clientY - startY);
-    }
   };
 
   const record = (clientX: number, clientY: number) => {
@@ -321,7 +315,7 @@ export function bindHeroDismissGesture({
   function handlePointerMove(event: PointerEvent) {
     if (!tracking || event.pointerId !== pointerId) return;
     armPointerWatchdog();
-    track(event);
+    tracker.addEvent(event, startX, startY);
     const deltaX = event.clientX - startX;
     const deltaY = event.clientY - startY;
     if (!dragging) {
@@ -359,7 +353,7 @@ export function bindHeroDismissGesture({
       beginDrag(startX, startY);
     }
     if (event.cancelable) event.preventDefault();
-    record(event.clientX, event.clientY);
+    latest = createPullSample(event.clientY - claimY, event.clientX - claimX);
 
     const { x: velocityX, y: velocity } = releaseVelocity(event);
     /* A hand moving back up at release is taking the pull back, however far it got: native
@@ -371,6 +365,7 @@ export function bindHeroDismissGesture({
       velocity > -DISMISS_RETREAT_VELOCITY_PX_PER_MS &&
       (latest.raw >= DISMISS_DISTANCE_PX ||
         (latest.raw >= DISMISS_MIN_FLING_DISTANCE_PX && velocity >= DISMISS_VELOCITY_PX_PER_MS));
+    if (!shouldCommit) publish(latest);
     releasedClick = {
       x: event.clientX,
       y: event.clientY,
@@ -378,6 +373,7 @@ export function bindHeroDismissGesture({
       expiresAt: performance.now() + CLICK_SUPPRESSION_MS,
     };
     postCommitBridgeUntil = shouldCommit ? performance.now() + CLICK_SUPPRESSION_MS : 0;
+    if (shouldCommit) armPostCommitListeners(CLICK_SUPPRESSION_MS);
 
     const release: HeroPullRelease = { sample: latest, velocity, velocityX };
     resetPointer();
@@ -408,6 +404,34 @@ export function bindHeroDismissGesture({
     return null;
   };
 
+  const detachPostCommitListeners = () => {
+    if (postCommitTimer) window.clearTimeout(postCommitTimer);
+    postCommitTimer = 0;
+    if (!postCommitListenersAttached) return;
+    postCommitListenersAttached = false;
+    window.removeEventListener('pointerup', handlePostCommitPointerUp, true);
+    window.removeEventListener('click', handleDuplicateClick, true);
+  };
+
+  const armPostCommitListeners = (durationMs: number) => {
+    if (disposed) return;
+    if (!postCommitListenersAttached) {
+      postCommitListenersAttached = true;
+      window.addEventListener('pointerup', handlePostCommitPointerUp, {
+        capture: true,
+        passive: false,
+      });
+      window.addEventListener('click', handleDuplicateClick, { capture: true });
+    }
+    if (postCommitTimer) window.clearTimeout(postCommitTimer);
+    postCommitTimer = window.setTimeout(() => {
+      postCommitTimer = 0;
+      const now = performance.now();
+      if (now <= postCommitBridgeUntil || now <= suppressNativeClickUntil) return;
+      detachPostCommitListeners();
+    }, durationMs + 50);
+  };
+
   const forwardToGalleryCard = (x: number, y: number) => {
     const card = findGalleryCard(x, y);
     if (!card) return false;
@@ -419,6 +443,7 @@ export function bindHeroDismissGesture({
       // Arm only after our own dispatch has been delivered, or the guard would
       // swallow the very click it exists to substitute for.
       suppressNativeClickUntil = performance.now() + NATIVE_CLICK_SUPPRESSION_MS;
+      armPostCommitListeners(NATIVE_CLICK_SUPPRESSION_MS);
     });
     return true;
   };
@@ -454,6 +479,7 @@ export function bindHeroDismissGesture({
   const handleDuplicateClick = (event: MouseEvent) => {
     if (performance.now() > suppressNativeClickUntil) return;
     suppressNativeClickUntil = 0;
+    if (performance.now() > postCommitBridgeUntil) detachPostCommitListeners();
     event.preventDefault();
     event.stopImmediatePropagation();
   };
@@ -593,11 +619,6 @@ export function bindHeroDismissGesture({
     capture: true,
     passive: true,
   });
-  window.addEventListener('pointerup', handlePostCommitPointerUp, {
-    capture: true,
-    passive: false,
-  });
-  window.addEventListener('click', handleDuplicateClick, { capture: true });
   target.addEventListener('click', handleClick, { capture: true });
   window.addEventListener('blur', handlePageExit);
   window.addEventListener('pagehide', handlePageExit);
@@ -615,8 +636,7 @@ export function bindHeroDismissGesture({
     } else {
       scroller.removeEventListener('scroll', onScroll);
     }
-    window.removeEventListener('pointerup', handlePostCommitPointerUp, true);
-    window.removeEventListener('click', handleDuplicateClick, true);
+    detachPostCommitListeners();
     detachCandidateListeners();
     target.removeEventListener('click', handleClick, true);
     window.removeEventListener('blur', handlePageExit);

@@ -41,10 +41,17 @@ export function watchImageHeroFlightUpgrade(canvas: HTMLCanvasElement, imageId: 
   if (typeof document === 'undefined') return () => {};
   let disposed = false;
 
+  const cleanup = () => {
+    if (disposed) return;
+    disposed = true;
+    document.removeEventListener('load', onLoad, true);
+  };
+
   const upgrade = (media: HTMLImageElement) => {
-    if (disposed || !canvas.isConnected) return;
+    if (disposed || !canvas.isConnected || !media.isConnected) return;
     if (isVolatileVisualMedia(media)) return;
-    repaintHeroFrame(canvas, media);
+    // One sharper repaint finishes the upgrade; drop the document capture listener at once.
+    if (repaintHeroFrame(canvas, media)) cleanup();
   };
 
   /* `load` is not `decoded`: a `drawImage` of a loaded-but-undecoded 1280px JPEG decodes it
@@ -73,8 +80,5 @@ export function watchImageHeroFlightUpgrade(canvas: HTMLCanvasElement, imageId: 
       if (media.complete && media.naturalWidth > 0) decodeThenUpgrade(media);
     });
 
-  return () => {
-    disposed = true;
-    document.removeEventListener('load', onLoad, true);
-  };
+  return cleanup;
 }
