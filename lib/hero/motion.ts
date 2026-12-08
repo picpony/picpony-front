@@ -21,6 +21,7 @@ import {
   getFlightRadii,
   moveFlightToPlane,
   setFlightRole,
+  type FlightClipSwitch,
   type HeroFlight,
   type HeroFlightRole,
   type HeroLeg,
@@ -58,7 +59,13 @@ import {
   type HeroContainer,
   type HeroContainerLeg,
 } from './containerTracks';
-import { buildOverlayAnimations, readHeroOverlayOpacities, readOverlayPoses, type OverlayPose } from './overlayTracks';
+import {
+  buildOverlayAnimations,
+  readHeroOverlayOpacities,
+  readOverlayPoses,
+  type OverlayContext,
+  type OverlayPose,
+} from './overlayTracks';
 import {
   buildBackgroundAnimation,
   claimHeroBackgroundOwner,
@@ -239,6 +246,20 @@ export class HeroMotion {
   private visualRevision = 0;
   private sharedRevision = 0;
   private sharedReleased = false;
+  private clipSwitchTimer = 0;
+  private pendingClipSwitch: FlightClipSwitch | null = null;
+  private clipSwitchApplied = false;
+  /**
+   * Overlay and container tracks kept un-attached during `holdHeroMotion` (armed press) so
+   * `[data-image-detail-crossfade]` stays unclipped at full local opacity inside the `0.001`-opacity
+   * armed Stage, letting Chromium pre-rasterize its tiles during finger-down dwell. Attached
+   * synchronously from precomputed keyframes inside `release()`.
+   */
+  private deferredHeldOverlay: {
+    overlayCtx: OverlayContext;
+    liveOpacity: Map<HTMLElement, number> | undefined;
+    pauseStageTracks: boolean;
+  } | null = null;
   private pullOffset = 0;
   private pullOffsetX = 0;
   private retired = false;
@@ -345,6 +366,11 @@ export class HeroMotion {
   /** Primary flyer animation reference so callers never need `flight.flyer.getAnimations()`. */
   getPrimaryAnimation(): Animation | null {
     return this.visual[0]?.animation ?? null;
+  }
+
+  /** Active leg duration in ms (already scaled by `motionScale('image')`). */
+  getLegDuration(): number {
+    return this.leg.duration;
   }
 
   /** Current visual state — sampled from the emitted tracks, with no layout reads. */
@@ -643,6 +669,8 @@ export class HeroMotion {
         : undefined);
 
     this.held = null;
+    this.deferredHeldOverlay = null;
+    this.clipSwitchApplied = false;
     this.stageTracksPaused = false;
     this.foldWindowScroll(windowScroll);
     // A pull released the window tracks: the visible window is now the full host.
@@ -778,6 +806,7 @@ export class HeroMotion {
 
     const preserveStageTracksPaused = this.stageTracksPaused && this.mirrors.length > 0;
     this.held = null;
+    this.deferredHeldOverlay = null;
     this.stageTracksPaused = false;
     this.cancelVisual(false);
 
@@ -791,7 +820,7 @@ export class HeroMotion {
 
     if (this.landedCompletion.settled) {
       // Already landed: just sit on the corrected destination.
-      applyFlightPose(this.flight, to, previous.toRadius);
+      applyFlightPose(this.flight, to, previous.toRadius, previous.direction === 'back');
       this.leg = { ...previous, from: to, to, duration: 0, startedAt: timelineNow() };
       return;
     }
@@ -988,14 +1017,57 @@ export class HeroMotion {
       this.background.style.willChange = 'transform';
     }
     this.leg = { ...this.leg, startedAt: timelineNow() + 1 };
+    const deferred = this.deferredHeldOverlay;
+    this.deferredHeldOverlay = null;
+    if (deferred) {
+      const overlayOwners: AnimationOwner[] = [];
+      try {
+        overlayOwners.push(
+          ...buildOverlayAnimations({ ...deferred.overlayCtx, liveOpacity: deferred.liveOpacity }, this.leg),
+        );
+        if (
+          this.containerKeyframes &&
+          this.clip &&
+          this.unclip &&
+          !deferred.pauseStageTracks &&
+          motionTier('image') === 'standard'
+        ) {
+          this.containerTracks = animateContainerKeyframes(
+            { clip: this.clip, unclip: this.unclip },
+            this.containerKeyframes,
+            this.leg.duration,
+          );
+        }
+        this.shared.push(...overlayOwners);
+      } catch {
+        settle(overlayOwners, false);
+        settle(this.containerTracks, false);
+        this.containerTracks = [];
+      }
+      this.watchSharedCompletion();
+    }
     held.forEach((animation) => {
       if (animation.playState === 'paused') animation.play();
     });
+    if (this.pendingClipSwitch && !this.clipSwitchTimer) {
+      this.armClipSwitchTimer(this.pendingClipSwitch, this.visualRevision);
+    }
     heroProbeMark(`hx:respond:${this.leg.direction}`);
     this.rebaseOnStart(this.visual[0]?.animation, this.visualRevision);
   }
 
   finish() {
+    this.deferredHeldOverlay = null;
+    if (this.pendingClipSwitch) {
+      const target = this.pendingClipSwitch;
+      this.clearClipSwitch();
+      this.clipSwitchApplied = true;
+      if (this.flight.clip.style.borderRadius !== target.radius) {
+        this.flight.clip.style.borderRadius = target.radius;
+      }
+    } else {
+      this.clearClipSwitch();
+    }
     settle(this.visual, true);
     settle([...this.shared, ...this.containerTracks, ...this.mirrorTracks()], true);
     this.landedCompletion.resolve();
@@ -1006,6 +1078,7 @@ export class HeroMotion {
     if (this.disposed) return;
     this.disposed = true;
     this.held = null;
+    this.deferredHeldOverlay = null;
     this.landedCompletion.resolve();
     this.sharedCompletion.resolve();
     this.cancelVisual(false);
@@ -1014,10 +1087,58 @@ export class HeroMotion {
     this.flight.release(true);
   }
 
+  private clearClipSwitch() {
+    if (this.clipSwitchTimer) {
+      const clear = typeof window !== 'undefined' ? window.clearTimeout : clearTimeout;
+      clear(this.clipSwitchTimer);
+      this.clipSwitchTimer = 0;
+    }
+    this.pendingClipSwitch = null;
+  }
+
+  private armClipSwitchTimer(clipSwitch: FlightClipSwitch, revision: number) {
+    this.pendingClipSwitch = clipSwitch;
+    const schedule = typeof window !== 'undefined' ? window.setTimeout : setTimeout;
+    this.clipSwitchTimer = schedule(() => {
+      this.clipSwitchTimer = 0;
+      if (this.disposed || revision !== this.visualRevision) return;
+      const target = this.pendingClipSwitch;
+      this.pendingClipSwitch = null;
+      if (!target) return;
+      this.clipSwitchApplied = true;
+      if (this.flight.clip.style.borderRadius !== target.radius) {
+        this.flight.clip.style.borderRadius = target.radius;
+      }
+    }, clipSwitch.delayMs) as unknown as number;
+  }
+
+  private scheduleClipSwitch(clipSwitch: FlightClipSwitch | null, revision: number) {
+    this.clearClipSwitch();
+    if (!clipSwitch || this.disposed) return;
+    if (typeof document !== 'undefined' && document.documentElement?.hasAttribute?.('data-perf-no-corner')) {
+      return;
+    }
+    if (this.clipSwitchApplied || clipSwitch.delayMs <= 0) {
+      this.clipSwitchApplied = true;
+      if (this.flight.clip.style.borderRadius !== clipSwitch.radius) {
+        this.flight.clip.style.borderRadius = clipSwitch.radius;
+      }
+      return;
+    }
+    if (isHoldingHeroMotion()) {
+      this.pendingClipSwitch = clipSwitch;
+      return;
+    }
+    this.armClipSwitchTimer(clipSwitch, revision);
+  }
+
   private startVisual() {
+    this.clearClipSwitch();
     const owners: AnimationOwner[] = [];
+    let clipSwitch: FlightClipSwitch | null = null;
     try {
       const keyframes = buildFlightKeyframes(this.flight, this.leg);
+      clipSwitch = keyframes.clipSwitch;
       const timing = {
         duration: this.leg.duration,
         easing: 'linear',
@@ -1032,8 +1153,11 @@ export class HeroMotion {
             easing: 'linear',
           }),
         );
-      } else if (this.flight.clip.style.borderRadius !== keyframes.clipStaticRadius) {
-        this.flight.clip.style.borderRadius = keyframes.clipStaticRadius;
+      } else {
+        const initialRadius = this.clipSwitchApplied && clipSwitch ? clipSwitch.radius : keyframes.clipStaticRadius;
+        if (this.flight.clip.style.borderRadius !== initialRadius) {
+          this.flight.clip.style.borderRadius = initialRadius;
+        }
       }
       owners.push(animateAt(this.flight.image, keyframes.image, timing));
     } catch {
@@ -1044,9 +1168,18 @@ export class HeroMotion {
     }
     this.visual = owners;
     const revision = ++this.visualRevision;
+    this.scheduleClipSwitch(clipSwitch, revision);
     this.rebaseOnStart(owners[0]?.animation, revision);
     void Promise.allSettled(owners.map(({ animation }) => animation.finished)).then(() => {
       if (revision !== this.visualRevision) return;
+      if (this.pendingClipSwitch) {
+        const target = this.pendingClipSwitch;
+        this.clearClipSwitch();
+        this.clipSwitchApplied = true;
+        if (this.flight.clip.style.borderRadius !== target.radius) {
+          this.flight.clip.style.borderRadius = target.radius;
+        }
+      }
       this.landedCompletion.resolve();
     });
   }
@@ -1107,47 +1240,65 @@ export class HeroMotion {
         heroProbeMark('hx:t:s-background');
       }
       if (this.overlay) {
-        owners.push(...buildOverlayAnimations({ ...overlayCtx!, liveOpacity }, this.leg));
-        heroProbeMark('hx:t:s-overlay');
-        if (
-          this.containerLeg &&
-          this.clip &&
-          this.unclip &&
-          this.choreography !== 'dismiss' &&
-          motionTier('image') === 'standard'
-        ) {
-          this.containerKeyframes = buildContainerKeyframeSet(this.containerLeg, this.leg);
-          if (!pauseStageTracks) {
-            this.containerTracks = animateContainerKeyframes(
-              { clip: this.clip, unclip: this.unclip },
-              this.containerKeyframes,
-              this.leg.duration,
-            );
-            if (this.leg.direction === 'back' && !this.containedFlightLayer()) {
-              const scroller = this.unclip.querySelector<HTMLElement>('.image-detail-overlay-scroll');
-              if (scroller) {
-                const plane = this.flight.plane;
-                const startTop = this.preread?.planeScroll?.top ?? plane.scroller.scrollTop;
-                this.windowScrollStart = {
-                  top: startTop,
-                  range: plane.maxScrollTop,
-                };
-                this.windowScroll = followHeroWindowScroll(plane.scroller, this.clip, scroller, {
-                  ...this.windowScrollStart,
-                  currentTop: startTop,
-                });
+        const deferForPreRaster =
+          isHoldingHeroMotion() && this.leg.direction === 'forward' && this.choreography === 'container';
+        if (deferForPreRaster) {
+          // Precompute container keyframes while armed, but leave `content` at opacity 1 and
+          // `clip` unscaled inside the `0.001`-opacity Stage so `TileManager` pre-rasterizes
+          // `[data-image-detail-crossfade]` tiles during finger-down dwell instead of Frame 1.
+          if (this.containerLeg && this.clip && this.unclip && motionTier('image') === 'standard') {
+            this.containerKeyframes = buildContainerKeyframeSet(this.containerLeg, this.leg);
+          }
+          this.deferredHeldOverlay = {
+            overlayCtx: overlayCtx!,
+            liveOpacity,
+            pauseStageTracks,
+          };
+          heroProbeMark('hx:t:s-overlay');
+        } else {
+          owners.push(...buildOverlayAnimations({ ...overlayCtx!, liveOpacity }, this.leg));
+          heroProbeMark('hx:t:s-overlay');
+          if (
+            this.containerLeg &&
+            this.clip &&
+            this.unclip &&
+            this.choreography !== 'dismiss' &&
+            motionTier('image') === 'standard'
+          ) {
+            this.containerKeyframes = buildContainerKeyframeSet(this.containerLeg, this.leg);
+            if (!pauseStageTracks) {
+              this.containerTracks = animateContainerKeyframes(
+                { clip: this.clip, unclip: this.unclip },
+                this.containerKeyframes,
+                this.leg.duration,
+              );
+              if (this.leg.direction === 'back' && !this.containedFlightLayer()) {
+                const scroller = this.unclip.querySelector<HTMLElement>('.image-detail-overlay-scroll');
+                if (scroller) {
+                  const plane = this.flight.plane;
+                  const startTop = this.preread?.planeScroll?.top ?? plane.scroller.scrollTop;
+                  this.windowScrollStart = {
+                    top: startTop,
+                    range: plane.maxScrollTop,
+                  };
+                  this.windowScroll = followHeroWindowScroll(plane.scroller, this.clip, scroller, {
+                    ...this.windowScrollStart,
+                    currentTop: startTop,
+                  });
+                }
               }
             }
           }
-        }
-        /* Same task as the Stage's tracks, so the browser gives them one start time. */
-        if (this.choreography !== 'dismiss') {
-          this.mirrors.forEach((mirror) => {
-            mirror.tracks = this.buildMirrorTracks(mirror, fromCurrent);
-          });
+          /* Same task as the Stage's tracks, so the browser gives them one start time. */
+          if (this.choreography !== 'dismiss') {
+            this.mirrors.forEach((mirror) => {
+              mirror.tracks = this.buildMirrorTracks(mirror, fromCurrent);
+            });
+          }
         }
       }
     } catch {
+      this.deferredHeldOverlay = null;
       this.windowScroll?.release();
       this.windowScroll = null;
       this.windowScrollStart = null;
@@ -1166,6 +1317,7 @@ export class HeroMotion {
   }
 
   private watchSharedCompletion() {
+    if (this.deferredHeldOverlay) return;
     const all = [...this.shared, ...this.containerTracks, ...this.mirrorTracks()];
     const revision = ++this.sharedRevision;
     if (all.length === 0) {
@@ -1192,12 +1344,14 @@ export class HeroMotion {
   }
 
   private cancelVisual(finish: boolean) {
+    this.clearClipSwitch();
     this.visualRevision += 1;
     settle(this.visual, finish);
     this.visual = [];
   }
 
   private cancelShared(backgroundMode: CancelBackgroundMode, settleCompletion: boolean) {
+    this.deferredHeldOverlay = null;
     this.sharedRevision += 1;
     this.stageTracksPaused = false;
     this.windowScroll?.release();

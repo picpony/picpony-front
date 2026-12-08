@@ -9,6 +9,7 @@ import {
 } from './constants';
 import {
   createHeroRectArc,
+  formatHeroClipRadius,
   formatHeroTransform,
   getHeroBoxTransform,
   getHeroCoverTransform,
@@ -268,11 +269,26 @@ export function evaluateLeg(leg: HeroLeg, time: number): HeroPose {
   };
 }
 
+/** Fraction of return-leg duration at which the single mid-flight corner switch fires (~55ms at standard speed). */
+const RETURN_CORNER_SWITCH_RATIO = 0.18;
+/** Skip the mid-flight corner switch when takeoff local radius already lands within 1.5px on both axes. */
+const RETURN_CORNER_SKIP_EPSILON_PX = 1.5;
+/** Prefer circular local radius (`rx === ry`) up to 15% aspect mismatch to keep Skia on its zero-RenderPass shader mask. */
+const RETURN_CORNER_CIRCULAR_ASPECT_TOLERANCE = 0.15;
+
+export type FlightClipSwitch = {
+  /** Delay from flight start in ms (`Math.round(duration * 0.18)`). */
+  delayMs: number;
+  /** Target local-space `border-radius` (circular when aspect mismatch <= 15%, elliptical otherwise). */
+  radius: string;
+};
+
 export type FlightKeyframes = {
   flyer: Keyframe[];
   clip: Keyframe[];
   clipDuration: number;
   clipStaticRadius: string;
+  clipSwitch: FlightClipSwitch | null;
   image: Keyframe[];
 };
 
@@ -281,8 +297,8 @@ export type FlightKeyframes = {
  *
  * `flight.base` is always the detail media box (scale 1 at the detail end, scaled down at the
  * gallery card end), so a single circular radius in `base` coordinates lands on the exact detail
- * corner with zero snap and scales smoothly on the GPU without animating non-composited
- * `borderRadius` or forcing per-frame tile re-rasterization on mobile GPUs.
+ * corner on forward opens with zero snap and scales smoothly on the GPU without animating
+ * non-composited `borderRadius` or forcing per-frame tile re-rasterization on mobile GPUs.
  */
 function resolveStaticFlightClipRadius(flight: HeroFlight, fallbackRadius = 0): string {
   const radius = typeof flight.targetRadius === 'number' ? flight.targetRadius : fallbackRadius;
@@ -290,12 +306,63 @@ function resolveStaticFlightClipRadius(flight: HeroFlight, fallbackRadius = 0): 
 }
 
 /**
+ * Local-space landing `border-radius` for a return (`back`) leg so `flight.clip` lands at the
+ * card's exact screen corner radius (`toRadius`). Uses a circular radius (`rx === ry`) whenever
+ * `|endSx - endSy| / max(endSx, endSy) <= 0.15` so Adreno/Viz keeps its zero-RenderPass shader
+ * mask, and switches to exact elliptical `rx / ry` only for strongly cropped thumbnails.
+ */
+export function resolveReturnLandingClipRadius(base: HeroRect, to: HeroRect, toRadius: number): string {
+  if (!(toRadius > 0)) return '0px';
+  if (!(base.width > 0) || !(base.height > 0) || !(to.width > 0) || !(to.height > 0)) {
+    return `${toRadius}px`;
+  }
+  const endSx = to.width / base.width;
+  const endSy = to.height / base.height;
+  const minScale = Math.min(endSx, endSy);
+  const maxScale = Math.max(endSx, endSy);
+  if (!(minScale > 0) || !(maxScale > 0)) return `${toRadius}px`;
+  if (Math.abs(endSx - endSy) / maxScale <= RETURN_CORNER_CIRCULAR_ASPECT_TOLERANCE) {
+    return `${(toRadius / minScale).toFixed(2)}px`;
+  }
+  return formatHeroClipRadius(base, to.width, to.height, toRadius);
+}
+
+/**
+ * Resolve the single peak-velocity mid-flight `borderRadius` switch for return (`back`) legs.
+ * Returns `null` on forward legs or when the takeoff local radius already lands within 1.5px.
+ */
+export function resolveReturnClipSwitch(flight: HeroFlight, leg: HeroLeg): FlightClipSwitch | null {
+  if (leg.direction !== 'back') return null;
+  const { base } = flight;
+  const { to, fromRadius, toRadius, duration } = leg;
+  if (!(base.width > 0) || !(base.height > 0) || !(to.width > 0) || !(to.height > 0)) {
+    return null;
+  }
+  const endSx = to.width / base.width;
+  const endSy = to.height / base.height;
+  if (!(endSx > 0) || !(endSy > 0)) return null;
+  const startLocal = Math.max(0, fromRadius);
+  const targetScreen = Math.max(0, toRadius);
+  if (
+    Math.abs(startLocal * endSx - targetScreen) < RETURN_CORNER_SKIP_EPSILON_PX &&
+    Math.abs(startLocal * endSy - targetScreen) < RETURN_CORNER_SKIP_EPSILON_PX
+  ) {
+    return null;
+  }
+  return {
+    delayMs: Math.round(Math.max(0, duration) * RETURN_CORNER_SWITCH_RATIO),
+    radius: resolveReturnLandingClipRadius(base, to, targetScreen),
+  };
+}
+
+/**
  * Build the compositor-only keyframe tracks for a leg.
  *
  * Every value is precomputed here so the compositor runs the flight without any
  * main-thread involvement: the outer box carries translate+scale, the clip child
- * holds a single static circular radius (no non-composited `borderRadius` track),
- * and the canvas carries its own crop morph.
+ * holds a static radius (with at most one peak-velocity mid-flight switch on return
+ * legs so landing corners match the card with zero snap), and the canvas carries
+ * its own crop morph.
  */
 export function buildFlightKeyframes(flight: HeroFlight, leg: HeroLeg): FlightKeyframes {
   const host = planeHost(flight);
@@ -318,24 +385,31 @@ export function buildFlightKeyframes(flight: HeroFlight, leg: HeroLeg): FlightKe
     };
   }
 
+  const clipStaticRadius =
+    leg.direction === 'back'
+      ? leg.fromRadius > 0
+        ? `${leg.fromRadius}px`
+        : '0px'
+      : resolveStaticFlightClipRadius(flight, leg.toRadius);
+
   return {
     flyer,
     clip: [],
     clipDuration: 0,
-    clipStaticRadius: resolveStaticFlightClipRadius(
-      flight,
-      leg.direction === 'forward' ? leg.toRadius : leg.fromRadius,
-    ),
+    clipStaticRadius,
+    clipSwitch: resolveReturnClipSwitch(flight, leg),
     image,
   };
 }
 
 /** Write a pose directly, for a paused or just-rebased flight. */
-export function applyFlightPose(flight: HeroFlight, rect: HeroRect, radius: number) {
+export function applyFlightPose(flight: HeroFlight, rect: HeroRect, radius: number, landedBack = false) {
   const host = planeHost(flight);
   const outer = getHeroBoxTransform(flight.base, rect, host);
   flight.flyer.style.transform = formatHeroTransform(outer);
-  const staticRadius = resolveStaticFlightClipRadius(flight, radius);
+  const staticRadius = landedBack
+    ? resolveReturnLandingClipRadius(flight.base, rect, radius)
+    : resolveStaticFlightClipRadius(flight, radius);
   if (flight.clip.style.borderRadius !== staticRadius) {
     flight.clip.style.borderRadius = staticRadius;
   }

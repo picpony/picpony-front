@@ -400,17 +400,20 @@ export function bindHeroDismissGesture({
     const deltaX = event.clientX - startX;
     const deltaY = event.clientY - startY;
     if (!dragging) {
-      if (
-        !candidatePrimed &&
-        deltaY > PULL_PRIME_BIAS_PX &&
-        deltaY > Math.abs(deltaX) &&
-        scroller.scrollTop <= 0.5 &&
-        canStart()
-      ) {
-        candidatePrimed = true;
-        onCandidate?.(true);
-      }
       if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) < TOUCH_AXIS_LOCK_PX) {
+        // Prime pull layers only during the pre-slop window so a first move that already
+        // crosses `TOUCH_AXIS_LOCK_PX` never dirties style right before `dragStillValid`
+        // reads `scroller.scrollTop` in the same `pointermove` task.
+        if (
+          !candidatePrimed &&
+          deltaY > PULL_PRIME_BIAS_PX &&
+          deltaY > Math.abs(deltaX) &&
+          scroller.scrollTop <= 0.5 &&
+          canStart()
+        ) {
+          candidatePrimed = true;
+          onCandidate?.(true);
+        }
         // Hold the axis open until the direction is unambiguous.
         if (deltaY > 0 && Math.abs(deltaY) >= Math.abs(deltaX) && event.cancelable) {
           event.preventDefault();

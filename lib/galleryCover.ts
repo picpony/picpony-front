@@ -26,6 +26,14 @@ import { getImageHeroRuntime, subscribeImageHeroRuntime } from './hero/runtime';
 const COVERED = 'data-gallery-covered';
 const LIVE = 'data-gallery-live';
 const RELEASE_CHUNK = 4;
+/**
+ * Frames to wait past `detail-idle` / `gallery-idle` before mutating `data-gallery-covered`
+ * (`content-visibility: auto`). Keeps the 50-card DisplayLock + DrawGL spike cleanly off the
+ * settle frames while staying well under browser-test idle waits (`covered_release` 150ms).
+ */
+const SETTLE_DEFER_FRAMES = 4;
+/** Ceiling on post-`detail-idle` cover deferral if rAF is throttled in a background/headless tab. */
+const COVER_DEFER_FALLBACK_MS = 100;
 
 type Idle = (callback: () => void) => number;
 type CancelIdle = (handle: number) => void;
@@ -47,13 +55,18 @@ function scheduler(): { schedule: Idle; cancel: CancelIdle } {
   };
 }
 
-const pendingCovers = new WeakMap<HTMLElement, () => void>();
+type PendingCover = {
+  stage: 'waiting-idle' | 'counting-down';
+  cancel: () => void;
+};
+
+const pendingCovers = new WeakMap<HTMLElement, PendingCover>();
 
 function cancelPendingCover(main: HTMLElement) {
-  const cancel = pendingCovers.get(main);
-  if (!cancel) return;
+  const entry = pendingCovers.get(main);
+  if (!entry) return;
   pendingCovers.delete(main);
-  cancel();
+  entry.cancel();
 }
 
 function applyCover(main: HTMLElement) {
@@ -62,71 +75,127 @@ function applyCover(main: HTMLElement) {
   if (!main.hasAttribute(COVERED)) main.setAttribute(COVERED, '');
 }
 
+function schedulePostSettleCover(main: HTMLElement, requireDetailIdle: boolean) {
+  let frame = 0;
+  let timer = 0;
+  let stop: (() => void) | null = null;
+  let remaining = SETTLE_DEFER_FRAMES;
+
+  const isEligible = () => {
+    const phase = getImageHeroRuntime().phase;
+    if (requireDetailIdle) return phase === 'detail-idle';
+    return !phase.startsWith('opening.') && phase !== 'closing.flight' && phase !== 'reversing';
+  };
+
+  const cleanup = () => {
+    stop?.();
+    stop = null;
+    if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+    if (timer) window.clearTimeout(timer);
+    frame = 0;
+    timer = 0;
+  };
+
+  const entry: PendingCover = {
+    stage: 'counting-down',
+    cancel: cleanup,
+  };
+
+  const abort = () => {
+    cleanup();
+    if (pendingCovers.get(main) === entry) pendingCovers.delete(main);
+  };
+
+  const commit = () => {
+    abort();
+    if (isEligible()) applyCover(main);
+  };
+
+  stop = subscribeImageHeroRuntime(() => {
+    if (!isEligible()) abort();
+  });
+
+  const stepFrame = () => {
+    frame = 0;
+    if (pendingCovers.get(main) !== entry) return;
+    if (!isEligible() || main.isConnected === false) {
+      abort();
+      return;
+    }
+    remaining -= 1;
+    if (remaining > 0 && typeof requestAnimationFrame === 'function') {
+      frame = requestAnimationFrame(stepFrame);
+      return;
+    }
+    commit();
+  };
+
+  pendingCovers.set(main, entry);
+  if (typeof requestAnimationFrame === 'function') {
+    frame = requestAnimationFrame(stepFrame);
+    timer = window.setTimeout(commit, COVER_DEFER_FALLBACK_MS);
+  } else {
+    timer = window.setTimeout(commit, 0);
+  }
+}
+
 /**
  * A detail covers the gallery: skip what is off screen (idempotent).
  *
- * Defers applying `data-gallery-covered` while an opening flight is active so adding
- * `content-visibility: auto` does not trigger DisplayLock invalidations and masonry-item
- * repaints mid-flight; applies once the opening settles on `detail-idle`.
+ * Defers applying `data-gallery-covered` out of opening flights and past the `detail-idle`
+ * settle tail so adding `content-visibility: auto` never triggers DisplayLock invalidations or
+ * masonry-item repaints during flight or handoff frames.
  */
 export function coverGallery(main: HTMLElement) {
+  if (main.hasAttribute(COVERED)) {
+    cancelPendingCover(main);
+    return;
+  }
+  const phase = getImageHeroRuntime().phase;
+  const existing = pendingCovers.get(main);
+  // Keep an already-running post-`detail-idle` countdown intact when `AppLayout` re-runs its
+  // effect on `gallerySettle` changing to `'detail-idle'`.
+  if (existing?.stage === 'counting-down' && phase === 'detail-idle') return;
   cancelPendingCover(main);
-  if (getImageHeroRuntime().phase.startsWith('opening.')) {
-    let frame = 0;
-    let timer = 0;
+  if (phase.startsWith('opening.')) {
     let stop: (() => void) | null = null;
     const cancel = () => {
       stop?.();
       stop = null;
-      if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
-      if (timer) window.clearTimeout(timer);
-      frame = 0;
-      timer = 0;
     };
-    const commit = () => {
-      frame = 0;
-      timer = 0;
-      if (pendingCovers.get(main) === cancel) pendingCovers.delete(main);
-      if (getImageHeroRuntime().phase === 'detail-idle') applyCover(main);
-    };
+    const entry: PendingCover = { stage: 'waiting-idle', cancel };
     stop = subscribeImageHeroRuntime(() => {
-      const phase = getImageHeroRuntime().phase;
-      if (phase.startsWith('opening.') || phase === 'recovering') return;
-      stop?.();
-      stop = null;
-      if (phase !== 'detail-idle') {
-        if (pendingCovers.get(main) === cancel) pendingCovers.delete(main);
-        return;
-      }
-      // Schedule after the `opening.handoff -> detail-idle` frame so the handoff frame stays
-      // clean; `AppLayout`'s post-paint effect on `detail-idle` may also call `coverGallery`
-      // directly and cancel this fallback frame.
-      if (typeof requestAnimationFrame === 'function') {
-        frame = requestAnimationFrame(commit);
-      } else {
-        timer = window.setTimeout(commit, 0);
-      }
+      const nextPhase = getImageHeroRuntime().phase;
+      if (nextPhase.startsWith('opening.') || nextPhase === 'recovering') return;
+      cancel();
+      if (pendingCovers.get(main) === entry) pendingCovers.delete(main);
+      if (nextPhase !== 'detail-idle') return;
+      schedulePostSettleCover(main, true);
     });
-    pendingCovers.set(main, cancel);
+    pendingCovers.set(main, entry);
     return;
   }
-  applyCover(main);
+  schedulePostSettleCover(main, phase === 'detail-idle');
 }
 
 /**
- * The gallery is settled and in front again: give the slots back a few per idle slice, then drop
- * the marker. Returns a cancel, for a detail that covers the gallery again meanwhile.
+ * The gallery is settled and in front again: wait past the `gallery-idle` settle frames, then
+ * give the slots back a few per idle slice and drop the marker. Returns a cancel, for a detail
+ * that covers the gallery again meanwhile.
  */
 export function uncoverGallery(main: HTMLElement): () => void {
   cancelPendingCover(main);
   if (!main.hasAttribute(COVERED)) return () => {};
   const { schedule, cancel } = scheduler();
-  const slots = [...main.querySelectorAll<HTMLElement>(`.masonry-item:not([${LIVE}])`)];
+  let slots: HTMLElement[] | null = null;
   let index = 0;
   let handle = 0;
+  let frame = 0;
+  let cancelled = false;
   const step = () => {
     handle = 0;
-    if (!main.isConnected || !main.hasAttribute(COVERED)) return;
+    if (cancelled || !main.isConnected || !main.hasAttribute(COVERED)) return;
+    slots ??= [...main.querySelectorAll<HTMLElement>(`.masonry-item:not([${LIVE}])`)];
     const end = Math.min(slots.length, index + RELEASE_CHUNK);
     for (; index < end; index += 1) slots[index].setAttribute(LIVE, '');
     if (index < slots.length) {
@@ -136,9 +205,27 @@ export function uncoverGallery(main: HTMLElement): () => void {
     main.removeAttribute(COVERED);
     main.querySelectorAll(`[${LIVE}]`).forEach((slot) => slot.removeAttribute(LIVE));
   };
-  handle = schedule(step);
+  let remaining = SETTLE_DEFER_FRAMES;
+  const waitSettle = () => {
+    frame = 0;
+    if (cancelled || !main.isConnected || !main.hasAttribute(COVERED)) return;
+    remaining -= 1;
+    if (remaining > 0 && typeof requestAnimationFrame === 'function') {
+      frame = requestAnimationFrame(waitSettle);
+      return;
+    }
+    handle = schedule(step);
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    frame = requestAnimationFrame(waitSettle);
+  } else {
+    handle = schedule(step);
+  }
   return () => {
+    cancelled = true;
+    if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
     if (handle) cancel(handle);
+    frame = 0;
     handle = 0;
   };
 }

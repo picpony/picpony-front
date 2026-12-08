@@ -365,9 +365,10 @@ export class HeroController implements HeroControllerContext {
 
     const foreground = this.foreground;
     if (foreground) {
-      // During an opening, `handoffOpening` reveals the newly mounted route 1–2 frames later:
-      // deferring `inert` avoids applying and immediately lifting a full-subtree `UpdateLayoutTree`.
-      this.routes.seal(route, foreground.owner, { deferInert: foreground.kind === 'opening' });
+      // During an opening, `handoffOpening` reveals the newly mounted route once paintable
+      // (or unmounts it on reversal): omit `inert` completely so neither the deferred timer
+      // nor `opening.handoff`'s reveal triggers a 120-element `UpdateLayoutTree`.
+      this.routes.seal(route, foreground.owner, { omitInert: foreground.kind === 'opening' });
     } else if (this.runtime.phase === 'detail-idle') {
       const activeId = this.runtime.imageId;
       if (activeId !== null && route.imageId !== activeId) {
@@ -1162,9 +1163,11 @@ export class HeroController implements HeroControllerContext {
     if (active) {
       if (this.stage) {
         wanted.add(this.stage.nodes.overlay);
-        // `HeroStageActive`'s scroller carries `.pointer-events-auto`; lease it directly so CSS
-        // needs no `[data-image-hero-leaving] :is(...)` descendant invalidation rule.
+        // Reversing an opening has no close-shield; lease pointer transparency directly on
+        // Stage nodes so CSS needs no `[data-image-detail-overlay][data-image-hero-leaving]` rule.
+        pointerWanted.add(this.stage.nodes.overlay);
         if (this.stage.nodes.scroller) pointerWanted.add(this.stage.nodes.scroller);
+        if (this.stage.nodes.floatingBack) pointerWanted.add(this.stage.nodes.floatingBack);
       }
       if (typeof this.routes.values === 'function') {
         for (const route of this.routes.values()) {

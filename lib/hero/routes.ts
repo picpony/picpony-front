@@ -17,6 +17,11 @@ import {
  * `[data-image-hero-leaving] :is(...)`, eliminating full-subtree `UpdateLayoutTree` (~150 nodes).
  */
 const LEAVING_POINTER_OVERRIDE_SELECTOR = '.pointer-events-auto, .image-detail-back, .image-detail-final';
+/**
+ * Safety ceiling past a normal closing flight after which the close-shield yields to direct
+ * `pointer-events: none` leases on `route.overlay` (covers paused-animation tests or slow closes).
+ */
+const SHIELD_FALLBACK_RELEASE_MS = 360;
 import type { HeroPullSurface } from './pull';
 import type { HeroScrollPlane } from './plane';
 import type { HeroRouteRegistration } from './types';
@@ -164,13 +169,21 @@ export class HeroRouteRegistry {
     return candidate;
   }
 
-  seal(route: HeroRoute, owner: symbol, { deferInert = false }: { deferInert?: boolean } = {}) {
+  seal(
+    route: HeroRoute,
+    owner: symbol,
+    { deferInert = false, omitInert = false }: { deferInert?: boolean; omitInert?: boolean } = {},
+  ) {
     if (route.sealOwner === owner && route.seal) return;
     route.interaction?.release();
     route.interaction = null;
     route.interactionOwner = null;
     route.seal?.release();
-    route.seal = deferInert ? leaseHeroRouteSealedDeferred(route) : leaseHeroRouteSealed(route);
+    route.seal = omitInert
+      ? leaseHeroRouteSealedLight(route)
+      : deferInert
+        ? leaseHeroRouteSealedDeferred(route)
+        : leaseHeroRouteSealed(route);
     route.sealOwner = owner;
   }
 
@@ -222,42 +235,72 @@ export class HeroRouteRegistry {
       deferInert = false,
       scrollPlane,
       onShieldTap,
+      shieldFallbackMs,
     }: {
       deferInert?: boolean;
       scrollPlane?: HeroScrollPlane;
       onShieldTap?: (x: number, y: number) => void;
+      shieldFallbackMs?: number | (() => number);
     } = {},
   ): DomLease & { applyInert: () => void } {
     route.interaction?.release();
     let lock: DomLease | null = null;
+    let pointerLock: DomLease | null = null;
     let shield: HTMLElement | null = null;
     let stopTapWatcher: ShieldTapWatcher | null = null;
+    let fallbackTimer = 0;
     let released = false;
+    const clearFallbackTimer = () => {
+      if (!fallbackTimer) return;
+      window.clearTimeout(fallbackTimer);
+      fallbackTimer = 0;
+    };
     const removeShield = () => {
+      clearFallbackTimer();
       shield?.remove();
       shield = null;
-      // Tear down window capture listeners immediately whenever no press hit the shield.
+      // Tear down tap listeners immediately whenever no press is currently active on the shield.
       stopTapWatcher?.releaseIfIdle();
       stopTapWatcher = null;
     };
     const interaction: DomLease = {
       release: () => {
         released = true;
+        clearFallbackTimer();
         removeShield();
+        pointerLock?.release();
+        pointerLock = null;
         lock?.release();
         lock = null;
       },
     };
+    const applyLeavingPointerLock = () => {
+      clearFallbackTimer();
+      if (released || pointerLock || route.interaction !== interaction) return;
+      const pointerLeases: Array<DomLease | null> = [
+        leaseInlineStyles(route.overlay, { pointerEvents: 'none' }),
+        route.floatingBack ? leaseInlineStyles(route.floatingBack, { pointerEvents: 'none' }) : null,
+      ];
+      if (deferInert && typeof route.overlay.querySelectorAll === 'function') {
+        route.overlay.querySelectorAll<HTMLElement>(LEAVING_POINTER_OVERRIDE_SELECTOR).forEach((node) => {
+          if (node === route.overlay || node === route.floatingBack) return;
+          pointerLeases.push(leaseInlineStyles(node, { pointerEvents: 'none' }));
+        });
+      }
+      pointerLock = combineHeroLeases(...pointerLeases);
+      removeShield();
+    };
     const applyInert = () => {
       if (released || lock || route.interaction !== interaction) return;
-      /* A close's leaving route is cut with `aria-hidden` + inline `pointer-events`, never `inert`:
-         `inert` is a subtree style change, so Blink re-resolved every node of the leaving detail
-         (traced at ~780 nodes with comments, the longest frame of a close on an E5 desktop and an
-         Iris Xe laptop alike). `pointer-events` is an independent inherited property, which
-         Blink pushes down without re-resolving the subtree; the handful of concrete descendants
-         that take the pointer back are leased directly here so CSS needs no descendant `:is(...)`
-         invalidation rule. Focus still inside the leaving detail is dropped, as `inert` would have.
-         An open's freeze keeps `inert`. */
+      /* A close's leaving route never toggles `inert` or inherited `pointer-events: none` on
+         `route.overlay` on Close Frame 2: Blink falls off its independent-inherited fast path on
+         every descendant with `::before` (`.state-layer`) or `@3xl:` container queries (traced at
+         233–832 elements / 4.6–12.4ms on mobile). Instead, blur active focus inside the leaving
+         route, cut accessibility with `aria-hidden="true"`, disable `floatingBack`, and keep the
+         gallery-anchored close-shield covering the leaving route through the ~308ms flight (native
+         wheel/touch scrolls `#app-main`, card taps replay via `watchShieldTap`). A bounded
+         fallback timer still falls back to direct `pointer-events: none` leases if a close stays
+         paused or outlives its flight. */
       const light = deferInert;
       if (light) {
         const active = typeof document !== 'undefined' ? document.activeElement : null;
@@ -267,22 +310,20 @@ export class HeroRouteRegistry {
       }
       const cut = light ? 'aria-hidden' : 'inert';
       const cutValue = light ? 'true' : '';
-      const pointerLeases: Array<DomLease | null> = [
-        leaseInlineStyles(route.overlay, { pointerEvents: 'none' }),
-        route.floatingBack ? leaseInlineStyles(route.floatingBack, { pointerEvents: 'none' }) : null,
-      ];
-      if (light && typeof route.overlay.querySelectorAll === 'function') {
-        route.overlay.querySelectorAll<HTMLElement>(LEAVING_POINTER_OVERRIDE_SELECTOR).forEach((node) => {
-          if (node === route.overlay || node === route.floatingBack) return;
-          pointerLeases.push(leaseInlineStyles(node, { pointerEvents: 'none' }));
-        });
-      }
       lock = combineHeroLeases(
         leaseAttribute(route.overlay, cut, cutValue),
         route.floatingBack ? leaseAttribute(route.floatingBack, cut, cutValue) : null,
-        ...pointerLeases,
+        route.floatingBack ? leaseInlineStyles(route.floatingBack, { pointerEvents: 'none' }) : null,
       );
-      removeShield();
+      if (light && shield) {
+        const delay =
+          typeof shieldFallbackMs === 'function'
+            ? shieldFallbackMs()
+            : (shieldFallbackMs ?? SHIELD_FALLBACK_RELEASE_MS);
+        fallbackTimer = window.setTimeout(applyLeavingPointerLock, Math.max(0, delay));
+        return;
+      }
+      applyLeavingPointerLock();
     };
     route.interaction = interaction;
     route.interactionOwner = owner;
@@ -360,23 +401,33 @@ export class HeroRouteRegistry {
 }
 
 /**
- * Deferred variant of `leaseHeroRouteSealed` for reversal/close frame 1: hides, blocks pointer
- * input, removes from accessibility/tab order, and blurs focus immediately without forcing an
- * `inert` subtree recalc (300–780 nodes) before the reversed flight's first frame presents.
+ * Light seal for newly mounted opening routes: hides via `visibility: hidden` (which also removes
+ * descendants from tab order), blocks pointer input, sets `aria-hidden="true"`, and blurs any
+ * focus without ever setting `inert=""` (avoiding the 120-element `UpdateLayoutTree` restyle when
+ * `opening.handoff` reveals the route).
  */
-function leaseHeroRouteSealedDeferred(route: HeroRoute): DomLease {
+function leaseHeroRouteSealedLight(route: HeroRoute): DomLease {
   const active = typeof document !== 'undefined' ? document.activeElement : null;
   if (active instanceof HTMLElement && (route.overlay.contains(active) || route.floatingBack?.contains(active))) {
     active.blur();
   }
   const sealed = { visibility: 'hidden', pointerEvents: 'none' } as const;
-  const baseLease = combineHeroLeases(
+  return combineHeroLeases(
     leaseInlineStyles(route.overlay, sealed),
     leaseAttribute(route.overlay, 'aria-hidden', 'true'),
     leaseAttribute(route.overlay, 'data-image-hero-route-state', 'sealed'),
     route.floatingBack ? leaseInlineStyles(route.floatingBack, sealed) : null,
     route.floatingBack ? leaseAttribute(route.floatingBack, 'aria-hidden', 'true') : null,
   );
+}
+
+/**
+ * Deferred variant of `leaseHeroRouteSealed` for reversal/close frame 1: hides, blocks pointer
+ * input, removes from accessibility/tab order, and blurs focus immediately without forcing an
+ * `inert` subtree recalc (300–780 nodes) before the reversed flight's first frame presents.
+ */
+function leaseHeroRouteSealedDeferred(route: HeroRoute): DomLease {
+  const baseLease = leaseHeroRouteSealedLight(route);
   let released = false;
   let inertLease: DomLease | null = null;
   let frame = 0;
@@ -421,51 +472,73 @@ type ShieldTapWatcher = {
 };
 
 /**
- * Replay a tap caught before `applyInert` lets the gallery accept commands. If the shield leaves
- * before pointerup, the native click need not reach the card. Follow the release on the window
- * only when a press actually began on the shield, and let the controller deliver the tap once
- * the gallery is exposed.
+ * Replay a tap caught on the close-shield onto the gallery card beneath it once the gallery is
+ * exposed. Window capture listeners attach only while a pointer press is active on the shield,
+ * detach immediately on release/cancel, and survive shield removal if a press was already in
+ * progress.
  */
 function watchShieldTap(shield: HTMLElement, onTap: (x: number, y: number) => void): ShieldTapWatcher {
   let start: { id: number; x: number; y: number; at: number } | null = null;
-  const onDown = (event: PointerEvent) => {
-    if (event.button !== 0 || !event.isPrimary) return;
-    start = { id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp };
+  let detached = false;
+  let windowListening = false;
+  let timer = 0;
+  let stopped = false;
+
+  const detachWindow = () => {
+    if (!windowListening) return;
+    windowListening = false;
+    window.removeEventListener('pointerup', onUp, true);
+    window.removeEventListener('pointercancel', onCancel, true);
+    if (timer) {
+      window.clearTimeout(timer);
+      timer = 0;
+    }
   };
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    detached = true;
+    start = null;
+    shield.removeEventListener('pointerdown', onDown);
+    detachWindow();
+  };
+
+  const onDown = (event: PointerEvent) => {
+    if (stopped || event.button !== 0 || !event.isPrimary) return;
+    start = { id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp };
+    if (!windowListening) {
+      windowListening = true;
+      window.addEventListener('pointerup', onUp, true);
+      window.addEventListener('pointercancel', onCancel, true);
+    }
+    if (timer) window.clearTimeout(timer);
+    timer = window.setTimeout(stop, 1500 + SHIELD_TAP_MAX_MS);
+  };
+
   const onUp = (event: PointerEvent) => {
     const press = start;
     if (!press || event.pointerId !== press.id) return;
     start = null;
-    stop();
+    if (detached) stop();
+    else detachWindow();
     if (event.timeStamp - press.at > SHIELD_TAP_MAX_MS) return;
     if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > SHIELD_TAP_SLOP_PX) return;
     onTap(event.clientX, event.clientY);
   };
+
   const onCancel = (event: PointerEvent) => {
-    if (start && event.pointerId === start.id) {
-      start = null;
-      stop();
-    }
+    if (!start || event.pointerId !== start.id) return;
+    start = null;
+    if (detached) stop();
+    else detachWindow();
   };
-  let timer = 0;
-  let stopped = false;
-  const stop = () => {
-    if (stopped) return;
-    stopped = true;
-    shield.removeEventListener('pointerdown', onDown);
-    window.removeEventListener('pointerup', onUp, true);
-    window.removeEventListener('pointercancel', onCancel, true);
-    if (timer) window.clearTimeout(timer);
-    timer = 0;
-  };
+
   shield.addEventListener('pointerdown', onDown);
-  window.addEventListener('pointerup', onUp, true);
-  window.addEventListener('pointercancel', onCancel, true);
-  /* The shield lives one or two frames (250ms at the outside); a press on it is over well inside
-     this. Nothing is left listening after. */
-  timer = window.setTimeout(stop, 1500 + SHIELD_TAP_MAX_MS);
   return {
     releaseIfIdle: () => {
+      detached = true;
+      shield.removeEventListener('pointerdown', onDown);
       if (!start) stop();
     },
     stop,

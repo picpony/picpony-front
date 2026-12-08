@@ -255,6 +255,7 @@ export function replayShieldTap(ctx: HeroControllerContext, x: number, y: number
     let link: HTMLAnchorElement | null = null;
     for (const hit of hits) {
       if (hit.hasAttribute('data-image-hero-close-shield')) continue;
+      if (ctx.runtime.galleryExposed && hit.closest('[data-image-hero-leaving]')) continue;
       link = hit.closest<HTMLAnchorElement>('a.image-hero-card-link');
       if (link || hit.closest('[data-image-detail-overlay]')) break;
     }
@@ -599,6 +600,7 @@ function freezeClosingRoute(ctx: HeroControllerContext, session: ClosingSession,
     deferInert: true,
     scrollPlane,
     onShieldTap: (x, y) => replayShieldTap(ctx, x, y),
+    shieldFallbackMs: () => Math.max(360, (session.motion?.getLegDuration?.() ?? 308) + 60),
   });
   session.routeFreeze = freeze;
   session.shared.add(freeze);

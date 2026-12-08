@@ -2110,28 +2110,31 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-page='off']) .pa
  */
 .media-hover-scrim {
   /* One targeted tone for pointer hover and keyboard focus. The hover token plus two
-     points gives a photograph the same readable feedback as a flat surface. */
+     points gives a photograph the same readable feedback as a flat surface.
+     Animate compositor-only opacity over the static tint so hover/focus transitions
+     never trigger per-frame non-composited background repaints. */
   --media-targeted-scrim: rgb(var(--md-sys-color-scrim-rgb) / calc(var(--md-sys-state-hover-opacity) + 0.02));
-  background-color: transparent;
+  background-color: var(--media-targeted-scrim);
+  opacity: 0;
   /* The state layer's own clock (fast effects): the veil is the whole of a tile's hover —
      the tile no longer scales and has no caption to fade (R4-051) — which makes it a photograph's
      state layer, and every other hover in the app settles on `state-layer`'s timing. */
-  transition: background-color var(--duration-spring-fast-effects) var(--ease-spring-effects);
+  transition: opacity var(--duration-spring-fast-effects) var(--ease-spring-effects);
 }
 
 .group:focus-visible .media-hover-scrim {
-  background-color: var(--media-targeted-scrim);
+  opacity: 1;
 }
 
 @supports selector(:has(*)) {
   .group:has(:focus-visible) .media-hover-scrim {
-    background-color: var(--media-targeted-scrim);
+    opacity: 1;
   }
 }
 
 @supports not selector(:has(*)) {
   .group:focus-within .media-hover-scrim {
-    background-color: var(--media-targeted-scrim);
+    opacity: 1;
   }
 }
 
@@ -2139,7 +2142,7 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-page='off']) .pa
    scrim, caption and image respond to the same gesture and release together. */
 @media (hover: hover) {
   .group:hover .media-hover-scrim {
-    background-color: var(--media-targeted-scrim);
+    opacity: 1;
   }
 }
 
@@ -3089,6 +3092,12 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
   pointer-events: none !important;
 }
 
+/* Promote the Stage crossfade layer while armed or in flight so TileManager pre-rasterizes
+   its tiles during finger-down dwell instead of rasterizing cold on Open Frame 1. */
+[data-image-hero-stage][data-image-hero-flight] [data-image-detail-crossfade] {
+  will-change: opacity;
+}
+
 .image-hero-gallery-anchor,
 .image-hero-stage-anchor {
   position: absolute;
@@ -3982,20 +3991,12 @@ a.image-hero-card-link:focus-visible::after {
   }
 }
 
-/* During a close the detail surfaces are visually leaving, but new native input must reach the
- * gallery already coming back; the old scroller stays scrollable, so an already-latched stream
- * can relay its residual delta. Keyed on each leaving surface (the engine marks them, see
- * `syncLeaving`) rather than on a document flag: a universal descendant rule under a flag on the
- * root is invalidated by the attribute's name, so every open and close began with a style pass
- * over the whole document (R12-009). Here the pass is bounded by the subtree that is leaving. */
-/* `pointer-events` inherits to ordinary descendants, and `routes.ts` leases `pointerEvents:
-   'none'` directly on the handful of concrete pointer-taking nodes (`.image-detail-final`,
-   `.image-detail-back`, etc.) so marking `data-image-hero-leaving` never triggers a `:is(...)`
-   full-subtree Blink style recalculation on Close Frame 2. */
-[data-image-detail-overlay][data-image-hero-leaving],
-[data-image-detail-floating-back][data-image-hero-leaving] {
-  pointer-events: none !important;
-}
+/* Leaving detail surfaces stay out of hit-testing without toggling CSS `pointer-events`
+ * on `[data-image-detail-overlay]`: closing routes stay under the gallery-anchored close-shield
+ * for the flight (avoiding a 233–832 element Blink style recalc on Close Frame 2), while leaving
+ * Stage nodes and floating back buttons receive direct inline pointer leases (`routes.ts`,
+ * `controller.ts`). `data-image-hero-leaving` remains purely a DOM marker for spinner pausing
+ * and shield-tap hit-test filtering. */
 
 /*
  * Pull-to-dismiss.
@@ -4824,8 +4825,7 @@ html:is(
    zero inherited properties change on `<main>` or its gallery subtree. */
 [data-scroll-hidden] > .os-scrollbar,
 [data-image-detail-overlay][data-image-hero-flight] .os-detail-slot > .os-scrollbar,
-[data-image-detail-overlay][data-image-hero-pulling] .os-detail-slot > .os-scrollbar,
-[data-image-detail-overlay][data-image-hero-leaving] .os-detail-slot > .os-scrollbar {
+[data-image-detail-overlay][data-image-hero-pulling] .os-detail-slot > .os-scrollbar {
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;

@@ -18,7 +18,7 @@ import {
   leaseInlineStyles,
 } from './dom';
 import { canFollowHeroScroll } from './follow';
-import type { FrameAsset } from './frameCache';
+import { warmHeroDetailFinalFrame, type FrameAsset } from './frameCache';
 import { bindHeroDismissGesture, type HeroPullRelease } from './gestures';
 import { currentHeroHref, imageHeroHistory, normalizeHeroHref, type HeroHistoryRecord } from './history';
 import { isHeroInteractionQuiet, waitForHeroInputRelease, waitForHeroInteractionQuiet } from './input';
@@ -160,7 +160,15 @@ export function bindOpeningScroll(ctx: HeroControllerContext, session: OpeningSe
   session.scrollBridge = bridge;
 }
 
+let cancelPendingFinalWarm: (() => void) | null = null;
+
+function clearPendingFinalWarm() {
+  cancelPendingFinalWarm?.();
+  cancelPendingFinalWarm = null;
+}
+
 export function startOpening(ctx: HeroControllerContext, intent: HeroOpenIntent, options: OpeningOptions = {}) {
+  clearPendingFinalWarm();
   /* Measured before this method writes anything: the Stage's state attribute below dirties
      style, and a read after it forced a style pass inside the tap (~4ms of a 4×-throttled
      tap, traced) that the frame's own pass would otherwise have absorbed. */
@@ -967,6 +975,7 @@ export function completeOpeningHandoff(ctx: HeroControllerContext, session: Open
   const preserveInput = Boolean(continuity?.canCompleteReturn);
   session.scrollBridge?.release({ preserveInput });
   if (preserveInput) ctx.retainReturnInput(continuity);
+  const settledRoute = session.handoffRoute;
   session.handoffRoute = null;
   if (ctx.stage?.sessionId === session.id) setStageReady(ctx.stage.nodes, false);
   session.motion?.dispose();
@@ -988,6 +997,14 @@ export function completeOpeningHandoff(ctx: HeroControllerContext, session: Open
   session.shared.dispose();
   ctx.setPhase('detail-idle', null, session.intent.background!, session.snapshot.image.id, EMPTY_STAGE);
   ctx.backgroundScroll.remember();
+  clearPendingFinalWarm();
+  if (settledRoute?.target && typeof warmHeroDetailFinalFrame === 'function') {
+    const settledImageId = settledRoute.imageId;
+    cancelPendingFinalWarm = warmHeroDetailFinalFrame(
+      settledRoute.target,
+      () => ctx.runtime.phase === 'detail-idle' && ctx.runtime.imageId === settledImageId && !ctx.foreground,
+    );
+  }
   return true;
 }
 

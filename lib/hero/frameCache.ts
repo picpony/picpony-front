@@ -33,8 +33,10 @@ type HeroFrameCapture = {
 };
 
 const heroFrameCache = new Map<string, FrameAsset>();
-/** Each asset's primary canvas, so a flyer canvas repainted in place can leave the cache. */
+/** Each asset's primary canvas, so a flyer canvas repainted in place can re-key in the cache. */
 const assetByPrimary = new WeakMap<HTMLCanvasElement, FrameAsset>();
+/** Internal source updater so an upgraded primary canvas updates its asset's reported source URL. */
+const assetSourceUpdaters = new WeakMap<FrameAsset, (source: string) => void>();
 
 function getHeroFrameDimension(width: number, height: number) {
   const ratio = width / height;
@@ -165,12 +167,21 @@ function copyCanvas(source: HTMLCanvasElement) {
 
 function createFrameAsset(source: string, primary: HTMLCanvasElement): FrameAsset {
   let primaryLeased = false;
+  let currentSource = source;
 
   const asset: FrameAsset = {
-    source,
-    width: primary.width,
-    height: primary.height,
-    pixels: primary.width * primary.height,
+    get source() {
+      return currentSource;
+    },
+    get width() {
+      return primary.width;
+    },
+    get height() {
+      return primary.height;
+    },
+    get pixels() {
+      return primary.width * primary.height;
+    },
     alive: () => !isCanvasLost(primary),
     acquire() {
       const ownsPrimary = !primaryLeased;
@@ -199,6 +210,9 @@ function createFrameAsset(source: string, primary: HTMLCanvasElement): FrameAsse
     },
   };
   assetByPrimary.set(primary, asset);
+  assetSourceUpdaters.set(asset, (nextSource) => {
+    currentSource = nextSource;
+  });
   watchContextLoss(primary);
   return asset;
 }
@@ -316,6 +330,15 @@ export function repaintHeroFrame(canvas: HTMLCanvasElement, media: VisualMedia):
     heroFrameCache.forEach((asset, key) => {
       if (asset === owner) heroFrameCache.delete(key);
     });
+    if (!isVolatileVisualMedia(media)) {
+      // Re-key the already-GPU-uploaded sharp canvas under `media`'s cache key so Close Frame 1
+      // hits the warm cache directly without a synchronous `drawImage` / `FinalizeFrame` GPU upload.
+      assetSourceUpdaters.get(owner)?.(capture.source);
+      const nextKey = getHeroFrameCacheKey(capture);
+      heroFrameCache.delete(nextKey);
+      heroFrameCache.set(nextKey, owner);
+      trimHeroFrameCache();
+    }
   }
   return true;
 }
@@ -410,7 +433,7 @@ export function warmImageHeroFrame(source: HTMLElement | null, { immediate = fal
     }
     if (!isHeroInteractionQuiet()) return;
     if ('requestIdleCallback' in window) {
-      idleId = window.requestIdleCallback(captureFrame, { timeout: 400 });
+      idleId = window.requestIdleCallback(captureFrame, { timeout: 200 });
     } else {
       firstFrame = requestAnimationFrame(() => {
         firstFrame = 0;
@@ -433,4 +456,125 @@ export function warmImageHeroFrame(source: HTMLElement | null, { immediate = fal
     source.removeEventListener('loadeddata', schedule, true);
     releaseInteraction();
   };
+}
+
+const DETAIL_FINAL_SELECTOR = 'img.image-detail-final';
+const DETAIL_FINAL_WARM_FRAMES = 4;
+
+/**
+ * Warm a settled detail route's final `<img>` into `heroFrameCache` during a post-`detail-idle`
+ * idle slice (strictly after the settle tail frames) so Close Frame 1 hits warm cache even when
+ * mid-flight `repaintHeroFrame` did not run (e.g. small originals or post-handoff final loads).
+ * When `repaintHeroFrame` already re-keyed the upgraded canvas, `captureHeroFrame` hits the LRU
+ * in O(1) with zero extra allocation or GPU upload.
+ */
+export function warmHeroDetailFinalFrame(target: HTMLElement | null, isStillActive: () => boolean = () => true) {
+  if (!target || typeof window === 'undefined') return () => {};
+  initializeHeroInput();
+  let cancelled = false;
+  let frame = 0;
+  let idleId = 0;
+  let timerId = 0;
+  let watchedImg: HTMLImageElement | null = null;
+  let releaseInteraction: (() => void) | null = null;
+
+  const clearScheduled = () => {
+    if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+    if (idleId && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId);
+    if (timerId) window.clearTimeout(timerId);
+    frame = 0;
+    idleId = 0;
+    timerId = 0;
+  };
+
+  const cleanup = () => {
+    if (cancelled) return;
+    cancelled = true;
+    clearScheduled();
+    if (watchedImg) {
+      watchedImg.removeEventListener('load', onImgLoad);
+      watchedImg = null;
+    }
+    releaseInteraction?.();
+    releaseInteraction = null;
+  };
+
+  const tryCapture = () => {
+    idleId = 0;
+    timerId = 0;
+    if (cancelled) return;
+    if (!target.isConnected || !isStillActive()) {
+      cleanup();
+      return;
+    }
+    if (!isHeroInteractionQuiet()) {
+      releaseInteraction ??= subscribeHeroInteraction(scheduleIdle);
+      return;
+    }
+    const finalImg = target.querySelector?.<HTMLImageElement>(DETAIL_FINAL_SELECTOR) ?? null;
+    if (!finalImg) {
+      cleanup();
+      return;
+    }
+    if (isVolatileVisualMedia(finalImg)) {
+      cleanup();
+      return;
+    }
+    if (finalImg.complete && finalImg.naturalWidth > 0) {
+      captureHeroFrame(finalImg);
+      cleanup();
+      return;
+    }
+    if (watchedImg !== finalImg) {
+      watchedImg?.removeEventListener('load', onImgLoad);
+      watchedImg = finalImg;
+      finalImg.addEventListener('load', onImgLoad, { once: true });
+    }
+  };
+
+  const scheduleIdle = () => {
+    if (cancelled || idleId || timerId) return;
+    if (!target.isConnected || !isStillActive()) {
+      cleanup();
+      return;
+    }
+    if (!isHeroInteractionQuiet()) {
+      releaseInteraction ??= subscribeHeroInteraction(scheduleIdle);
+      return;
+    }
+    if (typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(tryCapture, { timeout: 200 });
+    } else {
+      timerId = window.setTimeout(tryCapture, 50);
+    }
+  };
+
+  const onImgLoad = () => {
+    watchedImg = null;
+    scheduleIdle();
+  };
+
+  let remainingFrames = DETAIL_FINAL_WARM_FRAMES;
+  const stepFrame = () => {
+    frame = 0;
+    if (cancelled) return;
+    if (!target.isConnected || !isStillActive()) {
+      cleanup();
+      return;
+    }
+    remainingFrames -= 1;
+    if (remainingFrames > 0 && typeof requestAnimationFrame === 'function') {
+      frame = requestAnimationFrame(stepFrame);
+      return;
+    }
+    scheduleIdle();
+  };
+
+  if (typeof requestAnimationFrame === 'function') {
+    frame = requestAnimationFrame(stepFrame);
+  } else {
+    timerId = window.setTimeout(tryCapture, 50);
+  }
+
+  return cleanup;
 }

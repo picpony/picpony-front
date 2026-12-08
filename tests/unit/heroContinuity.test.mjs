@@ -2227,35 +2227,64 @@ test('close shield removes window capture listeners immediately when no tap land
     },
     '/pic/1',
   );
-  // Idle shield: no press landed before applyInert -> zero leaked listeners or timers.
+  // Idle shield: no press landed -> zero window capture listeners or timers before or after release.
   const freeze = registry.freeze(route, Symbol('close'), {
     deferInert: true,
     scrollPlane: { scroller, viewportWidth: 390, viewportHeight: 844, maxScrollTop: 1000 },
     onShieldTap: () => {},
+    shieldFallbackMs: 360,
   });
-  assert.equal(getEventListeners(window, 'pointerup').length, 1);
-  assert.equal(clock.timers.size, 1);
+  assert.equal(getEventListeners(window, 'pointerup').length, 0);
+  assert.equal(clock.timers.size, 0);
   freeze.applyInert();
-  assert.equal(getEventListeners(window, 'pointerup').length, 0, 'idle shield must clean up window pointerup');
-  assert.equal(getEventListeners(window, 'pointercancel').length, 0, 'idle shield must clean up window pointercancel');
-  assert.equal(clock.timers.size, 0, 'idle shield must clear its fallback timer');
+  assert.equal(getEventListeners(window, 'pointerup').length, 0, 'idle shield keeps zero window pointerup listeners');
+  assert.equal(getEventListeners(window, 'pointercancel').length, 0, 'idle shield keeps zero window pointercancel');
+  assert.equal(clock.timers.size, 1, 'schedules bounded fallback timer while shield covers leaving route');
   freeze.release();
+  assert.equal(clock.timers.size, 0, 'releasing close freeze clears fallback timer cleanly');
 
-  // Active tap: press began on the shield before applyInert -> release still replays once and cleans up.
+  // Active tap: press began on the shield before fallback removes it -> release still replays once and cleans up.
   const taps = [];
   const freeze2 = registry.freeze(route, Symbol('close-2'), {
     deferInert: true,
     scrollPlane: { scroller, viewportWidth: 390, viewportHeight: 844, maxScrollTop: 1000 },
     onShieldTap: (x, y) => taps.push([x, y]),
+    shieldFallbackMs: 360,
   });
   const shield = scroller.children.at(-1);
+  // First tap while shield stays mounted replays cleanly and detaches window listeners afterward.
   shield.dispatchEvent(
-    Object.assign(new Event('pointerdown'), { button: 0, isPrimary: true, pointerId: 7, clientX: 40, clientY: 80 }),
+    Object.assign(new Event('pointerdown'), {
+      button: 0,
+      isPrimary: true,
+      pointerId: 6,
+      clientX: 20,
+      clientY: 30,
+    }),
   );
+  assert.equal(getEventListeners(window, 'pointerup').length, 1);
+  window.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 6, clientX: 21, clientY: 31 }));
+  assert.deepEqual(taps, [[21, 31]]);
+  assert.equal(getEventListeners(window, 'pointerup').length, 0, 'idle window listener detaches after release');
+
+  // Second press begins on shield, then shield is removed by fallback timer -> release still replays once.
   freeze2.applyInert();
+  shield.dispatchEvent(
+    Object.assign(new Event('pointerdown'), {
+      button: 0,
+      isPrimary: true,
+      pointerId: 7,
+      clientX: 40,
+      clientY: 80,
+    }),
+  );
+  clock.advanceTo(clock.now + 400);
   assert.equal(getEventListeners(window, 'pointerup').length, 1, 'active press must survive shield removal');
   window.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 7, clientX: 42, clientY: 81 }));
-  assert.deepEqual(taps, [[42, 81]]);
+  assert.deepEqual(taps, [
+    [21, 31],
+    [42, 81],
+  ]);
   assert.equal(getEventListeners(window, 'pointerup').length, 0);
   assert.equal(clock.timers.size, 0);
   freeze2.release();
@@ -3007,7 +3036,7 @@ test('DetailStepSync holds history retarget while isImageHeroStepAnimating is tr
   sync.dispose();
 });
 
-test('coverGallery defers data-gallery-covered out of opening flights and cancels on reversal', async () => {
+test('coverGallery defers data-gallery-covered past detail-idle settle tail, cancels on reversal, and defers uncoverGallery chunks', async () => {
   const clock = transferClock();
   const rt = load('lib/hero/runtime.ts', {}, {});
   const cover = load(
@@ -3019,35 +3048,71 @@ test('coverGallery defers data-gallery-covered out of opening flights and cancel
       cancelAnimationFrame: clock.cancelAnimationFrame,
     },
   );
-  const makeMain = () => {
+  const makeSlot = () => {
+    const attrs = new Map();
+    return {
+      hasAttribute: (k) => attrs.has(k),
+      setAttribute: (k, v) => attrs.set(k, v),
+      removeAttribute: (k) => attrs.delete(k),
+    };
+  };
+  const makeMain = (slots = []) => {
     const attrs = new Map();
     return {
       isConnected: true,
       hasAttribute: (k) => attrs.has(k),
       setAttribute: (k, v) => attrs.set(k, v),
       removeAttribute: (k) => attrs.delete(k),
-      querySelectorAll: () => [],
+      querySelectorAll: (sel) =>
+        sel.includes('.masonry-item') ? slots : slots.filter((s) => s.hasAttribute('data-gallery-live')),
     };
   };
 
-  // Opening flight: deferred until detail-idle + frame.
-  const main1 = makeMain();
+  // Opening flight: deferred past detail-idle + 4 settle frames (off /perf's settle tail).
+  const slots1 = [makeSlot(), makeSlot()];
+  const main1 = makeMain(slots1);
   rt.publishImageHeroRuntime({ ...rt.INITIAL_HERO_RUNTIME, phase: 'opening.flight', direction: 'forward' });
   cover.coverGallery(main1);
   assert.equal(main1.hasAttribute('data-gallery-covered'), false, 'must not set data-gallery-covered mid-flight');
   rt.publishImageHeroRuntime({ ...rt.INITIAL_HERO_RUNTIME, phase: 'detail-idle', direction: null, imageId: 7 });
-  assert.equal(main1.hasAttribute('data-gallery-covered'), false, 'waits one frame off the handoff commit');
+  // AppLayout re-invoking coverGallery on detail-idle must neither apply synchronously nor reset the countdown.
+  cover.coverGallery(main1);
+  assert.equal(main1.hasAttribute('data-gallery-covered'), false, 'must stay clear on detail-idle commit');
   await clock.frame();
-  assert.equal(main1.hasAttribute('data-gallery-covered'), true, 'applies once opening settles on detail-idle');
+  await clock.frame();
+  await clock.frame();
+  assert.equal(main1.hasAttribute('data-gallery-covered'), false, 'stays clear through 3 settle tail frames');
+  await clock.frame();
+  assert.equal(main1.hasAttribute('data-gallery-covered'), true, 'applies after 4 post-detail-idle frames');
 
-  // Reversed opening: never sets data-gallery-covered.
+  // uncoverGallery also waits 4 frames off the gallery-idle settle tail before releasing chunks.
+  rt.publishImageHeroRuntime({ ...rt.INITIAL_HERO_RUNTIME, phase: 'gallery-idle', direction: null });
+  const stopUncover = cover.uncoverGallery(main1);
+  await clock.frame();
+  await clock.frame();
+  await clock.frame();
+  assert.equal(main1.hasAttribute('data-gallery-covered'), true, 'uncover stays off gallery-idle settle tail');
+  await clock.frame();
+  await clock.advanceTo(clock.now + 60);
+  assert.equal(main1.hasAttribute('data-gallery-covered'), false, 'uncover completes after settle tail');
+  stopUncover();
+
+  // Reversed opening or rapid close before 4 frames: never sets data-gallery-covered.
   const main2 = makeMain();
   rt.publishImageHeroRuntime({ ...rt.INITIAL_HERO_RUNTIME, phase: 'opening.flight', direction: 'forward' });
   cover.coverGallery(main2);
   rt.publishImageHeroRuntime({ ...rt.INITIAL_HERO_RUNTIME, phase: 'reversing', direction: 'back' });
   rt.publishImageHeroRuntime({ ...rt.INITIAL_HERO_RUNTIME, phase: 'gallery-idle', direction: null });
-  await clock.frame();
+  await clock.advanceTo(clock.now + 150);
   assert.equal(main2.hasAttribute('data-gallery-covered'), false, 'reversed open must cancel deferred cover');
+
+  const main3 = makeMain();
+  rt.publishImageHeroRuntime({ ...rt.INITIAL_HERO_RUNTIME, phase: 'detail-idle', direction: null, imageId: 8 });
+  cover.coverGallery(main3);
+  await clock.frame();
+  rt.publishImageHeroRuntime({ ...rt.INITIAL_HERO_RUNTIME, phase: 'closing.flight', direction: 'back', imageId: 8 });
+  await clock.advanceTo(clock.now + 150);
+  assert.equal(main3.hasAttribute('data-gallery-covered'), false, 'rapid close cancels pending cover');
 });
 
 test('touch armOpen triggers prepareArmedFlight deterministically on late registerStage, reuses sourceRect, and manages scoped overlay attributes', async (t) => {
@@ -3703,7 +3768,7 @@ test('watchDetailFinalProbe reuses in-flight probes, bounds warming, and watchIm
   assert.equal(docListeners.size, 0);
 });
 
-test('close shield mounts inside gallery anchor and applyInert leases concrete pointer-taking nodes directly', () => {
+test('close shield mounts inside gallery anchor, avoids route.overlay pointer-events restyle on Frame 2, and falls back if paused', () => {
   const clock = transferClock();
   const window = Object.assign(new Scroller(), {
     setTimeout: clock.setTimeout,
@@ -3777,7 +3842,9 @@ test('close shield mounts inside gallery anchor and applyInert leases concrete p
   const finalImg = makeNode('final-img');
   const zoomBtn = makeNode('zoom-btn');
   const nestedBack = makeNode('nested-back');
+  let queryCount = 0;
   overlay.querySelectorAll = (selector) => {
+    queryCount += 1;
     assert.ok(selector.includes('.pointer-events-auto'));
     assert.ok(selector.includes('.image-detail-back'));
     assert.ok(selector.includes('.image-detail-final'));
@@ -3801,6 +3868,7 @@ test('close shield mounts inside gallery anchor and applyInert leases concrete p
     '/pic/5',
   );
 
+  // 1. Normal close: applyInert on Frame 2 keeps shield mounted and skips route.overlay pointer-events mutation.
   const freeze = registry.freeze(route, Symbol('close'), {
     deferInert: true,
     scrollPlane: {
@@ -3811,6 +3879,7 @@ test('close shield mounts inside gallery anchor and applyInert leases concrete p
       maxScrollTop: 2000,
     },
     onShieldTap: () => {},
+    shieldFallbackMs: 360,
   });
 
   assert.equal(galleryAnchor.children.length, 1, 'close-shield mounts inside .image-hero-gallery-anchor');
@@ -3820,15 +3889,41 @@ test('close shield mounts inside gallery anchor and applyInert leases concrete p
   assert.match(galleryAnchor.children[0].style.cssText, /height:2763px/);
 
   freeze.applyInert();
-  assert.equal(galleryAnchor.children[0].removed, true, 'applyInert removes close-shield');
+  assert.equal(galleryAnchor.children[0].removed, undefined, 'close-shield stays mounted through normal flight');
   assert.equal(overlay.getAttribute('aria-hidden'), 'true');
+  assert.equal(overlay.style.pointerEvents, '', 'Frame 2 must NOT mutate inherited pointerEvents on route.overlay');
+  assert.equal(floatingBack.style.pointerEvents, 'none');
+  assert.equal(queryCount, 0, 'Frame 2 must not scan route.overlay descendants');
+
+  freeze.release();
+  assert.equal(galleryAnchor.children[0].removed, true, 'normal teardown removes close-shield');
+  assert.equal(overlay.style.pointerEvents, '');
+  assert.equal(floatingBack.style.pointerEvents, '');
+  assert.equal(clock.timers.size, 0);
+
+  // 2. Paused/long close exceeding shieldFallbackMs: drops shield and leases pointer-events directly.
+  const freeze2 = registry.freeze(route, Symbol('close-fallback'), {
+    deferInert: true,
+    scrollPlane: {
+      anchor: galleryAnchor,
+      scroller: galleryScroller,
+      viewportWidth: 411,
+      viewportHeight: 763,
+      maxScrollTop: 2000,
+    },
+    onShieldTap: () => {},
+    shieldFallbackMs: 360,
+  });
+  freeze2.applyInert();
+  clock.advanceTo(clock.now + 360);
+  assert.equal(galleryAnchor.children[1].removed, true, 'fallback removes close-shield after flight duration');
   assert.equal(overlay.style.pointerEvents, 'none');
   assert.equal(floatingBack.style.pointerEvents, 'none');
   assert.equal(finalImg.style.pointerEvents, 'none');
   assert.equal(zoomBtn.style.pointerEvents, 'none');
   assert.equal(nestedBack.style.pointerEvents, 'none');
 
-  freeze.release();
+  freeze2.release();
   assert.equal(overlay.style.pointerEvents, '');
   assert.equal(floatingBack.style.pointerEvents, '');
   assert.equal(finalImg.style.pointerEvents, '');
@@ -4163,7 +4258,7 @@ test('flight-first runOpening defers router.push until motion.landed + quiet scr
   await clock.advanceTo(clock.now + 100);
   assert.deepEqual(pushed, [], 'router.push must NOT run during opening.flight');
 
-  // Registering a route while opening foreground is active seals with { deferInert: true }.
+  // Registering a route while opening foreground is active seals with { omitInert: true }.
   const routeEl = makeEl();
   const unregisterRoute = controller.registerRoute({
     surfaceId: 's-open-77',
@@ -4177,7 +4272,7 @@ test('flight-first runOpening defers router.push until motion.landed + quiet scr
     previewPaintable: false,
     resolvedWithoutMedia: false,
   });
-  assert.equal(sealCalls.at(-1)?.options?.deferInert, true, 'opening route seal defers inert');
+  assert.equal(sealCalls.at(-1)?.options?.omitInert, true, 'opening route seal omits inert completely');
   unregisterRoute();
 
   // Simulate active wheel/touch when flight lands: router.push waits up to HERO_LANDED_ROUTE_DEFER_MAX_MS (400ms).
@@ -4338,4 +4433,852 @@ test('HeroPullSurface.prime background will-change lease hands off cleanly and d
   background.style.willChange = '';
   pull.dispose();
   assert.equal(background.style.willChange, '');
+});
+
+test('return corner 1-step peak-velocity switch lands exact on card and cancels cleanly across reverse, rebuild, finish, and dispose', async () => {
+  const clock = transferClock();
+  const constants = await import('@/lib/hero/constants.ts');
+  const progress = await import('@/lib/hero/progress.ts');
+  const spring = await import('@/lib/hero/spring.ts');
+  const geometry = await import('@/lib/hero/geometry.ts');
+  const domMod = await import('@/lib/hero/dom.ts');
+  const planeMod = await import('@/lib/hero/plane.ts');
+  const flightMod = await import('@/lib/hero/flight.ts');
+
+  const base = { left: 0, top: 60, width: 364, height: 257 };
+  const makePlane = () => ({
+    anchor: { appendChild() {}, remove() {} },
+    scroller: { scrollTop: 0, scrollLeft: 0, clientHeight: 800 },
+    host: { element: {}, left: 0, top: 0, width: 411, height: 800 },
+    originLeft: 0,
+    originTop: 0,
+    viewportWidth: 411,
+    viewportHeight: 800,
+    scrollLeft: 0,
+    scrollTop: 0,
+    maxScrollTop: 0,
+  });
+
+  // 1. Pure keyframe resolution checks: forward (no switch), Card A (skip < 1.5px), Card B (circular), cropped (elliptical).
+  const makeFlight = (clipEl) => ({
+    layer: { remove() {}, style: { transformOrigin: '' }, dataset: {}, contains: () => false },
+    compensator: { style: { transform: '', willChange: '' } },
+    flyer: { style: { transform: '' }, animate: null },
+    clip: clipEl,
+    image: { style: { transform: '' }, animate: null },
+    plane: makePlane(),
+    base,
+    sourceRadius: 16,
+    targetRadius: 16,
+    release() {},
+  });
+
+  const dummyClip = { style: { borderRadius: '' } };
+  const f = makeFlight(dummyClip);
+
+  const forwardLeg = flightMod.createHeroLeg({
+    from: { left: 10, top: 200, width: 185.7, height: 131.3 },
+    to: base,
+    fromRadius: 16,
+    toRadius: 16,
+    direction: 'forward',
+    duration: 308,
+    startedAt: 0,
+    baseAspect: base.width / base.height,
+  });
+  const forwardKf = flightMod.buildFlightKeyframes(f, forwardLeg);
+  assert.equal(forwardKf.clipStaticRadius, '16px');
+  assert.equal(forwardKf.clipSwitch, null, 'forward leg never switches clip corner');
+
+  // Card A (endScale ~ 1.04 x 1.02): delta < 1.5px -> skips switch.
+  const cardALeg = flightMod.createHeroLeg({
+    from: base,
+    to: { left: 16, top: 120, width: 378.5, height: 262.1 },
+    fromRadius: 16,
+    toRadius: 16,
+    direction: 'back',
+    duration: 308,
+    startedAt: 0,
+    baseAspect: base.width / base.height,
+  });
+  const cardAKf = flightMod.buildFlightKeyframes(f, cardALeg);
+  assert.equal(cardAKf.clipStaticRadius, '16px');
+  assert.equal(cardAKf.clipSwitch, null, 'near-1:1 card skips corner switch completely');
+
+  // Card B (endScale ~ 0.51 x 0.51, aspect mismatch <= 15%): circular switch at 18% duration (~55ms).
+  const cardBLeg = flightMod.createHeroLeg({
+    from: base,
+    to: { left: 12, top: 300, width: 185.64, height: 131.07 },
+    fromRadius: 16,
+    toRadius: 16,
+    direction: 'back',
+    duration: 308,
+    startedAt: 0,
+    baseAspect: base.width / base.height,
+  });
+  const cardBKf = flightMod.buildFlightKeyframes(f, cardBLeg);
+  assert.equal(cardBKf.clipStaticRadius, '16px', 'starts at takeoff radius with zero takeoff jump');
+  assert.deepEqual(cardBKf.clipSwitch, { delayMs: 55, radius: '31.37px' });
+
+  // Strongly cropped thumbnail (aspect mismatch > 15%): exact elliptical rx / ry.
+  const croppedLeg = flightMod.createHeroLeg({
+    from: base,
+    to: { left: 12, top: 300, width: 182, height: 64.25 },
+    fromRadius: 16,
+    toRadius: 16,
+    direction: 'back',
+    duration: 308,
+    startedAt: 0,
+    baseAspect: base.width / base.height,
+  });
+  const croppedKf = flightMod.buildFlightKeyframes(f, croppedLeg);
+  assert.equal(croppedKf.clipStaticRadius, '16px');
+  assert.equal(croppedKf.clipSwitch?.delayMs, 55);
+  assert.equal(croppedKf.clipSwitch?.radius, '32px / 64px');
+
+  // 2. HeroMotion runtime lifecycle: timer fires once at t=55ms, and cancels on reverse/rebuild/finish/dispose.
+  const makeAnim = (element, keyframes, options) => {
+    let resolveFinished;
+    let rejectFinished;
+    const finished = new Promise((resolve, reject) => {
+      resolveFinished = resolve;
+      rejectFinished = reject;
+    });
+    finished.catch(() => {});
+    return {
+      element,
+      keyframes,
+      options,
+      playState: 'running',
+      startTime: clock.now,
+      currentTime: 0,
+      ready: Promise.resolve(),
+      finished,
+      play() {
+        this.playState = 'running';
+      },
+      pause() {
+        this.playState = 'paused';
+      },
+      cancel() {
+        this.playState = 'idle';
+        rejectFinished(new Error('cancelled'));
+      },
+      finish() {
+        this.playState = 'finished';
+        resolveFinished();
+      },
+    };
+  };
+  const makeAnimEl = () => {
+    const el = {
+      isConnected: true,
+      style: { transform: '', transformOrigin: '', willChange: '', borderRadius: '' },
+      animate(keyframes, options) {
+        return makeAnim(el, keyframes, options);
+      },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      contains: () => false,
+      remove() {},
+      appendChild() {},
+    };
+    return el;
+  };
+  const motionGlobals = {
+    window: { setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout },
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    performance: clock.performance,
+    document: { documentElement: { hasAttribute: () => false } },
+    getComputedStyle: () => ({ opacity: '1', transform: 'none' }),
+  };
+  const appearanceStub = { motionScale: () => 1, motionTier: () => 'standard', scaledMs: (ms) => ms };
+  const containerTracks = load(
+    'lib/hero/containerTracks.ts',
+    { './constants': constants, './geometry': geometry, './progress': progress, './spring': spring },
+    motionGlobals,
+  );
+  const overlayTracks = load(
+    'lib/hero/overlayTracks.ts',
+    {
+      './constants': constants,
+      './containerTracks': containerTracks,
+      './progress': progress,
+      '@/lib/appearance': appearanceStub,
+      '@/lib/sampledAnimation': sampling,
+    },
+    motionGlobals,
+  );
+  const backgroundTrack = load(
+    'lib/hero/backgroundTrack.ts',
+    {
+      './constants': constants,
+      './containerTracks': containerTracks,
+      './dom': domMod,
+      './geometry': geometry,
+      './progress': progress,
+      '@/lib/appearance': appearanceStub,
+      '@/lib/sampledAnimation': sampling,
+      '@/lib/utils': utils,
+    },
+    motionGlobals,
+  );
+  const { HeroMotion } = load(
+    'lib/hero/motion.ts',
+    {
+      './constants': constants,
+      './geometry': geometry,
+      './flight': flightMod,
+      './plane': planeMod,
+      './progress': progress,
+      './containerTracks': containerTracks,
+      './overlayTracks': overlayTracks,
+      './backgroundTrack': backgroundTrack,
+      './follow': { followHeroWindowScroll: () => null },
+      './probe': { heroProbeMark() {} },
+      '@/lib/appearance': appearanceStub,
+      '@/lib/utils': utils,
+    },
+    motionGlobals,
+  );
+
+  const makeLiveFlight = () => ({
+    ...makeFlight(makeAnimEl()),
+    flyer: makeAnimEl(),
+    image: makeAnimEl(),
+  });
+
+  // Back flight switches once at t=55ms; back -> forward reverse restores 16px and leaves no timer.
+  const live1 = makeLiveFlight();
+  const m1 = new HeroMotion({
+    flight: live1,
+    from: base,
+    to: { left: 12, top: 300, width: 185.64, height: 131.07 },
+    direction: 'back',
+    background: null,
+    overlay: null,
+    floatingBack: null,
+  });
+  assert.equal(live1.clip.style.borderRadius, '16px');
+  const switchDelay = Math.round(m1.getLegDuration() * 0.18);
+  assert.ok(switchDelay > 0);
+  clock.advanceTo(clock.now + switchDelay - 1);
+  assert.equal(live1.clip.style.borderRadius, '16px', 'must not switch before 0.18 * duration');
+  clock.advanceTo(clock.now + 2);
+  assert.equal(live1.clip.style.borderRadius, '31.37px', 'switches at peak velocity to landing circular radius');
+  assert.equal(clock.timers.size, 0);
+
+  // Reversing back -> forward restores 16px immediately.
+  const revPromise = m1.reverse(base);
+  assert.equal(live1.clip.style.borderRadius, '16px', 'reversing back -> forward restores detail radius');
+  assert.equal(clock.timers.size, 0);
+  m1.dispose();
+  await revPromise;
+
+  // Dispose before t=55ms cancels timer so no stale radius write fires.
+  const live2 = makeLiveFlight();
+  const m2 = new HeroMotion({
+    flight: live2,
+    from: base,
+    to: { left: 12, top: 300, width: 185.64, height: 131.07 },
+    direction: 'back',
+    background: null,
+    overlay: null,
+    floatingBack: null,
+  });
+  assert.equal(clock.timers.size, 1);
+  m2.dispose();
+  assert.equal(clock.timers.size, 0);
+  clock.advanceTo(clock.now + 100);
+  assert.equal(live2.clip.style.borderRadius, '16px', 'disposed motion must never fire stale corner timer');
+
+  // Rebuild after switch updates directly to new landing radius without flashing back to 16px.
+  const live3 = makeLiveFlight();
+  const m3 = new HeroMotion({
+    flight: live3,
+    from: base,
+    to: { left: 12, top: 300, width: 185.64, height: 131.07 },
+    direction: 'back',
+    background: null,
+    overlay: null,
+    floatingBack: null,
+  });
+  clock.advanceTo(clock.now + 60);
+  assert.equal(live3.clip.style.borderRadius, '31.37px');
+  m3.rebuild({ left: 12, top: 300, width: 145.6, height: 102.8 });
+  assert.equal(live3.clip.style.borderRadius, '40.00px', 'rebuild after switch updates directly without flashing 16px');
+  assert.equal(clock.timers.size, 0);
+  m3.dispose();
+
+  // finish() before t=55ms cancels timer and snaps directly to landing radius.
+  const live4 = makeLiveFlight();
+  const m4 = new HeroMotion({
+    flight: live4,
+    from: base,
+    to: { left: 12, top: 300, width: 185.64, height: 131.07 },
+    direction: 'back',
+    background: null,
+    overlay: null,
+    floatingBack: null,
+  });
+  m4.finish();
+  assert.equal(live4.clip.style.borderRadius, '31.37px', 'finish() lands on exact card corner radius');
+  assert.equal(clock.timers.size, 0);
+  m4.dispose();
+});
+
+test('repaintHeroFrame re-keys upgraded canvas under finalImg cache key and warmHeroDetailFinalFrame warms post-idle', async () => {
+  const clock = transferClock();
+  class FakeImage {
+    constructor(src, naturalWidth, naturalHeight) {
+      this.src = src;
+      this.currentSrc = src;
+      this.naturalWidth = naturalWidth;
+      this.naturalHeight = naturalHeight;
+      this.complete = true;
+      this.isConnected = true;
+      this.listeners = new Map();
+    }
+    getAttribute(name) {
+      return name === 'src' ? this.src : null;
+    }
+    addEventListener(type, fn) {
+      this.listeners.set(type, fn);
+    }
+    removeEventListener(type, fn) {
+      if (this.listeners.get(type) === fn) this.listeners.delete(type);
+    }
+  }
+  let drawCount = 0;
+  let canvasSeq = 0;
+  const makeCanvas = () => {
+    const id = ++canvasSeq;
+    const ctx = {
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: 'high',
+      isContextLost: () => false,
+      drawImage() {
+        drawCount += 1;
+      },
+    };
+    return {
+      id,
+      width: 0,
+      height: 0,
+      getContext: () => ctx,
+      addEventListener() {},
+      remove() {},
+      removeAttribute() {},
+      getAnimations: () => [],
+    };
+  };
+  const idleCallbacks = [];
+  const window = {
+    innerWidth: 411,
+    innerHeight: 800,
+    devicePixelRatio: 2,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    requestIdleCallback(cb) {
+      idleCallbacks.push(cb);
+      return idleCallbacks.length;
+    },
+    cancelIdleCallback(id) {
+      idleCallbacks[id - 1] = null;
+    },
+  };
+  const globals = {
+    window,
+    document: { createElement: () => makeCanvas() },
+    HTMLImageElement: FakeImage,
+    requestAnimationFrame: clock.requestAnimationFrame,
+    cancelAnimationFrame: clock.cancelAnimationFrame,
+  };
+  const frameCache = load(
+    'lib/hero/frameCache.ts',
+    {
+      './constants': {
+        HERO_FRAME_CACHE_LIMIT: 6,
+        HERO_FRAME_MAX_DIMENSION: 1152,
+        HERO_FRAME_MAX_DPR: 1.875,
+        HERO_MAX_HEIGHT_DVH: 80,
+      },
+      './dom': {
+        getMediaPixelSize: (m) =>
+          m.complete && m.naturalWidth > 0 ? { width: m.naturalWidth, height: m.naturalHeight } : null,
+        getVisualMedia: (el) => el,
+        getVisualMediaSrc: (m) => m.currentSrc,
+        isVolatileVisualMedia: () => false,
+      },
+      './input': {
+        initializeHeroInput() {},
+        isHeroInteractionQuiet: () => true,
+        subscribeHeroInteraction: () => () => {},
+      },
+      '@/lib/utils': utils,
+    },
+    globals,
+  );
+
+  // 1. Capture card thumbnail -> lease primary canvas -> repaintHeroFrame from finalImg -> re-keys in heroFrameCache.
+  const cardImg = new FakeImage('https://cdn.test/card-400.jpg', 400, 300);
+  const finalImg = new FakeImage('https://cdn.test/final-1280.jpg', 1280, 960);
+  const cardAsset = frameCache.captureHeroFrame(cardImg);
+  assert.ok(cardAsset);
+  assert.equal(drawCount, 1);
+  const lease1 = cardAsset.acquire();
+  assert.equal(frameCache.repaintHeroFrame(lease1.canvas, finalImg), true);
+  assert.equal(drawCount, 2);
+  assert.equal(cardAsset.source, finalImg.currentSrc, 'upgraded asset updates its reported source');
+  assert.ok(cardAsset.width > 400 && cardAsset.pixels === cardAsset.width * cardAsset.height);
+  lease1.release(true);
+
+  // Close Frame 1 capturing finalImg hits the re-keyed canvas with ZERO new drawImage!
+  const closeAsset = frameCache.captureHeroFrame(finalImg);
+  assert.equal(closeAsset, cardAsset, 'Close Frame 1 reuses the re-keyed upgraded FrameAsset');
+  assert.equal(drawCount, 2, 'zero extra drawImage on Close Frame 1 cache hit');
+  const closeLease = closeAsset.acquire();
+  assert.equal(closeLease.canvas, lease1.canvas, 'reuses the exact already-GPU-uploaded primary canvas');
+  closeLease.release(true);
+
+  // 2. warmHeroDetailFinalFrame waits 4 frames + idle slice before warming an uncached final image.
+  const uncachedFinal = new FakeImage('https://cdn.test/uncached-1000.jpg', 1000, 750);
+  const routeTarget = {
+    isConnected: true,
+    querySelector: (sel) => (sel === 'img.image-detail-final' ? uncachedFinal : null),
+  };
+  let active = true;
+  const stopWarm = frameCache.warmHeroDetailFinalFrame(routeTarget, () => active);
+  await clock.frame();
+  await clock.frame();
+  await clock.frame();
+  assert.equal(drawCount, 2, 'must stay off detail-idle settle tail frames');
+  await clock.frame();
+  assert.equal(idleCallbacks.length, 1, 'schedules idle warm after settle tail');
+  idleCallbacks.shift()?.();
+  assert.equal(drawCount, 3, 'warms uncached final image during post-settle idle slice');
+  // Subsequent close hits cache with 0 draws.
+  frameCache.captureHeroFrame(uncachedFinal);
+  assert.equal(drawCount, 3);
+  stopWarm();
+
+  // Cancels cleanly if active becomes false before settle tail ends.
+  const uncachedFinal2 = new FakeImage('https://cdn.test/uncached-2.jpg', 1000, 750);
+  const routeTarget2 = {
+    isConnected: true,
+    querySelector: () => uncachedFinal2,
+  };
+  active = false;
+  frameCache.warmHeroDetailFinalFrame(routeTarget2, () => active);
+  await clock.frame();
+  assert.equal(idleCallbacks.length, 0);
+  assert.equal(drawCount, 3);
+});
+
+test('bindHeroDismissGesture only calls onCandidate(true) in the pre-slop window, never before scrollTop on a claim move', () => {
+  const constants = {
+    DISMISS_DISTANCE_PX: 120,
+    DISMISS_MIN_FLING_DISTANCE_PX: 48,
+    DISMISS_VELOCITY_PX_PER_MS: 0.5,
+    DISMISS_RETREAT_VELOCITY_PX_PER_MS: 0.25,
+    DRAG_ACTIVATION_PX: 6,
+    TOUCH_AXIS_LOCK_PX: 6,
+  };
+  const win = Object.assign(new EventTarget(), {
+    setTimeout,
+    clearTimeout,
+    matchMedia: () => ({ matches: true }),
+  });
+  const docEl = { dataset: {} };
+  const globals = {
+    window: win,
+    document: { documentElement: docEl },
+    performance: { now: () => 100 },
+    CSS: { supports: () => true },
+    requestAnimationFrame: (cb) => {
+      cb(16);
+      return 1;
+    },
+    cancelAnimationFrame() {},
+  };
+  const { bindHeroDismissGesture } = load(
+    'lib/hero/gestures.ts',
+    {
+      './constants': constants,
+      './velocity': load('lib/hero/velocity.ts', {}, globals),
+      './pull': {
+        createPullSample: (y, x) => ({ raw: y, distance: y, x, opacity: 1, background: 0 }),
+        PULL_REST: { raw: 0, distance: 0, x: 0, opacity: 1, background: 0 },
+      },
+      './scheduler': {
+        heroFrameScheduler: {
+          request: (_o, { read, write }) => write(read()),
+          cancel() {},
+          settled: () => Promise.resolve(),
+        },
+      },
+      './input': { noteHeroInteraction() {} },
+    },
+    globals,
+  );
+
+  const trace = [];
+  const scroller = Object.assign(new EventTarget(), {
+    style: { touchAction: '' },
+    classList: { contains: () => false },
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, bottom: 800 }),
+  });
+  Object.defineProperty(scroller, 'scrollTop', {
+    get() {
+      trace.push('read:scrollTop');
+      return 0;
+    },
+  });
+  const release = bindHeroDismissGesture({
+    target: scroller,
+    scroller,
+    initialScrollTop: 0,
+    canStart: () => true,
+    onPull: () => trace.push('pull'),
+    onCancel: () => {},
+    onCommit: () => {},
+    onCandidate: (ready) => trace.push(`candidate:${ready}`),
+  });
+
+  // Case 1: First pointermove crosses TOUCH_AXIS_LOCK_PX directly (dy = 14) -> NEVER primes before scrollTop!
+  scroller.dispatchEvent(
+    Object.assign(new Event('pointerdown'), {
+      pointerType: 'touch',
+      isPrimary: true,
+      pointerId: 1,
+      clientX: 200,
+      clientY: 100,
+    }),
+  );
+  trace.length = 0;
+  win.dispatchEvent(
+    Object.assign(new Event('pointermove', { cancelable: true }), {
+      pointerId: 1,
+      clientX: 200,
+      clientY: 114,
+    }),
+  );
+  assert.equal(
+    trace.includes('candidate:true'),
+    false,
+    'claim move must never call onCandidate(true) before dragStillValid',
+  );
+  assert.equal(trace[0], 'read:scrollTop');
+  win.dispatchEvent(Object.assign(new Event('pointercancel'), { pointerId: 1 }));
+
+  // Case 2: Small downward nudge inside slop (dy = 4 < 6) still primes onCandidate(true) and clears on cancel.
+  scroller.dispatchEvent(
+    Object.assign(new Event('pointerdown'), {
+      pointerType: 'touch',
+      isPrimary: true,
+      pointerId: 2,
+      clientX: 200,
+      clientY: 100,
+    }),
+  );
+  trace.length = 0;
+  win.dispatchEvent(
+    Object.assign(new Event('pointermove', { cancelable: true }), {
+      pointerId: 2,
+      clientX: 200,
+      clientY: 104,
+    }),
+  );
+  assert.ok(trace.includes('candidate:true'), 'pre-slop downward nudge primes candidate layers');
+  win.dispatchEvent(Object.assign(new Event('pointercancel'), { pointerId: 2 }));
+  assert.ok(trace.includes('candidate:false'), 'cancel releases candidate prime');
+  release();
+});
+
+test('routes.seal({ omitInert: true }) hides, blurs, and sets aria-hidden without ever applying inert', async () => {
+  const clock = transferClock();
+  const window = { setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout };
+  let blurred = false;
+  const activeChild = {
+    blur() {
+      blurred = true;
+    },
+  };
+  const makeEl = () => {
+    const attrs = new Map();
+    return {
+      isConnected: true,
+      style: { visibility: '', pointerEvents: '' },
+      dataset: {},
+      setAttribute(k, v) {
+        attrs.set(k, v);
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      hasAttribute(k) {
+        return attrs.has(k);
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      contains: (node) => node === activeChild,
+    };
+  };
+  const domReal = load(
+    'lib/hero/dom.ts',
+    {
+      './constants': {
+        HERO_BACKGROUND_SELECTOR: '[data-image-detail-background]',
+        HERO_BACKGROUND_VISUAL_SELECTOR: '[data-image-detail-background-visual]',
+        HERO_UNCLIP_SELECTOR: '[data-image-detail-unclip]',
+      },
+    },
+    { window },
+  );
+  const { HeroRouteRegistry } = load(
+    'lib/hero/routes.ts',
+    {
+      './constants': { HERO_GALLERY_ANCHOR_SELECTOR: '[data-image-hero-gallery-anchor]' },
+      './dom': domReal,
+    },
+    {
+      window,
+      document: { activeElement: activeChild },
+      HTMLElement: Object,
+      requestAnimationFrame: clock.requestAnimationFrame,
+      cancelAnimationFrame: clock.cancelAnimationFrame,
+    },
+  );
+  const registry = new HeroRouteRegistry(() => {});
+  const overlay = makeEl();
+  const route = registry.register(
+    {
+      surfaceId: 's-open-omit',
+      imageId: 12,
+      overlay,
+      scroller: makeEl(),
+      content: makeEl(),
+      surface: makeEl(),
+      floatingBack: null,
+      target: null,
+      previewPaintable: true,
+      resolvedWithoutMedia: false,
+    },
+    '/pic/12',
+  );
+  const owner = Symbol('open');
+  registry.seal(route, owner, { omitInert: true });
+  assert.equal(blurred, true);
+  assert.equal(overlay.style.visibility, 'hidden');
+  assert.equal(overlay.style.pointerEvents, 'none');
+  assert.equal(overlay.getAttribute('aria-hidden'), 'true');
+  assert.equal(overlay.hasAttribute('inert'), false);
+  assert.equal(clock.timers.size, 0, 'must schedule zero deferred inert timers');
+  await clock.frame();
+  await clock.advanceTo(clock.now + 200);
+  assert.equal(overlay.hasAttribute('inert'), false, 'opening seal must never apply inert');
+  registry.reveal(route, owner);
+  assert.equal(overlay.style.visibility, '');
+  assert.equal(overlay.style.pointerEvents, '');
+  assert.equal(overlay.hasAttribute('aria-hidden'), false);
+});
+
+test('holdHeroMotion keeps armed Stage crossfade un-animated for pre-rasterization until release() attaches tracks', async () => {
+  const createdAnimations = [];
+  const makeAnim = (element, keyframes, options) => {
+    let resolveFinished;
+    const finished = new Promise((resolve) => {
+      resolveFinished = resolve;
+    });
+    const anim = {
+      element,
+      keyframes,
+      options,
+      playState: 'running',
+      startTime: null,
+      currentTime: 0,
+      ready: Promise.resolve(),
+      finished,
+      play() {
+        this.playState = 'running';
+      },
+      pause() {
+        this.playState = 'paused';
+      },
+      cancel() {
+        this.playState = 'idle';
+        resolveFinished();
+      },
+      finish() {
+        this.playState = 'finished';
+        resolveFinished();
+      },
+    };
+    createdAnimations.push(anim);
+    return anim;
+  };
+  const makeEl = (id, children = {}) => {
+    const el = {
+      id,
+      isConnected: true,
+      style: { transform: '', transformOrigin: '', willChange: '', borderRadius: '' },
+      getBoundingClientRect: () => ({ top: 0, left: 0, width: 400, height: 800 }),
+      animate(keyframes, options) {
+        return makeAnim(el, keyframes, options);
+      },
+      querySelector: (sel) => children[sel] ?? null,
+      querySelectorAll: () => [],
+      contains: () => false,
+      remove() {},
+      appendChild() {},
+    };
+    return el;
+  };
+
+  const stageContent = makeEl('stage-content');
+  const stageClip = makeEl('stage-clip');
+  const stageUnclip = makeEl('stage-unclip');
+  const stageOverlay = makeEl('stage-overlay', {
+    '[data-image-detail-crossfade]': stageContent,
+    '[data-image-detail-clip]': stageClip,
+    '[data-image-detail-unclip]': stageUnclip,
+  });
+  const constants = await import('@/lib/hero/constants.ts');
+  const progress = await import('@/lib/hero/progress.ts');
+  const spring = await import('@/lib/hero/spring.ts');
+  const geometry = await import('@/lib/hero/geometry.ts');
+  const domMod = await import('@/lib/hero/dom.ts');
+  const planeMod = await import('@/lib/hero/plane.ts');
+  const flightMod = await import('@/lib/hero/flight.ts');
+  const motionGlobals = {
+    performance: { now: () => 1000 },
+    document: { documentElement: { hasAttribute: () => false } },
+    getComputedStyle: () => ({ opacity: '1', transform: 'none' }),
+  };
+  const appearanceStub = { motionScale: () => 1, motionTier: () => 'standard', scaledMs: (ms) => ms };
+  const containerTracks = load(
+    'lib/hero/containerTracks.ts',
+    { './constants': constants, './geometry': geometry, './progress': progress, './spring': spring },
+    motionGlobals,
+  );
+  const overlayTracks = load(
+    'lib/hero/overlayTracks.ts',
+    {
+      './constants': constants,
+      './containerTracks': containerTracks,
+      './progress': progress,
+      '@/lib/appearance': appearanceStub,
+      '@/lib/sampledAnimation': sampling,
+    },
+    motionGlobals,
+  );
+  const backgroundTrack = load(
+    'lib/hero/backgroundTrack.ts',
+    {
+      './constants': constants,
+      './containerTracks': containerTracks,
+      './dom': domMod,
+      './geometry': geometry,
+      './progress': progress,
+      '@/lib/appearance': appearanceStub,
+      '@/lib/sampledAnimation': sampling,
+      '@/lib/utils': utils,
+    },
+    motionGlobals,
+  );
+  const { HeroMotion, holdHeroMotion } = load(
+    'lib/hero/motion.ts',
+    {
+      './constants': constants,
+      './geometry': geometry,
+      './flight': flightMod,
+      './plane': planeMod,
+      './progress': progress,
+      './containerTracks': containerTracks,
+      './overlayTracks': overlayTracks,
+      './backgroundTrack': backgroundTrack,
+      './follow': { followHeroWindowScroll: () => null },
+      './probe': { heroProbeMark() {} },
+      '@/lib/appearance': appearanceStub,
+      '@/lib/utils': utils,
+    },
+    motionGlobals,
+  );
+
+  const plane = {
+    anchor: makeEl('anchor'),
+    scroller: { scrollTop: 0, scrollLeft: 0, clientHeight: 800 },
+    host: { element: {}, left: 0, top: 0, width: 400, height: 800 },
+    originLeft: 0,
+    originTop: 0,
+    viewportWidth: 400,
+    viewportHeight: 800,
+    scrollLeft: 0,
+    scrollTop: 0,
+    maxScrollTop: 0,
+  };
+  const flight = {
+    layer: makeEl('layer'),
+    compensator: makeEl('compensator'),
+    flyer: makeEl('flyer'),
+    clip: makeEl('flyer-clip'),
+    image: makeEl('flyer-image'),
+    plane,
+    base: { left: 0, top: 60, width: 400, height: 300 },
+    sourceRadius: 16,
+    targetRadius: 16,
+    release() {},
+  };
+
+  const motion = holdHeroMotion(
+    () =>
+      new HeroMotion({
+        flight,
+        from: { left: 20, top: 200, width: 160, height: 120 },
+        to: { left: 0, top: 60, width: 400, height: 300 },
+        direction: 'forward',
+        background: null,
+        overlay: stageOverlay,
+        floatingBack: null,
+        container: {
+          card: { left: 20, top: 200, width: 160, height: 120 },
+          cardRadius: 16,
+          host: { left: 0, top: 0, width: 400, height: 800 },
+        },
+      }),
+  );
+
+  // While armed (held): stageContent, stageClip, stageUnclip have NO opacity:0 or scaled clip tracks.
+  assert.equal(
+    createdAnimations.some((a) => a.element === stageContent || a.element === stageClip || a.element === stageUnclip),
+    false,
+    'armed Stage keeps crossfade un-zeroed and clip un-scaled for TileManager pre-rasterization',
+  );
+  let finishedSettled = false;
+  void motion.finished.then(() => {
+    finishedSettled = true;
+  });
+  await Promise.resolve();
+  assert.equal(finishedSettled, false, 'sharedCompletion must not settle while overlay tracks are deferred');
+
+  // On release(): deferred overlay & container tracks attach synchronously and start running.
+  motion.release();
+  assert.equal(
+    createdAnimations.some((a) => a.element === stageContent && a.playState === 'running'),
+    true,
+    'release() attaches and runs Stage crossfade track',
+  );
+  assert.equal(
+    createdAnimations.some((a) => a.element === stageClip && a.playState === 'running'),
+    true,
+    'release() attaches and runs Stage clip track',
+  );
+  assert.equal(
+    createdAnimations.some((a) => a.element === stageUnclip && a.playState === 'running'),
+    true,
+    'release() attaches and runs Stage unclip track',
+  );
+  motion.dispose();
 });
