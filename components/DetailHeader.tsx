@@ -1,17 +1,21 @@
 'use client';
 
 import Link from 'next/link';
-import { MdPerson } from 'react-icons/md';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { ImagePreview } from '@/lib/types/image';
 import Skeleton from '@/components/Skeleton';
+import { pathIcon } from '@/components/icons/SvgIcon';
 import { ICON } from '@/lib/icons';
 import { formatBytes, formatCompactDateTime, formatDate, formatDateTime } from '@/lib/format';
 import { describeImage } from '@/lib/imageDescription';
 import { imageFormatOf } from '@/lib/mediaSize';
 import { useNow } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
-import { useTooltip } from '@/components/Tooltip';
+import { OptionalTooltip } from '@/components/Tooltip';
+
+const PersonGlyph = /*#__PURE__*/ pathIcon(
+  'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4m0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4',
+);
 
 type DetailHeaderProps = {
   image: ImagePreview;
@@ -97,33 +101,26 @@ function Dot() {
  * right after the landing and moved the picture down under the reader, so the byline truncates
  * its one long value (the uploader's name) instead.
  */
-export default function DetailHeader({
-  image,
-  layout = 'page',
-  pending = false,
-  referenceNow = null,
-}: DetailHeaderProps) {
-  const isStage = layout === 'stage';
-  const now = useNow() ?? referenceNow;
-  /* The uploader link is the one item here that is focusable, so it is the one
-     that can carry a real tooltip (`useTooltip` hangs `aria-describedby` and
-     shows on focus as well as hover). Stage copies are inert and tooltip-free
-     (docs/hero.md#data-and-handoff). The other items name a *value* on a
-     non-focusable element, so they take an `sr-only` label instead. */
-  const {
-    anchorRef: uploaderRef,
-    anchorProps: uploaderProps,
-    tooltip: uploaderTooltip,
-  } = useTooltip(isStage ? undefined : '上传者');
+const ROW_CLASS = 'flex min-w-0 max-w-full items-center justify-center gap-x-2';
 
+function DetailHeaderMarkup({
+  image,
+  layout,
+  pending,
+  now,
+}: {
+  image: ImagePreview;
+  layout: 'page' | 'overlay' | 'stage';
+  pending: boolean;
+  now: number | null;
+}) {
+  const isStage = layout === 'stage';
   const size = typeof image.size === 'number' && image.size > 0 ? formatBytes(image.size) : null;
   const created = typeof image.created_at === 'string' && image.created_at ? image.created_at : null;
   /* `null` is an anonymous upload (Derpibooru sends no name and no id); `undefined` is a row
      that did not carry the field. */
   const anonymous = image.uploader === null || (image.uploader !== undefined && !image.uploader_id);
   const uploaderKnown = image.uploader !== undefined;
-
-  const row = 'flex min-w-0 max-w-full items-center justify-center gap-x-2';
 
   return (
     <div
@@ -135,34 +132,42 @@ export default function DetailHeader({
     >
       <h1 className="sr-only">{describeImage(image)}</h1>
       <div className="image-detail-header-rows">
-        <div className={cn(row, 'image-detail-header-byline text-label-l text-on-surface')}>
+        <div className={cn(ROW_CLASS, 'image-detail-header-byline text-label-l text-on-surface')}>
           {uploaderKnown && !anonymous ? (
             isStage ? (
               <span className="flex min-w-0 shrink items-center gap-1.5 rounded-xs">
-                <MdPerson size={ICON.dense} className="shrink-0 text-on-surface-variant" aria-hidden="true" />
+                <PersonGlyph size={ICON.dense} className="shrink-0 text-on-surface-variant" aria-hidden="true" />
                 <span className="truncate">{image.uploader}</span>
               </span>
             ) : (
-              <Link
-                href={`/derpi/user/${image.uploader_id}`}
-                scroll={false}
-                ref={uploaderRef as React.Ref<HTMLAnchorElement>}
-                {...uploaderProps}
-                className="group relative flex min-w-0 shrink items-center gap-1.5 rounded-xs touch-target transition-ui hover:text-primary-ink focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
-              >
-                <MdPerson
-                  size={ICON.dense}
-                  className="shrink-0 text-on-surface-variant group-hover:text-primary-ink"
-                  aria-hidden="true"
-                />
-                <span className="truncate decoration-1 underline-offset-2 group-hover:underline">{image.uploader}</span>
-                {uploaderTooltip}
-              </Link>
+              /* The uploader link is the one item here that is focusable, so it is the one
+                 that carries a real tooltip (`aria-describedby`, focus + hover). Stage copies
+                 are inert and tooltip-free (`docs/hero.md#data-and-handoff`). */
+              <OptionalTooltip label="上传者">
+                {({ anchorRef, anchorProps }) => (
+                  <Link
+                    href={`/derpi/user/${image.uploader_id}`}
+                    scroll={false}
+                    ref={anchorRef as Ref<HTMLAnchorElement>}
+                    {...anchorProps}
+                    className="group relative flex min-w-0 shrink items-center gap-1.5 rounded-xs touch-target transition-ui hover:text-primary-ink focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
+                  >
+                    <PersonGlyph
+                      size={ICON.dense}
+                      className="shrink-0 text-on-surface-variant group-hover:text-primary-ink"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate decoration-1 underline-offset-2 group-hover:underline">
+                      {image.uploader}
+                    </span>
+                  </Link>
+                )}
+              </OptionalTooltip>
             )
           ) : (
             <div className="flex min-w-0 shrink items-center gap-1.5">
               <span className="sr-only">上传者</span>
-              <MdPerson size={ICON.dense} className="shrink-0 text-on-surface-variant" aria-hidden="true" />
+              <PersonGlyph size={ICON.dense} className="shrink-0 text-on-surface-variant" aria-hidden="true" />
               <MetaValue
                 value={anonymous ? <span className="truncate">匿名用户</span> : null}
                 pending={pending}
@@ -193,7 +198,10 @@ export default function DetailHeader({
           </div>
         </div>
         <div
-          className={cn(row, 'image-detail-header-caption shrink-0 text-body-s text-on-surface-variant tabular-nums')}
+          className={cn(
+            ROW_CLASS,
+            'image-detail-header-caption shrink-0 text-body-s text-on-surface-variant tabular-nums',
+          )}
         >
           <span className="min-w-0 truncate">
             <span className="sr-only">尺寸</span>
@@ -213,4 +221,33 @@ export default function DetailHeader({
       </div>
     </div>
   );
+}
+
+function DetailHeaderLive({
+  image,
+  layout,
+  pending,
+  referenceNow,
+}: {
+  image: ImagePreview;
+  layout: 'page' | 'overlay';
+  pending: boolean;
+  referenceNow: number | null;
+}) {
+  const now = useNow() ?? referenceNow;
+  return <DetailHeaderMarkup image={image} layout={layout} pending={pending} now={now} />;
+}
+
+export default function DetailHeader({
+  image,
+  layout = 'page',
+  pending = false,
+  referenceNow = null,
+}: DetailHeaderProps) {
+  /* Zero-hook passive path for the Hero Stage: receives `snapshot.createdAt` via `referenceNow`
+     so it stays pure without subscribing to `useNow` or `useTooltip`. */
+  if (layout === 'stage') {
+    return <DetailHeaderMarkup image={image} layout="stage" pending={pending} now={referenceNow} />;
+  }
+  return <DetailHeaderLive image={image} layout={layout} pending={pending} referenceNow={referenceNow} />;
 }

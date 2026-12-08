@@ -1452,3 +1452,197 @@ test('P5-O5 / P5-O6 / P6-O13: the policies match the app, and nothing points out
     assert.doesNotMatch(readRepoFile(file), /picpony-review\/|fix\/K1\//, file);
   }
 });
+
+test('FollowHeight skips dead pre-commit height writes, batches sibling animations in one microtask, and guards Hero flights', async () => {
+  const runtimeState = { phase: 'detail-idle' };
+  let heroRunning = false;
+  const { default: FollowHeight } = load(
+    'components/FollowHeight.tsx',
+    {
+      react: {
+        Component: class {
+          constructor(props) {
+            this.props = props;
+          }
+        },
+      },
+      'react/jsx-runtime': createReactHarness().jsxRuntime,
+      '@/lib/appearance': { motionTier: () => 'standard' },
+      '@/lib/hero/runtime': {
+        getImageHeroRuntime: () => runtimeState,
+        isImageHeroTransitionRunning: () => heroRunning,
+      },
+      '@/lib/springTiming': { springTiming: () => ({ duration: 200, easing: 'linear' }) },
+    },
+    { queueMicrotask },
+  );
+
+  const ops = [];
+  const makeBox = (name, initialHeight, hasPresence = false) => {
+    let heightValue = '';
+    const node = {
+      isConnected: true,
+      _height: initialHeight,
+      style: {
+        get height() {
+          return heightValue;
+        },
+        set height(v) {
+          heightValue = v;
+          ops.push(`write-height:${name}:${v}`);
+        },
+        clipPath: '',
+      },
+      setAttribute() {},
+      removeAttribute() {},
+      querySelector: (sel) => (hasPresence && sel === '[data-presence-key]' ? {} : null),
+      getBoundingClientRect() {
+        ops.push(`read:${name}`);
+        return { height: this._height };
+      },
+      animate(keyframes) {
+        ops.push(`animate:${name}:${keyframes[0].height}->${keyframes[1].height}`);
+        return {
+          finished: new Promise(() => {}),
+          cancel() {},
+        };
+      },
+    };
+    return node;
+  };
+
+  // Two sibling `<FollowHeight>`s without PresenceList: pure reads in getSnapshot + componentDidUpdate,
+  // followed by batched animate() calls in one shared microtask.
+  const a = new FollowHeight({ watch: 'pending', children: null });
+  const b = new FollowHeight({ watch: 'pending', children: null });
+  const nodeA = makeBox('a', 40);
+  const nodeB = makeBox('b', 0);
+  a.setNode(nodeA);
+  b.setNode(nodeB);
+
+  a.props = { watch: 'ready', children: null };
+  b.props = { watch: 'ready', children: null };
+  const snapA = a.getSnapshotBeforeUpdate({ watch: 'pending', children: null });
+  const snapB = b.getSnapshotBeforeUpdate({ watch: 'pending', children: null });
+  nodeA._height = 120;
+  nodeB._height = 80;
+  a.componentDidUpdate({ watch: 'pending', children: null }, null, snapA);
+  b.componentDidUpdate({ watch: 'pending', children: null }, null, snapB);
+
+  assert.deepEqual(
+    ops,
+    ['read:a', 'read:b', 'read:a', 'read:b'],
+    'no style writes or animations interleave between sibling reads',
+  );
+  await Promise.resolve();
+  assert.deepEqual(ops, ['read:a', 'read:b', 'read:a', 'read:b', 'animate:a:40px->120px', 'animate:b:0px->80px']);
+
+  // A box containing a PresenceList retains its pre-commit pin so bottom-anchored FLIP stays honest.
+  ops.length = 0;
+  const sheet = new FollowHeight({ children: null });
+  const sheetNode = makeBox('sheet', 200, true);
+  sheet.setNode(sheetNode);
+  const sheetSnap = sheet.getSnapshotBeforeUpdate({ children: null });
+  assert.deepEqual(ops, ['read:sheet', 'write-height:sheet:200px']);
+  sheetNode._height = 140;
+  sheet.componentDidUpdate({ children: null }, null, sheetSnap);
+  assert.equal(sheetNode.style.height, '');
+  await Promise.resolve();
+  assert.equal(ops.at(-1), 'animate:sheet:200px->140px');
+
+  // While a Hero flight is active, FollowHeight suppresses layout reads and animations completely.
+  ops.length = 0;
+  heroRunning = true;
+  runtimeState.phase = 'opening.flight';
+  const c = new FollowHeight({ watch: 'a', children: null });
+  const nodeC = makeBox('c', 40);
+  c.setNode(nodeC);
+  c.props = { watch: 'b', children: null };
+  const snapC = c.getSnapshotBeforeUpdate({ watch: 'a', children: null });
+  assert.equal(snapC, null);
+  assert.deepEqual(ops, []);
+});
+
+test('passive Stage chrome (DetailBack, DetailHeader, DetailActions) allocates zero hooks', () => {
+  const { jsxRuntime } = createReactHarness();
+  let hookCalls = 0;
+  const forbidHook = () => {
+    hookCalls += 1;
+    throw new Error('Stage passive path must not call hooks');
+  };
+  const zeroHookReact = {
+    forwardRef: (fn) => fn,
+    useState: forbidHook,
+    useEffect: forbidHook,
+    useLayoutEffect: forbidHook,
+    useRef: forbidHook,
+    useId: forbidHook,
+    useCallback: forbidHook,
+    useMemo: forbidHook,
+    useSyncExternalStore: forbidHook,
+  };
+  const svgIconStub = {
+    SvgIcon: 'SvgIcon',
+    pathIcon: () => 'PathIcon',
+  };
+
+  const { default: DetailBack } = load('components/DetailBack.tsx', {
+    react: zeroHookReact,
+    'react/jsx-runtime': jsxRuntime,
+    '@/components/icons/common': { MdArrowBack: 'MdArrowBack' },
+    './IconButton': { default: 'IconButton', iconButtonClasses: () => 'btn-cls' },
+  });
+  const backTree = DetailBack({ passive: true, onClick: () => {} }, null);
+  assert.equal(backTree.type, 'button', 'passive DetailBack renders a lean native button directly');
+  assert.equal(backTree.props.tabIndex, -1);
+  assert.equal(backTree.props['aria-hidden'], 'true');
+
+  const { default: DetailHeader } = load('components/DetailHeader.tsx', {
+    react: zeroHookReact,
+    'react/jsx-runtime': jsxRuntime,
+    'next/link': { default: 'Link' },
+    '@/components/Skeleton': { default: 'Skeleton' },
+    '@/components/icons/SvgIcon': svgIconStub,
+    '@/lib/icons': { ICON: { dense: 16 } },
+    '@/lib/format': {
+      formatBytes: (n) => `${n}B`,
+      formatCompactDateTime: () => '08/20',
+      formatDate: () => '2026/08/20',
+      formatDateTime: () => '2026/08/20 12:00',
+    },
+    '@/lib/imageDescription': { describeImage: () => 'desc' },
+    '@/lib/mediaSize': { imageFormatOf: () => 'PNG' },
+    '@/lib/hooks': { useNow: forbidHook },
+    '@/lib/utils': { cn: (...parts) => parts.filter(Boolean).join(' ') },
+    '@/components/Tooltip': { OptionalTooltip: 'OptionalTooltip' },
+  });
+  const headerTree = DetailHeader({
+    image: { id: 1, width: 800, height: 600, uploader: 'Twilight', uploader_id: 2, created_at: '2026-08-20T00:00:00Z' },
+    layout: 'stage',
+    referenceNow: Date.now(),
+  });
+  assert.equal(typeof headerTree.type, 'function');
+  const renderedHeader = headerTree.type(headerTree.props);
+  assert.equal(renderedHeader.props['data-image-detail-reveal'], 'header');
+
+  const { default: DetailActions } = load('components/detail/DetailActions.tsx', {
+    react: zeroHookReact,
+    'react/jsx-runtime': jsxRuntime,
+    '@/components/Button': { default: 'Button' },
+    '@/components/buttonStyles': { buttonClasses: () => 'primary-btn' },
+    '@/components/IconButton': { default: 'IconButton', iconButtonClasses: () => 'icon-btn' },
+    '@/components/Tooltip': { useTooltip: forbidHook },
+    '@/components/icons/DownloadGlyph': { DownloadGlyph: 'DownloadGlyph' },
+    '@/components/icons/SvgIcon': svgIconStub,
+    '@/lib/hero/runtime': {
+      getImageHeroRuntime: () => ({ phase: 'opening.flight' }),
+      subscribeImageHeroRuntime: () => () => {},
+    },
+    '@/lib/utils': { cn: (...parts) => parts.filter(Boolean).join(' ') },
+  });
+  const actionsTree = DetailActions({ passive: true, canTranslate: true });
+  const renderedActions = actionsTree.type(actionsTree.props);
+  assert.equal(renderedActions.props['data-image-detail-actions'], true);
+  assert.equal(renderedActions.props.inert, true);
+  assert.equal(hookCalls, 0, 'zero hooks called across passive Stage chrome');
+});

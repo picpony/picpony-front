@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  Activity,
   startTransition,
   useCallback,
   useEffect,
@@ -12,67 +11,37 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
 import dynamic from 'next/dynamic';
 import { useParams, useRouter } from 'next/navigation';
 import { useOffline } from 'next/offline';
-import { MdChevronLeft, MdChevronRight, MdIosShare, MdLink, MdSend } from 'react-icons/md';
 import type { PicLightboxSlide } from '@/components/PicLightbox';
-import { useAuthModal } from '@/components/AuthModal';
 import Button from '@/components/Button';
-import CommentSection, { type ReplyTarget } from '@/components/CommentSection';
 import DetailBack from '@/components/DetailBack';
 import DetailHeader from '@/components/DetailHeader';
 import DetailImage from '@/components/DetailImage';
 import DetailVideo from '@/components/DetailVideo';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
-import FollowHeight from '@/components/FollowHeight';
 import IconButton from '@/components/IconButton';
-import Menu, { type MenuAction } from '@/components/Menu';
 import PageBack from '@/components/PageBack';
 import ScrollArea from '@/components/ScrollArea';
-import { useShareToContact } from '@/components/ShareToContactDialog';
 import Skeleton from '@/components/Skeleton';
 import { MediaLoadingPlaceholder } from '@/components/LoadingIndicator';
-import TagInfoModal from '@/components/TagInfoModal';
-import TagList, {
-  BATCH_SIZES,
-  groupTags,
-  visibleTagsOf,
-  type TagSection,
-  type VisibleTagLimits,
-} from '@/components/TagList';
 import { showToast } from '@/components/Toast';
 import DetailActions from '@/components/detail/DetailActions';
+import DetailActionsBar from '@/components/detail/DetailActionsBar';
+import DetailBodyTail from '@/components/detail/DetailBodyTail';
 import DetailTagSkeleton from '@/components/detail/DetailTagSections';
-import DetailDescription from '@/components/detail/DetailDescription';
-import DetailSources from '@/components/detail/DetailSources';
 import DetailVotes from '@/components/detail/DetailVotes';
 import ImageTranslationStatus from '@/components/detail/ImageTranslationStatus';
-import ReportDialog from '@/components/detail/ReportDialog';
-import { playDetailArrival } from '@/components/detail/detailArrival';
+import { MdChevronLeft, MdChevronRight } from '@/components/icons/common';
+import { warmMarkdownDocument } from '@/components/MarkdownRenderer';
 import { apiErrorMessage, isNotFound, isRetryable } from '@/lib/api/errors';
-import { shareThumbUrl } from '@/lib/api/messages';
-import { addBrowsingHistory, reportImage } from '@/lib/api/picpony';
-import { addPrivacyFave } from '@/lib/api/favorites';
-import { getBrowsingSettings } from '@/lib/api/client';
-import { favoritesHref, goesToPrivacySpace, resolveDefaultFolder, type DefaultFolder } from '@/lib/favorites';
-import { favouriteImage, favouritesChanged, restoreFavourite, unfavouriteImage } from '@/lib/favoritesActions';
-import {
-  addPrivacyPictures,
-  isInPrivacySpace,
-  removeFromPrivacy,
-  restoreToPrivacy,
-  usePrivacyFaved,
-} from '@/lib/favoritesPrivacy';
-import { useSyncedSetting } from '@/lib/settingsSync';
-import FolderPicker from '@/components/favorites/FolderPicker';
-import { createShareLink } from '@/lib/api/share';
+import { addBrowsingHistory } from '@/lib/api/picpony';
 import { useBackOrParent } from '@/lib/backNavigation';
-import { LS_KEYS } from '@/lib/constants';
-import { plainTextOf } from '@/lib/derpiMarkup';
 import {
   detailStillPreview,
   mediaFacts,
@@ -87,7 +56,6 @@ import { downloadOriginal } from '@/lib/download';
 import { describeImage } from '@/lib/imageDescription';
 import { microImageSource } from '@/lib/mediaSize';
 import { useDetailImageSize, useDetailVideoSize } from '@/lib/mediaSizeStore';
-import { sourceLinksOf } from '@/lib/imageSources';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
 import { useDetailStep } from '@/lib/hero/useDetailStep';
 import { findDetailOriginLink, opensFromDetailOrigin, playDetailEntrance } from '@/lib/detailTransit';
@@ -97,8 +65,8 @@ import {
   getImageHeroOrigin,
   getImageHeroRuntime,
   interruptImageHero,
-  isImageHeroDetailDataPublishable,
   isImageHeroDetailBodyPublishable,
+  isImageHeroDetailDataPublishable,
   isImageHeroPublicationQuiet,
   leaveImageHeroOrphanLadder,
   markImageHeroRoutePreviewPaintable,
@@ -111,22 +79,16 @@ import {
   updateImageHeroRouteTarget,
 } from '@/lib/hero';
 import { heroProbeMark } from '@/lib/hero/probe';
-import { readToken, useEscapeBack, useHashEntityId, useSession, useStoredBoolean } from '@/lib/hooks';
-import { ICON } from '@/lib/icons';
+import { useEscapeBack, useHashEntityId, useSession } from '@/lib/hooks';
 import { isImeEvent } from '@/lib/ime';
 import { useMounted, useOverlayLayer } from '@/lib/overlay';
-import { buildVideoSources, supportsWebmVideo } from '@/lib/videoFormat';
-import { SKIP, useResource } from '@/lib/resource';
-import { faveFolders, faveIds as faveIdsResource, translateSwitch } from '@/lib/resources';
-import { warmMarkdownDocument } from '@/components/MarkdownRenderer';
-import { scrollAppToElement } from '@/lib/scrollTo';
-import { loadTagCounts } from '@/lib/tagCounts';
-import { loadTagTranslations, peekTagTranslations, rememberTagTranslations } from '@/lib/tagTranslations';
-import { prefetchImageComments } from '@/lib/imageComments';
+import { translateSwitch } from '@/lib/resources';
+import { useSyncedSetting } from '@/lib/settingsSync';
+import { rememberTagTranslations } from '@/lib/tagTranslations';
 import { useImageTranslation } from '@/lib/translation';
-import { useIconToss } from '@/lib/useIconToss';
-import type { DetailSeed, ImagePreview, PonyImage } from '@/lib/types/image';
-import { cn, copyText } from '@/lib/utils';
+import type { DetailSeed } from '@/lib/types/image';
+import { cn, runWhenIdle } from '@/lib/utils';
+import { buildVideoSources, supportsWebmVideo } from '@/lib/videoFormat';
 
 /* The whole lightbox — core, plugins and stylesheet — behind one boundary (see `PicLightbox`).
    `loading` keeps the first open from suspending to the route's boundary, which would replace
@@ -145,10 +107,17 @@ export function warmDetailDeferredCode() {
   return warmMarkdownDocument();
 }
 
-/** Fetched on intent — a pointer arriving on the picture, a press, focus reaching its zoom control. */
+let lightboxWarmed = false;
+
+/** Fetched on deliberate non-touch intent — mouse press, deliberate pointer movement, or focus. */
 function warmLightbox() {
+  if (lightboxWarmed) return;
+  lightboxWarmed = true;
   void import('@/components/PicLightbox');
 }
+
+const LIGHTBOX_HOVER_MOVE_PX = 4;
+const LIGHTBOX_IDLE_WARM_MS = 400;
 
 type PicDetailProps = {
   presentation?: 'page' | 'overlay';
@@ -166,8 +135,6 @@ function getServerDetail() {
 function readHeroSessionId() {
   return getImageHeroRuntime().sessionId;
 }
-
-const EMPTY_SOURCES: readonly string[] = [];
 
 function subscribeTranslateSwitch(listener: () => void) {
   return translateSwitch.subscribe({}, listener);
@@ -187,223 +154,6 @@ function serverTranslateSwitch() {
  * still the landing target and measures exactly the box.
  */
 const MEDIA_FILL: CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%' };
-
-const INITIAL_TAG_LIMIT = 24;
-const INITIAL_RELATION_TAG_LIMIT = 16;
-
-/** How long 显示更多 waits for the next batch's names before revealing it anyway. */
-const SHOW_MORE_WAIT_MS = 1200;
-
-const initialTagLimits = (imageId: number): VisibleTagLimits => ({
-  imageId,
-  artists: INITIAL_RELATION_TAG_LIMIT,
-  ocs: INITIAL_RELATION_TAG_LIMIT,
-  regular: INITIAL_TAG_LIMIT,
-});
-
-interface TagData {
-  imageId: number;
-  translations: Record<string, string | null>;
-  counts: Record<string, number | null>;
-}
-
-const isRegularTag = (tag: string) => !tag.startsWith('artist:') && !tag.startsWith('oc:');
-
-/**
- * The next batch's glossary names and counts, fetched before the batch is revealed — so its chips
- * appear with the names they keep instead of English words that change width a moment later.
- * Bounded: past `SHOW_MORE_WAIT_MS` the batch shows with what has arrived.
- */
-function prepareTagBatch(
-  tags: string[],
-  { translations, counts }: { translations: boolean; counts: boolean },
-): Promise<Omit<TagData, 'imageId'>> {
-  const out: Omit<TagData, 'imageId'> = { translations: {}, counts: {} };
-  const work: Promise<unknown>[] = [];
-  if (translations && tags.length > 0) {
-    work.push(loadTagTranslations(tags, (part) => Object.assign(out.translations, part)));
-  }
-  const regular = tags.filter(isRegularTag);
-  if (counts && regular.length > 0) work.push(loadTagCounts(regular, (part) => Object.assign(out.counts, part)));
-  const cap = new Promise<void>((resolve) => setTimeout(resolve, SHOW_MORE_WAIT_MS));
-  return Promise.race([
-    Promise.all(work).then(
-      () => undefined,
-      () => undefined,
-    ),
-    cap,
-  ]).then(() => out);
-}
-
-// ---------------------------------------------------------------------------
-// Sharing — the original front end's contract, through B3's `lib/api/share.ts`
-// ---------------------------------------------------------------------------
-
-/** Short links made this page life, per picture: a second copy does not store a second row. */
-const shareLinks = new Map<number, string>();
-
-const shareTitle = (id: number) => `PicPony 图片 #${id}`;
-
-/** The link preview's line: the description's first words, else an invitation. */
-function shareDescription(description: string | null | undefined): string {
-  const text = plainTextOf(description).replace(/\s+/g, ' ').trim();
-  if (!text) return '点击查看图片详情';
-  const chars = Array.from(text);
-  return chars.length > 40 ? `${chars.slice(0, 40).join('')}…` : text;
-}
-
-/** The short link for the picture (the long one when the backend cannot make one). */
-async function imageShareLink(image: ImagePreview, token: string | null): Promise<string> {
-  const cached = shareLinks.get(image.id);
-  if (cached) return cached;
-  const link = await createShareLink(
-    {
-      targetUrl: new URL(`/pic/${image.id}`, window.location.origin).href,
-      title: shareTitle(image.id),
-      desc: shareDescription(image.description),
-      imageId: image.id,
-    },
-    { token },
-  );
-  if (link.short) shareLinks.set(image.id, link.url);
-  return link.url;
-}
-
-async function copyLink(url: string): Promise<boolean> {
-  if (!(await copyText(url))) return false;
-  showToast('已复制分享链接', 'success');
-  return true;
-}
-
-/**
- * 复制链接. The link is made over the network first, and some browsers only allow a clipboard
- * write inside the gesture that asked for it — by the time the link exists that gesture can be
- * spent, so a copy that fails is offered again as a tap (B3's search share does the same).
- */
-async function copyImageLink(image: ImagePreview, token: string | null): Promise<void> {
-  const url = await imageShareLink(image, token);
-  if (await copyLink(url)) return;
-  showToast('已生成分享链接', 'info', {
-    action: {
-      label: '复制',
-      onClick: () => {
-        void copyLink(url).then((copied) => {
-          if (!copied) showToast('复制失败，请检查剪贴板权限', 'error');
-        });
-      },
-    },
-  });
-}
-
-/** 分享到其他应用: the system share sheet, with the same link and words. */
-async function shareImageNatively(image: ImagePreview, token: string | null): Promise<void> {
-  const url = await imageShareLink(image, token);
-  const data: ShareData = {
-    title: shareTitle(image.id),
-    text: shareDescription(image.description),
-    url,
-  };
-  const open = () =>
-    navigator.share(data).then(
-      () => {},
-      (error: unknown) => {
-        const name = error instanceof DOMException ? error.name : '';
-        /* The reader closed the sheet: nothing to say. */
-        if (name === 'AbortError') return;
-        /* The gesture was spent waiting for the link: offer the sheet again, from a fresh tap. */
-        if (name === 'NotAllowedError') {
-          showToast('已生成分享链接', 'info', {
-            action: { label: '分享', onClick: () => void open() },
-          });
-          return;
-        }
-        void copyImageLink(image, token);
-      },
-    );
-  await open();
-}
-
-// ---------------------------------------------------------------------------
-// The picture's actions, at module scope (the React Compiler lowers no `finally` in a component)
-// ---------------------------------------------------------------------------
-
-type Outcome = { ok: true } | { ok: false; message: string };
-type FavePress =
-  | { ok: true; kind: 'faved'; folderName: string }
-  | { ok: true; kind: 'unfaved'; previous: number[] }
-  | { ok: true; kind: 'privacy' }
-  | { ok: true; kind: 'privacy-removed' }
-  | { ok: true; kind: 'picker' }
-  | { ok: false; message: string };
-
-/**
- * One press on 收藏, in the original front end's order (`handleFaveClick`): a picture not yet
- * favourited that the auto-privacy rule claims goes to the privacy space instead; then, with
- * 一键收藏 off, the press opens the folder picker; otherwise it toggles — into the default
- * folder, or out of favourites altogether (`fave: false`, which cannot add; 撤销 puts it back).
- *
- * It starts from the shared complete index (`faveIds`), even when the press beats the screen's
- * first read: a cold key must not be written as a one-item list. Every cache that knows the
- * picture's state is corrected or re-read by `lib/favoritesActions.ts`.
- */
-async function sendFavePress(
-  token: string,
-  image: PonyImage,
-  choice: { oneTap: boolean; defaultFolder: DefaultFolder; autoPrivacy: boolean },
-): Promise<FavePress> {
-  try {
-    const index = await faveIdsResource.read({ token });
-    if (readToken() !== token) return { ok: false, message: '登录状态已改变，请重新操作' };
-    const faved = index.ids.includes(image.id);
-    /* Favourited into the privacy space (by the auto-privacy rule, or from the space itself): the
-       star is lit, so a press takes it out again — never a second copy sent in. */
-    if (!faved && isInPrivacySpace(token, image.id)) {
-      const { failed } = await removeFromPrivacy(token, [image.id]);
-      if (failed[0]) throw failed[0].error;
-      return { ok: true, kind: 'privacy-removed' };
-    }
-    const contentFilter = getBrowsingSettings().contentFilter;
-    if (
-      goesToPrivacySpace({
-        alreadyFaved: faved,
-        autoPrivacy: choice.autoPrivacy,
-        contentFilter,
-        tags: image.tags,
-      })
-    ) {
-      await addPrivacyFave(token, image);
-      if (readToken() === token) {
-        addPrivacyPictures(token, [image]);
-        favouritesChanged(token);
-      }
-      return { ok: true, kind: 'privacy' };
-    }
-    if (!choice.oneTap) return { ok: true, kind: 'picker' };
-    if (faved) {
-      const { previous } = await unfavouriteImage(token, image.id);
-      return { ok: true, kind: 'unfaved', previous };
-    }
-    /* A chosen folder that has since gone falls back to the main folder, as the list says. */
-    let target = choice.defaultFolder;
-    if (target.id > 0) {
-      const list = faveFolders.peek({ token }).data ?? (await faveFolders.read({ token }).catch(() => null));
-      if (list) target = resolveDefaultFolder(list.folders, target);
-    }
-    await favouriteImage(token, image.id, target.id);
-    return { ok: true, kind: 'faved', folderName: target.name };
-  } catch (error) {
-    return { ok: false, message: apiErrorMessage(error, '收藏失败') };
-  }
-}
-
-async function sendReport(token: string, imageId: number, reason: string): Promise<Outcome> {
-  try {
-    await reportImage(token, imageId, reason);
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, message: apiErrorMessage(error, '举报提交失败') };
-  }
-}
 
 // ---------------------------------------------------------------------------
 // The loading placeholder, shared with the route's streaming fallback
@@ -484,7 +234,6 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const targetCommentId = useHashEntityId('comment-', routePathname);
   const [steppedForRoute, setSteppedForRoute] = useState<number | null>(null);
   const router = useRouter();
-  const { openAuth } = useAuthModal();
   const session = useSession();
   const overlayRef = useRef<HTMLElement>(null);
   const overlayScrollerRef = useRef<HTMLDivElement>(null);
@@ -570,7 +319,17 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const [deferredBodyId, setDeferredBodyId] = useState<number | null>(() =>
     heroSeed || (presentation === 'overlay' && opensFromDetailOrigin(imageId)) ? null : imageId,
   );
-  const [visibleTags, setVisibleTags] = useState<VisibleTagLimits>(() => initialTagLimits(imageId));
+  /* Stepping to a neighbour with a cached/full row while already settled (`deferredBodyId !== null`)
+     keeps `deferredBodyReady` continuously true, avoiding a skeleton shimmer mount/unmount flash
+     inside `commitSwap`. Opening flights start with `deferredBodyId === null` and wait for settle. */
+  const steppedWhileSettled =
+    deferredBodyId !== null &&
+    deferredBodyId !== imageId &&
+    record !== null &&
+    isImageHeroDetailDataPublishable(imageId) &&
+    isImageHeroDetailBodyPublishable();
+  if (steppedWhileSettled) setDeferredBodyId(imageId);
+
   /* Keyed by image id, like `finalReadyId`: the route is reused across detail↔detail
      navigations, so a per-image answer must not outlive its image. */
   const [previewFailedId, setPreviewFailedId] = useState<number | null>(null);
@@ -585,8 +344,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     heroSeed?.image.id === imageId && heroSeed.createdAt !== revealedHeroSeedAt && !previewFailed,
   );
   const finalReady = finalReadyId === imageId;
-  const deferredBodyReady = deferredBodyId === imageId;
-  const visibleTagLimits = visibleTags.imageId === imageId ? visibleTags : initialTagLimits(imageId);
+  const deferredBodyReady = deferredBodyId === imageId || steppedWhileSettled;
 
   /* What the screen is: the picture, a picture that does not exist, a read that failed, or the
      read still on its way. A deleted picture is not an outage — it gets no 重试. */
@@ -598,82 +356,17 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   /* Offline, a record still on its way is not "loading" — nothing will arrive until the network
      does, so its placeholders give way to saying so, and the read runs again on reconnect. */
   const offline = useOffline();
-  // Prerender the below-fold tail without effects or layout during the flight.
-  const bodyPrerender = !deferredBodyReady && heroSeed?.image.id === imageId && image !== null && !offline;
   const recordPending = record === null && recordError === null && !offline;
-  // Keep the first layout of tag values and the tail in separate frames.
-  const [bodyTailReady, setBodyTailReady] = useState(deferredBodyReady);
-  /* Reset during render, the shell's own pattern: a `setState` in the effect below lints as a
-     cascading render, and the tail must be gone in the commit that hides the body. */
-  if (!deferredBodyReady && bodyTailReady) setBodyTailReady(false);
-  useEffect(() => {
-    if (!deferredBodyReady) return;
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setBodyTailReady(true));
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [deferredBodyReady, imageId]);
 
-  const favesRead = useResource(faveIdsResource, deferredBodyReady && session.token ? { token: session.token } : SKIP);
-  /* In the privacy space counts: the auto-privacy rule sends an explicit picture there rather than
-     to a folder, and the star went on reading 未收藏 after it. */
-  const privacyFaved = usePrivacyFaved(session.token, imageId);
-  const isFaved = (favesRead.data?.ids.includes(imageId) ?? false) || privacyFaved;
-  const { ref: faveButtonRef, toss: tossFaveIcon } = useIconToss(imageId);
-  const [favePending, setFavePending] = useState<{ imageId: number; token: string } | null>(null);
-  /* The picture whose star the user pressed on: the fill plays for that press only. Keyed on the
-     picture, so walking to a neighbour that is already a favourite does not replay it, and the
-     star lighting up because the favourites list arrived after the detail did is not a press. */
-  const [faveFillFor, setFaveFillFor] = useState<number | null>(null);
-  const faveBusy = favePending?.imageId === imageId && favePending.token === session.token;
-  const oneTapFave = useSyncedSetting('defaultFaveToMain');
-  const defaultFolder = useSyncedSetting('defaultFaveFolder');
-  const autoPrivacy = useSyncedSetting('autoPrivacyFaves');
-  const showPrivacySpace = useSyncedSetting('showPrivacyFaves');
   const mobilePullDismiss = useSyncedSetting('detailMobilePullDismiss');
   const mobileSwipeStep = useSyncedSetting('detailMobileSwipeStep');
-  /* 收藏到…, per picture: stepping to the next one closes it. */
-  const [pickerFor, setPickerFor] = useState<number | null>(null);
-  const pickerOpen = pickerFor === imageId && session.token !== null;
-  const [pickerLatchedId, setPickerLatchedId] = useState<number | null>(null);
-  if (pickerOpen && pickerLatchedId !== imageId) setPickerLatchedId(imageId);
-
-  const [shareMenu, setShareMenu] = useState<{ imageId: number; native: boolean } | null>(null);
-  const shareOpen = shareMenu?.imageId === imageId;
-  const [shareMenuLatched, setShareMenuLatched] = useState(false);
-  if (shareOpen && !shareMenuLatched) setShareMenuLatched(true);
-  const [sharingId, setSharingId] = useState<number | null>(null);
-  const shareButtonRef = useRef<HTMLButtonElement>(null);
-  const { share: shareToContact, shareDialog } = useShareToContact();
-
-  /* The report's words are kept per picture for the life of the view: a failed submit, a sign-in
-     asked for mid-sentence, a dialog closed and opened again — none of them loses them. */
-  const [report, setReport] = useState<{ imageId: number; open: boolean; reason: string }>({
-    imageId,
-    open: false,
-    reason: '',
-  });
-  const reportState = report.imageId === imageId ? report : { imageId, open: false, reason: '' };
-  const [reportLatched, setReportLatched] = useState(false);
-  if (reportState.open && !reportLatched) setReportLatched(true);
-  const [reportBusy, setReportBusy] = useState(false);
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
-
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
-  const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const [tagModalLatched, setTagModalLatched] = useState(false);
-  if (selectedTag !== null && !tagModalLatched) setTagModalLatched(true);
-  const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
-  /* The route used to remount for every picture, so its per-picture state reset itself. A step
-     keeps it mounted: what belongs to one picture resets when the picture changes (the rest is
-     keyed by image id already). */
-  const [stateImageId, setStateImageId] = useState(imageId);
-  if (stateImageId !== imageId) {
-    setStateImageId(imageId);
-    setReplyTo(null);
-    setSelectedTag(null);
-  }
-  const composerRef = useRef<HTMLDivElement>(null);
+  const [actionsLayered, setActionsLayered] = useState(false);
+  const [tailLayered, setTailLayered] = useState(false);
+  const [replyActive, setReplyActive] = useState(false);
+  const cancelReplyRef = useRef<(() => boolean) | null>(null);
+
   const overlayContentRef = useRef<HTMLDivElement>(null);
   const overlayAnchorRef = useRef<HTMLDivElement>(null);
   const overlayFixedAnchorRef = useRef<HTMLDivElement>(null);
@@ -806,99 +499,6 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     if (seedTranslations) rememberTagTranslations(seedTranslations);
   }, [seedTranslations]);
 
-  // ---- Tags: glossary names and counts ----
-  const showTagCounts = useStoredBoolean(LS_KEYS.showTagCounts);
-  const showChineseTags = useStoredBoolean(LS_KEYS.showChineseTags, true);
-  const tags = image?.tags;
-  /* What is known when the list first renders is simply there: a direct load's names came with
-     the document, an overlay's from the browser's cache (the overlay is never a hydrating pass,
-     so reading the cache here cannot disagree with server HTML). The rest arrive below. */
-  const [tagData, setTagData] = useState<TagData>(() => ({
-    imageId,
-    translations: presentation === 'overlay' ? peekTagTranslations(tags ?? []) : { ...(seedTranslations ?? {}) },
-    counts: {},
-  }));
-  const currentTagData =
-    tagData.imageId === imageId ? tagData : { imageId, translations: peekTagTranslations(tags ?? []), counts: {} };
-  if (tagData.imageId !== imageId) setTagData(currentTagData);
-  const [preparing, setPreparing] = useState<{ imageId: number; section: TagSection } | null>(null);
-
-  const limitArtists = visibleTagLimits.artists;
-  const limitOcs = visibleTagLimits.ocs;
-  const limitRegular = visibleTagLimits.regular;
-  useEffect(() => {
-    if (!tags?.length || (!showChineseTags && !showTagCounts)) return;
-    const visible = visibleTagsOf(groupTags(tags), {
-      imageId,
-      artists: limitArtists,
-      ocs: limitOcs,
-      regular: limitRegular,
-    });
-    let cancelled = false;
-    let pending: Omit<TagData, 'imageId'> | null = null;
-    let cancelPublish: (() => void) | null = null;
-    /* Requested as soon as the tags are known — the flight's window included — but written to
-       state only once the flight has landed: this is the largest tree on screen. */
-    const collect = (kind: 'translations' | 'counts', part: Record<string, string | number | null>) => {
-      if (cancelled) return;
-      if (!pending) pending = { translations: {}, counts: {} };
-      Object.assign(pending[kind], part);
-      if (cancelPublish) return;
-      cancelPublish = publishWhenHeroSettled(
-        () => {
-          cancelPublish = null;
-          const next = pending;
-          pending = null;
-          if (cancelled || !next) return;
-          setTagData((state) =>
-            state.imageId !== imageId
-              ? state
-              : {
-                  imageId,
-                  translations: Object.keys(next.translations).length
-                    ? { ...state.translations, ...next.translations }
-                    : state.translations,
-                  counts: Object.keys(next.counts).length ? { ...state.counts, ...next.counts } : state.counts,
-                },
-          );
-        },
-        { idle: false, canPublish: () => isImageHeroDetailDataPublishable(imageId) },
-      );
-    };
-    if (showChineseTags) void loadTagTranslations(visible, (part) => collect('translations', part));
-    const regular = visible.filter(isRegularTag);
-    if (showTagCounts && regular.length > 0) void loadTagCounts(regular, (part) => collect('counts', part));
-    return () => {
-      cancelled = true;
-      cancelPublish?.();
-    };
-  }, [imageId, limitArtists, limitOcs, limitRegular, showChineseTags, showTagCounts, tags]);
-
-  /* 显示更多: the batch's names first, then the batch — its chips appear once, as they stay. */
-  const handleShowMore = (section: TagSection) => {
-    if (!tags?.length || preparing?.imageId === imageId) return;
-    const limits = visibleTagLimits;
-    const next: VisibleTagLimits = { ...limits, [section]: limits[section] + BATCH_SIZES[section] };
-    const groups = groupTags(tags);
-    const shown = new Set(visibleTagsOf(groups, limits));
-    const added = visibleTagsOf(groups, next).filter((tag) => !shown.has(tag));
-    const targetId = imageId;
-    setPreparing({ imageId: targetId, section });
-    void prepareTagBatch(added, { translations: showChineseTags, counts: showTagCounts }).then((data) => {
-      setPreparing((current) => (current?.imageId === targetId ? null : current));
-      setTagData((state) =>
-        state.imageId !== targetId
-          ? state
-          : {
-              imageId: targetId,
-              translations: { ...state.translations, ...data.translations },
-              counts: { ...state.counts, ...data.counts },
-            },
-      );
-      setVisibleTags(next);
-    });
-  };
-
   // ---- The record, and the body under the picture ----
   /* The read starts (or joins the one a hover started) on the first render; a failure lands in
      the record cache's error slot, which the screen reads. Not re-run on the answer: after a
@@ -923,6 +523,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   // Only values and rich content wait for the flight. Fixed chrome stays visible throughout;
   // see docs/hero.md#data-and-handoff. A transition lets fresh input preempt tag layout.
   useEffect(() => {
+    if (deferredBodyId === imageId) return;
     return publishWhenHeroSettled(
       () => {
         heroProbeMark('hx:t:body-publish');
@@ -936,38 +537,81 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
         },
       },
     );
-  }, [imageId]);
+  }, [deferredBodyId, imageId]);
 
-  /* The thread under the picture, read once the body is out rather than when the reader scrolls
-     to it (`prefetchImageComments`). Not for a picture that does not exist. */
-  useEffect(() => {
-    if (!deferredBodyReady || offline || notFound) return;
-    prefetchImageComments(imageId);
-  }, [deferredBodyReady, imageId, notFound, offline]);
+  // ---- Lightbox & gated warmup ----
+  const pointerEnterPosRef = useRef<{ x: number; y: number } | null>(null);
+  const cancelLightboxWarmRef = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      cancelLightboxWarmRef.current?.();
+      cancelLightboxWarmRef.current = null;
+    },
+    [],
+  );
 
-  // Fade newly published tail blocks in place. Tag rows instead use FollowHeight to move the
-  // content below them; neither restarts the fixed chrome's entrance or the picture's flight.
-  const hasBodyContent = !(record === null && offline) && bodyError === null && (deferredBodyReady || bodyPrerender);
-  const bodyContentRef = useRef<HTMLDivElement>(null);
-  const bodySeenRef = useRef<{
-    imageId: number;
-    visible: boolean;
-    blocks: WeakSet<Element>;
-  } | null>(null);
-  useLayoutEffect(() => {
-    const root = bodyContentRef.current;
-    const previous = bodySeenRef.current;
-    const blocks = root ? [...root.children] : [];
-    const visible = bodyTailReady && root !== null;
-    bodySeenRef.current = { imageId, visible, blocks: new WeakSet(blocks) };
-    if (!visible || !previous || previous.imageId !== imageId || isStepping()) return;
-    const fresh = previous.visible ? blocks.filter((block) => !previous.blocks.has(block)) : blocks;
-    if (fresh.length > 0) playDetailArrival(fresh);
-  }, [bodyTailReady, hasBodyContent, imageId, isStepping]);
+  const canWarmLightbox = useCallback(
+    () =>
+      !lightboxWarmed &&
+      isImageHeroPublicationQuiet() &&
+      !isStepping() &&
+      (typeof document === 'undefined' || !document.documentElement.hasAttribute('data-image-hero-dismiss-gesture')),
+    [isStepping],
+  );
 
-  // ---- Lightbox ----
+  const handleMediaPointerEnter = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch' || lightboxWarmed) return;
+    /* Record entry coordinates without warming immediately: a stationary cursor left over the
+       viewport during a desktop open fires synthetic `pointerenter` right on `detail-idle`. */
+    pointerEnterPosRef.current = { x: event.clientX, y: event.clientY };
+  }, []);
+
+  const handleMediaPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === 'touch' || lightboxWarmed || cancelLightboxWarmRef.current) return;
+      const origin = pointerEnterPosRef.current;
+      if (!origin) {
+        pointerEnterPosRef.current = { x: event.clientX, y: event.clientY };
+        return;
+      }
+      if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) < LIGHTBOX_HOVER_MOVE_PX) return;
+      if (!canWarmLightbox()) return;
+      cancelLightboxWarmRef.current = runWhenIdle(() => {
+        cancelLightboxWarmRef.current = null;
+        if (canWarmLightbox()) warmLightbox();
+      }, LIGHTBOX_IDLE_WARM_MS);
+    },
+    [canWarmLightbox],
+  );
+
+  const handleMediaPointerLeave = useCallback(() => {
+    pointerEnterPosRef.current = null;
+    cancelLightboxWarmRef.current?.();
+    cancelLightboxWarmRef.current = null;
+  }, []);
+
+  const handleMediaPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      /* Never evaluate the 53 KB lightbox chunk on touch pointerdown (which starts pull-to-dismiss
+         and swipe-step gestures) or while a Hero/step transition is active. */
+      if (event.pointerType === 'touch' || !canWarmLightbox()) return;
+      cancelLightboxWarmRef.current?.();
+      cancelLightboxWarmRef.current = null;
+      warmLightbox();
+    },
+    [canWarmLightbox],
+  );
+
+  const handleMediaFocus = useCallback(() => {
+    if (!canWarmLightbox()) return;
+    cancelLightboxWarmRef.current?.();
+    cancelLightboxWarmRef.current = null;
+    warmLightbox();
+  }, [canWarmLightbox]);
+
   const handleOpenLightbox = useCallback(() => {
     if (!isImageHeroPublicationQuiet()) return;
+    warmLightbox();
     setIsLightboxOpen(true);
   }, []);
 
@@ -1023,8 +667,8 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   useOverlayLayer(presentation === 'overlay' && !isLightboxOpen, overlayRef, {
     containFocus: false,
     onClose: () => {
-      if (replyTo) setReplyTo(null);
-      else handleBackToGallery();
+      if (cancelReplyRef.current?.()) return;
+      handleBackToGallery();
     },
     /* The card of the picture on screen, in the active pane (a profile keeps uploads and
        favourites both mounted, and the same picture can be in each). A card still on a page
@@ -1058,7 +702,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   // Stable dismiss bind: rebinding on isLoading/modal state disposed the gesture
   // mid-pull and made pull-to-dismiss feel random.
   const dismissCanStartRef = useRef<() => boolean>(() => true);
-  const layered = isLightboxOpen || selectedTag !== null || reportState.open || shareOpen;
+  const layered = isLightboxOpen || actionsLayered || tailLayered;
 
   useLayoutEffect(() => {
     stepBlockedRef.current = () => layered;
@@ -1074,24 +718,17 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
 
   /* Escape leaves the screen — unless something is layered over it, which owns the key and
      closes itself first; a reply in progress is dropped before the screen is left. */
-  useEscapeBack(handleBackToGallery, !layered && !replyTo);
+  useEscapeBack(handleBackToGallery, !layered && !replyActive);
   useEffect(() => {
-    if (!replyTo || layered) return;
+    if (!replyActive || layered) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !isImeEvent(event)) setReplyTo(null);
+      if (event.key === 'Escape' && !event.defaultPrevented && !isImeEvent(event)) {
+        cancelReplyRef.current?.();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [layered, replyTo]);
-
-  // ---- Comments ----
-  const handleReply = (target: ReplyTarget) => {
-    setReplyTo(target);
-    /* The overlay presentation scrolls its own container, not the app scroller. */
-    scrollAppToElement(composerRef.current, {
-      scroller: presentation === 'page' ? undefined : overlayScrollerRef.current,
-    });
-  };
+  }, [layered, replyActive]);
 
   // ---- The one-click image translation (decision 15) ----
   const mounted = useMounted();
@@ -1102,14 +739,6 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   /* The service keys its cache on the original's canonical URL. */
   const translationSource = facts && !facts.isVideo && image?.view_url ? image.view_url : null;
   const translationEnabled = useSyncExternalStore(subscribeTranslateSwitch, readTranslateSwitch, serverTranslateSwitch);
-  const detailSources = useMemo(() => (image ? sourceLinksOf(image) : EMPTY_SOURCES), [image]);
-  const infoReady = bodyTailReady && !recordPending;
-  const infoLayoutKey = useMemo(() => {
-    if (!infoReady) return 'pending';
-    let key = image?.description ?? '';
-    for (let i = 0; i < detailSources.length; i += 1) key += `\0${detailSources[i]}`;
-    return key;
-  }, [detailSources, image?.description, infoReady]);
   const translateOff = translationEnabled === false;
   const [checkingSwitchId, setCheckingSwitchId] = useState<number | null>(null);
   const imageTranslation = useImageTranslation(translateOff ? null : translationSource, {
@@ -1148,99 +777,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     );
   };
 
-  // ---- Actions ----
-  const handleToggleFave = () => {
-    const token = readToken();
-    if (!token) {
-      openAuth('login');
-      return;
-    }
-    if (!image || faveBusy) return;
-    /* The full record when it has landed — the privacy space stores it whole — else the row. */
-    const target = (record ?? image) as PonyImage;
-    const targetId = target.id;
-    /* A press on a lit star unfavourites: with 一键收藏 on, or when the picture is only in the
-       privacy space, which a press takes it out of whatever that setting says. */
-    const privacyOnly = privacyFaved && !(favesRead.data?.ids.includes(targetId) ?? false);
-    const cancelToss = isFaved && (oneTapFave || privacyOnly) ? tossFaveIcon() : undefined;
-    /* Cleared on an un-fave, so a failed one putting the star back is not a press. */
-    setFaveFillFor(isFaved ? null : targetId);
-    setFavePending({ imageId: targetId, token });
-    void sendFavePress(token, target, { oneTap: oneTapFave, defaultFolder, autoPrivacy }).then((outcome) => {
-      setFavePending((current) => (current?.imageId === targetId && current.token === token ? null : current));
-      if (readToken() !== token || !outcome.ok || (outcome.kind !== 'unfaved' && outcome.kind !== 'privacy-removed'))
-        cancelToss?.();
-      /* A different account now: nothing of this answer is said to it. */
-      if (readToken() !== token) return;
-      if (!outcome.ok) {
-        showToast(outcome.message, 'error');
-        return;
-      }
-      if (outcome.kind === 'picker') {
-        setPickerFor(targetId);
-      } else if (outcome.kind === 'privacy') {
-        showToast('露骨图片已自动收藏到隐私空间', 'info', {
-          action: showPrivacySpace
-            ? {
-                label: '查看',
-                onClick: () => router.push(favoritesHref('privacy'), { scroll: false }),
-              }
-            : { label: '设置', onClick: () => router.push('/settings', { scroll: false }) },
-        });
-      } else if (outcome.kind === 'privacy-removed') {
-        showToast('已从隐私空间取消收藏', 'success', {
-          action: {
-            label: '撤销',
-            onClick: () =>
-              void restoreToPrivacy(token, target).catch((error: unknown) =>
-                showToast(apiErrorMessage(error, '撤销失败'), 'error'),
-              ),
-          },
-        });
-      } else if (outcome.kind === 'faved') {
-        showToast(`已收藏到「${outcome.folderName}」`, 'success', {
-          action: { label: '更改', onClick: () => setPickerFor(targetId) },
-        });
-      } else {
-        showToast('已取消收藏', 'success', {
-          action: {
-            label: '撤销',
-            onClick: () =>
-              void restoreFavourite(token, targetId, outcome.previous, defaultFolder.id).catch((error: unknown) =>
-                showToast(apiErrorMessage(error, '撤销失败'), 'error'),
-              ),
-          },
-        });
-      }
-    });
-  };
-
-  const handleOpenFolderPicker = () => {
-    if (!readToken()) {
-      openAuth('login');
-      return;
-    }
-    if (image) setPickerFor(image.id);
-  };
-
-  const handleShareSelect = (value: string) => {
-    if (!image) return;
-    const token = readToken();
-    if (value === 'contact') {
-      shareToContact({
-        kind: 'image',
-        imageId: image.id,
-        thumbUrl: shareThumbUrl(image.representations),
-      });
-      return;
-    }
-    const targetId = image.id;
-    const done = () => setSharingId((current) => (current === targetId ? null : current));
-    setSharingId(targetId);
-    const task = value === 'native' ? shareImageNatively(image, token) : copyImageLink(image, token);
-    void task.then(done, done);
-  };
-
+  // ---- Download (shared by DetailActionsBar and PicLightbox) ----
   const handleDownload = () => {
     if (!image || downloadingId === image.id) return;
     const source = { id: image.id, url: facts?.fullSrc ?? '', format: image.format };
@@ -1260,36 +797,6 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
           onClick: () => window.open(source.url, '_blank', 'noopener,noreferrer'),
         },
       });
-    });
-  };
-
-  const handleReportPress = () => {
-    if (!readToken()) {
-      openAuth('login');
-      return;
-    }
-    setReport({ ...reportState, open: true });
-  };
-
-  const handleReportSubmit = () => {
-    const reason = reportState.reason.trim();
-    if (!reason || reportBusy) return;
-    const token = readToken();
-    if (!token) {
-      /* The session ended mid-sentence: sign in, and the words are still here afterwards. */
-      openAuth('login');
-      return;
-    }
-    const targetId = imageId;
-    setReportBusy(true);
-    void sendReport(token, targetId, reason).then((outcome) => {
-      setReportBusy(false);
-      if (!outcome.ok) {
-        showToast(outcome.message, 'error');
-        return;
-      }
-      showToast('已提交举报', 'success');
-      setReport((current) => (current.imageId === targetId ? { imageId: targetId, open: false, reason: '' } : current));
     });
   };
 
@@ -1528,18 +1035,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const videoPreviewSrc = heroVideoPreviewSrc ?? (facts.isVideo ? (facts.videoPosterSrc ?? undefined) : undefined);
   const videoPreviewKind: 'image' | 'video' = heroVideoPreviewSrc ? heroSeed!.mediaType : 'image';
   const canTranslate = Boolean(translationSource) && !translateOff;
-  const hasDescription = Boolean(image.description?.trim());
-  const hasInfo = infoReady && (hasDescription || detailSources.length > 0);
-  const mountShareMenu = shareMenuLatched || shareOpen;
-  const shareItems: MenuAction[] = mountShareMenu
-    ? [
-        { value: 'copy', label: '复制链接', icon: <MdLink size={ICON.standard} /> },
-        ...(shareMenu?.native
-          ? [{ value: 'native', label: '分享到其他应用', icon: <MdIosShare size={ICON.standard} /> }]
-          : []),
-        { value: 'contact', label: '分享给联系人', icon: <MdSend size={ICON.standard} /> },
-      ]
-    : [];
+  const activeTargetCommentId = imageId === routeImageId && steppedForRoute !== routeImageId ? targetCommentId : null;
 
   return renderDetailShell(
     <div
@@ -1578,9 +1074,11 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
             data-image-detail-media
             className={cn('relative flex-none', mobileSwipeStep && 'touch-pan-y touch-pinch-zoom')}
             style={detailHeroStyle}
-            onPointerEnter={warmLightbox}
-            onPointerDown={warmLightbox}
-            onFocus={warmLightbox}
+            onPointerEnter={handleMediaPointerEnter}
+            onPointerMove={handleMediaPointerMove}
+            onPointerLeave={handleMediaPointerLeave}
+            onPointerDown={handleMediaPointerDown}
+            onFocus={handleMediaFocus}
           >
             {facts.isVideo ? (
               <DetailVideo
@@ -1638,101 +1136,41 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
           style={{ contentVisibility: 'visible', contain: 'none' }}
         >
           <div className="image-detail-body-inner mx-auto flex w-full max-w-5xl flex-col gap-5">
-            {/* Actions, optional translation status and collapsible info share one wrapper so an
-                empty `<FollowHeight>` never consumes an extra flex gap between actions and tags. */}
             <div>
-              <DetailActions
-                imageId={image.id}
-                isFaved={isFaved}
-                faveFill={faveFillFor === imageId}
-                faveBusy={faveBusy}
+              <DetailActionsBar
+                imageId={imageId}
+                image={image}
+                record={record}
+                recordPending={recordPending}
+                deferredBodyReady={deferredBodyReady}
                 downloading={downloadingId === image.id}
-                sharing={sharingId === image.id}
-                pickerOpen={pickerOpen}
-                shareOpen={shareOpen}
                 canTranslate={canTranslate}
                 translationShown={imageTranslation.shown}
                 translationBusy={translationBusy}
-                faveRef={faveButtonRef}
-                shareRef={shareButtonRef}
                 onDownload={handleDownload}
-                onFave={handleToggleFave}
-                onPickFolder={handleOpenFolderPicker}
-                onShare={() =>
-                  setShareMenu(shareOpen ? null : { imageId, native: typeof navigator.share === 'function' })
-                }
                 onTranslate={handleTranslate}
-                onReport={handleReportPress}
-                center={
-                  recordPending || (typeof record?.upvotes === 'number' && typeof record?.downvotes === 'number') ? (
-                    <DetailVotes image={record} pending={recordPending} />
-                  ) : undefined
-                }
-              >
-                {mountShareMenu && (
-                  <Menu
-                    open={shareOpen}
-                    onClose={() => setShareMenu(null)}
-                    anchorRef={shareButtonRef}
-                    aria-label="分享"
-                    items={shareItems}
-                    onSelect={handleShareSelect}
-                  />
-                )}
-              </DetailActions>
+                onLayeredChange={setActionsLayered}
+              />
               {canTranslate && <ImageTranslationStatus translation={imageTranslation} />}
-              <FollowHeight watch={infoLayoutKey}>
-                {hasInfo && (
-                  <div className="space-y-5 pt-5">
-                    {hasDescription && <DetailDescription description={image.description} />}
-                    <DetailSources image={image} />
-                  </div>
-                )}
-              </FollowHeight>
             </div>
-            <TagList
-              key={imageId}
-              tags={deferredBodyReady ? image.tags : undefined}
-              pending={!deferredBodyReady || (recordPending && !image.tags?.length)}
-              visibleTagLimits={visibleTagLimits}
-              translations={showChineseTags ? currentTagData.translations : undefined}
-              counts={showTagCounts ? currentTagData.counts : undefined}
-              onTagClick={setSelectedTag}
-              onShowMore={handleShowMore}
-              preparing={preparing?.imageId === imageId ? preparing.section : null}
+            <DetailBodyTail
+              imageId={imageId}
+              image={image}
+              record={record}
+              recordPending={recordPending}
+              bodyError={bodyError}
+              offline={offline}
+              deferredBodyReady={deferredBodyReady}
+              presentation={presentation}
+              seedTranslations={seedTranslations}
+              scrollerRef={presentation === 'overlay' ? overlayScrollerRef : null}
+              targetCommentId={activeTargetCommentId}
+              isStepping={isStepping}
+              onRetryRecord={retryRecord}
+              onLayeredChange={setTailLayered}
+              onReplyActiveChange={setReplyActive}
+              cancelReplyRef={cancelReplyRef}
             />
-            <div>
-              {record === null && offline ? (
-                <ErrorRetry size="inline" title="网络不可用" message="恢复后自动加载图片信息" />
-              ) : bodyError !== null ? (
-                <ErrorRetry
-                  size="inline"
-                  title={isNotFound(bodyError) ? '图片不存在或已被删除' : '图片信息加载失败'}
-                  message={isNotFound(bodyError) ? undefined : apiErrorMessage(bodyError)}
-                  onRetry={isRetryable(bodyError) ? retryRecord : undefined}
-                />
-              ) : (
-                (deferredBodyReady || bodyPrerender) && (
-                  <Activity mode={bodyTailReady ? 'visible' : 'hidden'}>
-                    <div ref={bodyContentRef}>
-                      <CommentSection
-                        imageId={imageId}
-                        derpiCount={record?.comment_count}
-                        replyTo={replyTo}
-                        onReply={handleReply}
-                        onCancelReply={() => setReplyTo(null)}
-                        composerRef={composerRef}
-                        scrollerRef={presentation === 'overlay' ? overlayScrollerRef : null}
-                        targetCommentId={
-                          imageId === routeImageId && steppedForRoute !== routeImageId ? targetCommentId : null
-                        }
-                        instantScrollTarget={presentation === 'page'}
-                      />
-                    </div>
-                  </Activity>
-                )
-              )}
-            </div>
           </div>
         </div>
       </div>
@@ -1742,29 +1180,6 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
           close={handleCloseLightbox}
           slides={lightboxSlides}
           onDownload={handleDownload}
-        />
-      )}
-      {(tagModalLatched || selectedTag !== null) && (
-        <TagInfoModal tag={selectedTag} onClose={() => setSelectedTag(null)} />
-      )}
-      {(reportLatched || reportState.open) && (
-        <ReportDialog
-          open={reportState.open}
-          reason={reportState.reason}
-          busy={reportBusy}
-          onReasonChange={(reason) => setReport({ ...reportState, reason })}
-          onSubmit={handleReportSubmit}
-          onClose={() => setReport({ ...reportState, open: false })}
-        />
-      )}
-      {shareDialog}
-      {session.token && (pickerOpen || pickerLatchedId === imageId) && (
-        <FolderPicker
-          key={`${session.token}:${imageId}`}
-          open={pickerOpen}
-          token={session.token}
-          imageId={imageId}
-          onClose={() => setPickerFor((current) => (current === imageId ? null : current))}
         />
       )}
     </div>,

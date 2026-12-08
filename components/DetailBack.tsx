@@ -1,8 +1,8 @@
 'use client';
 
 import { forwardRef, type ButtonHTMLAttributes } from 'react';
-import { MdArrowBack } from 'react-icons/md';
-import IconButton from './IconButton';
+import { MdArrowBack } from '@/components/icons/common';
+import IconButton, { iconButtonClasses } from './IconButton';
 
 type DetailBackProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   passive?: boolean;
@@ -44,6 +44,7 @@ type DetailBackProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 const DetailBack = forwardRef<HTMLButtonElement, DetailBackProps>(function DetailBack(
   {
     passive = false,
+    type = 'button',
     className = '',
     title = '返回图片列表（Esc）',
     tabIndex,
@@ -54,14 +55,35 @@ const DetailBack = forwardRef<HTMLButtonElement, DetailBackProps>(function Detai
   },
   ref,
 ) {
+  /* Dedicated zero-hook path for the Hero Stage copy: avoids mounting `IconButton` + `useTooltip`
+     during synchronous `pointerdown` arming while matching its DOM box and classes identically. */
+  if (passive) {
+    return (
+      <button
+        ref={ref}
+        type={type}
+        tabIndex={-1}
+        aria-label={ariaLabel}
+        aria-hidden="true"
+        className={iconButtonClasses({ variant: 'quiet', size: 'md', className })}
+        {...props}
+        onMouseDown={(event) => {
+          event.preventDefault();
+          onMouseDown?.(event);
+        }}
+      >
+        <span data-ripple-host="" aria-hidden="true" />
+        <MdArrowBack aria-hidden="true" />
+      </button>
+    );
+  }
+
   return (
     <IconButton
       ref={ref}
+      type={type}
       {...props}
-      onMouseDown={(event) => {
-        if (passive) event.preventDefault();
-        onMouseDown?.(event);
-      }}
+      onMouseDown={onMouseDown}
       /* Deliberately no `shape`: the 12dp corner is a *state* here and the `quiet` variant owns
          it. Naming one at this call site would also suppress the resting disc — the call site's
          corner outranks the shape axis (`HAS_RADIUS`), which is not what a morph wants. */
@@ -69,12 +91,11 @@ const DetailBack = forwardRef<HTMLButtonElement, DetailBackProps>(function Detai
       size="md"
       icon={<MdArrowBack aria-hidden="true" />}
       title={title}
-      tabIndex={passive ? -1 : tabIndex}
+      tabIndex={tabIndex}
       aria-label={ariaLabel}
-      aria-hidden={passive ? true : ariaHidden}
-      // A copy riding along on a hero flight must not spawn its own wave; live keeps `inner` so
-      // `IconButton`'s 48px `touch-target` pseudo-element is never clipped.
-      data-ripple={passive ? undefined : 'inner'}
+      aria-hidden={ariaHidden}
+      // Live keeps `inner` so `IconButton`'s 48px `touch-target` pseudo-element is never clipped.
+      data-ripple="inner"
       className={className}
     />
   );

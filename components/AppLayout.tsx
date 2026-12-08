@@ -61,7 +61,7 @@ import { warmRouteCrossFade } from '@/lib/routeCrossFade';
 import RouteScrollMemory from '@/lib/scrollMemory';
 import Tabs from '@/components/Tabs';
 import IconButton, { iconButtonClasses } from '@/components/IconButton';
-import { useTooltip } from '@/components/Tooltip';
+import { OptionalTooltip, useTooltip } from '@/components/Tooltip';
 import ButtonLink from '@/components/ButtonLink';
 /* Through the lazy facade, not `lib/motion` directly: that module registers GSAP and its
    plugins at module scope, and this component wraps every route. Each entry point falls back
@@ -330,7 +330,11 @@ function TabNavBar({
   }, [pillActive, shown]);
 
   useLayoutEffect(() => {
-    const owner = (chromeOwner.current ??= {});
+    let owner = chromeOwner.current;
+    if (!owner) {
+      owner = {};
+      chromeOwner.current = owner;
+    }
     const node = band.current;
     if (!pillActive || !node) {
       measuredHeight.current = 0;
@@ -914,11 +918,7 @@ export default function AppLayout({
       : dockedMode === 'icons'
         ? '收起侧边栏'
         : '展开侧边栏';
-  const {
-    anchorRef: accountRef,
-    anchorProps: accountTooltipProps,
-    tooltip: accountTooltip,
-  } = useTooltip(compactSidebar ? (userInfo ? userInfo.username : '点击登录') : undefined);
+  const accountTooltipLabel = compactSidebar ? (userInfo ? userInfo.username : '点击登录') : undefined;
 
   /* Persisted outside the state updater (an updater runs twice under StrictMode and must be
      pure) and only for the docked drawer: a phone's open drawer is not a desktop preference. */
@@ -933,9 +933,9 @@ export default function AppLayout({
   };
 
   const closeModalDrawer = useCallback(() => setModalOpen(false), []);
-  const handleMobileNavigation = () => {
+  const handleMobileNavigation = useCallback(() => {
     if (isOverlayDrawer) setModalOpen(false);
-  };
+  }, [isOverlayDrawer]);
 
   useScrollLock(modalDrawerOpen);
   /* `history`: Back closes the open drawer first, like every other modal surface (owner
@@ -968,6 +968,13 @@ export default function AppLayout({
     pendingLogout.current = { token, from: pathname };
     router.push('/', { scroll: false });
   };
+  const logoutClickRef = useRef(handleLogoutClick);
+  useLayoutEffect(() => {
+    logoutClickRef.current = handleLogoutClick;
+  });
+  const handleSidebarLogout = useCallback(() => {
+    void logoutClickRef.current();
+  }, []);
 
   /* **Focus has somewhere to land after a route change.** A link inside the page unmounts with
      it, which left focus on `<body>`: the next Tab started wherever the removed link had been
@@ -1060,6 +1067,16 @@ export default function AppLayout({
      way home has answered the press. */
   const reselectCovered = useCallback(
     () => getImageHeroRuntime().direction === 'back' || requestImageDetailClose(),
+    [],
+  );
+  const isImageDetailOpenRef = useRef(isImageDetailOpen);
+  useLayoutEffect(() => {
+    isImageDetailOpenRef.current = isImageDetailOpen;
+  }, [isImageDetailOpen]);
+  /* Stable identity across Hero open/close so `memo(SidebarNav)` skips mid-flight re-renders;
+     reads `isImageDetailOpenRef.current` on click to match `isImageDetailOpen ? reselectCovered : undefined`. */
+  const handleSidebarReselect = useCallback(
+    () => isImageDetailOpenRef.current && (getImageHeroRuntime().direction === 'back' || requestImageDetailClose()),
     [],
   );
   const coveredHomeGallery =
@@ -1293,58 +1310,61 @@ export default function AppLayout({
               viewportClassName="popover-scrollbar flex min-h-0 w-full flex-1 flex-col overflow-y-auto overscroll-y-contain pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pt-0"
             >
               <div className="p-3 pb-0">
-                {userInfo ? (
-                  <Link
-                    ref={accountRef as React.Ref<HTMLAnchorElement>}
-                    {...accountTooltipProps}
-                    scroll={false}
-                    href={`/user/${userInfo.id}`}
-                    onClick={handleMobileNavigation}
-                    data-ripple
-                    /* A two-line list item (avatar, name, supporting line), so the geometry
-                       comes from `ListTokens` rather than the drawer's item — 16dp corner,
-                       16dp leading, 40dp avatar, 12dp between. It is the drawer's *header*,
-                       not a nav row: a pill is the shape the rows below use to mean "you are
-                       here". The avatar starts on the same 28dp leading column as every nav
-                       icon (12dp nav inset + 16dp item inset), which is the part that has to
-                       agree. **64dp at every density, with `ListTokens`' own 40dp avatar.** */
-                    aria-label={compactSidebar ? userInfo.username : undefined}
-                    className="sidebar-account state-layer flex h-16 w-full items-center gap-3 rounded-lg px-4 focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
-                  >
-                    <Avatar src={userInfo.avatar} name={userInfo.username} size={40} />
-                    <div className="sidebar-label min-w-0 flex-1">
-                      {/* `title-s` (14px, weight 500), the same size as the links below it,
-                          so the drawer reads as one column. */}
-                      <p className="text-title-s text-on-surface truncate">{userInfo.username}</p>
-                      <div className="mt-0.5 flex items-center gap-1.5">
-                        <Badge tone="primary" size="sm">
-                          Lv.{userInfo.level ?? '?'}
-                        </Badge>
-                      </div>
-                    </div>
-                  </Link>
-                ) : (
-                  <button
-                    ref={accountRef as React.Ref<HTMLButtonElement>}
-                    {...accountTooltipProps}
-                    type="button"
-                    onClick={() => {
-                      openAuth('login');
-                      handleMobileNavigation();
-                    }}
-                    data-ripple
-                    aria-label={compactSidebar ? '点击登录' : undefined}
-                    className="sidebar-account state-layer group flex h-16 w-full cursor-pointer items-center gap-3 rounded-lg px-4 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
-                  >
-                    <Avatar size={40} />
-                    <span className="sidebar-label min-w-0 flex-1">
-                      <span className="text-title-s text-on-surface block truncate">未登录</span>
-                      <span className="text-body-s text-on-surface-variant block truncate">点击登录</span>
-                    </span>
-                  </button>
-                )}
+                <OptionalTooltip label={accountTooltipLabel}>
+                  {({ anchorRef: accountRef, anchorProps: accountTooltipProps }) =>
+                    userInfo ? (
+                      <Link
+                        ref={accountRef as React.Ref<HTMLAnchorElement>}
+                        {...accountTooltipProps}
+                        scroll={false}
+                        href={`/user/${userInfo.id}`}
+                        onClick={handleMobileNavigation}
+                        data-ripple
+                        /* A two-line list item (avatar, name, supporting line), so the geometry
+                           comes from `ListTokens` rather than the drawer's item — 16dp corner,
+                           16dp leading, 40dp avatar, 12dp between. It is the drawer's *header*,
+                           not a nav row: a pill is the shape the rows below use to mean "you are
+                           here". The avatar starts on the same 28dp leading column as every nav
+                           icon (12dp nav inset + 16dp item inset), which is the part that has to
+                           agree. **64dp at every density, with `ListTokens`' own 40dp avatar.** */
+                        aria-label={compactSidebar ? userInfo.username : undefined}
+                        className="sidebar-account state-layer flex h-16 w-full items-center gap-3 rounded-lg px-4 focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
+                      >
+                        <Avatar src={userInfo.avatar} name={userInfo.username} size={40} />
+                        <div className="sidebar-label min-w-0 flex-1">
+                          {/* `title-s` (14px, weight 500), the same size as the links below it,
+                              so the drawer reads as one column. */}
+                          <p className="text-title-s text-on-surface truncate">{userInfo.username}</p>
+                          <div className="mt-0.5 flex items-center gap-1.5">
+                            <Badge tone="primary" size="sm">
+                              Lv.{userInfo.level ?? '?'}
+                            </Badge>
+                          </div>
+                        </div>
+                      </Link>
+                    ) : (
+                      <button
+                        ref={accountRef as React.Ref<HTMLButtonElement>}
+                        {...accountTooltipProps}
+                        type="button"
+                        onClick={() => {
+                          openAuth('login');
+                          handleMobileNavigation();
+                        }}
+                        data-ripple
+                        aria-label={compactSidebar ? '点击登录' : undefined}
+                        className="sidebar-account state-layer group flex h-16 w-full cursor-pointer items-center gap-3 rounded-lg px-4 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
+                      >
+                        <Avatar size={40} />
+                        <span className="sidebar-label min-w-0 flex-1">
+                          <span className="text-title-s text-on-surface block truncate">未登录</span>
+                          <span className="text-body-s text-on-surface-variant block truncate">点击登录</span>
+                        </span>
+                      </button>
+                    )
+                  }
+                </OptionalTooltip>
               </div>
-              {accountTooltip}
               {/* Always drawn, signed in or out: the division it marks is structural — above
                   it is who you are, below it is where you can go. `shrink-0`, or this 1px flex
                   item absorbs the column's whole overflow and collapses to nothing. On the
@@ -1359,8 +1379,8 @@ export default function AppLayout({
                 unread={totalUnread}
                 forumUnread={forumUnread}
                 onNavigate={handleMobileNavigation}
-                onLogout={() => void handleLogoutClick()}
-                onReselect={isImageDetailOpen ? reselectCovered : undefined}
+                onLogout={handleSidebarLogout}
+                onReselect={handleSidebarReselect}
               />
             </ScrollArea>
           </aside>

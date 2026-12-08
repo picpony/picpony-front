@@ -1,15 +1,42 @@
 'use client';
 
-import { memo, useLayoutEffect, useRef, type RefObject } from 'react';
+import { memo, useLayoutEffect, useRef, type CSSProperties, type RefObject } from 'react';
 import DetailHeader from '@/components/DetailHeader';
 import DetailBack from '@/components/DetailBack';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
 import DetailActions from '@/components/detail/DetailActions';
 import DetailTagSkeleton from '@/components/detail/DetailTagSections';
 import DetailVotes from '@/components/detail/DetailVotes';
+import { LS_KEYS } from '@/lib/constants';
 import { completeDetailRow } from '@/lib/detailRow';
 import { interruptImageHero, registerImageHeroStage } from '@/lib/hero/runtime';
 import type { ImageHeroSnapshot, ImageHeroStageState } from '@/lib/hero/types';
+
+let stagePanDownSupport: boolean | null = null;
+
+function supportsStagePanDown(): boolean {
+  if (stagePanDownSupport !== null) return stagePanDownSupport;
+  if (typeof CSS === 'undefined' || typeof CSS.supports !== 'function') return false;
+  stagePanDownSupport = CSS.supports('touch-action', 'pan-down');
+  return stagePanDownSupport;
+}
+
+const STAGE_TOP_TOUCH_ACTION_STYLE: CSSProperties = { touchAction: 'pan-x pan-down pinch-zoom' };
+const STAGE_FALLBACK_TOUCH_ACTION_STYLE: CSSProperties = { touchAction: 'pan-x pan-y pinch-zoom' };
+
+/**
+ * Align Stage's initial `touch-action` with `bindHeroDismissGesture`'s `applyPullTouchAction(scroller, 0)`
+ * so Frame 2 of an opening flight sees an exact match and skips a 100+ node `UpdateLayoutTree`.
+ */
+function resolveStageTouchActionStyle(): CSSProperties | undefined {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    if (localStorage.getItem(LS_KEYS.detailMobilePullDismiss) === 'false') return undefined;
+  } catch {
+    // Blocked storage defaults to pull-dismiss enabled, matching `lib/hero/controller.ts`.
+  }
+  return supportsStagePanDown() ? STAGE_TOP_TOUCH_ACTION_STYLE : STAGE_FALLBACK_TOUCH_ACTION_STYLE;
+}
 
 export interface HeroStageActiveProps {
   phase: Exclude<ImageHeroStageState['phase'], 'idle'>;
@@ -59,7 +86,13 @@ const HeroStageBody = memo(function HeroStageBody({
   return (
     <div className="image-detail-page mx-auto max-w-5xl px-2 sm:px-4">
       <div className="image-detail-shell flex flex-col rounded-md bg-transparent">
-        <DetailHeader key={image.id} image={image} layout="stage" pending={record === null} />
+        <DetailHeader
+          key={image.id}
+          image={image}
+          layout="stage"
+          pending={record === null}
+          referenceNow={snapshot.createdAt}
+        />
         <div
           data-image-detail-media-pane
           className="image-detail-media-pane relative flex w-full items-start justify-center px-4 pb-4 pt-2 sm:px-6"
@@ -112,6 +145,7 @@ export default function HeroStageActive({ phase, snapshot, sessionId }: HeroStag
   const anchorRef = useRef<HTMLDivElement>(null);
   const fixedAnchorRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
+  const scrollerTouchActionStyle = resolveStageTouchActionStyle();
 
   useLayoutEffect(() => {
     if (sessionId === null) return;
@@ -172,7 +206,8 @@ export default function HeroStageActive({ phase, snapshot, sessionId }: HeroStag
               data-image-hero-stage-foreground
               data-image-hero-stage-scroll
               aria-hidden="true"
-              className="image-detail-overlay-scroll main-scrollbar pointer-events-auto absolute inset-0 z-10 overflow-y-auto overscroll-contain touch-pan-y"
+              style={scrollerTouchActionStyle}
+              className="image-detail-overlay-scroll main-scrollbar pointer-events-auto absolute inset-0 z-10 overflow-y-auto overscroll-contain touch-pan-x touch-pan-y touch-pinch-zoom"
             >
               <div
                 ref={contentRef}

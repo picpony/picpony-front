@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  memo,
   useContext,
   useCallback,
   type FocusEvent,
@@ -41,7 +42,7 @@ import { cn } from '@/lib/utils';
 import { isPlainActivation } from '@/lib/richTextLinks';
 import { isStaff } from '@/lib/roles';
 import { ICON } from '@/lib/icons';
-import { useTooltip } from './Tooltip';
+import { OptionalTooltip, type OptionalTooltipSlot } from './Tooltip';
 
 const CompactSidebar = createContext(false);
 
@@ -156,7 +157,6 @@ function NavItem({
 }) {
   const compact = useContext(CompactSidebar);
   const description = badge ? `${label}，${badgeLabel ?? `${badge} 条未读`}` : label;
-  const { anchorRef, anchorProps, tooltip } = useTooltip(compact ? description : undefined);
   /* Only the rows that navigate. The drawer's two `<button>` rows (sign out,
      sign in) have no destination to warm, and `useIntentPrefetch` is given a
      null warmer rather than being called conditionally — a hook cannot be. */
@@ -199,32 +199,6 @@ function NavItem({
     </span>
   );
 
-  // Keep tooltip interaction and the existing data-prefetch intent ladder together.
-  const handlers = {
-    ...anchorProps,
-    ...intent,
-    onPointerEnter: (event: PointerEvent<HTMLElement>) => {
-      intent.onPointerEnter();
-      anchorProps.onPointerEnter?.(event);
-    },
-    onPointerLeave: (event: PointerEvent<HTMLElement>) => {
-      intent.onPointerLeave();
-      anchorProps.onPointerLeave?.(event);
-    },
-    onPointerDown: (event: PointerEvent<HTMLElement>) => {
-      intent.onPointerDown(event);
-      anchorProps.onPointerDown?.(event);
-    },
-    onFocus: (event: FocusEvent<HTMLElement>) => {
-      intent.onFocus();
-      anchorProps.onFocus?.(event);
-    },
-    onBlur: (event: FocusEvent<HTMLElement>) => {
-      intent.onBlur();
-      anchorProps.onBlur?.(event);
-    },
-  };
-
   const className = cn(
     ROW,
     Boolean(href) && 'ripple-secondary',
@@ -234,25 +208,6 @@ function NavItem({
         'bg-secondary-container text-on-secondary-container text-label-l-emphasized forced-selected'
       : 'text-on-surface-variant text-label-l',
   );
-
-  if (!href) {
-    return (
-      <>
-        <button
-          ref={anchorRef as Ref<HTMLButtonElement>}
-          {...handlers}
-          type="button"
-          onClick={onClick}
-          data-ripple
-          aria-label={compact ? description : undefined}
-          className={cn(className, 'cursor-pointer')}
-        >
-          {content}
-        </button>
-        {tooltip}
-      </>
-    );
-  }
 
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.defaultPrevented || !isPlainActivation(event)) return;
@@ -268,8 +223,53 @@ function NavItem({
     onClick?.();
   };
 
-  return (
-    <>
+  // Keep tooltip interaction and the existing data-prefetch intent ladder together while
+  // allocating zero tooltip hooks when the drawer is expanded (`compact === false`).
+  const renderAnchor = ({ anchorRef, anchorProps }: OptionalTooltipSlot) => {
+    const handlers = anchorProps.onPointerEnter
+      ? {
+          ...anchorProps,
+          ...intent,
+          onPointerEnter: (event: PointerEvent<HTMLElement>) => {
+            intent.onPointerEnter();
+            anchorProps.onPointerEnter?.(event);
+          },
+          onPointerLeave: (event: PointerEvent<HTMLElement>) => {
+            intent.onPointerLeave();
+            anchorProps.onPointerLeave?.(event);
+          },
+          onPointerDown: (event: PointerEvent<HTMLElement>) => {
+            intent.onPointerDown(event);
+            anchorProps.onPointerDown?.(event);
+          },
+          onFocus: (event: FocusEvent<HTMLElement>) => {
+            intent.onFocus();
+            anchorProps.onFocus?.(event);
+          },
+          onBlur: (event: FocusEvent<HTMLElement>) => {
+            intent.onBlur();
+            anchorProps.onBlur?.(event);
+          },
+        }
+      : intent;
+
+    if (!href) {
+      return (
+        <button
+          ref={anchorRef as Ref<HTMLButtonElement>}
+          {...handlers}
+          type="button"
+          onClick={onClick}
+          data-ripple
+          aria-label={compact ? description : undefined}
+          className={cn(className, 'cursor-pointer')}
+        >
+          {content}
+        </button>
+      );
+    }
+
+    return (
       <Link
         ref={anchorRef as Ref<HTMLAnchorElement>}
         scroll={false}
@@ -287,9 +287,10 @@ function NavItem({
       >
         {content}
       </Link>
-      {tooltip}
-    </>
-  );
+    );
+  };
+
+  return <OptionalTooltip label={compact ? description : undefined}>{renderAnchor}</OptionalTooltip>;
 }
 
 function Section({ label, children }: { label?: string; children: ReactNode }) {
@@ -310,7 +311,7 @@ function Section({ label, children }: { label?: string; children: ReactNode }) {
  * palette, motion, content filter, request lines) a visitor needs as much as a member — and
  * the account groups appear signed in.
  */
-export default function SidebarNav({
+const SidebarNav = memo(function SidebarNav({
   compact = false,
   expanded = !compact,
   user,
@@ -498,4 +499,6 @@ export default function SidebarNav({
       </nav>
     </CompactSidebar>
   );
-}
+});
+
+export default SidebarNav;

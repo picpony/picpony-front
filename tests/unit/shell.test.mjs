@@ -855,7 +855,7 @@ test('the development preview cookie is honoured in development only', async () 
 
 // --- lib/overlayScrollbar.ts --------------------------------------------------------------
 
-function loadOverlayScrollbar({ dpr = 1, runtime, globals = {}, runWhenIdle } = {}) {
+function loadOverlayScrollbar({ dpr = 1, runtime, globals = {}, runWhenIdle, overrides = {} } = {}) {
   const heroState = runtime ?? {
     phase: 'gallery-idle',
     stage: { phase: 'idle' },
@@ -880,6 +880,7 @@ function loadOverlayScrollbar({ dpr = 1, runtime, globals = {}, runWhenIdle } = 
         },
       },
       '@/lib/utils': { runWhenIdle: runWhenIdle ?? (() => () => {}) },
+      ...overrides,
     },
     { window: { devicePixelRatio: dpr, matchMedia: () => ({ matches: false }) }, ...globals },
   );
@@ -1230,6 +1231,295 @@ test('mountSlottedScrollbar and mountWrappedScrollbar resume on stage-only disar
     true,
     'destroy cancels idle resume callbacks',
   );
+});
+
+test('mountSlottedScrollbar suppresses focus reflow in destroy and pauses observers/sleep during pull', async () => {
+  const docAttrs = new Map();
+  const overlayAttrs = new Map();
+  const mutationObservers = [];
+  const resizeObservers = [];
+  const rafs = [];
+  let focusCalls = 0;
+
+  class FakeMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.targets = [];
+      this.disconnected = false;
+      mutationObservers.push(this);
+    }
+    observe(target, opts) {
+      this.disconnected = false;
+      this.targets.push({ target, opts });
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
+  }
+
+  class FakeResizeObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      this.disconnected = false;
+      resizeObservers.push(this);
+    }
+    observe(target) {
+      this.disconnected = false;
+      this.observed.push(target);
+    }
+    disconnect() {
+      this.disconnected = true;
+      this.observed.length = 0;
+    }
+  }
+
+  const activeProto = {
+    focus() {
+      focusCalls += 1;
+    },
+  };
+  const activeElement = Object.create(activeProto);
+  const overlay = {
+    hasAttribute: (k) => overlayAttrs.has(k),
+  };
+  const hBar = makeFakeBar(['os-scrollbar-auto-hide', 'os-scrollbar-auto-hide-hidden']);
+  const vBar = makeFakeBar(['os-scrollbar-auto-hide']);
+  hBar.addEventListener = () => {};
+  hBar.removeEventListener = () => {};
+  vBar.addEventListener = () => {};
+  vBar.removeEventListener = () => {};
+
+  const sleepCalls = [];
+  const osState = {
+    destroyed: false,
+    sleeping: false,
+    overflowEdge: { x: 400, y: 600 },
+    overflowAmount: { x: 0, y: 400 },
+    hasOverflow: { x: false, y: true },
+  };
+  let updateCalls = 0;
+  let destroyCalls = 0;
+  const fakeInstance = {
+    state: () => osState,
+    elements: () => ({
+      viewport,
+      scrollbarHorizontal: { scrollbar: hBar },
+      scrollbarVertical: { scrollbar: vBar },
+    }),
+    options() {},
+    update() {
+      updateCalls += 1;
+      return true;
+    },
+    sleep(flag) {
+      sleepCalls.push(flag);
+      osState.sleeping = flag;
+      if (!flag) {
+        // Mirror OverlayScrollbars' `sleep(false)` calling `update(true)` and wiping auto-hide classes.
+        vBar.classes.delete('os-scrollbar-auto-hide');
+        vBar.classes.add('os-scrollbar-auto-hide-hidden');
+      }
+    },
+    destroy() {
+      destroyCalls += 1;
+      osState.destroyed = true;
+      // Mirror OverlayScrollbars' unconditional `focusElement(document.activeElement)` in `destroy()`.
+      activeElement.focus({ preventScroll: true, focusVisible: false });
+    },
+  };
+  const fakeOverlayScrollbars = Object.assign(
+    (target) => {
+      if (target === viewport) return undefined;
+      return fakeInstance;
+    },
+    { plugin() {} },
+  );
+
+  class FakeHTMLElement {
+    matches() {
+      return false;
+    }
+  }
+  const child = new FakeHTMLElement();
+  const viewport = {
+    tagName: 'DIV',
+    isContentEditable: false,
+    isConnected: true,
+    clientWidth: 400,
+    clientHeight: 600,
+    scrollWidth: 400,
+    scrollHeight: 1200,
+    children: [child],
+    hasAttribute: () => false,
+    getAttribute: () => null,
+    setAttribute: () => {},
+    removeAttribute: () => {},
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    contains: () => false,
+    closest: (sel) => {
+      if (sel === '[data-image-detail-overlay]') return overlay;
+      if (sel === '[data-image-hero-pulling]') return overlayAttrs.has('data-image-hero-pulling') ? overlay : null;
+      return null;
+    },
+  };
+  const slot = { isConnected: true };
+
+  const fakeDocument = {
+    activeElement,
+    body: {},
+    documentElement: {
+      hasAttribute: (k) => docAttrs.has(k),
+    },
+  };
+
+  const ctx = loadOverlayScrollbar({
+    runtime: { phase: 'detail-idle', stage: { phase: 'idle' } },
+    overrides: {
+      overlayscrollbars: {
+        OverlayScrollbars: fakeOverlayScrollbars,
+        ClickScrollPlugin: {},
+      },
+    },
+    globals: {
+      document: fakeDocument,
+      HTMLElement: FakeHTMLElement,
+      MutationObserver: FakeMutationObserver,
+      ResizeObserver: FakeResizeObserver,
+      requestAnimationFrame: (cb) => {
+        rafs.push(cb);
+        return rafs.length;
+      },
+      cancelAnimationFrame: () => {},
+    },
+  });
+
+  await ctx.loadOverlayScrollbars();
+  const handle = ctx.mountSlottedScrollbar(viewport, slot, { axis: 'y', defer: false });
+  assert.equal(resizeObservers.length, 1);
+  assert.equal(resizeObservers[0].observed.length, 1, 'observes direct children at rest');
+
+  // Entering pull-to-dismiss (`data-image-hero-pulling` on detail overlay):
+  // sleeps OverlayScrollbars, pauses child observers, and defers updates.
+  overlayAttrs.set('data-image-hero-pulling', '');
+  const pauseWatcher = mutationObservers.find((m) => m.targets.some((t) => t.target === overlay));
+  assert.ok(pauseWatcher, 'observes enclosing detail overlay for pull state');
+  pauseWatcher.cb([]);
+  assert.deepEqual(sleepCalls, [true], 'puts OverlayScrollbars instance to sleep during pull');
+  assert.equal(resizeObservers[0].disconnected, true, 'pauses child ResizeObserver during pull');
+  handle.update();
+  assert.equal(rafs.length, 0, 'does not schedule flush rAF while pulling');
+  assert.equal(updateCalls, 0);
+
+  // Pull finishes: resumes child observers and wakes instance on rAF while preserving auto-hide classes.
+  overlayAttrs.delete('data-image-hero-pulling');
+  pauseWatcher.cb([]);
+  assert.equal(resizeObservers[0].disconnected, false, 'resumes child ResizeObserver after pull');
+  assert.equal(rafs.length, 1, 'schedules one rAF wake after pull');
+  rafs.shift()();
+  assert.deepEqual(sleepCalls, [true, false], 'wakes OverlayScrollbars after pull settles');
+  assert.equal(vBar.classes.has('os-scrollbar-auto-hide'), true, 'preserves auto-hide class across sleep(false)');
+  assert.equal(vBar.classes.has('os-scrollbar-auto-hide-hidden'), false, 'preserves visible bar across sleep(false)');
+
+  // Destroying a slotted scrollbar suppresses `activeElement.focus()` forced reflow and restores prototype focus.
+  handle.destroy();
+  assert.equal(destroyCalls, 1);
+  assert.equal(focusCalls, 0, 'slotted destroy never triggers redundant activeElement.focus() reflow');
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(activeElement, 'focus'),
+    false,
+    'restores focus descriptor cleanly',
+  );
+  activeElement.focus();
+  assert.equal(focusCalls, 1, 'subsequent focus() calls remain intact');
+});
+
+test('mountWrappedScrollbar destroy preserves inner descendant focus when live but suppresses body/Hero-leaving refocus', async () => {
+  let bodyFocusCalls = 0;
+  let innerFocusCalls = 0;
+  const body = Object.create({
+    focus() {
+      bodyFocusCalls += 1;
+    },
+  });
+  const innerButton = Object.create({
+    focus() {
+      innerFocusCalls += 1;
+    },
+  });
+  const fakeDocument = {
+    activeElement: innerButton,
+    body,
+    documentElement: { hasAttribute: () => false },
+  };
+  let currentHost = null;
+  const makeWrappedInstance = () => {
+    const state = { destroyed: false, sleeping: false };
+    return {
+      state: () => state,
+      elements: () => ({
+        viewport: { removeAttribute() {} },
+        scrollbarHorizontal: { scrollbar: { addEventListener() {}, removeEventListener() {} } },
+        scrollbarVertical: { scrollbar: { addEventListener() {}, removeEventListener() {} } },
+      }),
+      options() {},
+      update() {
+        return false;
+      },
+      destroy() {
+        state.destroyed = true;
+        fakeDocument.activeElement.focus({ preventScroll: true });
+      },
+    };
+  };
+  const fakeOs = Object.assign(
+    (target) => {
+      if (target === currentHost) return undefined;
+      return makeWrappedInstance();
+    },
+    { plugin() {} },
+  );
+  // Wrapper mode calls `OverlayScrollbars(host, options)` with 2 arguments; check options to distinguish lookup vs init.
+  const fakeOsInit = Object.assign((target, opts) => (opts ? makeWrappedInstance() : undefined), { plugin() {} });
+  void fakeOs;
+
+  const ctx = loadOverlayScrollbar({
+    runtime: { phase: 'gallery-idle', stage: { phase: 'idle' } },
+    overrides: { overlayscrollbars: { OverlayScrollbars: fakeOsInit, ClickScrollPlugin: {} } },
+    globals: { document: fakeDocument },
+  });
+  await ctx.loadOverlayScrollbars();
+
+  const makeHost = (containsInner, isConnected = true) => ({
+    isConnected,
+    contains: (el) => containsInner && el === innerButton,
+    closest: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  });
+
+  // Live wrapper unwrap with focus on a descendant preserves focus restoration.
+  currentHost = makeHost(true, true);
+  const liveHandle = ctx.mountWrappedScrollbar(currentHost, { axis: 'x', defer: false });
+  liveHandle.destroy();
+  assert.equal(innerFocusCalls, 1, 'live wrapper unwrap keeps focus on inner descendant');
+
+  // During Hero return (`closing.flight`), even an inner element is departing so refocus is suppressed.
+  ctx.heroState.phase = 'closing.flight';
+  currentHost = makeHost(true, true);
+  const closingHandle = ctx.mountWrappedScrollbar(currentHost, { axis: 'x', defer: false });
+  closingHandle.destroy();
+  assert.equal(innerFocusCalls, 1, 'departing Hero close suppresses wrapper destroy refocus');
+
+  // When focus sits on `document.body`, wrapper destroy skips redundant `body.focus()`.
+  ctx.heroState.phase = 'gallery-idle';
+  fakeDocument.activeElement = body;
+  currentHost = makeHost(false, true);
+  const bodyHandle = ctx.mountWrappedScrollbar(currentHost, { axis: 'x', defer: false });
+  bodyHandle.destroy();
+  assert.equal(bodyFocusCalls, 0, 'never refocuses document.body during destroy');
 });
 
 test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-flow margins and .m3-row seams', () => {

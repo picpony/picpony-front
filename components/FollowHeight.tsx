@@ -2,6 +2,7 @@
 
 import { Component, type ReactNode } from 'react';
 import { motionTier } from '@/lib/appearance';
+import { getImageHeroRuntime, isImageHeroTransitionRunning } from '@/lib/hero/runtime';
 import type { SpringName } from '@/lib/spring';
 import { springTiming } from '@/lib/springTiming';
 
@@ -68,6 +69,48 @@ interface FollowHeightProps {
  */
 /** The longest the box keeps its height for content that has not settled (`track`). */
 const HOLD_MAX_MS = 1200;
+
+/** Hero flights and picture steps own transitions; skip competing height animations while active. */
+function isHeroHeightSuppressed(): boolean {
+  if (isImageHeroTransitionRunning()) return true;
+  const runtime = getImageHeroRuntime();
+  if (runtime.phase !== 'gallery-idle' && runtime.phase !== 'detail-idle') return true;
+  // POST-MERGE HOOKUP (r2-core): || isImageHeroStepAnimating()
+  return false;
+}
+
+type FollowHeightSnapshot = {
+  from: number;
+  pinned: boolean;
+};
+
+type PendingHeightAnimation = {
+  owner: FollowHeight;
+  node: HTMLDivElement;
+  from: number;
+  to: number;
+};
+
+let pendingHeightAnimations: PendingHeightAnimation[] = [];
+let flushHeightAnimationsScheduled = false;
+
+function flushPendingHeightAnimations() {
+  flushHeightAnimationsScheduled = false;
+  const batch = pendingHeightAnimations;
+  pendingHeightAnimations = [];
+  for (let i = 0; i < batch.length; i += 1) {
+    const entry = batch[i]!;
+    entry.owner.startBatchedAnimation(entry);
+  }
+}
+
+function enqueueHeightAnimation(entry: PendingHeightAnimation) {
+  pendingHeightAnimations.push(entry);
+  if (flushHeightAnimationsScheduled) return;
+  flushHeightAnimationsScheduled = true;
+  if (typeof queueMicrotask === 'function') queueMicrotask(flushPendingHeightAnimations);
+  else void Promise.resolve().then(flushPendingHeightAnimations);
+}
 
 /** A visible placeholder on screen inside `root`. */
 function hasVisibleLoading(root: HTMLElement): boolean {
@@ -189,6 +232,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     this.node = node;
   };
   private run: Animation | null = null;
+  private pendingAnimation: PendingHeightAnimation | null = null;
   private targetEnd: number | null = null;
   private inner: HTMLDivElement | null = null;
   private readonly setInner = (node: HTMLDivElement | null) => {
@@ -395,24 +439,46 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     this.mutations = null;
   }
 
-  getSnapshotBeforeUpdate(previous: FollowHeightProps): number | null {
+  getSnapshotBeforeUpdate(previous: FollowHeightProps): FollowHeightSnapshot | null {
     const node = this.node;
     if (!node || this.props.track || motionTier('list') === 'off') return null;
     if (this.props.watch !== undefined && Object.is(previous.watch, this.props.watch)) return null;
-    /* Read with a running change included, then hold it in place of the animation. */
+    if (isHeroHeightSuppressed()) {
+      if (this.run || this.pendingAnimation) this.stop();
+      return null;
+    }
+    /* Read with a running change included. Only pin inline height across the commit when handing
+       off an active height animation or when a descendant `PresenceList` measures FLIP against
+       this box in its own `componentDidUpdate` (e.g. a bottom-anchored sheet). Skipping the
+       otherwise dead inline write keeps sibling `<FollowHeight>` updates as pure reads. */
     const from = node.getBoundingClientRect().height;
-    this.stop();
-    node.style.height = `${from}px`;
-    return from;
+    const wasRunning = this.run !== null;
+    const needsCommitPin =
+      wasRunning || (typeof node.querySelector === 'function' && Boolean(node.querySelector('[data-presence-key]')));
+    if (wasRunning || this.pendingAnimation) this.stop();
+    if (needsCommitPin) node.style.height = `${from}px`;
+    return { from, pinned: needsCommitPin };
   }
 
-  componentDidUpdate(_previous: FollowHeightProps, _state: unknown, from: number | null) {
+  componentDidUpdate(_previous: FollowHeightProps, _state: unknown, snapshot: FollowHeightSnapshot | null) {
     const node = this.node;
-    if (from === null || !node) return;
-    node.style.height = '';
+    if (!snapshot || !node) return;
+    if (snapshot.pinned) node.style.height = '';
     const to = node.getBoundingClientRect().height;
-    if (Math.abs(to - from) < 0.5) return;
-    this.animate(node, from, to);
+    if (Math.abs(to - snapshot.from) < 0.5) return;
+    /* Defer animation writes to one shared microtask after all sibling `componentDidUpdate`
+       height reads complete, collapsing interleaved read-write-read layout thrash to one pass. */
+    const entry: PendingHeightAnimation = { owner: this, node, from: snapshot.from, to };
+    this.pendingAnimation = entry;
+    enqueueHeightAnimation(entry);
+  }
+
+  /** @internal Runs from the shared post-commit microtask batch. */
+  startBatchedAnimation(entry: PendingHeightAnimation) {
+    if (this.pendingAnimation !== entry) return;
+    this.pendingAnimation = null;
+    if (entry.node.isConnected === false || motionTier('list') === 'off' || isHeroHeightSuppressed()) return;
+    this.animate(entry.node, entry.from, entry.to);
   }
 
   private animate(node: HTMLDivElement, from: number, to: number) {
@@ -449,6 +515,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
   }
 
   private stop() {
+    this.pendingAnimation = null;
     const run = this.run;
     this.run = null;
     this.targetEnd = null;

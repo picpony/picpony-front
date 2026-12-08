@@ -9,6 +9,7 @@ import {
   useState,
   type HTMLAttributes,
   type ReactElement,
+  type ReactNode,
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -227,10 +228,18 @@ export function Tooltip({
  * swallowed — asking what a control is must not also press it. A long press that
  * travels or turns into a scroll shows nothing.
  */
-type TooltipAnchorProps = Pick<
+export type TooltipAnchorProps = Pick<
   HTMLAttributes<HTMLElement>,
   'aria-describedby' | 'onPointerEnter' | 'onPointerLeave' | 'onPointerDown' | 'onFocus' | 'onBlur' | 'onContextMenu'
 > & { 'data-tooltip-anchor'?: '' };
+
+export interface OptionalTooltipSlot {
+  anchorRef: RefObject<HTMLElement | null> | null;
+  anchorProps: TooltipAnchorProps;
+}
+
+const EMPTY_ANCHOR_PROPS: TooltipAnchorProps = {};
+const EMPTY_OPTIONAL_SLOT: OptionalTooltipSlot = { anchorRef: null, anchorProps: EMPTY_ANCHOR_PROPS };
 
 export function useTooltip(
   label?: string,
@@ -242,46 +251,58 @@ export function useTooltip(
 } {
   const id = useId();
   const anchorRef = useRef<HTMLElement | null>(null);
-  const [open, setOpen] = useState(false);
-  const [lastLabel, setLastLabel] = useState(label);
-  const [lastTarget, setLastTarget] = useState(externalTarget);
-  const showTimer = useRef<number | null>(null);
-  const hideTimer = useRef<number | null>(null);
-  /* The long press in flight: whether its bubble is up, and how to stop swallowing the
-     click that ends it. Refs, because every one of these is read from an event. */
-  const touchPress = useRef<{ shown: boolean; disarm: () => void } | null>(null);
+  const [state, setState] = useState<{
+    open: boolean;
+    label: string | undefined;
+    target: HTMLElement | null | undefined;
+  }>(() => ({ open: false, label, target: externalTarget }));
+  const timers = useRef<{
+    show: number | null;
+    hide: number | null;
+    /* The long press in flight: whether its bubble is up, and how to stop swallowing the
+       click that ends it. Refs, because every one of these is read from an event. */
+    touchPress: { shown: boolean; disarm: () => void } | null;
+  }>({ show: null, hide: null, touchPress: null });
 
   // Disabled controls temporarily remove their label and event handlers. A
   // later re-enable must start a fresh hover, not resurrect the old bubble.
-  if (lastLabel !== label || lastTarget !== externalTarget) {
-    setLastLabel(label);
-    setLastTarget(externalTarget);
-    setOpen(false);
+  if (state.label !== label || state.target !== externalTarget) {
+    setState({ open: false, label, target: externalTarget });
   }
+  const open = state.open;
+  const setOpen = useCallback((next: boolean) => {
+    setState((prev) => (prev.open === next ? prev : { ...prev, open: next }));
+  }, []);
 
   const cancel = useCallback(() => {
-    if (showTimer.current !== null) window.clearTimeout(showTimer.current);
-    if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
-    showTimer.current = null;
-    hideTimer.current = null;
+    const t = timers.current;
+    if (t.show !== null) window.clearTimeout(t.show);
+    if (t.hide !== null) window.clearTimeout(t.hide);
+    t.show = null;
+    t.hide = null;
   }, []);
 
   const hide = useCallback(() => {
     cancel();
     setOpen(false);
-  }, [cancel]);
+  }, [cancel, setOpen]);
 
-  const hideAfter = useCallback((ms: number) => {
-    if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
-    hideTimer.current = window.setTimeout(() => {
-      hideTimer.current = null;
-      setOpen(false);
-    }, ms);
-  }, []);
+  const hideAfter = useCallback(
+    (ms: number) => {
+      const t = timers.current;
+      if (t.hide !== null) window.clearTimeout(t.hide);
+      t.hide = window.setTimeout(() => {
+        t.hide = null;
+        setOpen(false);
+      }, ms);
+    },
+    [setOpen],
+  );
 
   const keepOpen = useCallback(() => {
-    if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
-    hideTimer.current = null;
+    const t = timers.current;
+    if (t.hide !== null) window.clearTimeout(t.hide);
+    t.hide = null;
   }, []);
 
   const showForPointer = useCallback(
@@ -289,21 +310,23 @@ export function useTooltip(
       // A finger has no hover; its path is the long press below.
       if (event.pointerType === 'touch') return;
       keepOpen();
-      if (showTimer.current !== null) window.clearTimeout(showTimer.current);
+      const t = timers.current;
+      if (t.show !== null) window.clearTimeout(t.show);
       // Rest delay describes intent, so only the fade reads the motion preference.
-      showTimer.current = window.setTimeout(() => {
-        showTimer.current = null;
+      t.show = window.setTimeout(() => {
+        t.show = null;
         setOpen(true);
       }, HOVER_DELAY_MS);
     },
-    [keepOpen],
+    [keepOpen, setOpen],
   );
 
   const leaveForPointer = useCallback(
     (event: { pointerType: string }) => {
       if (event.pointerType === 'touch') return;
-      if (showTimer.current !== null) window.clearTimeout(showTimer.current);
-      showTimer.current = null;
+      const t = timers.current;
+      if (t.show !== null) window.clearTimeout(t.show);
+      t.show = null;
       hideAfter(LEAVE_GRACE_MS);
     },
     [hideAfter],
@@ -313,8 +336,9 @@ export function useTooltip(
      press asking for it. */
   const onPress = useCallback(
     (event: PointerEvent | React.PointerEvent) => {
-      touchPress.current?.disarm();
-      touchPress.current = null;
+      const t = timers.current;
+      t.touchPress?.disarm();
+      t.touchPress = null;
       if (event.pointerType !== 'touch') {
         hide();
         return;
@@ -325,12 +349,12 @@ export function useTooltip(
        new tab, copy the address) — and a label is not worth taking that away. */
       if (anchor.closest('a[href]')) return;
       const press: { shown: boolean; disarm: () => void } = { shown: false, disarm: () => {} };
-      touchPress.current = press;
+      t.touchPress = press;
       trackPress(
         event,
         {
           press: () => {
-            if (touchPress.current !== press) return;
+            if (t.touchPress !== press) return;
             press.shown = true;
             setOpen(true);
             /* Swallow the click this press ends in, in the capture phase on `window`,
@@ -353,24 +377,24 @@ export function useTooltip(
             expiry = window.setTimeout(() => press.disarm(), LONG_PRESS_MS + 5000);
           },
           release: () => {
-            if (touchPress.current !== press) return;
+            if (t.touchPress !== press) return;
             // The finger is gone: nothing is holding this control any more.
-            touchPress.current = null;
+            t.touchPress = null;
             hideAfter(TOUCH_HOLD_MS);
             /* The click follows the release at once; after a beat, nothing is coming. */
             window.setTimeout(() => press.disarm(), 400);
           },
           cancel: () => {
-            if (touchPress.current !== press) return;
+            if (t.touchPress !== press) return;
             press.disarm();
-            touchPress.current = null;
+            t.touchPress = null;
             if (press.shown) hide();
           },
         },
         LONG_PRESS_MS,
       );
     },
-    [hide, hideAfter],
+    [hide, hideAfter, setOpen],
   );
 
   /* A long press is also the platform's context-menu gesture (Edge on a Windows touch
@@ -378,7 +402,7 @@ export function useTooltip(
      for its label, that menu is not what was asked for. `touchPress` is set only while a
      finger is down, so a mouse's right click is never touched. */
   const onContextMenu = useCallback((event: Event | React.SyntheticEvent) => {
-    if (touchPress.current) event.preventDefault();
+    if (timers.current.touchPress) event.preventDefault();
   }, []);
 
   const showForFocus = useCallback(
@@ -388,7 +412,7 @@ export function useTooltip(
         setOpen(true);
       }
     },
-    [keepOpen],
+    [keepOpen, setOpen],
   );
 
   // Third-party toolbars own their buttons. Bind the same behaviour directly
@@ -433,9 +457,15 @@ export function useTooltip(
     };
   }, [externalTarget, label, open, id]);
 
-  useEffect(() => cancel, [cancel, label]);
-  /* Unmounting mid-press must not leave a click swallower on `window`. */
-  useEffect(() => () => touchPress.current?.disarm(), []);
+  /* Clear timers and any armed touch-press click swallower when the label changes or on unmount. */
+  useEffect(
+    () => () => {
+      cancel();
+      timers.current.touchPress?.disarm();
+      timers.current.touchPress = null;
+    },
+    [cancel, label],
+  );
 
   /* Escape dismisses it, which WCAG 1.4.13 requires of any content that appears on
      hover: it has to go away without moving the pointer.
@@ -454,7 +484,7 @@ export function useTooltip(
   }, [open, hide]);
 
   if (!label) {
-    return { anchorRef, anchorProps: {}, tooltip: null };
+    return { anchorRef, anchorProps: EMPTY_ANCHOR_PROPS, tooltip: null };
   }
 
   return {
@@ -480,6 +510,37 @@ export function useTooltip(
       />
     ),
   };
+}
+
+function ActiveOptionalTooltip({
+  label,
+  children,
+}: {
+  label: string;
+  children: (slot: OptionalTooltipSlot) => ReactNode;
+}) {
+  const { anchorRef, anchorProps, tooltip } = useTooltip(label);
+  return (
+    <>
+      {children({ anchorRef, anchorProps })}
+      {tooltip}
+    </>
+  );
+}
+
+/**
+ * Zero-hook optional tooltip wrapper: when `label` is `undefined`, renders `children` directly
+ * without calling `useTooltip` (0 hooks instead of 18+).
+ */
+export function OptionalTooltip({
+  label,
+  children,
+}: {
+  label?: string;
+  children: (slot: OptionalTooltipSlot) => ReactNode;
+}) {
+  if (!label) return <>{children(EMPTY_OPTIONAL_SLOT)}</>;
+  return <ActiveOptionalTooltip label={label}>{children}</ActiveOptionalTooltip>;
 }
 
 export default Tooltip;
