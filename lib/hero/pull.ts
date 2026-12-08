@@ -13,7 +13,7 @@ import {
   SURFACE_FADE_DISTANCE_PX,
 } from './constants';
 import { trackHeroBackgroundAnimation, untrackHeroBackgroundAnimation } from './backgroundTrack';
-import { getHeroBackgroundVisual, type DomLease } from './dom';
+import { getHeroBackgroundVisual, leaseInlineStyles, type DomLease } from './dom';
 import { getHeroBackgroundSinkTransform } from './geometry';
 import { progressAt, relaunch, sampleProgress, type HeroProgressModel } from './progress';
 /* One reader for the app; see the note in `lib/hero/motion.ts`. Only `off` is checked
@@ -36,8 +36,23 @@ type PullStyle = {
   property: 'transform' | 'opacity';
   original: string;
   rawWritten: string;
-  cssWritten: string;
 };
+
+function leaseBackgroundWillChange(element: HTMLElement): DomLease {
+  if (typeof leaseInlineStyles === 'function') {
+    return leaseInlineStyles(element, { willChange: 'transform' });
+  }
+  const previous = element.style.willChange;
+  element.style.willChange = 'transform';
+  let released = false;
+  return {
+    release() {
+      if (released) return;
+      released = true;
+      if (element.style.willChange === 'transform') element.style.willChange = previous;
+    },
+  };
+}
 
 type PullSettleState = {
   start: number;
@@ -162,6 +177,7 @@ export class HeroPullSurface {
   /** Non-scrolling pull container (`.os-detail-slot` on routes, scroller on Stage). */
   readonly pullTarget: HTMLElement;
   private lease: DomLease | null = null;
+  private primeBgLease: DomLease | null = null;
   private active = false;
   private disposed = false;
   private settleState: PullSettleState | null = null;
@@ -196,13 +212,16 @@ export class HeroPullSurface {
     const { overlay, floatingBack } = this.nodes;
     delete overlay.dataset[PULL_READY_ATTRIBUTE];
     if (floatingBack) delete floatingBack.dataset[PULL_READY_ATTRIBUTE];
+    const primeBgLease = this.primeBgLease;
+    this.primeBgLease = null;
+    primeBgLease?.release();
   }
 
   /**
-   * A finger is down where a pull could start. The pull's layers are promoted now, a frame or
-   * two before the slop is crossed, so the first dragged frame moves layers instead of creating
-   * (and rasterizing) them — which made the first moves of every pull the slowest (~45ms to
-   * screen against ~30 for the rest, 1× CPU). Undone when the candidate ends without a pull.
+   * A finger is moving downward where a pull could start. The pull's layers (including the
+   * gallery background visual) are promoted now, before the slop is crossed, so the first dragged
+   * frame moves layers instead of creating and rasterizing them. Undone when the candidate ends
+   * without a pull.
    */
   prime(ready: boolean) {
     if (!ready) {
@@ -213,6 +232,10 @@ export class HeroPullSurface {
     const { overlay, floatingBack } = this.nodes;
     overlay.dataset[PULL_READY_ATTRIBUTE] = '';
     if (floatingBack) floatingBack.dataset[PULL_READY_ATTRIBUTE] = '';
+    if (!this.primeBgLease && !this.active) {
+      const background = getHeroBackgroundVisual();
+      if (background) this.primeBgLease = leaseBackgroundWillChange(background);
+    }
   }
 
   /** Write a live pose immediately (the recognizer already coalesces via the frame scheduler). */
@@ -465,8 +488,16 @@ export class HeroPullSurface {
     }
     this.markedMirrors.forEach((mirror) => delete mirror.dataset[PULL_ATTRIBUTE]);
     this.markedMirrors = [];
-    this.styles.forEach(({ element, property, original, cssWritten }) => {
-      if (element.style[property] === cssWritten) element.style[property] = original;
+    this.styles.forEach(({ element, property, original, rawWritten }) => {
+      if (!rawWritten) return;
+      const current = element.style[property];
+      if (
+        current === rawWritten ||
+        (property === 'transform' && current.startsWith('translate3d(')) ||
+        (property === 'opacity' && Number.isFinite(Number.parseFloat(current)))
+      ) {
+        element.style[property] = original;
+      }
     });
     this.styles = [];
 
@@ -523,6 +554,11 @@ export class HeroPullSurface {
     if (this.nodes.floatingBack) this.nodes.floatingBack.dataset[PULL_ATTRIBUTE] = '';
     this.write(sample);
     this.options.onSeize?.();
+    if (this.primeBgLease) {
+      const primeBgLease = this.primeBgLease;
+      this.primeBgLease = null;
+      primeBgLease.release();
+    }
     if (this.background) {
       this.background.style.transformOrigin = origin;
       this.background.style.willChange = 'transform';
@@ -589,7 +625,6 @@ export class HeroPullSurface {
         property,
         original: element.style[property],
         rawWritten: '',
-        cssWritten: '',
       };
       this.styles.push(entry);
       added.push(entry);
@@ -627,8 +662,6 @@ export class HeroPullSurface {
       if (style.rawWritten === value) return;
       style.element.style[style.property] = value;
       style.rawWritten = value;
-      // Read CSSOM serialization (e.g. translate3d's px zero) for ownership-safe restore.
-      style.cssWritten = style.element.style[style.property];
     });
 
     const background = this.background;

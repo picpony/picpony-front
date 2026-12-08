@@ -4,12 +4,10 @@ import { HERO_CONTAINER_SHAPE, HERO_PROGRESS_SAMPLES } from './constants';
 import {
   createHeroRectArc,
   formatHeroContainerCompensator,
-  formatHeroContainerRadius,
   formatHeroTransform,
   getHeroContainerPose,
   lerpHeroRect as lerpRect,
   lerpHeroRectArc,
-  type HeroBoxTransform,
   type HeroRect,
 } from './geometry';
 import type { HeroLeg } from './flight';
@@ -61,9 +59,6 @@ export type ContainerKeyframeSet = {
   cornerDuration: number;
   counter: Keyframe[];
 };
-
-/** Screen-space radius delta below which trailing `container.corner` frames stop ticking early. */
-const CONTAINER_CORNER_TRIM_EPSILON_PX = 0.5;
 
 /** Animations created inside `holdMotionTracks`, paused at their first frame. */
 let heldAnimations: Animation[] | null = null;
@@ -206,111 +201,37 @@ export function reverseContainerLeg(
 }
 
 /**
- * Build the window's keyframe set once per leg so the Stage and any mid-flight mirror share
- * identical keyframe arrays without re-evaluating 48 arc poses and 144 CSS strings on attach.
+ * Build the window's compositor-only keyframe set once per leg so the Stage and any mid-flight
+ * mirror share identical keyframe arrays without re-evaluating 48 arc poses on attach.
  *
- * When the corner resolves to `0px` early in the leg (e.g. `forward` reaches `0px` at
- * `progress = 0.75`, ~85ms into a 268ms flight), the non-composited `borderRadius` track ends at
- * that exact offset with `fill: 'both'`. On a return leg (`HERO_CONTAINER_SHAPE.back = 0.3..0.9`),
- * leading constant `'0px'` frames become a WAAPI `delay` (`fill: 'both'`) so return frame 1 has
- * zero corner-radius repaint, and trailing sub-0.5px tail samples are trimmed similarly.
+ * `.image-detail-clip` intentionally keeps a static `0px` corner during flight (`corner: []`):
+ * animating non-composited `borderRadius` on a viewport-sized clipped wrapper forced 84–97 GPU
+ * tile re-rasterizations and 4–5 RenderPasses per frame on high-DPR mobile WebViews, while the
+ * foreground flyer already carries the rounded picture edges. `formatHeroContainerRadius` stays
+ * intact in `geometry.ts` for `bun run hero:path` containment invariants.
  */
 export function buildContainerKeyframeSet(container: HeroContainerLeg, leg: HeroLeg): ContainerKeyframeSet {
-  const { direction, duration } = leg;
-  const shape = HERO_CONTAINER_SHAPE[direction];
   const frames = sampleProgress(leg.progress, HERO_PROGRESS_SAMPLES);
   const count = frames.length;
   const clipArc = createHeroRectArc(container.clipFrom, container.clipTo, container.bow);
-  const poses: HeroBoxTransform[] = new Array(count);
   const clip: Keyframe[] = new Array(count);
-  const rawCorner: string[] = new Array(count);
-  const localCorner: number[] = new Array(count);
   const counter: Keyframe[] = new Array(count);
 
   for (let index = 0; index < count; index += 1) {
     const { offset, progress } = frames[index];
     const pose = getHeroContainerPose(lerpHeroRectArc(clipArc, progress), container.host);
-    poses[index] = pose;
     clip[index] = { offset, transform: formatHeroTransform(pose) };
-    const radiusStr = formatHeroContainerRadius(
-      pose,
-      container.host,
-      interpolate(container.radiusFrom, container.radiusTo, intervalProgress(progress, shape.start, shape.end)),
-    );
-    rawCorner[index] = radiusStr;
-    localCorner[index] = radiusStr === '0px' ? 0 : Number.parseFloat(radiusStr) || 0;
     counter[index] = { offset, transform: formatHeroContainerCompensator(pose) };
   }
 
-  let lastNonZero = -1;
-  let firstNonZero = -1;
-  for (let index = 0; index < count; index += 1) {
-    if (rawCorner[index] !== '0px') {
-      if (firstNonZero < 0) firstNonZero = index;
-      lastNonZero = index;
-    }
-  }
-
-  let corner: Keyframe[] = [];
-  let cornerDelay = 0;
-  let cornerDuration = duration;
-
-  if (lastNonZero >= 0) {
-    const last = count - 1;
-    const startIndex = firstNonZero > 1 ? firstNonZero - 1 : 0;
-    const finalCorner = rawCorner[last];
-    const finalLocal = localCorner[last];
-
-    let lastOutside = -1;
-    for (let index = last - 1; index >= startIndex; index -= 1) {
-      if (rawCorner[index] === finalCorner) continue;
-      const screenDelta =
-        Math.abs(finalLocal - localCorner[index]) * Math.max(poses[index].scaleX, poses[index].scaleY);
-      if (screenDelta > CONTAINER_CORNER_TRIM_EPSILON_PX) {
-        lastOutside = index;
-        break;
-      }
-    }
-
-    if (lastOutside >= startIndex || rawCorner[startIndex] !== finalCorner) {
-      const endIndex = lastOutside < startIndex ? Math.min(last, startIndex + 1) : Math.min(last, lastOutside + 1);
-      const startOffset = frames[startIndex].offset;
-      const endOffset = frames[endIndex].offset;
-      const span = endOffset - startOffset;
-
-      if (span > 0 && (startIndex > 0 || endIndex < last)) {
-        const length = endIndex - startIndex + 1;
-        corner = new Array(length);
-        for (let index = startIndex; index <= endIndex; index += 1) {
-          corner[index - startIndex] = {
-            offset: index === startIndex ? 0 : index === endIndex ? 1 : (frames[index].offset - startOffset) / span,
-            borderRadius: index === endIndex ? finalCorner : rawCorner[index],
-          };
-        }
-        cornerDelay = duration > 0 ? duration * startOffset : 0;
-        cornerDuration = duration > 0 ? Math.max(1, duration * span) : 0;
-      } else {
-        corner = new Array(count);
-        for (let index = 0; index < count; index += 1) {
-          corner[index] = { offset: frames[index].offset, borderRadius: rawCorner[index] };
-        }
-      }
-    }
-  }
-
-  return { clip, corner, cornerDelay, cornerDuration, counter };
+  return { clip, corner: [], cornerDelay: 0, cornerDuration: 0, counter };
 }
 
 /**
- * The window, its corner, and the counter-scale — one group.
+ * The window and its counter-scale — one compositor-only group.
  *
  * Held apart from the rest of the overlay's animations because they are the only tracks a
  * mid-flight viewport change invalidates (`HeroMotion.rebuildContainer`).
- *
- * **The corner is its own `animate()` call, and that is load-bearing.** The compositor checks
- * the property set for the animation as a whole, so mixing `transform` with `borderRadius`
- * would pull the `transform` off the compositor too. Two animations on one element keep
- * position on the compositor while the corner stays an isolated paint update.
  */
 export function animateContainerKeyframes(
   nodes: { clip: HTMLElement; unclip: HTMLElement },
@@ -320,6 +241,9 @@ export function animateContainerKeyframes(
   const timing = { duration, easing: 'linear' } satisfies KeyframeAnimationOptions;
   const owners: AnimationOwner[] = [];
   try {
+    if (set.corner.length === 0 && nodes.clip.style.borderRadius && nodes.clip.style.borderRadius !== '0px') {
+      nodes.clip.style.borderRadius = '';
+    }
     owners.push(animateAt(nodes.clip, set.clip, timing));
     if (set.corner.length > 0) {
       const cornerTiming: KeyframeAnimationOptions =

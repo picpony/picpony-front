@@ -9,7 +9,6 @@ import {
 } from './constants';
 import {
   createHeroRectArc,
-  formatHeroClipRadius,
   formatHeroTransform,
   getHeroBoxTransform,
   getHeroCoverTransform,
@@ -269,12 +268,6 @@ export function evaluateLeg(leg: HeroLeg, time: number): HeroPose {
   };
 }
 
-/**
- * Screen-space tolerance below which `flight.clip`'s non-composited `borderRadius` track
- * stops ticking early and holds its final radius via `fill: 'both'` (imperceptible at 2× DPR).
- */
-const CLIP_RADIUS_TRIM_EPSILON_PX = 0.25;
-
 export type FlightKeyframes = {
   flyer: Keyframe[];
   clip: Keyframe[];
@@ -284,86 +277,57 @@ export type FlightKeyframes = {
 };
 
 /**
- * Build the three parallel keyframe tracks for a leg.
+ * Static circular local-space radius for `flight.clip`.
+ *
+ * `flight.base` is always the detail media box (scale 1 at the detail end, scaled down at the
+ * gallery card end), so a single circular radius in `base` coordinates lands on the exact detail
+ * corner with zero snap and scales smoothly on the GPU without animating non-composited
+ * `borderRadius` or forcing per-frame tile re-rasterization on mobile GPUs.
+ */
+function resolveStaticFlightClipRadius(flight: HeroFlight, fallbackRadius = 0): string {
+  const radius = typeof flight.targetRadius === 'number' ? flight.targetRadius : fallbackRadius;
+  return radius > 0 ? `${radius}px` : '0px';
+}
+
+/**
+ * Build the compositor-only keyframe tracks for a leg.
  *
  * Every value is precomputed here so the compositor runs the flight without any
  * main-thread involvement: the outer box carries translate+scale, the clip child
- * carries a scale-compensated radius (tail-trimmed once the screen-space delta falls
- * under 0.25px so the second half of the flight is 100% compositor-only), and the
- * canvas carries its own crop morph.
+ * holds a single static circular radius (no non-composited `borderRadius` track),
+ * and the canvas carries its own crop morph.
  */
 export function buildFlightKeyframes(flight: HeroFlight, leg: HeroLeg): FlightKeyframes {
   const host = planeHost(flight);
   const frames = getFlightGeometryFrames(leg);
   const count = frames.length;
   const flyer: Keyframe[] = new Array(count);
-  const rawClip: string[] = new Array(count);
-  const scaleX: number[] = new Array(count);
-  const scaleY: number[] = new Array(count);
   const image: Keyframe[] = new Array(count);
 
   for (let index = 0; index < count; index += 1) {
-    const { offset, rect: display, radius } = frames[index];
+    const { offset, rect: display } = frames[index];
     const outer = getHeroBoxTransform(flight.base, display, host);
-    scaleX[index] = outer.scaleX;
-    scaleY[index] = outer.scaleY;
 
     flyer[index] = {
       offset,
       transform: formatHeroTransform(outer),
     };
-    rawClip[index] = formatHeroClipRadius(flight.base, display.width, display.height, radius);
     image[index] = {
       offset,
       transform: formatHeroTransform(getHeroCoverTransform(flight.base, display, host, outer)),
     };
   }
 
-  const last = count - 1;
-  const finalRadius = frames[last].radius;
-  const finalScaleX = scaleX[last];
-  const finalScaleY = scaleY[last];
-  const finalLocalRx = finalRadius > 0 && finalScaleX > 0 ? finalRadius / finalScaleX : 0;
-  const finalLocalRy = finalRadius > 0 && finalScaleY > 0 ? finalRadius / finalScaleY : 0;
-  const clipStaticRadius = rawClip[last];
-
-  let lastOutside = -1;
-  for (let index = last - 1; index >= 0; index -= 1) {
-    const screenRadius = frames[index].radius;
-    const errorX = Math.abs(finalLocalRx * scaleX[index] - screenRadius);
-    const errorY = Math.abs(finalLocalRy * scaleY[index] - screenRadius);
-    if (errorX > CLIP_RADIUS_TRIM_EPSILON_PX || errorY > CLIP_RADIUS_TRIM_EPSILON_PX) {
-      lastOutside = index;
-      break;
-    }
-  }
-
-  let clip: Keyframe[];
-  let clipDuration = leg.duration;
-  if (lastOutside < 0) {
-    clip = [];
-    clipDuration = 0;
-  } else {
-    const endIndex = Math.min(last, lastOutside + 1);
-    const endOffset = frames[endIndex].offset;
-    if (endIndex < last && endOffset > 0) {
-      clip = new Array(endIndex + 1);
-      for (let index = 0; index <= endIndex; index += 1) {
-        clip[index] = {
-          offset: index === endIndex ? 1 : frames[index].offset / endOffset,
-          borderRadius: index === endIndex ? clipStaticRadius : rawClip[index],
-        };
-      }
-      clipDuration = leg.duration > 0 ? Math.max(1, leg.duration * endOffset) : 0;
-    } else {
-      clip = new Array(count);
-      for (let index = 0; index < count; index += 1) {
-        clip[index] = { offset: frames[index].offset, borderRadius: rawClip[index] };
-      }
-    }
-  }
-
-  return { flyer, clip, clipDuration, clipStaticRadius, image };
+  return {
+    flyer,
+    clip: [],
+    clipDuration: 0,
+    clipStaticRadius: resolveStaticFlightClipRadius(
+      flight,
+      leg.direction === 'forward' ? leg.toRadius : leg.fromRadius,
+    ),
+    image,
+  };
 }
 
 /** Write a pose directly, for a paused or just-rebased flight. */
@@ -371,7 +335,10 @@ export function applyFlightPose(flight: HeroFlight, rect: HeroRect, radius: numb
   const host = planeHost(flight);
   const outer = getHeroBoxTransform(flight.base, rect, host);
   flight.flyer.style.transform = formatHeroTransform(outer);
-  flight.clip.style.borderRadius = formatHeroClipRadius(flight.base, rect.width, rect.height, radius);
+  const staticRadius = resolveStaticFlightClipRadius(flight, radius);
+  if (flight.clip.style.borderRadius !== staticRadius) {
+    flight.clip.style.borderRadius = staticRadius;
+  }
   flight.image.style.transform = formatHeroTransform(getHeroCoverTransform(flight.base, rect, host, outer));
 }
 

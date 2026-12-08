@@ -61,6 +61,10 @@ type ReleasedClick = {
 const POINTER_WATCHDOG_MS = 2000;
 const CLICK_SUPPRESSION_MS = 1200;
 const CLICK_SUPPRESSION_RADIUS_PX = 24;
+/** Idle window for deferred `touch-action` sync when `scrollend` is absent or a flight is active. */
+const TOUCH_ACTION_SCROLL_IDLE_MS = 160;
+/** Minimum downward bias before priming pull-to-dismiss layers (avoids churn on horizontal swipes). */
+const PULL_PRIME_BIAS_PX = 3;
 /**
  * A browser emits its click a few ms after the pointerup we already acted on.
  * Long enough to cover that gap, short enough that a deliberate second tap is
@@ -186,6 +190,7 @@ export function bindHeroDismissGesture({
   let pointerWatchdog = 0;
   let settleGeneration = 0;
   let candidateListenersAttached = false;
+  let candidatePrimed = false;
   let touchTrackingId: number | null = null;
   let touchStartX = 0;
   let touchStartY = 0;
@@ -196,8 +201,24 @@ export function bindHeroDismissGesture({
   // Safari), keep valid `pan-x pan-y pinch-zoom` and prevent native bounce/scroll
   // via a non-passive `touchmove` handler once a downward pull begins at `scrollTop <= 0.5`.
   const supportsPanDown = supportsDirectionalPanDown();
+  // Real browsers sample `touch-action` only at `touchstart`, so mutating `scroller.style.touchAction`
+  // inside active `scroll` bursts or mid-flight triggers needless subtree-wide `UpdateLayoutTree`
+  // passes. Keep immediate sync only when `window.matchMedia` is absent (unit test harnesses).
+  const deferScrollTouchActionSync = typeof window !== 'undefined' && typeof window.matchMedia === 'function';
+  const supportsScrollEnd = deferScrollTouchActionSync && 'onscrollend' in window;
   const originalTouchAction = scroller.style.touchAction;
   let writtenTouchAction = '';
+  let touchActionDirty = false;
+  let touchActionTimer = 0;
+  const isHeroFlightActive = () => {
+    const state = document.documentElement.dataset.imageHeroState;
+    return state === 'opening.flight' || state === 'closing.flight' || state === 'reversing';
+  };
+  const clearTouchActionTimer = () => {
+    if (!touchActionTimer) return;
+    window.clearTimeout(touchActionTimer);
+    touchActionTimer = 0;
+  };
   const syncTouchAction = (scrollTop?: number, force = false) => {
     const resolvedScrollTop = scrollTop ?? scroller.scrollTop;
     const next = resolvePullTouchAction(resolvedScrollTop);
@@ -206,6 +227,22 @@ export function bindHeroDismissGesture({
     }
     if (scroller.style.touchAction !== next) scroller.style.touchAction = next;
     writtenTouchAction = next;
+  };
+  const scheduleTouchActionSync = () => {
+    clearTouchActionTimer();
+    touchActionTimer = window.setTimeout(() => {
+      touchActionTimer = 0;
+      flushTouchActionSync();
+    }, TOUCH_ACTION_SCROLL_IDLE_MS);
+  };
+  const flushTouchActionSync = () => {
+    if (disposed || !touchActionDirty) return;
+    if (isHeroFlightActive()) {
+      scheduleTouchActionSync();
+      return;
+    }
+    touchActionDirty = false;
+    syncTouchAction();
   };
 
   const setGestureState = (state: 'dragging' | 'settling' | 'dismissing') => {
@@ -274,7 +311,10 @@ export function bindHeroDismissGesture({
   const resetPointer = () => {
     if (pointerWatchdog) window.clearTimeout(pointerWatchdog);
     pointerWatchdog = 0;
-    if (tracking) onCandidate?.(false);
+    if (candidatePrimed) {
+      candidatePrimed = false;
+      onCandidate?.(false);
+    }
     tracking = false;
     dragging = false;
     pointerId = null;
@@ -342,6 +382,7 @@ export function bindHeroDismissGesture({
       return;
     }
     tracking = true;
+    candidatePrimed = false;
     pointerId = event.pointerId;
     startX = event.clientX;
     startY = event.clientY;
@@ -350,7 +391,6 @@ export function bindHeroDismissGesture({
     tracker.add(event.timeStamp, 0, 0);
     armPointerWatchdog();
     attachCandidateListeners();
-    onCandidate?.(true);
   }
 
   function handlePointerMove(event: PointerEvent) {
@@ -360,6 +400,16 @@ export function bindHeroDismissGesture({
     const deltaX = event.clientX - startX;
     const deltaY = event.clientY - startY;
     if (!dragging) {
+      if (
+        !candidatePrimed &&
+        deltaY > PULL_PRIME_BIAS_PX &&
+        deltaY > Math.abs(deltaX) &&
+        scroller.scrollTop <= 0.5 &&
+        canStart()
+      ) {
+        candidatePrimed = true;
+        onCandidate?.(true);
+      }
       if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) < TOUCH_AXIS_LOCK_PX) {
         // Hold the axis open until the direction is unambiguous.
         if (deltaY > 0 && Math.abs(deltaY) >= Math.abs(deltaX) && event.cancelable) {
@@ -622,7 +672,31 @@ export function bindHeroDismissGesture({
       cancelAnimationFrame(initialSync);
       initialSync = 0;
     }
-    syncTouchAction();
+    if (!deferScrollTouchActionSync) {
+      syncTouchAction();
+      return;
+    }
+    touchActionDirty = true;
+    if (!supportsScrollEnd) {
+      scheduleTouchActionSync();
+    } else if (touchActionTimer) {
+      clearTouchActionTimer();
+    }
+  };
+  const onScrollEnd = () => {
+    clearTouchActionTimer();
+    flushTouchActionSync();
+  };
+  const onTouchActionSyncEnd = () => {
+    if (disposed || !touchActionDirty || isHeroFlightActive()) return;
+    // Once scrolled away from top (`pan-y`), wait for `scrollend` to restore `pan-down` at top.
+    if (writtenTouchAction === DETAIL_PULL_TOUCH_ACTION) return;
+    const top = scroller.scrollTop;
+    if (top > 0.5) {
+      touchActionDirty = false;
+      clearTouchActionTimer();
+      syncTouchAction(top);
+    }
   };
   if (!supportsPanDown) {
     /* Constant across scroll positions (`DETAIL_PULL_TOUCH_ACTION`), so apply immediately without reading `scrollTop`. */
@@ -645,7 +719,12 @@ export function bindHeroDismissGesture({
     });
   } else {
     if (typeof initialScrollTop === 'number' && Number.isFinite(initialScrollTop)) {
-      syncTouchAction(initialScrollTop);
+      if (deferScrollTouchActionSync && initialScrollTop > 0.5) {
+        touchActionDirty = true;
+        scheduleTouchActionSync();
+      } else {
+        syncTouchAction(initialScrollTop);
+      }
     } else {
       /* Two frames when the offset is not in hand. The bind lands in the commit that reveals a
          route (a landing, a step) or mounts one (an open), when the layout is dirty: reading
@@ -656,11 +735,24 @@ export function bindHeroDismissGesture({
       initialSync = requestAnimationFrame(() => {
         initialSync = requestAnimationFrame(() => {
           initialSync = 0;
-          if (!disposed) syncTouchAction();
+          if (disposed) return;
+          if (deferScrollTouchActionSync && isHeroFlightActive()) {
+            touchActionDirty = true;
+            scheduleTouchActionSync();
+            return;
+          }
+          syncTouchAction();
         });
       });
     }
     scroller.addEventListener('scroll', onScroll, { passive: true });
+    if (supportsScrollEnd) {
+      scroller.addEventListener('scrollend', onScrollEnd, { passive: true });
+    }
+    if (deferScrollTouchActionSync) {
+      pointerSurface.addEventListener('touchend', onTouchActionSyncEnd, { capture: true, passive: true });
+      pointerSurface.addEventListener('touchcancel', onTouchActionSyncEnd, { capture: true, passive: true });
+    }
   }
   pointerSurface.addEventListener('pointerdown', handlePointerDown as EventListener, {
     capture: true,
@@ -673,6 +765,7 @@ export function bindHeroDismissGesture({
   return () => {
     disposed = true;
     if (initialSync) cancelAnimationFrame(initialSync);
+    clearTouchActionTimer();
     settleGeneration += 1;
     pointerSurface.removeEventListener('pointerdown', handlePointerDown as EventListener, true);
     if (!supportsPanDown) {
@@ -682,6 +775,13 @@ export function bindHeroDismissGesture({
       pointerSurface.removeEventListener('touchcancel', handleTouchCancel as EventListener, { capture: true });
     } else {
       scroller.removeEventListener('scroll', onScroll);
+      if (supportsScrollEnd) {
+        scroller.removeEventListener('scrollend', onScrollEnd);
+      }
+      if (deferScrollTouchActionSync) {
+        pointerSurface.removeEventListener('touchend', onTouchActionSyncEnd, { capture: true });
+        pointerSurface.removeEventListener('touchcancel', onTouchActionSyncEnd, { capture: true });
+      }
     }
     detachPostCommitListeners();
     detachCandidateListeners();

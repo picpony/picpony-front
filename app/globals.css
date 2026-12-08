@@ -3073,12 +3073,20 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
  * source without a scrollTop rAF correction. No z-index or transform on an anchor: that
  * creates a stacking context and traps a flyer below the Stage.
  */
-/* Keep the Stage laid out but unpainted until its flight tracks are ready, and after they
-   retire until React unmounts it. The empty clip also removes hit testing without changing
-   inherited visibility, pointer or inert state across the Stage subtree. */
+/* Keep the Stage laid out and pre-rasterized while armed during finger-down dwell, and hidden
+   after its tracks retire until React unmounts it. Near-zero opacity lets Chromium's TileManager
+   rasterize Stage tiles ahead of release (unlike an empty clip-path, which skips tiling), while
+   explicitly disarming pointer hit-testing on the Stage, its back copy, and its scroller without
+   mutating inherited visibility or inert state across the subtree. */
 [data-image-hero-stage]:not([data-image-hero-stage-ready]),
 [data-image-hero-stage-back]:not([data-image-hero-stage-ready]) {
-  clip-path: inset(0 0 100% 0);
+  opacity: 0.001;
+  pointer-events: none !important;
+  transition: none !important;
+}
+
+[data-image-hero-stage]:not([data-image-hero-stage-ready]) [data-image-hero-stage-scroll] {
+  pointer-events: none !important;
 }
 
 .image-hero-gallery-anchor,
@@ -3813,7 +3821,10 @@ a.image-hero-card-link:focus-visible::after {
  * children as a bare universal) gives Blink nothing to narrow the invalidation by, so the
  * attribute's arrival on <html> restyled the whole document — 653 of a gallery's 763 elements,
  * about 50ms on a phone, at take-off and again at landing. */
-[data-image-detail-overlay][data-image-hero-flight] :is([data-image-detail-zoom], [data-image-detail-step-arrow]) {
+/* Flat attribute selectors (never `:is(...)` under an overlay attribute) so Blink invalidates
+   only the zoom and step-arrow buttons rather than the whole overlay subtree on flight entry. */
+[data-image-detail-overlay][data-image-hero-flight] [data-image-detail-zoom],
+[data-image-detail-overlay][data-image-hero-flight] [data-image-detail-step-arrow] {
   opacity: 0 !important;
   transition: none !important;
 }
@@ -3853,18 +3864,14 @@ a.image-hero-card-link:focus-visible::after {
  * make both nodes a containing block for fixed-position descendants. The transform arrives
  * with a leg and leaves with settle, which cancels rather than commits.
  */
+/* Keep clipping and stacking-context isolation permanently on `.image-detail-clip` so Close
+   Frame 1 never flips clip/isolation on (which forced clip layout + nested paint + layer rebuild)
+   and Safari 16.4+ always clips composited `.image-detail-unclip` layers cleanly without a
+   `fixed` containing block. */
 .image-detail-clip {
-  transform-origin: 0 0;
-}
-
-/* Clip and isolate the container-transform window only while a Hero flight drives it so the
-   idle detail scroller composites directly without a standing isolated clip wrapper. */
-[data-image-detail-overlay][data-image-hero-flight] > .image-detail-clip {
   overflow: clip;
-  /* Creates a stacking context so Safari 16.4+ clips composited `.image-detail-unclip`
-     layers cleanly to the animated border-radius without introducing a `fixed` containing
-     block (unlike a resting `transform`). */
   isolation: isolate;
+  transform-origin: 0 0;
 }
 
 .image-detail-unclip {
@@ -3918,7 +3925,7 @@ a.image-hero-card-link:focus-visible::after {
   /* Isolate so rounded corners do not composite parent fill / AA fringe. */
   isolation: isolate;
   backface-visibility: hidden;
-  /* radius animated via WAAPI on this node only */
+  /* Static circular radius set once on construction; never animated per frame. */
 }
 
 .image-hero-flight-compensator {
@@ -3944,12 +3951,27 @@ a.image-hero-card-link:focus-visible::after {
   background-color: var(--md-sys-color-surface);
 }
 
+/* High-DPR mobile and Retina displays composite transparent scrollers natively without 1× LCD
+   text restrictions; staying transparent over opaque `[data-image-detail-surface]` avoids a
+   full-viewport background repaint on drag frame #1 of pull-to-dismiss. */
+@media (min-resolution: 2dppx) {
+  .image-detail-overlay-scroll {
+    background-color: transparent;
+  }
+}
+
 /* Pull-to-dismiss translates the scroller over stationary opaque `[data-image-detail-surface]`,
    and an adopted opening Stage keeps its scroller over the revealed route; both flip the
    scroller fill transparent while active. */
 [data-image-detail-overlay][data-image-hero-pulling] .image-detail-overlay-scroll,
 [data-image-detail-overlay][data-image-hero-adopted] .image-detail-overlay-scroll {
   background-color: transparent;
+}
+
+/* Keep transparent adopted scrollers composited on 1× DPR desktop so continuous wheel bursts
+   stay off the main thread (`SCROLL_MAIN_THREAD`). */
+[data-image-detail-overlay][data-image-hero-adopted] .image-detail-overlay-scroll {
+  will-change: scroll-position;
 }
 
 /* Match `bindHeroDismissGesture`'s top-edge `touch-action` from first paint so Frame 2 binding
@@ -3966,19 +3988,12 @@ a.image-hero-card-link:focus-visible::after {
  * `syncLeaving`) rather than on a document flag: a universal descendant rule under a flag on the
  * root is invalidated by the attribute's name, so every open and close began with a style pass
  * over the whole document (R12-009). Here the pass is bounded by the subtree that is leaving. */
+/* `pointer-events` inherits to ordinary descendants, and `routes.ts` leases `pointerEvents:
+   'none'` directly on the handful of concrete pointer-taking nodes (`.image-detail-final`,
+   `.image-detail-back`, etc.) so marking `data-image-hero-leaving` never triggers a `:is(...)`
+   full-subtree Blink style recalculation on Close Frame 2. */
 [data-image-detail-overlay][data-image-hero-leaving],
 [data-image-detail-floating-back][data-image-hero-leaving] {
-  pointer-events: none !important;
-}
-
-/* `pointer-events` inherits, so the surface's own `none` reaches every node that does not set it.
-   Only the ones that take the pointer back are named here — never `*`: a universal descendant
-   rule invalidates the whole leaving subtree when the marker lands (~780 nodes re-resolved in
-   one frame, mid-flight), while these selectors' rightmost class/tag features invalidate only
-   the handful of nodes that carry them. Keep this list in step with the `pointer-events: auto`
-   rules a detail can contain. */
-[data-image-detail-overlay][data-image-hero-leaving]
-  :is(.pointer-events-auto, .image-detail-back, .image-detail-final) {
   pointer-events: none !important;
 }
 
@@ -4814,6 +4829,12 @@ html:is(
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
+  transition: none !important;
+}
+
+/* Prevent lifting `data-scroll-hidden` on Close Frame 2 from starting a per-frame opacity
+   transition on the gallery's floating scrollbar while `closing.flight` runs. */
+.os-slot-page[data-image-hero-closing] > .os-scrollbar {
   transition: none !important;
 }
 

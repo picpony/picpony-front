@@ -100,12 +100,13 @@ function readPose(element: HTMLElement) {
   return { x, opacity };
 }
 
-/** Cancel any running step motion on `element` and clear inline drag offset without reading style. */
+/** Cancel any running step motion on `element` and clear inline drag/hold styles without reading style. */
 function clearStepMotion(element: HTMLElement) {
   running.get(element)?.forEach((animation) => animation.cancel());
   running.delete(element);
   arrivals.delete(element);
   element.style.transform = '';
+  element.style.opacity = '';
 }
 
 /**
@@ -184,6 +185,18 @@ export function playStepExit(element: HTMLElement, direction: StepDirection, spe
     fill: 'forwards',
   });
   return track(element, [slide, fade]);
+}
+
+/**
+ * Hold `element` statically at the incoming half's starting pose (off-axis and transparent)
+ * without launching a running WAAPI animation, so a synchronous `flushSync` commit finishes
+ * layout and paint before `playStepEnter` starts on the next `rAF`.
+ */
+export function holdStepEnterStart(element: HTMLElement, direction: StepDirection) {
+  clearStepMotion(element);
+  if (motionTier('image') === 'off') return;
+  element.style.transform = translate(direction * stepTravel());
+  element.style.opacity = '0';
 }
 
 /** The incoming half: in from the side the step points to, on the default spatial/effects pair. */

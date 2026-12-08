@@ -22,6 +22,7 @@ import { publishWhenHeroSettled } from './publish';
 import { setImageHeroStepAnimating } from './runtime';
 import {
   bindStepSwipe,
+  holdStepEnterStart,
   playStepEnter,
   playStepExit,
   playStepReturn,
@@ -183,6 +184,7 @@ export function useDetailStep({
     step: Promise<boolean>;
   } | null>(null);
   const motionRef = useRef<StepMotion | null>(null);
+  const pendingEnterRef = useRef<{ frame: number; element: HTMLElement; direction: StepDirection } | null>(null);
   const phaseRef = useRef<'idle' | 'exit' | 'enter' | 'return'>('idle');
   const stepGenerationRef = useRef(0);
   const pendingSwapRef = useRef<PendingSwap | null>(null);
@@ -205,22 +207,47 @@ export function useDetailStep({
     optionsRef.current.onStepAnimatingChange?.(next);
   }, []);
 
+  const cancelPendingEnter = useCallback(() => {
+    const pending = pendingEnterRef.current;
+    if (!pending) return;
+    pendingEnterRef.current = null;
+    cancelAnimationFrame(pending.frame);
+  }, []);
+
+  const startStepEnter = useCallback(
+    (element: HTMLElement, direction: StepDirection) => {
+      const motion = playStepEnter(element, direction);
+      motionRef.current = motion;
+      void motion.finished.then(() => {
+        if (motionRef.current !== motion) return;
+        motionRef.current = null;
+        phaseRef.current = 'idle';
+        syncStepAnimating();
+      });
+    },
+    [syncStepAnimating],
+  );
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       stepGenerationRef.current += 1;
+      const pendingElement = pendingEnterRef.current?.element ?? null;
+      cancelPendingEnter();
       motionRef.current?.cancel();
       motionRef.current = null;
+      if (pendingElement) settleStepMotion(pendingElement);
       draggingRef.current = false;
       phaseRef.current = 'idle';
       pendingSwapRef.current = null;
       syncStepAnimating();
     };
-  }, [syncStepAnimating]);
+  }, [cancelPendingEnter, syncStepAnimating]);
 
   const startReturnMotion = useCallback(
     (element: HTMLElement | null, speed: number) => {
+      cancelPendingEnter();
       if (!element) {
         syncStepAnimating();
         return;
@@ -236,7 +263,7 @@ export function useDetailStep({
         syncStepAnimating();
       });
     },
-    [syncStepAnimating],
+    [cancelPendingEnter, syncStepAnimating],
   );
 
   const resetScroll = useCallback(
@@ -258,7 +285,7 @@ export function useDetailStep({
    * must measure the picture about to be shown) and skips the incoming half.
    */
   const commitSwap = useCallback(
-    (instant: boolean) => {
+    (instant: boolean, deferEnter = !instant) => {
       const swap = pendingSwapRef.current;
       if (!swap || !mountedRef.current) return;
       pendingSwapRef.current = null;
@@ -274,23 +301,44 @@ export function useDetailStep({
       });
       if (wasScrolled) resetScroll(true);
       imageHeroController.settleDetailStep(swap.id);
+      cancelPendingEnter();
       motionRef.current?.cancel();
       motionRef.current = null;
       if (!element || instant || motionTier('image') === 'off') {
         settleStepMotion(element);
         phaseRef.current = 'idle';
         syncStepAnimating();
+      } else if (deferEnter) {
+        // Hold the incoming start pose statically across the `flushSync` frame and launch
+        // `playStepEnter` on the next `rAF` so synchronous commit/layout/paint never stalls
+        // a live compositor animation.
+        phaseRef.current = 'enter';
+        syncStepAnimating();
+        holdStepEnterStart(element, swap.direction);
+        const direction = swap.direction;
+        const frame = requestAnimationFrame(() => {
+          if (pendingEnterRef.current?.frame !== frame) return;
+          pendingEnterRef.current = null;
+          const target = contentRef.current ?? element;
+          if (
+            !mountedRef.current ||
+            phaseRef.current !== 'enter' ||
+            !target.isConnected ||
+            motionTier('image') === 'off' ||
+            imageHeroController.hasForeground()
+          ) {
+            settleStepMotion(target);
+            phaseRef.current = 'idle';
+            syncStepAnimating();
+            return;
+          }
+          startStepEnter(target, direction);
+        });
+        pendingEnterRef.current = { frame, element, direction };
       } else {
         phaseRef.current = 'enter';
         syncStepAnimating();
-        const motion = playStepEnter(element, swap.direction);
-        motionRef.current = motion;
-        void motion.finished.then(() => {
-          if (motionRef.current !== motion) return;
-          motionRef.current = null;
-          phaseRef.current = 'idle';
-          syncStepAnimating();
-        });
+        startStepEnter(element, swap.direction);
       }
       /* The swap replaced the body the focus was in (its action row mounts again with the new
          record): keep the keyboard in the viewer rather than on the document. */
@@ -298,13 +346,14 @@ export function useDetailStep({
         rootRef.current?.focus({ preventScroll: true });
       }
     },
-    [contentRef, resetScroll, rootRef, scrollerRef, syncStepAnimating],
+    [cancelPendingEnter, contentRef, resetScroll, rootRef, scrollerRef, startStepEnter, syncStepAnimating],
   );
 
   /** The history rewrite failed: the URL still names the picture the view last agreed with. */
   const revert = useCallback(() => {
     stepGenerationRef.current += 1;
     pendingSwapRef.current = null;
+    cancelPendingEnter();
     motionRef.current?.cancel();
     motionRef.current = null;
     phaseRef.current = 'idle';
@@ -318,7 +367,7 @@ export function useDetailStep({
         stepping: false,
       }));
     });
-  }, [contentRef, syncStepAnimating]);
+  }, [cancelPendingEnter, contentRef, syncStepAnimating]);
 
   /**
    * Start a step whose picture and record are in hand. `'busy'` when a flight still owns the
@@ -345,6 +394,7 @@ export function useDetailStep({
       readAhead(toId, direction);
       setView((current) => ({ ...current, target: toId, stepping: true }));
       pendingSwapRef.current = { id: toId, direction };
+      cancelPendingEnter();
       if (phaseRef.current !== 'exit') {
         const element = contentRef.current;
         if (!element || motionTier('image') === 'off') {
@@ -370,7 +420,7 @@ export function useDetailStep({
       });
       return 'started';
     },
-    [commitSwap, contentRef, revert, syncStepAnimating],
+    [cancelPendingEnter, commitSwap, contentRef, revert, syncStepAnimating],
   );
 
   /** A step whose picture and record are in hand; waits out a flight still owning the screen. */
@@ -516,12 +566,17 @@ export function useDetailStep({
              its first pose. After it, the incoming half stops where it is — its travel becomes
              the drag's origin, and its fade runs on. */
           if (phaseRef.current === 'exit') {
-            commitSwap(false);
+            commitSwap(false, false);
             /* The swap can take the gesture away with the picture — a surface that no longer
                holds this recogniser releases its drag in that very commit — and the incoming
                half then carries the content to rest by itself. Taking over after that pinned the
                content at the incoming half's first pose, with no finger left to move it. */
             if (!draggingRef.current) return;
+          } else if (pendingEnterRef.current) {
+            const { element, direction } = pendingEnterRef.current;
+            cancelPendingEnter();
+            const target = contentRef.current ?? element;
+            if (target.isConnected) startStepEnter(target, direction);
           }
           motionRef.current = null;
           phaseRef.current = 'idle';
@@ -553,7 +608,7 @@ export function useDetailStep({
         },
       });
     },
-    [commitSwap, contentRef, runStep, startReturnMotion, syncStepAnimating],
+    [cancelPendingEnter, commitSwap, contentRef, runStep, startReturnMotion, startStepEnter, syncStepAnimating],
   );
 
   /* Warm both neighbours once the viewer has arrived and settled: the record (background

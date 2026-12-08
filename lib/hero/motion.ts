@@ -1032,7 +1032,7 @@ export class HeroMotion {
             easing: 'linear',
           }),
         );
-      } else {
+      } else if (this.flight.clip.style.borderRadius !== keyframes.clipStaticRadius) {
         this.flight.clip.style.borderRadius = keyframes.clipStaticRadius;
       }
       owners.push(animateAt(this.flight.image, keyframes.image, timing));
