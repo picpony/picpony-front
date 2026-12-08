@@ -5791,7 +5791,25 @@ test('close-ready layers pre-warm after detail-idle settle, exposeGallery keeps 
   const detailSrc = readFileSync('components/PicDetail.tsx', 'utf8');
   assert.ok(
     detailSrc.includes("runtime.phase === 'closing.flight' && runtime.direction === 'back'") &&
-      detailSrc.includes('startTransition(() => setDeferredBodyId(null))'),
-    'PicDetail prunes DetailBodyTail mid-close once content fade completes',
+      detailSrc.includes('startTransition(() => setClosingPruned(true))'),
+    'PicDetail prunes lower detail body and step chrome mid-close once content fade completes',
+  );
+  assert.ok(
+    detailSrc.includes('onPrepareSwap:') && detailSrc.includes('setStepPrunedId(leavingId)'),
+    'PicDetail prunes DetailBodyTail late in playStepExit before commitSwap flushSync',
+  );
+  const stepSrc = readFileSync('lib/hero/useDetailStep.ts', 'utf8');
+  assert.ok(
+    stepSrc.includes(
+      'startTransition(() => {\n        setView((current) => ({ ...current, target: toId, stepping: true }))',
+    ) ||
+      /startTransition\(\(\)\s*=>\s*\{\s*setView\(\(current\)\s*=>\s*\(\{\s*\.\.\.current,\s*target:\s*toId,\s*stepping:\s*true\s*\}\)\)/.test(
+        stepSrc,
+      ),
+    'useDetailStep wraps begin() target/stepping update in startTransition to stay off pointerup frame',
+  );
+  assert.ok(
+    stepSrc.includes('optionsRef.current.onPrepareSwap?.()'),
+    'useDetailStep notifies onPrepareSwap late in playStepExit before commitSwap',
   );
 });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { usePathname } from 'next/navigation';
 import { motionTier } from '@/lib/appearance';
@@ -8,6 +8,7 @@ import { getAppScroller } from '@/lib/appScroller';
 import { cancelImageDetailPrefetch, peekImageDetail, prefetchImageDetail } from '@/lib/detail';
 import { isEditableTarget } from '@/lib/hooks';
 import { speculationAllowed } from '@/lib/resource';
+import { springTiming } from '@/lib/springTiming';
 import {
   activeImageSequence,
   imageNeighbours,
@@ -122,6 +123,8 @@ export type DetailStepOptions = {
   onError: (error: unknown) => void;
   /** Fires whenever horizontal drag or step exit/enter/return animation starts or settles. */
   onStepAnimatingChange?: (active: boolean) => void;
+  /** Fires late in `playStepExit` (once outgoing content has faded past 99%) so heavy body tail subtrees can unmount ahead of `commitSwap`'s `flushSync`. */
+  onPrepareSwap?: () => void;
 };
 
 export type DetailStep = {
@@ -158,6 +161,7 @@ export function useDetailStep({
   isBlocked,
   onError,
   onStepAnimatingChange,
+  onPrepareSwap,
 }: DetailStepOptions): DetailStep {
   const pathname = usePathname();
   const match = DETAIL_PATH.exec(pathname ?? '');
@@ -192,11 +196,13 @@ export function useDetailStep({
   const stepAnimatingRef = useRef(false);
   /** Where the content was when the finger took it over — the drag's offsets are added to it. */
   const dragOriginRef = useRef(0);
-  const optionsRef = useRef({ isBlocked, onError, onStepAnimatingChange });
+  const prepareSwapTimerRef = useRef(0);
+  const exitScrollRef = useRef<{ scrolled: boolean; stop: () => void } | null>(null);
+  const optionsRef = useRef({ isBlocked, onError, onStepAnimatingChange, onPrepareSwap });
 
   useLayoutEffect(() => {
     viewRef.current = view;
-    optionsRef.current = { isBlocked, onError, onStepAnimatingChange };
+    optionsRef.current = { isBlocked, onError, onStepAnimatingChange, onPrepareSwap };
   });
 
   const syncStepAnimating = useCallback(() => {
@@ -212,6 +218,15 @@ export function useDetailStep({
     if (!pending) return;
     pendingEnterRef.current = null;
     cancelAnimationFrame(pending.frame);
+  }, []);
+
+  const clearExitTracking = useCallback(() => {
+    if (prepareSwapTimerRef.current) {
+      window.clearTimeout(prepareSwapTimerRef.current);
+      prepareSwapTimerRef.current = 0;
+    }
+    exitScrollRef.current?.stop();
+    exitScrollRef.current = null;
   }, []);
 
   const startStepEnter = useCallback(
@@ -235,6 +250,7 @@ export function useDetailStep({
       stepGenerationRef.current += 1;
       const pendingElement = pendingEnterRef.current?.element ?? null;
       cancelPendingEnter();
+      clearExitTracking();
       motionRef.current?.cancel();
       motionRef.current = null;
       if (pendingElement) settleStepMotion(pendingElement);
@@ -243,7 +259,7 @@ export function useDetailStep({
       pendingSwapRef.current = null;
       syncStepAnimating();
     };
-  }, [cancelPendingEnter, syncStepAnimating]);
+  }, [cancelPendingEnter, clearExitTracking, syncStepAnimating]);
 
   const startReturnMotion = useCallback(
     (element: HTMLElement | null, speed: number) => {
@@ -289,15 +305,22 @@ export function useDetailStep({
       const swap = pendingSwapRef.current;
       if (!swap || !mountedRef.current) return;
       pendingSwapRef.current = null;
+      const trackedExitScroll = exitScrollRef.current;
+      clearExitTracking();
       const element = contentRef.current;
       const active = document.activeElement;
       const focusWasInside = Boolean(element && active instanceof HTMLElement && element.contains(active));
-      // Read scroll position on the clean tree BEFORE `flushSync` dirties layout so swaps at
-      // `scrollTop === 0` skip the synchronous layout flush that `scrollTo({ top: 0 })` triggers.
+      // Reuse scroll state captured before `playStepExit` (plus passive scroll tracking during
+      // exit) so `commitSwap` inside `motion.finished` avoids a forced style+layout read.
       const scroller = scrollerRef ? scrollerRef.current : getAppScroller();
-      const wasScrolled = scroller ? scroller.scrollTop !== 0 : false;
+      const wasScrolled = trackedExitScroll ? trackedExitScroll.scrolled : scroller ? scroller.scrollTop !== 0 : false;
       flushSync(() => {
-        setView((current) => ({ ...current, id: swap.id }));
+        setView((current) => ({
+          ...current,
+          id: swap.id,
+          target: viewRef.current.target,
+          stepping: viewRef.current.stepping,
+        }));
       });
       if (wasScrolled) resetScroll(true);
       imageHeroController.settleDetailStep(swap.id);
@@ -346,7 +369,16 @@ export function useDetailStep({
         rootRef.current?.focus({ preventScroll: true });
       }
     },
-    [cancelPendingEnter, contentRef, resetScroll, rootRef, scrollerRef, startStepEnter, syncStepAnimating],
+    [
+      cancelPendingEnter,
+      clearExitTracking,
+      contentRef,
+      resetScroll,
+      rootRef,
+      scrollerRef,
+      startStepEnter,
+      syncStepAnimating,
+    ],
   );
 
   /** The history rewrite failed: the URL still names the picture the view last agreed with. */
@@ -354,6 +386,7 @@ export function useDetailStep({
     stepGenerationRef.current += 1;
     pendingSwapRef.current = null;
     cancelPendingEnter();
+    clearExitTracking();
     motionRef.current?.cancel();
     motionRef.current = null;
     phaseRef.current = 'idle';
@@ -367,7 +400,7 @@ export function useDetailStep({
         stepping: false,
       }));
     });
-  }, [cancelPendingEnter, contentRef, syncStepAnimating]);
+  }, [cancelPendingEnter, clearExitTracking, contentRef, syncStepAnimating]);
 
   /**
    * Start a step whose picture and record are in hand. `'busy'` when a flight still owns the
@@ -392,7 +425,9 @@ export function useDetailStep({
       const generation = ++stepGenerationRef.current;
       viewRef.current = { ...viewRef.current, target: toId, stepping: true };
       readAhead(toId, direction);
-      setView((current) => ({ ...current, target: toId, stepping: true }));
+      startTransition(() => {
+        setView((current) => ({ ...current, target: toId, stepping: true }));
+      });
       pendingSwapRef.current = { id: toId, direction };
       cancelPendingEnter();
       if (phaseRef.current !== 'exit') {
@@ -400,10 +435,30 @@ export function useDetailStep({
         if (!element || motionTier('image') === 'off') {
           commitSwap(true);
         } else {
+          clearExitTracking();
+          const scroller = scrollerRef ? scrollerRef.current : getAppScroller();
+          const initialScrolled = scroller ? scroller.scrollTop !== 0 : false;
+          const exitScroll = { scrolled: initialScrolled, stop: () => {} };
+          if (scroller && !initialScrolled) {
+            const onScroll = () => {
+              exitScroll.scrolled = true;
+            };
+            scroller.addEventListener('scroll', onScroll, { passive: true, once: true });
+            exitScroll.stop = () => scroller.removeEventListener('scroll', onScroll);
+          }
+          exitScrollRef.current = exitScroll;
           phaseRef.current = 'exit';
           syncStepAnimating();
           const motion = playStepExit(element, direction, speed);
           motionRef.current = motion;
+          // At 75% of `fastEffects`, outgoing opacity is < 0.008 (visually transparent), leaving
+          // ~35-55ms for concurrent body-tail pruning before `commitSwap`'s `flushSync` lands.
+          const pruneDelay = Math.round(springTiming('fastEffects', 'image').duration * 0.75);
+          prepareSwapTimerRef.current = window.setTimeout(() => {
+            prepareSwapTimerRef.current = 0;
+            if (!mountedRef.current || phaseRef.current !== 'exit' || !pendingSwapRef.current) return;
+            optionsRef.current.onPrepareSwap?.();
+          }, pruneDelay);
           void motion.finished.then((completed) => {
             if (completed && motionRef.current === motion) commitSwap(false);
           });
@@ -420,7 +475,7 @@ export function useDetailStep({
       });
       return 'started';
     },
-    [cancelPendingEnter, commitSwap, contentRef, revert, syncStepAnimating],
+    [cancelPendingEnter, clearExitTracking, commitSwap, contentRef, revert, scrollerRef, syncStepAnimating],
   );
 
   /** A step whose picture and record are in hand; waits out a flight still owning the screen. */

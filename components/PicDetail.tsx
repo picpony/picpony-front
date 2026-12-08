@@ -260,6 +260,8 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const routePathname = typeof params.id === 'string' ? `/pic/${params.id}` : undefined;
   const targetCommentId = useHashEntityId('comment-', routePathname);
   const [steppedForRoute, setSteppedForRoute] = useState<number | null>(null);
+  const [stepPrunedId, setStepPrunedId] = useState<number | null>(null);
+  const [closingPruned, setClosingPruned] = useState(false);
   const router = useRouter();
   const session = useSession();
   const overlayRef = useRef<HTMLElement>(null);
@@ -268,6 +270,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const stepContentRef = useRef<HTMLDivElement>(null);
   /** Whether something layered over the detail owns input — read at event time by the step. */
   const stepBlockedRef = useRef<() => boolean>(() => false);
+  const stepImageIdRef = useRef<number>(routeImageId);
   /* The picture on screen is the step's, not the route's: 上一张 / 下一张 change it in place,
      and the route (and its `[id]`) stays the one the viewer opened on — see `useDetailStep`. */
   const {
@@ -284,8 +287,24 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     scrollerRef: presentation === 'overlay' ? overlayScrollerRef : null,
     isBlocked: () => stepBlockedRef.current(),
     onError: (error) => showToast(apiErrorMessage(error), 'error'),
+    onPrepareSwap: () => {
+      const leavingId = stepImageIdRef.current;
+      startTransition(() => setStepPrunedId(leavingId));
+    },
   });
-  if (imageId !== routeImageId && steppedForRoute !== routeImageId) setSteppedForRoute(routeImageId);
+  useLayoutEffect(() => {
+    stepImageIdRef.current = imageId;
+  }, [imageId]);
+  useEffect(() => {
+    if (imageId === routeImageId || steppedForRoute === routeImageId) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setSteppedForRoute(routeImageId);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [imageId, routeImageId, steppedForRoute]);
   /* Latch the last opening session id alone: `closing.flight`, `reversing`, `detail-idle` and
      `gallery-idle` never produce a new origin snapshot for a mounted detail, so skipping those
      publishes avoids synchronously re-rendering this tree on Close Frame 1 and on settle. */
@@ -339,10 +358,23 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   } | null>(null);
   const seedWidth = heroSeed?.image.width || image?.width || 0;
   const seedHeight = heroSeed?.image.height || image?.height || 0;
-  if (seedWidth > 0 && seedHeight > 0 && latchedMedia?.id !== imageId) {
-    setLatchedMedia({ id: imageId, width: seedWidth, height: seedHeight });
-  }
-  const latchedMediaBox = latchedMedia?.id === imageId ? latchedMedia : null;
+  const latchedMediaBox =
+    latchedMedia?.id === imageId
+      ? latchedMedia
+      : seedWidth > 0 && seedHeight > 0
+        ? { id: imageId, width: seedWidth, height: seedHeight }
+        : null;
+  useEffect(() => {
+    if (seedWidth <= 0 || seedHeight <= 0 || latchedMedia?.id === imageId) return;
+    let cancelled = false;
+    const nextBox = { id: imageId, width: seedWidth, height: seedHeight };
+    queueMicrotask(() => {
+      if (!cancelled) setLatchedMedia((current) => (current?.id === imageId ? current : nextBox));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [imageId, latchedMedia?.id, seedHeight, seedWidth]);
 
   const [revealedHeroSeedAt, setRevealedHeroSeedAt] = useState<number | null>(null);
   const [finalReadyId, setFinalReadyId] = useState<number | null>(null);
@@ -561,7 +593,10 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     const publish = () => {
       if (cancelled) return;
       heroProbeMark('hx:t:body-publish');
-      startTransition(() => setDeferredBodyId(imageId));
+      startTransition(() => {
+        setDeferredBodyId(imageId);
+        setStepPrunedId(null);
+      });
     };
     const armSettle = () => {
       if (cancelled || cancelSettle) return;
@@ -615,12 +650,26 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     };
   }, [deferredBodyId, imageId]);
 
-  /* During a return flight at the top of the detail, `[data-image-detail-crossfade]` finishes
-     fading to `opacity: 0` by 30% of the leg (<=129ms even at slow speed). Pruning `<DetailBodyTail>`
-     in the idle mid-flight window (~140ms) moves heavy tag/comment Fiber unmount off `ensureBackground`'s
-     synchronous `popstate` commit at landing; reversing the close restores it via the effect above. */
+  /* If a step pruned `<DetailBodyTail>` late in `playStepExit` and was then reverted or cancelled
+     back to the same `imageId`, restore it as soon as step motion settles. */
   useEffect(() => {
-    if (presentation !== 'overlay' || deferredBodyId === null) return;
+    if (stepPrunedId === null) return;
+    const clearIfQuiet = () => {
+      if (isImageHeroStepAnimating()) return;
+      startTransition(() => setStepPrunedId(null));
+    };
+    const unsub = subscribeImageHeroRuntime(clearIfQuiet);
+    return unsub;
+  }, [stepPrunedId]);
+
+  /* During a return flight at the top of the detail, `[data-image-detail-crossfade]` and
+     `[data-image-detail-chrome]` finish fading to `opacity: 0` by 30% of the leg (<=129ms even at
+     slow speed). Pruning the lower body (`<DetailActionsBar>`, `<DetailBodyTail>`, placeholder)
+     and floating step arrows in the idle mid-flight window (~140ms) keeps `<DetailHeader>` and
+     `<DetailImage>`/`<DetailVideo>` (`route.target`) unshifted while moving heavy Fiber unmount
+     off `ensureBackground`'s synchronous `popstate` commit at landing; reversing restores them. */
+  useEffect(() => {
+    if (presentation !== 'overlay') return;
     let timer = 0;
     const clear = () => {
       if (!timer) return;
@@ -637,11 +686,14 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
           if (live.phase !== 'closing.flight' || live.direction !== 'back') return;
           const scroller = overlayScrollerRef.current;
           if (scroller && scroller.scrollTop > 0.5) return;
-          startTransition(() => setDeferredBodyId(null));
+          startTransition(() => setClosingPruned(true));
         }, 140);
         return;
       }
       clear();
+      if (runtime.phase !== 'gallery-idle') {
+        setClosingPruned((current) => (current ? false : current));
+      }
     };
     sync();
     const unsub = subscribeImageHeroRuntime(sync);
@@ -649,7 +701,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       unsub();
       clear();
     };
-  }, [deferredBodyId, presentation]);
+  }, [presentation]);
 
   // ---- Lightbox & gated warmup ----
   const pointerEnterPosRef = useRef<{ x: number; y: number } | null>(null);
@@ -1004,7 +1056,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
             while the next page loads. Absent from the hero Stage, so they stand down during a
             flight (globals.css); the pull fades them with the back affordance
             (`data-image-detail-chrome`). */}
-        {stepNeighbours.inSequence && (
+        {stepNeighbours.inSequence && !closingPruned && (
           <div
             data-image-detail-step
             data-image-detail-chrome
@@ -1247,44 +1299,50 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
           style={{ contentVisibility: 'visible', contain: 'none' }}
         >
           <div className="image-detail-body-inner mx-auto flex w-full max-w-5xl flex-col gap-5">
-            <div>
-              <DetailActionsBar
-                imageId={imageId}
-                image={image}
-                record={record}
-                recordPending={recordPending}
-                deferredBodyReady={actionsBodyReady}
-                downloading={downloadingId === image.id}
-                canTranslate={canTranslate}
-                translationShown={imageTranslation.shown}
-                translationBusy={translationBusy}
-                onDownload={handleDownload}
-                onTranslate={handleTranslate}
-                onLayeredChange={setActionsLayered}
-              />
-              {canTranslate && <ImageTranslationStatus translation={imageTranslation} />}
-            </div>
-            {actionsBodyReady || bodyError !== null || (record === null && offline) ? (
-              <DetailBodyTail
-                imageId={imageId}
-                image={image}
-                record={record}
-                recordPending={recordPending}
-                bodyError={bodyError}
-                offline={offline}
-                deferredBodyReady={deferredBodyReady}
-                presentation={presentation}
-                seedTranslations={seedTranslations}
-                scrollerRef={presentation === 'overlay' ? overlayScrollerRef : null}
-                targetCommentId={activeTargetCommentId}
-                isStepping={isStepping}
-                onRetryRecord={retryRecord}
-                onLayeredChange={setTailLayered}
-                onReplyActiveChange={setReplyActive}
-                cancelReplyRef={cancelReplyRef}
-              />
-            ) : (
-              <StaticRegularTagPlaceholder />
+            {!closingPruned && (
+              <>
+                <div>
+                  <DetailActionsBar
+                    imageId={imageId}
+                    image={image}
+                    record={record}
+                    recordPending={recordPending}
+                    deferredBodyReady={actionsBodyReady}
+                    downloading={downloadingId === image.id}
+                    canTranslate={canTranslate}
+                    translationShown={imageTranslation.shown}
+                    translationBusy={translationBusy}
+                    onDownload={handleDownload}
+                    onTranslate={handleTranslate}
+                    onLayeredChange={setActionsLayered}
+                  />
+                  {canTranslate && <ImageTranslationStatus translation={imageTranslation} />}
+                </div>
+                {(deferredBodyReady && stepPrunedId !== imageId) ||
+                bodyError !== null ||
+                (record === null && offline) ? (
+                  <DetailBodyTail
+                    imageId={imageId}
+                    image={image}
+                    record={record}
+                    recordPending={recordPending}
+                    bodyError={bodyError}
+                    offline={offline}
+                    deferredBodyReady={deferredBodyReady}
+                    presentation={presentation}
+                    seedTranslations={seedTranslations}
+                    scrollerRef={presentation === 'overlay' ? overlayScrollerRef : null}
+                    targetCommentId={activeTargetCommentId}
+                    isStepping={isStepping}
+                    onRetryRecord={retryRecord}
+                    onLayeredChange={setTailLayered}
+                    onReplyActiveChange={setReplyActive}
+                    cancelReplyRef={cancelReplyRef}
+                  />
+                ) : (
+                  <StaticRegularTagPlaceholder />
+                )}
+              </>
             )}
           </div>
         </div>
