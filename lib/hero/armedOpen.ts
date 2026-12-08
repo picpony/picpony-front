@@ -1,7 +1,7 @@
 'use client';
 
 import { HERO_ARM_TTL_MS } from './constants';
-import { getHeroBackgroundVisual, getHeroCornerRadius, getHeroRect } from './dom';
+import { getHeroBackgroundVisual, getHeroCornerRadius, getHeroRect, leaseInlineStyles, type DomLease } from './dom';
 import { createHeroFlight } from './flight';
 import type { FrameAsset } from './frameCache';
 import { heroRectsEqual, type HeroRect } from './geometry';
@@ -19,6 +19,40 @@ import {
 import type { HeroOpenIntent, HeroStageNodes, ImageHeroSnapshot } from './types';
 
 /**
+ * Pre-promotes `[data-image-detail-background-visual]` (`will-change: transform`) while a card
+ * press is armed so Chromium rasterizes/promotes the tall gallery layer during finger-down dwell
+ * instead of stalling Frame 1. Handed off directly to `HeroMotion` at launch (zero mid-flight
+ * demotion) and released cleanly on disarm, TTL expiry, mismatch, or session teardown.
+ */
+const armedBackgroundLeases = new WeakMap<ArmedOpen, DomLease>();
+const sessionBackgroundLeases = new WeakMap<OpeningSession, DomLease>();
+
+function releaseArmedLease(armed: ArmedOpen) {
+  const lease = armedBackgroundLeases.get(armed);
+  if (!lease) return;
+  armedBackgroundLeases.delete(armed);
+  lease.release();
+}
+
+/** Transfer an armed press's background promotion lease onto its opening session. */
+export function claimArmedBackground(armed: ArmedOpen | null, session: OpeningSession) {
+  if (!armed) return;
+  const lease = armedBackgroundLeases.get(armed);
+  if (!lease) return;
+  armedBackgroundLeases.delete(armed);
+  sessionBackgroundLeases.set(session, lease);
+  session.shared.add(() => releaseArmedBackground(session));
+}
+
+/** Release an opening session's armed background lease right as `HeroMotion` takes over or aborts. */
+export function releaseArmedBackground(session: OpeningSession) {
+  const lease = sessionBackgroundLeases.get(session);
+  if (!lease) return;
+  sessionBackgroundLeases.delete(session);
+  lease.release();
+}
+
+/**
  * The opening's flyer and motion: the plane, the landing box, the flyer, and every track.
  * Shared by the click (`launchFlight`) and by a press building it ahead of the click inside
  * the still-hidden Stage (`prepareArmedFlight`), where the tracks are held at frame 0.
@@ -32,6 +66,7 @@ export function buildOpeningMotion(
   imageId: number,
   continueBackground: boolean,
   handover: ReturnType<HeroMotion['handOver']> | null = null,
+  onBeforeMotion?: () => void,
 ) {
   /* Every read before the flight's first DOM write: `createHeroFlight` inserts the flight
      layer, and a read after it (the card's corner, the overlay's box) forced a whole style and
@@ -59,6 +94,7 @@ export function buildOpeningMotion(
     imageId,
   });
   heroProbeMark('hx:t:flight-built');
+  onBeforeMotion?.();
   try {
     const motion = new HeroMotion({
       flight,
@@ -136,6 +172,10 @@ export function armOpen(
   // layout is still clean ahead of mounting `<HeroStageActive />` so `prepareArmedFlight` does
   // not call `getBoundingClientRect()` twice in the same `pointerdown` task.
   const premeasuredRect = snapshot.sourceRect ?? (pointerType !== 'mouse' ? getHeroRect(source) : null);
+  // Pre-promote the gallery background visual layer during finger-down dwell, batched before
+  // `<HeroStageActive />` mounts so style/layout happens once and Frame 1 avoids cold tile alloc.
+  const background = getHeroBackgroundVisual();
+  const backgroundLease = background ? leaseInlineStyles(background, { willChange: 'transform' }) : null;
   const id = ++ctx.sessionSequence;
   const armed: ArmedOpen = {
     id,
@@ -146,6 +186,7 @@ export function armOpen(
     prepareFrame: 0,
     prepared: null,
   };
+  if (backgroundLease) armedBackgroundLeases.set(armed, backgroundLease);
   ctx.armed = armed;
   ctx.updateRuntime({ stage: { phase: 'armed', snapshot, sessionId: id } });
   ctx.syncOverlayAttributes();
@@ -180,6 +221,7 @@ export function disarmOpen(ctx: HeroControllerContext, id?: number) {
   if (armed.prepareFrame > 0) window.clearTimeout(armed.prepareFrame);
   armed.prepareFrame = 0;
   armed.prepared?.motion.dispose();
+  releaseArmedLease(armed);
   ctx.armed = null;
   const stage = ctx.runtime.stage;
   if (stage.phase === 'armed' && stage.sessionId === armed.id) {
@@ -208,6 +250,7 @@ export function adoptArmed(ctx: HeroControllerContext, intent: HeroOpenIntent) {
     return armed;
   }
   armed.prepared?.motion.dispose();
+  releaseArmedLease(armed);
   if (stage.phase === 'armed') {
     ctx.updateRuntime({ stage: EMPTY_STAGE });
     ctx.syncOverlayAttributes();

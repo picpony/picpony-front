@@ -205,11 +205,17 @@ export function useHeroLink<T extends HTMLElement>({
       /* The row the card holds is the record's first paint (`primeImageDetailFromRow`): the
          flight and the detail render it at once, and the read below only refreshes it. */
       primeImageDetailFromRow(image);
-      getImageHeroNavigation()?.prefetch?.(href);
+      /* On press or keyboard activation, prefetch the full client-page `/pic/[id]` RSC payload
+         purely off-DOM so it downloads during the press + flight window and commits with zero
+         network wait once `opening.flight` lands (`lib/hero/openingFlow.ts`), and start the
+         full-size file (`warmDetailFinal`). Hover/focus stays lightweight (`AUTO` prefetch). */
+      if (priority === 'immediate') {
+        prefetchRoutePayload(href);
+        warmDetailFinal(image);
+      } else {
+        getImageHeroNavigation()?.prefetch?.(href);
+      }
       void warmImageHeroStage();
-      /* The press (or a keyboard click) commits to this picture: its full-size file starts now
-         rather than when the detail route commits (`warmDetailFinal`). Hover stays cheap. */
-      if (priority === 'immediate') warmDetailFinal(image);
       cancelFrameWarmRef.current?.();
       cancelFrameWarmRef.current = null;
       if (heroEngine) {

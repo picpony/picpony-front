@@ -20,6 +20,7 @@ import {
   startClosing,
 } from './closingFlow';
 import {
+  HERO_BACKGROUND_SELECTOR,
   HERO_INPUT_TRANSFER_MAX_MS,
   HERO_INPUT_TRANSFER_QUIET_MS,
   HERO_ROUTE_TIMEOUT_MS,
@@ -134,10 +135,14 @@ export class HeroController implements HeroControllerContext {
   pendingOpen: HeroOpenIntent | null = null;
   /** `data-image-hero-leaving` on each detail surface a `back` leg is leaving. */
   private leavingLeases = new Map<HTMLElement, DomLease>();
+  /** Direct `pointer-events: none` leases on leaving Stage scroller (`.pointer-events-auto`). */
+  private leavingPointerLeases = new Map<HTMLElement, DomLease>();
   /** `data-image-hero-opening="true"` on registered overlays while `phase` starts with `opening`. */
   private openingLeases = new Map<HTMLElement, DomLease>();
   /** `data-image-hero-flight="true"` on registered overlays during active flights or armed Stages. */
   private flightLeases = new Map<HTMLElement, DomLease>();
+  /** `data-image-hero-closing="true"` on `#app-main` / `.os-slot-page` during `closing.flight`. */
+  private closingLeases = new Map<HTMLElement, DomLease>();
   /** A close waiting for the list to bring its card into view (`startClosing`). */
   /** @internal */
   closePreparation: Promise<ImageHeroCloseOutcome> | null = null;
@@ -360,7 +365,9 @@ export class HeroController implements HeroControllerContext {
 
     const foreground = this.foreground;
     if (foreground) {
-      this.routes.seal(route, foreground.owner);
+      // During an opening, `handoffOpening` reveals the newly mounted route 1–2 frames later:
+      // deferring `inert` avoids applying and immediately lifting a full-subtree `UpdateLayoutTree`.
+      this.routes.seal(route, foreground.owner, { deferInert: foreground.kind === 'opening' });
     } else if (this.runtime.phase === 'detail-idle') {
       const activeId = this.runtime.imageId;
       if (activeId !== null && route.imageId !== activeId) {
@@ -746,6 +753,10 @@ export class HeroController implements HeroControllerContext {
   ) {
     if (abort) session.abort.abort();
     if (session.kind === 'closing') {
+      if (this.foreground === session && this.closingLeases.size > 0) {
+        this.closingLeases.forEach((lease) => lease.release());
+        this.closingLeases.clear();
+      }
       if (sealRoute) this.routes.seal(session.route, sealRoute);
       if (resetPull) session.route.pull?.reset();
     }
@@ -789,10 +800,14 @@ export class HeroController implements HeroControllerContext {
     this.retainedStageVisuals.clear();
     this.leavingLeases.forEach((lease) => lease.release());
     this.leavingLeases.clear();
+    this.leavingPointerLeases.forEach((lease) => lease.release());
+    this.leavingPointerLeases.clear();
     this.openingLeases.forEach((lease) => lease.release());
     this.openingLeases.clear();
     this.flightLeases.forEach((lease) => lease.release());
     this.flightLeases.clear();
+    this.closingLeases.forEach((lease) => lease.release());
+    this.closingLeases.clear();
     if (typeof this.routes.values === 'function') {
       for (const route of this.routes.values()) route.pull?.reset();
     }
@@ -1091,6 +1106,40 @@ export class HeroController implements HeroControllerContext {
     }
     this.syncLeaseAttributeSet(this.openingLeases, 'data-image-hero-opening', 'true', openingWanted);
     this.syncLeaseAttributeSet(this.flightLeases, 'data-image-hero-flight', 'true', flightWanted);
+    const isClosing = this.runtime.phase === 'closing.flight';
+    if (isClosing || this.closingLeases.size > 0) {
+      const closingWanted = new Set<HTMLElement>();
+      if (isClosing) {
+        const bgVisual = getHeroBackgroundVisual();
+        const bgParent = bgVisual?.parentElement ?? null;
+        const main =
+          bgParent && typeof bgParent.matches === 'function' && bgParent.matches(HERO_BACKGROUND_SELECTOR)
+            ? bgParent
+            : typeof document.querySelector === 'function'
+              ? document.querySelector<HTMLElement>(HERO_BACKGROUND_SELECTOR)
+              : null;
+        if (main) {
+          closingWanted.add(main);
+          const slot = main.parentElement;
+          if (slot?.classList?.contains('os-slot-page')) closingWanted.add(slot);
+        }
+      }
+      this.syncLeaseAttributeSet(this.closingLeases, 'data-image-hero-closing', 'true', closingWanted);
+    }
+  }
+
+  private syncLeasePointerNoneSet(leases: Map<HTMLElement, DomLease>, wanted: Set<HTMLElement>) {
+    if (wanted.size === 0 && leases.size === 0) return;
+    leases.forEach((lease, node) => {
+      if (wanted.has(node)) return;
+      lease.release();
+      leases.delete(node);
+    });
+    wanted.forEach((node) => {
+      if (!leases.has(node)) {
+        leases.set(node, leaseInlineStyles(node, { pointerEvents: 'none' }));
+      }
+    });
   }
 
   /**
@@ -1107,10 +1156,16 @@ export class HeroController implements HeroControllerContext {
        leaving rule used to restyle the whole leaving detail (~230 nodes, 16–34ms at
        4× CPU), and the close shield already holds the pointer until then. */
     const active = this.runtime.direction === 'back' && this.runtime.galleryExposed;
-    if (!active && this.leavingLeases.size === 0) return;
+    if (!active && this.leavingLeases.size === 0 && this.leavingPointerLeases.size === 0) return;
     const wanted = new Set<HTMLElement>();
+    const pointerWanted = new Set<HTMLElement>();
     if (active) {
-      if (this.stage) wanted.add(this.stage.nodes.overlay);
+      if (this.stage) {
+        wanted.add(this.stage.nodes.overlay);
+        // `HeroStageActive`'s scroller carries `.pointer-events-auto`; lease it directly so CSS
+        // needs no `[data-image-hero-leaving] :is(...)` descendant invalidation rule.
+        if (this.stage.nodes.scroller) pointerWanted.add(this.stage.nodes.scroller);
+      }
       if (typeof this.routes.values === 'function') {
         for (const route of this.routes.values()) {
           wanted.add(route.overlay);
@@ -1119,6 +1174,7 @@ export class HeroController implements HeroControllerContext {
       }
     }
     this.syncLeaseAttributeSet(this.leavingLeases, 'data-image-hero-leaving', '', wanted);
+    this.syncLeasePointerNoneSet(this.leavingPointerLeases, pointerWanted);
   }
 
   /** @internal */

@@ -1,6 +1,5 @@
 'use client';
 
-import { motionTier } from '@/lib/appearance';
 import { HERO_CONTENT_SELECTOR, HERO_HANDOFF_SCROLL_QUIET_MS, HERO_REVEAL_SELECTOR } from './constants';
 import { combineHeroLeases, leaseAttribute, leaseInlineStyles } from './dom';
 import { canFollowHeroScroll, type HeroScrollFollow } from './follow';
@@ -8,7 +7,7 @@ import { isHeroInteractionQuiet, readHeroScrollInput, waitForHeroInteractionQuie
 import { heroProbeMark } from './probe';
 import type { HeroRoute } from './routes';
 import { readOpeningScroll, type OpeningScrollMeasurement } from './scrollBridge';
-import { runScheduledFrame, waitForSignal, type Disposer } from './session';
+import { runScheduledFrame, type Disposer } from './session';
 import {
   HERO_PRESS_TAIL_MS,
   type DisownPreread,
@@ -18,66 +17,7 @@ import {
 import type { HeroStageNodes } from './types';
 
 /**
- * Show the route in the Stage's place while the picture is still flying, as soon as it can
- * paint the flyer's picture — the destination arriving *during* the transition, as a Flutter
- * route's page does, instead of a skeleton held until the landing.
- *
- * Only while the container transform is running (the mirror needs its tracks), and only where
- * the take-over needs no main-thread scroll: a quiet hand (the route simply takes the scroll —
- * `promoteAdoption`), or a stream in progress the route can follow on the compositor. Without
- * scroll-driven animations a stream in progress is waited out. Waits out a pull the hand has
- * seized: the gesture owns the shared tracks then.
- */
-export function watchEarlyReveal(ctx: HeroControllerContext, session: OpeningSession, stage: HeroStageNodes) {
-  const motion = session.motion;
-  if (!motion || motionTier('image') !== 'standard') return;
-  let landed = false;
-  void motion.landed.then(() => {
-    landed = true;
-    ctx.events.notify();
-  });
-  const eligible = () =>
-    !landed &&
-    ctx.owns(session) &&
-    session.motion === motion &&
-    !session.adoption &&
-    !session.pullSeized &&
-    ctx.runtime.phase === 'opening.flight';
-  void waitForSignal<HeroRoute | false>(ctx.events, {
-    signal: session.abort.signal,
-    read: () => {
-      if (landed || !ctx.owns(session) || session.motion !== motion || session.adoption) {
-        return false;
-      }
-      if (session.pullSeized || ctx.runtime.phase !== 'opening.flight') return null;
-      if (!session.scrollBridge) return null;
-      const route = ctx.findOpeningRoute(session, true);
-      return route && !route.resolvedWithoutMedia && route.target ? route : null;
-    },
-  }).then(async (route) => {
-    if (!route) return;
-    if (!canFollowHeroScroll() && !isHeroInteractionQuiet()) {
-      // No compositor follow: the take-over waits for the hand, never mirrors a stream.
-      await waitForHeroInteractionQuiet(session.abort.signal, HERO_HANDOFF_SCROLL_QUIET_MS);
-      if (!eligible()) return;
-    }
-    void runScheduledFrame(session.abort.signal, {
-      read: () => readOpeningScroll(stage, route),
-      write: (scroll) => {
-        if (!eligible()) return;
-        if (!adoptOpeningRoute(ctx, session, route, stage, true, scroll)) return;
-        heroProbeMark('hx:t:early-reveal');
-        /* The flyer was aimed at the Stage's landing box. The route's is the same box unless
-           its record has already changed the header above the picture: re-aim from the
-           route's own target, through the path a viewport change takes. */
-        ctx.handleViewportInvalidation();
-      },
-    });
-  });
-}
-
-/**
- * Make the route the visible surface: revealed, wearing the shared tracks (mid-flight), its
+ * Make the route the visible surface: revealed, wearing the shared tracks (when `midFlight`), its
  * picture hidden under the flyer, the Stage's own surface and content hidden behind it. Runs
  * inside a scheduler write. False leaves everything as it was.
  *

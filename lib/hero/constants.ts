@@ -81,6 +81,13 @@ export const HERO_HANDOFF_SCROLL_DEFER_MAX_MS = 600;
  * finish (a long fling runs ~1.5s) and the swap of input lands in a pause rather than mid-fling.
  */
 export const HERO_HANDOFF_FOLLOW_MAX_MS = 1500;
+/**
+ * Maximum post-landing hold before mounting the routed detail when the reader is actively
+ * scrolling the Stage (`openingFlow.ts`). Lets short post-open wheel/touch bursts finish on
+ * Stage's compositor scroller before `<PicDetail>` mounts, while bounding continuous streams so
+ * total defer + follow time stays inside `HERO_HANDOFF_FOLLOW_MAX_MS`.
+ */
+export const HERO_LANDED_ROUTE_DEFER_MAX_MS = 400;
 
 /**
  * Grace after the final media decodes before a still-silent preview is declared failed. The

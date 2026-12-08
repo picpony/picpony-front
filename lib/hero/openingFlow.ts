@@ -6,6 +6,7 @@ import {
   HERO_HANDOFF_FOLLOW_MAX_MS,
   HERO_HANDOFF_SCROLL_DEFER_MAX_MS,
   HERO_HANDOFF_SCROLL_QUIET_MS,
+  HERO_LANDED_ROUTE_DEFER_MAX_MS,
   HERO_ROUTE_TIMEOUT_MS,
 } from './constants';
 import {
@@ -30,8 +31,15 @@ import { HeroScrollContinuity } from './scroll';
 import { createOpeningScrollBridge, getOpeningPlane, readOpeningScroll } from './scrollBridge';
 import { ResourceScope, runScheduledFrame, waitForSignal } from './session';
 import { watchImageHeroFlightUpgrade } from './upgrade';
-import { adoptArmed, buildOpeningMotion, dropPreparedFlight, takePreparedFlight } from './armedOpen';
-import { adoptOpeningRoute, promoteAdoption, releaseAdoption, watchEarlyReveal } from './openingAdoption';
+import {
+  adoptArmed,
+  buildOpeningMotion,
+  claimArmedBackground,
+  dropPreparedFlight,
+  releaseArmedBackground,
+  takePreparedFlight,
+} from './armedOpen';
+import { adoptOpeningRoute, promoteAdoption, releaseAdoption } from './openingAdoption';
 import {
   backgroundHref,
   currentBackground,
@@ -212,6 +220,8 @@ export function startOpening(ctx: HeroControllerContext, intent: HeroOpenIntent,
     follow: null,
   };
   if (armed?.prepared && session.prepared !== armed.prepared) armed.prepared.motion.dispose();
+  claimArmedBackground(armed, session);
+  if (session.skipFlight) releaseArmedBackground(session);
   // Ensure a retarget's predecessor is always released even if this opening aborts, reverses
   // or errors before `launchFlight` calls `takePredecessorSurface`.
   if (session.predecessor) session.shared.add(() => dropPredecessor(session));
@@ -330,27 +340,34 @@ export async function runOpening(
 
     if (!session.motion) launchFlight(ctx, session, stage, frame);
     else if (!launchedStage) scheduleOpeningBindings(ctx, session, stage, session.motion);
-    watchEarlyReveal(ctx, session, stage);
-    /* **The detail URL is pushed after the picture's first frame, not before it.** The push is
-       the App Router's whole navigate dispatch — reducer, prefetch-cache lookup, fetch, a
-       `pushState` (wrapped by the top loader) — ~6ms of a 4×-throttled tap, profiled, all of it
-       inside the task whose frame starts the flight. The route it starts renders in a
-       transition, frames later, so a frame's delay costs the route nothing visible; the history
-       barrier `claim` planted in `startOpening` already makes Back during that frame a reverse
-       (`returnToBackground` unwinds a barrier that never got its push). A reverse or retarget
-       before it fires owns the history from there, so the push is dropped. */
-    if (!session.routeNavigationStarted && !navigation && !collapse) {
-      session.shared.add(
-        afterFirstFrame(() => {
-          if (!ctx.owns(session) || session.reversing || session.routeNavigationStarted) return;
-          startRouteNavigation(session);
-        }),
-      );
-    }
 
     await session.motion!.landed;
     if (!ctx.owns(session)) return;
     ctx.setPhase('opening.landed', session, intent.background!);
+
+    /* **Flight-first deferred route mount.** The press already prefetched the `/pic/[id]` RSC
+       payload off-DOM (`lib/useHero.ts`) and claimed the provisional Back barrier (`startOpening`),
+       while `watchImageHeroFlightUpgrade` sharpens the flyer directly from the `warmDetailFinal`
+       probe. Holding `router.push` until `opening.flight` lands — and past any brief active
+       scroll burst on the Stage, bounded by `HERO_LANDED_ROUTE_DEFER_MAX_MS` — keeps `<PicDetail>`
+       mount, style/layout, and dual-overlay RenderPasses completely off the flight frames. */
+    let deferElapsed = 0;
+    if (!session.routeNavigationStarted && !navigation && !collapse) {
+      if (!isHeroInteractionQuiet()) {
+        const deferStart = performance.now();
+        await waitForHeroInteractionQuiet(
+          session.abort.signal,
+          HERO_HANDOFF_SCROLL_QUIET_MS,
+          HERO_LANDED_ROUTE_DEFER_MAX_MS,
+        );
+        deferElapsed = Math.max(0, performance.now() - deferStart);
+        if (!ctx.owns(session) || session.reversing) return;
+      }
+      if (!startRouteNavigation(session)) {
+        await ctx.reverseOpening(session, false);
+        return;
+      }
+    }
 
     if (collapse && !(await commitParallelCollapse(ctx, session, collapse))) return;
     if (navigation && !(await navigation)) {
@@ -372,7 +389,8 @@ export async function runOpening(
       await ctx.reverseOpening(session, false);
       return;
     }
-    await handoffOpening(ctx, session, route, stage);
+    const followBudgetMs = Math.max(HERO_HANDOFF_SCROLL_QUIET_MS, HERO_HANDOFF_FOLLOW_MAX_MS - deferElapsed);
+    await handoffOpening(ctx, session, route, stage, followBudgetMs);
   } catch (error) {
     dropPreparedFlight(session);
     if (session.abort.signal.aborted || !ctx.owns(session)) return;
@@ -401,18 +419,21 @@ export function launchFlight(
       session.snapshot.image.id,
       Boolean(session.collapseRecord),
       takePredecessorSurface(session),
+      () => releaseArmedBackground(session),
     );
   session.visual.add(flight.release);
-  /* The card's bitmap is sized for a card: repaint the flyer from the detail's final the
-     moment it decodes, mid-flight. It checks `canvas.isConnected` before every repaint, so
-     disposal order does not matter. See `lib/hero/upgrade.ts`. */
+  /* The card's bitmap is sized for a card: repaint the flyer from the press's final probe (or
+     routed final `<img>` fallback) the moment it decodes, mid-flight. It checks
+     `canvas.isConnected` before every repaint, so disposal order does not matter.
+     See `lib/hero/upgrade.ts`. */
   if (session.snapshot.mediaType === 'image') {
-    session.visual.add(watchImageHeroFlightUpgrade(flight.image, session.snapshot.image.id));
+    session.visual.add(watchImageHeroFlightUpgrade(flight.image, session.snapshot.image));
   }
   session.visual.add(leaseHeroCardChrome(intent.source));
   session.visual.add(leaseHeroVisibility(intent.source, false));
   session.motion = motion;
   setStageReady(stage, true);
+  if (prepared) releaseArmedBackground(session);
   motion.release();
 
   session.viewportBaseline = {
@@ -713,6 +734,7 @@ async function handoffOpening(
   session: OpeningSession,
   route: HeroRoute,
   stage: HeroStageNodes,
+  followBudgetMs = HERO_HANDOFF_FOLLOW_MAX_MS,
 ) {
   if (!ctx.owns(session) || !session.motion) return;
   ctx.setPhase('opening.handoff', session, session.intent.background!);
@@ -746,7 +768,7 @@ async function handoffOpening(
   const adoptable = !route.resolvedWithoutMedia && Boolean(route.target);
   if (!session.adoption && adoptable) {
     if (!canFollowHeroScroll() && !isHeroInteractionQuiet()) {
-      await waitForHeroInteractionQuiet(session.abort.signal, HERO_HANDOFF_SCROLL_QUIET_MS, HERO_HANDOFF_FOLLOW_MAX_MS);
+      await waitForHeroInteractionQuiet(session.abort.signal, HERO_HANDOFF_SCROLL_QUIET_MS, followBudgetMs);
       if (!ctx.owns(session) || !session.motion) return;
     }
     await runScheduledFrame(session.abort.signal, {
@@ -767,7 +789,7 @@ async function handoffOpening(
   if (pending && !pending.owned && pending.canOwn) {
     await waitForSignal(ctx.events, {
       signal: session.abort.signal,
-      timeout: HERO_HANDOFF_FOLLOW_MAX_MS,
+      timeout: followBudgetMs,
       read: () => (session.adoption !== pending || pending.owned ? true : null),
     });
     if (!ctx.owns(session) || !session.motion) return;
@@ -801,7 +823,7 @@ async function handoffOpening(
     if (ctx.owns(session)) await ctx.reverseOpening(session, false);
     return;
   }
-  if (session.follow && !(await transferFollowedInput(ctx, session, route))) return;
+  if (session.follow && !(await transferFollowedInput(ctx, session, route, followBudgetMs))) return;
   // An owned route already carries any remaining input through its independent lease.
   if (!owned && !(await ctx.waitForInputTransfer(session, () => session.scrollBridge?.sync()))) {
     return;
@@ -878,7 +900,12 @@ async function revealOpeningHandoff(
  * the fold must be written before that event's own scroll applies, or the browser scrolls the
  * route from the parked offset and the fold then takes the delta back.
  */
-async function transferFollowedInput(ctx: HeroControllerContext, session: OpeningSession, route: HeroRoute) {
+async function transferFollowedInput(
+  ctx: HeroControllerContext,
+  session: OpeningSession,
+  route: HeroRoute,
+  followBudgetMs = HERO_HANDOFF_FOLLOW_MAX_MS,
+) {
   const follow = session.follow;
   if (!follow) return true;
   const scroller = route.scroller;
@@ -904,7 +931,7 @@ async function transferFollowedInput(ctx: HeroControllerContext, session: Openin
   session.abort.signal.addEventListener('abort', abortWait, { once: true });
   try {
     if (!isHeroInteractionQuiet()) {
-      await waitForHeroInteractionQuiet(wait.signal, HERO_HANDOFF_SCROLL_QUIET_MS, HERO_HANDOFF_FOLLOW_MAX_MS);
+      await waitForHeroInteractionQuiet(wait.signal, HERO_HANDOFF_SCROLL_QUIET_MS, followBudgetMs);
     }
   } finally {
     session.abort.signal.removeEventListener('abort', abortWait);

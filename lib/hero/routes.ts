@@ -1,5 +1,6 @@
 'use client';
 
+import { HERO_GALLERY_ANCHOR_SELECTOR } from './constants';
 import {
   combineHeroLeases,
   leaseAttribute,
@@ -8,6 +9,14 @@ import {
   leaseInlineStyles,
   type DomLease,
 } from './dom';
+
+/**
+ * Concrete descendants inside a detail overlay that restore `pointer-events: auto` over an
+ * inherited `pointer-events: none` (`app/globals.css`, `DetailImage.tsx`, `DetailBack.tsx`).
+ * Leasing `pointerEvents: 'none'` directly on these few nodes on Close Frame 2 lets CSS remove
+ * `[data-image-hero-leaving] :is(...)`, eliminating full-subtree `UpdateLayoutTree` (~150 nodes).
+ */
+const LEAVING_POINTER_OVERRIDE_SELECTOR = '.pointer-events-auto, .image-detail-back, .image-detail-final';
 import type { HeroPullSurface } from './pull';
 import type { HeroScrollPlane } from './plane';
 import type { HeroRouteRegistration } from './types';
@@ -241,13 +250,14 @@ export class HeroRouteRegistry {
     };
     const applyInert = () => {
       if (released || lock || route.interaction !== interaction) return;
-      /* A close's leaving route is cut with `aria-hidden` + `pointer-events`, never `inert`:
+      /* A close's leaving route is cut with `aria-hidden` + inline `pointer-events`, never `inert`:
          `inert` is a subtree style change, so Blink re-resolved every node of the leaving detail
          (traced at ~780 nodes with comments, the longest frame of a close on an E5 desktop and an
          Iris Xe laptop alike). `pointer-events` is an independent inherited property, which
-         Blink pushes down without re-resolving the subtree; the few descendants that take the
-         pointer back are named by the `[data-image-hero-leaving]` rule. Focus still inside the
-         leaving detail is dropped, as `inert` would have. An open's freeze keeps `inert`. */
+         Blink pushes down without re-resolving the subtree; the handful of concrete descendants
+         that take the pointer back are leased directly here so CSS needs no descendant `:is(...)`
+         invalidation rule. Focus still inside the leaving detail is dropped, as `inert` would have.
+         An open's freeze keeps `inert`. */
       const light = deferInert;
       if (light) {
         const active = typeof document !== 'undefined' ? document.activeElement : null;
@@ -257,29 +267,50 @@ export class HeroRouteRegistry {
       }
       const cut = light ? 'aria-hidden' : 'inert';
       const cutValue = light ? 'true' : '';
+      const pointerLeases: Array<DomLease | null> = [
+        leaseInlineStyles(route.overlay, { pointerEvents: 'none' }),
+        route.floatingBack ? leaseInlineStyles(route.floatingBack, { pointerEvents: 'none' }) : null,
+      ];
+      if (light && typeof route.overlay.querySelectorAll === 'function') {
+        route.overlay.querySelectorAll<HTMLElement>(LEAVING_POINTER_OVERRIDE_SELECTOR).forEach((node) => {
+          if (node === route.overlay || node === route.floatingBack) return;
+          pointerLeases.push(leaseInlineStyles(node, { pointerEvents: 'none' }));
+        });
+      }
       lock = combineHeroLeases(
         leaseAttribute(route.overlay, cut, cutValue),
         route.floatingBack ? leaseAttribute(route.floatingBack, cut, cutValue) : null,
-        leaseInlineStyles(route.overlay, { pointerEvents: 'none' }),
-        route.floatingBack ? leaseInlineStyles(route.floatingBack, { pointerEvents: 'none' }) : null,
+        ...pointerLeases,
       );
       removeShield();
     };
     route.interaction = interaction;
     route.interactionOwner = owner;
-    if (deferInert && scrollPlane?.scroller.isConnected) {
+    const shieldAnchor = scrollPlane?.anchor?.isConnected
+      ? scrollPlane.anchor
+      : (scrollPlane?.scroller.querySelector?.<HTMLElement>(HERO_GALLERY_ANCHOR_SELECTOR) ?? null);
+    const shieldHost =
+      deferInert && scrollPlane?.scroller.isConnected
+        ? shieldAnchor &&
+          (typeof scrollPlane.scroller.contains !== 'function' || scrollPlane.scroller.contains(shieldAnchor))
+          ? shieldAnchor
+          : scrollPlane.scroller
+        : null;
+    if (shieldHost && scrollPlane) {
       shield = document.createElement('div');
       shield.setAttribute('data-image-hero-close-shield', '');
       shield.setAttribute('aria-hidden', 'true');
-      // Keep the first gesture in the gallery's native scroll space. A fixed shield on body
-      // latched touch to the non-scrolling document; removing it cannot retarget that gesture.
-      // The full, premeasured scroll range keeps controls covered as the gallery moves.
-      // See docs/hero.md#closing-and-pull.
+      // Keep the first gesture in the gallery's native scroll space while mounting inside the
+      // out-of-flow `.image-hero-gallery-anchor` so adding/removing the shield never mutates
+      // `#app-main`'s child list or forces gallery layout on Close Frame 1 / Frame 2. A fixed
+      // shield on body latched touch to the non-scrolling document; removing it cannot retarget
+      // that gesture. The full, premeasured scroll range keeps controls covered as the gallery
+      // moves. See docs/hero.md#closing-and-pull.
       shield.style.cssText =
         `position:absolute;top:0;left:0;width:${scrollPlane.viewportWidth}px;` +
         `height:${scrollPlane.viewportHeight + scrollPlane.maxScrollTop}px;` +
         'z-index:var(--z-hero-back);background:transparent;pointer-events:auto;touch-action:pan-y pinch-zoom';
-      scrollPlane.scroller.appendChild(shield);
+      shieldHost.appendChild(shield);
       /* Followed past the shield's own life only if a press actually landed on it. */
       if (onShieldTap) stopTapWatcher = watchShieldTap(shield, onShieldTap);
     } else {

@@ -987,6 +987,10 @@ function inputTransferHarness(t, history = {}) {
     HERO_INPUT_TRANSFER_MAX_MS,
     HERO_ROUTE_TIMEOUT_MS,
     HERO_INPUT_TRANSFER_QUIET_MS: 320,
+    HERO_HANDOFF_SCROLL_QUIET_MS: 120,
+    HERO_HANDOFF_SCROLL_DEFER_MAX_MS: 600,
+    HERO_HANDOFF_FOLLOW_MAX_MS: 1500,
+    HERO_LANDED_ROUTE_DEFER_MAX_MS: 400,
     HERO_BACKGROUND_SELECTOR: '[data-image-detail-background]',
   };
   const runtimeDep = { ...load('lib/hero/runtime.ts', {}, globals), bindImageHeroEngine() {} };
@@ -2199,7 +2203,10 @@ test('close shield removes window capture listeners immediately when no tap land
   };
   const { HeroRouteRegistry } = load(
     'lib/hero/routes.ts',
-    { './dom': domMock },
+    {
+      './constants': { HERO_GALLERY_ANCHOR_SELECTOR: '[data-image-hero-gallery-anchor]' },
+      './dom': domMock,
+    },
     { window, document, HTMLElement: Object },
   );
   const registry = new HeroRouteRegistry(() => {});
@@ -2789,7 +2796,10 @@ test('routes.seal({ deferInert: true }) blurs and hides synchronously and defers
   };
   const { HeroRouteRegistry } = load(
     'lib/hero/routes.ts',
-    { './dom': domMock },
+    {
+      './constants': { HERO_GALLERY_ANCHOR_SELECTOR: '[data-image-hero-gallery-anchor]' },
+      './dom': domMock,
+    },
     {
       window,
       document: { activeElement: activeChild },
@@ -3131,6 +3141,10 @@ test('touch armOpen triggers prepareArmedFlight deterministically on late regist
     HERO_INPUT_TRANSFER_MAX_MS,
     HERO_ROUTE_TIMEOUT_MS,
     HERO_INPUT_TRANSFER_QUIET_MS: 320,
+    HERO_HANDOFF_SCROLL_QUIET_MS: 120,
+    HERO_HANDOFF_SCROLL_DEFER_MAX_MS: 600,
+    HERO_HANDOFF_FOLLOW_MAX_MS: 1500,
+    HERO_LANDED_ROUTE_DEFER_MAX_MS: 400,
     HERO_BACKGROUND_SELECTOR: '[data-image-detail-background]',
     SNAPSHOT_TTL: 10000,
   };
@@ -3532,4 +3546,712 @@ test('reverseOpening and beginClosing cancel active WAAPI pull settle before mea
     /intent\.cause === 'dismiss' \|\| pullActive/,
     'detailRect strips transform when pull is active',
   );
+});
+
+test('watchDetailFinalProbe reuses in-flight probes, bounds warming, and watchImageHeroFlightUpgrade sharpens off-DOM probes', async () => {
+  const createdImages = [];
+  class FakeImage {
+    decoding = '';
+    fetchPriority = '';
+    complete = false;
+    naturalWidth = 0;
+    naturalHeight = 0;
+    isConnected = false;
+    onload = null;
+    onerror = null;
+    _src = '';
+    decoded = false;
+    constructor() {
+      createdImages.push(this);
+    }
+    get src() {
+      return this._src;
+    }
+    set src(value) {
+      this._src = value;
+    }
+    get currentSrc() {
+      return this._src;
+    }
+    getAttribute(name) {
+      return name === 'src' ? this._src : null;
+    }
+    removeAttribute(name) {
+      if (name === 'src') this._src = '';
+    }
+    decode() {
+      this.decoded = true;
+      return Promise.resolve();
+    }
+  }
+
+  const globals = {
+    window: {},
+    Image: FakeImage,
+    HTMLImageElement: FakeImage,
+  };
+  const finalWarm = load(
+    'lib/hero/finalWarm.ts',
+    {
+      '@/lib/detail': {
+        mediaFacts: (image) => ({
+          isVideo: Boolean(image.isVideo),
+          imageSrc: image.finalUrl ?? `https://cdn.test/${image.id}/large.png`,
+        }),
+      },
+      '@/lib/mediaSizeStore': { readDetailImageSize: () => 'large' },
+    },
+    globals,
+  );
+
+  // 1. warmDetailFinal + watchDetailFinalProbe reuse the SAME in-flight probe without double-fetching.
+  const img1 = { id: 101 };
+  finalWarm.warmDetailFinal(img1);
+  assert.equal(createdImages.length, 1);
+  const readyProbes = [];
+  const stop1 = finalWarm.watchDetailFinalProbe(img1, (probe) => readyProbes.push(probe));
+  assert.equal(createdImages.length, 1, 'watchDetailFinalProbe must reuse active warming probe');
+
+  const firstProbe = createdImages[0];
+  firstProbe.complete = true;
+  firstProbe.naturalWidth = 1280;
+  firstProbe.naturalHeight = 720;
+  firstProbe.onload();
+  assert.deepEqual(readyProbes, [firstProbe]);
+  assert.equal(firstProbe.onload, null, 'settled probe clears handlers so GC can reclaim it');
+  stop1();
+
+  // 2. Already-warmed URL spawns a transient probe that delivers once and detaches cleanly.
+  const warmedReady = [];
+  const stopWarmed = finalWarm.watchDetailFinalProbe(img1, (probe) => warmedReady.push(probe));
+  assert.equal(createdImages.length, 2);
+  const transient = createdImages[1];
+  transient.complete = true;
+  transient.naturalWidth = 1280;
+  transient.naturalHeight = 720;
+  transient.onload();
+  assert.deepEqual(warmedReady, [transient]);
+  assert.equal(transient.onload, null);
+  stopWarmed();
+
+  // 3. Programmatic open without prior warmDetailFinal spawns a bounded probe (MAX_WARMING = 3).
+  const progReady = [];
+  const stop2 = finalWarm.watchDetailFinalProbe({ id: 102 }, (probe) => progReady.push(probe));
+  const stop3 = finalWarm.watchDetailFinalProbe({ id: 103 }, () => {});
+  const stop4 = finalWarm.watchDetailFinalProbe({ id: 104 }, () => {});
+  const stop5 = finalWarm.watchDetailFinalProbe({ id: 105 }, () => {});
+  assert.equal(createdImages.length, 6);
+  assert.equal(createdImages[2].src, '', '4th concurrent warming probe evicts oldest probe');
+  stop2();
+  stop3();
+  stop4();
+  stop5();
+
+  // 4. watchImageHeroFlightUpgrade repaints connected canvas directly from an off-DOM probe and skips GIFs.
+  const repainted = [];
+  const docListeners = new Set();
+  const document = {
+    addEventListener(type, fn) {
+      if (type === 'load') docListeners.add(fn);
+    },
+    removeEventListener(type, fn) {
+      if (type === 'load') docListeners.delete(fn);
+    },
+    querySelectorAll: () => [],
+  };
+  const { watchImageHeroFlightUpgrade } = load(
+    'lib/hero/upgrade.ts',
+    {
+      './dom': { isVolatileVisualMedia: (m) => m.currentSrc.endsWith('.gif') },
+      './finalWarm': finalWarm,
+      './frameCache': {
+        repaintHeroFrame: (canvas, media) => {
+          repainted.push({ canvas, media });
+          return true;
+        },
+      },
+    },
+    { ...globals, document },
+  );
+
+  const canvas = { isConnected: true };
+  const stopUpgrade = watchImageHeroFlightUpgrade(canvas, { id: 201, finalUrl: 'https://cdn.test/201/large.png' });
+  const probe201 = createdImages.at(-1);
+  assert.equal(probe201.isConnected, false, 'probe is off-DOM while <PicDetail> is deferred');
+  probe201.complete = true;
+  probe201.naturalWidth = 1280;
+  probe201.naturalHeight = 720;
+  probe201.onload();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(repainted.length, 1, 'off-DOM decoded probe repaints flyer canvas');
+  assert.equal(repainted[0].media, probe201);
+  assert.equal(probe201.decoded, true, 'decode() runs before repaintHeroFrame');
+  assert.equal(docListeners.size, 0, 'successful probe upgrade cleans up document load capture listener');
+  stopUpgrade();
+
+  // Animated GIF probe must be ignored without repainting.
+  const stopGif = watchImageHeroFlightUpgrade(canvas, { id: 202, finalUrl: 'https://cdn.test/202/anim.gif' });
+  const probe202 = createdImages.at(-1);
+  probe202.complete = true;
+  probe202.naturalWidth = 640;
+  probe202.naturalHeight = 480;
+  probe202.onload();
+  await Promise.resolve();
+  assert.equal(repainted.length, 1, 'volatile GIF probe must not repaint flyer');
+  stopGif();
+  assert.equal(docListeners.size, 0);
+});
+
+test('close shield mounts inside gallery anchor and applyInert leases concrete pointer-taking nodes directly', () => {
+  const clock = transferClock();
+  const window = Object.assign(new Scroller(), {
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+  });
+  const makeNode = (name) => {
+    const attrs = new Map();
+    const el = Object.assign(new Scroller(), {
+      name,
+      isConnected: true,
+      style: { cssText: '', pointerEvents: '', visibility: '' },
+      dataset: {},
+      children: [],
+      attributes: attrs,
+      setAttribute(k, v) {
+        attrs.set(k, v);
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      hasAttribute(k) {
+        return attrs.has(k);
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      appendChild(child) {
+        this.children.push(child);
+        return child;
+      },
+      remove() {
+        this.removed = true;
+      },
+      contains(target) {
+        return this.children.includes(target);
+      },
+      querySelectorAll: () => [],
+    });
+    return el;
+  };
+  const domReal = load(
+    'lib/hero/dom.ts',
+    {
+      './constants': {
+        HERO_BACKGROUND_SELECTOR: '[data-image-detail-background]',
+        HERO_BACKGROUND_VISUAL_SELECTOR: '[data-image-detail-background-visual]',
+        HERO_UNCLIP_SELECTOR: '[data-image-detail-unclip]',
+      },
+    },
+    { window },
+  );
+  const { HeroRouteRegistry } = load(
+    'lib/hero/routes.ts',
+    {
+      './constants': { HERO_GALLERY_ANCHOR_SELECTOR: '[data-image-hero-gallery-anchor]' },
+      './dom': domReal,
+    },
+    {
+      window,
+      document: { createElement: () => makeNode('shield'), activeElement: null },
+      HTMLElement: Object,
+    },
+  );
+
+  const galleryScroller = makeNode('app-main');
+  const galleryAnchor = makeNode('gallery-anchor');
+  galleryScroller.appendChild(galleryAnchor);
+
+  const overlay = makeNode('overlay');
+  const floatingBack = makeNode('floating-back');
+  const finalImg = makeNode('final-img');
+  const zoomBtn = makeNode('zoom-btn');
+  const nestedBack = makeNode('nested-back');
+  overlay.querySelectorAll = (selector) => {
+    assert.ok(selector.includes('.pointer-events-auto'));
+    assert.ok(selector.includes('.image-detail-back'));
+    assert.ok(selector.includes('.image-detail-final'));
+    return [floatingBack, finalImg, zoomBtn, nestedBack];
+  };
+
+  const registry = new HeroRouteRegistry(() => {});
+  const route = registry.register(
+    {
+      surfaceId: 's-close',
+      imageId: 5,
+      overlay,
+      scroller: makeNode('route-scroller'),
+      content: makeNode('content'),
+      surface: makeNode('surface'),
+      floatingBack,
+      target: null,
+      previewPaintable: true,
+      resolvedWithoutMedia: false,
+    },
+    '/pic/5',
+  );
+
+  const freeze = registry.freeze(route, Symbol('close'), {
+    deferInert: true,
+    scrollPlane: {
+      anchor: galleryAnchor,
+      scroller: galleryScroller,
+      viewportWidth: 411,
+      viewportHeight: 763,
+      maxScrollTop: 2000,
+    },
+    onShieldTap: () => {},
+  });
+
+  assert.equal(galleryAnchor.children.length, 1, 'close-shield mounts inside .image-hero-gallery-anchor');
+  assert.equal(galleryScroller.children.length, 1, '#app-main child list stays untouched');
+  assert.equal(galleryAnchor.children[0].hasAttribute('data-image-hero-close-shield'), true);
+  assert.match(galleryAnchor.children[0].style.cssText, /position:absolute/);
+  assert.match(galleryAnchor.children[0].style.cssText, /height:2763px/);
+
+  freeze.applyInert();
+  assert.equal(galleryAnchor.children[0].removed, true, 'applyInert removes close-shield');
+  assert.equal(overlay.getAttribute('aria-hidden'), 'true');
+  assert.equal(overlay.style.pointerEvents, 'none');
+  assert.equal(floatingBack.style.pointerEvents, 'none');
+  assert.equal(finalImg.style.pointerEvents, 'none');
+  assert.equal(zoomBtn.style.pointerEvents, 'none');
+  assert.equal(nestedBack.style.pointerEvents, 'none');
+
+  freeze.release();
+  assert.equal(overlay.style.pointerEvents, '');
+  assert.equal(floatingBack.style.pointerEvents, '');
+  assert.equal(finalImg.style.pointerEvents, '');
+  assert.equal(zoomBtn.style.pointerEvents, '');
+  assert.equal(nestedBack.style.pointerEvents, '');
+});
+
+test('flight-first runOpening defers router.push until motion.landed + quiet scroll, budgets follow, and skips push on reversal', async (t) => {
+  const clock = transferClock();
+  const window = Object.assign(new Scroller(), {
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    requestAnimationFrame: clock.requestAnimationFrame,
+    cancelAnimationFrame: clock.cancelAnimationFrame,
+    location: { pathname: '/', search: '', href: 'http://localhost/' },
+    innerWidth: 411,
+    innerHeight: 763,
+  });
+  const makeEl = (extra = {}) => {
+    const attrs = new Map();
+    return Object.assign(
+      new EventTarget(),
+      {
+        isConnected: true,
+        style: { visibility: '', pointerEvents: '', willChange: '' },
+        dataset: {},
+        classList: { contains: () => false },
+        setAttribute(k, v) {
+          attrs.set(k, v);
+        },
+        getAttribute(k) {
+          return attrs.get(k) ?? null;
+        },
+        hasAttribute(k) {
+          return attrs.has(k);
+        },
+        removeAttribute(k) {
+          attrs.delete(k);
+        },
+        toggleAttribute(k, force) {
+          if (force) attrs.set(k, '');
+          else attrs.delete(k);
+        },
+        contains: () => false,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      },
+      extra,
+    );
+  };
+
+  const slotPage = makeEl({ classList: { contains: (c) => c === 'os-slot-page' } });
+  const appMain = makeEl({
+    parentElement: slotPage,
+    matches: (sel) => sel === '[data-image-detail-background]',
+  });
+  const bgVisual = makeEl({ parentElement: appMain });
+  const document = Object.assign(new EventTarget(), {
+    visibilityState: 'visible',
+    documentElement: makeEl(),
+    querySelector: (sel) => (sel === '[data-image-detail-background]' ? appMain : null),
+  });
+  const globals = {
+    window,
+    document,
+    performance: clock.performance,
+    requestAnimationFrame: clock.requestAnimationFrame,
+    cancelAnimationFrame: clock.cancelAnimationFrame,
+    HTMLElement: Object,
+  };
+
+  const domReal = load(
+    'lib/hero/dom.ts',
+    {
+      './constants': {
+        HERO_BACKGROUND_SELECTOR: '[data-image-detail-background]',
+        HERO_BACKGROUND_VISUAL_SELECTOR: '[data-image-detail-background-visual]',
+        HERO_UNCLIP_SELECTOR: '[data-image-detail-unclip]',
+      },
+    },
+    globals,
+  );
+  const domMock = {
+    ...domReal,
+    findImageHeroThumbnail: () => null,
+    getHeroBackgroundVisual: () => bgVisual,
+    getHeroCornerRadius: () => 12,
+    getHeroRect: () => ({ left: 10, top: 20, width: 160, height: 120 }),
+    getHeroRectWithoutAncestorTransform: () => ({ left: 10, top: 20, width: 160, height: 120 }),
+    getHeroRestingDetailRect: () => ({ left: 0, top: 60, width: 411, height: 300 }),
+    getVisualMedia: () => null,
+    isHeroThumbnailInView: () => true,
+    leaseHeroCardChrome: () => ({ release() {} }),
+    leaseHeroVisibility: () => ({ release() {} }),
+  };
+
+  const rt = { ...load('lib/hero/runtime.ts', {}, globals), bindImageHeroEngine() {} };
+  const scheduler = load('lib/hero/scheduler.ts', {}, globals).heroFrameScheduler;
+  const input = load('lib/hero/input.ts', {}, globals);
+  input.initializeHeroInput();
+  const sessionHelpers = load('lib/hero/session.ts', { './scheduler': { heroFrameScheduler: scheduler } }, globals);
+  const sealCalls = [];
+  const routesDep = {
+    HeroRouteRegistry: class {
+      currentEpoch = 1;
+      list = [];
+      values() {
+        return this.list;
+      }
+      register(reg, href) {
+        const r = { ...reg, epoch: ++this.currentEpoch, href };
+        this.list.push(r);
+        return r;
+      }
+      unregister(r) {
+        this.list = this.list.filter((item) => item !== r);
+      }
+      seal(route, owner, options) {
+        sealCalls.push({ route, owner, options });
+      }
+      sealAllExcept() {}
+      bumpEpoch() {
+        this.currentEpoch += 1;
+      }
+      findForSession() {
+        return null;
+      }
+      findByImage() {
+        return null;
+      }
+    },
+  };
+
+  let resolveLanded;
+  let motionReleased = 0;
+  let motionDisposed = 0;
+  class FakeMotion {
+    landed = new Promise((resolve) => {
+      resolveLanded = resolve;
+    });
+    flight = { layer: makeEl(), image: makeEl(), plane: { viewportWidth: 411, viewportHeight: 763 } };
+    release() {
+      motionReleased += 1;
+      bgVisual.style.willChange = 'transform';
+    }
+    dispose() {
+      motionDisposed += 1;
+      bgVisual.style.willChange = '';
+    }
+    measurePose() {
+      return { rect: { left: 0, top: 0, width: 160, height: 120 }, radius: 12, elapsed: 0, speed: 0 };
+    }
+    readReverseInputs() {
+      return {};
+    }
+    reverse() {
+      return Promise.resolve();
+    }
+  }
+
+  const historyDep = {
+    imageHeroHistory: {
+      initialize: () => () => {},
+      createRecord: (snapshot, background, detailHref, id) => ({
+        token: `tok-${id}`,
+        imageId: snapshot.image.id,
+        snapshot,
+        background,
+        detailHref,
+      }),
+      remember() {},
+      claim: () => true,
+      currentMarker: () => null,
+      currentRole: () => null,
+      recordForToken: () => null,
+      isGuard: () => false,
+      ensureBackground: async () => true,
+      runAfterPopDispatch: (fn) => fn(),
+    },
+    currentHeroHref: () => '/',
+    normalizeHeroHref: (href) => href,
+  };
+  const constantsDep = {
+    HERO_ARM_TTL_MS: 1200,
+    HERO_DETAIL_ROUTE_TIMEOUT_MS: 30000,
+    HERO_HANDOFF_FOLLOW_MAX_MS: 1500,
+    HERO_HANDOFF_SCROLL_DEFER_MAX_MS: 600,
+    HERO_HANDOFF_SCROLL_QUIET_MS: 120,
+    HERO_LANDED_ROUTE_DEFER_MAX_MS: 400,
+    HERO_INPUT_TRANSFER_MAX_MS,
+    HERO_INPUT_TRANSFER_QUIET_MS: 320,
+    HERO_ROUTE_TIMEOUT_MS,
+    HERO_BACKGROUND_SELECTOR: '[data-image-detail-background]',
+    SNAPSHOT_TTL: 10000,
+  };
+  const dependencies = {
+    './constants': constantsDep,
+    './dom': domMock,
+    './flight': {
+      createHeroFlight: () => ({
+        layer: makeEl(),
+        flyer: makeEl(),
+        image: makeEl(),
+        plane: { viewportWidth: 411, viewportHeight: 763, scrollTop: 0, scrollLeft: 0 },
+        release() {},
+      }),
+    },
+    './follow': { canFollowHeroScroll: () => false, followHeroScroll: () => null },
+    './frameCache': { captureHeroFrame: () => null, isHeroFrameAlive: () => true },
+    './geometry': { heroRectsEqual: () => true, releaseSpeedAlong: () => 0 },
+    './gestures': { bindHeroDismissGesture: () => () => {} },
+    './history': historyDep,
+    './input': input,
+    './motion': {
+      clearInactiveHeroBackground: (el) => {
+        if (el) el.style.willChange = '';
+      },
+      HeroMotion: FakeMotion,
+      holdHeroMotion: (build) => build(),
+      readHeroBackgroundAmount: () => 0,
+      readHeroOverlayOpacities: () => null,
+    },
+    './plane': { getGalleryScrollPlane: () => null },
+    './probe': { heroProbeMark() {}, heroProbeDisabled: () => false },
+    './pull': {
+      HeroPullSurface: class {
+        dispose() {}
+        cancelSettle() {}
+        releaseOffset() {}
+        reset() {}
+        prime() {}
+      },
+    },
+    './routes': routesDep,
+    './runtime': rt,
+    './scheduler': { heroFrameScheduler: scheduler },
+    './scroll': {
+      HeroScrollContinuity: class {
+        replacePeers() {}
+        stopReturnInput() {}
+        setInputTarget() {}
+        release() {}
+      },
+    },
+    './scrollBridge': {
+      createOpeningScrollBridge: () => ({ release() {}, returnToGallery() {} }),
+      getOpeningPlane: () => ({ viewportWidth: 411, viewportHeight: 763, scrollTop: 0, scrollLeft: 0 }),
+      readOpeningScroll: () => null,
+    },
+    './session': sessionHelpers,
+    './stepSync': load(
+      'lib/hero/stepSync.ts',
+      { './history': historyDep, './runtime': rt, './session': sessionHelpers },
+      globals,
+    ),
+    './backgroundScroll': load(
+      'lib/hero/backgroundScroll.ts',
+      { './constants': constantsDep, './history': historyDep },
+      globals,
+    ),
+    './upgrade': { watchImageHeroFlightUpgrade: () => () => {} },
+    '@/lib/afterFirstFrame': load('lib/afterFirstFrame.ts', {}, globals),
+    '@/lib/appearance': { motionTier: () => 'standard' },
+    '@/lib/constants': { LS_KEYS },
+    '@/lib/ime': ime,
+    '@/lib/imageSequence': { revealInImageSequence: async () => false },
+  };
+  dependencies['./sessionTypes'] = load('lib/hero/sessionTypes.ts', dependencies, globals);
+  dependencies['./armedOpen'] = load('lib/hero/armedOpen.ts', dependencies, globals);
+  dependencies['./viewportReaim'] = load('lib/hero/viewportReaim.ts', dependencies, globals);
+  dependencies['./openingAdoption'] = load('lib/hero/openingAdoption.ts', dependencies, globals);
+  dependencies['./openingFlow'] = load('lib/hero/openingFlow.ts', dependencies, globals);
+  dependencies['./closingFlow'] = load('lib/hero/closingFlow.ts', dependencies, globals);
+  dependencies['./historyReconcile'] = load('lib/hero/historyReconcile.ts', dependencies, globals);
+  const { HeroController } = load('lib/hero/controller.ts', dependencies, globals);
+  const controller = new HeroController();
+  t.after(() => {
+    controller.destroy();
+    window.dispatchEvent(new Event('blur'));
+  });
+
+  const source = makeEl();
+  const snapshot = {
+    image: { id: 77 },
+    previewSrc: '/p.jpg',
+    previewFrame: { pixels: 100 },
+    sourceKey: 'card:77',
+    sourceRect: { left: 10, top: 20, width: 160, height: 120 },
+    mediaType: 'image',
+    canAnimate: true,
+    createdAt: Date.now(),
+  };
+
+  // 1. Arming pre-promotes background visual; disarm / TTL releases it cleanly (0 leak in gallery-idle).
+  assert.equal(controller.armOpen(snapshot, source, 'touch'), true);
+  assert.equal(bgVisual.style.willChange, 'transform', 'armOpen pre-promotes background visual');
+  controller.disarmOpen();
+  assert.equal(bgVisual.style.willChange, '', 'disarmOpen releases background willChange');
+
+  assert.equal(controller.armOpen(snapshot, source, 'touch'), true);
+  assert.equal(bgVisual.style.willChange, 'transform');
+  await clock.advanceTo(clock.now + 1300);
+  assert.equal(bgVisual.style.willChange, '', 'TTL expiry releases background willChange');
+
+  // 2. Armed open hands willChange cleanly to HeroMotion, and defers router.push until motion.landed + quiet/400ms.
+  assert.equal(controller.armOpen(snapshot, source, 'touch'), true);
+  const stageOverlay = makeEl();
+  const stageScroller = makeEl();
+  const unregisterStage = controller.registerStage(controller.armed.id, {
+    overlay: stageOverlay,
+    scroller: stageScroller,
+    content: makeEl(),
+    surface: makeEl(),
+    floatingBack: null,
+    target: makeEl(),
+    anchor: makeEl(),
+  });
+  const pushed = [];
+  controller.requestOpen({
+    snapshot,
+    source,
+    detailHref: '/pic/77',
+    background: { pathname: '/', search: '' },
+    navigation: {
+      push: (href) => pushed.push(href),
+      replace() {},
+    },
+  });
+  assert.equal(motionReleased, 1, 'prepared armed flight releases synchronously');
+  assert.equal(bgVisual.style.willChange, 'transform', 'background remains promoted after launch handoff');
+  await clock.frame();
+  await clock.advanceTo(clock.now + 100);
+  assert.deepEqual(pushed, [], 'router.push must NOT run during opening.flight');
+
+  // Registering a route while opening foreground is active seals with { deferInert: true }.
+  const routeEl = makeEl();
+  const unregisterRoute = controller.registerRoute({
+    surfaceId: 's-open-77',
+    imageId: 77,
+    overlay: routeEl,
+    scroller: makeEl(),
+    content: makeEl(),
+    surface: makeEl(),
+    floatingBack: null,
+    target: makeEl(),
+    previewPaintable: false,
+    resolvedWithoutMedia: false,
+  });
+  assert.equal(sealCalls.at(-1)?.options?.deferInert, true, 'opening route seal defers inert');
+  unregisterRoute();
+
+  // Simulate active wheel/touch when flight lands: router.push waits up to HERO_LANDED_ROUTE_DEFER_MAX_MS (400ms).
+  window.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch', pointerId: 3 }));
+  resolveLanded();
+  await clock.flush();
+  assert.equal(controller.runtime.phase, 'opening.landed');
+  assert.deepEqual(pushed, [], 'active scroll defers router.push past opening.landed');
+  await clock.advanceTo(clock.now + 350);
+  assert.deepEqual(pushed, [], 'still deferred before 400ms ceiling');
+  await clock.advanceTo(clock.now + 60);
+  assert.deepEqual(pushed, ['/pic/77'], 'router.push fires once 400ms defer ceiling expires');
+
+  // Reversing opening marks stage.scroller pointerEvents=none directly via syncLeaving.
+  const reversingPromise = controller.reverseOpening(controller.foreground, false);
+  assert.equal(stageScroller.style.pointerEvents, 'none', 'reversing stage scroller gets direct pointerEvents lease');
+  window.dispatchEvent(Object.assign(new Event('pointerup'), { pointerType: 'touch', pointerId: 3 }));
+  await clock.flush();
+  await reversingPromise;
+  // Unmounting the Stage on `EMPTY_STAGE` releases `retainedStageVisuals` and restores inline styles.
+  unregisterStage();
+  assert.equal(stageScroller.style.pointerEvents, '', 'stage scroller pointerEvents restores once Stage unmounts');
+  assert.equal(bgVisual.style.willChange, '', 'gallery-idle leaves zero will-change on background');
+  assert.ok(motionDisposed >= 1);
+
+  // 3. Mid-flight reversal before motion.landed never calls router.push and clears armed background willChange.
+  const midFlightPushed = [];
+  assert.equal(controller.armOpen(snapshot, source, 'touch'), true);
+  assert.equal(bgVisual.style.willChange, 'transform');
+  const unregisterStage2 = controller.registerStage(controller.armed.id, {
+    overlay: stageOverlay,
+    scroller: stageScroller,
+    content: makeEl(),
+    surface: makeEl(),
+    floatingBack: null,
+    target: makeEl(),
+    anchor: makeEl(),
+  });
+  controller.requestOpen({
+    snapshot,
+    source,
+    detailHref: '/pic/77',
+    background: { pathname: '/', search: '' },
+    navigation: {
+      push: (href) => midFlightPushed.push(href),
+      replace() {},
+    },
+  });
+  await controller.reverseOpening(controller.foreground, false);
+  unregisterStage2();
+  assert.deepEqual(midFlightPushed, [], 'mid-flight reversal never calls router.push');
+  assert.equal(bgVisual.style.willChange, '', 'mid-flight reversal clears background willChange');
+  assert.equal(stageScroller.style.pointerEvents, '', 'second stage scroller restores cleanly');
+
+  // 4. closing.flight marks #app-main and .os-slot-page with data-image-hero-closing="true" and clears immediately.
+  const closingSession = { id: 99, kind: 'closing', snapshot };
+  controller.foreground = closingSession;
+  controller.setPhase('closing.flight', closingSession, { pathname: '/', search: '' }, 77);
+  assert.equal(appMain.getAttribute('data-image-hero-closing'), 'true');
+  assert.equal(slotPage.getAttribute('data-image-hero-closing'), 'true');
+  controller.foreground = null;
+  controller.setPhase('gallery-idle', null, null, null);
+  assert.equal(appMain.hasAttribute('data-image-hero-closing'), false);
+  assert.equal(slotPage.hasAttribute('data-image-hero-closing'), false);
+});
+
+test('useHeroLink prefetches full route payload on immediate press and stays AUTO on background hover', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync('lib/useHero.ts', 'utf8');
+  const fnStart = src.indexOf('const warmRouteAndMedia = useCallback(');
+  const fnSlice = src.slice(fnStart, fnStart + 1200);
+  assert.match(
+    fnSlice,
+    /if\s*\(\s*priority === 'immediate'\s*\)\s*\{\s*prefetchRoutePayload\(href\);\s*warmDetailFinal\(image\);/,
+  );
+  assert.match(fnSlice, /else\s*\{\s*getImageHeroNavigation\(\)\?\.prefetch\?\.\(href\);/);
 });

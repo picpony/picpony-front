@@ -1,6 +1,8 @@
 'use client';
 
+import type { ImagePreview } from '@/lib/types/image';
 import { isVolatileVisualMedia } from './dom';
+import { watchDetailFinalProbe } from './finalWarm';
 import { repaintHeroFrame } from './frameCache';
 
 /**
@@ -12,12 +14,13 @@ import { repaintHeroFrame } from './frameCache';
  * 800px `medium`.
  *
  * Nothing sharper is required before take-off — any pre-take-off source races the press and
- * loses on exactly the first open. Instead the detail's final `<img>` (mounted at route render,
- * during the flight, `fetchpriority=high`) repaints the flyer's canvas in place the moment it
- * **decodes**. Geometry never reads the canvas's backing-store size (every transform is relative
- * to `flight.base`, a CSS box), so a bigger bitmap is purely a resolution change: no layout, no
- * animation restart. If the final has not decoded by the landing, the flight keeps the card's
- * frame and the handoff shows the detail as usual.
+ * loses on exactly the first open. Instead the press's `warmDetailFinal` probe (reused off-DOM
+ * while `<PicDetail>` waits for `motion.landed`) and the routed detail's final `<img>` fallback
+ * repaint the flyer's canvas in place the moment the image **decodes**. Geometry never reads
+ * the canvas's backing-store size (every transform is relative to `flight.base`, a CSS box),
+ * so a bigger bitmap is purely a resolution change: no layout, no animation restart. If the
+ * final has not decoded by the landing, the flight keeps the card's frame and the handoff
+ * shows the detail as usual.
  */
 
 const FINAL_SELECTOR = 'img.image-detail-final';
@@ -31,44 +34,55 @@ function isDetailFinalOf(node: EventTarget | null, imageId: number): node is HTM
 }
 
 /**
- * Watch for the detail's final bitmap of `imageId` while `canvas` is flying, and repaint it in place.
+ * Watch for the detail's final bitmap of `image` while `canvas` is flying, and repaint it in place.
  * Returns the disposer; hand it to the session's visual lease so it ends with the flyer.
  *
  * Stills only: an animated source decodes at frame 0, and repainting a GIF mid-flight would
  * jump frames — those keep the frame the user pressed.
  */
-export function watchImageHeroFlightUpgrade(canvas: HTMLCanvasElement, imageId: number): () => void {
+export function watchImageHeroFlightUpgrade(canvas: HTMLCanvasElement, image: ImagePreview): () => void {
   if (typeof document === 'undefined') return () => {};
+  const imageId = image.id;
   let disposed = false;
+  let stopProbe: (() => void) | null = null;
 
   const cleanup = () => {
     if (disposed) return;
     disposed = true;
     document.removeEventListener('load', onLoad, true);
+    stopProbe?.();
+    stopProbe = null;
   };
 
-  const upgrade = (media: HTMLImageElement) => {
-    if (disposed || !canvas.isConnected || !media.isConnected) return;
-    if (isVolatileVisualMedia(media)) return;
-    // One sharper repaint finishes the upgrade; drop the document capture listener at once.
+  const upgrade = (media: HTMLImageElement, requireConnected: boolean) => {
+    if (disposed || !canvas.isConnected) return;
+    if (requireConnected && !media.isConnected) return;
+    if (media.naturalWidth <= 0 || isVolatileVisualMedia(media)) return;
+    // One sharper repaint finishes the upgrade; drop both probe and document watchers at once.
     if (repaintHeroFrame(canvas, media)) cleanup();
   };
 
   /* `load` is not `decoded`: a `drawImage` of a loaded-but-undecoded 1280px JPEG decodes it
      synchronously on the main thread, mid-flight. `decode()` moves that off the frame. */
-  const decodeThenUpgrade = (media: HTMLImageElement) => {
-    void media.decode().then(
-      () => upgrade(media),
+  const decodeThenUpgrade = (media: HTMLImageElement, requireConnected: boolean) => {
+    if (disposed || isVolatileVisualMedia(media)) return;
+    const decoded = typeof media.decode === 'function' ? media.decode() : Promise.resolve();
+    void decoded.then(
+      () => upgrade(media, requireConnected),
       () => {
         /* A broken or replaced source: the flight keeps what it has. */
       },
     );
   };
 
-  /* `load` does not bubble, so capture on the document; the final layer mounts inside the
-     route tree, which may not exist yet when the flight launches. */
+  /* Primary path: sharpen directly from the off-DOM `warmDetailFinal` probe while `<PicDetail>`
+     is deferred past `opening.flight`. */
+  stopProbe = watchDetailFinalProbe(image, (probe) => decodeThenUpgrade(probe, false));
+
+  /* `load` does not bubble, so capture on the document; fallback for a routed `img.image-detail-final`
+     when a route is already mounted or decodes first after landing. */
   const onLoad = (event: Event) => {
-    if (isDetailFinalOf(event.target, imageId)) decodeThenUpgrade(event.target);
+    if (isDetailFinalOf(event.target, imageId)) decodeThenUpgrade(event.target, true);
   };
   document.addEventListener('load', onLoad, true);
 
@@ -77,7 +91,7 @@ export function watchImageHeroFlightUpgrade(canvas: HTMLCanvasElement, imageId: 
       `[data-image-hero-role="detail"][data-image-hero-id="${imageId}"] ${FINAL_SELECTOR}`,
     )
     .forEach((media) => {
-      if (media.complete && media.naturalWidth > 0) decodeThenUpgrade(media);
+      if (media.complete && media.naturalWidth > 0) decodeThenUpgrade(media, true);
     });
 
   return cleanup;
