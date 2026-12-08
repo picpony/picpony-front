@@ -991,4 +991,32 @@ test('useOverlayLayer defers detail overlay focus restoration past gallery-idle 
   assert.equal(card3.rectReads, 0, 'reopened flight stands down without reading layout');
   assert.equal(card3.focuses, 0);
   assert.equal(docHub.count('keydown'), 0);
+
+  // 4. Flightless reopen (new detail overlay enters layers at detail-idle without a flight) also stands down.
+  const card4 = new FakeElement('card4');
+  const panel4 = new FakeElement('panel');
+  const panel5 = new FakeElement('panel');
+  fakeDocument.activeElement = card4;
+  heroState.phase = 'detail-idle';
+  harness.render(() => overlay.useOverlayLayer(true, { current: panel4 }, { onClose() {}, returnFocus: () => card4 }));
+  await harness.effects();
+  rafs.shift()?.();
+  heroState.phase = 'gallery-idle';
+  harness.dispose();
+  assert.equal(card4.focuses, 0);
+
+  heroState.phase = 'detail-idle';
+  const harness2 = createReactHarness({
+    extraDependencies: harness.dependencies,
+  });
+  harness2.render(() =>
+    overlay.useOverlayLayer(true, { current: panel5 }, { containFocus: false, onClose() {}, returnFocus: () => card4 }),
+  );
+  await harness2.effects();
+  fakeDocument.activeElement = fakeDocument.body;
+  rafs.shift()?.(); // panel4's deferred f1 stands down because panel5 is already open
+  assert.equal(card4.rectReads, 0, 'flightless reopen stands down without reading layout');
+  assert.equal(card4.focuses, 0);
+  assert.equal(docHub.count('keydown'), 1, 'only the active overlay keydown listener remains');
+  harness2.dispose();
 });

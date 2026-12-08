@@ -519,9 +519,14 @@ export function useOverlayLayer(isOpen: boolean, panelRef: ElementRef, options: 
       syncBackground();
       if (latest.current.modal === false) return;
 
+      const isDetailSuperseded = () =>
+        isDetailOverlay &&
+        (isHeroTransitionActive() ||
+          layers.some((candidate) => candidate.panelRef.current?.hasAttribute('data-image-detail-overlay')));
+
       const restoreFocus = () => {
-        // Stand down if a newer Hero flight already started before focus restoration ran.
-        if (isDetailOverlay && isHeroTransitionActive()) return;
+        // Stand down if a newer Hero flight or detail overlay already took over before restoration ran.
+        if (isDetailSuperseded()) return;
         const scope = focusScope();
         const active = document.activeElement;
         /* Focus already inside the surface now in charge is not ours to move — including this
@@ -614,7 +619,7 @@ export function useOverlayLayer(isOpen: boolean, panelRef: ElementRef, options: 
         f1 = requestAnimationFrame(() => {
           f1 = 0;
           if (restored) return;
-          if (isHeroTransitionActive()) {
+          if (isDetailSuperseded()) {
             restored = true;
             cleanupDeferred();
             return;
@@ -622,7 +627,7 @@ export function useOverlayLayer(isOpen: boolean, panelRef: ElementRef, options: 
           f2 = requestAnimationFrame(() => {
             f2 = 0;
             if (restored) return;
-            if (isHeroTransitionActive()) {
+            if (isDetailSuperseded()) {
               restored = true;
               cleanupDeferred();
               return;
