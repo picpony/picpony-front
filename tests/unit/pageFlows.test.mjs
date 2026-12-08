@@ -336,7 +336,101 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
     JSON.stringify(byType(tree, './SemanticLine:default').props.state),
     JSON.stringify({ kind: 'failed', text: '雨天', timedOut: true, retryable: true }),
   );
+  /* Prefix passthroughs that do not alter the query stay in `unchanged`, never `converted`, and pin no `tags=`. */
+  url = new URL(`https://example.test/search?q=${encodeURIComponent('oc:黄昏夜雨')}&sort=created_at&dir=desc`);
+  semanticAnswer = {
+    data: {
+      enabled: true,
+      tags: ['oc:黄昏夜雨'],
+      modelUsed: false,
+      engines: [],
+      mode: 'qwen',
+    },
+    error: undefined,
+  };
+  const writesBeforePassthrough = historyWrites.length;
+  tree = renderSearch();
+  assert.equal(reads.feed.query, 'oc:黄昏夜雨', 'passthrough runs the typed query verbatim');
+  assert.equal(
+    JSON.stringify(byType(tree, './SemanticLine:default').props.state),
+    JSON.stringify({ kind: 'unchanged', text: 'oc:黄昏夜雨' }),
+  );
+  assert.equal(byType(tree, './SearchResults:default').props.empty.action, undefined);
+  assert.equal(
+    new URL(
+      byType(tree, './SearchResults:default').props.captionAction.props.href,
+      'https://example.test',
+    ).searchParams.get('tags'),
+    null,
+    'sharing an unchanged passthrough omits redundant tags=',
+  );
+  await searchHooks.effects();
+  await later(10);
+  assert.equal(historyWrites.length, writesBeforePassthrough, 'unchanged passthrough does not pin tags= into the URL');
+  /* Reordered passthrough + English tag is still unchanged; exact dictionary namespace translation still converts. */
+  url = new URL(
+    `https://example.test/search?q=${encodeURIComponent('safe, artist:中文画师')}&sort=created_at&dir=desc`,
+  );
+  semanticAnswer = {
+    data: {
+      enabled: true,
+      tags: ['artist:中文画师', 'safe'],
+      modelUsed: false,
+      engines: [],
+      mode: 'qwen',
+    },
+    error: undefined,
+  };
+  tree = renderSearch();
+  assert.equal(reads.feed.query, 'safe, artist:中文画师');
+  assert.equal(byType(tree, './SemanticLine:default').props.state.kind, 'unchanged');
+  url = new URL(`https://example.test/search?q=${encodeURIComponent('oc:妮克丝')}&sort=created_at&dir=desc`);
+  semanticAnswer = {
+    data: {
+      enabled: true,
+      tags: ['oc:nyx'],
+      modelUsed: false,
+      engines: [],
+      mode: 'qwen',
+    },
+    error: undefined,
+  };
+  tree = renderSearch();
+  assert.equal(reads.feed.query, 'oc:nyx');
+  assert.equal(byType(tree, './SemanticLine:default').props.state.kind, 'converted');
+  await searchHooks.effects();
+  await later(10);
+  assert.equal(lastWrite().params.get('tags'), 'oc:nyx', 'real namespace conversions still pin tags=');
+  /* Legacy URLs with redundant ?tags= matching the input do not display `converted` either. */
+  url = new URL(
+    `https://example.test/search?q=${encodeURIComponent('oc:黄昏夜雨')}&tags=${encodeURIComponent('oc:黄昏夜雨')}`,
+  );
+  semanticAnswer = {
+    data: {
+      enabled: true,
+      tags: ['oc:黄昏夜雨'],
+      modelUsed: false,
+      engines: [],
+      mode: 'qwen',
+    },
+    error: undefined,
+  };
+  tree = renderSearch();
+  assert.equal(byType(tree, './SemanticLine:default').props.state.kind, 'unchanged');
+  assert.equal(
+    new URL(
+      byType(tree, './SearchResults:default').props.captionAction.props.href,
+      'https://example.test',
+    ).searchParams.get('tags'),
+    null,
+  );
   semanticSearchSetting = false;
+  tree = renderSearch();
+  assert.equal(
+    byType(tree, './SemanticLine:default'),
+    undefined,
+    'unchanged ?tags= is ignored when semantic search is off',
+  );
   url = new URL(`https://example.test/search?q=${encodeURIComponent('在下雨天撑伞的小蝶')}&sort=created_at&dir=desc`);
   tree = renderSearch();
   assert.equal(reads.semantic, 'SKIP', 'turning off semanticSearch skips the semantic parse');
@@ -360,6 +454,36 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   assert.equal(byType(tree, '@/components/EmptyState:default').props.description, '支持中英文标签或自然语言');
   assert.equal(byType(tree, './SearchField:default').props.placeholder, '搜索图片…');
   searchHooks.dispose();
+
+  /* SemanticLine: `unchanged` keeps the single-row note without showing 已转换为 or an action button. */
+  const lineHooks = harness();
+  const { default: SemanticLine } = load('app/search/SemanticLine.tsx', {
+    ...lineHooks.dependencies,
+    '@/lib/icons': { ICON: { control: 18 } },
+    '@/lib/overlay': { useMounted: () => true },
+    '@/lib/useScrollFade': { useScrollFade: () => {} },
+    '@/components/subscriptions/useTagNames': { useTagNames: () => () => '' },
+  });
+  const unchangedTree = lineHooks.render(() =>
+    SemanticLine({
+      state: { kind: 'unchanged', text: 'oc:黄昏夜雨' },
+      onSearchOriginal: () => {},
+      onUseTags: () => {},
+      onToggleTag: () => {},
+      onRetry: () => {},
+    }),
+  );
+  assert.equal(
+    byType(unchangedTree, '@/components/Button:default'),
+    undefined,
+    'unchanged renders no redundant button',
+  );
+  assert.equal(byType(unchangedTree, '@/components/SwapContent:default').props.contentKey, 'unchanged:oc:黄昏夜雨');
+  assert.equal(
+    find(unchangedTree, (node) => node.type === 'span' && node.props.role === 'status').props.children,
+    '无需转换，已按原文搜索',
+  );
+  lineHooks.dispose();
 
   /* The field: lookups wait for a word, never run on pinyin, and never reopen a cleared list. */
   const fieldHooks = harness();

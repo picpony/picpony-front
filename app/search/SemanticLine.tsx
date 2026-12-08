@@ -17,6 +17,7 @@ export type SemanticLineState =
   | { kind: 'pending'; text: string; estimateMs: number }
   /** `tags` is every tag known for the words (the parse's and any the URL pinned); `included` is what runs. */
   | { kind: 'converted'; text: string; tags: string[]; included: string[] }
+  | { kind: 'unchanged'; text: string }
   | { kind: 'literal'; text: string }
   | { kind: 'failed'; text: string; timedOut: boolean; retryable: boolean }
   | { kind: 'untagged'; text: string }
@@ -64,6 +65,10 @@ export default function SemanticLine({ state, onSearchOriginal, onUseTags, onTog
         </Button>
       );
       announcement = `已转换为标签：${state.included.join('、')}`;
+      break;
+    case 'unchanged':
+      announcement = '无需转换，已按原文搜索';
+      body = <Note icon={<MdInfoOutline size={ICON.control} />}>{announcement}</Note>;
       break;
     case 'literal':
       body = <Note icon={<MdInfoOutline size={ICON.control} />}>已按原文搜索</Note>;

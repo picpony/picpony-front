@@ -92,6 +92,26 @@ test('semantic eligibility is the original front end’s: Chinese words and no q
   }
 });
 
+test('unchanged semantic tag sets cover namespace passthroughs without hiding real rewrites', () => {
+  assert.equal(query.isUnchangedSemanticTags(['oc:黄昏夜雨'], ['oc:黄昏夜雨']), true);
+  assert.equal(query.isUnchangedSemanticTags(['OC:黄昏夜雨'], ['oc:黄昏夜雨']), true);
+  assert.equal(query.isUnchangedSemanticTags(['artist:中文画师'], ['artist:中文画师']), true);
+  assert.equal(
+    query.isUnchangedSemanticTags(['safe', 'oc:黄昏夜雨'], ['oc:黄昏夜雨', 'safe']),
+    true,
+    'reordering commutative comma-separated terms is unchanged',
+  );
+  assert.equal(query.isUnchangedSemanticTags(['oc:黄昏夜雨', 'oc:黄昏夜雨'], ['oc:黄昏夜雨']), true);
+  assert.equal(query.isUnchangedSemanticTags(['oc:妮克丝'], ['oc:nyx']), false);
+  assert.equal(query.isUnchangedSemanticTags(['artist:示例画师'], ['artist:sample']), false);
+  assert.equal(query.isUnchangedSemanticTags(['oc:黄昏夜雨', '紫悦'], ['oc:黄昏夜雨', 'twilight sparkle']), false);
+  assert.equal(query.isUnchangedSemanticTags(['oc：黄昏夜雨'], ['oc:黄昏夜雨']), false, 'colon normalisation converts');
+  assert.equal(query.isUnchangedSemanticTags(['原创角色:黄昏夜雨'], ['oc:黄昏夜雨']), false);
+  assert.equal(query.isUnchangedSemanticTags(['oc: 黄昏夜雨'], ['oc:黄昏夜雨']), false);
+  assert.equal(query.isUnchangedSemanticTags(['oc:黄昏夜雨', '未知词'], ['oc:黄昏夜雨']), false);
+  assert.equal(query.isUnchangedSemanticTags(['小蝶'], []), false);
+});
+
 test('a single plain tag is recognised; conditions, negations and operators are not', () => {
   for (const tag of ['fluttershy', 'twilight sparkle', 'artist:someone', 'oc:blue sky']) {
     assert.equal(query.isSingleTagQuery(tag), true, tag);

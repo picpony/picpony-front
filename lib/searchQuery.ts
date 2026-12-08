@@ -360,6 +360,24 @@ export function isSemanticText(text: string): boolean {
 }
 
 /**
+ * Whether `parsed` carries the exact same set of top-level terms as `original` (case-insensitively):
+ * explicit namespace passthroughs (`oc:…`, `artist:…`) and passthroughs paired with already-English
+ * tags (`safe, oc:…` → `oc:…, safe`) leave the search unchanged, whereas full-width colons
+ * (`oc：…`), Chinese prefix aliases (`原创角色:…`), inner spacing fixes (`oc: …`) or dropped terms
+ * still change the executed query.
+ */
+export function isUnchangedSemanticTags(original: readonly string[], parsed: readonly string[]): boolean {
+  if (parsed.length === 0) return false;
+  const before = new Set(original.map((term) => term.trim().toLowerCase()).filter(Boolean));
+  const after = new Set(parsed.map((term) => term.trim().toLowerCase()).filter(Boolean));
+  if (before.size === 0 || before.size !== after.size) return false;
+  for (const term of after) {
+    if (!before.has(term)) return false;
+  }
+  return true;
+}
+
+/**
  * What a submitted field commits: trimmed, full-width commas made ASCII, no trailing separator.
  * An empty result means there is nothing to search for.
  */

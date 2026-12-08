@@ -75,7 +75,7 @@ The featured banner and a directly opened picture are not searches. The banner s
 
 `parseSearchFilters` / `composeQuery` in `lib/searchQuery.ts` read and update the committed query. Advanced conditions are not a second snippet appended blindly to it; removing an active chip updates the same query.
 
-When site status enables semantic search and the user's `semanticSearch` preference is on (the setting is hidden while site status disables it), Chinese text without query syntax uses `semanticQuery` and `isSemanticText`. Keep the original words in `q`; after parsing, replace the URL with the resolved `tags=` so reloads and shared links reuse the result. `raw=1` searches the original text.
+When site status enables semantic search and the user's `semanticSearch` preference is on (the setting is hidden while site status disables it), Chinese text without query syntax uses `semanticQuery` and `isSemanticText`. Keep the original words in `q`; after parsing, replace the URL with the resolved `tags=` only when the parse changed the query (`!isUnchangedSemanticTags`) so reloads and shared links reuse converted results without pinning passthrough queries such as `oc:` or `artist:`. Unchanged passthrough results keep the single-row `SemanticLine` in its `unchanged` state (`无需转换，已按原文搜索`) without showing `已转换为`. `raw=1` searches the original text.
 
 Timeout/unavailable results fall back to the typed query with an explanation. Model-result feedback is offered only when the model produced the tags and uses the sign-in captcha flow. The pending/result row's geometry belongs to [Primitives](design/primitives.md#search-toolbar).
 

@@ -31,6 +31,7 @@ import {
   excludedTermsIn,
   isSemanticText,
   isSingleTagQuery,
+  isUnchangedSemanticTags,
   normalizeSearchText,
   parseBrowsingFingerprint,
   parseSearchFilters,
@@ -159,6 +160,7 @@ type Interpretation =
   | { kind: 'plain' }
   | { kind: 'pending' }
   | { kind: 'converted'; tags: string[]; included: string[]; fromParse: boolean }
+  | { kind: 'unchanged' }
   | { kind: 'literal' }
   | { kind: 'failed'; timedOut: boolean; retryable: boolean }
   | { kind: 'untagged' }
@@ -230,12 +232,17 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
     else if (location.tags) {
       /* The parse's order first, so a chip left out stays where it was rather than moving to
          the end of the row under the pointer that just tapped it. */
-      interpretation = {
-        kind: 'converted',
-        included: location.tags,
-        tags: unionTags(parsed, location.tags),
-        fromParse: false,
-      };
+      const allTags = unionTags(parsed, location.tags);
+      if (isUnchangedSemanticTags(baseTerms, allTags) && isUnchangedSemanticTags(baseTerms, location.tags)) {
+        interpretation = { kind: 'unchanged' };
+      } else {
+        interpretation = {
+          kind: 'converted',
+          included: location.tags,
+          tags: allTags,
+          fromParse: false,
+        };
+      }
     } else if (parse.data === undefined && !parse.error) interpretation = { kind: 'pending' };
     else if (parse.data === undefined) {
       interpretation = {
@@ -245,8 +252,14 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
       };
     } else if (!parse.data.enabled) interpretation = { kind: 'disabled' };
     else if (parsed.length === 0) interpretation = { kind: 'untagged' };
+    else if (isUnchangedSemanticTags(baseTerms, parsed)) interpretation = { kind: 'unchanged' };
     else interpretation = { kind: 'converted', included: parsed, tags: parsed, fromParse: true };
-  } else if (!location.image && !location.literal && location.tags) {
+  } else if (
+    !location.image &&
+    !location.literal &&
+    location.tags &&
+    !isUnchangedSemanticTags(baseTerms, location.tags)
+  ) {
     /* Shared semantic links (`?tags=...`) still honour their explicit tags when the viewer
        turned off automatic semantic parsing, without calling `/semantic-searches`. */
     interpretation = {
@@ -261,7 +274,9 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
       ? null
       : interpretation.kind === 'converted'
         ? composeQuery(interpretation.included, filters)
-        : location.query;
+        : interpretation.kind === 'unchanged'
+          ? composeQuery(baseTerms, filters)
+          : location.query;
   const rankingText = interpretation.kind === 'converted' ? interpretation.included.join(', ') : baseText;
 
   /* ----- the read ----- */
@@ -665,6 +680,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
         included: interpretation.included,
       };
       break;
+    case 'unchanged':
     case 'literal':
     case 'untagged':
     case 'disabled':
@@ -880,7 +896,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
                 href={hrefFor({
                   page: 1,
                   sharedBy: null,
-                  tags: interpretation.kind === 'converted' ? interpretation.included : location.tags,
+                  tags: interpretation.kind === 'converted' ? interpretation.included : null,
                 })}
                 query={location.query}
               />
