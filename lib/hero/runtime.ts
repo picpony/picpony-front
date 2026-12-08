@@ -33,6 +33,7 @@ export const INITIAL_HERO_RUNTIME: ImageHeroRuntimeState = {
 };
 
 let runtime = INITIAL_HERO_RUNTIME;
+let stepAnimating = false;
 const runtimeListeners = new Set<() => void>();
 const stageListeners = new Set<() => void>();
 
@@ -90,6 +91,23 @@ export function publishImageHeroRuntime(next: ImageHeroRuntimeState) {
   if (runtimeChanged) notifyListeners(runtimeListeners);
 }
 
+/** True while an in-place detail step (`useDetailStep`) is actively animating. */
+export function isImageHeroStepAnimating() {
+  return stepAnimating;
+}
+
+/**
+ * Publish whether an in-place detail step is actively animating so `OverlayScrollbars`,
+ * `FollowHeight`, and `DetailStepSync` stay off its frames without pulling the step engine
+ * into the shell.
+ */
+export function setImageHeroStepAnimating(active: boolean) {
+  const next = Boolean(active);
+  if (stepAnimating === next) return;
+  stepAnimating = next;
+  notifyListeners(runtimeListeners);
+}
+
 /** What the engine exposes to the shell. */
 export interface HeroEngineBinding {
   initialize(router?: HeroNavigation): void;
@@ -99,7 +117,7 @@ export interface HeroEngineBinding {
   interrupt(navigationHandled?: boolean): boolean;
   isRunning(): boolean;
   waitForIdle(signal?: AbortSignal): Promise<unknown>;
-  isDetailDataPublishable(imageId: number): boolean;
+  isDetailDataPublishable(imageId: number, hasPublished?: boolean): boolean;
 }
 
 let engine: HeroEngineBinding | null = null;
@@ -156,8 +174,8 @@ export function waitForImageHeroTransition(signal?: AbortSignal) {
 }
 
 /** True when `imageId`'s detail data may publish without disturbing an active flight. */
-export function isImageHeroDetailDataPublishable(imageId: number) {
-  return engine ? engine.isDetailDataPublishable(imageId) : true;
+export function isImageHeroDetailDataPublishable(imageId: number, hasPublished = false) {
+  return engine ? engine.isDetailDataPublishable(imageId, hasPublished) : true;
 }
 
 /* The Stage's active renderer lives behind a dynamic import in `components/HeroStage.tsx` so

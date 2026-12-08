@@ -83,6 +83,7 @@ export type OpeningScrollBridge = {
     initial?: HeroScrollOffset,
     priorSource?: HTMLElement,
     priorScroll?: HeroScrollOffset,
+    stageScroll?: HeroScrollOffset,
   ) => void;
   release: (options?: { preserveInput?: boolean }) => void;
 };
@@ -275,18 +276,29 @@ export function createOpeningScrollBridge<TMeasurement>({
       if (stageTop !== scrollTop) stage.scroller.scrollTop = scrollTop;
       continuity.replacePeers(stage.scroller, { left: 0, top: scrollTop });
     },
-    returnToGallery: (galleryScroller, initial, priorSource, priorScroll) => {
+    returnToGallery: (galleryScroller, initial, priorSource, priorScroll, stageScroll) => {
       if (released) return;
       const outgoing = new Set<HTMLElement>();
       for (const element of [stage.scroller, targetScroller, priorSource]) {
         if (element && element !== galleryScroller) outgoing.add(element);
       }
+      // Pre-read any scroll offset not supplied by the caller BEFORE mutating continuity peers,
+      // and reuse caller-supplied pre-reads so `addDeltaSource` never forces layout after reverse().
+      const hints = new Map<HTMLElement, HeroScrollOffset>();
+      outgoing.forEach((element) => {
+        if (element === priorSource && priorScroll) {
+          hints.set(element, priorScroll);
+        } else if (element === stage.scroller && stageScroll) {
+          hints.set(element, stageScroll);
+        } else {
+          hints.set(element, { left: element.scrollLeft, top: element.scrollTop });
+        }
+      });
       continuity.replacePeers(galleryScroller, initial);
       // The browser may still be delivering a wheel stream to the old
       // scroller; keep it as a delta source so that momentum is not lost.
       outgoing.forEach((element) => {
-        const hint = element === priorSource ? priorScroll : undefined;
-        continuity.addDeltaSource(element, hint);
+        continuity.addDeltaSource(element, hints.get(element));
         continuity.takeOverReturnInput(element);
       });
     },

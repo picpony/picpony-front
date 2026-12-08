@@ -989,6 +989,8 @@ function inputTransferHarness(t, history = {}) {
     HERO_INPUT_TRANSFER_QUIET_MS: 320,
     HERO_BACKGROUND_SELECTOR: '[data-image-detail-background]',
   };
+  const runtimeDep = { ...load('lib/hero/runtime.ts', {}, globals), bindImageHeroEngine() {} };
+  const afterFirstFrameDep = load('lib/afterFirstFrame.ts', {}, globals);
   Object.assign(dependencies, {
     './history': historyDep,
     './constants': constantsDep,
@@ -997,7 +999,11 @@ function inputTransferHarness(t, history = {}) {
       { './constants': constantsDep, './history': historyDep },
       globals,
     ),
-    './stepSync': load('lib/hero/stepSync.ts', { './history': historyDep, './session': sessionHelpers }, globals),
+    './stepSync': load(
+      'lib/hero/stepSync.ts',
+      { './history': historyDep, './runtime': runtimeDep, './session': sessionHelpers },
+      globals,
+    ),
     './scrollBridge': { createOpeningScrollBridge() {}, getOpeningPlane() {}, readOpeningScroll() {} },
     './input': {
       ...input,
@@ -1014,16 +1020,24 @@ function inputTransferHarness(t, history = {}) {
     },
     './routes': { HeroRouteRegistry: class {} },
     // The real store; binding would initialise a second controller against this stub window.
-    './runtime': { ...load('lib/hero/runtime.ts', {}, globals), bindImageHeroEngine() {} },
+    './runtime': runtimeDep,
     './scheduler': { heroFrameScheduler: scheduler },
     './scroll': { HeroScrollContinuity },
     './follow': { canFollowHeroScroll: () => false, followHeroScroll: () => null },
+    '@/lib/afterFirstFrame': afterFirstFrameDep,
     '@/lib/appearance': { motionTier: () => 'standard' },
     '@/lib/constants': { LS_KEYS },
     '@/lib/ime': ime,
     './session': sessionHelpers,
     '@/lib/imageSequence': { revealInImageSequence: async () => false },
   });
+  dependencies['./sessionTypes'] = load('lib/hero/sessionTypes.ts', dependencies, globals);
+  dependencies['./armedOpen'] = load('lib/hero/armedOpen.ts', dependencies, globals);
+  dependencies['./viewportReaim'] = load('lib/hero/viewportReaim.ts', dependencies, globals);
+  dependencies['./openingAdoption'] = load('lib/hero/openingAdoption.ts', dependencies, globals);
+  dependencies['./openingFlow'] = load('lib/hero/openingFlow.ts', dependencies, globals);
+  dependencies['./closingFlow'] = load('lib/hero/closingFlow.ts', dependencies, globals);
+  dependencies['./historyReconcile'] = load('lib/hero/historyReconcile.ts', dependencies, globals);
   const { HeroController } = load('lib/hero/controller.ts', dependencies, globals);
   const controller = new HeroController();
   const destination = new Scroller();
@@ -1781,6 +1795,10 @@ function historyHarness() {
       '@/lib/historyLayers': {
         consumeHistoryLayerPop: () => false,
         historyLayerBeneath: () => null,
+        registerPriorityPopState: (listener) => {
+          window.addEventListener('popstate', listener, { capture: true });
+          return () => window.removeEventListener('popstate', listener, { capture: true });
+        },
         setHistoryLayerGate() {},
         settleHistoryLayers: async () => {},
       },
@@ -2597,4 +2615,636 @@ test('HeroMotion setStageTracksPaused pauses hidden Stage container tracks while
     'resume recreates Stage unclip track',
   );
   motion2.dispose();
+});
+
+test('registerPriorityPopState runs lazy Hero popstate ahead of Next.js App Router while still respecting consumed layers', () => {
+  const listeners = [];
+  const entries = [{ href: 'https://picpony.test/', state: { __NA: true } }];
+  const window = {
+    location: new URL(entries[0].href),
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame: (cb) => setTimeout(cb, 0),
+    addEventListener(type, listener) {
+      if (type === 'popstate') listeners.push(listener);
+    },
+    removeEventListener(type, listener) {
+      const idx = listeners.indexOf(listener);
+      if (idx >= 0) listeners.splice(idx, 1);
+    },
+    history: {
+      get state() {
+        return entries[0].state;
+      },
+      pushState() {},
+      replaceState() {},
+      go() {},
+    },
+  };
+  const document = { documentElement: { dataset: {} } };
+  const reactStub = { useRef: (v) => ({ current: v }), useLayoutEffect: () => {}, useEffect: () => {} };
+  const historyLayers = load(
+    'lib/historyLayers.ts',
+    { react: reactStub, '@/lib/utils': { randomId: () => 'prio', runWhenIdle: () => () => {} } },
+    { window, document },
+  );
+
+  // Next.js App Router registers its popstate listener during hydration (after historyLayers loaded).
+  const order = [];
+  window.addEventListener('popstate', () => order.push('nextjs'));
+
+  // Hero loads lazily after hydration and hooks into registerPriorityPopState.
+  const stop = historyLayers.registerPriorityPopState(() => order.push('hero'));
+
+  const dispatchPop = (state) => {
+    let stopped = false;
+    const event = {
+      type: 'popstate',
+      state,
+      stopImmediatePropagation() {
+        stopped = true;
+      },
+    };
+    for (const listener of [...listeners]) {
+      listener(event);
+      if (stopped) break;
+    }
+  };
+
+  dispatchPop({ __NA: true });
+  assert.deepEqual(order, ['hero', 'nextjs'], 'Hero priority popstate must fire before Next.js AT_TARGET listener');
+
+  // When a history layer consumes the pop, neither Hero nor Next.js runs.
+  order.length = 0;
+  dispatchPop({
+    __NA: true,
+    __picponyLayer: { v: 1, session: 'other-session', id: 'l1', depth: 1 },
+  });
+  assert.deepEqual(order, [], 'consumed history layer pop must not wake priority or router listeners');
+  stop();
+});
+
+test('routes.seal({ deferInert: true }) blurs and hides synchronously and defers inert past frame 1 without leaking', async () => {
+  const clock = transferClock();
+  const window = { setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout };
+  let blurred = false;
+  const activeChild = {
+    blur() {
+      blurred = true;
+    },
+  };
+  const makeEl = () => {
+    const attrs = new Map();
+    return {
+      isConnected: true,
+      style: { visibility: '', pointerEvents: '' },
+      dataset: {},
+      attributes: attrs,
+      setAttribute(k, v) {
+        attrs.set(k, v);
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      hasAttribute(k) {
+        return attrs.has(k);
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      contains: (node) => node === activeChild,
+    };
+  };
+  const domMock = {
+    combineHeroLeases: (...leases) => ({
+      release: () =>
+        leases
+          .slice()
+          .reverse()
+          .forEach((l) => l?.release?.()),
+    }),
+    leaseAttribute: (el, name, value) => {
+      const had = el.hasAttribute(name);
+      const prev = el.getAttribute(name);
+      el.setAttribute(name, value);
+      return {
+        release() {
+          if (had && prev !== null) el.setAttribute(name, prev);
+          else el.removeAttribute(name);
+        },
+      };
+    },
+    leaseHeroRouteSealed: () => ({ release() {} }),
+    leaseHeroVisibility: () => ({ release() {} }),
+    leaseInlineStyles: (el, styles) => {
+      const prev = Object.fromEntries(Object.keys(styles).map((k) => [k, el.style[k]]));
+      Object.assign(el.style, styles);
+      return {
+        release() {
+          Object.assign(el.style, prev);
+        },
+      };
+    },
+  };
+  const { HeroRouteRegistry } = load(
+    'lib/hero/routes.ts',
+    { './dom': domMock },
+    {
+      window,
+      document: { activeElement: activeChild },
+      HTMLElement: Object,
+      requestAnimationFrame: clock.requestAnimationFrame,
+      cancelAnimationFrame: clock.cancelAnimationFrame,
+    },
+  );
+  const registry = new HeroRouteRegistry(() => {});
+  const overlay = makeEl();
+  const route = registry.register(
+    {
+      surfaceId: 's-defer',
+      imageId: 9,
+      overlay,
+      scroller: makeEl(),
+      content: makeEl(),
+      surface: makeEl(),
+      floatingBack: null,
+      target: null,
+      previewPaintable: true,
+      resolvedWithoutMedia: false,
+    },
+    '/pic/9',
+  );
+  const owner = Symbol('reverse');
+  registry.seal(route, owner, { deferInert: true });
+  assert.equal(blurred, true, 'active focus inside sealed route is blurred synchronously');
+  assert.equal(overlay.getAttribute('aria-hidden'), 'true');
+  assert.equal(overlay.style.visibility, 'hidden');
+  assert.equal(overlay.style.pointerEvents, 'none');
+  assert.equal(overlay.hasAttribute('inert'), false, 'inert must stay deferred off frame 1');
+
+  // Releasing before frame 1 cancels the pending inert write cleanly.
+  registry.reveal(route, owner);
+  await clock.frame();
+  await clock.advanceTo(clock.now + 50);
+  assert.equal(overlay.hasAttribute('inert'), false);
+  assert.equal(overlay.hasAttribute('aria-hidden'), false);
+  assert.equal(clock.timers.size, 0);
+
+  // Sealing and letting frame 1 + setTimeout run applies inert afterwards.
+  registry.seal(route, owner, { deferInert: true });
+  await clock.frame();
+  await clock.advanceTo(clock.now + 10);
+  assert.equal(overlay.hasAttribute('inert'), true, 'inert applies once frame 1 has presented');
+  registry.unregister(route);
+  assert.equal(overlay.hasAttribute('inert'), false);
+});
+
+test('scrollBridge.returnToGallery reuses preread priorScroll and stageScroll without DOM scroll reads', () => {
+  let stageReads = 0;
+  let routeReads = 0;
+  const stageScroller = {
+    get scrollLeft() {
+      stageReads += 1;
+      return 0;
+    },
+    get scrollTop() {
+      stageReads += 1;
+      return 0;
+    },
+  };
+  const routeScroller = {
+    get scrollLeft() {
+      routeReads += 1;
+      return 0;
+    },
+    get scrollTop() {
+      routeReads += 1;
+      return 0;
+    },
+  };
+  const galleryScroller = {};
+  const deltaCalls = [];
+  const { createOpeningScrollBridge } = load(
+    'lib/hero/scrollBridge.ts',
+    {
+      './dom': { isHeroTargetSticky: () => false, leaseInlineStyles: () => ({ release() {} }) },
+      './follow': { followHeroScroll: () => null },
+      './plane': { getElementScrollPlane: () => null },
+      './scheduler': { heroFrameScheduler: { request() {}, cancel() {} } },
+    },
+    {},
+  );
+  const bridge = createOpeningScrollBridge({
+    stage: { overlay: {}, scroller: stageScroller, content: {}, anchor: {}, fixedAnchor: null },
+    continuity: {
+      sync() {},
+      removePeer() {},
+      addPeer() {},
+      replacePeers() {},
+      addDeltaSource(el, hint) {
+        deltaCalls.push([el, hint]);
+      },
+      takeOverReturnInput() {},
+      release() {},
+    },
+    isOwned: () => true,
+    hasAdoption: () => false,
+    measureDestination: () => null,
+    onTargetResize: () => {},
+    onRelease: () => {},
+  });
+
+  bridge.returnToGallery(
+    galleryScroller,
+    { left: 0, top: 120 },
+    routeScroller,
+    { left: 0, top: 48 },
+    { left: 0, top: 48 },
+  );
+  assert.equal(stageReads, 0, 'stage.scroller must not be read when stageScroll is preread');
+  assert.equal(routeReads, 0, 'priorSource must not be read when priorScroll is preread');
+  assert.deepEqual(deltaCalls, [
+    [stageScroller, { left: 0, top: 48 }],
+    [routeScroller, { left: 0, top: 48 }],
+  ]);
+  bridge.release();
+});
+
+test('DetailStepSync holds history retarget while isImageHeroStepAnimating is true and opens immediately on openGate', async () => {
+  const clock = transferClock();
+  const idleCallbacks = [];
+  const window = {
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    requestIdleCallback(cb) {
+      idleCallbacks.push(cb);
+      return idleCallbacks.length;
+    },
+    cancelIdleCallback(id) {
+      idleCallbacks[id - 1] = null;
+    },
+  };
+  const globals = {
+    window,
+    requestAnimationFrame: clock.requestAnimationFrame,
+    cancelAnimationFrame: clock.cancelAnimationFrame,
+  };
+  const rt = load('lib/hero/runtime.ts', {}, globals);
+  const sessionHelpers = load(
+    'lib/hero/session.ts',
+    { './scheduler': { heroFrameScheduler: { request() {}, cancel() {} } } },
+    globals,
+  );
+  const retargets = [];
+  let record = { token: 't1', imageId: 1, detailHref: '/pic/1', snapshot: { image: { id: 1 } } };
+  let href = '/pic/1';
+  const historyDep = {
+    currentHeroHref: () => href,
+    normalizeHeroHref: (value) => value,
+    imageHeroHistory: {
+      isGuard: (r) => r === record,
+      currentMarker: () => ({ token: record.token }),
+      retarget: async (r, target) => {
+        retargets.push(target.imageId);
+        href = target.detailHref;
+        return { ...r, imageId: target.imageId, detailHref: target.detailHref, snapshot: target.snapshot };
+      },
+    },
+  };
+  const { DetailStepSync } = load(
+    'lib/hero/stepSync.ts',
+    { './history': historyDep, './runtime': rt, './session': sessionHelpers },
+    globals,
+  );
+  const sync = new DetailStepSync({
+    canStart: () => true,
+    getDetailRecord: () => record,
+    setDetailRecord: (next) => {
+      record = next;
+    },
+    onStepRequested() {},
+    onHistorySynced() {},
+    onSettled() {},
+    onFailed() {},
+    onStateChange() {},
+    restoreGuardStrict: async () => true,
+  });
+
+  // 1. Hold retarget while step slide animation is active, then release when it ends.
+  rt.setImageHeroStepAnimating(true);
+  const first = sync.request({ fromId: 1, toId: 2, snapshot: { image: { id: 2 } }, flush() {} });
+  sync.settleSwap(2);
+  await clock.frame();
+  await clock.frame();
+  assert.deepEqual(retargets, [], 'retarget must wait while step animation is running');
+  assert.equal(idleCallbacks.length, 0);
+
+  rt.setImageHeroStepAnimating(false);
+  assert.equal(idleCallbacks.length, 1, 'clearing stepAnimating schedules the idle sync slice');
+  idleCallbacks.shift()?.();
+  assert.equal(await first, true);
+  assert.deepEqual(retargets, [2]);
+
+  // 2. Calling openGate() (close/Escape/Back) bypasses stepAnimating immediately.
+  rt.setImageHeroStepAnimating(true);
+  const second = sync.request({ fromId: 2, toId: 3, snapshot: { image: { id: 3 } }, flush() {} });
+  sync.settleSwap(3);
+  sync.openGate();
+  assert.equal(await second, true);
+  assert.deepEqual(retargets, [2, 3]);
+  rt.setImageHeroStepAnimating(false);
+  sync.dispose();
+});
+
+test('coverGallery defers data-gallery-covered out of opening flights and cancels on reversal', async () => {
+  const clock = transferClock();
+  const rt = load('lib/hero/runtime.ts', {}, {});
+  const cover = load(
+    'lib/galleryCover.ts',
+    { './hero/runtime': rt },
+    {
+      window: { setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout },
+      requestAnimationFrame: clock.requestAnimationFrame,
+      cancelAnimationFrame: clock.cancelAnimationFrame,
+    },
+  );
+  const makeMain = () => {
+    const attrs = new Map();
+    return {
+      isConnected: true,
+      hasAttribute: (k) => attrs.has(k),
+      setAttribute: (k, v) => attrs.set(k, v),
+      removeAttribute: (k) => attrs.delete(k),
+      querySelectorAll: () => [],
+    };
+  };
+
+  // Opening flight: deferred until detail-idle + frame.
+  const main1 = makeMain();
+  rt.publishImageHeroRuntime({ ...rt.INITIAL_HERO_RUNTIME, phase: 'opening.flight', direction: 'forward' });
+  cover.coverGallery(main1);
+  assert.equal(main1.hasAttribute('data-gallery-covered'), false, 'must not set data-gallery-covered mid-flight');
+  rt.publishImageHeroRuntime({ ...rt.INITIAL_HERO_RUNTIME, phase: 'detail-idle', direction: null, imageId: 7 });
+  assert.equal(main1.hasAttribute('data-gallery-covered'), false, 'waits one frame off the handoff commit');
+  await clock.frame();
+  assert.equal(main1.hasAttribute('data-gallery-covered'), true, 'applies once opening settles on detail-idle');
+
+  // Reversed opening: never sets data-gallery-covered.
+  const main2 = makeMain();
+  rt.publishImageHeroRuntime({ ...rt.INITIAL_HERO_RUNTIME, phase: 'opening.flight', direction: 'forward' });
+  cover.coverGallery(main2);
+  rt.publishImageHeroRuntime({ ...rt.INITIAL_HERO_RUNTIME, phase: 'reversing', direction: 'back' });
+  rt.publishImageHeroRuntime({ ...rt.INITIAL_HERO_RUNTIME, phase: 'gallery-idle', direction: null });
+  await clock.frame();
+  assert.equal(main2.hasAttribute('data-gallery-covered'), false, 'reversed open must cancel deferred cover');
+});
+
+test('touch armOpen triggers prepareArmedFlight deterministically on late registerStage, reuses sourceRect, and manages scoped overlay attributes', async (t) => {
+  const clock = transferClock();
+  const window = Object.assign(new Scroller(), {
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    location: { pathname: '/', search: '', href: 'http://localhost/' },
+    innerWidth: 390,
+    innerHeight: 844,
+  });
+  const makeEl = () => {
+    const attrs = new Map();
+    return {
+      isConnected: true,
+      style: { visibility: '', pointerEvents: '' },
+      dataset: {},
+      setAttribute(k, v) {
+        attrs.set(k, v);
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      hasAttribute(k) {
+        return attrs.has(k);
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      toggleAttribute(k, force) {
+        if (force) attrs.set(k, '');
+        else attrs.delete(k);
+      },
+      contains: () => false,
+    };
+  };
+  const document = Object.assign(new EventTarget(), {
+    visibilityState: 'visible',
+    documentElement: makeEl(),
+  });
+  const globals = {
+    window,
+    document,
+    performance: clock.performance,
+    requestAnimationFrame: clock.requestAnimationFrame,
+    cancelAnimationFrame: clock.cancelAnimationFrame,
+  };
+  let rectReadsOnSource = 0;
+  let prepareBuilt = 0;
+  const source = makeEl();
+  const prereadRect = { left: 12, top: 40, width: 160, height: 120 };
+  const domMock = {
+    combineHeroLeases: (...leases) => ({ release: () => leases.forEach((l) => l?.release?.()) }),
+    findImageHeroThumbnail: () => null,
+    getHeroBackgroundVisual: () => null,
+    getHeroCornerRadius: () => 12,
+    getHeroRect: (el) => {
+      if (el === source) rectReadsOnSource += 1;
+      return { left: 0, top: 0, width: 390, height: 600 };
+    },
+    getHeroRectWithoutAncestorTransform: () => ({ left: 0, top: 0, width: 160, height: 120 }),
+    getHeroRestingDetailRect: () => ({ left: 0, top: 0, width: 390, height: 600 }),
+    getVisualMedia: () => null,
+    isHeroThumbnailInView: () => true,
+    leaseAttribute: (el, name, value) => {
+      el.setAttribute(name, value);
+      return { release: () => el.removeAttribute(name) };
+    },
+    leaseHeroCardChrome: () => ({ release() {} }),
+    leaseHeroVisibility: () => ({ release() {} }),
+    leaseInlineStyles: () => ({ release() {} }),
+  };
+  const rt = { ...load('lib/hero/runtime.ts', {}, globals), bindImageHeroEngine() {} };
+  const scheduler = load('lib/hero/scheduler.ts', {}, globals).heroFrameScheduler;
+  const input = load('lib/hero/input.ts', {}, globals);
+  const sessionHelpers = load('lib/hero/session.ts', { './scheduler': { heroFrameScheduler: scheduler } }, globals);
+  const historyDep = {
+    imageHeroHistory: {
+      initialize: () => () => {},
+      currentMarker: () => null,
+      currentRole: () => null,
+      recordForToken: () => null,
+      isGuard: () => false,
+      runAfterPopDispatch: (fn) => fn(),
+    },
+    currentHeroHref: () => '/',
+    normalizeHeroHref: (href) => href,
+  };
+  const constantsDep = {
+    HERO_ARM_TTL_MS: 2000,
+    HERO_INPUT_TRANSFER_MAX_MS,
+    HERO_ROUTE_TIMEOUT_MS,
+    HERO_INPUT_TRANSFER_QUIET_MS: 320,
+    HERO_BACKGROUND_SELECTOR: '[data-image-detail-background]',
+    SNAPSHOT_TTL: 10000,
+  };
+  const dependencies = {
+    './constants': constantsDep,
+    './dom': domMock,
+    './flight': {
+      createHeroFlight: () => ({
+        layer: makeEl(),
+        flyer: makeEl(),
+        image: makeEl(),
+        plane: { viewportWidth: 390, viewportHeight: 844, scrollTop: 0, scrollLeft: 0 },
+        release() {},
+      }),
+    },
+    './follow': { canFollowHeroScroll: () => false, followHeroScroll: () => null },
+    './frameCache': { captureHeroFrame: () => null, isHeroFrameAlive: () => true },
+    './geometry': { heroRectsEqual: () => true, releaseSpeedAlong: () => 0 },
+    './gestures': { bindHeroDismissGesture: () => () => {} },
+    './history': historyDep,
+    './input': input,
+    './motion': {
+      clearInactiveHeroBackground() {},
+      HeroMotion: class {
+        constructor() {
+          prepareBuilt += 1;
+        }
+        dispose() {}
+      },
+      holdHeroMotion: (build) => build(),
+      readHeroBackgroundAmount: () => 0,
+      readHeroOverlayOpacities: () => null,
+    },
+    './plane': { getGalleryScrollPlane: () => null },
+    './probe': { heroProbeMark() {}, heroProbeDisabled: () => false },
+    './pull': { HeroPullSurface: class {} },
+    './routes': {
+      HeroRouteRegistry: class {
+        constructor() {
+          this.list = [];
+        }
+        values() {
+          return this.list;
+        }
+        sealAllExcept() {}
+        bumpEpoch() {}
+      },
+    },
+    './runtime': rt,
+    './scheduler': { heroFrameScheduler: scheduler },
+    './scroll': { HeroScrollContinuity: class {} },
+    './scrollBridge': {
+      createOpeningScrollBridge() {},
+      getOpeningPlane: () => ({ viewportWidth: 390, viewportHeight: 844, scrollTop: 0, scrollLeft: 0 }),
+      readOpeningScroll: () => null,
+    },
+    './session': sessionHelpers,
+    './stepSync': load(
+      'lib/hero/stepSync.ts',
+      { './history': historyDep, './runtime': rt, './session': sessionHelpers },
+      globals,
+    ),
+    './backgroundScroll': load(
+      'lib/hero/backgroundScroll.ts',
+      { './constants': constantsDep, './history': historyDep },
+      globals,
+    ),
+    './upgrade': { watchImageHeroFlightUpgrade: () => () => {} },
+    '@/lib/afterFirstFrame': load('lib/afterFirstFrame.ts', {}, globals),
+    '@/lib/appearance': { motionTier: () => 'standard' },
+    '@/lib/constants': { LS_KEYS },
+    '@/lib/ime': ime,
+    '@/lib/imageSequence': { revealInImageSequence: async () => false },
+  };
+  dependencies['./sessionTypes'] = load('lib/hero/sessionTypes.ts', dependencies, globals);
+  dependencies['./armedOpen'] = load('lib/hero/armedOpen.ts', dependencies, globals);
+  dependencies['./viewportReaim'] = load('lib/hero/viewportReaim.ts', dependencies, globals);
+  dependencies['./openingAdoption'] = load('lib/hero/openingAdoption.ts', dependencies, globals);
+  dependencies['./openingFlow'] = load('lib/hero/openingFlow.ts', dependencies, globals);
+  dependencies['./closingFlow'] = load('lib/hero/closingFlow.ts', dependencies, globals);
+  dependencies['./historyReconcile'] = load('lib/hero/historyReconcile.ts', dependencies, globals);
+  const { HeroController } = load('lib/hero/controller.ts', dependencies, globals);
+  const controller = new HeroController();
+  t.after(() => controller.destroy());
+
+  const snapshot = {
+    image: { id: 42 },
+    previewSrc: '/p.jpg',
+    previewFrame: { pixels: 100 },
+    sourceKey: 'card:42',
+    sourceRect: prereadRect,
+    mediaType: 'image',
+    canAnimate: true,
+    createdAt: Date.now(),
+  };
+
+  assert.equal(controller.armOpen(snapshot, source, 'touch'), true);
+  // Microtask runs BEFORE HeroStageActive mounts & registers `stage`: must leave prepareFrame === -1.
+  await Promise.resolve();
+  assert.equal(prepareBuilt, 0);
+  assert.equal(controller.armed.prepareFrame, -1);
+
+  const stageOverlay = makeEl();
+  const stageNodes = {
+    overlay: stageOverlay,
+    scroller: makeEl(),
+    content: makeEl(),
+    surface: makeEl(),
+    floatingBack: null,
+    target: makeEl(),
+    anchor: makeEl(),
+  };
+  const unregisterStage = controller.registerStage(controller.armed.id, stageNodes);
+  assert.equal(prepareBuilt, 1, 'registerStage must deterministically run touch prepareArmedFlight');
+  assert.equal(rectReadsOnSource, 0, 'prepareArmedFlight must reuse snapshot.sourceRect without re-reading source');
+  assert.equal(
+    stageOverlay.getAttribute('data-image-hero-flight'),
+    'true',
+    'armed stage carries data-image-hero-flight',
+  );
+  assert.equal(stageOverlay.hasAttribute('data-image-hero-opening'), false);
+
+  // Scoped opening & flight attributes track phase transitions on both stage & route overlays and clear at idle.
+  const routeOverlay = makeEl();
+  controller.routes.list.push({ overlay: routeOverlay });
+  const openingSession = { id: 1, kind: 'opening', snapshot };
+  controller.foreground = openingSession;
+  controller.setPhase('opening.flight', openingSession, { pathname: '/', search: '' });
+  assert.equal(stageOverlay.getAttribute('data-image-hero-opening'), 'true');
+  assert.equal(stageOverlay.getAttribute('data-image-hero-flight'), 'true');
+  assert.equal(routeOverlay.getAttribute('data-image-hero-opening'), 'true');
+  assert.equal(routeOverlay.getAttribute('data-image-hero-flight'), 'true');
+  assert.equal(controller.isDetailDataPublishable(42, false), true, 'initial uncached record publishes mid-flight');
+  assert.equal(controller.isDetailDataPublishable(42, true), false, 'provisional refresh defers out of opening flight');
+
+  controller.foreground = null;
+  controller.setPhase('detail-idle', null, { pathname: '/', search: '' }, 42, rt.INITIAL_HERO_RUNTIME.stage);
+  assert.equal(
+    stageOverlay.hasAttribute('data-image-hero-opening'),
+    false,
+    'detail-idle clears data-image-hero-opening',
+  );
+  assert.equal(stageOverlay.hasAttribute('data-image-hero-flight'), false, 'detail-idle clears data-image-hero-flight');
+  assert.equal(routeOverlay.hasAttribute('data-image-hero-opening'), false, 'detail-idle clears route opening attr');
+  assert.equal(routeOverlay.hasAttribute('data-image-hero-flight'), false, 'detail-idle clears route flight attr');
+  assert.equal(controller.isDetailDataPublishable(42, true), true, 'provisional refresh publishes once settled');
+
+  const closingSession = { id: 2, kind: 'closing', snapshot };
+  controller.foreground = closingSession;
+  controller.setPhase('closing.flight', closingSession, { pathname: '/', search: '' }, 42);
+  assert.equal(routeOverlay.hasAttribute('data-image-hero-opening'), false);
+  assert.equal(routeOverlay.getAttribute('data-image-hero-flight'), 'true', 'closing.flight marks route overlay');
+  controller.foreground = null;
+  controller.setPhase('gallery-idle', null, null, null);
+  assert.equal(routeOverlay.hasAttribute('data-image-hero-flight'), false, 'gallery-idle clears route flight attr');
+
+  unregisterStage();
 });

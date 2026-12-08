@@ -150,6 +150,7 @@ let writing = false;
 
 let gate: (() => boolean) | null = null;
 const settleWaiters: Array<() => void> = [];
+const priorityPopStateListeners = new Set<(event: PopStateEvent) => void>();
 const decisions = new WeakMap<Event, boolean>();
 
 function createId(prefix: string) {
@@ -695,6 +696,17 @@ export function consumeHistoryLayerPop(event: PopStateEvent): boolean {
   return consumed;
 }
 
+function handleWindowPopState(event: PopStateEvent) {
+  if (consumeHistoryLayerPop(event)) return;
+  for (const listener of [...priorityPopStateListeners]) {
+    try {
+      listener(event);
+    } catch {
+      // One priority listener throwing must never block other popstate consumers.
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Public surface
 // ---------------------------------------------------------------------------
@@ -709,7 +721,7 @@ function initialize() {
      restores us along with the native functions. Wrapped later (a lazily loaded chunk),
      `ensureWrapped` takes whatever is installed at that moment instead. */
   ensureWrapped();
-  window.addEventListener('popstate', consumeHistoryLayerPop, { capture: true });
+  window.addEventListener('popstate', handleWindowPopState, { capture: true });
   if (readMarker(window.history.state)) {
     // A reload (or a discarded tab restored) landed on a layer entry with nothing open.
     orphan = true;
@@ -856,4 +868,20 @@ export function settleHistoryLayers(): Promise<void> {
  */
 export function setHistoryLayerGate(next: (() => boolean) | null) {
   gate = next;
+}
+
+/**
+ * Run `listener` inside this shell module's early `popstate` handler, strictly after history
+ * layers consume their own entries and strictly before listeners registered after hydration
+ * (such as Next.js App Router's `onPopState`). On `window`, all `popstate` listeners fire in
+ * `AT_TARGET` registration order regardless of `capture`, so a lazy engine registering on
+ * `window` directly would otherwise run behind the router's synchronous unmount commit.
+ */
+export function registerPriorityPopState(listener: (event: PopStateEvent) => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  initialize();
+  priorityPopStateListeners.add(listener);
+  return () => {
+    priorityPopStateListeners.delete(listener);
+  };
 }

@@ -1,5 +1,7 @@
 'use client';
 
+import { getImageHeroRuntime, subscribeImageHeroRuntime } from './hero/runtime';
+
 /**
  * **The gallery under an open detail skips its off-screen cards' style work.**
  *
@@ -45,10 +47,70 @@ function scheduler(): { schedule: Idle; cancel: CancelIdle } {
   };
 }
 
-/** A detail covers the gallery: skip what is off screen (idempotent). */
-export function coverGallery(main: HTMLElement) {
+const pendingCovers = new WeakMap<HTMLElement, () => void>();
+
+function cancelPendingCover(main: HTMLElement) {
+  const cancel = pendingCovers.get(main);
+  if (!cancel) return;
+  pendingCovers.delete(main);
+  cancel();
+}
+
+function applyCover(main: HTMLElement) {
+  if (main.isConnected === false) return;
   main.querySelectorAll(`[${LIVE}]`).forEach((slot) => slot.removeAttribute(LIVE));
   if (!main.hasAttribute(COVERED)) main.setAttribute(COVERED, '');
+}
+
+/**
+ * A detail covers the gallery: skip what is off screen (idempotent).
+ *
+ * Defers applying `data-gallery-covered` while an opening flight is active so adding
+ * `content-visibility: auto` does not trigger DisplayLock invalidations and masonry-item
+ * repaints mid-flight; applies once the opening settles on `detail-idle`.
+ */
+export function coverGallery(main: HTMLElement) {
+  cancelPendingCover(main);
+  if (getImageHeroRuntime().phase.startsWith('opening.')) {
+    let frame = 0;
+    let timer = 0;
+    let stop: (() => void) | null = null;
+    const cancel = () => {
+      stop?.();
+      stop = null;
+      if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+      if (timer) window.clearTimeout(timer);
+      frame = 0;
+      timer = 0;
+    };
+    const commit = () => {
+      frame = 0;
+      timer = 0;
+      if (pendingCovers.get(main) === cancel) pendingCovers.delete(main);
+      if (getImageHeroRuntime().phase === 'detail-idle') applyCover(main);
+    };
+    stop = subscribeImageHeroRuntime(() => {
+      const phase = getImageHeroRuntime().phase;
+      if (phase.startsWith('opening.') || phase === 'recovering') return;
+      stop?.();
+      stop = null;
+      if (phase !== 'detail-idle') {
+        if (pendingCovers.get(main) === cancel) pendingCovers.delete(main);
+        return;
+      }
+      // Schedule after the `opening.handoff -> detail-idle` frame so the handoff frame stays
+      // clean; `AppLayout`'s post-paint effect on `detail-idle` may also call `coverGallery`
+      // directly and cancel this fallback frame.
+      if (typeof requestAnimationFrame === 'function') {
+        frame = requestAnimationFrame(commit);
+      } else {
+        timer = window.setTimeout(commit, 0);
+      }
+    });
+    pendingCovers.set(main, cancel);
+    return;
+  }
+  applyCover(main);
 }
 
 /**
@@ -56,6 +118,7 @@ export function coverGallery(main: HTMLElement) {
  * the marker. Returns a cancel, for a detail that covers the gallery again meanwhile.
  */
 export function uncoverGallery(main: HTMLElement): () => void {
+  cancelPendingCover(main);
   if (!main.hasAttribute(COVERED)) return () => {};
   const { schedule, cancel } = scheduler();
   const slots = [...main.querySelectorAll<HTMLElement>(`.masonry-item:not([${LIVE}])`)];

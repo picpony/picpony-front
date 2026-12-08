@@ -125,7 +125,12 @@ function flushDetailNotifications() {
     scheduleDetailNotifications();
     return;
   }
-  const imageIds = Array.from(pendingNotifications).filter((imageId) => isImageHeroDetailDataPublishable(imageId));
+  const imageIds = Array.from(pendingNotifications).filter((imageId) => {
+    const entry = detailCache.get(imageId);
+    // Keep immediate first paint when nothing is published yet, but hold refreshed
+    // provisional/stale counts out of active opening flights.
+    return isImageHeroDetailDataPublishable(imageId, Boolean(entry?.publishedValue));
+  });
   imageIds.forEach((imageId) => {
     pendingNotifications.delete(imageId);
     const entry = detailCache.get(imageId);

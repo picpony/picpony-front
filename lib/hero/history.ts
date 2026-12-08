@@ -3,6 +3,7 @@
 import {
   consumeHistoryLayerPop,
   historyLayerBeneath,
+  registerPriorityPopState,
   setHistoryLayerGate,
   settleHistoryLayers,
 } from '@/lib/historyLayers';
@@ -272,12 +273,14 @@ class HeroHistoryDriver {
   private stabilityListeners = new Set<() => void>();
   /** Counts every pop that reaches this driver: a write that waited proves nothing moved since. */
   private popSerial = 0;
+  /** True while `handlePopState` is notifying its listener ahead of Next.js's `onPopState`. */
+  private dispatchingPopState = false;
 
   initialize(listener: (navigation: HeroHistoryNavigation) => void) {
     this.listener = listener;
     if (!this.initialized) {
       this.initialized = true;
-      window.addEventListener('popstate', this.handlePopState, { capture: true });
+      registerPriorityPopState(this.handlePopState);
       this.position = positionOf(window.history.state);
       // Layer entries are pushed only between this queue's transactions.
       setHistoryLayerGate(() => this.isStableForWrite());
@@ -285,6 +288,20 @@ class HeroHistoryDriver {
     return () => {
       if (this.listener === listener) this.listener = null;
     };
+  }
+
+  /**
+   * Run `task` after the current `popstate` dispatch finishes (after Next.js's `onPopState`
+   * has run), or immediately when not inside a `popstate` callback. Prevents router writes
+   * issued inside our priority `popstate` handler from being discarded by the same pop's
+   * trailing `ACTION_RESTORE`.
+   */
+  runAfterPopDispatch(task: () => void) {
+    if (this.dispatchingPopState) {
+      afterDispatch(task);
+      return;
+    }
+    task();
   }
 
   currentMarker() {
@@ -771,6 +788,7 @@ class HeroHistoryDriver {
     }
 
     const record = marker ? this.recordForToken(marker.token) : null;
+    this.dispatchingPopState = true;
     try {
       this.listener?.({
         previous,
@@ -784,6 +802,8 @@ class HeroHistoryDriver {
       });
     } catch {
       // A route listener is advisory; history bookkeeping must stay usable.
+    } finally {
+      this.dispatchingPopState = false;
     }
     this.notifyStability();
   };

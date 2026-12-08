@@ -155,13 +155,13 @@ export class HeroRouteRegistry {
     return candidate;
   }
 
-  seal(route: HeroRoute, owner: symbol) {
+  seal(route: HeroRoute, owner: symbol, { deferInert = false }: { deferInert?: boolean } = {}) {
     if (route.sealOwner === owner && route.seal) return;
     route.interaction?.release();
     route.interaction = null;
     route.interactionOwner = null;
     route.seal?.release();
-    route.seal = leaseHeroRouteSealed(route);
+    route.seal = deferInert ? leaseHeroRouteSealedDeferred(route) : leaseHeroRouteSealed(route);
     route.sealOwner = owner;
   }
 
@@ -326,6 +326,58 @@ export class HeroRouteRegistry {
     seal.refresh();
     return seal;
   }
+}
+
+/**
+ * Deferred variant of `leaseHeroRouteSealed` for reversal/close frame 1: hides, blocks pointer
+ * input, removes from accessibility/tab order, and blurs focus immediately without forcing an
+ * `inert` subtree recalc (300–780 nodes) before the reversed flight's first frame presents.
+ */
+function leaseHeroRouteSealedDeferred(route: HeroRoute): DomLease {
+  const active = typeof document !== 'undefined' ? document.activeElement : null;
+  if (active instanceof HTMLElement && (route.overlay.contains(active) || route.floatingBack?.contains(active))) {
+    active.blur();
+  }
+  const sealed = { visibility: 'hidden', pointerEvents: 'none' } as const;
+  const baseLease = combineHeroLeases(
+    leaseInlineStyles(route.overlay, sealed),
+    leaseAttribute(route.overlay, 'aria-hidden', 'true'),
+    leaseAttribute(route.overlay, 'data-image-hero-route-state', 'sealed'),
+    route.floatingBack ? leaseInlineStyles(route.floatingBack, sealed) : null,
+    route.floatingBack ? leaseAttribute(route.floatingBack, 'aria-hidden', 'true') : null,
+  );
+  let released = false;
+  let inertLease: DomLease | null = null;
+  let frame = 0;
+  let timer = 0;
+  const applyInert = () => {
+    frame = 0;
+    timer = 0;
+    if (released || inertLease || !route.overlay.isConnected) return;
+    inertLease = leaseAttribute(route.overlay, 'inert', '');
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (released) return;
+      timer = window.setTimeout(applyInert, 0);
+    });
+  } else {
+    applyInert();
+  }
+  return {
+    release() {
+      if (released) return;
+      released = true;
+      if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+      if (timer) window.clearTimeout(timer);
+      frame = 0;
+      timer = 0;
+      inertLease?.release();
+      inertLease = null;
+      baseLease.release();
+    },
+  };
 }
 
 /** How long a press that began on a close's shield may take to count as a tap. */

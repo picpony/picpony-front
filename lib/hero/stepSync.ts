@@ -1,6 +1,7 @@
 'use client';
 
 import { currentHeroHref, imageHeroHistory, normalizeHeroHref, type HeroHistoryRecord } from './history';
+import { isImageHeroStepAnimating, subscribeImageHeroRuntime } from './runtime';
 import { settleUnlessAborted } from './session';
 import type { HeroDetailStepIntent, ImageHeroSnapshot } from './types';
 
@@ -161,20 +162,26 @@ export class DetailStepSync {
   }
 
   /**
-   * The gate in front of the history half: it opens two frames after the swap lands, in the next
-   * idle slice, or at once when something needs the URL to be right — a close measures against
-   * the ladder. A press that starts another swap before it opens simply leaves it for that swap's
-   * landing to re-arm.
+   * The gate in front of the history half: it opens after the swap and any incoming slide
+   * animation (`isImageHeroStepAnimating`) finish, in the next idle slice, or at once when
+   * something needs the URL to be right — a close measures against the ladder. A press that
+   * starts another swap before it opens simply leaves it for that swap's landing to re-arm.
    */
   private createSyncGate(signal: AbortSignal) {
     return new Promise<void>((resolve) => {
       let frame = 0;
       let idle = 0;
+      let stepTimer = 0;
+      let stopRuntime: (() => void) | null = null;
       const clear = () => {
         if (frame) cancelAnimationFrame(frame);
         if (idle && 'cancelIdleCallback' in window) window.cancelIdleCallback(idle);
+        if (stepTimer) window.clearTimeout(stepTimer);
+        stopRuntime?.();
         frame = 0;
         idle = 0;
+        stepTimer = 0;
+        stopRuntime = null;
       };
       const open = () => {
         clear();
@@ -182,20 +189,52 @@ export class DetailStepSync {
         signal.removeEventListener('abort', open);
         resolve();
       };
+      const scheduleIdleOpen = () => {
+        const settle = () => {
+          idle = 0;
+          if (this.swap) return;
+          if (isImageHeroStepAnimating()) {
+            waitForStepAndSettle();
+            return;
+          }
+          open();
+        };
+        if ('requestIdleCallback' in window) {
+          idle = window.requestIdleCallback(settle, { timeout: STEP_SYNC_IDLE_TIMEOUT_MS });
+        } else {
+          settle();
+        }
+      };
+      const waitForStepAndSettle = () => {
+        if (this.swap) return;
+        if (!isImageHeroStepAnimating()) {
+          scheduleIdleOpen();
+          return;
+        }
+        if (stopRuntime) return;
+        stopRuntime = subscribeImageHeroRuntime(() => {
+          if (isImageHeroStepAnimating()) return;
+          stopRuntime?.();
+          stopRuntime = null;
+          if (stepTimer) {
+            window.clearTimeout(stepTimer);
+            stepTimer = 0;
+          }
+          if (!this.swap) scheduleIdleOpen();
+        });
+        stepTimer = window.setTimeout(() => {
+          stepTimer = 0;
+          stopRuntime?.();
+          stopRuntime = null;
+          if (!this.swap) scheduleIdleOpen();
+        }, STEP_SWAP_TIMEOUT_MS);
+      };
       const arm = () => {
         clear();
         frame = requestAnimationFrame(() => {
           frame = requestAnimationFrame(() => {
             frame = 0;
-            const settle = () => {
-              idle = 0;
-              if (!this.swap) open();
-            };
-            if ('requestIdleCallback' in window) {
-              idle = window.requestIdleCallback(settle, { timeout: STEP_SYNC_IDLE_TIMEOUT_MS });
-            } else {
-              settle();
-            }
+            waitForStepAndSettle();
           });
         });
       };
