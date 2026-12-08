@@ -422,6 +422,24 @@ function isHeroTransitionActive(): boolean {
 }
 
 /**
+ * Release focus left on a gallery card behind a live detail overlay without forcing layout:
+ * `useOverlayLayer` defers `panel.focus()` to the next rAF past `detail-idle` so Open settle
+ * stays layout-free, and the covered `<main>` avoids `inert` (which would blur on its own).
+ * Releasing the covered card immediately ensures `ArrowLeft`/`ArrowRight`/`Enter` pressed on
+ * the first frame of `detail-idle` never target the hidden gallery link underneath.
+ */
+function blurCoveredGalleryFocus(): void {
+  const active = document.activeElement;
+  if (
+    active instanceof HTMLElement &&
+    typeof active.blur === 'function' &&
+    Boolean(active.closest('[data-image-hero-gallery-scroll]'))
+  ) {
+    active.blur();
+  }
+}
+
+/**
  * Registers one committed layer for Escape and, for modal surfaces, focus entry,
  * containment and restoration. Call with `open && mounted && rendering` for portals.
  * Focus waits for a hero's initially hidden destination to become visible.
@@ -473,6 +491,9 @@ export function useOverlayLayer(isOpen: boolean, panelRef: ElementRef, options: 
       stopHeroWait = subscribeImageHeroRuntime(() => {
         if (cancelled || isHeroTransitionActive()) return;
         clearHeroWait();
+        if (isDetailOverlay && getImageHeroRuntime().phase === 'detail-idle') {
+          blurCoveredGalleryFocus();
+        }
         if (!frame) frame = requestAnimationFrame(enter);
       });
     };
@@ -499,6 +520,9 @@ export function useOverlayLayer(isOpen: boolean, panelRef: ElementRef, options: 
     if (isDetailOverlay && isHeroTransitionActive()) {
       waitForHeroSettle();
     } else {
+      if (isDetailOverlay && !panelRef.current?.hasAttribute('data-image-hero-leaving')) {
+        blurCoveredGalleryFocus();
+      }
       frame = requestAnimationFrame(enter);
     }
     return () => {

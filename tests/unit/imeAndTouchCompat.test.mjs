@@ -200,11 +200,12 @@ test('useOverlayLayer defers detail overlay focus entry until Hero settles witho
       '@/lib/ime': ime,
     },
   });
+  const fakeHtmlBase = class {};
   const overlay = loadTsModule('lib/overlay.ts', {
     overrides: harness.dependencies,
     globals: {
       document: fakeDocument,
-      HTMLElement: class {},
+      HTMLElement: fakeHtmlBase,
       getComputedStyle: () => ({ visibility: 'visible' }),
       requestAnimationFrame: (cb) => {
         rafs.push(cb);
@@ -231,16 +232,61 @@ test('useOverlayLayer defers detail overlay focus entry until Hero settles witho
   for (const fn of [...heroListeners]) fn();
   assert.equal(rafs.length, 0);
 
-  // Settling to detail-idle unsubscribes and schedules one rAF that focuses the panel.
+  // Settling to detail-idle unsubscribes, releases stale gallery-card focus without layout reads,
+  // and schedules one rAF that focuses the panel.
+  class FakeHtmlElement extends fakeHtmlBase {
+    constructor(inGallery) {
+      super();
+      this.inGallery = inGallery;
+      this.blurs = 0;
+    }
+    closest(selector) {
+      return this.inGallery && selector === '[data-image-hero-gallery-scroll]' ? {} : null;
+    }
+    blur() {
+      this.blurs += 1;
+      fakeDocument.activeElement = fakeDocument.body;
+    }
+  }
+  const galleryCard = new FakeHtmlElement(true);
+  fakeDocument.activeElement = galleryCard;
+
   heroState.phase = 'detail-idle';
   for (const fn of [...heroListeners]) fn();
   assert.equal(heroListeners.size, 0, 'unsubscribes once Hero settles');
+  assert.equal(galleryCard.blurs, 1, 'releases focus on the covered gallery card immediately on detail-idle');
+  assert.equal(fakeDocument.activeElement, fakeDocument.body, 'activeElement leaves covered gallery before enter rAF');
+  assert.equal(rectReads, 0, 'releasing covered gallery focus reads zero layout rects');
+  assert.equal(focused, 0, 'panel focus still waits for the next animation frame');
   assert.equal(rafs.length, 1, 'schedules single focus rAF on detail-idle');
   rafs.shift()();
   assert.equal(focused, 1, 'focuses panel after Hero settles');
   assert.equal(rafs.length, 0, 'does not reschedule once focused');
 
+  // Non-gallery focus (e.g. app bar chrome) is preserved when a detail overlay mounts settled.
+  const chromeButton = new FakeHtmlElement(false);
+  fakeDocument.activeElement = chromeButton;
+  harness.render(() => overlay.useOverlayLayer(false, panelRef, { onClose() {} }));
+  await harness.effects();
+  harness.render(() => overlay.useOverlayLayer(true, panelRef, { onClose() {} }));
+  await harness.effects();
+  assert.equal(chromeButton.blurs, 0, 'must not blur chrome focus outside the covered gallery');
+
   harness.dispose();
+});
+
+test('useDetailStep treats covered gallery focus under a live detail overlay as inViewer and respects isBlocked', () => {
+  const source = readRepoFile('lib/hero/useDetailStep.ts');
+  assert.match(
+    source,
+    /Boolean\(root\?\.hasAttribute\('data-image-detail-overlay'\)\)\s*&&\s*!root\?\.hasAttribute\('data-image-hero-leaving'\)\s*&&\s*target instanceof Element\s*&&\s*Boolean\(target\.closest\('\[data-image-hero-gallery-scroll\]'\)\)/,
+    'ArrowLeft/ArrowRight must still step if focus briefly remained on the covered gallery card',
+  );
+  assert.match(
+    source,
+    /!inViewer \|\|\s*optionsRef\.current\.isBlocked\(\)/,
+    'ArrowLeft/ArrowRight must stand down before preventDefault when a higher layer blocks input',
+  );
 });
 
 /* ----- 3. InlineEditorPanel IME Escape guard (React Compiler output) ------------------------- */

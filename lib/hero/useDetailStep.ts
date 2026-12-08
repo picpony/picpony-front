@@ -509,7 +509,9 @@ export function useDetailStep({
   );
 
   /* ←/→ while the viewer has the keyboard: not in a field, not in a composition, not with a
-     modifier (those are the browser's and the system's), not in a control that owns the arrows. */
+     modifier (those are the browser's and the system's), not in a control that owns the arrows.
+     While a detail overlay covers the gallery, focus still resting on the opening card before
+     `useOverlayLayer` moves it into the dialog still belongs to the viewer, never the hidden list. */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -517,11 +519,24 @@ export function useDetailStep({
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       const target = event.target;
       const root = rootRef.current;
+      const inCoveredGallery =
+        Boolean(root?.hasAttribute('data-image-detail-overlay')) &&
+        !root?.hasAttribute('data-image-hero-leaving') &&
+        target instanceof Element &&
+        Boolean(target.closest('[data-image-hero-gallery-scroll]'));
       const inViewer =
         target === document.body ||
         target === document.documentElement ||
-        (target instanceof Node && Boolean(root?.contains(target)));
-      if (!inViewer || isEditableTarget(target) || isEditableTarget(document.activeElement)) return;
+        (target instanceof Node && Boolean(root?.contains(target))) ||
+        inCoveredGallery;
+      if (
+        !inViewer ||
+        optionsRef.current.isBlocked() ||
+        isEditableTarget(target) ||
+        isEditableTarget(document.activeElement)
+      ) {
+        return;
+      }
       if (target instanceof Element && target !== root && target.closest(ARROW_KEY_OWNERS)) return;
       if (!activeImageSequence()) return;
       event.preventDefault();
