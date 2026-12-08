@@ -2128,3 +2128,27 @@ test('root layout suppresses Next.js default viewport tag churn and renders stat
     );
   }
 });
+
+test('app/globals.css forbids universal general-sibling (~ *) selectors that trigger whole-document invalidation', () => {
+  const css = readRepoFile('app/globals.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const universalSibling = css.match(/[^\n{};]*~\s*\*[^\n{;]*/g) ?? [];
+  assert.deepEqual(
+    universalSibling,
+    [],
+    `app/globals.css must never declare universal sibling (~ *) rules: ${universalSibling.join(' | ')}`,
+  );
+  assert.match(
+    css,
+    /\.selection-peer:focus-visible\s*\+\s*\[data-selection-host\]/,
+    'selection focus halo must use the direct adjacent .selection-peer + [data-selection-host] rule',
+  );
+  for (const file of ['components/Checkbox.tsx', 'components/Radio.tsx', 'components/ToggleSwitch.tsx']) {
+    const source = readRepoFile(file);
+    assert.ok(source.includes('selection-peer'), `${file} must mark its input with selection-peer`);
+    assert.ok(source.includes('data-selection-host=""'), `${file} must mark its adjacent state host`);
+    assert.ok(
+      source.includes('var(--selection-focus-opacity,'),
+      `${file} must drive [data-selection-tint] from --selection-focus-opacity`,
+    );
+  }
+});

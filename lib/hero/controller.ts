@@ -1011,23 +1011,44 @@ export class HeroController implements HeroControllerContext {
 
   /** Resolve once the App Router has actually painted the expected location. */
   /** @internal */
-  async waitForRouterCommit(expectedHref: string, signal?: AbortSignal) {
+  async waitForRouterCommit(expectedHref: string, signal?: AbortSignal, waitForPaint = false) {
     const expected = normalizeHeroHref(expectedHref);
     const lifecycleSignal = this.lifecycleAbort.signal;
     if (lifecycleSignal.aborted || signal?.aborted) return false;
     // `observeRoute` fires from React's post-commit `useEffect`; if the location already
-    // committed before we entered, skip waiting for extra animation frames.
-    if (this.observedHref === expected) return true;
-    const observed = await waitForSignal(this.events, {
-      signal,
-      timeout: HERO_ROUTE_TIMEOUT_MS,
-      read: () => (lifecycleSignal.aborted ? false : this.observedHref === expected ? true : null),
-    });
-    if (observed !== true || lifecycleSignal.aborted) return false;
-    // One frame for the resulting paint after React's commit effect. Hidden tabs suspend rAF:
-    // a frame timeout while already committed is not a commit failure (matches waitForInputTransfer).
+    // committed before we entered, skip waiting for extra animation frames unless the caller
+    // just triggered a history unmount (`waitForPaint`) that should finish painting before
+    // `teardownSession` + `setPhase('gallery-idle')` runs.
+    if (this.observedHref !== expected) {
+      const observed = await waitForSignal(this.events, {
+        signal,
+        timeout: HERO_ROUTE_TIMEOUT_MS,
+        read: () => (lifecycleSignal.aborted ? false : this.observedHref === expected ? true : null),
+      });
+      if (observed !== true || lifecycleSignal.aborted) return false;
+    } else if (!waitForPaint) {
+      return true;
+    }
+    // One frame (+ post-paint macrotask when `waitForPaint` is set) so the route unmount's
+    // `BeginMainFrame` commits separately from `teardownSession` + `gallery-idle`. Hidden tabs
+    // suspend rAF: a frame timeout while already committed is not a commit failure.
     const signals = signal ? [signal, lifecycleSignal] : [lifecycleSignal];
-    await waitForFrame(signals, HERO_ROUTE_TIMEOUT_MS);
+    const framed = await waitForFrame(signals, HERO_ROUTE_TIMEOUT_MS);
+    if (waitForPaint && framed && !lifecycleSignal.aborted && !signal?.aborted) {
+      await new Promise<void>((resolve) => {
+        let done = false;
+        let timer = 0;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (timer) window.clearTimeout(timer);
+          signals.forEach((s) => s.removeEventListener('abort', finish));
+          resolve();
+        };
+        signals.forEach((s) => s.addEventListener('abort', finish, { once: true }));
+        timer = window.setTimeout(finish, 0);
+      });
+    }
     return !lifecycleSignal.aborted && !signal?.aborted && this.observedHref === expected;
   }
 
@@ -1039,6 +1060,7 @@ export class HeroController implements HeroControllerContext {
   exposeGallery(session: HeroSession) {
     if (!this.owns(session) || this.runtime.phase !== 'closing.flight' || this.runtime.galleryExposed) return;
     if (session.kind === 'closing') {
+      session.motion?.enableWindowScroll();
       session.applyRouteInert?.();
       session.applyRouteInert = null;
     }

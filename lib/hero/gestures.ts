@@ -63,8 +63,6 @@ const CLICK_SUPPRESSION_MS = 1200;
 const CLICK_SUPPRESSION_RADIUS_PX = 24;
 /** Idle window for deferred `touch-action` sync when `scrollend` is absent or a flight is active. */
 const TOUCH_ACTION_SCROLL_IDLE_MS = 160;
-/** Minimum downward bias before priming pull-to-dismiss layers (avoids churn on horizontal swipes). */
-const PULL_PRIME_BIAS_PX = 3;
 /**
  * A browser emits its click a few ms after the pointerup we already acted on.
  * Long enough to cover that gap, short enough that a deliberate second tap is
@@ -267,12 +265,22 @@ export function bindHeroDismissGesture({
     callback: (release: HeroPullRelease) => void | Promise<void>,
     release: HeroPullRelease,
     immediate: boolean,
+    postState?: 'dismissing' | 'settling',
   ) => {
     const generation = ++settleGeneration;
     const run = () => {
       // A newer drag or recognizer disposal before `settled()` resolves retires this callback.
       if (generation !== settleGeneration || disposed) return;
-      return Promise.resolve(callback(release))
+      let pending: Promise<void>;
+      try {
+        pending = Promise.resolve(callback(release));
+      } catch {
+        pending = Promise.resolve();
+      }
+      if (postState && generation === settleGeneration && !disposed) {
+        setGestureState(postState);
+      }
+      return pending
         .catch(() => undefined)
         .finally(() => {
           if (generation !== settleGeneration || disposed) return;
@@ -308,12 +316,12 @@ export function bindHeroDismissGesture({
     publish(createPullSample(clientY - claimY, clientX - claimX));
   };
 
-  const resetPointer = () => {
+  const resetPointer = (releaseCandidate = true) => {
     if (pointerWatchdog) window.clearTimeout(pointerWatchdog);
     pointerWatchdog = 0;
     if (candidatePrimed) {
       candidatePrimed = false;
-      onCandidate?.(false);
+      if (releaseCandidate) onCandidate?.(false);
     }
     tracking = false;
     dragging = false;
@@ -382,7 +390,6 @@ export function bindHeroDismissGesture({
       return;
     }
     tracking = true;
-    candidatePrimed = false;
     pointerId = event.pointerId;
     startX = event.clientX;
     startY = event.clientY;
@@ -391,6 +398,11 @@ export function bindHeroDismissGesture({
     tracker.add(event.timeStamp, 0, 0);
     armPointerWatchdog();
     attachCandidateListeners();
+    // Prime pull layers on eligible `pointerdown` (after all reads above) so fast or synthetic
+    // pulls that cross `TOUCH_AXIS_LOCK_PX` on the first `pointermove` move promoted layers
+    // instead of cold-promoting and rasterizing on Frame 1. Cleared immediately on tap/scroll/cancel.
+    candidatePrimed = true;
+    onCandidate?.(true);
   }
 
   function handlePointerMove(event: PointerEvent) {
@@ -401,19 +413,6 @@ export function bindHeroDismissGesture({
     const deltaY = event.clientY - startY;
     if (!dragging) {
       if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) < TOUCH_AXIS_LOCK_PX) {
-        // Prime pull layers only during the pre-slop window so a first move that already
-        // crosses `TOUCH_AXIS_LOCK_PX` never dirties style right before `dragStillValid`
-        // reads `scroller.scrollTop` in the same `pointermove` task.
-        if (
-          !candidatePrimed &&
-          deltaY > PULL_PRIME_BIAS_PX &&
-          deltaY > Math.abs(deltaX) &&
-          scroller.scrollTop <= 0.5 &&
-          canStart()
-        ) {
-          candidatePrimed = true;
-          onCandidate?.(true);
-        }
         // Hold the axis open until the direction is unambiguous.
         if (deltaY > 0 && Math.abs(deltaY) >= Math.abs(deltaX) && event.cancelable) {
           event.preventDefault();
@@ -470,10 +469,15 @@ export function bindHeroDismissGesture({
     if (shouldCommit) armPostCommitListeners(CLICK_SUPPRESSION_MS);
 
     const release: HeroPullRelease = { sample: latest, velocity, velocityX };
-    resetPointer();
+    // The pull surface is active now and owns clearing `pull-ready` on `reset()`; do not strip it
+    // right before `onCommit` reads layout in `beginClosing()`.
+    resetPointer(false);
     detachCandidateListeners();
-    setGestureState(shouldCommit ? 'dismissing' : 'settling');
-    finishGesture(shouldCommit ? onCommit : onCancel, release, shouldCommit);
+    // `beginDrag` already published `data-image-hero-dismiss-gesture="dragging"` on `<html>`;
+    // defer updating it to `'dismissing'` until `onCommit` has run synchronously so `beginClosing()`
+    // reads clean layout without an intervening `<html>` attribute mutation.
+    if (!shouldCommit) setGestureState('settling');
+    finishGesture(shouldCommit ? onCommit : onCancel, release, shouldCommit, shouldCommit ? 'dismissing' : undefined);
   }
 
   function handlePointerCancel(event?: PointerEvent) {
@@ -481,11 +485,11 @@ export function bindHeroDismissGesture({
     if (dragging) {
       const { x: velocityX, y: velocity } = releaseVelocity();
       const release: HeroPullRelease = { sample: latest, velocity, velocityX };
-      resetPointer();
+      resetPointer(false);
       setGestureState('settling');
       finishGesture(onCancel, release, false);
     } else {
-      resetPointer();
+      resetPointer(true);
     }
     detachCandidateListeners();
   }

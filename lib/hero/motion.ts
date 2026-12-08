@@ -133,6 +133,11 @@ type HeroMotionOptions = {
   /** `dismiss` continues the gesture's content fade inside the returning window. */
   choreography?: HeroChoreography;
   /**
+   * Defer attaching `followHeroWindowScroll` (`ScrollTimeline` on the gallery scroller) until
+   * `enableWindowScroll()` (Frame 2's `exposeGallery`) or the first Frame-1 gallery scroll.
+   */
+  deferWindowScroll?: boolean;
+  /**
    * The overlay's live poses when this motion takes a surface over from another one mid-leg
    * (`HeroMotion.handOver`): the cross-fade, chrome and floating back start from them instead of
    * from their resting entrance values.
@@ -250,6 +255,15 @@ export class HeroMotion {
   private stageTracksPaused = false;
   private windowScroll: HeroWindowScroll | null = null;
   private windowScrollStart: { top: number; range: number } | null = null;
+  private deferWindowScroll = false;
+  private pendingWindowScroll: {
+    source: HTMLElement;
+    clip: HTMLElement;
+    scroller: HTMLElement;
+    top: number;
+    range: number;
+    onScroll: () => void;
+  } | null = null;
   /** Surfaces mirroring the shared tracks — see `HeroMirror`. */
   private mirrors: HeroMirror[] = [];
   private visualRevision = 0;
@@ -284,6 +298,7 @@ export class HeroMotion {
     this.overlay = options.overlay;
     this.floatingBack = options.floatingBack;
     this.choreography = options.choreography ?? 'container';
+    this.deferWindowScroll = Boolean(options.deferWindowScroll);
     this.content = this.overlay?.querySelector<HTMLElement>(HERO_CONTENT_SELECTOR) ?? null;
     this.clip = this.overlay?.querySelector<HTMLElement>(HERO_CLIP_SELECTOR) ?? null;
     this.unclip = this.overlay?.querySelector<HTMLElement>(HERO_UNCLIP_SELECTOR) ?? null;
@@ -617,6 +632,40 @@ export class HeroMotion {
     this.flight.compensator.style.transform = active ? `translate3d(${x}px, ${distance}px, 0)` : '';
   }
 
+  private clearPendingWindowScroll() {
+    const pending = this.pendingWindowScroll;
+    if (!pending) return;
+    this.pendingWindowScroll = null;
+    if (typeof pending.source.removeEventListener === 'function') {
+      pending.source.removeEventListener('scroll', pending.onScroll);
+    }
+  }
+
+  private readWindowScrollOffset(): number {
+    if (this.windowScroll) return this.windowScroll.offset();
+    if (this.windowScrollStart) return this.windowScrollStart.top - this.flight.plane.scroller.scrollTop;
+    return 0;
+  }
+
+  /**
+   * Attach a deferred return window-scroll follow (`ScrollTimeline` on the gallery scroller).
+   * Called on Close Frame 2 (`exposeGallery`) or immediately on the first Frame-1 gallery scroll.
+   */
+  enableWindowScroll() {
+    const pending = this.pendingWindowScroll;
+    if (!pending || this.disposed || this.retired || this.sharedReleased) {
+      this.clearPendingWindowScroll();
+      return;
+    }
+    this.clearPendingWindowScroll();
+    if (!pending.source.isConnected || !pending.clip.isConnected || !pending.scroller.isConnected) return;
+    this.windowScroll = followHeroWindowScroll(pending.source, pending.clip, pending.scroller, {
+      top: pending.top,
+      range: pending.range,
+      currentTop: pending.source.scrollTop,
+    });
+  }
+
   /**
    * Everything `reverse` reads from the tree, for a caller that has writes of its own to make
    * between deciding to turn round and turning (a phase, a released adoption): read first, on
@@ -628,7 +677,7 @@ export class HeroMotion {
     const includeReveal = willDismiss || this.choreography === 'dismiss';
     const shared = this.readSharedPoses(includeReveal);
     const host = this.containerLeg && this.overlay?.isConnected ? readRect(this.overlay) : null;
-    const windowScroll = this.windowScroll?.offset() ?? 0;
+    const windowScroll = this.readWindowScrollOffset();
     const planeScroll = readPlaneScroll(this.flight.plane);
     const backgroundAmount = this.background ? readHeroBackgroundAmount(this.background) : undefined;
     const backgroundPivot =
@@ -800,7 +849,7 @@ export class HeroMotion {
     // Batch all DOM/style reads before cancelling tracks or moving the flight layer.
     const oldPlaneScroll = readPlaneScroll(this.flight.plane);
     const newPlaneScroll = plane ? { top: plane.scrollTop, left: plane.scrollLeft } : oldPlaneScroll;
-    const windowScroll = this.windowScroll?.offset() ?? 0;
+    const windowScroll = this.readWindowScrollOffset();
     const willRebuildShared = !this.landedCompletion.settled && !this.sharedReleased;
     const sharedPose = willRebuildShared ? this.readSharedPoses(this.choreography === 'dismiss') : undefined;
     const host = willRebuildShared && this.containerLeg && this.overlay?.isConnected ? readRect(this.overlay) : null;
@@ -981,7 +1030,7 @@ export class HeroMotion {
     const shared = this.retired
       ? undefined
       : this.readSharedPoses(this.choreography === 'dismiss' || this.sharedReleased);
-    this.foldWindowScroll(this.windowScroll?.offset() ?? 0);
+    this.foldWindowScroll(this.readWindowScrollOffset());
     let window: { rect: HeroRect; radius: number } | null = null;
     const container = this.containerLeg;
     if (container && !this.retired) {
@@ -1211,6 +1260,9 @@ export class HeroMotion {
     pauseStageTracks = false,
   ) {
     const owners: AnimationOwner[] = [];
+    const deferWindowScroll = this.deferWindowScroll;
+    this.deferWindowScroll = false;
+    this.clearPendingWindowScroll();
     this.windowScroll?.release();
     this.windowScroll = null;
     this.windowScrollStart = null;
@@ -1290,10 +1342,25 @@ export class HeroMotion {
                     top: startTop,
                     range: plane.maxScrollTop,
                   };
-                  this.windowScroll = followHeroWindowScroll(plane.scroller, this.clip, scroller, {
-                    ...this.windowScrollStart,
-                    currentTop: startTop,
-                  });
+                  if (deferWindowScroll) {
+                    const onScroll = () => this.enableWindowScroll();
+                    this.pendingWindowScroll = {
+                      source: plane.scroller,
+                      clip: this.clip,
+                      scroller,
+                      top: startTop,
+                      range: plane.maxScrollTop,
+                      onScroll,
+                    };
+                    if (typeof plane.scroller.addEventListener === 'function') {
+                      plane.scroller.addEventListener('scroll', onScroll, { passive: true, once: true });
+                    }
+                  } else {
+                    this.windowScroll = followHeroWindowScroll(plane.scroller, this.clip, scroller, {
+                      ...this.windowScrollStart,
+                      currentTop: startTop,
+                    });
+                  }
                 }
               }
             }
@@ -1308,6 +1375,7 @@ export class HeroMotion {
       }
     } catch {
       this.deferredHeldOverlay = null;
+      this.clearPendingWindowScroll();
       this.windowScroll?.release();
       this.windowScroll = null;
       this.windowScrollStart = null;
@@ -1367,6 +1435,7 @@ export class HeroMotion {
     this.deferredHeldOverlay = null;
     this.sharedRevision += 1;
     this.stageTracksPaused = false;
+    this.clearPendingWindowScroll();
     this.windowScroll?.release();
     this.windowScroll = null;
     this.windowScrollStart = null;

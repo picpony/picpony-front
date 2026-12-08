@@ -3599,7 +3599,7 @@ test('reverseOpening and beginClosing cancel active WAAPI pull settle before mea
 
   const closingSrc = readFileSync('lib/hero/closingFlow.ts', 'utf8');
   const beginIdx = closingSrc.indexOf('async function beginClosing(');
-  const beginSlice = closingSrc.slice(beginIdx, beginIdx + 2500);
+  const beginSlice = closingSrc.slice(beginIdx, beginIdx + 2800);
   const cancelCloseIdx = beginSlice.indexOf('route.pull?.cancelSettle(true)');
   const fromCloseIdx = beginSlice.indexOf('const from = getHeroRect(route.target)');
   assert.ok(
@@ -4876,7 +4876,7 @@ test('repaintHeroFrame re-keys upgraded canvas under finalImg cache key and warm
   assert.equal(drawCount, 3);
 });
 
-test('bindHeroDismissGesture only calls onCandidate(true) in the pre-slop window, never before scrollTop on a claim move', () => {
+test('bindHeroDismissGesture primes on eligible pointerdown after reads, clears on tap/cancel, and avoids pre-commit writes', () => {
   const constants = {
     DISMISS_DISTANCE_PX: 120,
     DISMISS_MIN_FLING_DISTANCE_PX: 48,
@@ -4891,10 +4891,11 @@ test('bindHeroDismissGesture only calls onCandidate(true) in the pre-slop window
     matchMedia: () => ({ matches: true }),
   });
   const docEl = { dataset: {} };
+  let now = 100;
   const globals = {
     window: win,
     document: { documentElement: docEl },
-    performance: { now: () => 100 },
+    performance: { now: () => now },
     CSS: { supports: () => true },
     requestAnimationFrame: (cb) => {
       cb(16);
@@ -4908,8 +4909,8 @@ test('bindHeroDismissGesture only calls onCandidate(true) in the pre-slop window
       './constants': constants,
       './velocity': load('lib/hero/velocity.ts', {}, globals),
       './pull': {
-        createPullSample: (y, x) => ({ raw: y, distance: y, x, opacity: 1, background: 0 }),
-        PULL_REST: { raw: 0, distance: 0, x: 0, opacity: 1, background: 0 },
+        createPullSample: (y, x) => ({ raw: y, rawX: x, distance: y, x, opacity: 1, backgroundAmount: 0 }),
+        PULL_REST: { raw: 0, rawX: 0, distance: 0, x: 0, opacity: 1, backgroundAmount: 0 },
       },
       './scheduler': {
         heroFrameScheduler: {
@@ -4924,10 +4925,15 @@ test('bindHeroDismissGesture only calls onCandidate(true) in the pre-slop window
   );
 
   const trace = [];
+  let gestureStateDuringCommit = null;
+  let resolveCommit = () => {};
   const scroller = Object.assign(new EventTarget(), {
     style: { touchAction: '' },
     classList: { contains: () => false },
-    getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, bottom: 800 }),
+    getBoundingClientRect: () => {
+      trace.push('read:bounds');
+      return { left: 0, top: 0, right: 400, bottom: 800 };
+    },
   });
   Object.defineProperty(scroller, 'scrollTop', {
     get() {
@@ -4941,58 +4947,129 @@ test('bindHeroDismissGesture only calls onCandidate(true) in the pre-slop window
     initialScrollTop: 0,
     canStart: () => true,
     onPull: () => trace.push('pull'),
-    onCancel: () => {},
-    onCommit: () => {},
+    onCancel: () => trace.push('cancel'),
+    onCommit: () => {
+      gestureStateDuringCommit = docEl.dataset.imageHeroDismissGesture;
+      trace.push('commit');
+      return new Promise((resolve) => {
+        resolveCommit = resolve;
+      });
+    },
     onCandidate: (ready) => trace.push(`candidate:${ready}`),
   });
 
-  // Case 1: First pointermove crosses TOUCH_AXIS_LOCK_PX directly (dy = 14) -> NEVER primes before scrollTop!
+  const makePointer = (type, { timeStamp, cancelable = false, ...rest }) => {
+    const ev = Object.assign(new Event(type, { cancelable }), rest);
+    Object.defineProperty(ev, 'timeStamp', { value: timeStamp });
+    return ev;
+  };
+
+  // Case 1: Eligible touch pointerdown reads scrollTop + bounds before priming candidate layers;
+  // a fast first move crossing TOUCH_AXIS_LOCK_PX (dy = 14) reads scrollTop without re-priming.
   scroller.dispatchEvent(
-    Object.assign(new Event('pointerdown'), {
+    makePointer('pointerdown', {
       pointerType: 'touch',
       isPrimary: true,
       pointerId: 1,
       clientX: 200,
       clientY: 100,
+      timeStamp: 100,
     }),
   );
+  assert.deepEqual(
+    trace,
+    ['read:scrollTop', 'read:bounds', 'candidate:true'],
+    'pointerdown must read geometry before calling onCandidate(true)',
+  );
   trace.length = 0;
+  now = 116;
   win.dispatchEvent(
-    Object.assign(new Event('pointermove', { cancelable: true }), {
+    makePointer('pointermove', {
+      cancelable: true,
       pointerId: 1,
       clientX: 200,
       clientY: 114,
+      timeStamp: 116,
     }),
   );
-  assert.equal(
-    trace.includes('candidate:true'),
-    false,
-    'claim move must never call onCandidate(true) before dragStillValid',
-  );
   assert.equal(trace[0], 'read:scrollTop');
-  win.dispatchEvent(Object.assign(new Event('pointercancel'), { pointerId: 1 }));
+  assert.equal(trace.includes('candidate:true'), false, 'claim move must not re-prime');
 
-  // Case 2: Small downward nudge inside slop (dy = 4 < 6) still primes onCandidate(true) and clears on cancel.
+  // Releasing past dismiss distance must neither call onCandidate(false) nor flip <html> to
+  // 'dismissing' before onCommit runs synchronously.
+  trace.length = 0;
+  now = 140;
+  win.dispatchEvent(
+    makePointer('pointermove', {
+      cancelable: true,
+      pointerId: 1,
+      clientX: 200,
+      clientY: 260,
+      timeStamp: 140,
+    }),
+  );
+  trace.length = 0;
+  now = 156;
+  win.dispatchEvent(
+    makePointer('pointerup', {
+      cancelable: true,
+      pointerId: 1,
+      clientX: 200,
+      clientY: 260,
+      timeStamp: 156,
+    }),
+  );
+  assert.equal(trace.includes('candidate:false'), false, 'committed drag lets pull.reset() clear pull-ready');
+  assert.equal(gestureStateDuringCommit, 'dragging', 'onCommit runs before mutating <html> to dismissing');
+  assert.equal(docEl.dataset.imageHeroDismissGesture, 'dismissing', 'dismissing state publishes after commit starts');
+  resolveCommit();
+
+  // Case 2: Tap without drag (and pre-drag cancel) immediately clears candidate prime.
+  trace.length = 0;
   scroller.dispatchEvent(
-    Object.assign(new Event('pointerdown'), {
+    makePointer('pointerdown', {
       pointerType: 'touch',
       isPrimary: true,
       pointerId: 2,
       clientX: 200,
       clientY: 100,
+      timeStamp: 200,
     }),
   );
-  trace.length = 0;
+  assert.ok(trace.includes('candidate:true'));
   win.dispatchEvent(
-    Object.assign(new Event('pointermove', { cancelable: true }), {
+    makePointer('pointerup', {
+      cancelable: true,
       pointerId: 2,
       clientX: 200,
-      clientY: 104,
+      clientY: 101,
+      timeStamp: 220,
     }),
   );
-  assert.ok(trace.includes('candidate:true'), 'pre-slop downward nudge primes candidate layers');
-  win.dispatchEvent(Object.assign(new Event('pointercancel'), { pointerId: 2 }));
-  assert.ok(trace.includes('candidate:false'), 'cancel releases candidate prime');
+  assert.ok(trace.includes('candidate:false'), 'tap releases candidate prime immediately');
+
+  // Case 3: Horizontal swipe failing dragStillValid immediately clears candidate prime.
+  trace.length = 0;
+  scroller.dispatchEvent(
+    makePointer('pointerdown', {
+      pointerType: 'touch',
+      isPrimary: true,
+      pointerId: 3,
+      clientX: 200,
+      clientY: 100,
+      timeStamp: 250,
+    }),
+  );
+  win.dispatchEvent(
+    makePointer('pointermove', {
+      cancelable: true,
+      pointerId: 3,
+      clientX: 220,
+      clientY: 102,
+      timeStamp: 266,
+    }),
+  );
+  assert.ok(trace.includes('candidate:false'), 'rejected axis clears candidate prime');
   release();
 });
 
@@ -5390,4 +5467,288 @@ test('HeroHistoryDriver stops popstate propagation on same-URL guard <-> base po
   assert.equal(await h.history.ensureBackground(h.record), true);
   assert.equal(h.getIndex(), 0);
   assert.equal(nextRouterPopCount, 1, 'base/guard -> background pop must reach Next.js onPopState');
+});
+
+test('HeroPullSurface skips redundant commit writes when pose matches latest and exposes active pose', async () => {
+  const heroConstants = await import('@/lib/hero/constants.ts');
+  const heroProgress = await import('@/lib/hero/progress.ts');
+  let transformWrites = 0;
+  let probeMarks = 0;
+  const pullTarget = {
+    isConnected: true,
+    dataset: {},
+    style: new Proxy(
+      { transform: '', opacity: '' },
+      {
+        set(target, prop, value) {
+          if (prop === 'transform') transformWrites += 1;
+          target[prop] = value;
+          return true;
+        },
+      },
+    ),
+    closest: () => null,
+  };
+  const overlay = {
+    isConnected: true,
+    dataset: {},
+    style: { transform: '', opacity: '' },
+    querySelector: (sel) => (sel === '.image-detail-overlay-scroll' ? pullTarget : null),
+    querySelectorAll: () => [],
+  };
+  class NoopObserver {
+    observe() {}
+    disconnect() {}
+  }
+  const pullMod = load(
+    'lib/hero/pull.ts',
+    {
+      './constants': heroConstants,
+      './backgroundTrack': { trackHeroBackgroundAnimation() {}, untrackHeroBackgroundAnimation() {} },
+      './dom': { getHeroBackgroundVisual: () => null, leaseInlineStyles: () => ({ release() {} }) },
+      './geometry': { getHeroBackgroundSinkTransform: (a) => `scale(${1 - 0.04 * a})` },
+      './progress': heroProgress,
+      '@/lib/appearance': { motionScale: () => 1, motionTier: () => 'standard' },
+      '@/lib/sampledAnimation': { sampledTrack: () => ({ keyframes: [], easing: 'linear' }) },
+      '@/lib/utils': utils,
+      './probe': { heroProbeMark: () => (probeMarks += 1) },
+    },
+    { MutationObserver: NoopObserver, Element: class {} },
+  );
+
+  const surface = new pullMod.HeroPullSurface({ overlay, floatingBack: null });
+  assert.equal(surface.getPose(), null);
+  const sample = pullMod.createPullSample(168, 4);
+  surface.applyImmediate(sample);
+  assert.equal(transformWrites, 1);
+  assert.equal(probeMarks, 1);
+  assert.deepEqual({ ...surface.getPose() }, { x: sample.x, distance: sample.distance });
+
+  // Identical sample on commit is a pure no-op (no style write, no probe mark).
+  surface.commit(pullMod.createPullSample(168, 4));
+  assert.equal(transformWrites, 1);
+  assert.equal(probeMarks, 1);
+
+  // Distinct sample still writes cleanly.
+  const nextSample = pullMod.createPullSample(180, 4);
+  surface.commit(nextSample);
+  assert.equal(transformWrites, 2);
+  assert.deepEqual({ ...surface.getPose() }, { x: nextSample.x, distance: nextSample.distance });
+  surface.dispose();
+  assert.equal(surface.getPose(), null);
+});
+
+test('HeroMotion defers followHeroWindowScroll on back launches until enableWindowScroll or Frame-1 scroll', async () => {
+  const heroConstants = await import('@/lib/hero/constants.ts');
+  const heroGeometry = await import('@/lib/hero/geometry.ts');
+  const followCalls = [];
+  let releasedFollows = 0;
+  const scroller = Object.assign(new EventTarget(), {
+    isConnected: true,
+    scrollTop: 120,
+    scrollLeft: 0,
+    clientWidth: 400,
+    clientHeight: 800,
+    scrollWidth: 400,
+    scrollHeight: 2000,
+    style: {},
+  });
+  const clip = {
+    isConnected: true,
+    style: { borderRadius: '', transform: '' },
+    animate: () => makeAnim(),
+    contains: () => false,
+  };
+  const detailScroller = { isConnected: true, style: {} };
+  const unclip = {
+    isConnected: true,
+    style: { transform: '' },
+    animate: () => makeAnim(),
+    querySelector: (sel) => (sel === '.image-detail-overlay-scroll' ? detailScroller : null),
+  };
+  const overlay = {
+    isConnected: true,
+    style: {},
+    querySelector: (sel) =>
+      sel.includes('clip') && !sel.includes('unclip') ? clip : sel.includes('unclip') ? unclip : null,
+    querySelectorAll: () => [],
+  };
+  const makeAnim = () => ({
+    currentTime: 0,
+    startTime: 0,
+    finished: new Promise(() => {}),
+    ready: Promise.resolve(),
+    cancel() {},
+    finish() {},
+    pause() {},
+    play() {},
+  });
+  const makeNode = () => ({
+    isConnected: true,
+    style: { borderRadius: '', transform: '', willChange: '' },
+    animate: () => makeAnim(),
+    closest: () => null,
+  });
+  const motionMod = load(
+    'lib/hero/motion.ts',
+    {
+      './constants': heroConstants,
+      './geometry': heroGeometry,
+      './flight': {
+        applyFlightPose() {},
+        buildFlightKeyframes: () => ({
+          flyer: [],
+          clip: [],
+          clipDuration: 0,
+          clipStaticRadius: '0px',
+          clipSwitch: null,
+          image: [],
+        }),
+        createHeroLeg: (o) => ({ ...o, bow: 0, progress: { kind: 'curve', x1: 0, y1: 0, x2: 1, y2: 1 } }),
+        evaluateLeg: () => ({
+          rect: { top: 0, left: 0, width: 100, height: 100 },
+          radius: 0,
+          speed: 0,
+          elapsed: 0,
+          pullOffset: 0,
+        }),
+        getFlightRadii: () => ({ from: 0, to: 16 }),
+        moveFlightToPlane() {},
+        setFlightRole() {},
+      },
+      './plane': {
+        planeRectToScreen: (r) => r,
+        readPlaneScroll: () => ({ top: scroller.scrollTop, left: 0 }),
+        screenRectToPlane: (r) => r,
+      },
+      './progress': { progressAt: () => 0 },
+      '@/lib/appearance': { motionScale: () => 1, motionTier: () => 'standard', scaledMs: (ms) => ms },
+      '@/lib/utils': utils,
+      './probe': { heroProbeMark() {} },
+      './follow': {
+        followHeroWindowScroll: (_source, _clip, _content, initial) => {
+          followCalls.push(initial);
+          return {
+            offset: () => initial.top - scroller.scrollTop,
+            release: () => {
+              releasedFollows += 1;
+            },
+          };
+        },
+      },
+      './containerTracks': {
+        animateAt: () => ({ animation: makeAnim(), element: makeNode() }),
+        animateContainerKeyframes: () => [{ animation: makeAnim(), element: clip }],
+        buildContainerKeyframeSet: () => ({ clip: [], corner: [], cornerDelay: 0, cornerDuration: 0, counter: [] }),
+        createContainerLeg: (c) => ({
+          clipFrom: c.host,
+          clipTo: c.card,
+          radiusFrom: 0,
+          radiusTo: c.cardRadius,
+          host: c.host,
+          bow: 0,
+        }),
+        evaluateContainerLeg: () => ({ rect: { top: 0, left: 0, width: 100, height: 100 }, radius: 0 }),
+        holdMotionTracks: (fn) => fn(),
+        isHoldingHeroMotion: () => false,
+        reverseContainerLeg: (p) => p,
+        settle() {},
+      },
+      './overlayTracks': {
+        buildOverlayAnimations: () => [],
+        readHeroOverlayOpacities: () => new Map(),
+        readOverlayPoses: () => new Map(),
+      },
+      './backgroundTrack': {
+        buildBackgroundAnimation: () => ({ animation: makeAnim(), element: makeNode() }),
+        cancelDeferredHeroBackgroundRelease() {},
+        claimHeroBackgroundOwner() {},
+        clearInactiveHeroBackground() {},
+        disownHeroBackground() {},
+        ownsHeroBackground: () => false,
+        readBackgroundPivot: () => 400,
+        readHeroBackgroundAmount: () => 0,
+        scheduleDeferredHeroBackgroundRelease() {},
+      },
+    },
+    { performance: { now: () => 1000 } },
+  );
+
+  const makeFlight = () => ({
+    layer: makeNode(),
+    compensator: makeNode(),
+    flyer: makeNode(),
+    clip: makeNode(),
+    image: makeNode(),
+    plane: {
+      anchor: makeNode(),
+      scroller,
+      host: { element: scroller, top: 0, left: 0, width: 400, height: 800 },
+      originLeft: 0,
+      originTop: 120,
+      scrollLeft: 0,
+      scrollTop: 120,
+      viewportWidth: 400,
+      viewportHeight: 800,
+      maxScrollLeft: 0,
+      maxScrollTop: 1200,
+    },
+    base: { top: 0, left: 0, width: 300, height: 400 },
+    sourceRadius: 16,
+    targetRadius: 16,
+    sessionId: 1,
+    imageId: 7,
+    role: 'foreground',
+    release() {},
+  });
+
+  // 1. Deferred on construction, attaches on explicit enableWindowScroll() (Frame 2 exposeGallery).
+  const m1 = new motionMod.HeroMotion({
+    flight: makeFlight(),
+    from: { top: 0, left: 0, width: 300, height: 400 },
+    to: { top: 200, left: 20, width: 150, height: 200 },
+    direction: 'back',
+    background: null,
+    overlay,
+    floatingBack: null,
+    container: {
+      card: { top: 200, left: 20, width: 150, height: 200 },
+      cardRadius: 16,
+      host: { top: 0, left: 0, width: 400, height: 800 },
+    },
+    preread: { planeScroll: { top: 120, left: 0 }, opacities: new Map() },
+    deferWindowScroll: true,
+  });
+  assert.equal(followCalls.length, 0, 'must not create ScrollTimeline on Close Frame 1');
+  m1.enableWindowScroll();
+  assert.equal(followCalls.length, 1, 'enableWindowScroll attaches followHeroWindowScroll on Frame 2');
+  assert.deepEqual({ ...followCalls[0] }, { top: 120, range: 1200, currentTop: 120 });
+  m1.enableWindowScroll();
+  assert.equal(followCalls.length, 1, 'enableWindowScroll is idempotent');
+  m1.dispose();
+  assert.equal(releasedFollows, 1);
+
+  // 2. Frame-1 gallery scroll attaches immediately before exposeGallery.
+  const m2 = new motionMod.HeroMotion({
+    flight: makeFlight(),
+    from: { top: 0, left: 0, width: 300, height: 400 },
+    to: { top: 200, left: 20, width: 150, height: 200 },
+    direction: 'back',
+    background: null,
+    overlay,
+    floatingBack: null,
+    container: {
+      card: { top: 200, left: 20, width: 150, height: 200 },
+      cardRadius: 16,
+      host: { top: 0, left: 0, width: 400, height: 800 },
+    },
+    preread: { planeScroll: { top: 120, left: 0 }, opacities: new Map() },
+    deferWindowScroll: true,
+  });
+  scroller.scrollTop = 160;
+  scroller.dispatchEvent(new Event('scroll'));
+  assert.equal(followCalls.length, 2, 'Frame-1 gallery scroll attaches window-scroll follow immediately');
+  assert.deepEqual({ ...followCalls[1] }, { top: 120, range: 1200, currentTop: 160 });
+  m2.dispose();
+  assert.equal(releasedFollows, 2);
 });

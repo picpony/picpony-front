@@ -161,6 +161,17 @@ export function createPullSample(rawDistance: number, x = 0): HeroPullSample {
 
 export const PULL_REST = createPullSample(0);
 
+function isSamePullSample(a: HeroPullSample, b: HeroPullSample): boolean {
+  return (
+    a.raw === b.raw &&
+    a.rawX === b.rawX &&
+    a.distance === b.distance &&
+    a.x === b.x &&
+    a.opacity === b.opacity &&
+    a.backgroundAmount === b.backgroundAmount
+  );
+}
+
 /**
  * The dismiss-drag presentation for one detail surface.
  *
@@ -208,6 +219,11 @@ export class HeroPullSurface {
     return this.active;
   }
 
+  /** Current applied pull translation while active, or `null` when at rest. */
+  getPose(): { x: number; distance: number } | null {
+    return this.active ? { x: this.latest.x, distance: this.latest.distance } : null;
+  }
+
   private clearPrime() {
     const { overlay, floatingBack } = this.nodes;
     delete overlay.dataset[PULL_READY_ATTRIBUTE];
@@ -245,7 +261,13 @@ export class HeroPullSurface {
   /** Write a live pose immediately (the recognizer already coalesces via the frame scheduler). */
   applyImmediate(sample: HeroPullSample) {
     if (this.disposed) return;
-    this.begin(sample);
+    // Skip redundant inline-style writes when releasing at the last committed pose, avoiding
+    // unnecessary style dirtying right before `beginClosing()` measures rects.
+    if (this.active && !this.settleState && isSamePullSample(this.latest, sample)) return;
+    if (!this.active) {
+      this.begin(sample);
+      return;
+    }
     this.cancelSettle(false);
     this.latest = sample;
     this.write(sample);

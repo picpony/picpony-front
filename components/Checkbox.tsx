@@ -98,7 +98,7 @@ export default function Checkbox({
           aria-label={ariaLabel}
           aria-labelledby={ariaLabelledBy}
           onChange={(e) => onChange(e.target.checked)}
-          className="peer sr-only"
+          className="peer selection-peer sr-only"
         />
 
         {/* The 40dp state-layer and press-wave circle (same structure as `ToggleSwitch`): a single
@@ -109,16 +109,17 @@ export default function Checkbox({
           ref={rippleHostRef}
           aria-hidden="true"
           data-checkbox-state={checked ? 'checked' : 'unchecked'}
+          data-selection-host=""
           className={`ripple-primary pointer-events-none absolute isolate size-10 overflow-hidden rounded-full ${
             checked ? 'text-primary-ink' : 'text-on-surface'
           }`}
         >
           <span
             data-selection-tint=""
-            className={`absolute inset-0 rounded-full bg-current opacity-0 transition-opacity spring-fast-effects ${
+            className={`absolute inset-0 rounded-full bg-current opacity-[var(--selection-focus-opacity,0)] transition-opacity spring-fast-effects ${
               disabled
                 ? ''
-                : 'group-hover/checkbox:opacity-[var(--md-sys-state-hover-opacity)] no-motion:group-active/checkbox:opacity-[var(--md-sys-state-pressed-opacity)]'
+                : 'group-hover/checkbox:opacity-[var(--selection-focus-opacity,var(--md-sys-state-hover-opacity))] no-motion:group-active/checkbox:opacity-[var(--md-sys-state-pressed-opacity)]'
             }`}
           />
         </span>

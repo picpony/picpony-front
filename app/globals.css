@@ -5883,9 +5883,11 @@ a[href] [data-tooltip-anchor] {
 }
 
 /* Selection controls (`Checkbox`, `Radio`, `ToggleSwitch`): drive the 40dp focus state-layer
-   halo from the sibling `.peer` input without `:has()` so Firefox 115–120 match it cleanly. */
-.peer:focus-visible:not(:disabled) ~ * [data-selection-tint] {
-  opacity: var(--md-sys-state-focus-opacity);
+   halo from the immediately adjacent `.selection-peer` input without `~ *` (universal general
+   sibling triggers Blink whole-subtree invalidation on DOM removal) and without `:has()` so
+   Chrome 109 / Firefox 115 / Safari 16.4 match it cleanly. */
+.selection-peer:focus-visible + [data-selection-host] {
+  --selection-focus-opacity: var(--md-sys-state-focus-opacity);
 }
 
 /* A textarea's label belongs on its first line, not in the middle of the box, and the box

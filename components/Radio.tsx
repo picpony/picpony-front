@@ -80,12 +80,13 @@ export default function Radio({
           disabled={disabled}
           aria-label={ariaLabel}
           onChange={onChange}
-          className="peer sr-only"
+          className="peer selection-peer sr-only"
         />
         <span
           ref={rippleHostRef}
           aria-hidden="true"
           data-radio-state={checked ? 'checked' : 'unchecked'}
+          data-selection-host=""
           className={cn(
             /* The 40dp state-layer and press-wave circle (same structure as `Checkbox` and
                `ToggleSwitch`), clipped and isolated here so `touch-target` on the parent dial
@@ -98,9 +99,9 @@ export default function Radio({
           <span
             data-selection-tint=""
             className={cn(
-              'absolute inset-0 rounded-full bg-current opacity-0 transition-opacity spring-fast-effects',
+              'absolute inset-0 rounded-full bg-current opacity-[var(--selection-focus-opacity,0)] transition-opacity spring-fast-effects',
               !disabled &&
-                'group-hover/radio:opacity-[var(--md-sys-state-hover-opacity)] no-motion:group-active/radio:opacity-[var(--md-sys-state-pressed-opacity)]',
+                'group-hover/radio:opacity-[var(--selection-focus-opacity,var(--md-sys-state-hover-opacity))] no-motion:group-active/radio:opacity-[var(--md-sys-state-pressed-opacity)]',
             )}
           />
         </span>

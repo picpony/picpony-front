@@ -133,8 +133,18 @@ function getServerDetail() {
   return null;
 }
 
-function readHeroSessionId() {
-  return getImageHeroRuntime().sessionId;
+let lastHeroOpeningSessionId: number | null = null;
+
+function readHeroOpeningSessionId() {
+  const runtime = getImageHeroRuntime();
+  if (runtime.phase.startsWith('opening') && runtime.sessionId !== null) {
+    lastHeroOpeningSessionId = runtime.sessionId;
+  }
+  return lastHeroOpeningSessionId;
+}
+
+function getServerHeroOpeningSessionId() {
+  return null;
 }
 
 function subscribeTranslateSwitch(listener: () => void) {
@@ -276,10 +286,14 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     onError: (error) => showToast(apiErrorMessage(error), 'error'),
   });
   if (imageId !== routeImageId && steppedForRoute !== routeImageId) setSteppedForRoute(routeImageId);
-  /* The session id alone: every other runtime field changes several times per flight and on
-     every step, and this is the largest tree on screen — subscribed to the whole runtime, it
-     re-rendered at the press of every 上一张 / 下一张, in the frame the step starts. */
-  const heroSessionId = useSyncExternalStore(subscribeImageHeroRuntime, readHeroSessionId, readHeroSessionId);
+  /* Latch the last opening session id alone: `closing.flight`, `reversing`, `detail-idle` and
+     `gallery-idle` never produce a new origin snapshot for a mounted detail, so skipping those
+     publishes avoids synchronously re-rendering this tree on Close Frame 1 and on settle. */
+  const heroSessionId = useSyncExternalStore(
+    subscribeImageHeroRuntime,
+    readHeroOpeningSessionId,
+    getServerHeroOpeningSessionId,
+  );
   const routeInstanceId = useId();
   const surfaceId = useMemo(() => `hero-route:${imageId}:${routeInstanceId}`, [imageId, routeInstanceId]);
   // Latch the seed for this route id: a live read would flip to null when the module

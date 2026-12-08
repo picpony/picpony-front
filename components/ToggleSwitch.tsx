@@ -152,7 +152,7 @@ export default function ToggleSwitch({
              real, since a switch takes effect the moment it moves. A valid role on
              a checkbox input, so space-bar behaviour and `checked` come free. */
           role="switch"
-          className="peer absolute top-1/2 left-1/2 z-10 h-12 w-13 -translate-x-1/2 -translate-y-1/2 cursor-[inherit] appearance-none rounded-full focus-visible:outline-hidden"
+          className="peer selection-peer absolute top-1/2 left-1/2 z-10 h-12 w-13 -translate-x-1/2 -translate-y-1/2 cursor-[inherit] appearance-none rounded-full focus-visible:outline-hidden"
           checked={checked}
           disabled={disabled}
           /* Only when the caller gives one. An `aria-label` *overrides* the
@@ -174,6 +174,7 @@ export default function ToggleSwitch({
         <span
           aria-hidden="true"
           data-switch-track={checked ? 'checked' : 'unchecked'}
+          data-selection-host=""
           className={`flex h-8 w-13 items-center justify-center rounded-full border-2 peer-focus-visible:ring-2 peer-focus-visible:focus-ring forced-colors:peer-focus-visible:outline-solid forced-colors:peer-focus-visible:outline-2 forced-colors:peer-focus-visible:outline-offset-2 forced-colors:peer-focus-visible:outline-[color:Highlight] ${TRACK_TRANSITION} ${
             checked
               ? 'border-primary-ink bg-primary forced-mark forced-colors:border-[color:Highlight]'
@@ -207,10 +208,10 @@ export default function ToggleSwitch({
                   lighting its hover layer. */}
               <span
                 data-selection-tint=""
-                className={`absolute inset-0 rounded-full bg-current opacity-0 transition-opacity spring-fast-effects ${
+                className={`absolute inset-0 rounded-full bg-current opacity-[var(--selection-focus-opacity,0)] transition-opacity spring-fast-effects ${
                   disabled
                     ? ''
-                    : 'group-hover/switch:opacity-[var(--md-sys-state-hover-opacity)] no-motion:group-active/switch:opacity-[var(--md-sys-state-pressed-opacity)]'
+                    : 'group-hover/switch:opacity-[var(--selection-focus-opacity,var(--md-sys-state-hover-opacity))] no-motion:group-active/switch:opacity-[var(--md-sys-state-pressed-opacity)]'
                 }`}
               />
 

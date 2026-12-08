@@ -337,8 +337,15 @@ async function beginClosing(
   const cardRadius = getHeroCornerRadius(thumbnail);
   const host = getHeroRect(route.overlay);
   const routeScroll = { left: route.scroller.scrollLeft, top: route.scroller.scrollTop };
-  const detailRect =
-    intent.cause === 'dismiss' || pullActive
+  const pullPose = pullActive && route.pull?.pullTarget.contains(route.target) ? route.pull.getPose() : null;
+  const detailRect = pullPose
+    ? {
+        top: from.top - pullPose.distance,
+        left: from.left - pullPose.x,
+        width: from.width,
+        height: from.height,
+      }
+    : intent.cause === 'dismiss' || pullActive
       ? getHeroRectWithoutAncestorTransform(route.target, getPullTransformBoundary(route))
       : from;
   const background = getHeroBackgroundVisual();
@@ -449,6 +456,10 @@ async function beginClosing(
       container: { card: to, cardRadius, host },
       // A swipe-down keeps the finger's content pose inside the returning window.
       choreography,
+      // Defer `ScrollTimeline` window-scroll follow until `exposeGallery` (Frame 2) or first
+      // gallery scroll so Close Frame 1 avoids a second Blink lifecycle pass and full-scroller
+      // layer promotion while the close-shield still covers the gallery.
+      deferWindowScroll: true,
       speed: releaseSpeedAlong(session.intent.releaseVelocity, from, to),
     });
 
@@ -509,16 +520,20 @@ async function finishClosing(ctx: HeroControllerContext, session: ClosingSession
       return;
     }
 
+    const alreadyBackground = ctx.isRecordBackground(session.record);
     const closed =
-      ctx.isRecordBackground(session.record) ||
-      (await imageHeroHistory.ensureBackground(session.record, () => ctx.owns(session)));
+      alreadyBackground || (await imageHeroHistory.ensureBackground(session.record, () => ctx.owns(session)));
     if (!(await guardClosing(ctx, session))) return;
     if (!closed || !ctx.isRecordBackground(session.record)) {
       await ctx.reverseClosing(session);
       return;
     }
 
-    const committed = await ctx.waitForRouterCommit(backgroundHref(session.record.background), session.abort.signal);
+    const committed = await ctx.waitForRouterCommit(
+      backgroundHref(session.record.background),
+      session.abort.signal,
+      !alreadyBackground,
+    );
     if (!(await guardClosing(ctx, session))) return;
     if (!committed) {
       await ctx.reverseClosing(session);

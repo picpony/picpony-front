@@ -424,8 +424,8 @@ const SCHEME_LABEL: Record<ColorScheme, string> = { light: '月之亮面', dark:
  * `useSyncExternalStore` bails out of every other publish.
  */
 type ShellHeroView = {
-  /** `gallery-idle` / `detail-idle` / a close still holding the gallery / anything else. */
-  settle: 'gallery-idle' | 'detail-idle' | 'close-holding' | 'moving';
+  /** `gallery-idle` / `detail-idle` (including Close Frame 1 before `exposeGallery`) / moving. */
+  settle: 'gallery-idle' | 'detail-idle' | 'moving';
   back: boolean;
   background: ImageHeroRuntimeState['background'];
 };
@@ -434,13 +434,19 @@ let shellHeroView: ShellHeroView = { settle: 'gallery-idle', back: false, backgr
 
 function readShellHeroView(): ShellHeroView {
   const runtime = getImageHeroRuntime();
+  /* On Close Frame 1 (`closing.flight` with `!galleryExposed`), the close-shield still holds
+     the gallery covered identically to `detail-idle`: publishing the same view avoids a
+     redundant synchronous `AppLayout` React commit inside the close-launch task (`popstate`,
+     `keydown`, `pointerup`). Frame 2's `exposeGallery` flips `galleryExposed` to `true` and
+     transitions the shell cleanly to `{ settle: 'moving', back: true }`. */
+  const closeHolding = runtime.phase === 'closing.flight' && !runtime.galleryExposed;
   const settle: ShellHeroView['settle'] =
     runtime.phase === 'gallery-idle' || runtime.phase === 'detail-idle'
       ? runtime.phase
-      : runtime.phase === 'closing.flight' && !runtime.galleryExposed
-        ? 'close-holding'
+      : closeHolding
+        ? 'detail-idle'
         : 'moving';
-  const back = runtime.direction === 'back';
+  const back = !closeHolding && runtime.direction === 'back';
   const background = runtime.background;
   if (shellHeroView.settle !== settle || shellHeroView.back !== back || shellHeroView.background !== background) {
     shellHeroView = { settle, back, background };
@@ -518,10 +524,10 @@ export default function AppLayout({
   const browserLeftDetail =
     isImageDetailOpen && typeof window !== 'undefined' && !/^\/pic\/[^/]+$/.test(window.location.pathname);
   /* A close holds the gallery exactly as it was under the detail until its flight is on the
-     compositor (`galleryExposed`, see `HeroController.exposeGallery`): the restyle that lifting
-     `inert` costs then runs under a moving picture instead of in front of it. */
-  const closeHoldsGallery = imageHeroRuntime.settle === 'close-holding';
-  const heroSettledOnDetail = imageHeroRuntime.settle === 'detail-idle' || closeHoldsGallery;
+     compositor (`galleryExposed`, see `HeroController.exposeGallery`): `readShellHeroView` keeps
+     `settle === 'detail-idle'` and `back === false` across Close Frame 1 so the shell skips a
+     synchronous launch re-render and lifts `galleryInert` on Frame 2 under the moving picture. */
+  const heroSettledOnDetail = imageHeroRuntime.settle === 'detail-idle';
   /* The gallery under an open detail is inert — **only once the detail has settled**. `inert` on
      this `<main>` restyles its whole subtree (every card; measured 1,450 elements and up to 66ms
      on a desktop, several times that on a phone), so it must not flip inside a flight's frames:
@@ -529,10 +535,8 @@ export default function AppLayout({
      towards the detail used to flip it at the instant it reversed, taking the head of the
      reversed leg with it. The overlay already covers the gallery while it flies. A return
      exposes the gallery as soon as its flight is running — left inert until the route commit, a wheel or touch stream
-     latched onto the non-scrollable host and stayed there after the flight landed — and the
-     close holds the gallery as it is until its flight is running, so the restyle lands under the
-     moving picture (`closeHoldsGallery` below, `HeroController.exposeGallery`). */
-  const detailCovers = isImageDetailOpen && (!imageHeroRuntime.back || closeHoldsGallery);
+     latched onto the non-scrollable host and stayed there after the flight landed. */
+  const detailCovers = isImageDetailOpen && !imageHeroRuntime.back;
   /* And not in the commit that settles it either, but two frames later: that commit is the one
      that shows the detail, and the gallery's restyle in it held the detail's first settled frame
      back by ~50ms on a phone at 4× CPU. Nothing reaches the gallery meanwhile — the detail covers

@@ -290,7 +290,7 @@ export interface HeroControllerContext {
   clearDetailFinalWarm(): void;
   concealRetainedStage(sessionId: number): void;
   waitForInputTransfer(session: HeroSession, sync?: () => void): Promise<boolean>;
-  waitForRouterCommit(expectedHref: string, signal?: AbortSignal): Promise<boolean>;
+  waitForRouterCommit(expectedHref: string, signal?: AbortSignal, waitForPaint?: boolean): Promise<boolean>;
   waitForGalleryIdle(): Promise<boolean | null>;
   queuePendingOpen(intent: HeroOpenIntent, gate: Promise<unknown>): void;
   exposeGallery(session: HeroSession): void;
