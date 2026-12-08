@@ -2028,6 +2028,11 @@ export class HeroController {
     );
     session.shared.add(adoption.input);
     adoption.owned = true;
+    // Once the route owns both the visible pixels and the replanted flyer, pause the hidden
+    // Stage's container/corner/content tracks so it stops ticking off-screen.
+    if (motion && !stage.overlay.contains(motion.flight.layer)) {
+      motion.setStageTracksPaused(true);
+    }
     // A wheel may pause past its active flag while the browser still owns the same stream.
     // Preserve that stream independently of the Stage's visual lifetime.
     const input = readHeroScrollInput();
@@ -2102,13 +2107,15 @@ export class HeroController {
   }
 
   /**
-   * Hand the screen back to the Stage, in the pose the route was in (its tracks never stopped):
-   * a reversal, a route that unmounted, a session torn down. A route that owned the scroll gives
-   * the Stage its offset and the flyer back first. The route is sealed again.
+   * Hand the screen back to the Stage, in the pose the route was in: a reversal, a route that
+   * unmounted, a session torn down. A route that owned the scroll gives the Stage its offset and
+   * the flyer back first, and resumes Stage container/content tracks unless an immediate
+   * `motion.reverse()` is about to replace them. The route is sealed again.
    */
   private releaseAdoption(
     session: OpeningSession,
     preread?: { scrollTop: number; scrollHeight: number; stageScrollTop?: number },
+    { resumeStageTracks = true }: { resumeStageTracks?: boolean } = {},
   ) {
     const adoption = session.adoption;
     if (!adoption) return;
@@ -2138,6 +2145,7 @@ export class HeroController {
         this.bindOpeningPullRecognizer(session, stage.overlay, stage.scroller);
       }
     }
+    if (resumeStageTracks) session.motion?.setStageTracksPaused(false);
     // `release` on the scope runs the lease once and forgets it.
     session.shared.release(adoption.input);
     session.shared.release(adoption.lease);
@@ -2530,10 +2538,12 @@ export class HeroController {
     // The drag is folded into the pose just measured; the reverse owns the flyer's offset now.
     session.pull?.releaseOffset();
 
-    /* A route shown early hands the screen back to the Stage, which never stopped wearing the
-       same tracks — so the reverse below turns one surface around, in the pose it was in. The
-       route cannot stay: undoing the navigation unmounts it mid-reverse. */
-    this.releaseAdoption(session, disownPreread);
+    /* A route shown early hands the screen back to the Stage so the reverse below turns one
+       surface around, in the pose it was in. Skip rebuilding forward Stage tracks when `reverse()`
+       is about to replace them synchronously; resume them on the fallback path without `reverse()`. */
+    this.releaseAdoption(session, disownPreread, {
+      resumeStageTracks: !(session.motion && measurement),
+    });
 
     /* The reversed leg starts before anything else in this task. Its first frame needs the main
        thread once, to hand the new animations to the compositor, and every write queued in front
@@ -4069,13 +4079,13 @@ export class HeroController {
       galleryExposed: phase !== 'closing.flight',
     };
     if (stage !== undefined) patch.stage = stage;
-    this.updateRuntime(patch);
     if (typeof document !== 'undefined') {
       const root = document.documentElement;
       if (direction) root.dataset.imageHeroTransition = direction;
       else delete root.dataset.imageHeroTransition;
       root.dataset.imageHeroState = phase;
     }
+    this.updateRuntime(patch);
     heroProbeMark(`hero-phase:${phase}`);
     this.syncLeaving();
     if (phase === 'detail-idle' && !session) this.settleDetailSurface();

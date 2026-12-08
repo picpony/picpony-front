@@ -1153,6 +1153,62 @@ test('mountSlottedScrollbar defers lazy attachment while Hero is active or pulli
   void fakeOs;
 });
 
+test('mountSlottedScrollbar and mountWrappedScrollbar resume on stage-only disarmOpen without runtime notification', () => {
+  const createEl = () => {
+    const listeners = new Map();
+    return {
+      tagName: 'DIV',
+      isContentEditable: false,
+      isConnected: true,
+      children: [],
+      listeners,
+      hasAttribute: () => false,
+      removeAttribute: () => {},
+      querySelectorAll: () => [],
+      addEventListener: (type, fn) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener: (type, fn) => {
+        listeners.get(type)?.delete(fn);
+      },
+    };
+  };
+  const rafs = [];
+  const ctx = loadOverlayScrollbar({
+    // armOpen state: runtime.phase stays gallery-idle, only stage.phase changes to 'armed'.
+    runtime: { phase: 'gallery-idle', stage: { phase: 'armed' } },
+    globals: {
+      document: { documentElement: { hasAttribute: () => false } },
+      requestAnimationFrame: (cb) => {
+        rafs.push(cb);
+        return rafs.length;
+      },
+      cancelAnimationFrame: () => {},
+    },
+  });
+
+  const viewport = createEl();
+  const slot = { isConnected: true };
+  const wrappedHost = createEl();
+
+  const slottedHandle = ctx.mountSlottedScrollbar(viewport, slot, { axis: 'y', defer: true });
+  const wrappedHandle = ctx.mountWrappedScrollbar(wrappedHost, { axis: 'x', defer: true });
+
+  // Simulate scroll triggering lazy start while press is armed.
+  for (const fn of [...(viewport.listeners.get('scroll') ?? [])]) fn();
+  for (const fn of [...(wrappedHost.listeners.get('scroll') ?? [])]) fn();
+  assert.equal(rafs.length, 0, 'both scrollbars stay deferred while Stage is armed');
+
+  // Cancelled press (disarmOpen): ONLY stageListeners fire, NOT runtimeListeners.
+  ctx.heroState.stage = { phase: 'idle' };
+  ctx.notifyStage();
+  assert.equal(rafs.length, 2, 'stage-only disarmOpen wakes both slotted and wrapped scrollbars');
+
+  slottedHandle.destroy();
+  wrappedHandle.destroy();
+});
+
 test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-flow margins and .m3-row seams', () => {
   const DEFAULT_STYLE = {
     display: 'block',

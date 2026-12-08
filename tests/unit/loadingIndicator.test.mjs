@@ -290,6 +290,16 @@ test('shared clock suspends and wakes cleanly across concealed panes, inert/hidd
     heroRuntime.publishImageHeroRuntime(heroRuntime.INITIAL_HERO_RUNTIME);
     assert.equal(indicator.getLoadingIndicatorStats().running, true, 'gallery-idle resumes rAF');
 
+    // Stage-only armOpen -> disarmOpen (phase stays gallery-idle; only stageListeners fire)
+    // must never pause or strand LoadingIndicator.
+    heroRuntime.publishImageHeroRuntime({
+      ...heroRuntime.INITIAL_HERO_RUNTIME,
+      stage: { phase: 'armed', snapshot: null, sessionId: 99 },
+    });
+    assert.equal(indicator.getLoadingIndicatorStats().running, true, 'armOpen keeps rAF running');
+    heroRuntime.publishImageHeroRuntime(heroRuntime.INITIAL_HERO_RUNTIME);
+    assert.equal(indicator.getLoadingIndicatorStats().running, true, 'disarmOpen leaves rAF running');
+
     // Covered background scroller (`data-scroll-hidden`) pauses underlying gallery indicators.
     appRoot.setAttribute('data-scroll-hidden', '');
     for (const obs of observers) obs.trigger(appRoot);

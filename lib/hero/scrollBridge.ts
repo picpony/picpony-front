@@ -145,19 +145,45 @@ export function createOpeningScrollBridge<TMeasurement>({
        While the route owns the scroll, the Stage is hidden and never needs `minHeight` writes, so
        only mid-flight destination re-aiming runs from the ResizeObserver delivery. */
     const needsStageHeight = !routeOwnsScroll;
-    const measuredHeight = fromObserver && needsStageHeight ? (targetContent?.scrollHeight ?? 0) : undefined;
+    const measuredStage =
+      fromObserver && needsStageHeight
+        ? {
+            height: targetContent.scrollHeight,
+            stageClientHeight: stage.scroller.clientHeight,
+            stageScrollHeight: stage.scroller.scrollHeight,
+          }
+        : undefined;
     const measured = fromObserver && hasAdoption() ? measureDestination() : undefined;
     if (!needsStageHeight && measured === undefined && !hasAdoption()) return;
     heroFrameScheduler.request(sizeOwner, {
-      read: () => (needsStageHeight ? (measuredHeight ?? targetContent?.scrollHeight ?? 0) : 0),
-      write: (height) => {
+      read: () =>
+        needsStageHeight
+          ? (measuredStage ?? {
+              height: targetContent?.scrollHeight ?? 0,
+              stageClientHeight: stage.scroller.clientHeight,
+              stageScrollHeight: stage.scroller.scrollHeight,
+            })
+          : null,
+      write: (sizes) => {
         if (released || !isOwned() || !targetContent) return;
-        if (needsStageHeight && height > 0) {
-          const changed = applyStageMinHeight(height);
+        if (!routeOwnsScroll && sizes && sizes.height > 0) {
+          const rounded = Math.ceil(sizes.height);
+          const hadLease = heightLease !== null;
+          const changed = applyStageMinHeight(sizes.height);
           /* Same task as the new height: the follow maps the Stage's whole range, so its
-             keyframes must describe the range the compositor will scroll next frame. Skip when
-             the rounded height did not change to avoid forcing a layout read. */
-          if (changed) following?.refresh();
+             keyframes must describe the range the compositor will scroll next frame. Pass the
+             pre-read range whenever the post-write scrollHeight is known (growing, or bounded by
+             the unleased Stage's natural height) so `refresh` avoids a forced layout read after
+             writing `minHeight`. */
+          if (changed) {
+            const knownRange =
+              rounded >= sizes.stageScrollHeight
+                ? Math.max(0, rounded - sizes.stageClientHeight)
+                : !hadLease
+                  ? Math.max(0, sizes.stageScrollHeight - sizes.stageClientHeight)
+                  : undefined;
+            following?.refresh(knownRange);
+          }
           if (changed || !following) sync();
         }
         /* The route's content moved under a route already on screen (its record arrived,

@@ -2227,3 +2227,367 @@ test('close shield removes window capture listeners immediately when no tap land
   assert.equal(clock.timers.size, 0);
   freeze2.release();
 });
+
+test('scrollBridge syncHeight passes pre-read knownRange to following.refresh without post-write layout reads', async () => {
+  const clock = transferClock();
+  const scheduler = load(
+    'lib/hero/scheduler.ts',
+    {},
+    {
+      requestAnimationFrame: clock.requestAnimationFrame,
+      cancelAnimationFrame: clock.cancelAnimationFrame,
+    },
+  ).heroFrameScheduler;
+
+  const refreshArgs = [];
+  let minHeightWriteCount = 0;
+  let scrollHeightReadsAfterWrite = 0;
+  let wroteInFrame = false;
+  let stageScrollHeightValue = 1200;
+  let targetScrollHeightValue = 1100;
+  let observerCallback = null;
+
+  class FakeResizeObserver {
+    constructor(cb) {
+      observerCallback = cb;
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+
+  const stageScroller = {
+    clientHeight: 800,
+    get scrollHeight() {
+      if (wroteInFrame) scrollHeightReadsAfterWrite += 1;
+      return stageScrollHeightValue;
+    },
+  };
+  const stageContent = { style: { minHeight: '' } };
+  const targetContent = {
+    get scrollHeight() {
+      return targetScrollHeightValue;
+    },
+  };
+
+  const { createOpeningScrollBridge } = load(
+    'lib/hero/scrollBridge.ts',
+    {
+      './dom': {
+        isHeroTargetSticky: () => false,
+        leaseInlineStyles: (el, styles) => {
+          wroteInFrame = true;
+          minHeightWriteCount += 1;
+          el.style.minHeight = styles.minHeight;
+          const next = Number.parseFloat(styles.minHeight);
+          if (next > stageScrollHeightValue) stageScrollHeightValue = next;
+          return { release() {} };
+        },
+      },
+      './follow': {
+        followHeroScroll: () => ({
+          refresh: (knownRange) => {
+            refreshArgs.push(knownRange);
+          },
+          commit() {},
+          release() {},
+        }),
+      },
+      './plane': { getElementScrollPlane: () => null },
+      './scheduler': { heroFrameScheduler: scheduler },
+    },
+    { ResizeObserver: FakeResizeObserver },
+  );
+
+  const bridge = createOpeningScrollBridge({
+    stage: { overlay: {}, scroller: stageScroller, content: stageContent, anchor: {}, fixedAnchor: null },
+    continuity: {
+      sync() {},
+      removePeer() {},
+      addPeer() {},
+      replacePeers() {},
+      addDeltaSource() {},
+      takeOverReturnInput() {},
+      release() {},
+    },
+    isOwned: () => true,
+    hasAdoption: () => false,
+    measureDestination: () => null,
+    onTargetResize: () => {},
+    onRelease: () => {},
+  });
+
+  // 1. Initial sync where unleased Stage (1200) is taller than target (1100): knownRange uses 1200 - 800 = 400.
+  bridge.follow({}, targetContent, {}, { source: 0, target: 0, range: 400 });
+  wroteInFrame = false;
+  await clock.frame();
+  assert.equal(minHeightWriteCount, 1);
+  assert.equal(scrollHeightReadsAfterWrite, 0, 'must not read stage.scroller.scrollHeight after writing minHeight');
+  assert.deepEqual(refreshArgs, [400]);
+
+  // 2. Content grows past Stage height (1500.2 -> ceil 1501): knownRange = 1501 - 800 = 701 without post-write read.
+  targetScrollHeightValue = 1500.2;
+  wroteInFrame = false;
+  observerCallback();
+  await clock.frame();
+  assert.equal(minHeightWriteCount, 2);
+  assert.equal(scrollHeightReadsAfterWrite, 0, 'growing content passes precomputed knownRange');
+  assert.deepEqual(refreshArgs, [400, 701]);
+
+  // 3. Content shrinks after a lease was already applied (1300 < 1501): passes undefined so follow measures exact range.
+  targetScrollHeightValue = 1300;
+  wroteInFrame = false;
+  observerCallback();
+  await clock.frame();
+  assert.deepEqual(refreshArgs, [400, 701, undefined]);
+
+  bridge.release();
+  scheduler.dispose();
+});
+
+test('HeroMotion setStageTracksPaused keeps sharedCompletion alive via mirror, preserves opacity for reverse, and stays paused across rebuild', async () => {
+  const createdAnimations = [];
+  const makeAnim = (element, keyframes, options) => {
+    let resolveFinished;
+    let rejectFinished;
+    const finished = new Promise((resolve, reject) => {
+      resolveFinished = resolve;
+      rejectFinished = reject;
+    });
+    finished.catch(() => {});
+    const anim = {
+      element,
+      keyframes,
+      options,
+      playState: 'running',
+      startTime: 100,
+      currentTime: 50,
+      ready: Promise.resolve(),
+      finished,
+      cancelled: false,
+      play() {
+        this.playState = 'running';
+      },
+      pause() {
+        this.playState = 'paused';
+      },
+      cancel() {
+        if (this.cancelled) return;
+        this.cancelled = true;
+        this.playState = 'idle';
+        rejectFinished(new Error('cancelled'));
+      },
+      finish() {
+        this.playState = 'finished';
+        resolveFinished();
+      },
+    };
+    createdAnimations.push(anim);
+    return anim;
+  };
+
+  const makeEl = (id, opacity = '1', children = {}) => {
+    const el = {
+      id,
+      isConnected: true,
+      style: { transform: '', transformOrigin: '', willChange: '', borderRadius: '' },
+      opacity,
+      getBoundingClientRect: () => ({ top: 0, left: 0, width: 400, height: 800 }),
+      animate(keyframes, options) {
+        return makeAnim(el, keyframes, options);
+      },
+      querySelector(sel) {
+        return children[sel] ?? null;
+      },
+      querySelectorAll(sel) {
+        return sel.includes('[data-image-detail-crossfade]') && children['[data-image-detail-crossfade]']
+          ? [children['[data-image-detail-crossfade]']]
+          : [];
+      },
+      contains: () => false,
+      remove() {},
+      appendChild() {},
+    };
+    return el;
+  };
+
+  const stageContent = makeEl('stage-content', '1');
+  const stageClip = makeEl('stage-clip', '1');
+  const stageUnclip = makeEl('stage-unclip', '1');
+  const stageOverlay = makeEl('stage-overlay', '1', {
+    '[data-image-detail-crossfade]': stageContent,
+    '[data-image-detail-clip]': stageClip,
+    '[data-image-detail-unclip]': stageUnclip,
+  });
+
+  const mirrorContent = makeEl('mirror-content', '0.42');
+  const mirrorClip = makeEl('mirror-clip', '1');
+  const mirrorUnclip = makeEl('mirror-unclip', '1');
+  const mirrorOverlay = makeEl('mirror-overlay', '1', {
+    '[data-image-detail-crossfade]': mirrorContent,
+    '[data-image-detail-clip]': mirrorClip,
+    '[data-image-detail-unclip]': mirrorUnclip,
+  });
+
+  const flyer = makeEl('flyer');
+  const flyerClip = makeEl('flyer-clip');
+  const flyerImage = makeEl('flyer-image');
+  const layer = makeEl('layer');
+  const plane = {
+    anchor: makeEl('anchor'),
+    scroller: { scrollTop: 0, scrollLeft: 0, clientHeight: 800 },
+    host: { element: {}, left: 0, top: 0, width: 400, height: 800 },
+    originLeft: 0,
+    originTop: 0,
+    viewportWidth: 400,
+    viewportHeight: 800,
+    scrollLeft: 0,
+    scrollTop: 0,
+    maxScrollTop: 0,
+  };
+  const flight = {
+    layer,
+    compensator: makeEl('compensator'),
+    flyer,
+    clip: flyerClip,
+    image: flyerImage,
+    plane,
+    base: { width: 400, height: 300 },
+    sourceRadius: 12,
+    targetRadius: 0,
+    release() {},
+  };
+
+  const constants = await import('@/lib/hero/constants.ts');
+  const progress = await import('@/lib/hero/progress.ts');
+  const spring = await import('@/lib/hero/spring.ts');
+  const geometry = await import('@/lib/hero/geometry.ts');
+  const planeMod = await import('@/lib/hero/plane.ts');
+  const flightMod = await import('@/lib/hero/flight.ts');
+  const { HeroMotion } = load(
+    'lib/hero/motion.ts',
+    {
+      './constants': constants,
+      './geometry': geometry,
+      './flight': flightMod,
+      './plane': planeMod,
+      './progress': progress,
+      './spring': spring,
+      './probe': { heroProbeMark() {} },
+      './follow': { followHeroWindowScroll: () => ({ offset: () => 0, release() {} }) },
+      '@/lib/appearance': { motionScale: () => 1, motionTier: () => 'standard', scaledMs: (ms) => ms },
+      '@/lib/utils': utils,
+      '@/lib/sampledAnimation': sampling,
+    },
+    {
+      performance: { now: () => 1000 },
+      document: { documentElement: { hasAttribute: () => false } },
+      getComputedStyle: (el) => ({ opacity: el.opacity ?? '1', transform: 'none' }),
+    },
+  );
+
+  // Construct motion WITHOUT background or floatingBack so only Stage + mirror tracks exist.
+  const motion = new HeroMotion({
+    flight,
+    from: { left: 20, top: 200, width: 160, height: 120 },
+    to: { left: 0, top: 60, width: 400, height: 300 },
+    direction: 'forward',
+    background: null,
+    overlay: stageOverlay,
+    floatingBack: null,
+    container: {
+      card: { left: 20, top: 200, width: 160, height: 120 },
+      cardRadius: 12,
+      host: { left: 0, top: 0, width: 400, height: 800 },
+    },
+  });
+
+  const detachMirror = motion.attachMirror(mirrorOverlay);
+  assert.ok(detachMirror, 'mirror attaches cleanly mid-flight');
+
+  let sharedSettled = false;
+  void motion.finished.then(() => {
+    sharedSettled = true;
+  });
+
+  // Pause hidden Stage tracks: Stage clip/unclip/content cancel, mirror keeps sharedCompletion alive.
+  motion.setStageTracksPaused(true);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(
+    createdAnimations
+      .filter((a) => a.element === stageClip || a.element === stageUnclip || a.element === stageContent)
+      .every((a) => a.cancelled),
+    true,
+    'hidden Stage container and content tracks are cancelled',
+  );
+  const mirrorLive = createdAnimations.filter(
+    (a) => (a.element === mirrorClip || a.element === mirrorUnclip || a.element === mirrorContent) && !a.cancelled,
+  );
+  assert.ok(mirrorLive.length >= 3, 'mirror tracks stay live');
+  // Finish flyer so `finished` only waits on `sharedCompletion`.
+  createdAnimations
+    .filter((a) => a.element === flyer || a.element === flyerClip || a.element === flyerImage)
+    .forEach((a) => a.finish());
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(sharedSettled, false, 'pausing Stage tracks must not settle sharedCompletion while mirror is running');
+
+  // readReverseInputs must reflect mirror.content live opacity (0.42) onto stageContent instead of resting 1.0.
+  const revInputs = motion.readReverseInputs();
+  assert.equal(revInputs.shared.get(stageContent)?.opacity, 0.42);
+
+  // Finish first motion and test mid-flight rebuild + resume on a fresh motion.
+  motion.dispose();
+
+  const motion2 = new HeroMotion({
+    flight,
+    from: { left: 20, top: 200, width: 160, height: 120 },
+    to: { left: 0, top: 60, width: 400, height: 300 },
+    direction: 'forward',
+    background: null,
+    overlay: stageOverlay,
+    floatingBack: null,
+    container: {
+      card: { left: 20, top: 200, width: 160, height: 120 },
+      cardRadius: 12,
+      host: { left: 0, top: 0, width: 400, height: 800 },
+    },
+  });
+  motion2.attachMirror(mirrorOverlay);
+  motion2.setStageTracksPaused(true);
+  const beforeRebuild = createdAnimations.length;
+  motion2.rebuild({ left: 0, top: 80, width: 400, height: 300 }, plane);
+  const afterRebuild = createdAnimations.slice(beforeRebuild);
+  assert.equal(
+    afterRebuild.some((a) => a.element === stageClip || a.element === stageUnclip || a.element === stageContent),
+    false,
+    'rebuild while paused must not recreate hidden Stage container/content tracks',
+  );
+  assert.equal(
+    afterRebuild.some((a) => a.element === mirrorClip),
+    true,
+    'rebuild while paused still rebuilds mirror tracks',
+  );
+
+  // Resuming Stage tracks (e.g. route unmounted mid-flight) recreates Stage clip/unclip/content tracks.
+  const beforeResume = createdAnimations.length;
+  motion2.setStageTracksPaused(false);
+  const afterResume = createdAnimations.slice(beforeResume);
+  assert.equal(
+    afterResume.some((a) => a.element === stageClip),
+    true,
+    'resume recreates Stage clip track',
+  );
+  assert.equal(
+    afterResume.some((a) => a.element === stageUnclip),
+    true,
+    'resume recreates Stage unclip track',
+  );
+  assert.equal(
+    afterResume.some((a) => a.element === stageContent),
+    true,
+    'resume recreates Stage content track',
+  );
+  motion2.dispose();
+});

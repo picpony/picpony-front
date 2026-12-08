@@ -966,13 +966,15 @@ export class HeroMotion {
   /**
    * Pause (cancel) or resume the Stage's own hidden container and content tracks once an adopted
    * route owns the visible pixels and flyer. Keeps `floatingBack` (still visible until landing)
-   * and the gallery background sink running, and cancels rather than pauses so `sharedCompletion`'s
-   * `Promise.allSettled` never stalls.
+   * and the gallery background sink running, and re-binds `sharedCompletion` to the live tracks
+   * (including active mirrors) so cancellation never stalls or prematurely settles the leg.
    */
   setStageTracksPaused(paused: boolean) {
     if (this.disposed || this.retired || this.sharedReleased || this.stageTracksPaused === paused) return;
     this.stageTracksPaused = paused;
     if (paused) {
+      // Bump revision before cancelling so the previous Promise.allSettled cannot settle early.
+      this.sharedRevision += 1;
       settle(this.containerTracks, false);
       this.containerTracks = [];
       if (this.content) {
@@ -985,6 +987,7 @@ export class HeroMotion {
         settle(dropped, false);
         this.shared = kept;
       }
+      if (!this.sharedCompletion.settled) this.watchSharedCompletion();
       return;
     }
     if (this.sharedCompletion.settled || !this.overlay) return;
@@ -1020,6 +1023,7 @@ export class HeroMotion {
       resumed.push(track);
     }
     this.syncToFlight(resumed);
+    this.watchSharedCompletion();
   }
 
   /** The mirror's overlay and container tracks on the current leg, reusing cached container keyframes. */
@@ -1086,9 +1090,17 @@ export class HeroMotion {
   /** Every shared surface's presentation, read before any track is cancelled. */
   private readSharedPoses() {
     const poses = readOverlayPoses(this.overlay, this.floatingBack);
+    let mirrorContentPose: OverlayPose | undefined;
     this.mirrors.forEach((mirror) => {
-      readOverlayPoses(mirror.overlay, mirror.floatingBack).forEach((pose, element) => poses.set(element, pose));
+      const mirrorPoses = readOverlayPoses(mirror.overlay, mirror.floatingBack);
+      mirrorPoses.forEach((pose, element) => poses.set(element, pose));
+      if (!mirrorContentPose && mirror.content) mirrorContentPose = mirrorPoses.get(mirror.content);
     });
+    // While Stage's content track is paused behind an adopted mirror, the mirror carries the
+    // live fade opacity; reflect it onto `this.content` so reversals/rebuilds never flash 1.0.
+    if (this.stageTracksPaused && this.content && mirrorContentPose) {
+      poses.set(this.content, mirrorContentPose);
+    }
     return poses;
   }
 
@@ -1300,6 +1312,7 @@ export class HeroMotion {
         ? readBackgroundPivot(this.background)
         : undefined;
 
+    const preserveStageTracksPaused = this.stageTracksPaused && this.mirrors.length > 0;
     this.held = null;
     this.stageTracksPaused = false;
     this.cancelVisual(false);
@@ -1346,7 +1359,7 @@ export class HeroMotion {
     });
     if (!this.sharedReleased) this.rebuildContainer(destination, containerProgress, host);
     this.startVisual();
-    if (!this.sharedReleased) this.startShared(true, sharedPose);
+    if (!this.sharedReleased) this.startShared(true, sharedPose, preserveStageTracksPaused);
     this.preread = null;
   }
 
@@ -1596,7 +1609,11 @@ export class HeroMotion {
     );
   }
 
-  private startShared(continueBackground: boolean, fromCurrent?: Map<HTMLElement, OverlayPose>) {
+  private startShared(
+    continueBackground: boolean,
+    fromCurrent?: Map<HTMLElement, OverlayPose>,
+    pauseStageTracks = false,
+  ) {
     const owners: AnimationOwner[] = [];
     this.windowScroll?.release();
     this.windowScroll = null;
@@ -1607,7 +1624,7 @@ export class HeroMotion {
     settle(this.containerTracks, false);
     this.containerTracks = [];
     this.containerKeyframes = null;
-    this.stageTracksPaused = false;
+    this.stageTracksPaused = pauseStageTracks;
     this.clearMirrorTracks();
     try {
       /* Reads first, writes after: see `readHeroOverlayOpacities`. The sink's own read
@@ -1615,7 +1632,7 @@ export class HeroMotion {
       const overlayCtx = this.overlay
         ? {
             overlay: this.overlay,
-            content: this.content,
+            content: pauseStageTracks ? null : this.content,
             floatingBack: this.floatingBack,
             choreography: this.choreography,
             fromCurrent,
@@ -1640,24 +1657,26 @@ export class HeroMotion {
           motionTier('image') === 'standard'
         ) {
           this.containerKeyframes = buildContainerKeyframeSet(this.containerLeg, this.leg);
-          this.containerTracks = animateContainerKeyframes(
-            { clip: this.clip, unclip: this.unclip },
-            this.containerKeyframes,
-            this.leg.duration,
-          );
-          if (this.leg.direction === 'back' && !this.containedFlightLayer()) {
-            const scroller = this.unclip.querySelector<HTMLElement>('.image-detail-overlay-scroll');
-            if (scroller) {
-              const plane = this.flight.plane;
-              const startTop = this.preread?.planeScroll?.top ?? plane.scroller.scrollTop;
-              this.windowScrollStart = {
-                top: startTop,
-                range: plane.maxScrollTop,
-              };
-              this.windowScroll = followHeroWindowScroll(plane.scroller, this.clip, scroller, {
-                ...this.windowScrollStart,
-                currentTop: startTop,
-              });
+          if (!pauseStageTracks) {
+            this.containerTracks = animateContainerKeyframes(
+              { clip: this.clip, unclip: this.unclip },
+              this.containerKeyframes,
+              this.leg.duration,
+            );
+            if (this.leg.direction === 'back' && !this.containedFlightLayer()) {
+              const scroller = this.unclip.querySelector<HTMLElement>('.image-detail-overlay-scroll');
+              if (scroller) {
+                const plane = this.flight.plane;
+                const startTop = this.preread?.planeScroll?.top ?? plane.scroller.scrollTop;
+                this.windowScrollStart = {
+                  top: startTop,
+                  range: plane.maxScrollTop,
+                };
+                this.windowScroll = followHeroWindowScroll(plane.scroller, this.clip, scroller, {
+                  ...this.windowScrollStart,
+                  currentTop: startTop,
+                });
+              }
             }
           }
         }
@@ -1678,11 +1697,16 @@ export class HeroMotion {
       this.shared = [];
       this.containerTracks = [];
       this.containerKeyframes = null;
+      this.stageTracksPaused = false;
       this.sharedCompletion.resolve();
       return;
     }
     this.shared = owners;
-    const all = [...owners, ...this.containerTracks, ...this.mirrorTracks()];
+    this.watchSharedCompletion();
+  }
+
+  private watchSharedCompletion() {
+    const all = [...this.shared, ...this.containerTracks, ...this.mirrorTracks()];
     const revision = ++this.sharedRevision;
     if (all.length === 0) {
       this.sharedCompletion.resolve();
