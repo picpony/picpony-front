@@ -17,7 +17,7 @@ import {
 import dynamic from 'next/dynamic';
 import { useParams, useRouter } from 'next/navigation';
 import { useOffline } from 'next/offline';
-import { MdChevronLeft, MdChevronRight, MdIosShare, MdLink, MdSend } from 'react-icons/md';
+import { MdIosShare, MdLink, MdSend } from 'react-icons/md';
 import type { PicLightboxSlide } from '@/components/PicLightbox';
 import { useAuthModal } from '@/components/AuthModal';
 import Button from '@/components/Button';
@@ -30,6 +30,8 @@ import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import FollowHeight from '@/components/FollowHeight';
 import IconButton from '@/components/IconButton';
+import { CHEVRON_LEFT, CHEVRON_RIGHT } from '@/components/icons/common';
+import { StepGlyph, type StepGlyphHandle } from '@/components/icons/StepGlyph';
 import Menu, { type MenuAction } from '@/components/Menu';
 import PageBack from '@/components/PageBack';
 import ScrollArea from '@/components/ScrollArea';
@@ -89,7 +91,7 @@ import { microImageSource } from '@/lib/mediaSize';
 import { useDetailImageSize, useDetailVideoSize } from '@/lib/mediaSizeStore';
 import { sourceLinksOf } from '@/lib/imageSources';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
-import { useDetailStep } from '@/lib/hero/useDetailStep';
+import { useDetailStep, type StepDirection } from '@/lib/hero/useDetailStep';
 import { findDetailOriginLink, opensFromDetailOrigin, playDetailEntrance } from '@/lib/detailTransit';
 import {
   bindImageHeroDismissGesture,
@@ -496,6 +498,23 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     onError: (error) => showToast(apiErrorMessage(error), 'error'),
   });
   if (imageId !== routeImageId && steppedForRoute !== routeImageId) setSteppedForRoute(routeImageId);
+  /** The two arrows' glyphs, and the arrow whose spinner is up. The nudge waits for that spinner
+     to leave and the button to give its icon back, so a press that had to read the next page nudges
+     when the read is done, and a press whose page was already in hand — no spinner, nothing to wait
+     for — nudges nothing. */
+  const previousGlyph = useRef<StepGlyphHandle>(null);
+  const nextGlyph = useRef<StepGlyphHandle>(null);
+  const busyArrow = useRef<StepDirection | null>(null);
+  useEffect(() => {
+    if (stepLoading !== null) {
+      busyArrow.current = stepLoading;
+      return;
+    }
+    const direction = busyArrow.current;
+    if (direction === null) return;
+    busyArrow.current = null;
+    (direction === -1 ? previousGlyph.current : nextGlyph.current)?.strike();
+  }, [stepLoading]);
   /* The session id alone: every other runtime field changes several times per flight and on
      every step, and this is the largest tree on screen — subscribed to the whole runtime, it
      re-rendered at the press of every 上一张 / 下一张, in the frame the step starts. */
@@ -1365,7 +1384,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
             <IconButton
               variant="quiet"
               size="md"
-              icon={<MdChevronLeft />}
+              icon={<StepGlyph ref={previousGlyph} d={CHEVRON_LEFT} direction={-1} />}
               data-image-detail-step-arrow
               aria-label="上一张"
               disabled={stepNeighbours.previous === null && !stepNeighbours.canLoadPrevious}
@@ -1375,7 +1394,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
             <IconButton
               variant="quiet"
               size="md"
-              icon={<MdChevronRight />}
+              icon={<StepGlyph ref={nextGlyph} d={CHEVRON_RIGHT} direction={1} />}
               data-image-detail-step-arrow
               aria-label="下一张"
               disabled={stepNeighbours.next === null && !stepNeighbours.canLoadNext}

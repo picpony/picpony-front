@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
-import { MdRefresh, MdChevronLeft, MdChevronRight, MdFirstPage, MdLastPage } from '@/components/icons/common';
+import { MdRefresh, CHEVRON_LEFT, CHEVRON_RIGHT, FIRST_PAGE, LAST_PAGE } from '@/components/icons/common';
+import { StepGlyph, type StepGlyphHandle } from '@/components/icons/StepGlyph';
 import Button from './Button';
 import { scrollAppToTop, scrollAppToElement } from '@/lib/scrollTo';
 import { clamp, cn } from '@/lib/utils';
@@ -63,6 +64,12 @@ export default function Pagination({
   className = '',
 }: PaginationProps) {
   const rootRef = useRef<HTMLElement>(null);
+  /** The four edge controls' glyphs: each control shoves its own glyph on the press that asked for
+     its page. */
+  const firstGlyph = useRef<StepGlyphHandle>(null);
+  const previousGlyph = useRef<StepGlyphHandle>(null);
+  const nextGlyph = useRef<StepGlyphHandle>(null);
+  const lastGlyph = useRef<StepGlyphHandle>(null);
   const known = typeof totalPages === 'number' && totalPages > 0;
   const canPrev = currentPage > 1;
   const canNext = known ? currentPage < totalPages : Boolean(hasMore);
@@ -171,26 +178,46 @@ export default function Pagination({
       {known && (
         <button
           type="button"
-          onClick={() => go(1)}
+          onClick={() => {
+            firstGlyph.current?.strike();
+            go(1);
+          }}
           disabled={!canPrev || disabled}
           aria-label="第一页"
           data-ripple
           className={cn(navBtn, '@max-xl/pagination:hidden')}
         >
-          <MdFirstPage size={ICON.control} className="shrink-0" aria-hidden="true" />
+          <StepGlyph
+            ref={firstGlyph}
+            d={FIRST_PAGE}
+            direction={-1}
+            size={ICON.control}
+            className="shrink-0"
+            aria-hidden="true"
+          />
         </button>
       )}
 
       <button
         type="button"
-        onClick={() => go(currentPage - 1)}
+        onClick={() => {
+          previousGlyph.current?.strike();
+          go(currentPage - 1);
+        }}
         {...pageIntent(currentPage - 1)}
         disabled={!canPrev || disabled}
         aria-label="上一页"
         data-ripple
         className={cn(navBtn, '@xl/pagination:w-auto @xl/pagination:gap-1 @xl/pagination:pl-3 @xl/pagination:pr-4')}
       >
-        <MdChevronLeft size={ICON.control} className="shrink-0" aria-hidden="true" />
+        <StepGlyph
+          ref={previousGlyph}
+          d={CHEVRON_LEFT}
+          direction={-1}
+          size={ICON.control}
+          className="shrink-0"
+          aria-hidden="true"
+        />
         <span className="@max-xl/pagination:hidden text-label-l">上一页</span>
       </button>
 
@@ -242,7 +269,10 @@ export default function Pagination({
 
       <button
         type="button"
-        onClick={() => go(currentPage + 1)}
+        onClick={() => {
+          nextGlyph.current?.strike();
+          go(currentPage + 1);
+        }}
         {...pageIntent(currentPage + 1)}
         disabled={!canNext || disabled}
         aria-label="下一页"
@@ -250,19 +280,36 @@ export default function Pagination({
         className={cn(navBtn, '@xl/pagination:w-auto @xl/pagination:gap-1 @xl/pagination:pl-4 @xl/pagination:pr-3')}
       >
         <span className="@max-xl/pagination:hidden text-label-l">下一页</span>
-        <MdChevronRight size={ICON.control} className="shrink-0" aria-hidden="true" />
+        <StepGlyph
+          ref={nextGlyph}
+          d={CHEVRON_RIGHT}
+          direction={1}
+          size={ICON.control}
+          className="shrink-0"
+          aria-hidden="true"
+        />
       </button>
 
       {known && (
         <button
           type="button"
-          onClick={() => go(totalPages)}
+          onClick={() => {
+            lastGlyph.current?.strike();
+            go(totalPages);
+          }}
           disabled={!canNext || disabled}
           aria-label="最后一页"
           data-ripple
           className={cn(navBtn, '@max-xl/pagination:hidden')}
         >
-          <MdLastPage size={ICON.control} className="shrink-0" aria-hidden="true" />
+          <StepGlyph
+            ref={lastGlyph}
+            d={LAST_PAGE}
+            direction={1}
+            size={ICON.control}
+            className="shrink-0"
+            aria-hidden="true"
+          />
         </button>
       )}
     </nav>
