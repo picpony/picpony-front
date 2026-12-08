@@ -30,10 +30,22 @@ import { readToken, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
 import { SKIP, useResource } from '@/lib/resource';
 import { faveFolders, faveIds as faveIdsResource } from '@/lib/resources';
-import { useSyncedSetting } from '@/lib/settingsSync';
+import { SYNCED_SETTINGS, type SyncedId, type SyncedSetting, type SyncedValues } from '@/lib/settingsSync';
 import { useIconToss } from '@/lib/useIconToss';
 import type { ImagePreview, PonyImage } from '@/lib/types/image';
 import { copyText } from '@/lib/utils';
+
+const SYNCED_SETTING_MAP = new Map<SyncedId, SyncedSetting<unknown>>(
+  SYNCED_SETTINGS.map((entry) => [entry.id as SyncedId, entry]),
+);
+
+/**
+ * Read a synced preference on demand inside click handlers instead of subscribing four
+ * `useSyncExternalStore` + JSON round-trips during `<PicDetail>`'s `opening.landed` mount.
+ */
+function readSyncedSetting<K extends SyncedId>(id: K): SyncedValues[K] {
+  return SYNCED_SETTING_MAP.get(id)!.read() as SyncedValues[K];
+}
 
 const LinkGlyph = /*#__PURE__*/ pathIcon(
   'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1M8 13h8v-2H8zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5',
@@ -286,7 +298,7 @@ const DetailActionsBar = memo(function DetailActionsBar({
   const favesRead = useResource(faveIdsResource, deferredBodyReady && session.token ? { token: session.token } : SKIP);
   /* In the privacy space counts: the auto-privacy rule sends an explicit picture there rather than
      to a folder, and the star went on reading 未收藏 after it. */
-  const privacyFaved = usePrivacyFaved(session.token, imageId);
+  const privacyFaved = usePrivacyFaved(deferredBodyReady ? session.token : null, imageId);
   const isFaved = (favesRead.data?.ids.includes(imageId) ?? false) || privacyFaved;
   const { ref: faveButtonRef, toss: tossFaveIcon } = useIconToss(imageId);
   const [favePending, setFavePending] = useState<{ imageId: number; token: string } | null>(null);
@@ -295,10 +307,6 @@ const DetailActionsBar = memo(function DetailActionsBar({
      star lighting up because the favourites list arrived after the detail did is not a press. */
   const [faveFillFor, setFaveFillFor] = useState<number | null>(null);
   const faveBusy = favePending?.imageId === imageId && favePending.token === session.token;
-  const oneTapFave = useSyncedSetting('defaultFaveToMain');
-  const defaultFolder = useSyncedSetting('defaultFaveFolder');
-  const autoPrivacy = useSyncedSetting('autoPrivacyFaves');
-  const showPrivacySpace = useSyncedSetting('showPrivacyFaves');
 
   /* 收藏到…, per picture: stepping to the next one closes it. */
   const [pickerFor, setPickerFor] = useState<number | null>(null);
@@ -327,10 +335,21 @@ const DetailActionsBar = memo(function DetailActionsBar({
   const [reportBusy, setReportBusy] = useState(false);
 
   const actionsLayered = pickerOpen || reportState.open || shareOpen;
+  const lastLayeredRef = useRef(false);
   useLayoutEffect(() => {
+    if (lastLayeredRef.current === actionsLayered) return;
+    lastLayeredRef.current = actionsLayered;
     onLayeredChange(actionsLayered);
   }, [actionsLayered, onLayeredChange]);
-  useEffect(() => () => onLayeredChange(false), [onLayeredChange]);
+  useEffect(
+    () => () => {
+      if (lastLayeredRef.current) {
+        lastLayeredRef.current = false;
+        onLayeredChange(false);
+      }
+    },
+    [onLayeredChange],
+  );
 
   const handleToggleFave = () => {
     const token = readToken();
@@ -339,6 +358,10 @@ const DetailActionsBar = memo(function DetailActionsBar({
       return;
     }
     if (faveBusy) return;
+    const oneTapFave = readSyncedSetting('defaultFaveToMain');
+    const defaultFolder = readSyncedSetting('defaultFaveFolder');
+    const autoPrivacy = readSyncedSetting('autoPrivacyFaves');
+    const showPrivacySpace = readSyncedSetting('showPrivacyFaves');
     /* The full record when it has landed — the privacy space stores it whole — else the row. */
     const target = (record ?? image) as PonyImage;
     const targetId = target.id;

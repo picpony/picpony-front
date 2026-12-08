@@ -236,11 +236,14 @@ const RETURN_WAIT_MS = LANDING_WAIT_MS * 2;
 function TabNavBar({
   onHome,
   hidden,
+  inertWhenHidden = true,
   dockedOpen,
   forumUnread,
 }: {
   onHome: boolean;
   hidden: boolean;
+  /** Defers applying `inert` while a Hero opening flight covers the pill, avoiding a Frame-1 subtree restyle. */
+  inertWhenHidden?: boolean;
   dockedOpen: boolean;
   forumUnread: number;
 }) {
@@ -255,6 +258,7 @@ function TabNavBar({
      rail; keep the home switcher registered for those rows while suppressing the redundant pill. */
   const pillActive = onHome && !dockedOpen;
   const shown = routeLive && !dockedOpen;
+  const navInert = !shown && (!hidden || inertWhenHidden);
 
   /* The panes see only the URL, and `useSearchParams` propagates on the router's own schedule
      — one of our writes is even a traversal, landing a task later. Hand the panes the tab the
@@ -372,12 +376,8 @@ function TabNavBar({
       data-image-detail-chrome
       data-chrome-hidden={!shown || undefined}
       aria-hidden={!shown || undefined}
-      inert={!shown || undefined}
-      className={`pointer-events-none absolute inset-x-0 bottom-0 z-page-chrome flex select-none items-center justify-center py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] transition-[opacity,translate] ${
-        shown
-          ? 'translate-y-0 opacity-100 [transition:opacity_calc(var(--motion-base-spring-slow-effects)*var(--motion-scale-page))_var(--ease-spring-effects)_calc(var(--motion-base-handoff)*var(--motion-scale-page)),translate_calc(var(--motion-base-spring-default-spatial)*var(--motion-scale-page))_var(--ease-spring-default-spatial)_calc(var(--motion-base-handoff)*var(--motion-scale-page))]'
-          : 'translate-y-2 opacity-0 duration-[calc(var(--motion-base-spring-fast-effects)*var(--motion-scale-page))] ease-[var(--ease-spring-effects)]'
-      }`}
+      inert={navInert || undefined}
+      className="pointer-events-none absolute inset-x-0 bottom-0 z-page-chrome flex select-none items-center justify-center py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] translate-y-0 opacity-100 [transition:opacity_calc(var(--motion-base-spring-slow-effects)*var(--motion-scale-page))_var(--ease-spring-effects)_calc(var(--motion-base-handoff)*var(--motion-scale-page)),translate_calc(var(--motion-base-spring-default-spatial)*var(--motion-scale-page))_var(--ease-spring-default-spatial)_calc(var(--motion-base-handoff)*var(--motion-scale-page))] data-[chrome-hidden]:translate-y-2 data-[chrome-hidden]:opacity-0 data-[chrome-hidden]:[transition:opacity_calc(var(--motion-base-spring-fast-effects)*var(--motion-scale-page))_var(--ease-spring-effects),translate_calc(var(--motion-base-spring-fast-effects)*var(--motion-scale-page))_var(--ease-spring-effects)]"
     >
       {/* `Tabs variant="pill"`, not a hand-rolled segmented control — the primitive owns the
           ARIA roles, the keyboard contract, the sliding indicator and the elevation. What stays
@@ -1551,6 +1551,7 @@ export default function AppLayout({
               <TabNavBar
                 onHome={onHome}
                 hidden={isImageDetailOpen || Boolean(imageHeroRuntime.background)}
+                inertWhenHidden={galleryInert || imageHeroRuntime.back}
                 dockedOpen={!isOverlayDrawer && dockedVisible}
                 forumUnread={forumUnread}
               />

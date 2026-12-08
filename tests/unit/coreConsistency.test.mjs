@@ -1756,7 +1756,7 @@ test('FollowHeight ref-counts data-follow-height-running on its enclosing scroll
     style: { height: '', clipPath: '' },
     setAttribute() {},
     removeAttribute() {},
-    closest: () => scroller,
+    closest: (sel) => (sel === '[data-follow-height-quiet]' ? null : scroller),
     querySelector: () => null,
     getBoundingClientRect() {
       return { height: this._height };
@@ -1958,4 +1958,150 @@ test('DetailBack activates on clean touch pointerup, consumes the trailing click
   });
   assert.equal(clicks, 3, 'long press (>450ms) yields to tooltip instead of activating Back');
   hooks.dispose();
+});
+
+test('FollowHeight skips quiet prop, [data-follow-height-quiet] ancestors, and sub-1px deltas', async () => {
+  const { default: FollowHeight } = load(
+    'components/FollowHeight.tsx',
+    {
+      react: {
+        Component: class {
+          constructor(props) {
+            this.props = props;
+          }
+        },
+      },
+      'react/jsx-runtime': createReactHarness().jsxRuntime,
+      '@/lib/appearance': { motionTier: () => 'standard' },
+      '@/lib/hero/runtime': {
+        getImageHeroRuntime: () => ({ phase: 'detail-idle' }),
+        isImageHeroStepAnimating: () => false,
+        isImageHeroTransitionRunning: () => false,
+      },
+      '@/lib/springTiming': { springTiming: () => ({ duration: 200, easing: 'linear' }) },
+    },
+    { queueMicrotask },
+  );
+
+  const ops = [];
+  let quietAncestor = false;
+  const makeNode = (height) => ({
+    isConnected: true,
+    _height: height,
+    style: { height: '', clipPath: '' },
+    setAttribute() {},
+    removeAttribute() {},
+    closest: (sel) => (sel === '[data-follow-height-quiet]' && quietAncestor ? {} : null),
+    querySelector: () => null,
+    getBoundingClientRect() {
+      ops.push('read');
+      return { height: this._height };
+    },
+    animate(keyframes) {
+      ops.push(`animate:${keyframes[0].height}->${keyframes[1].height}`);
+      return { finished: new Promise(() => {}), cancel() {} };
+    },
+  });
+
+  // 1. `quiet={true}` skips layout read and animation completely.
+  const box = new FollowHeight({ watch: 'pending', quiet: true, children: null });
+  const node = makeNode(0);
+  box.setNode(node);
+  box.props = { watch: 'ready', quiet: true, children: null };
+  assert.equal(box.getSnapshotBeforeUpdate({ watch: 'pending', quiet: true, children: null }), null);
+  assert.deepEqual(ops, []);
+
+  // 2. `[data-follow-height-quiet]` ancestor suppresses descendant FollowHeight (e.g. TagList sections).
+  quietAncestor = true;
+  box.props = { watch: 'step-2', quiet: false, children: null };
+  assert.equal(box.getSnapshotBeforeUpdate({ watch: 'ready', quiet: false, children: null }), null);
+  assert.deepEqual(ops, []);
+
+  // 3. Once quiet clears, sub-1px rounding deltas still skip WAAPI animation.
+  quietAncestor = false;
+  node._height = 100;
+  box.props = { watch: 'subpixel', quiet: false, children: null };
+  const subSnap = box.getSnapshotBeforeUpdate({ watch: 'step-2', quiet: false, children: null });
+  node._height = 100.8;
+  box.componentDidUpdate({ watch: 'step-2', quiet: false, children: null }, null, subSnap);
+  await Promise.resolve();
+  assert.deepEqual(
+    ops.filter((op) => op.startsWith('animate:')),
+    [],
+    'sub-1px delta must not spawn a WAAPI height run',
+  );
+
+  // 4. Late-arriving real expansion (>= 1px) animates normally once quiet clears.
+  ops.length = 0;
+  node._height = 100;
+  box.props = { watch: 'expanded', quiet: false, children: null };
+  const growSnap = box.getSnapshotBeforeUpdate({ watch: 'subpixel', quiet: false, children: null });
+  node._height = 220;
+  box.componentDidUpdate({ watch: 'subpixel', quiet: false, children: null }, null, growSnap);
+  await Promise.resolve();
+  assert.deepEqual(
+    ops.filter((op) => op.startsWith('animate:')),
+    ['animate:100px->220px'],
+  );
+});
+
+test('HeroStageActive renders static non-shimmer tag placeholders matching the regular tag frame', () => {
+  const { jsxRuntime } = createReactHarness();
+  const react = {
+    memo: (fn) => fn,
+    useLayoutEffect() {},
+    useRef: (current) => ({ current }),
+  };
+  const tagSections = load('components/detail/DetailTagSections.tsx', {
+    'react/jsx-runtime': jsxRuntime,
+    '@/components/Skeleton': { default: 'Skeleton' },
+  });
+  const { default: HeroStageActive } = load('components/HeroStageActive.tsx', {
+    react,
+    'react/jsx-runtime': jsxRuntime,
+    '@/components/DetailHeader': { default: 'DetailHeader' },
+    '@/components/DetailBack': { default: 'DetailBack' },
+    '@/lib/hero/mediaBox': { getHeroMediaStyle: () => ({}) },
+    '@/components/detail/DetailActions': { default: 'DetailActions' },
+    '@/components/detail/DetailTagSections': tagSections,
+    '@/components/detail/DetailVotes': { default: 'DetailVotes' },
+    '@/lib/constants': { LS_KEYS: { detailMobilePullDismiss: 'detailMobilePullDismiss' } },
+    '@/lib/detailRow': { completeDetailRow: (img) => img },
+    '@/lib/hero/runtime': { interruptImageHero() {}, registerImageHeroStage: () => () => {} },
+  });
+
+  function expand(node) {
+    if (Array.isArray(node)) return node.map(expand);
+    if (!node || typeof node !== 'object') return node;
+    if (typeof node.type === 'function') return expand(node.type(node.props));
+    if (node.props?.children !== undefined) {
+      return { ...node, props: { ...node.props, children: expand(node.props.children) } };
+    }
+    return node;
+  }
+
+  const tree = expand(
+    HeroStageActive({
+      phase: 'opening',
+      sessionId: 1,
+      snapshot: {
+        createdAt: 1000,
+        mediaType: 'image',
+        image: { id: 42, width: 800, height: 600, view_url: '/42.png', tags: ['safe'] },
+      },
+    }),
+  );
+
+  const regularSection = findElement(tree, (el) => el.props?.['data-image-detail-tag-section'] === 'regular');
+  assert.ok(regularSection, 'Stage keeps the regular tag section frame');
+  const heading = findElement(regularSection, (el) => el.type === 'h2');
+  assert.equal(heading.props.children, '标签');
+  const shimmer = findElement(
+    regularSection,
+    (el) => el.type === 'Skeleton' || /\bskeleton\b/.test(String(el.props?.className ?? '')),
+  );
+  assert.equal(shimmer, undefined, 'Stage tag placeholders must not carry shimmer .skeleton classes');
+  const pill1 = findElement(regularSection, (el) => String(el.props?.className ?? '').includes('w-16'));
+  const pill2 = findElement(regularSection, (el) => String(el.props?.className ?? '').includes('w-24'));
+  assert.ok(pill1 && pill2, 'Stage keeps both static placeholder pills');
 });

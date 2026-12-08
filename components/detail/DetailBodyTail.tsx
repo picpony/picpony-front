@@ -26,6 +26,7 @@ import TagList, {
 } from '@/components/TagList';
 import DetailDescription from '@/components/detail/DetailDescription';
 import DetailSources from '@/components/detail/DetailSources';
+import { DETAIL_TAG_SECTIONS, DetailTagSection } from '@/components/detail/DetailTagSections';
 import { playDetailArrival } from '@/components/detail/detailArrival';
 import { apiErrorMessage, isNotFound, isRetryable } from '@/lib/api/errors';
 import { LS_KEYS } from '@/lib/constants';
@@ -94,6 +95,22 @@ interface TagData {
 }
 
 const isRegularTag = (tag: string) => !tag.startsWith('artist:') && !tag.startsWith('oc:');
+
+/**
+ * Zero-hook static regular tag frame held during an in-place step swap until `playStepEnter`
+ * settles, so `TagList` mounts once with the destination image's tags instead of animating
+ * placeholder-to-tag `FollowHeight` expansions across a step.
+ */
+function StepTagPlaceholder() {
+  return (
+    <DetailTagSection section={DETAIL_TAG_SECTIONS[2]}>
+      <div aria-hidden="true" className="flex gap-2">
+        <div className="h-8 w-16 rounded-sm bg-surface-container-high pointer-coarse:my-1" />
+        <div className="h-8 w-24 rounded-sm bg-surface-container-high pointer-coarse:my-1" />
+      </div>
+    </DetailTagSection>
+  );
+}
 
 /**
  * The next batch's glossary names and counts, fetched before the batch is revealed — so its chips
@@ -168,9 +185,30 @@ const DetailBodyTail = memo(function DetailBodyTail({
   /* Keyed by image id so stepping to a neighbour keeps `bodyTailReady` false on the swap frame
      without a render-phase `setState` double-render, and waits until `isImageHeroStepAnimating()`
      clears so `CommentSection` mounts cleanly right after `playStepEnter` settles instead of
-     mid-enter. */
-  const [bodyTailId, setBodyTailId] = useState<number | null>(() => (deferredBodyReady ? imageId : null));
+     mid-enter. Overlay opens also publish tags first and tail sections two frames later, while
+     direct page loads render everything immediately for SSR/hydration. */
+  const [bodyTailId, setBodyTailId] = useState<number | null>(() =>
+    presentation === 'page' && deferredBodyReady ? imageId : null,
+  );
   const bodyTailReady = deferredBodyReady && bodyTailId === imageId;
+  /* Hold `FollowHeight` quiet across initial overlay body-tail publication and in-place step
+     swaps (replacing a whole image's sections), then re-enable it one frame after `bodyTailReady`
+     so late-arriving metadata (`recordPending: true -> false`), `显示更多` and `展开简介` glide
+     smoothly on the layout spring. */
+  const [followQuietDoneId, setFollowQuietDoneId] = useState<number | null>(() =>
+    presentation === 'page' && deferredBodyReady ? imageId : null,
+  );
+  const followQuiet = !bodyTailReady || followQuietDoneId !== imageId;
+  useEffect(() => {
+    if (!bodyTailReady || followQuietDoneId === imageId) return;
+    let frame = requestAnimationFrame(() => {
+      frame = 0;
+      setFollowQuietDoneId(imageId);
+    });
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [bodyTailReady, followQuietDoneId, imageId]);
   useEffect(() => {
     if (!deferredBodyReady || bodyTailId === imageId) return;
     let cancelled = false;
@@ -263,12 +301,19 @@ const DetailBodyTail = memo(function DetailBodyTail({
      so reading the cache here cannot disagree with server HTML). The rest arrive below. */
   const [tagData, setTagData] = useState<TagData>(() => ({
     imageId,
-    translations: presentation === 'overlay' ? peekTagTranslations(tags ?? []) : { ...(seedTranslations ?? {}) },
+    translations:
+      presentation === 'overlay'
+        ? deferredBodyReady
+          ? peekTagTranslations(tags ?? [])
+          : {}
+        : { ...(seedTranslations ?? {}) },
     counts: {},
   }));
   const currentTagData =
-    tagData.imageId === imageId ? tagData : { imageId, translations: peekTagTranslations(tags ?? []), counts: {} };
-  if (tagData.imageId !== imageId) setTagData(currentTagData);
+    tagData.imageId === imageId
+      ? tagData
+      : { imageId, translations: deferredBodyReady ? peekTagTranslations(tags ?? []) : {}, counts: {} };
+  if (deferredBodyReady && tagData.imageId !== imageId) setTagData(currentTagData);
   const [preparing, setPreparing] = useState<{ imageId: number; section: TagSection } | null>(null);
 
   const limitArtists = visibleTagLimits.artists;
@@ -298,19 +343,24 @@ const DetailBodyTail = memo(function DetailBodyTail({
           const next = pending;
           pending = null;
           if (cancelled || !next) return;
-          setTagData((state) =>
-            state.imageId !== imageId
-              ? state
-              : {
-                  imageId,
-                  translations: Object.keys(next.translations).length
-                    ? { ...state.translations, ...next.translations }
-                    : state.translations,
-                  counts: Object.keys(next.counts).length ? { ...state.counts, ...next.counts } : state.counts,
-                },
-          );
+          setTagData((state) => {
+            const base =
+              state.imageId === imageId
+                ? state
+                : { imageId, translations: peekTagTranslations(tags ?? []), counts: {} };
+            return {
+              imageId,
+              translations: Object.keys(next.translations).length
+                ? { ...base.translations, ...next.translations }
+                : base.translations,
+              counts: Object.keys(next.counts).length ? { ...base.counts, ...next.counts } : base.counts,
+            };
+          });
         },
-        { idle: false, canPublish: () => isImageHeroDetailDataPublishable(imageId) },
+        {
+          idle: false,
+          canPublish: () => !isImageHeroStepAnimating() && isImageHeroDetailDataPublishable(imageId),
+        },
       );
     };
     if (showChineseTags) void loadTagTranslations(visible, (part) => collect('translations', part));
@@ -361,14 +411,29 @@ const DetailBodyTail = memo(function DetailBodyTail({
   const composerRef = useRef<HTMLDivElement>(null);
 
   const tagModalOpen = selectedTag !== null;
+  const lastLayeredRef = useRef(false);
   useLayoutEffect(() => {
+    if (lastLayeredRef.current === tagModalOpen) return;
+    lastLayeredRef.current = tagModalOpen;
     onLayeredChange(tagModalOpen);
   }, [onLayeredChange, tagModalOpen]);
-  useEffect(() => () => onLayeredChange(false), [onLayeredChange]);
+  useEffect(
+    () => () => {
+      if (lastLayeredRef.current) {
+        lastLayeredRef.current = false;
+        onLayeredChange(false);
+      }
+    },
+    [onLayeredChange],
+  );
 
   const replyActive = replyTo !== null;
+  const lastReplyActiveRef = useRef(false);
   useLayoutEffect(() => {
-    onReplyActiveChange(replyActive);
+    if (lastReplyActiveRef.current !== replyActive) {
+      lastReplyActiveRef.current = replyActive;
+      onReplyActiveChange(replyActive);
+    }
     cancelReplyRef.current = () => {
       if (!replyActive) return false;
       setReplyTo(null);
@@ -377,7 +442,10 @@ const DetailBodyTail = memo(function DetailBodyTail({
   }, [cancelReplyRef, onReplyActiveChange, replyActive]);
   useEffect(
     () => () => {
-      onReplyActiveChange(false);
+      if (lastReplyActiveRef.current) {
+        lastReplyActiveRef.current = false;
+        onReplyActiveChange(false);
+      }
       cancelReplyRef.current = null;
     },
     [cancelReplyRef, onReplyActiveChange],
@@ -434,8 +502,8 @@ const DetailBodyTail = memo(function DetailBodyTail({
       <div className="flex flex-col gap-5">
         {/* Optional description/sources and tags share one wrapper so an empty `<FollowHeight>`
             adds zero height and zero flex gap between actions and the `标签` heading. */}
-        <div>
-          <FollowHeight watch={infoLayoutKey}>
+        <div data-follow-height-quiet={followQuiet ? '' : undefined}>
+          <FollowHeight watch={infoLayoutKey} quiet={followQuiet}>
             {hasInfo && (
               <div className="space-y-5 pb-5">
                 {hasDescription && <DetailDescription description={image.description} />}
@@ -443,17 +511,21 @@ const DetailBodyTail = memo(function DetailBodyTail({
               </div>
             )}
           </FollowHeight>
-          <TagList
-            key={imageId}
-            tags={deferredBodyReady ? image.tags : undefined}
-            pending={!deferredBodyReady || (recordPending && !image.tags?.length)}
-            visibleTagLimits={visibleTagLimits}
-            translations={showChineseTags ? currentTagData.translations : undefined}
-            counts={showTagCounts ? currentTagData.counts : undefined}
-            onTagClick={setSelectedTag}
-            onShowMore={handleShowMore}
-            preparing={preparing?.imageId === imageId ? preparing.section : null}
-          />
+          {deferredBodyReady ? (
+            <TagList
+              key={imageId}
+              tags={image.tags}
+              pending={recordPending && !image.tags?.length}
+              visibleTagLimits={visibleTagLimits}
+              translations={showChineseTags ? currentTagData.translations : undefined}
+              counts={showTagCounts ? currentTagData.counts : undefined}
+              onTagClick={setSelectedTag}
+              onShowMore={handleShowMore}
+              preparing={preparing?.imageId === imageId ? preparing.section : null}
+            />
+          ) : (
+            <StepTagPlaceholder />
+          )}
         </div>
         <div>
           {record === null && offline ? (

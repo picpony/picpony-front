@@ -5,7 +5,7 @@ import DetailHeader from '@/components/DetailHeader';
 import DetailBack from '@/components/DetailBack';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
 import DetailActions from '@/components/detail/DetailActions';
-import DetailTagSkeleton from '@/components/detail/DetailTagSections';
+import { DETAIL_TAG_SECTIONS, DetailTagSection } from '@/components/detail/DetailTagSections';
 import DetailVotes from '@/components/detail/DetailVotes';
 import { LS_KEYS } from '@/lib/constants';
 import { completeDetailRow } from '@/lib/detailRow';
@@ -53,8 +53,24 @@ const StageBack = memo(function StageBack({ backRef }: { backRef: RefObject<HTML
 });
 
 /**
+ * Static tag placeholder for Hero Stage: matches `DetailTagPlaceholder` dimensions, radius,
+ * surface token and coarse-pointer margins without `.skeleton::after` shimmer animation,
+ * eliminating Frame-1 shimmer raster tiles during opening flights.
+ */
+function StageTagPlaceholder() {
+  return (
+    <DetailTagSection section={DETAIL_TAG_SECTIONS[2]}>
+      <div aria-hidden="true" className="flex gap-2">
+        <div className="h-8 w-16 rounded-sm bg-surface-container-high pointer-coarse:my-1" />
+        <div className="h-8 w-24 rounded-sm bg-surface-container-high pointer-coarse:my-1" />
+      </div>
+    </DetailTagSection>
+  );
+}
+
+/**
  * Memoized inner Stage column so `armed -> opening -> landed` phase updates never
- * reconcile `DetailHeader`, `DetailActions`, `DetailVotes` or `DetailTagSkeleton`
+ * reconcile `DetailHeader`, `DetailActions`, `DetailVotes` or `StageTagPlaceholder`
  * on the click or landing frame.
  */
 const HeroStageBody = memo(function HeroStageBody({
@@ -111,7 +127,7 @@ const HeroStageBody = memo(function HeroStageBody({
               canTranslate={Boolean(image.view_url) && snapshot.mediaType !== 'video'}
               center={<DetailVotes image={record} pending={record === null} />}
             />
-            <DetailTagSkeleton />
+            <StageTagPlaceholder />
           </div>
         </div>
       </div>

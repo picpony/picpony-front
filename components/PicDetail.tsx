@@ -34,7 +34,7 @@ import { showToast } from '@/components/Toast';
 import DetailActions from '@/components/detail/DetailActions';
 import DetailActionsBar from '@/components/detail/DetailActionsBar';
 import DetailBodyTail from '@/components/detail/DetailBodyTail';
-import DetailTagSkeleton from '@/components/detail/DetailTagSections';
+import DetailTagSkeleton, { DETAIL_TAG_SECTIONS, DetailTagSection } from '@/components/detail/DetailTagSections';
 import DetailVotes from '@/components/detail/DetailVotes';
 import ImageTranslationStatus from '@/components/detail/ImageTranslationStatus';
 import { MdChevronLeft, MdChevronRight } from '@/components/icons/common';
@@ -79,6 +79,7 @@ import {
   updateImageHeroRouteTarget,
 } from '@/lib/hero';
 import { heroProbeMark } from '@/lib/hero/probe';
+import { isImageHeroStepAnimating } from '@/lib/hero/runtime';
 import { useEscapeBack, useHashEntityId, useSession } from '@/lib/hooks';
 import { isImeEvent } from '@/lib/ime';
 import { useMounted, useOverlayLayer } from '@/lib/overlay';
@@ -154,6 +155,22 @@ function serverTranslateSwitch() {
  * still the landing target and measures exactly the box.
  */
 const MEDIA_FILL: CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%' };
+
+/**
+ * Zero-hook, non-shimmer regular tag placeholder shown while `<DetailBodyTail>` waits for
+ * Hero open settlement, keeping the `标签` heading and row geometry identical to Stage and
+ * `TagList` without mounting `FollowHeight` or tag hooks on `opening.landed`.
+ */
+function StaticRegularTagPlaceholder() {
+  return (
+    <DetailTagSection section={DETAIL_TAG_SECTIONS[2]}>
+      <div aria-hidden="true" className="flex gap-2">
+        <div className="h-8 w-16 rounded-sm bg-surface-container-high pointer-coarse:my-1" />
+        <div className="h-8 w-24 rounded-sm bg-surface-container-high pointer-coarse:my-1" />
+      </div>
+    </DetailTagSection>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // The loading placeholder, shared with the route's streaming fallback
@@ -516,45 +533,70 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   }, [recordFailedRetryably, retryRecord]);
 
   // Only values and rich content wait for the flight. On an in-place step from an already-settled
-  // picture, defer tag publication by one frame so `commitSwap`'s synchronous `flushSync` never
-  // mounts 24 `<TagList>` chips while header, media, actions and the `标签` heading stay stable.
+  // picture, wait until `playStepEnter` settles before mounting `<TagList>` chips so step frames
+  // stay clean while header, media, actions and the `标签` heading remain stable.
   // Fixed chrome stays visible throughout; see docs/hero.md#data-and-handoff.
   useEffect(() => {
     if (deferredBodyId === imageId) return;
+    let cancelled = false;
+    let frame = 0;
+    let unsubStep: (() => void) | null = null;
     let cancelSettle: (() => void) | null = null;
-    const armSettle = () => {
-      if (cancelSettle) return;
-      cancelSettle = publishWhenHeroSettled(
-        () => {
-          heroProbeMark('hx:t:body-publish');
-          startTransition(() => setDeferredBodyId(imageId));
-        },
-        {
-          idle: false,
-          canPublish: () => {
-            if (!isImageHeroDetailDataPublishable(imageId)) return false;
-            return isImageHeroDetailBodyPublishable();
-          },
-        },
-      );
+    const canPublishBody = () =>
+      !isImageHeroStepAnimating() && isImageHeroDetailDataPublishable(imageId) && isImageHeroDetailBodyPublishable();
+    const publish = () => {
+      if (cancelled) return;
+      heroProbeMark('hx:t:body-publish');
+      startTransition(() => setDeferredBodyId(imageId));
     };
-    if (deferredBodyId !== null && isImageHeroDetailDataPublishable(imageId) && isImageHeroDetailBodyPublishable()) {
-      let frame = requestAnimationFrame(() => {
+    const armSettle = () => {
+      if (cancelled || cancelSettle) return;
+      cancelSettle = publishWhenHeroSettled(publish, {
+        idle: true,
+        canPublish: canPublishBody,
+      });
+    };
+    const scheduleStepPublish = () => {
+      if (cancelled || frame) return;
+      if (isImageHeroStepAnimating()) {
+        if (!unsubStep) {
+          unsubStep = subscribeImageHeroRuntime(() => {
+            if (isImageHeroStepAnimating()) return;
+            unsubStep?.();
+            unsubStep = null;
+            scheduleStepPublish();
+          });
+        }
+        return;
+      }
+      if (!canPublishBody()) {
+        armSettle();
+        return;
+      }
+      frame = requestAnimationFrame(() => {
         frame = 0;
-        if (!isImageHeroDetailDataPublishable(imageId) || !isImageHeroDetailBodyPublishable()) {
+        if (cancelled) return;
+        if (isImageHeroStepAnimating()) {
+          scheduleStepPublish();
+          return;
+        }
+        if (!canPublishBody()) {
           armSettle();
           return;
         }
-        heroProbeMark('hx:t:body-publish');
-        startTransition(() => setDeferredBodyId(imageId));
+        publish();
       });
-      return () => {
-        if (frame) cancelAnimationFrame(frame);
-        cancelSettle?.();
-      };
+    };
+    if (deferredBodyId !== null) {
+      scheduleStepPublish();
+    } else {
+      armSettle();
     }
-    armSettle();
     return () => {
+      cancelled = true;
+      if (frame) cancelAnimationFrame(frame);
+      unsubStep?.();
+      unsubStep = null;
       cancelSettle?.();
     };
   }, [deferredBodyId, imageId]);
@@ -1172,24 +1214,28 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
               />
               {canTranslate && <ImageTranslationStatus translation={imageTranslation} />}
             </div>
-            <DetailBodyTail
-              imageId={imageId}
-              image={image}
-              record={record}
-              recordPending={recordPending}
-              bodyError={bodyError}
-              offline={offline}
-              deferredBodyReady={deferredBodyReady}
-              presentation={presentation}
-              seedTranslations={seedTranslations}
-              scrollerRef={presentation === 'overlay' ? overlayScrollerRef : null}
-              targetCommentId={activeTargetCommentId}
-              isStepping={isStepping}
-              onRetryRecord={retryRecord}
-              onLayeredChange={setTailLayered}
-              onReplyActiveChange={setReplyActive}
-              cancelReplyRef={cancelReplyRef}
-            />
+            {actionsBodyReady || bodyError !== null || (record === null && offline) ? (
+              <DetailBodyTail
+                imageId={imageId}
+                image={image}
+                record={record}
+                recordPending={recordPending}
+                bodyError={bodyError}
+                offline={offline}
+                deferredBodyReady={deferredBodyReady}
+                presentation={presentation}
+                seedTranslations={seedTranslations}
+                scrollerRef={presentation === 'overlay' ? overlayScrollerRef : null}
+                targetCommentId={activeTargetCommentId}
+                isStepping={isStepping}
+                onRetryRecord={retryRecord}
+                onLayeredChange={setTailLayered}
+                onReplyActiveChange={setReplyActive}
+                cancelReplyRef={cancelReplyRef}
+              />
+            ) : (
+              <StaticRegularTagPlaceholder />
+            )}
           </div>
         </div>
       </div>

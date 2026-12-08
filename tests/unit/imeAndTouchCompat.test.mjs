@@ -834,3 +834,161 @@ test('Conversation applies keyboardInset only in mobile screen layout and Assist
   const controllerSource = readRepoFile('lib/hero/controller.ts');
   assert.match(controllerSource, /event\.key !== 'Escape' \|\| event\.defaultPrevented \|\| isImeEvent\(event\)/);
 });
+
+test('useOverlayLayer defers detail overlay focus restoration past gallery-idle settle, flushes on Tab, and stands down on reopen', async () => {
+  class FakeElement {
+    constructor(name) {
+      this.name = name;
+      this.isConnected = true;
+      this.focuses = 0;
+      this.rectReads = 0;
+    }
+    hasAttribute(attr) {
+      return this.name === 'panel' && attr === 'data-image-detail-overlay';
+    }
+    contains(node) {
+      return node === this;
+    }
+    closest() {
+      return null;
+    }
+    getClientRects() {
+      this.rectReads += 1;
+      return [{ width: 120, height: 90 }];
+    }
+    querySelector() {
+      return null;
+    }
+    focus() {
+      this.focuses += 1;
+      fakeDocument.activeElement = this;
+    }
+  }
+
+  const docHub = createEventHub();
+  const heroState = { phase: 'detail-idle' };
+  const heroListeners = new Set();
+  const rafs = [];
+  const idles = [];
+  const fakeDocument = {
+    ...docHub,
+    activeElement: null,
+    body: new FakeElement('body'),
+    documentElement: { dataset: {} },
+    querySelector: () => null,
+  };
+  const harness = createReactHarness({
+    extraDependencies: {
+      '@/lib/appScroller': { getAppScroller: () => null },
+      '@/lib/appearance': { MOTION_SPEED_SCALE: { slow: 1.5 } },
+      '@/lib/historyLayers': { useHistoryLayer: () => ({ current: null }) },
+      '@/lib/focusLanding': { focusLanding: () => false, focusPageLanding() {} },
+      '@/lib/hero/runtime': {
+        getImageHeroRuntime: () => heroState,
+        subscribeImageHeroRuntime: (fn) => {
+          heroListeners.add(fn);
+          return () => heroListeners.delete(fn);
+        },
+      },
+      '@/lib/ime': ime,
+    },
+  });
+  const overlay = loadTsModule('lib/overlay.ts', {
+    overrides: harness.dependencies,
+    globals: {
+      document: fakeDocument,
+      HTMLElement: FakeElement,
+      getComputedStyle: () => ({ visibility: 'visible' }),
+      requestAnimationFrame: (cb) => {
+        rafs.push(cb);
+        return rafs.length;
+      },
+      cancelAnimationFrame() {},
+      requestIdleCallback: (cb) => {
+        idles.push(cb);
+        return idles.length;
+      },
+      cancelIdleCallback() {},
+    },
+    jsx: false,
+    resolveImports: false,
+  });
+
+  // 1. Normal closing flight -> gallery-idle -> 2 settle frames -> idle slice restores focus with zero layout reads during settle.
+  const card = new FakeElement('card');
+  const panel = new FakeElement('panel');
+  fakeDocument.activeElement = card;
+  let returnFocusCalls = 0;
+  const panelRef = { current: panel };
+  harness.render(() =>
+    overlay.useOverlayLayer(true, panelRef, {
+      onClose() {},
+      returnFocus: () => {
+        returnFocusCalls += 1;
+        return card;
+      },
+    }),
+  );
+  await harness.effects();
+  rafs.shift()?.(); // enter focuses panel
+  assert.equal(fakeDocument.activeElement, panel);
+
+  // Unmount during closing.flight (before gallery-idle commits).
+  heroState.phase = 'closing.flight';
+  harness.dispose();
+  assert.equal(returnFocusCalls, 0);
+  assert.equal(card.rectReads, 0);
+  assert.equal(rafs.length, 0, 'waits for gallery-idle before scheduling post-settle frames');
+
+  // gallery-idle lands -> schedules Frame 1, then Frame 2, then idle callback.
+  heroState.phase = 'gallery-idle';
+  for (const fn of [...heroListeners]) fn();
+  assert.equal(rafs.length, 1);
+  rafs.shift()(); // Frame 1 after gallery-idle: zero layout reads or focus calls
+  assert.equal(returnFocusCalls, 0);
+  assert.equal(card.rectReads, 0);
+  assert.equal(card.focuses, 0);
+  assert.equal(rafs.length, 1);
+  rafs.shift()(); // Frame 2 after gallery-idle: queues idle callback, still zero layout reads
+  assert.equal(returnFocusCalls, 0);
+  assert.equal(card.rectReads, 0);
+  assert.equal(idles.length, 1);
+  idles.shift()(); // Idle slice after settle restores focus cleanly
+  assert.equal(returnFocusCalls, 1);
+  assert.equal(card.focuses, 1);
+  assert.equal(fakeDocument.activeElement, card);
+  assert.equal(docHub.count('keydown'), 0, 'cleans up early-key listener after restore');
+
+  // 2. Pressing Tab right after gallery-idle flushes focus restore synchronously before browser Tab runs.
+  const card2 = new FakeElement('card2');
+  const panel2 = new FakeElement('panel');
+  fakeDocument.activeElement = card2;
+  heroState.phase = 'detail-idle';
+  harness.render(() => overlay.useOverlayLayer(true, { current: panel2 }, { onClose() {}, returnFocus: () => card2 }));
+  await harness.effects();
+  rafs.shift()?.();
+  heroState.phase = 'gallery-idle';
+  harness.dispose();
+  assert.equal(card2.focuses, 0);
+  docHub.dispatch('keydown', makeEvent({ key: 'Tab' }));
+  assert.equal(card2.focuses, 1, 'Tab flushes deferred focus restore immediately');
+  assert.equal(docHub.count('keydown'), 0);
+  rafs.length = 0;
+  idles.length = 0;
+
+  // 3. Reopening a card before post-settle idle runs stands down with zero layout reads or focus theft.
+  const card3 = new FakeElement('card3');
+  const panel3 = new FakeElement('panel');
+  fakeDocument.activeElement = card3;
+  heroState.phase = 'detail-idle';
+  harness.render(() => overlay.useOverlayLayer(true, { current: panel3 }, { onClose() {}, returnFocus: () => card3 }));
+  await harness.effects();
+  rafs.shift()?.();
+  heroState.phase = 'gallery-idle';
+  harness.dispose();
+  heroState.phase = 'opening.flight';
+  rafs.shift()?.();
+  assert.equal(card3.rectReads, 0, 'reopened flight stands down without reading layout');
+  assert.equal(card3.focuses, 0);
+  assert.equal(docHub.count('keydown'), 0);
+});

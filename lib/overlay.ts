@@ -167,6 +167,7 @@ function rootsOf(layer: OverlayLayer): HTMLElement[] {
 
 function available(el: HTMLElement): boolean {
   return (
+    el.isConnected !== false &&
     !el.closest('[inert], [hidden], [aria-hidden="true"]') &&
     el.getClientRects().length > 0 &&
     getComputedStyle(el).visibility !== 'hidden'
@@ -198,9 +199,9 @@ function containingScope() {
   return scope?.contained ? scope : null;
 }
 
-function focusPanel(layer: OverlayLayer): void {
+function focusPanel(layer: OverlayLayer, panelVerified = false): void {
   const panel = layer.panelRef.current;
-  if (!panel || !available(panel)) return;
+  if (!panel || (!panelVerified && !available(panel))) return;
   const autoFocus = panel.querySelector<HTMLElement>('[data-autofocus]');
   (autoFocus && available(autoFocus) ? autoFocus : panel).focus({ preventScroll: true });
 }
@@ -449,6 +450,7 @@ export function useOverlayLayer(isOpen: boolean, panelRef: ElementRef, options: 
   useEffect(() => {
     if (!isOpen) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const isDetailOverlay = Boolean(panelRef.current?.hasAttribute('data-image-detail-overlay'));
     const childIndex = layers.findIndex((candidate) => descendsFrom(candidate, layer));
     if (childIndex < 0) layers.push(layer);
     else layers.splice(childIndex, 0, layer);
@@ -491,10 +493,10 @@ export function useOverlayLayer(isOpen: boolean, panelRef: ElementRef, options: 
         frame = requestAnimationFrame(enter);
         return;
       }
-      if (focusScope()?.layer === layer && !rootsOf(layer).some((root) => root.contains(document.activeElement)))
-        focusPanel(layer);
+      const isTopModal = (layers.length === 1 && layers[0] === layer) || focusScope()?.layer === layer;
+      if (isTopModal && !rootsOf(layer).some((root) => root.contains(document.activeElement))) focusPanel(layer, true);
     };
-    if (panelRef.current?.hasAttribute('data-image-detail-overlay') && isHeroTransitionActive()) {
+    if (isDetailOverlay && isHeroTransitionActive()) {
       waitForHeroSettle();
     } else {
       frame = requestAnimationFrame(enter);
@@ -516,9 +518,10 @@ export function useOverlayLayer(isOpen: boolean, panelRef: ElementRef, options: 
       // Before the focus restore below: the trigger lives in the root being released.
       syncBackground();
       if (latest.current.modal === false) return;
-      // Wait for the closing commit to remove background inert. Never steal
-      // focus from a newer dialog opened in the same commit.
-      requestAnimationFrame(() => {
+
+      const restoreFocus = () => {
+        // Stand down if a newer Hero flight already started before focus restoration ran.
+        if (isDetailOverlay && isHeroTransitionActive()) return;
         const scope = focusScope();
         const active = document.activeElement;
         /* Focus already inside the surface now in charge is not ours to move — including this
@@ -532,8 +535,8 @@ export function useOverlayLayer(isOpen: boolean, panelRef: ElementRef, options: 
         if (
           active instanceof HTMLElement &&
           active !== document.body &&
-          available(active) &&
-          !departingRoots.some((root) => root.contains(active))
+          !departingRoots.some((root) => root.contains(active)) &&
+          available(active)
         )
           return;
         const preferred = latest.current.returnFocus?.();
@@ -543,8 +546,9 @@ export function useOverlayLayer(isOpen: boolean, panelRef: ElementRef, options: 
         if (
           target &&
           target !== document.body &&
-          available(target) &&
-          (!scope || !scope.contained || scope.roots.some((root) => root.contains(target)))
+          target.isConnected !== false &&
+          (!scope || !scope.contained || scope.roots.some((root) => root.contains(target))) &&
+          available(target)
         ) {
           target.focus({ preventScroll: true });
           /* A landing target (a page heading `focusLanding` gave a temporary tabindex) lost that
@@ -559,7 +563,96 @@ export function useOverlayLayer(isOpen: boolean, panelRef: ElementRef, options: 
              route change does, rather than on the body. */
           focusPageLanding();
         }
-      });
+      };
+
+      if (!isDetailOverlay) {
+        // Wait for the closing commit to remove background inert. Never steal
+        // focus from a newer dialog opened in the same commit.
+        requestAnimationFrame(restoreFocus);
+        return;
+      }
+
+      // Hero detail overlay teardown commits beside `gallery-idle` (removing `will-change`,
+      // restoring thumbnail visibility and revealing bottom chrome). Running `returnFocus()` +
+      // `available(target)` + `target.focus()` on that immediate rAF forces synchronous layout
+      // right on the close settle frame. Yield two clean frames past `gallery-idle` into an
+      // idle slice (or macrotask fallback) while flushing immediately on keyboard navigation.
+      let restored = false;
+      let f1 = 0;
+      let f2 = 0;
+      let idleId = 0;
+      let timerId: ReturnType<typeof setTimeout> | 0 = 0;
+      let stopHeroSettle: (() => void) | null = null;
+      const cleanupDeferred = () => {
+        if (f1) cancelAnimationFrame(f1);
+        if (f2) cancelAnimationFrame(f2);
+        if (idleId && typeof cancelIdleCallback === 'function') cancelIdleCallback(idleId);
+        if (timerId) clearTimeout(timerId);
+        stopHeroSettle?.();
+        stopHeroSettle = null;
+        f1 = 0;
+        f2 = 0;
+        idleId = 0;
+        timerId = 0;
+        document.removeEventListener('keydown', onEarlyKey, true);
+      };
+      const finishRestore = () => {
+        if (restored) return;
+        restored = true;
+        cleanupDeferred();
+        restoreFocus();
+      };
+      const onEarlyKey = (event: KeyboardEvent) => {
+        if (isHeroTransitionActive()) return;
+        if (event.key !== 'Tab' && event.key !== 'Enter' && event.key !== ' ') return;
+        finishRestore();
+      };
+      document.addEventListener('keydown', onEarlyKey, true);
+
+      const scheduleAfterSettle = () => {
+        if (restored || f1 || f2 || idleId || timerId) return;
+        f1 = requestAnimationFrame(() => {
+          f1 = 0;
+          if (restored) return;
+          if (isHeroTransitionActive()) {
+            restored = true;
+            cleanupDeferred();
+            return;
+          }
+          f2 = requestAnimationFrame(() => {
+            f2 = 0;
+            if (restored) return;
+            if (isHeroTransitionActive()) {
+              restored = true;
+              cleanupDeferred();
+              return;
+            }
+            if (typeof requestIdleCallback === 'function') {
+              idleId = requestIdleCallback(finishRestore, { timeout: 120 });
+            } else if (typeof setTimeout === 'function') {
+              timerId = setTimeout(finishRestore, 0);
+            } else {
+              finishRestore();
+            }
+          });
+        });
+      };
+
+      if (isHeroTransitionActive()) {
+        stopHeroSettle = subscribeImageHeroRuntime(() => {
+          if (isHeroTransitionActive()) return;
+          stopHeroSettle?.();
+          stopHeroSettle = null;
+          if (getImageHeroRuntime().phase !== 'gallery-idle') {
+            restored = true;
+            cleanupDeferred();
+            return;
+          }
+          scheduleAfterSettle();
+        });
+      } else {
+        scheduleAfterSettle();
+      }
     };
   }, [isOpen, layer, panelRef]);
   return layer;
