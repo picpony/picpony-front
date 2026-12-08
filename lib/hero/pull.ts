@@ -234,7 +234,11 @@ export class HeroPullSurface {
     if (floatingBack) floatingBack.dataset[PULL_READY_ATTRIBUTE] = '';
     if (!this.primeBgLease && !this.active) {
       const background = getHeroBackgroundVisual();
-      if (background) this.primeBgLease = leaseBackgroundWillChange(background);
+      // Skip stacking a prime lease when an active flight already holds `will-change: transform`:
+      // leasing over it would record `baseline = 'transform'` or risk stripping promotion on cancel.
+      if (background && background.style.willChange !== 'transform') {
+        this.primeBgLease = leaseBackgroundWillChange(background);
+      }
     }
   }
 

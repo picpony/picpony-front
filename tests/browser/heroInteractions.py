@@ -1303,7 +1303,13 @@ def repeat_open(page, label):
           const id = this.closest('[data-image-hero-session]')?.dataset.imageHeroSession;
           if (stage && !seen.has(id)) {
             seen.add(id);
-            window.__repeatBuilds.push({id, clip:getComputedStyle(stage).clipPath});
+            const style = getComputedStyle(stage);
+            window.__repeatBuilds.push({
+              id,
+              clip: style.clipPath,
+              opacity: Number.parseFloat(style.opacity),
+              pointerEvents: style.pointerEvents,
+            });
           }
         }
         return Reflect.apply(window.__repeatNativeAnimate, this, args);
@@ -1327,7 +1333,10 @@ def repeat_open(page, label):
             assert_clean(page)
         builds = page.evaluate('window.__repeatBuilds')
         assert len(builds) == 6, builds
-        assert all('100%' in build['clip'] for build in builds), builds
+        assert all(
+            '100%' in build['clip'] or (build['opacity'] <= 0.01 and build['pointerEvents'] == 'none')
+            for build in builds
+        ), builds
         return {'launches':len(builds), 'hiddenUntilReady':True}
     finally:
         page.evaluate('() => { Element.prototype.animate=window.__repeatNativeAnimate; }')

@@ -6,10 +6,10 @@ Current contracts for `lib/hero/`. Read [Transitions](transitions.md) for route 
 
 `useHero` keeps `@/lib/hero` and `HeroStageActive` out of initial gallery `<script>` tags and warms both immediately after the gallery's first painted frame (`afterFirstFrame`) and on card hover/focus/press intent. Once resident, arming through `armImageHeroOpen` on card pointerdown (except while scrolling) and activation execute synchronously; an ultra-early press before the engine arrives falls through cleanly to normal `<Link>` navigation.
 
-1. `HeroController.armOpen` mounts `HeroStageActive` (synchronously once warmed) with the future session ID and `stage.phase === 'armed'`.
-2. Keep the Stage and its back copy behind an empty clip until `data-image-hero-stage-ready` is set. Arming or entering `opening` alone must not reveal them.
+1. `HeroController.armOpen` mounts `HeroStageActive` (synchronously once warmed) with the future session ID and `stage.phase === 'armed'`, and leases `will-change: transform` on `[data-image-detail-background-visual]` during finger-down dwell (handed off synchronously to `HeroMotion` at launch and released on disarm, TTL expiry or teardown).
+2. Keep the Stage, its back copy and its scroller pre-rasterized and non-interactive (`opacity: 0.001`, `pointer-events: none`) until `data-image-hero-stage-ready` is set. Arming or entering `opening` alone must not reveal them.
 3. `prepareArmedFlight` creates the plane, flyer and tracks in `holdHeroMotion`, paused at the first frame.
-4. Activation adopts that ID, validates card/viewport geometry through `takePreparedFlight`, installs the tracks and leases, marks the Stage ready and releases motion.
+4. Activation adopts that ID, validates card/viewport geometry through `takePreparedFlight`, installs the tracks and leases, marks the Stage ready and releases motion. Immediate press or keyboard activation prefetches the `/pic/[id]` route payload off-DOM (`prefetchRoutePayload`) and starts the full-size image probe (`warmDetailFinal`). For fresh opens, `router.push` waits until `opening.flight` lands (plus up to `HERO_LANDED_ROUTE_DEFER_MAX_MS` while the reader is actively scrolling the Stage, subtracting that wait from `HERO_HANDOFF_FOLLOW_MAX_MS`), and the newly mounted route seals with `{ deferInert: true }` before handoff.
 5. Cancellation, another armed card or `HERO_ARM_TTL_MS` disposes the preparation.
 
 Do not reread the landing box while held tracks already transform it. Flight preparation does not fetch or decode a sharper bitmap.
@@ -18,17 +18,17 @@ Mid-flight remeasurement uses `getHeroRestingDetailRect` to remove the window/co
 
 In the split image-detail layout, the left media pane is `position: sticky` while the right info feed scrolls. `HeroStage` and routed overlays provide a non-scrolling `fixedAnchor` inside `[data-image-detail-unclip]` beside the scroller; when `isHeroTargetSticky` is true, opening flights mount and replant on `fixedAnchor`, `followHeroScroll` translates only the scrolling `[data-image-detail-reveal]` blocks, and both surfaces share `--image-detail-media-max-height` and a constant `--image-detail-body-min-height` reservation so Stage and route land on identical boxes and carry mid-flight wheel/touch streams smoothly through `FollowHeight` expansion.
 
-The Stage subscribes only to the Hero runtime. `AppLayout` observes route commits; router suspension must not replace an in-flight Stage. Clear readiness before cancelling a departing Stage's tracks, and keep it clipped until React removes it. Seal a returning route before resetting its window or pull styles.
+The Stage subscribes only to the Hero runtime. `AppLayout` observes route commits; router suspension must not replace an in-flight Stage. Clear readiness before cancelling a departing Stage's tracks, and keep it hidden (`opacity: 0.001`, `pointer-events: none`) until React removes it. Seal a returning route before resetting its window or pull styles.
 
 ### Input
 
 - Touch preparation runs in a microtask; browser gesture arbitration can hold timers and frames. Mouse preparation uses the existing deferred task.
-- A valid armed touch opens on pointerup within the 15 px tap tolerance and a hold shorter than 450 ms. Consume its compatibility click, but never keyboard activation.
+- A valid armed touch opens on pointerup within the 15 px tap tolerance and a hold shorter than 450 ms; `DetailBack` uses the same touch-tap tolerance. Consume the trailing compatibility click, but never keyboard activation.
 - Route activation work through `onActivate` so pointerup and click update the image sequence identically.
 - During opening/landing/handoff, ignore requests for another image. Reopening the same image during a return turns the current flight forward; another image uses the existing retirement path.
 - Keep click protection for each registered route, across opening, reversal and handoff. A press that starts during flight cannot activate detail content when released after landing; match its pointer within `HERO_PRESS_TAIL_MS`. A fresh settled press and keyboard activation remain available.
 - Guard only the detail scroller. The floating Back control must work during every reopening turn.
-- Prime pull layers on candidate pointerdown through `HeroPullController.prime`.
+- Prime pull layers (and promote the gallery background visual when idle) through `HeroPullSurface.prime` once touch movement shows downward bias (`dy > 3 px` and `dy > |dx|`), avoiding horizontal swipe churn.
 
 Opening and closing share the native input lease in `returnInput.ts`. A wheel's active flag clears after 160 ms, while its stream identity remains valid through the 320 ms quiet window. Promotion during that gap must retain the stream. DOM hit testing alone does not prove that the compositor changed scroll owners.
 
@@ -36,16 +36,16 @@ The lease survives Stage removal and visual handoff, without holding detail data
 
 ### Track construction
 
-Scalar tracks use two keyframes plus `linear()` where supported, and the same progress samples as keyframes when `linear()` is absent (Chrome 109 and Safari 16.4). Arc and container tracks retain their samples. Start shared tracks with the flyer, not a frame later. The shared representation is documented in [Motion system](motion-system.md#browser-compatibility).
+Scalar tracks use two keyframes plus `linear()` where supported, and the same progress samples as keyframes when `linear()` is absent (Chrome 109 and Safari 16.4). Arc and container tracks retain their samples. Flight clip and container-transform window tracks animate compositor properties only (`transform` and `opacity`) with static corners (`.image-hero-flyer-clip` sets its target circular radius once on construction; `.image-detail-clip` keeps `0 px` corners during flight) so flights avoid per-frame `border-radius` tile rasterization. Start shared tracks with the flyer, not a frame later. The shared representation is documented in [Motion system](motion-system.md#browser-compatibility).
 
 Read initial offsets and dimensions before inserting flight DOM and pass `HeroMotionOptions.preread`. Later rebuilds read current geometry. Sample each rectangle arc once through `sampleHeroRectArc` and reuse it across bow solving.
 
 ## Closing and pull
 
-A close launches in the requesting task, with rect reads before the shell's microtask commit. `routes.freeze({deferInert})` installs the temporary pointer shield; `exposeGallery` releases the gallery after the animation is ready and applies the leaving detail's exclusion.
+A close launches in the requesting task, with rect reads before the shell's microtask commit. `routes.freeze({deferInert})` installs the temporary pointer shield; `exposeGallery` releases the gallery after the animation is ready and applies `aria-hidden` plus direct inline `pointer-events: none` leases on the leaving route and its concrete pointer-taking descendants. `closing.flight` marks `#app-main` and `.os-slot-page` with `data-image-hero-closing="true"` so lifting `data-scroll-hidden` does not animate the gallery scrollbar's opacity mid-flight.
 
 - Replay a tap caught by the closing shield once the gallery accepts input.
-- Place the closing shield in the gallery scroller's premeasured scroll space, outside its covered content. Keep it absolute and allow native vertical panning; a fixed shield can latch a gesture to the non-scrolling document even when it is a DOM child of the gallery. Removing the shield must leave the gesture's native scroll owner intact.
+- Place the closing shield inside `.image-hero-gallery-anchor` in the gallery scroller's premeasured scroll space (falling back to `#app-main` only if absent), outside its covered content, so inserting and removing the shield avoids gallery layout. Keep it absolute and allow native vertical panning; a fixed shield can latch a gesture to the non-scrolling document even when it is a DOM child of the gallery. Removing the shield must leave the gesture's native scroll owner intact.
 - Freeze the departing detail before it can reclaim gallery focus.
 - Input availability and off-screen content coverage are separate. Only `coverGallery` / `uncoverGallery` own `data-gallery-covered`.
 - After `gallery-idle`, uncover slots in idle batches before removing that marker.
@@ -119,7 +119,7 @@ Viewer stepping, orphan ladders and close-to-sequence focus belong to [Transitio
 
 - Do not toggle inherited properties over the whole gallery during a flight. Keep the app scroller's inherited scrollbar values pinned at its child boundary.
 - Hero-state selectors identify concrete classes/attributes; avoid universal descendants that invalidate the whole page.
-- Promote the background transform only during flight, then release the layer.
+- Promote the background transform only while armed, primed for pull, or in flight, then release the layer.
 - Defer description measurements until after commit and idle.
 - Pass a known `initialScrollTop` when binding pull during adoption; avoid a fresh layout read in the reveal frame.
 - Measure both scrollers' offsets and ranges before adoption. Align the hidden route before installing mirror tracks, skip unchanged scroll writes, and pass the measured baseline to scroll continuity and following. Scroll setters can force layout after style changes too.
@@ -128,7 +128,7 @@ Viewer stepping, orphan ladders and close-to-sequence focus belong to [Transitio
 
 ## Sharpness
 
-Capture decoded pixels through `getMediaPixelSize`, not density-corrected `naturalWidth`. Start from the card bitmap and upgrade the canvas from a decoded still final during flight.
+Capture decoded pixels through `getMediaPixelSize`, not density-corrected `naturalWidth`. Start from the card bitmap and upgrade the canvas during flight directly from the decoded off-DOM `warmDetailFinal` probe (`watchDetailFinalProbe`) or the routed final `<img>` fallback.
 
 Do not warm a sharper opening source; neighbour warming is for steps. Production and development use different image delivery. Detailed rules and probes are in [Scrolling / Flight sharpness](scrolling.md#flight-sharpness).
 
@@ -185,4 +185,4 @@ Open `/perf` from the diagnostics section in Settings. The runner loads on deman
 
 A rapid open A → Back → open A → open B can retain an extra detail entry, requiring another Back. Keep this case in recovery checks.
 
-First Stage layout and bitmap capture remain press-time costs. Corner-radius tracks can lag during a busy main thread even when the transform remains smooth. Confirm their impact on a real device before assigning a frame-rate cause.
+First Stage layout and bitmap capture remain press-time costs. Confirm their impact on a real device before assigning a frame-rate cause.

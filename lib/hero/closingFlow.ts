@@ -405,6 +405,10 @@ async function beginClosing(
      land together under the moving picture. Set phase and shield BEFORE `createHeroFlight` /
      `new HeroMotion` so `closing.flight` is already published when `flyer.animate()` runs; all
      geometry and computed-style reads are already batched above via `preread`. */
+  // Release any unstarted pull-prime lease (e.g. a finger nudged <6px before Escape/Back)
+  // before `new HeroMotion` takes over `background.style.willChange = 'transform'`, so a
+  // trailing `pointerup` cannot demote the gallery layer mid-close.
+  if (!pullActive) route.pull?.prime(false);
   freezeClosingRoute(ctx, session, plane);
   ctx.setPhase('closing.flight', session, record.background);
 

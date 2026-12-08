@@ -4255,3 +4255,87 @@ test('useHeroLink prefetches full route payload on immediate press and stays AUT
   );
   assert.match(fnSlice, /else\s*\{\s*getImageHeroNavigation\(\)\?\.prefetch\?\.\(href\);/);
 });
+
+test('HeroPullSurface.prime background will-change lease hands off cleanly and does not clobber active flights', async () => {
+  const constants = await import('@/lib/hero/constants.ts');
+  const geometry = await import('@/lib/hero/geometry.ts');
+  const progress = await import('@/lib/hero/progress.ts');
+  const dom = load('lib/hero/dom.ts', { './constants': constants }, {});
+
+  const makeNode = (extra = {}) => ({
+    isConnected: true,
+    dataset: {},
+    style: { transform: '', transformOrigin: '', willChange: '', opacity: '' },
+    contains: () => false,
+    closest: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    ...extra,
+  });
+
+  const background = makeNode({ parentElement: { scrollTop: 0, clientHeight: 800 } });
+  const slot = makeNode();
+  const scroller = makeNode({ closest: (sel) => (sel === '.os-detail-slot' ? slot : null) });
+  const overlay = makeNode({
+    querySelector: (sel) => (sel === '.image-detail-overlay-scroll' ? scroller : null),
+  });
+
+  class FakeMutationObserver {
+    observe() {}
+    disconnect() {}
+  }
+
+  const { HeroPullSurface, createPullSample } = load(
+    'lib/hero/pull.ts',
+    {
+      './constants': constants,
+      './backgroundTrack': {
+        trackHeroBackgroundAnimation() {},
+        untrackHeroBackgroundAnimation() {},
+      },
+      './dom': {
+        getHeroBackgroundVisual: () => background,
+        leaseInlineStyles: dom.leaseInlineStyles,
+      },
+      './geometry': geometry,
+      './progress': progress,
+      '@/lib/appearance': { motionScale: () => 1, motionTier: () => 'standard' },
+      '@/lib/sampledAnimation': sampling,
+      '@/lib/utils': utils,
+      './probe': { heroProbeMark() {} },
+    },
+    {
+      performance: { now: () => 1000 },
+      MutationObserver: FakeMutationObserver,
+    },
+  );
+
+  const pull = new HeroPullSurface({ overlay, floatingBack: null });
+
+  // 1. Idle detail prime promotes background and releases cleanly on prime(false).
+  pull.prime(true);
+  assert.equal(background.style.willChange, 'transform');
+  assert.equal(overlay.dataset.imageHeroPullReady, '');
+  pull.prime(false);
+  assert.equal(background.style.willChange, '');
+  assert.equal(overlay.dataset.imageHeroPullReady, undefined);
+
+  // 2. Idle detail prime -> begin() -> reset(true) hands off cleanly without stranding will-change.
+  pull.prime(true);
+  assert.equal(background.style.willChange, 'transform');
+  pull.applyImmediate(createPullSample(40, 0));
+  assert.equal(background.style.willChange, 'transform');
+  pull.reset(true);
+  assert.equal(background.style.willChange, '');
+
+  // 3. When an active flight already holds will-change: transform, prime(true)+prime(false)
+  // does not stack a stale baseline or demote the active flight on cancel.
+  background.style.willChange = 'transform';
+  pull.prime(true);
+  assert.equal(background.style.willChange, 'transform');
+  pull.prime(false);
+  assert.equal(background.style.willChange, 'transform', 'cancel must not strip an active flight promotion');
+  background.style.willChange = '';
+  pull.dispose();
+  assert.equal(background.style.willChange, '');
+});
