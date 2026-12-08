@@ -2956,6 +2956,16 @@ export class HeroController {
       detailRect,
     };
 
+    this.foreground = session;
+    /* The leaving detail lets go of input in the same task as the gallery gets it back, and both
+       wait for the flight to be running (`exposeGallery`): a shield takes the pointer at once,
+       while `aria-hidden`/`pointer-events` on the detail and the lift of the gallery's `inert`
+       land together under the moving picture. Set phase and shield BEFORE `createHeroFlight` /
+       `new HeroMotion` so `closing.flight` is already published when `flyer.animate()` runs; all
+       geometry and computed-style reads are already batched above via `preread`. */
+    this.freezeClosingRoute(session, plane);
+    this.setPhase('closing.flight', session, record.background);
+
     try {
       const flight = createHeroFlight({
         asset: liveAsset,
@@ -2994,18 +3004,10 @@ export class HeroController {
         speed: releaseSpeedAlong(session.intent.releaseVelocity, from, to),
       });
 
-      this.foreground = session;
-      /* The leaving detail lets go of input in the same task as the gallery gets it back, and both
-         wait for the flight to be running (`exposeGallery`): a shield takes the pointer at once,
-         while `aria-hidden`/`pointer-events` on the detail and the lift of the gallery's `inert`
-         land together under the moving picture. */
-      this.freezeClosingRoute(session, plane);
-      this.setPhase('closing.flight', session, record.background);
       this.scheduleExposeGallery(session, flight.flyer.getAnimations()[0]);
       void this.finishClosing(session);
       return closePromise;
     } catch (error) {
-      this.foreground = session;
       await this.failClosing(session, error);
       return closePromise;
     }

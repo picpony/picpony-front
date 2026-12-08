@@ -2345,7 +2345,7 @@ test('scrollBridge syncHeight passes pre-read knownRange to following.refresh wi
   scheduler.dispose();
 });
 
-test('HeroMotion setStageTracksPaused keeps sharedCompletion alive via mirror, preserves opacity for reverse, and stays paused across rebuild', async () => {
+test('HeroMotion setStageTracksPaused pauses hidden Stage container tracks while keeping content fade, mirror completion, and rebuild intact', async () => {
   const createdAnimations = [];
   const makeAnim = (element, keyframes, options) => {
     let resolveFinished;
@@ -2411,7 +2411,7 @@ test('HeroMotion setStageTracksPaused keeps sharedCompletion alive via mirror, p
     return el;
   };
 
-  const stageContent = makeEl('stage-content', '1');
+  const stageContent = makeEl('stage-content', '0.42');
   const stageClip = makeEl('stage-clip', '1');
   const stageUnclip = makeEl('stage-unclip', '1');
   const stageOverlay = makeEl('stage-overlay', '1', {
@@ -2510,16 +2510,19 @@ test('HeroMotion setStageTracksPaused keeps sharedCompletion alive via mirror, p
     sharedSettled = true;
   });
 
-  // Pause hidden Stage tracks: Stage clip/unclip/content cancel, mirror keeps sharedCompletion alive.
+  // Pause hidden Stage container tracks: clip/unclip cancel, Stage content fade & mirror tracks stay live.
   motion.setStageTracksPaused(true);
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(
-    createdAnimations
-      .filter((a) => a.element === stageClip || a.element === stageUnclip || a.element === stageContent)
-      .every((a) => a.cancelled),
+    createdAnimations.filter((a) => a.element === stageClip || a.element === stageUnclip).every((a) => a.cancelled),
     true,
-    'hidden Stage container and content tracks are cancelled',
+    'hidden Stage container (clip/corner/unclip) tracks are cancelled',
+  );
+  assert.equal(
+    createdAnimations.some((a) => a.element === stageContent && !a.cancelled),
+    true,
+    'Stage crossfade content opacity track stays synchronized',
   );
   const mirrorLive = createdAnimations.filter(
     (a) => (a.element === mirrorClip || a.element === mirrorUnclip || a.element === mirrorContent) && !a.cancelled,
@@ -2531,9 +2534,13 @@ test('HeroMotion setStageTracksPaused keeps sharedCompletion alive via mirror, p
     .forEach((a) => a.finish());
   await Promise.resolve();
   await Promise.resolve();
-  assert.equal(sharedSettled, false, 'pausing Stage tracks must not settle sharedCompletion while mirror is running');
+  assert.equal(
+    sharedSettled,
+    false,
+    'pausing Stage container tracks must not settle sharedCompletion while mirror runs',
+  );
 
-  // readReverseInputs must reflect mirror.content live opacity (0.42) onto stageContent instead of resting 1.0.
+  // readReverseInputs reads synchronized Stage content opacity directly from its live track.
   const revInputs = motion.readReverseInputs();
   assert.equal(revInputs.shared.get(stageContent)?.opacity, 0.42);
 
@@ -2560,9 +2567,14 @@ test('HeroMotion setStageTracksPaused keeps sharedCompletion alive via mirror, p
   motion2.rebuild({ left: 0, top: 80, width: 400, height: 300 }, plane);
   const afterRebuild = createdAnimations.slice(beforeRebuild);
   assert.equal(
-    afterRebuild.some((a) => a.element === stageClip || a.element === stageUnclip || a.element === stageContent),
+    afterRebuild.some((a) => a.element === stageClip || a.element === stageUnclip),
     false,
-    'rebuild while paused must not recreate hidden Stage container/content tracks',
+    'rebuild while paused must not recreate hidden Stage container tracks',
+  );
+  assert.equal(
+    afterRebuild.some((a) => a.element === stageContent),
+    true,
+    'rebuild while paused keeps Stage crossfade content opacity track synchronized',
   );
   assert.equal(
     afterRebuild.some((a) => a.element === mirrorClip),
@@ -2570,7 +2582,7 @@ test('HeroMotion setStageTracksPaused keeps sharedCompletion alive via mirror, p
     'rebuild while paused still rebuilds mirror tracks',
   );
 
-  // Resuming Stage tracks (e.g. route unmounted mid-flight) recreates Stage clip/unclip/content tracks.
+  // Resuming Stage container tracks (e.g. route unmounted mid-flight) recreates Stage clip/unclip tracks.
   const beforeResume = createdAnimations.length;
   motion2.setStageTracksPaused(false);
   const afterResume = createdAnimations.slice(beforeResume);
@@ -2583,11 +2595,6 @@ test('HeroMotion setStageTracksPaused keeps sharedCompletion alive via mirror, p
     afterResume.some((a) => a.element === stageUnclip),
     true,
     'resume recreates Stage unclip track',
-  );
-  assert.equal(
-    afterResume.some((a) => a.element === stageContent),
-    true,
-    'resume recreates Stage content track',
   );
   motion2.dispose();
 });

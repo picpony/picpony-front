@@ -964,10 +964,11 @@ export class HeroMotion {
   }
 
   /**
-   * Pause (cancel) or resume the Stage's own hidden container and content tracks once an adopted
-   * route owns the visible pixels and flyer. Keeps `floatingBack` (still visible until landing)
-   * and the gallery background sink running, and re-binds `sharedCompletion` to the live tracks
-   * (including active mirrors) so cancellation never stalls or prematurely settles the leg.
+   * Pause (cancel) or resume the Stage's own hidden container tracks (clip transform, non-composited
+   * corner `borderRadius`, and counter-transform) once an adopted route owns the visible pixels and
+   * flyer. Keeps `this.content`'s single compositor opacity track, `floatingBack`, and the gallery
+   * background sink synchronized, and re-binds `sharedCompletion` to the live tracks (including
+   * active mirrors) so cancellation never stalls or prematurely settles the leg.
    */
   setStageTracksPaused(paused: boolean) {
     if (this.disposed || this.retired || this.sharedReleased || this.stageTracksPaused === paused) return;
@@ -977,21 +978,10 @@ export class HeroMotion {
       this.sharedRevision += 1;
       settle(this.containerTracks, false);
       this.containerTracks = [];
-      if (this.content) {
-        const kept: AnimationOwner[] = [];
-        const dropped: AnimationOwner[] = [];
-        for (const owner of this.shared) {
-          if (owner.element === this.content) dropped.push(owner);
-          else kept.push(owner);
-        }
-        settle(dropped, false);
-        this.shared = kept;
-      }
       if (!this.sharedCompletion.settled) this.watchSharedCompletion();
       return;
     }
     if (this.sharedCompletion.settled || !this.overlay) return;
-    const resumed: AnimationOwner[] = [];
     if (
       this.containerLeg &&
       this.clip &&
@@ -1005,24 +995,8 @@ export class HeroMotion {
         set,
         this.leg.duration,
       );
-      resumed.push(...this.containerTracks);
+      this.syncToFlight(this.containerTracks);
     }
-    if (this.content && this.choreography !== 'dismiss') {
-      const contentWindow = this.leg.direction === 'forward' ? HERO_CONTENT_FADE.forward : HERO_RETURN_FADE;
-      const track = animateScalar(
-        this.content,
-        fadeTrack(
-          sampleProgress(this.leg.progress, HERO_PROGRESS_SAMPLES),
-          contentWindow,
-          this.leg.direction === 'forward' ? 0 : 1,
-          this.leg.direction === 'forward' ? 1 : 0,
-        ),
-        this.leg.duration,
-      );
-      this.shared.push(track);
-      resumed.push(track);
-    }
-    this.syncToFlight(resumed);
     this.watchSharedCompletion();
   }
 
@@ -1090,17 +1064,9 @@ export class HeroMotion {
   /** Every shared surface's presentation, read before any track is cancelled. */
   private readSharedPoses() {
     const poses = readOverlayPoses(this.overlay, this.floatingBack);
-    let mirrorContentPose: OverlayPose | undefined;
     this.mirrors.forEach((mirror) => {
-      const mirrorPoses = readOverlayPoses(mirror.overlay, mirror.floatingBack);
-      mirrorPoses.forEach((pose, element) => poses.set(element, pose));
-      if (!mirrorContentPose && mirror.content) mirrorContentPose = mirrorPoses.get(mirror.content);
+      readOverlayPoses(mirror.overlay, mirror.floatingBack).forEach((pose, element) => poses.set(element, pose));
     });
-    // While Stage's content track is paused behind an adopted mirror, the mirror carries the
-    // live fade opacity; reflect it onto `this.content` so reversals/rebuilds never flash 1.0.
-    if (this.stageTracksPaused && this.content && mirrorContentPose) {
-      poses.set(this.content, mirrorContentPose);
-    }
     return poses;
   }
 
@@ -1632,7 +1598,7 @@ export class HeroMotion {
       const overlayCtx = this.overlay
         ? {
             overlay: this.overlay,
-            content: pauseStageTracks ? null : this.content,
+            content: this.content,
             floatingBack: this.floatingBack,
             choreography: this.choreography,
             fromCurrent,
