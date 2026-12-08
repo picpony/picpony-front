@@ -70,6 +70,12 @@ interface FollowHeightProps {
 /** The longest the box keeps its height for content that has not settled (`track`). */
 const HOLD_MAX_MS = 1200;
 
+/** Enclosing scroll viewports whose `OverlayScrollbars` ResizeObserver suspends while `height` animates. */
+const FOLLOW_HEIGHT_SCROLLER_SELECTOR =
+  '[data-os-axis], [data-overlayscrollbars-viewport], [data-app-scroll-container], .image-detail-overlay-scroll, .app-scroller';
+const FOLLOW_HEIGHT_RUNNING_ATTR = 'data-follow-height-running';
+const activeFollowHeightCounts = new WeakMap<HTMLElement, number>();
+
 /** Hero flights and picture steps own transitions; skip competing height animations while active. */
 function isHeroHeightSuppressed(): boolean {
   if (isImageHeroTransitionRunning()) return true;
@@ -232,6 +238,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     this.node = node;
   };
   private run: Animation | null = null;
+  private activeScroller: HTMLElement | null = null;
   private pendingAnimation: PendingHeightAnimation | null = null;
   private targetEnd: number | null = null;
   private inner: HTMLDivElement | null = null;
@@ -484,8 +491,34 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     this.animate(entry.node, entry.from, entry.to);
   }
 
+  private acquireScroller(node: HTMLElement) {
+    const scroller =
+      typeof node.closest === 'function' ? node.closest<HTMLElement>(FOLLOW_HEIGHT_SCROLLER_SELECTOR) : null;
+    if (this.activeScroller === scroller) return;
+    if (this.activeScroller) this.releaseScroller();
+    if (!scroller) return;
+    this.activeScroller = scroller;
+    const next = (activeFollowHeightCounts.get(scroller) ?? 0) + 1;
+    activeFollowHeightCounts.set(scroller, next);
+    if (next === 1) scroller.setAttribute(FOLLOW_HEIGHT_RUNNING_ATTR, 'true');
+  }
+
+  private releaseScroller() {
+    const scroller = this.activeScroller;
+    if (!scroller) return;
+    this.activeScroller = null;
+    const remaining = (activeFollowHeightCounts.get(scroller) ?? 1) - 1;
+    if (remaining <= 0) {
+      activeFollowHeightCounts.delete(scroller);
+      scroller.removeAttribute(FOLLOW_HEIGHT_RUNNING_ATTR);
+    } else {
+      activeFollowHeightCounts.set(scroller, remaining);
+    }
+  }
+
   private animate(node: HTMLDivElement, from: number, to: number) {
     node.setAttribute('data-layout-owned', '');
+    this.acquireScroller(node);
     node.style.clipPath = 'inset(-100vmax -100vmax 0 -100vmax)';
     /* `fill: 'both'` holds `to` past animation completion until `release()` clears the inline
        `height: ${from}px` pin and cancels the animation in the same microtask — preventing a
@@ -498,6 +531,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
       if (this.run !== run) return;
       this.run = null;
       this.targetEnd = null;
+      this.releaseScroller();
       node.removeAttribute('data-layout-owned');
       node.style.clipPath = '';
       if (this.props.track) node.style.height = '';
@@ -522,6 +556,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     const run = this.run;
     this.run = null;
     this.targetEnd = null;
+    this.releaseScroller();
     run?.cancel();
     if (this.node) {
       this.node.removeAttribute('data-layout-owned');

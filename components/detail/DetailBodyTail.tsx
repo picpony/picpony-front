@@ -30,7 +30,11 @@ import { playDetailArrival } from '@/components/detail/detailArrival';
 import { apiErrorMessage, isNotFound, isRetryable } from '@/lib/api/errors';
 import { LS_KEYS } from '@/lib/constants';
 import { publishWhenHeroSettled } from '@/lib/hero/publish';
-import { isImageHeroDetailDataPublishable } from '@/lib/hero/runtime';
+import {
+  isImageHeroDetailDataPublishable,
+  isImageHeroStepAnimating,
+  subscribeImageHeroRuntime,
+} from '@/lib/hero/runtime';
 import { useStoredBoolean } from '@/lib/hooks';
 import { prefetchImageComments } from '@/lib/imageComments';
 import { sourceLinksOf } from '@/lib/imageSources';
@@ -162,18 +166,63 @@ const DetailBodyTail = memo(function DetailBodyTail({
   cancelReplyRef,
 }: DetailBodyTailProps) {
   /* Keyed by image id so stepping to a neighbour keeps `bodyTailReady` false on the swap frame
-     without a render-phase `setState` double-render, moving heavy `CommentSection` mounting off
-     `commitSwap`'s synchronous `flushSync` frame. */
+     without a render-phase `setState` double-render, and waits until `isImageHeroStepAnimating()`
+     clears so `CommentSection` mounts cleanly right after `playStepEnter` settles instead of
+     mid-enter. */
   const [bodyTailId, setBodyTailId] = useState<number | null>(() => (deferredBodyReady ? imageId : null));
   const bodyTailReady = deferredBodyReady && bodyTailId === imageId;
   useEffect(() => {
     if (!deferredBodyReady || bodyTailId === imageId) return;
-    let frame = requestAnimationFrame(() => {
+    let cancelled = false;
+    let frame = 0;
+    let unsubRuntime: (() => void) | null = null;
+
+    const cancelFrame = () => {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+    };
+
+    const schedule = () => {
+      if (cancelled || frame) return;
+      if (isImageHeroStepAnimating()) {
+        if (!unsubRuntime) {
+          unsubRuntime = subscribeImageHeroRuntime(() => {
+            if (isImageHeroStepAnimating()) return;
+            unsubRuntime?.();
+            unsubRuntime = null;
+            schedule();
+          });
+        }
+        return;
+      }
       frame = requestAnimationFrame(() => {
-        startTransition(() => setBodyTailId(imageId));
+        frame = 0;
+        if (cancelled) return;
+        if (isImageHeroStepAnimating()) {
+          schedule();
+          return;
+        }
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          if (cancelled) return;
+          if (isImageHeroStepAnimating()) {
+            schedule();
+            return;
+          }
+          startTransition(() => setBodyTailId(imageId));
+        });
       });
-    });
-    return () => cancelAnimationFrame(frame);
+    };
+
+    schedule();
+    return () => {
+      cancelled = true;
+      cancelFrame();
+      unsubRuntime?.();
+      unsubRuntime = null;
+    };
   }, [bodyTailId, deferredBodyReady, imageId]);
 
   /* Load `CommentSection` lazily only once body publication begins; cache at module scope so

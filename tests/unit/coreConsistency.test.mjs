@@ -1719,3 +1719,243 @@ test('passive Stage chrome (DetailBack, DetailHeader, DetailActions) allocates z
   assert.equal(renderedActions.props.inert, true);
   assert.equal(hookCalls, 0, 'zero hooks called across passive Stage chrome');
 });
+
+test('FollowHeight ref-counts data-follow-height-running on its enclosing scroller across overlapping animations and unmount', async () => {
+  const { default: FollowHeight } = load(
+    'components/FollowHeight.tsx',
+    {
+      react: {
+        Component: class {
+          constructor(props) {
+            this.props = props;
+          }
+        },
+      },
+      'react/jsx-runtime': createReactHarness().jsxRuntime,
+      '@/lib/appearance': { motionTier: () => 'standard' },
+      '@/lib/hero/runtime': {
+        getImageHeroRuntime: () => ({ phase: 'detail-idle' }),
+        isImageHeroStepAnimating: () => false,
+        isImageHeroTransitionRunning: () => false,
+      },
+      '@/lib/springTiming': { springTiming: () => ({ duration: 200, easing: 'linear' }) },
+    },
+    { queueMicrotask },
+  );
+
+  const scrollerAttrs = new Map();
+  const scroller = {
+    setAttribute: (k, v) => scrollerAttrs.set(k, String(v)),
+    removeAttribute: (k) => scrollerAttrs.delete(k),
+    getAttribute: (k) => scrollerAttrs.get(k) ?? null,
+  };
+  const resolvers = [];
+  const makeNode = (height) => ({
+    isConnected: true,
+    _height: height,
+    style: { height: '', clipPath: '' },
+    setAttribute() {},
+    removeAttribute() {},
+    closest: () => scroller,
+    querySelector: () => null,
+    getBoundingClientRect() {
+      return { height: this._height };
+    },
+    animate() {
+      let done;
+      const finished = new Promise((resolve) => {
+        done = resolve;
+      });
+      resolvers.push(done);
+      return { finished, cancel() {} };
+    },
+  });
+
+  const a = new FollowHeight({ watch: 'pending', children: null });
+  const b = new FollowHeight({ watch: 'pending', children: null });
+  const nodeA = makeNode(40);
+  const nodeB = makeNode(0);
+  a.setNode(nodeA);
+  b.setNode(nodeB);
+
+  a.props = { watch: 'ready', children: null };
+  b.props = { watch: 'ready', children: null };
+  const snapA = a.getSnapshotBeforeUpdate({ watch: 'pending', children: null });
+  const snapB = b.getSnapshotBeforeUpdate({ watch: 'pending', children: null });
+  nodeA._height = 160;
+  nodeB._height = 90;
+  a.componentDidUpdate({ watch: 'pending', children: null }, null, snapA);
+  b.componentDidUpdate({ watch: 'pending', children: null }, null, snapB);
+  await Promise.resolve();
+
+  assert.equal(scroller.getAttribute('data-follow-height-running'), 'true');
+  assert.equal(resolvers.length, 2);
+
+  // First sibling finishes while second is still running: flag stays active.
+  resolvers[0]();
+  await Promise.resolve();
+  assert.equal(scroller.getAttribute('data-follow-height-running'), 'true');
+
+  // Second sibling unmounts mid-flight: ref count hits 0 and attribute clears cleanly.
+  b.componentWillUnmount();
+  assert.equal(scroller.getAttribute('data-follow-height-running'), null);
+});
+
+test('DetailBack activates on clean touch pointerup, consumes the trailing click, and leaves mouse/keyboard intact', () => {
+  const hooks = createReactHarness();
+  const winListeners = new Map();
+  let now = 1000;
+  const fakeWindow = {
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+  };
+  const { default: DetailBack } = load(
+    'components/DetailBack.tsx',
+    {
+      react: { ...hooks.react, forwardRef: (fn) => fn },
+      'react/jsx-runtime': hooks.jsxRuntime,
+      '@/components/icons/common': { MdArrowBack: 'MdArrowBack' },
+      './IconButton': { default: 'IconButton', iconButtonClasses: () => 'btn-cls' },
+    },
+    { window: fakeWindow, performance: { now: () => now } },
+  );
+
+  let clicks = 0;
+  const renderLive = () => {
+    const outer = DetailBack({ onClick: () => (clicks += 1) }, null);
+    return hooks.render(() => outer.type(outer.props, null));
+  };
+
+  const btn = renderLive();
+  // 1. Clean touch tap (<= 15px, <= 450ms): activates immediately on pointerup.
+  btn.props.onPointerDown({
+    pointerType: 'touch',
+    isPrimary: true,
+    button: 0,
+    pointerId: 7,
+    clientX: 28,
+    clientY: 88,
+    timeStamp: 1000,
+    defaultPrevented: false,
+  });
+  btn.props.onPointerUp({
+    pointerType: 'touch',
+    isPrimary: true,
+    button: 0,
+    pointerId: 7,
+    clientX: 32,
+    clientY: 91,
+    timeStamp: 1060,
+    defaultPrevented: false,
+  });
+  assert.equal(clicks, 1, 'clean touch pointerup triggers Back immediately');
+
+  // Trailing synthetic compatibility click within 400ms is consumed both at window capture and button level.
+  now = 1073;
+  let prevented = false;
+  let stopped = false;
+  let stoppedImmediate = false;
+  for (const listener of [...(winListeners.get('click') ?? [])]) {
+    listener({
+      detail: 1,
+      clientX: 32,
+      clientY: 91,
+      preventDefault: () => (prevented = true),
+      stopPropagation: () => (stopped = true),
+      stopImmediatePropagation: () => (stoppedImmediate = true),
+    });
+  }
+  assert.equal(prevented && stopped && stoppedImmediate, true, 'window capture swallows trailing ghost click');
+  let reactSwallowed = false;
+  btn.props.onClick({
+    detail: 1,
+    preventDefault: () => (reactSwallowed = true),
+    stopPropagation: () => {},
+  });
+  assert.equal(reactSwallowed, true, 'button onClick swallows duplicate trailing click');
+  assert.equal(clicks, 1, 'trailing click never double-fires Back');
+
+  // 2. Keyboard activation (`detail === 0`) is never swallowed.
+  btn.props.onClick({ detail: 0, preventDefault() {}, stopPropagation() {} });
+  assert.equal(clicks, 2, 'keyboard Enter/Space still triggers Back');
+
+  // 3. Mouse pointerup never triggers early; mouse click fires normally.
+  now = 2000;
+  btn.props.onPointerDown({
+    pointerType: 'mouse',
+    isPrimary: true,
+    button: 0,
+    pointerId: 1,
+    clientX: 28,
+    clientY: 88,
+    timeStamp: 2000,
+    defaultPrevented: false,
+  });
+  btn.props.onPointerUp({
+    pointerType: 'mouse',
+    isPrimary: true,
+    button: 0,
+    pointerId: 1,
+    clientX: 28,
+    clientY: 88,
+    timeStamp: 2040,
+    defaultPrevented: false,
+  });
+  assert.equal(clicks, 2, 'mouse pointerup does not double-activate');
+  btn.props.onClick({ detail: 1, preventDefault() {}, stopPropagation() {} });
+  assert.equal(clicks, 3, 'mouse click activates normally');
+
+  // 4. Touch drag (> 15px) or long press (> 450ms) never activates on pointerup.
+  btn.props.onPointerDown({
+    pointerType: 'touch',
+    isPrimary: true,
+    button: 0,
+    pointerId: 8,
+    clientX: 28,
+    clientY: 88,
+    timeStamp: 3000,
+    defaultPrevented: false,
+  });
+  btn.props.onPointerMove({ pointerId: 8, clientX: 50, clientY: 88 });
+  btn.props.onPointerUp({
+    pointerType: 'touch',
+    isPrimary: true,
+    button: 0,
+    pointerId: 8,
+    clientX: 50,
+    clientY: 88,
+    timeStamp: 3080,
+    defaultPrevented: false,
+  });
+  assert.equal(clicks, 3, 'drifted touch (>15px) does not activate');
+
+  btn.props.onPointerDown({
+    pointerType: 'touch',
+    isPrimary: true,
+    button: 0,
+    pointerId: 9,
+    clientX: 28,
+    clientY: 88,
+    timeStamp: 4000,
+    defaultPrevented: false,
+  });
+  btn.props.onPointerUp({
+    pointerType: 'touch',
+    isPrimary: true,
+    button: 0,
+    pointerId: 9,
+    clientX: 28,
+    clientY: 88,
+    timeStamp: 4520,
+    defaultPrevented: false,
+  });
+  assert.equal(clicks, 3, 'long press (>450ms) yields to tooltip instead of activating Back');
+  hooks.dispose();
+});

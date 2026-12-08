@@ -1,12 +1,83 @@
 'use client';
 
-import { forwardRef, type ButtonHTMLAttributes } from 'react';
+import {
+  forwardRef,
+  useRef,
+  type ButtonHTMLAttributes,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { MdArrowBack } from '@/components/icons/common';
 import IconButton, { iconButtonClasses } from './IconButton';
 
 type DetailBackProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   passive?: boolean;
 };
+
+/**
+ * Clean touch tap tolerance matching `lib/useHero.ts`, strictly under `Tooltip`'s 500ms long-press
+ * threshold so a long press on touch still shows the tooltip instead of navigating back.
+ */
+const TAP_SLOP_PX = 15;
+const TAP_MAX_HOLD_MS = 450;
+const TOUCH_CLICK_SWALLOW_MS = 400;
+
+function nowMs(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+function eventTimestamp(event: Pick<ReactPointerEvent<HTMLButtonElement>, 'timeStamp'>): number {
+  return typeof event.timeStamp === 'number' && event.timeStamp > 0 ? event.timeStamp : nowMs();
+}
+
+let cancelPendingClickSwallow: (() => void) | null = null;
+
+/**
+ * Consume the trailing synthetic compatibility `click` after a clean touch `pointerup` already
+ * triggered Back (~12ms faster on mobile WebView). Capturing on `window` prevents the delayed
+ * compatibility click from ghost-clicking content underneath if Back immediately seals or
+ * unmounts the overlay; cleared on the first matching click, any fresh `pointerdown`, or 400ms.
+ */
+function swallowTrailingTouchClick(x: number, y: number) {
+  cancelPendingClickSwallow?.();
+  cancelPendingClickSwallow = null;
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+
+  let active = true;
+  let timer: number | null = null;
+
+  const stop = () => {
+    if (!active) return;
+    active = false;
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+    window.removeEventListener('click', onClick, true);
+    window.removeEventListener('pointerdown', onNextPointerDown, true);
+    if (cancelPendingClickSwallow === stop) cancelPendingClickSwallow = null;
+  };
+
+  const onClick = (event: MouseEvent) => {
+    if (!active) return;
+    // Preserve keyboard Enter/Space and programmatic `.click()` (`detail === 0`).
+    if (event.detail === 0) return;
+    if (Math.hypot(event.clientX - x, event.clientY - y) > TAP_SLOP_PX) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    stop();
+  };
+
+  const onNextPointerDown = () => {
+    stop();
+  };
+
+  timer = window.setTimeout(stop, TOUCH_CLICK_SWALLOW_MS);
+  window.addEventListener('click', onClick, { capture: true });
+  window.addEventListener('pointerdown', onNextPointerDown, { capture: true, passive: true });
+  cancelPendingClickSwallow = stop;
+}
 
 /**
  * Back affordance for the image detail view, and the app's one pinned back control.
@@ -41,6 +112,134 @@ type DetailBackProps = ButtonHTMLAttributes<HTMLButtonElement> & {
  * the handoff, focus fell to `<body>` (R10-016). The press's default is what
  * moves focus, so the copy cancels it and keeps the click.
  */
+const DetailBackLive = forwardRef<HTMLButtonElement, Omit<DetailBackProps, 'passive'>>(function DetailBackLive(
+  {
+    type = 'button',
+    className = '',
+    title = '返回图片列表（Esc）',
+    tabIndex,
+    disabled,
+    onClick,
+    onMouseDown,
+    onPointerDown,
+    onPointerMove,
+    onPointerUp,
+    onPointerCancel,
+    'aria-label': ariaLabel = '返回图片列表',
+    'aria-hidden': ariaHidden,
+    ...props
+  },
+  ref,
+) {
+  const tapRef = useRef<{ pointerId: number; x: number; y: number; at: number } | null>(null);
+  const touchActivatedAtRef = useRef(-Infinity);
+  const isDisabled = Boolean(disabled) || props['aria-disabled'] === true || props['aria-disabled'] === 'true';
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    onPointerDown?.(event);
+    if (
+      !event.defaultPrevented &&
+      !isDisabled &&
+      typeof onClick === 'function' &&
+      event.pointerType === 'touch' &&
+      event.isPrimary &&
+      event.button === 0 &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.shiftKey &&
+      !event.altKey
+    ) {
+      tapRef.current = {
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        at: eventTimestamp(event),
+      };
+    } else {
+      tapRef.current = null;
+    }
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    onPointerMove?.(event);
+    const tap = tapRef.current;
+    if (
+      tap &&
+      tap.pointerId === event.pointerId &&
+      Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > TAP_SLOP_PX
+    ) {
+      tapRef.current = null;
+    }
+  };
+
+  const handlePointerCancel = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    onPointerCancel?.(event);
+    if (tapRef.current?.pointerId === event.pointerId) {
+      tapRef.current = null;
+    }
+  };
+
+  const handlePointerUp = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    onPointerUp?.(event);
+    const tap = tapRef.current;
+    tapRef.current = null;
+    if (
+      tap &&
+      tap.pointerId === event.pointerId &&
+      event.pointerType === 'touch' &&
+      event.isPrimary &&
+      event.button === 0 &&
+      !event.defaultPrevented &&
+      !isDisabled &&
+      typeof onClick === 'function' &&
+      eventTimestamp(event) - tap.at <= TAP_MAX_HOLD_MS &&
+      Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= TAP_SLOP_PX
+    ) {
+      touchActivatedAtRef.current = nowMs();
+      swallowTrailingTouchClick(event.clientX, event.clientY);
+      onClick(event);
+    }
+  };
+
+  const handleClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (event.detail !== 0 && nowMs() - touchActivatedAtRef.current < TOUCH_CLICK_SWALLOW_MS) {
+      touchActivatedAtRef.current = -Infinity;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    onClick?.(event);
+  };
+
+  return (
+    <IconButton
+      ref={ref}
+      type={type}
+      disabled={disabled}
+      {...props}
+      onClick={handleClick}
+      onMouseDown={onMouseDown}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+      /* Deliberately no `shape`: the 12dp corner is a *state* here and the `quiet` variant owns
+         it. Naming one at this call site would also suppress the resting disc — the call site's
+         corner outranks the shape axis (`HAS_RADIUS`), which is not what a morph wants. */
+      variant="quiet"
+      size="md"
+      icon={<MdArrowBack aria-hidden="true" />}
+      title={title}
+      tabIndex={tabIndex}
+      aria-label={ariaLabel}
+      aria-hidden={ariaHidden}
+      // Live keeps `inner` so `IconButton`'s 48px `touch-target` pseudo-element is never clipped.
+      data-ripple="inner"
+      className={className}
+    />
+  );
+});
+
 const DetailBack = forwardRef<HTMLButtonElement, DetailBackProps>(function DetailBack(
   {
     passive = false,
@@ -79,24 +278,16 @@ const DetailBack = forwardRef<HTMLButtonElement, DetailBackProps>(function Detai
   }
 
   return (
-    <IconButton
+    <DetailBackLive
       ref={ref}
       type={type}
-      {...props}
-      onMouseDown={onMouseDown}
-      /* Deliberately no `shape`: the 12dp corner is a *state* here and the `quiet` variant owns
-         it. Naming one at this call site would also suppress the resting disc — the call site's
-         corner outranks the shape axis (`HAS_RADIUS`), which is not what a morph wants. */
-      variant="quiet"
-      size="md"
-      icon={<MdArrowBack aria-hidden="true" />}
+      className={className}
       title={title}
       tabIndex={tabIndex}
+      onMouseDown={onMouseDown}
       aria-label={ariaLabel}
       aria-hidden={ariaHidden}
-      // Live keeps `inner` so `IconButton`'s 48px `touch-target` pseudo-element is never clipped.
-      data-ripple="inner"
-      className={className}
+      {...props}
     />
   );
 });

@@ -23,7 +23,7 @@
  */
 
 import { motionTier, type MotionTier } from '@/lib/appearance';
-import { getImageHeroRuntime, subscribeImageHeroRuntime } from '@/lib/hero/runtime';
+import { getImageHeroRuntime, isImageHeroStepAnimating, subscribeImageHeroRuntime } from '@/lib/hero/runtime';
 import { insideConcealedPane } from '@/lib/tabPaneVisibility';
 
 export const LOADING_SHAPE_COUNT = 7;
@@ -501,10 +501,12 @@ let unsubHeroRuntime: (() => void) | null = null;
 let visibilityBound = false;
 
 /**
- * Pause SVG morphing during Hero transitions and pull-to-dismiss gestures so mutating
- * `<path d="...">` never forces per-frame SVG Layout/Paint across active Hero overlays.
+ * Pause SVG morphing during Hero transitions, pull-to-dismiss gestures, and in-place detail
+ * steps so mutating `<path d="...">` never forces per-frame SVG Layout/Paint across active
+ * Hero overlays.
  */
 function isHeroTransitionOrPullActive(): boolean {
+  if (isImageHeroStepAnimating()) return true;
   const phase = getImageHeroRuntime().phase;
   if (phase !== 'gallery-idle' && phase !== 'detail-idle') return true;
   if (typeof document !== 'undefined') {

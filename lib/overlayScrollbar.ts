@@ -322,10 +322,11 @@ export function buildScrollbarOptions(
 
 const SKIP_OBSERVE_SELECTOR =
   '[data-image-hero-gallery-anchor],[data-image-hero-route-anchor],[data-image-hero-stage-anchor],[data-image-hero-close-shield]';
+const FOLLOW_HEIGHT_ATTR = 'data-follow-height-running';
 
 /**
- * Bounded idle deadline for attaching a deferred scrollbar after Hero settles to idle so
- * OverlayScrollbars initialization stays off the very first settle frame. Matches
+ * Bounded idle deadline for attaching a deferred scrollbar or resuming a dirtied geometry sync
+ * after Hero or FollowHeight settles so work stays off the settle frame. Matches
  * `IDLE_TIMEOUT_MS` in `lib/hero/publish.ts` and falls back to `setTimeout` via `runWhenIdle`
  * on browsers without `requestIdleCallback` (Safari 16.4).
  */
@@ -334,6 +335,10 @@ const POST_HERO_ATTACH_IDLE_MS = 240;
 function findDetailOverlay(viewport?: HTMLElement | null): HTMLElement | null {
   if (!viewport || typeof viewport.closest !== 'function') return null;
   return viewport.closest<HTMLElement>('[data-image-detail-overlay]');
+}
+
+function isFollowHeightBusy(viewport?: HTMLElement | null): boolean {
+  return Boolean(viewport && typeof viewport.hasAttribute === 'function' && viewport.hasAttribute(FOLLOW_HEIGHT_ATTR));
 }
 
 function isPullOrStepBusy(viewport?: HTMLElement | null): boolean {
@@ -345,6 +350,42 @@ function isPullOrStepBusy(viewport?: HTMLElement | null): boolean {
     }
   }
   if (viewport && typeof viewport.closest === 'function' && viewport.closest('[data-image-hero-pulling]')) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Scope pull-to-dismiss and detail-step observer pausing to the scroller that actually owns
+ * the gesture so unrelated scrollbars (`#app-main`, `#app-sidebar`, modals) never pause or
+ * run post-gesture resume work during a detail overlay pull or step.
+ */
+function isViewportPullOrStepBusy(viewport: HTMLElement): boolean {
+  const overlay = findDetailOverlay(viewport);
+  if (overlay) {
+    if (isImageHeroStepAnimating()) return true;
+    if (
+      (typeof overlay.hasAttribute === 'function' && overlay.hasAttribute('data-image-hero-pulling')) ||
+      (typeof viewport.closest === 'function' && Boolean(viewport.closest('[data-image-hero-pulling]')))
+    ) {
+      return true;
+    }
+    if (typeof document !== 'undefined') {
+      const root = document.documentElement;
+      if (typeof root?.hasAttribute === 'function' && root.hasAttribute('data-image-hero-dismiss-gesture')) {
+        return true;
+      }
+    }
+    return false;
+  }
+  // Direct `/pic/:id` page mode has no overlay; only `#app-main` hosts its in-place step.
+  if (
+    isImageHeroStepAnimating() &&
+    viewport.id === 'app-main' &&
+    (typeof document === 'undefined' ||
+      typeof document.querySelector !== 'function' ||
+      !document.querySelector('[data-image-detail-overlay]'))
+  ) {
     return true;
   }
   return false;
@@ -395,7 +436,9 @@ function subscribeMotionSettle(viewport: HTMLElement | null, isBusy: () => boole
   unsubStage = subscribeImageHeroStage === subscribeImageHeroRuntime ? null : subscribeImageHeroStage(check);
   if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
     observer = new MutationObserver(check);
-    if (viewport) observer.observe(viewport, { attributes: true, attributeFilter: ['data-axis-running'] });
+    if (viewport) {
+      observer.observe(viewport, { attributes: true, attributeFilter: ['data-axis-running', FOLLOW_HEIGHT_ATTR] });
+    }
     const overlay = findDetailOverlay(viewport);
     if (overlay) observer.observe(overlay, { attributes: true, attributeFilter: ['data-image-hero-pulling'] });
     if (document.documentElement) {
@@ -409,27 +452,31 @@ function subscribeMotionSettle(viewport: HTMLElement | null, isBusy: () => boole
   return stop;
 }
 
-function subscribePullOrStepActivity(viewport: HTMLElement, onChange: () => void): () => void {
+function subscribePauseActivity(viewport: HTMLElement, onChange: () => void): () => void {
   let active = true;
   const check = () => {
     if (active) onChange();
   };
-  const unsubRuntime = subscribeImageHeroRuntime(check);
+  const overlay = findDetailOverlay(viewport);
+  const watchStepRuntime = overlay !== null || viewport.id === 'app-main';
+  const unsubRuntime = watchStepRuntime ? subscribeImageHeroRuntime(check) : null;
   let observer: MutationObserver | null = null;
   if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
     observer = new MutationObserver(check);
-    const overlay = findDetailOverlay(viewport);
-    if (overlay) observer.observe(overlay, { attributes: true, attributeFilter: ['data-image-hero-pulling'] });
-    if (document.documentElement) {
-      observer.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['data-image-hero-dismiss-gesture'],
-      });
+    observer.observe(viewport, { attributes: true, attributeFilter: [FOLLOW_HEIGHT_ATTR] });
+    if (overlay) {
+      observer.observe(overlay, { attributes: true, attributeFilter: ['data-image-hero-pulling'] });
+      if (document.documentElement) {
+        observer.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ['data-image-hero-dismiss-gesture'],
+        });
+      }
     }
   }
   return () => {
     active = false;
-    unsubRuntime();
+    unsubRuntime?.();
     observer?.disconnect();
     observer = null;
   };
@@ -466,8 +513,26 @@ function observeDirectChildren(viewport: HTMLElement, onResize: () => void, isBu
     return { pause: NOOP, resume: NOOP, disconnect: NOOP };
   }
   let paused = false;
-  const resize = new ResizeObserver(() => {
+  const lastSizes = new WeakMap<Element, { width: number; height: number }>();
+  const resize = new ResizeObserver((entries) => {
     if (paused) return;
+    const list = entries ?? [];
+    let changed = list.length === 0;
+    for (const entry of list) {
+      const box = entry.borderBoxSize?.[0];
+      const width = box ? box.inlineSize : entry.contentRect?.width;
+      const height = box ? box.blockSize : entry.contentRect?.height;
+      if (typeof width !== 'number' || typeof height !== 'number') {
+        changed = true;
+        continue;
+      }
+      const prev = lastSizes.get(entry.target);
+      if (!prev || Math.abs(prev.width - width) >= 0.5 || Math.abs(prev.height - height) >= 0.5) {
+        lastSizes.set(entry.target, { width, height });
+        changed = true;
+      }
+    }
+    if (!changed) return;
     onResize();
   });
   const syncChildren = () => {
@@ -544,14 +609,16 @@ export function mountSlottedScrollbar(
   let pendingOptions = false;
   let pendingSync = false;
   let paused = false;
+  let pausedForFollowHeight = false;
 
   const ignoreMutations = axis === 'y' && viewport.tagName !== 'P' && !viewport.isContentEditable;
 
   const isTransitionBusy = () =>
-    (typeof viewport.hasAttribute === 'function' && viewport.hasAttribute('data-axis-running')) ||
+    (typeof viewport.hasAttribute === 'function' &&
+      (viewport.hasAttribute('data-axis-running') || viewport.hasAttribute(FOLLOW_HEIGHT_ATTR))) ||
     isHeroScrollbarBusy(viewport);
 
-  const scheduleAttachResume = () => {
+  const scheduleIdleResume = () => {
     if (disposed || cancelResumeIdle) return;
     cancelResumeIdle = runWhenIdle(() => {
       cancelResumeIdle = null;
@@ -564,8 +631,8 @@ export function mountSlottedScrollbar(
     cancelMotionWait = subscribeMotionSettle(viewport, isTransitionBusy, () => {
       cancelMotionWait = null;
       if (disposed) return;
-      if (pendingAttach && !instance) scheduleAttachResume();
-      else scheduleFlush();
+      if (pendingAttach && !instance) scheduleIdleResume();
+      else if (pendingSync || pendingOptions) scheduleIdleResume();
     });
   };
 
@@ -576,6 +643,9 @@ export function mountSlottedScrollbar(
       waitForMotionSettle();
       return;
     }
+    pendingSync = false;
+    cancelResumeIdle?.();
+    cancelResumeIdle = null;
     syncScrollbarGeometry(viewport, instance, axis);
   };
 
@@ -595,11 +665,6 @@ export function mountSlottedScrollbar(
     if (pendingOptions && instance && !instance.state().destroyed) {
       pendingOptions = false;
       instance.options(buildScrollbarOptions(axis, autoHide, ignoreMutations, autoHideSuspend));
-    }
-    if (instance && !instance.state().destroyed && typeof instance.sleep === 'function' && instance.state().sleeping) {
-      pendingSync = false;
-      const live = instance;
-      runForcedWithPreservedAutoHide(live, () => live.sleep(false));
     }
     if (pendingSync && instance && !instance.state().destroyed) {
       pendingSync = false;
@@ -630,32 +695,38 @@ export function mountSlottedScrollbar(
       waitForMotionSettle();
       return;
     }
+    if (cancelResumeIdle) return;
     scheduleFlush();
   };
 
   const syncPauseState = () => {
     if (disposed || !instance || instance.state().destroyed) return;
-    const busyNow = isPullOrStepBusy(viewport);
+    const followHeightBusy = isFollowHeightBusy(viewport);
+    const busyNow = isViewportPullOrStepBusy(viewport) || followHeightBusy;
     if (busyNow) {
+      if (followHeightBusy) pausedForFollowHeight = true;
       if (!paused) {
         paused = true;
         if (frame) {
           cancelAnimationFrame(frame);
           frame = 0;
         }
+        cancelResumeIdle?.();
+        cancelResumeIdle = null;
         cancelChildResize?.pause();
-        if (typeof instance.sleep === 'function' && !instance.state().sleeping) {
-          instance.sleep(true);
-        }
       }
       return;
     }
     if (paused) {
       paused = false;
-      pendingSync = true;
+      const shouldSync = pendingSync || pausedForFollowHeight;
+      pausedForFollowHeight = false;
+      if (shouldSync) pendingSync = true;
       cancelChildResize?.resume();
-      if (isTransitionBusy()) waitForMotionSettle();
-      else scheduleFlush();
+      if (shouldSync) {
+        if (isTransitionBusy()) waitForMotionSettle();
+        else scheduleIdleResume();
+      }
     }
   };
 
@@ -716,7 +787,7 @@ export function mountSlottedScrollbar(
       cancelChildResize = observeDirectChildren(viewport, scheduleUpdate, isTransitionBusy);
     }
     cancelPauseWatch?.();
-    cancelPauseWatch = subscribePullOrStepActivity(viewport, syncPauseState);
+    cancelPauseWatch = subscribePauseActivity(viewport, syncPauseState);
     syncPauseState();
     mediaQuery?.addEventListener?.('change', onMediaChange);
   };
@@ -776,6 +847,7 @@ export function mountSlottedScrollbar(
       cancelPauseWatch?.();
       cancelPauseWatch = null;
       paused = false;
+      pausedForFollowHeight = false;
       if (frame) {
         cancelAnimationFrame(frame);
         frame = 0;

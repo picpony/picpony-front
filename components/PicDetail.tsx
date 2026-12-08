@@ -315,20 +315,11 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
 
   const [revealedHeroSeedAt, setRevealedHeroSeedAt] = useState<number | null>(null);
   const [finalReadyId, setFinalReadyId] = useState<number | null>(null);
-  // Publish tag values after the flight; actions and the regular tag heading appear immediately.
+  // Publish tag values after the flight (or on the next frame after an in-place step swap);
+  // actions and the regular `标签` heading frame stay mounted and stable throughout.
   const [deferredBodyId, setDeferredBodyId] = useState<number | null>(() =>
     heroSeed || (presentation === 'overlay' && opensFromDetailOrigin(imageId)) ? null : imageId,
   );
-  /* Stepping to a neighbour with a cached/full row while already settled (`deferredBodyId !== null`)
-     keeps `deferredBodyReady` continuously true, avoiding a skeleton shimmer mount/unmount flash
-     inside `commitSwap`. Opening flights start with `deferredBodyId === null` and wait for settle. */
-  const steppedWhileSettled =
-    deferredBodyId !== null &&
-    deferredBodyId !== imageId &&
-    record !== null &&
-    isImageHeroDetailDataPublishable(imageId) &&
-    isImageHeroDetailBodyPublishable();
-  if (steppedWhileSettled) setDeferredBodyId(imageId);
 
   /* Keyed by image id, like `finalReadyId`: the route is reused across detail↔detail
      navigations, so a per-image answer must not outlive its image. */
@@ -344,7 +335,11 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     heroSeed?.image.id === imageId && heroSeed.createdAt !== revealedHeroSeedAt && !previewFailed,
   );
   const finalReady = finalReadyId === imageId;
-  const deferredBodyReady = deferredBodyId === imageId || steppedWhileSettled;
+  const deferredBodyReady = deferredBodyId === imageId;
+  /* Once the viewer has settled past an opening flight (`deferredBodyId !== null`), keep
+     `DetailActionsBar`'s favourites index subscribed across in-place steps while `<TagList>`
+     chips still defer past `commitSwap`'s synchronous `flushSync`. */
+  const actionsBodyReady = deferredBodyId !== null;
 
   /* What the screen is: the picture, a picture that does not exist, a read that failed, or the
      read still on its way. A deleted picture is not an outage — it gets no 重试. */
@@ -520,23 +515,48 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     return () => window.removeEventListener('online', retryRecord);
   }, [recordFailedRetryably, retryRecord]);
 
-  // Only values and rich content wait for the flight. Fixed chrome stays visible throughout;
-  // see docs/hero.md#data-and-handoff. A transition lets fresh input preempt tag layout.
+  // Only values and rich content wait for the flight. On an in-place step from an already-settled
+  // picture, defer tag publication by one frame so `commitSwap`'s synchronous `flushSync` never
+  // mounts 24 `<TagList>` chips while header, media, actions and the `标签` heading stay stable.
+  // Fixed chrome stays visible throughout; see docs/hero.md#data-and-handoff.
   useEffect(() => {
     if (deferredBodyId === imageId) return;
-    return publishWhenHeroSettled(
-      () => {
+    let cancelSettle: (() => void) | null = null;
+    const armSettle = () => {
+      if (cancelSettle) return;
+      cancelSettle = publishWhenHeroSettled(
+        () => {
+          heroProbeMark('hx:t:body-publish');
+          startTransition(() => setDeferredBodyId(imageId));
+        },
+        {
+          idle: false,
+          canPublish: () => {
+            if (!isImageHeroDetailDataPublishable(imageId)) return false;
+            return isImageHeroDetailBodyPublishable();
+          },
+        },
+      );
+    };
+    if (deferredBodyId !== null && isImageHeroDetailDataPublishable(imageId) && isImageHeroDetailBodyPublishable()) {
+      let frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (!isImageHeroDetailDataPublishable(imageId) || !isImageHeroDetailBodyPublishable()) {
+          armSettle();
+          return;
+        }
         heroProbeMark('hx:t:body-publish');
         startTransition(() => setDeferredBodyId(imageId));
-      },
-      {
-        idle: false,
-        canPublish: () => {
-          if (!isImageHeroDetailDataPublishable(imageId)) return false;
-          return isImageHeroDetailBodyPublishable();
-        },
-      },
-    );
+      });
+      return () => {
+        if (frame) cancelAnimationFrame(frame);
+        cancelSettle?.();
+      };
+    }
+    armSettle();
+    return () => {
+      cancelSettle?.();
+    };
   }, [deferredBodyId, imageId]);
 
   // ---- Lightbox & gated warmup ----
@@ -1047,9 +1067,8 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     >
       <div className="image-detail-shell flex flex-col rounded-md bg-transparent">
         {/* Title and measurements. The back affordance is `renderDetailShell`'s, both
-            presentations — an inline copy would be a second one. */}
+            presentations — an inline copy would be a second one. Updated in place across steps. */}
         <DetailHeader
-          key={image.id}
           image={image}
           layout={presentation}
           pending={recordPending}
@@ -1142,7 +1161,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                 image={image}
                 record={record}
                 recordPending={recordPending}
-                deferredBodyReady={deferredBodyReady}
+                deferredBodyReady={actionsBodyReady}
                 downloading={downloadingId === image.id}
                 canTranslate={canTranslate}
                 translationShown={imageTranslation.shown}

@@ -290,6 +290,24 @@ test('shared clock suspends and wakes cleanly across concealed panes, inert/hidd
     heroRuntime.publishImageHeroRuntime(heroRuntime.INITIAL_HERO_RUNTIME);
     assert.equal(indicator.getLoadingIndicatorStats().running, true, 'gallery-idle resumes rAF');
 
+    // In-place detail step animation (`isImageHeroStepAnimating`) pauses rAF immediately and resumes in phase.
+    const transformBeforeStep = groupEl2.getAttribute('transform');
+    heroRuntime.setImageHeroStepAnimating(true);
+    assert.deepEqual(indicator.getLoadingIndicatorStats(), {
+      subscribers: 1,
+      active: 0,
+      running: false,
+    });
+    assert.equal(rafCallbacks.size, 0, 'detail step animation pauses LoadingIndicator rAF immediately');
+    now = 3950;
+    heroRuntime.setImageHeroStepAnimating(false);
+    assert.equal(indicator.getLoadingIndicatorStats().running, true, 'step settle resumes rAF');
+    assert.equal(
+      groupEl2.getAttribute('transform'),
+      transformBeforeStep,
+      'resumes smoothly in phase after detail step',
+    );
+
     // Stage-only armOpen -> disarmOpen (phase stays gallery-idle; only stageListeners fire)
     // must never pause or strand LoadingIndicator.
     heroRuntime.publishImageHeroRuntime({
