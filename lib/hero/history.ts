@@ -263,6 +263,8 @@ class HeroHistoryDriver {
   private initialized = false;
   private listener: ((navigation: HeroHistoryNavigation) => void) | null = null;
   private position: HistoryPosition = 'unknown';
+  private lastToken: string | null = null;
+  private lastFullHref = '';
   private records = new Map<string, HeroHistoryRecord>();
   private waiters = new Set<PopWaiter>();
   /** Traversals that timed out but may still arrive. */
@@ -276,12 +278,33 @@ class HeroHistoryDriver {
   /** True while `handlePopState` is notifying its listener ahead of Next.js's `onPopState`. */
   private dispatchingPopState = false;
 
+  private syncCursor(position: HistoryPosition, token: string | null) {
+    this.position = position;
+    this.lastToken = token;
+    this.lastFullHref = typeof window !== 'undefined' ? window.location.href : '';
+  }
+
+  /** Keep cursor synchronized after non-Hero client navigations so stale tokens never match a later pop. */
+  noteObservedLocation() {
+    if (typeof window === 'undefined') return;
+    const marker = this.currentMarker();
+    this.lastFullHref = window.location.href;
+    if (!marker) {
+      this.lastToken = null;
+      if (this.position !== 'provisional') this.position = 'background';
+    } else {
+      this.lastToken = marker.token;
+      this.position = marker.role;
+    }
+  }
+
   initialize(listener: (navigation: HeroHistoryNavigation) => void) {
     this.listener = listener;
     if (!this.initialized) {
       this.initialized = true;
       registerPriorityPopState(this.handlePopState);
-      this.position = positionOf(window.history.state);
+      const initial = markerOf(window.history.state);
+      this.syncCursor(positionOf(window.history.state), initial?.token ?? null);
       // Layer entries are pushed only between this queue's transactions.
       setHistoryLayerGate(() => this.isStableForWrite());
     }
@@ -387,7 +410,7 @@ class HeroHistoryDriver {
     }
     this.records.set(record.token, record);
     this.provisionalTokens.add(record.token);
-    this.position = 'provisional';
+    this.syncCursor('provisional', record.token);
     this.trimRecords(record.token);
     return true;
   }
@@ -408,7 +431,7 @@ class HeroHistoryDriver {
     if (!this.isGuard(record)) return false;
     this.records.set(record.token, record);
     this.provisionalTokens.delete(record.token);
-    this.position = 'guard';
+    this.syncCursor('guard', record.token);
     this.trimRecords(record.token);
     return true;
   }
@@ -424,7 +447,7 @@ class HeroHistoryDriver {
         !marker && this.position === 'provisional' && this.provisionalTokens.has(record.token);
 
       if (currentHref === expectedHref && !marker && !ownsUnmarkedProvisional) {
-        this.position = 'background';
+        this.syncCursor('background', null);
         return true;
       }
       if (this.hasLateTraversal()) return false;
@@ -451,7 +474,7 @@ class HeroHistoryDriver {
         record.token,
       );
       const landed = current() && confirmed && !this.currentMarker() && currentHeroHref() === expectedHref;
-      if (landed) this.position = 'background';
+      if (landed) this.syncCursor('background', null);
       return landed;
     });
   }
@@ -466,13 +489,13 @@ class HeroHistoryDriver {
       if (!current()) return false;
       const expected = normalizeHref(`${background.pathname}${background.search}`);
       if (currentHeroHref() === expected) {
-        this.position = 'background';
+        this.syncCursor('background', null);
         return true;
       }
       if (this.hasLateTraversal() || this.currentMarker()) return false;
       const confirmed = await this.goAndConfirm(-1, (marker, href) => !marker && href === expected, ownerToken);
       const landed = current() && confirmed && !this.currentMarker() && currentHeroHref() === expected;
-      if (landed) this.position = 'background';
+      if (landed) this.syncCursor('background', null);
       return landed;
     });
   }
@@ -482,12 +505,12 @@ class HeroHistoryDriver {
     return this.enqueue(false, async () => {
       const expected = normalizeHref(`${record.background.pathname}${record.background.search}`);
       if (currentHeroHref() === expected && !this.currentMarker()) {
-        this.position = 'background';
+        this.syncCursor('background', null);
         return true;
       }
       if (this.hasLateTraversal() || this.currentMarker()) return false;
       const confirmed = await this.goAndConfirm(1, (marker, href) => !marker && href === expected, record.token);
-      if (confirmed) this.position = 'background';
+      if (confirmed) this.syncCursor('background', null);
       return confirmed;
     });
   }
@@ -523,14 +546,14 @@ class HeroHistoryDriver {
       }
       if (!marker || marker.token !== record.token) return false;
       if (marker.role === 'guard') {
-        this.position = 'guard';
+        this.syncCursor('guard', record.token);
         return true;
       }
       if (marker.role !== 'base') return false;
 
       if (await this.goAndConfirm(1, (next) => next?.token === record.token && next.role === 'guard', record.token)) {
         if (!current() || !this.isGuard(record)) return false;
-        this.position = 'guard';
+        this.syncCursor('guard', record.token);
         return true;
       }
 
@@ -548,7 +571,7 @@ class HeroHistoryDriver {
         return false;
       }
       if (!this.isGuard(record)) return false;
-      this.position = 'guard';
+      this.syncCursor('guard', record.token);
       return true;
     });
   }
@@ -599,7 +622,7 @@ class HeroHistoryDriver {
       ) {
         return null;
       }
-      this.position = 'base';
+      this.syncCursor('base', record.token);
       const updated: HeroHistoryRecord = {
         ...record,
         imageId: next.imageId,
@@ -614,7 +637,7 @@ class HeroHistoryDriver {
       }
       if (!this.isGuard(updated)) return null;
       this.records.set(updated.token, updated);
-      this.position = 'guard';
+      this.syncCursor('guard', updated.token);
       this.trimRecords(updated.token);
       return updated;
     });
@@ -654,7 +677,7 @@ class HeroHistoryDriver {
     const marker = this.currentMarker();
     const href = currentHeroHref();
     this.consumeLateTraversal(marker, href);
-    this.position = positionOf(window.history.state);
+    this.syncCursor(positionOf(window.history.state), marker?.token ?? null);
     return { marker, position: this.position, href, stable: this.isStableForWrite() };
   }
 
@@ -772,9 +795,12 @@ class HeroHistoryDriver {
     if (consumeHistoryLayerPop(event)) return;
     this.popSerial += 1;
     const previous = this.position;
+    const previousToken = this.lastToken;
+    const previousFullHref = this.lastFullHref;
     const marker = markerOf(event.state);
     const href = currentHeroHref();
-    this.position = positionOf(event.state);
+    const fullHref = typeof window !== 'undefined' ? window.location.href : '';
+    this.syncCursor(positionOf(event.state), marker?.token ?? null);
 
     const late = this.consumeLateTraversal(marker, href);
     let programmatic = late.matched;
@@ -788,6 +814,21 @@ class HeroHistoryDriver {
     }
 
     const record = marker ? this.recordForToken(marker.token) : null;
+    /* A pop between a live detail's `guard` and `base` keeps the exact same URL, hash, and Next.js
+       App Router tree (`stateWithMarker` copied `base`'s `__NA` and tree onto `guard`). Stop
+       propagation ahead of Next.js's `onPopState` (mirroring `lib/historyLayers.ts`) so `close-back`
+       and `retarget` never run a redundant `ACTION_RESTORE` + React microtask flush on Frame 1. */
+    const sameDetailGuardPair = Boolean(
+      record &&
+      marker &&
+      previousToken === record.token &&
+      previousFullHref === fullHref &&
+      href === record.detailHref &&
+      ((previous === 'guard' && this.position === 'base') || (previous === 'base' && this.position === 'guard')),
+    );
+    if (sameDetailGuardPair && typeof event.stopImmediatePropagation === 'function') {
+      event.stopImmediatePropagation();
+    }
     this.dispatchingPopState = true;
     try {
       this.listener?.({

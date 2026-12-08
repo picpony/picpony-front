@@ -73,46 +73,25 @@ const notoSansSC = Noto_Sans_SC({
 
 export const metadata: Metadata = {
   /* The default is the brand, not 主页: a route without a title of its own used to announce
-     itself as the home page (/about, /policy and the 404 all read "主页 - PicPony"). */
+     itself as the home page (/about, /policy and the 404 all read "主页 - PicPony").
+     Static root-only head tags (viewport, applicationName, icons, appleWebApp) are rendered
+     directly in `<head>` below so Next.js only reconciles `<title>` (and route-specific tags)
+     on client navigation instead of removing and re-inserting static root head elements. */
   title: {
     template: '%s - PicPony',
     default: 'PicPony',
   },
-  applicationName: 'PicPony',
-  /* The installed-app icons. An iOS home-screen icon must be opaque — a transparent corner
-     is filled black — which the maskable variant is; iOS applies its own mask. */
-  icons: {
-    icon: [
-      { url: '/favicon.ico', sizes: 'any' },
-      { url: '/icon-192.png', type: 'image/png', sizes: '192x192' },
-    ],
-    apple: [{ url: '/icon-maskable-512.png', type: 'image/png', sizes: '512x512' }],
-  },
-  appleWebApp: {
-    capable: true,
-    title: 'PicPony',
-  },
 };
 
 export const viewport: Viewport = {
-  // `themeColor` deliberately absent — its absence is the fix. It used to carry two
-  // `primary` literals (the app's only unavoidable ones): Next serialises them into a
-  // `<meta name="theme-color">` the browser reads before any stylesheet exists, where
-  // `var()` resolves to nothing. A static array cannot express eleven palettes, and
-  // mutating Next's own tag does not survive a client navigation — so the tag is
-  // rendered by hand below, from the cookie, using values `scripts/gen/palette.mjs` generates.
-  // `colorScheme` deliberately absent too: Next re-renders its viewport tags on client
-  // navigations, and every re-inserted `<meta name="color-scheme">` is a color-scheme change to
-  // Blink — a whole-document style recalc (traced: 708 elements / 123ms at 4x CPU in the commit
-  // that mounts a hero open's detail route). Rendered by hand below, once, like theme-color.
-  /* Paints the shell under the notch and the home indicator; the shell pays the insets back
-     on every edge that has one — the top chrome, both sides of the app bar, the drawer and
-     the content, the home pill's bottom. */
-  viewportFit: 'cover',
-  /* The on-screen keyboard resizes the layout viewport instead of sliding over it. The shell
-     is a fixed-height document (`body` does not scroll), so under the default the keyboard
-     covered the bottom of the shell — the chat composer and the reply box among it. */
-  interactiveWidget: 'resizes-content',
+  /* Suppress Next.js's default `<meta name="viewport">` emission (`createDefaultViewport`
+     seeds `width: 'device-width'` and `initialScale: 1` when `viewport` is omitted, and
+     Next.js removes and re-inserts its ViewportBoundary tags on every client navigation —
+     forcing Blink's `StyleEngine::updateActiveStyleSheets` over the whole document: 1,700el /
+     37–44ms on Hero Open landing and 900el / 11–28ms on Close settle). Rendered once by hand
+     in `<head>` below alongside `color-scheme` and `theme-color`. */
+  width: undefined,
+  initialScale: undefined,
 };
 
 /** `{ id: [lightPrimary, darkPrimary] }`, for the pre-paint script to index. */
@@ -384,6 +363,21 @@ export default async function RootLayout({
             `html.dark[data-palette='custom']`, which would leave the dark scheme painting the
             light values. The id is what `applyCustomPalette` finds and replaces. */}
         {custom && <style id="palette-custom">{custom.css}</style>}
+        {/* Static root head tags rendered once outside Next.js's ViewportBoundary/MetadataBoundary
+            so client navigations never remove and re-insert `<meta name="viewport">`, icons or PWA
+            tags. `viewport-fit=cover` paints under the notch/home indicator (the shell pays insets
+            back on every edge); `interactive-widget=resizes-content` resizes the fixed-height shell
+            above the on-screen keyboard. An iOS home-screen icon must be opaque (`icon-maskable-512`). */}
+        <meta
+          name="viewport"
+          content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+        />
+        <meta name="application-name" content="PicPony" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-title" content="PicPony" />
+        <link rel="icon" href="/favicon.ico" sizes="any" />
+        <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
+        <link rel="apple-touch-icon" href="/icon-maskable-512.png" type="image/png" sizes="512x512" />
         {/* No `media`: this reports the scheme the *app* is in, which can differ from the OS's.
             Next's media-keyed tags meant that forcing dark mode on a light desktop left the
             browser chrome painted the light colour. `darkreader-lock` opts out of Dark Reader

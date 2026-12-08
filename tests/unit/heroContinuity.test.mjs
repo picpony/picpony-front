@@ -5282,3 +5282,112 @@ test('holdHeroMotion keeps armed Stage crossfade un-animated for pre-rasterizati
   );
   motion.dispose();
 });
+
+test('backgroundTrack retains will-change across detail-idle and defers release past gallery-idle settle', async () => {
+  const clock = transferClock();
+  const idles = [];
+  const window = {
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    requestIdleCallback(cb) {
+      idles.push(cb);
+      return idles.length;
+    },
+    cancelIdleCallback(id) {
+      idles[id - 1] = null;
+    },
+  };
+  const bgTrack = load(
+    'lib/hero/backgroundTrack.ts',
+    {
+      './constants': { HERO_BACKGROUND_SINK_SCALE: 0.96, HERO_PROGRESS_SAMPLES: 8 },
+      './containerTracks': {
+        animateScalar: () => ({ animation: { finished: Promise.resolve() } }),
+        isHoldingHeroMotion: () => false,
+      },
+      './dom': { parseMatrix2D: () => null },
+      './geometry': { getHeroBackgroundSinkTransform: (a) => `scale(${1 - 0.04 * a})` },
+      './progress': { sampleProgress: () => [] },
+      '@/lib/sampledAnimation': { sampledTrack: () => ({ keyframes: [], easing: 'linear' }) },
+      '@/lib/utils': utils,
+    },
+    {
+      window,
+      requestAnimationFrame: clock.requestAnimationFrame,
+      cancelAnimationFrame: clock.cancelAnimationFrame,
+    },
+  );
+
+  const bg = {
+    isConnected: true,
+    style: { transform: 'scale(0.96)', transformOrigin: 'center 400px', willChange: 'transform' },
+  };
+  const owner = Symbol('open-1');
+  bgTrack.claimHeroBackgroundOwner(bg, owner);
+
+  // 1. Opening handoff -> detail-idle: clears transform/origin immediately, keeps will-change warm.
+  bgTrack.disownHeroBackground(bg, owner, true, true);
+  bgTrack.clearInactiveHeroBackground(bg, { keepWillChange: true });
+  assert.equal(bg.style.transform, '');
+  assert.equal(bg.style.transformOrigin, '');
+  assert.equal(bg.style.willChange, 'transform', 'keeps will-change warm across detail-idle');
+
+  // 2. Close -> gallery-idle: clears transform/origin immediately, defers will-change release by 4 rAFs + idle.
+  const closeOwner = Symbol('close-1');
+  bgTrack.claimHeroBackgroundOwner(bg, closeOwner);
+  bg.style.transform = 'scale(0.98)';
+  bgTrack.disownHeroBackground(bg, closeOwner, true, true);
+  bgTrack.clearInactiveHeroBackground(bg, { deferWillChangeRelease: true });
+  assert.equal(bg.style.transform, '');
+  assert.equal(bg.style.willChange, 'transform', 'holds will-change across gallery-idle Frame 0');
+
+  for (let i = 0; i < 3; i += 1) {
+    await clock.frame();
+    assert.equal(bg.style.willChange, 'transform', `holds will-change on settle frame ${i + 1}`);
+  }
+  await clock.frame();
+  assert.equal(bg.style.willChange, 'transform', 'waits for idle slice after 4th settle frame');
+  assert.equal(idles.length, 1);
+  idles.shift()();
+  assert.equal(bg.style.willChange, '', 'releases will-change once gallery idle slice runs');
+
+  // 3. Reopening during the 4-rAF post-gallery-idle window cancels the pending release.
+  bg.style.willChange = 'transform';
+  bgTrack.clearInactiveHeroBackground(bg, { deferWillChangeRelease: true });
+  await clock.frame();
+  const reopenOwner = Symbol('open-2');
+  bgTrack.claimHeroBackgroundOwner(bg, reopenOwner);
+  await clock.frame();
+  await clock.frame();
+  await clock.frame();
+  assert.equal(bg.style.willChange, 'transform', 'new flight cancels deferred release');
+
+  // 4. Default teardown clears will-change synchronously.
+  bgTrack.disownHeroBackground(bg, reopenOwner, true, false);
+  assert.equal(bg.style.willChange, '');
+});
+
+test('HeroHistoryDriver stops popstate propagation on same-URL guard <-> base pops without blocking background collapse', async () => {
+  const h = historyHarness();
+  let nextRouterPopCount = 0;
+  h.window.addEventListener('popstate', () => {
+    nextRouterPopCount += 1;
+  });
+
+  // 1. User Back from guard -> base (same /pic/7 URL & record): stopped ahead of Next.js onPopState.
+  h.window.history.go(-1);
+  await new Promise((resolve) => queueMicrotask(resolve));
+  await new Promise((resolve) => queueMicrotask(resolve));
+  assert.equal(h.getIndex(), 2);
+  assert.equal(nextRouterPopCount, 0, 'guard -> base same-URL pop must not trigger redundant Next.js ACTION_RESTORE');
+
+  // 2. Reversing back base -> guard (same /pic/7 URL & record): also stopped ahead of Next.js onPopState.
+  assert.equal(await h.history.restoreGuard(h.record), true);
+  assert.equal(h.getIndex(), 3);
+  assert.equal(nextRouterPopCount, 0, 'base -> guard same-URL pop must not trigger redundant Next.js ACTION_RESTORE');
+
+  // 3. Collapsing to the gallery background (/pic/7 -> /user/1): MUST propagate to Next.js onPopState.
+  assert.equal(await h.history.ensureBackground(h.record), true);
+  assert.equal(h.getIndex(), 0);
+  assert.equal(nextRouterPopCount, 1, 'base/guard -> background pop must reach Next.js onPopState');
+});

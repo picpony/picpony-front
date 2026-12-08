@@ -45,7 +45,108 @@ export function untrackHeroBackgroundAnimation(element: HTMLElement, animation: 
   if (active.size === 0) backgroundAnimations.delete(element);
 }
 
+/**
+ * Frames to wait past `gallery-idle` before dropping `will-change: transform` on
+ * `[data-image-detail-background-visual]` (matching `coverGallery`'s settle window).
+ * Keeps Blink's 1,168-element stacking-context/containing-block restyle off settle frames
+ * while still releasing GPU layer memory cleanly once the gallery is idle.
+ */
+const BACKGROUND_WILL_CHANGE_DEFER_FRAMES = 4;
+const BACKGROUND_WILL_CHANGE_IDLE_TIMEOUT_MS = 150;
+
+/** Pending post-`gallery-idle` `will-change` release cancelers keyed by background element. */
+const pendingWillChangeReleases = new WeakMap<HTMLElement, () => void>();
+
+export type ClearHeroBackgroundOptions = {
+  /** Retain `will-change: transform` across `detail-idle` so Open settle avoids a 1,168el restyle and Close F1 stays pre-promoted. */
+  keepWillChange?: boolean;
+  /** Release `will-change: transform` after 4 settle frames + idle slice past `gallery-idle`. */
+  deferWillChangeRelease?: boolean;
+};
+
+/** Cancel any pending post-`gallery-idle` `will-change` release; returns whether one was active. */
+export function cancelDeferredHeroBackgroundRelease(element: HTMLElement | null): boolean {
+  if (!element) return false;
+  const cancel = pendingWillChangeReleases.get(element);
+  if (!cancel) return false;
+  pendingWillChangeReleases.delete(element);
+  cancel();
+  return true;
+}
+
+/**
+ * Schedule clearing `will-change: transform` on `element` after `gallery-idle` settle frames
+ * plus an idle slice. Cancelled immediately if a new Hero flight or armed press takes over.
+ */
+export function scheduleDeferredHeroBackgroundRelease(element: HTMLElement | null): void {
+  if (!element || pendingWillChangeReleases.has(element)) return;
+  if (!element.style.willChange || backgroundOwners.has(element)) return;
+
+  let cancelled = false;
+  let frame = 0;
+  let idleId = 0;
+  let timerId = 0;
+  let remaining = BACKGROUND_WILL_CHANGE_DEFER_FRAMES;
+
+  const cleanup = () => {
+    cancelled = true;
+    if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+    if (idleId && typeof window !== 'undefined' && typeof window.cancelIdleCallback === 'function') {
+      window.cancelIdleCallback(idleId);
+    }
+    if (timerId) {
+      const clear = typeof window !== 'undefined' ? window.clearTimeout : clearTimeout;
+      clear(timerId);
+    }
+    frame = 0;
+    idleId = 0;
+    timerId = 0;
+  };
+
+  const commit = () => {
+    idleId = 0;
+    timerId = 0;
+    if (cancelled) return;
+    if (pendingWillChangeReleases.get(element) === cleanup) pendingWillChangeReleases.delete(element);
+    if (backgroundOwners.has(element) || element.isConnected === false) return;
+    element.style.willChange = '';
+  };
+
+  const scheduleIdle = () => {
+    if (cancelled) return;
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(commit, { timeout: BACKGROUND_WILL_CHANGE_IDLE_TIMEOUT_MS });
+    } else {
+      const schedule = typeof window !== 'undefined' ? window.setTimeout : setTimeout;
+      timerId = schedule(commit, 0) as unknown as number;
+    }
+  };
+
+  const stepFrame = () => {
+    frame = 0;
+    if (cancelled) return;
+    if (backgroundOwners.has(element) || element.isConnected === false) {
+      if (pendingWillChangeReleases.get(element) === cleanup) pendingWillChangeReleases.delete(element);
+      return;
+    }
+    remaining -= 1;
+    if (remaining > 0 && typeof requestAnimationFrame === 'function') {
+      frame = requestAnimationFrame(stepFrame);
+      return;
+    }
+    scheduleIdle();
+  };
+
+  pendingWillChangeReleases.set(element, cleanup);
+  if (typeof requestAnimationFrame === 'function') {
+    frame = requestAnimationFrame(stepFrame);
+  } else {
+    scheduleIdle();
+  }
+}
+
 export function claimHeroBackgroundOwner(element: HTMLElement, owner: symbol) {
+  cancelDeferredHeroBackgroundRelease(element);
   backgroundOwners.set(element, owner);
 }
 
@@ -53,17 +154,25 @@ export function ownsHeroBackground(element: HTMLElement | null, owner: symbol) {
   return Boolean(element && backgroundOwners.get(element) === owner);
 }
 
-export function disownHeroBackground(element: HTMLElement | null, owner: symbol, clear: boolean) {
+export function disownHeroBackground(
+  element: HTMLElement | null,
+  owner: symbol,
+  clear: boolean,
+  keepWillChange = false,
+) {
   if (!element || backgroundOwners.get(element) !== owner) return;
   if (clear) {
     element.style.transform = '';
     element.style.transformOrigin = '';
-    element.style.willChange = '';
+    if (!keepWillChange) {
+      cancelDeferredHeroBackgroundRelease(element);
+      element.style.willChange = '';
+    }
   }
   backgroundOwners.delete(element);
 }
 
-export function clearInactiveHeroBackground(element: HTMLElement | null) {
+export function clearInactiveHeroBackground(element: HTMLElement | null, options: ClearHeroBackgroundOptions = {}) {
   if (!element || backgroundOwners.has(element)) return false;
   const tracked = backgroundAnimations.get(element);
   if (tracked) {
@@ -78,7 +187,15 @@ export function clearInactiveHeroBackground(element: HTMLElement | null) {
   }
   element.style.transform = '';
   element.style.transformOrigin = '';
-  element.style.willChange = '';
+  if (options.keepWillChange) {
+    cancelDeferredHeroBackgroundRelease(element);
+    if (element.style.willChange !== 'transform') element.style.willChange = 'transform';
+  } else if (options.deferWillChangeRelease) {
+    scheduleDeferredHeroBackgroundRelease(element);
+  } else {
+    cancelDeferredHeroBackgroundRelease(element);
+    element.style.willChange = '';
+  }
   return true;
 }
 

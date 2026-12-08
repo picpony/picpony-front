@@ -2105,3 +2105,26 @@ test('HeroStageActive renders static non-shimmer tag placeholders matching the r
   const pill2 = findElement(regularSection, (el) => String(el.props?.className ?? '').includes('w-24'));
   assert.ok(pill1 && pill2, 'Stage keeps both static placeholder pills');
 });
+
+test('root layout suppresses Next.js default viewport tag churn and renders static viewport/icon tags once', () => {
+  const layoutSource = readRepoFile('app/layout.tsx');
+  assert.match(
+    layoutSource,
+    /export const viewport:\s*Viewport\s*=\s*\{[\s\S]*?width:\s*undefined,[\s\S]*?initialScale:\s*undefined/,
+    'export const viewport must explicitly clear width and initialScale to suppress Next.js default viewport emission',
+  );
+  assert.match(
+    layoutSource,
+    /<meta\s+name="viewport"\s+content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"\s*\/>/,
+    'static root <head> must render the single viewport meta tag once',
+  );
+  const metadataBlock = layoutSource.match(/export const metadata:\s*Metadata\s*=\s*\{[\s\S]*?\n\};/)?.[0] ?? '';
+  assert.ok(metadataBlock.includes("template: '%s - PicPony'"), 'root metadata keeps the route title template');
+  for (const field of ['applicationName', 'icons', 'appleWebApp']) {
+    assert.equal(
+      metadataBlock.includes(`${field}:`),
+      false,
+      `root metadata must not emit static ${field} tags through Next.js MetadataBoundary`,
+    );
+  }
+});

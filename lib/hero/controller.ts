@@ -53,7 +53,12 @@ import {
   waitForHeroInteractionQuiet,
   type HeroInteractionQuietResult,
 } from './input';
-import { clearInactiveHeroBackground } from './motion';
+import { warmHeroDetailFinalFrame } from './frameCache';
+import {
+  clearInactiveHeroBackground,
+  scheduleDeferredHeroBackgroundRelease,
+  type ClearHeroBackgroundOptions,
+} from './motion';
 import { guardRouteClicks, releaseAdoption } from './openingAdoption';
 import {
   bindOpeningPullRecognizer,
@@ -177,6 +182,7 @@ export class HeroController implements HeroControllerContext {
   readonly backgroundScroll = new BackgroundScrollMemory(() => this.runtime.phase === 'detail-idle');
   /** @internal */
   idleRecovery: Promise<void> | null = null;
+  private cancelPendingFinalWarm: (() => void) | null = null;
   /** @internal */
   readonly stepSync = new DetailStepSync({
     canStart: (fromId) =>
@@ -189,6 +195,7 @@ export class HeroController implements HeroControllerContext {
       this.detailRecord = record;
     },
     onStepRequested: (toId, snapshot) => {
+      this.clearDetailFinalWarm();
       this.currentSnapshot = snapshot;
       this.setPhase('detail-idle', null, this.runtime.background, toId);
     },
@@ -753,15 +760,17 @@ export class HeroController implements HeroControllerContext {
     }: TeardownOptions = {},
   ) {
     if (abort) session.abort.abort();
+    const bgOptions: ClearHeroBackgroundOptions | null = typeof clearBackground === 'object' ? clearBackground : null;
+    const keepBgWillChange = Boolean(bgOptions?.keepWillChange || bgOptions?.deferWillChangeRelease);
     if (session.kind === 'closing') {
       if (this.foreground === session && this.closingLeases.size > 0) {
         this.closingLeases.forEach((lease) => lease.release());
         this.closingLeases.clear();
       }
       if (sealRoute) this.routes.seal(session.route, sealRoute);
-      if (resetPull) session.route.pull?.reset();
+      if (resetPull) session.route.pull?.reset(!keepBgWillChange);
     }
-    session.motion?.dispose();
+    session.motion?.dispose(keepBgWillChange ? { keepBackgroundWillChange: true } : undefined);
     session.motion = null;
     const continuity = session.scrollContinuity;
     if (session.kind === 'opening') {
@@ -772,13 +781,14 @@ export class HeroController implements HeroControllerContext {
     session.scrollContinuity = null;
     session.shared.dispose();
     session.visual.dispose();
-    if (clearBackground) this.clearBackgroundVisual();
+    if (clearBackground) this.clearBackgroundVisual(bgOptions ?? undefined);
     if (session.kind === 'closing' && resolveClose) this.resolveClosing(session, resolveClose);
   }
 
   /** Deterministically tear down every active session, timer, rAF, and lease (pagehide / destroy). */
   private resetAllActiveState() {
     this.disarmOpen();
+    this.clearDetailFinalWarm();
     this.cancelRevealFocus();
     this.cancelReplayShieldTap();
     this.backgroundScroll.dispose();
@@ -855,8 +865,29 @@ export class HeroController implements HeroControllerContext {
   }
 
   /** @internal */
-  clearBackgroundVisual() {
-    clearInactiveHeroBackground(getHeroBackgroundVisual());
+  clearBackgroundVisual(options?: ClearHeroBackgroundOptions) {
+    clearInactiveHeroBackground(getHeroBackgroundVisual(), options);
+  }
+
+  /** @internal */
+  clearDetailFinalWarm() {
+    this.cancelPendingFinalWarm?.();
+    this.cancelPendingFinalWarm = null;
+  }
+
+  /** @internal */
+  scheduleDetailFinalWarm(route: { imageId: number; target: HTMLElement | null } | null) {
+    this.clearDetailFinalWarm();
+    if (!route?.target || typeof warmHeroDetailFinalFrame !== 'function') return;
+    const settledImageId = route.imageId;
+    this.cancelPendingFinalWarm = warmHeroDetailFinalFrame(
+      route.target,
+      () =>
+        this.runtime.phase === 'detail-idle' &&
+        this.runtime.imageId === settledImageId &&
+        !this.foreground &&
+        !this.stepSync.isBusy,
+    );
   }
 
   private releaseRetainedStageVisual(sessionId: number) {
@@ -1053,7 +1084,10 @@ export class HeroController implements HeroControllerContext {
     this.syncOverlayAttributes();
     this.syncLeaving();
     if (phase === 'detail-idle' && !session) this.settleDetailSurface();
-    else if (phase === 'recovering' && !session) this.scheduleIdleRecovery();
+    else if (phase === 'gallery-idle' && !session) {
+      this.clearDetailFinalWarm();
+      scheduleDeferredHeroBackgroundRelease?.(getHeroBackgroundVisual());
+    } else if (phase === 'recovering' && !session) this.scheduleIdleRecovery();
     this.events.notify();
   }
 

@@ -124,6 +124,7 @@ function prepareRouteDismiss(ctx: HeroControllerContext, route: HeroRoute) {
 export function startClosing(ctx: HeroControllerContext, intent: HeroCloseIntent): Promise<ImageHeroCloseOutcome> {
   // Already waiting for the list (a Back arriving during a button's close): one close.
   if (ctx.closePreparation) return ctx.closePreparation;
+  ctx.clearDetailFinalWarm?.();
   // A step still mid-transition swaps now: the close measures the picture about to be shown.
   ctx.stepSync.flushSwap();
   const record = ctx.currentDetailRecord(intent.imageId, true);
@@ -529,10 +530,13 @@ async function finishClosing(ctx: HeroControllerContext, session: ClosingSession
     }
 
     // Seal before cancelling the window, so the route cannot flash its resting full-page pose.
+    // Defer releasing `will-change: transform` on the gallery background past `gallery-idle`
+    // settle frames so Blink's 1,168-element stacking-context restyle stays off Close settle.
     ctx.teardownSession(session, {
       sealRoute: session.owner,
       resetPull: true,
       preserveInput: true,
+      clearBackground: { deferWillChangeRelease: true },
     });
 
     ctx.foreground = null;
@@ -563,6 +567,7 @@ export async function abandonToCollapse(ctx: HeroControllerContext, session: Clo
     abort: true,
     sealRoute: session.owner,
     resetPull: true,
+    clearBackground: { deferWillChangeRelease: true },
   });
   ctx.foreground = null;
   const sequence = ctx.sessionSequence;

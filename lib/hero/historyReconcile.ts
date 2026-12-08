@@ -21,6 +21,7 @@ export function observeRoute(ctx: HeroControllerContext, href: string) {
   ctx.disarmOpen();
   ctx.releaseReturnedScroll();
   ctx.observedHref = normalized;
+  imageHeroHistory.noteObservedLocation?.();
   ctx.routes.bumpEpoch();
   ctx.events.notify();
 
@@ -392,6 +393,7 @@ export function settleDetailSurface(ctx: HeroControllerContext) {
   ctx.routes.reveal(route, null);
   ctx.routes.sealAllExcept(route);
   ctx.syncOverlayAttributes();
+  ctx.scheduleDetailFinalWarm?.(route);
 }
 
 /**

@@ -18,7 +18,7 @@ import {
   leaseInlineStyles,
 } from './dom';
 import { canFollowHeroScroll } from './follow';
-import { warmHeroDetailFinalFrame, type FrameAsset } from './frameCache';
+import type { FrameAsset } from './frameCache';
 import { bindHeroDismissGesture, type HeroPullRelease } from './gestures';
 import { currentHeroHref, imageHeroHistory, normalizeHeroHref, type HeroHistoryRecord } from './history';
 import { isHeroInteractionQuiet, waitForHeroInputRelease, waitForHeroInteractionQuiet } from './input';
@@ -160,15 +160,8 @@ export function bindOpeningScroll(ctx: HeroControllerContext, session: OpeningSe
   session.scrollBridge = bridge;
 }
 
-let cancelPendingFinalWarm: (() => void) | null = null;
-
-function clearPendingFinalWarm() {
-  cancelPendingFinalWarm?.();
-  cancelPendingFinalWarm = null;
-}
-
 export function startOpening(ctx: HeroControllerContext, intent: HeroOpenIntent, options: OpeningOptions = {}) {
-  clearPendingFinalWarm();
+  ctx.clearDetailFinalWarm?.();
   /* Measured before this method writes anything: the Stage's state attribute below dirties
      style, and a read after it forced a style pass inside the tap (~4ms of a 4×-throttled
      tap, traced) that the frame's own pass would otherwise have absorbed. */
@@ -978,10 +971,12 @@ export function completeOpeningHandoff(ctx: HeroControllerContext, session: Open
   const settledRoute = session.handoffRoute;
   session.handoffRoute = null;
   if (ctx.stage?.sessionId === session.id) setStageReady(ctx.stage.nodes, false);
-  session.motion?.dispose();
+  // Keep `will-change: transform` on `[data-image-detail-background-visual]` across `detail-idle`
+  // so Open settle avoids Blink's 1,168el stacking-context restyle and Close F1 stays pre-promoted.
+  session.motion?.dispose({ keepBackgroundWillChange: true });
   session.motion = null;
   session.visual.dispose();
-  ctx.clearBackgroundVisual();
+  ctx.clearBackgroundVisual({ keepWillChange: true });
 
   // The pointer shield outlives the transaction: it keeps the unmounting Stage
   // from swallowing the first tap on the freshly revealed route.
@@ -997,14 +992,7 @@ export function completeOpeningHandoff(ctx: HeroControllerContext, session: Open
   session.shared.dispose();
   ctx.setPhase('detail-idle', null, session.intent.background!, session.snapshot.image.id, EMPTY_STAGE);
   ctx.backgroundScroll.remember();
-  clearPendingFinalWarm();
-  if (settledRoute?.target && typeof warmHeroDetailFinalFrame === 'function') {
-    const settledImageId = settledRoute.imageId;
-    cancelPendingFinalWarm = warmHeroDetailFinalFrame(
-      settledRoute.target,
-      () => ctx.runtime.phase === 'detail-idle' && ctx.runtime.imageId === settledImageId && !ctx.foreground,
-    );
-  }
+  ctx.scheduleDetailFinalWarm?.(settledRoute);
   return true;
 }
 

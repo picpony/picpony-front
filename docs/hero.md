@@ -46,7 +46,8 @@ A close launches in the requesting task, with rect reads before the shell's micr
 
 - Replay a tap caught by the closing shield once the gallery accepts input.
 - Place the closing shield inside `.image-hero-gallery-anchor` in the gallery scroller's premeasured scroll space (falling back to `#app-main` only if absent), outside its covered content, so inserting and removing the shield avoids gallery layout. Keep it absolute and allow native vertical panning; a fixed shield can latch a gesture to the non-scrolling document even when it is a DOM child of the gallery. Removing the shield must leave the gesture's native scroll owner intact.
-- Freeze the departing detail before it can reclaim gallery focus. `useOverlayLayer` defers detail-overlay close focus restoration past `gallery-idle` plus two settle frames into an idle slice, flushing synchronously on early `Tab`/`Enter`/`Space` and standing down if a new Hero flight or detail overlay takes over.
+- Freeze the departing detail before it can reclaim gallery focus. `useOverlayLayer` defers detail-overlay close focus restoration past `gallery-idle` plus two settle frames into an idle slice, flushing synchronously on early `Tab`/`Enter`/`Space` and standing down if a new Hero flight or detail overlay takes over. `AppLayout` skips its route-change focus-landing rAF when opening an intercepted detail overlay or returning from one to its own `backgroundPathname`.
+- Same-record, same-URL `guard ↔ base` `popstate` traversals stop event propagation ahead of Next.js's `onPopState` (mirroring `lib/historyLayers.ts`) so `close-back` and in-place step `retarget` never run a redundant `ACTION_RESTORE` on Frame 1; gallery collapses (`base`/`guard` → `background`) propagate normally.
 - Input availability and off-screen content coverage are separate. Only `coverGallery` / `uncoverGallery` own `data-gallery-covered`.
 - Both `coverGallery` and `uncoverGallery` defer mutating `data-gallery-covered` by `SETTLE_DEFER_FRAMES` (4 rAFs past `detail-idle` / `gallery-idle`, with a 100 ms fallback ceiling on `coverGallery`) before applying coverage or uncovering slots in idle batches, keeping `content-visibility: auto` transitions off settle frames.
 - Preserve newly chosen gallery focus and fresh wheel/touch streams; a continuing stream must not indefinitely block handoff.
@@ -119,7 +120,8 @@ Viewer stepping, orphan ladders and close-to-sequence focus belong to [Transitio
 
 - Do not toggle inherited properties over the whole gallery during a flight. Keep the app scroller's inherited scrollbar values pinned at its child boundary.
 - Hero-state selectors identify concrete classes/attributes; avoid universal descendants that invalidate the whole page.
-- Promote the background transform only while armed, primed for pull, or in flight, then release the layer.
+- Promote `[data-image-detail-background-visual]` (`will-change: transform`) while armed, primed for pull, in flight, or settled at `detail-idle` (clearing `transform` and `transformOrigin` immediately at `detail-idle`), then defer releasing `will-change` by 4 rAFs plus an idle slice past `gallery-idle` (or immediately on teardown) so settle frames stay free of stacking-context subtree restyles and idle galleries keep no lingering layer.
+- Suppress Next.js's default `ViewportBoundary` `<meta name="viewport">` (`viewport = { width: undefined, initialScale: undefined }`) and render static root `<head>` tags (`viewport`, `application-name`, icons, Apple web-app tags) once in `app/layout.tsx` so client navigations never trigger whole-document stylesheet updates.
 - Defer description measurements until after commit and idle.
 - Pass a known `initialScrollTop` when binding pull during adoption; avoid a fresh layout read in the reveal frame.
 - Measure both scrollers' offsets and ranges before adoption. Align the hidden route before installing mirror tracks, skip unchanged scroll writes, and pass the measured baseline to scroll continuity and following. Scroll setters can force layout after style changes too.
@@ -128,7 +130,7 @@ Viewer stepping, orphan ladders and close-to-sequence focus belong to [Transitio
 
 ## Sharpness
 
-Capture decoded pixels through `getMediaPixelSize`, not density-corrected `naturalWidth`. Start from the card bitmap and upgrade the canvas during flight directly from the decoded off-DOM `warmDetailFinal` probe (`watchDetailFinalProbe`) or the routed final `<img>` fallback. `repaintHeroFrame` re-keys the upgraded live canvas in `heroFrameCache` under the final image's cache key (through live `FrameAsset` getters) instead of evicting it, and `completeOpeningHandoff` schedules `warmHeroDetailFinalFrame` (4 rAFs plus `requestIdleCallback({ timeout: 200 })`) so Close Frame 1 hits warm cache without synchronous GPU upload.
+Capture decoded pixels through `getMediaPixelSize`, not density-corrected `naturalWidth`. Start from the card bitmap and upgrade the canvas during flight directly from the decoded off-DOM `warmDetailFinal` probe (`watchDetailFinalProbe`) or the routed final `<img>` fallback. `repaintHeroFrame` re-keys the upgraded live canvas in `heroFrameCache` under the final image's cache key (through live `FrameAsset` getters) instead of evicting it, and `settleDetailSurface` / `completeOpeningHandoff` schedule `warmHeroDetailFinalFrame` (4 rAFs plus `requestIdleCallback({ timeout: 200 })`) after both opening handoff and in-place steps so Close Frame 1 hits warm cache without synchronous GPU upload.
 
 Do not warm a sharper opening source; neighbour warming is for steps. Production and development use different image delivery. Detailed rules and probes are in [Scrolling / Flight sharpness](scrolling.md#flight-sharpness).
 

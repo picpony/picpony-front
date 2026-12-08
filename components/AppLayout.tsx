@@ -996,7 +996,7 @@ export default function AppLayout({
      put it when the page had no heading yet (a folder page still reading its pictures), and it
      belongs to no page — left there, the next route change found focus "somewhere" and moved
      nothing. */
-  const focusedPathname = useRef(pathname);
+  const focusedRouteRef = useRef({ pathname, overlay: isImageDetailOpen, backgroundPathname });
   useEffect(() => {
     /* Only a client navigation, never the document's own load: a pathname this effect has
        already seen is the cold load — whose page may still be hydrating, and whose nodes are
@@ -1004,8 +1004,17 @@ export default function AppLayout({
        how a first-run flag failed: the re-run found the flag spent and wrote attributes onto a
        heading that had not hydrated). After a client navigation the incoming page is a client
        render, so nothing in it is waiting to hydrate. */
-    if (focusedPathname.current === pathname) return;
-    focusedPathname.current = pathname;
+    const previous = focusedRouteRef.current;
+    if (previous.pathname === pathname) {
+      focusedRouteRef.current = { pathname, overlay: isImageDetailOpen, backgroundPathname };
+      return;
+    }
+    focusedRouteRef.current = { pathname, overlay: isImageDetailOpen, backgroundPathname };
+    /* Intercepted detail overlays enter and return focus through `useOverlayLayer` (and
+       `focusRevealedCard` after cross-page steps) without replacing the background route.
+       Only run page-landing focus when the underlying page itself changed (normal navigations,
+       hard-loaded `/pic/[id]` pages, or leaving an overlay for a different destination). */
+    if (isImageDetailOpen || (previous.overlay && pathname === previous.backgroundPathname)) return;
     /* Frame by frame until the heading takes focus: the route fade holds the incoming page
        hidden for its first beat, and focusing it there did nothing at all. Each attempt
        re-asks whether focus is still lost, so a click in the meantime wins. Past the bound the
@@ -1038,7 +1047,7 @@ export default function AppLayout({
     };
     frame = requestAnimationFrame(land);
     return () => cancelAnimationFrame(frame);
-  }, [pathname]);
+  }, [pathname, isImageDetailOpen, backgroundPathname]);
 
   const skipToMain = (event: ReactMouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();

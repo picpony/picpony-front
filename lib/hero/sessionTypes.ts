@@ -12,7 +12,7 @@ import type { HeroFlight } from './flight';
 import type { HeroScrollFollow } from './follow';
 import type { HeroRect } from './geometry';
 import type { HeroHistoryRecord } from './history';
-import type { HeroMotion } from './motion';
+import type { ClearHeroBackgroundOptions, HeroMotion } from './motion';
 import type { HeroScrollPlane } from './plane';
 import type { HeroPullSurface } from './pull';
 import type { HeroRoute, HeroRouteRegistry } from './routes';
@@ -241,7 +241,7 @@ export type TeardownOptions = {
   sealRoute?: symbol | null;
   resetPull?: boolean;
   preserveInput?: boolean;
-  clearBackground?: boolean;
+  clearBackground?: boolean | ClearHeroBackgroundOptions;
   resolveClose?: ImageHeroCloseOutcome;
 };
 
@@ -285,7 +285,9 @@ export interface HeroControllerContext {
   owns(session: HeroSession): boolean;
   isPublicationQuiet(): boolean;
   findOpeningRoute(session: OpeningSession, requirePreview: boolean): HeroRoute | null;
-  clearBackgroundVisual(): void;
+  clearBackgroundVisual(options?: ClearHeroBackgroundOptions): void;
+  scheduleDetailFinalWarm(route: HeroRoute | null): void;
+  clearDetailFinalWarm(): void;
   concealRetainedStage(sessionId: number): void;
   waitForInputTransfer(session: HeroSession, sync?: () => void): Promise<boolean>;
   waitForRouterCommit(expectedHref: string, signal?: AbortSignal): Promise<boolean>;

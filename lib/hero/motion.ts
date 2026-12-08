@@ -68,16 +68,25 @@ import {
 } from './overlayTracks';
 import {
   buildBackgroundAnimation,
+  cancelDeferredHeroBackgroundRelease,
   claimHeroBackgroundOwner,
   clearInactiveHeroBackground,
   disownHeroBackground,
   ownsHeroBackground,
   readBackgroundPivot,
   readHeroBackgroundAmount,
+  scheduleDeferredHeroBackgroundRelease,
+  type ClearHeroBackgroundOptions,
 } from './backgroundTrack';
 
-export type { HeroContainer };
-export { clearInactiveHeroBackground, readHeroBackgroundAmount, readHeroOverlayOpacities };
+export type { ClearHeroBackgroundOptions, HeroContainer };
+export {
+  cancelDeferredHeroBackgroundRelease,
+  clearInactiveHeroBackground,
+  readHeroBackgroundAmount,
+  readHeroOverlayOpacities,
+  scheduleDeferredHeroBackgroundRelease,
+};
 
 function readRect(element: HTMLElement): HeroRect {
   const { top, left, width, height } = element.getBoundingClientRect();
@@ -1074,7 +1083,7 @@ export class HeroMotion {
     this.sharedCompletion.resolve();
   }
 
-  dispose() {
+  dispose(options?: { keepBackgroundWillChange?: boolean }) {
     if (this.disposed) return;
     this.disposed = true;
     this.held = null;
@@ -1082,7 +1091,7 @@ export class HeroMotion {
     this.landedCompletion.resolve();
     this.sharedCompletion.resolve();
     this.cancelVisual(false);
-    this.cancelShared('clear', false);
+    this.cancelShared('clear', false, Boolean(options?.keepBackgroundWillChange));
     this.mirrors = [];
     this.flight.release(true);
   }
@@ -1350,7 +1359,11 @@ export class HeroMotion {
     this.visual = [];
   }
 
-  private cancelShared(backgroundMode: CancelBackgroundMode, settleCompletion: boolean) {
+  private cancelShared(
+    backgroundMode: CancelBackgroundMode,
+    settleCompletion: boolean,
+    keepBackgroundWillChange = false,
+  ) {
     this.deferredHeldOverlay = null;
     this.sharedRevision += 1;
     this.stageTracksPaused = false;
@@ -1368,6 +1381,6 @@ export class HeroMotion {
     this.containerKeyframes = null;
     this.clearMirrorTracks();
     if (settleCompletion) this.sharedCompletion.resolve();
-    disownHeroBackground(this.background, this.owner, backgroundMode === 'clear');
+    disownHeroBackground(this.background, this.owner, backgroundMode === 'clear', keepBackgroundWillChange);
   }
 }

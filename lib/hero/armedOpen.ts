@@ -6,7 +6,12 @@ import { createHeroFlight } from './flight';
 import type { FrameAsset } from './frameCache';
 import { heroRectsEqual, type HeroRect } from './geometry';
 import { getTrackedViewportSize } from './input';
-import { HeroMotion, holdHeroMotion } from './motion';
+import {
+  cancelDeferredHeroBackgroundRelease,
+  HeroMotion,
+  holdHeroMotion,
+  scheduleDeferredHeroBackgroundRelease,
+} from './motion';
 import { heroProbeDisabled, heroProbeMark } from './probe';
 import { getOpeningPlane } from './scrollBridge';
 import {
@@ -174,8 +179,19 @@ export function armOpen(
   const premeasuredRect = snapshot.sourceRect ?? (pointerType !== 'mouse' ? getHeroRect(source) : null);
   // Pre-promote the gallery background visual layer during finger-down dwell, batched before
   // `<HeroStageActive />` mounts so style/layout happens once and Frame 1 avoids cold tile alloc.
+  // If a prior close's deferred `will-change` release is still counting down, cancel it and keep
+  // a release fallback so disarming without launching still releases `will-change` cleanly.
   const background = getHeroBackgroundVisual();
-  const backgroundLease = background ? leaseInlineStyles(background, { willChange: 'transform' }) : null;
+  const cancelledDeferred = background ? cancelDeferredHeroBackgroundRelease?.(background) : false;
+  const backgroundLease: DomLease | null = background
+    ? cancelledDeferred && background.style.willChange === 'transform'
+      ? {
+          release: () => {
+            scheduleDeferredHeroBackgroundRelease?.(background);
+          },
+        }
+      : leaseInlineStyles(background, { willChange: 'transform' })
+    : null;
   const id = ++ctx.sessionSequence;
   const armed: ArmedOpen = {
     id,

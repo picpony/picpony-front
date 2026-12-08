@@ -268,7 +268,7 @@ export class HeroPullSurface {
    */
   settle(sample: HeroPullSample, releaseVelocity = 0) {
     if (this.disposed || !this.active) {
-      this.reset();
+      this.reset(true, true);
       return Promise.resolve();
     }
     const start = Math.max(0, sample.raw);
@@ -276,7 +276,7 @@ export class HeroPullSurface {
     // does not apply the rubber-band factor a second time and jump horizontally on frame 1 of release.
     const startRawX = sample.rawX;
     if (start < 0.5 || motionTier('image') === 'off') {
-      this.reset();
+      this.reset(true, true);
       return Promise.resolve();
     }
 
@@ -402,12 +402,12 @@ export class HeroPullSurface {
           // Ignore detached animations.
         }
       }
-      this.reset();
+      this.reset(true, true);
       return Promise.resolve();
     }
 
     if (animations.length === 0) {
-      this.reset();
+      this.reset(true, true);
       return Promise.resolve();
     }
 
@@ -429,7 +429,7 @@ export class HeroPullSurface {
       this.settleState = state;
       void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
         if (this.settleState !== state || this.disposed) return;
-        this.reset();
+        this.reset(true, true);
       });
     });
   }
@@ -475,7 +475,7 @@ export class HeroPullSurface {
    * `restoreBackground` is false when a newer session has already taken over the
    * gallery sink — clearing it there would fight the incoming animation.
    */
-  reset(restoreBackground = true) {
+  reset(restoreBackground = true, keepBackgroundWillChange = false) {
     this.cancelSettle(false);
     this.latest = PULL_REST;
     this.clearPrime();
@@ -509,7 +509,7 @@ export class HeroPullSurface {
     if (background) {
       background.style.transform = '';
       background.style.transformOrigin = '';
-      background.style.willChange = '';
+      if (!keepBackgroundWillChange) background.style.willChange = '';
     }
     this.background = null;
     this.lastBackgroundTransform = null;
