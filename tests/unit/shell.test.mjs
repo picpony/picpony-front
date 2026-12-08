@@ -1077,6 +1077,7 @@ test('mountSlottedScrollbar defers lazy attachment while Hero is active or pulli
   };
   const slot = { isConnected: true };
   let idleCallback = null;
+  const idleCalls = [];
   const attached = [];
   const fakeInstance = {
     state: () => ({
@@ -1107,10 +1108,13 @@ test('mountSlottedScrollbar defers lazy attachment while Hero is active or pulli
 
   const ctx = loadOverlayScrollbar({
     runtime: { phase: 'opening.flight', stage: { phase: 'opening' } },
-    runWhenIdle: (cb) => {
+    runWhenIdle: (cb, timeoutMs) => {
+      const entry = { cb, timeoutMs, cancelled: false };
+      idleCalls.push(entry);
       idleCallback = cb;
       return () => {
-        idleCallback = null;
+        entry.cancelled = true;
+        if (idleCallback === cb) idleCallback = null;
       };
     },
     globals: {
@@ -1143,11 +1147,15 @@ test('mountSlottedScrollbar defers lazy attachment while Hero is active or pulli
   ctx.notifyRuntime();
   assert.equal(rafs.length, 0, 'stays deferred while pull gesture is active');
 
-  // Settled to detail-idle with no gesture: schedules resume on next frame.
+  // Settled to detail-idle with no gesture: yields lazy initial attach to an idle slice (not frame-1 rAF).
   docAttrs.delete('data-image-hero-dismiss-gesture');
   ctx.notifyRuntime();
-  assert.equal(rafs.length, 1, 'schedules attach resume after Hero settles');
+  assert.equal(rafs.length, 0, 'lazy initial attach does not fire on frame-1 settle rAF');
+  assert.equal(idleCalls.length, 2, 'schedules attach resume via runWhenIdle after Hero settles');
+  assert.equal(idleCalls[1].timeoutMs, 240);
+  assert.equal(idleCalls[1].cancelled, false);
   handle.destroy();
+  assert.equal(idleCalls[1].cancelled, true, 'destroy cancels pending post-Hero idle attach');
   // Keep fakeOs referenced cleanly to verify zero unexpected calls before destroy.
   assert.equal(attached.length, 0);
   void fakeOs;
@@ -1175,9 +1183,17 @@ test('mountSlottedScrollbar and mountWrappedScrollbar resume on stage-only disar
     };
   };
   const rafs = [];
+  const resumeIdles = [];
   const ctx = loadOverlayScrollbar({
     // armOpen state: runtime.phase stays gallery-idle, only stage.phase changes to 'armed'.
     runtime: { phase: 'gallery-idle', stage: { phase: 'armed' } },
+    runWhenIdle: (cb, timeoutMs) => {
+      const entry = { cb, timeoutMs, cancelled: false };
+      if (timeoutMs === 240) resumeIdles.push(entry);
+      return () => {
+        entry.cancelled = true;
+      };
+    },
     globals: {
       document: { documentElement: { hasAttribute: () => false } },
       requestAnimationFrame: (cb) => {
@@ -1199,14 +1215,21 @@ test('mountSlottedScrollbar and mountWrappedScrollbar resume on stage-only disar
   for (const fn of [...(viewport.listeners.get('scroll') ?? [])]) fn();
   for (const fn of [...(wrappedHost.listeners.get('scroll') ?? [])]) fn();
   assert.equal(rafs.length, 0, 'both scrollbars stay deferred while Stage is armed');
+  assert.equal(resumeIdles.length, 0, 'no idle resume scheduled while Stage is armed');
 
   // Cancelled press (disarmOpen): ONLY stageListeners fire, NOT runtimeListeners.
   ctx.heroState.stage = { phase: 'idle' };
   ctx.notifyStage();
-  assert.equal(rafs.length, 2, 'stage-only disarmOpen wakes both slotted and wrapped scrollbars');
+  assert.equal(rafs.length, 0, 'disarmOpen yields lazy initial attach to idle instead of frame-1 rAF');
+  assert.equal(resumeIdles.length, 2, 'stage-only disarmOpen wakes both slotted and wrapped scrollbars via idle');
 
   slottedHandle.destroy();
   wrappedHandle.destroy();
+  assert.equal(
+    resumeIdles.every((entry) => entry.cancelled),
+    true,
+    'destroy cancels idle resume callbacks',
+  );
 });
 
 test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-flow margins and .m3-row seams', () => {

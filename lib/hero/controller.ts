@@ -993,9 +993,20 @@ export class HeroController {
     route.pull = pull;
 
     const active = () => this.runtime.phase === 'detail-idle' && this.runtime.imageId === route.imageId;
+    const foreground = this.foreground;
+    const freshSealedOpening =
+      foreground?.kind === 'opening' &&
+      !foreground.resuming &&
+      !foreground.historyRestore &&
+      !foreground.allowExistingRoute &&
+      foreground.adoption?.route !== route &&
+      foreground.handoffRoute !== route;
     const release = bindHeroDismissGesture({
       target: route.scroller,
       scroller: route.scroller,
+      // A freshly mounted sealed route during an opening is guaranteed at scrollTop 0; skip the
+      // double-rAF `scrollTop` read that otherwise forces a style pass mid-flight.
+      initialScrollTop: freshSealedOpening ? 0 : undefined,
       canStart: () => this.prepareRouteDismiss(route) && canStart(),
       onPull: (sample) => {
         // The recognizer has already coalesced this into the scheduler's write phase.
@@ -1066,7 +1077,14 @@ export class HeroController {
       },
     );
     session.pull = pull;
-    this.bindOpeningPullRecognizer(session, stage.overlay, stage.scroller);
+    // A freshly mounted Stage with quiet input is guaranteed at scrollTop 0; avoid scheduling a
+    // mid-flight double-rAF `scrollTop` read just to initialize `touch-action`.
+    this.bindOpeningPullRecognizer(
+      session,
+      stage.overlay,
+      stage.scroller,
+      !session.resuming && isHeroInteractionQuiet() ? 0 : undefined,
+    );
 
     session.shared.add(() => {
       session.pullRecognizer?.();

@@ -576,7 +576,13 @@ export function bindHeroDismissGesture({
   /* A caller that already wrote the offset (an adoption) hands it over; the first
      `touch-action` then costs nothing and no frame is spent forcing the new detail's layout. */
   let initialSync = 0;
-  const onScroll = () => syncTouchAction();
+  const onScroll = () => {
+    if (initialSync) {
+      cancelAnimationFrame(initialSync);
+      initialSync = 0;
+    }
+    syncTouchAction();
+  };
   if (!supportsPanDown) {
     /* Constant across scroll positions (`DETAIL_PULL_TOUCH_ACTION`), so apply immediately without reading `scrollTop`. */
     syncTouchAction(0);

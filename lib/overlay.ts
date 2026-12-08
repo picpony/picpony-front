@@ -15,6 +15,7 @@ import { getAppScroller } from '@/lib/appScroller';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { useHistoryLayer, type HistoryLayer } from '@/lib/historyLayers';
 import { focusLanding, focusPageLanding } from '@/lib/focusLanding';
+import { getImageHeroRuntime, subscribeImageHeroRuntime } from '@/lib/hero/runtime';
 import { isImeEvent } from '@/lib/ime';
 
 /* ---------------------------------------------------------------------------
@@ -414,6 +415,11 @@ export function subscribeScreenQuiet(listener: () => void): () => void {
   };
 }
 
+function isHeroTransitionActive(): boolean {
+  const phase = getImageHeroRuntime().phase;
+  return phase !== 'gallery-idle' && phase !== 'detail-idle';
+}
+
 /**
  * Registers one committed layer for Escape and, for modal surfaces, focus entry,
  * containment and restoration. Call with `open && mounted && rendering` for portals.
@@ -454,19 +460,49 @@ export function useOverlayLayer(isOpen: boolean, panelRef: ElementRef, options: 
     }
     syncBackground();
     let frame = 0;
+    let stopHeroWait: (() => void) | null = null;
+    let cancelled = false;
+    const clearHeroWait = () => {
+      stopHeroWait?.();
+      stopHeroWait = null;
+    };
+    const waitForHeroSettle = () => {
+      if (cancelled || stopHeroWait) return;
+      stopHeroWait = subscribeImageHeroRuntime(() => {
+        if (cancelled || isHeroTransitionActive()) return;
+        clearHeroWait();
+        if (!frame) frame = requestAnimationFrame(enter);
+      });
+    };
     const enter = () => {
-      if (latest.current.modal === false) return;
+      frame = 0;
+      if (cancelled || latest.current.modal === false) return;
       const panel = panelRef.current;
+      // Avoid polling layout or moving focus on a detail overlay while Hero owns the flight.
+      if (panel?.hasAttribute('data-image-detail-overlay') && isHeroTransitionActive()) {
+        waitForHeroSettle();
+        return;
+      }
       if (!panel || !available(panel)) {
+        if (isHeroTransitionActive()) {
+          waitForHeroSettle();
+          return;
+        }
         frame = requestAnimationFrame(enter);
         return;
       }
       if (focusScope()?.layer === layer && !rootsOf(layer).some((root) => root.contains(document.activeElement)))
         focusPanel(layer);
     };
-    frame = requestAnimationFrame(enter);
+    if (panelRef.current?.hasAttribute('data-image-detail-overlay') && isHeroTransitionActive()) {
+      waitForHeroSettle();
+    } else {
+      frame = requestAnimationFrame(enter);
+    }
     return () => {
+      cancelled = true;
       cancelAnimationFrame(frame);
+      clearHeroWait();
       const departingRoots = rootsOf(layer);
       const index = layers.indexOf(layer);
       // React has already made the departing panel inert by cleanup time, so

@@ -87,6 +87,7 @@ test('overlay Escape ignores IME composition and Safari keyCode 229 while closin
   const docHub = createEventHub();
   const panel = {
     isConnected: true,
+    hasAttribute: () => false,
     closest: () => null,
     getClientRects: () => [{ width: 400, height: 300 }],
     querySelector: () => null,
@@ -105,6 +106,10 @@ test('overlay Escape ignores IME composition and Safari keyCode 229 while closin
       '@/lib/appearance': { MOTION_SPEED_SCALE: { slow: 1.5 } },
       '@/lib/historyLayers': { useHistoryLayer: () => ({ current: null }) },
       '@/lib/focusLanding': { focusLanding: () => false, focusPageLanding() {} },
+      '@/lib/hero/runtime': {
+        getImageHeroRuntime: () => ({ phase: 'gallery-idle' }),
+        subscribeImageHeroRuntime: () => () => {},
+      },
       '@/lib/ime': ime,
     },
   });
@@ -149,6 +154,93 @@ test('overlay Escape ignores IME composition and Safari keyCode 229 while closin
 
   harness.dispose();
   assert.equal(docHub.count('keydown'), 0);
+});
+
+test('useOverlayLayer defers detail overlay focus entry until Hero settles without polling rAF mid-flight', async () => {
+  const docHub = createEventHub();
+  const heroState = { phase: 'opening.flight' };
+  const heroListeners = new Set();
+  const rafs = [];
+  let focused = 0;
+  let rectReads = 0;
+  const panel = {
+    isConnected: true,
+    hasAttribute: (name) => name === 'data-image-detail-overlay',
+    contains: () => false,
+    closest: () => null,
+    getClientRects: () => {
+      rectReads += 1;
+      return [{ width: 400, height: 300 }];
+    },
+    querySelector: () => null,
+    focus() {
+      focused += 1;
+    },
+  };
+  const fakeDocument = {
+    ...docHub,
+    activeElement: null,
+    body: {},
+    documentElement: { dataset: {} },
+    querySelector: () => null,
+  };
+  const harness = createReactHarness({
+    extraDependencies: {
+      '@/lib/appScroller': { getAppScroller: () => null },
+      '@/lib/appearance': { MOTION_SPEED_SCALE: { slow: 1.5 } },
+      '@/lib/historyLayers': { useHistoryLayer: () => ({ current: null }) },
+      '@/lib/focusLanding': { focusLanding: () => false, focusPageLanding() {} },
+      '@/lib/hero/runtime': {
+        getImageHeroRuntime: () => heroState,
+        subscribeImageHeroRuntime: (fn) => {
+          heroListeners.add(fn);
+          return () => heroListeners.delete(fn);
+        },
+      },
+      '@/lib/ime': ime,
+    },
+  });
+  const overlay = loadTsModule('lib/overlay.ts', {
+    overrides: harness.dependencies,
+    globals: {
+      document: fakeDocument,
+      HTMLElement: class {},
+      getComputedStyle: () => ({ visibility: 'visible' }),
+      requestAnimationFrame: (cb) => {
+        rafs.push(cb);
+        return rafs.length;
+      },
+      cancelAnimationFrame() {},
+    },
+    jsx: false,
+    resolveImports: false,
+  });
+
+  const panelRef = { current: panel };
+  harness.render(() => overlay.useOverlayLayer(true, panelRef, { onClose() {} }));
+  await harness.effects();
+
+  // Zero rAF callbacks, zero layout reads, zero focus calls while Hero is opening.
+  assert.equal(rafs.length, 0, 'must not poll rAF while Hero opening.flight is active');
+  assert.equal(rectReads, 0, 'must not read getClientRects mid-flight');
+  assert.equal(focused, 0);
+  assert.equal(heroListeners.size, 1);
+
+  // Still paused on opening.handoff.
+  heroState.phase = 'opening.handoff';
+  for (const fn of [...heroListeners]) fn();
+  assert.equal(rafs.length, 0);
+
+  // Settling to detail-idle unsubscribes and schedules one rAF that focuses the panel.
+  heroState.phase = 'detail-idle';
+  for (const fn of [...heroListeners]) fn();
+  assert.equal(heroListeners.size, 0, 'unsubscribes once Hero settles');
+  assert.equal(rafs.length, 1, 'schedules single focus rAF on detail-idle');
+  rafs.shift()();
+  assert.equal(focused, 1, 'focuses panel after Hero settles');
+  assert.equal(rafs.length, 0, 'does not reschedule once focused');
+
+  harness.dispose();
 });
 
 /* ----- 3. InlineEditorPanel IME Escape guard (React Compiler output) ------------------------- */

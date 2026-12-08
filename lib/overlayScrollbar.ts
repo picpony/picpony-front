@@ -262,6 +262,14 @@ const SKIP_OBSERVE_SELECTOR =
   '[data-image-hero-gallery-anchor],[data-image-hero-route-anchor],[data-image-hero-stage-anchor],[data-image-hero-close-shield]';
 
 /**
+ * Bounded idle deadline for attaching a deferred scrollbar after Hero settles to idle so
+ * OverlayScrollbars initialization stays off the very first settle frame. Matches
+ * `IDLE_TIMEOUT_MS` in `lib/hero/publish.ts` and falls back to `setTimeout` via `runWhenIdle`
+ * on browsers without `requestIdleCallback` (Safari 16.4).
+ */
+const POST_HERO_ATTACH_IDLE_MS = 240;
+
+/**
  * Hero flight, handoff, arming, reversal and pull-to-dismiss own layout and scroll
  * continuity. Defer lazy OverlayScrollbars attachment and geometry sync until Hero
  * settles to `gallery-idle` or `detail-idle` with no active pull gesture.
@@ -386,6 +394,7 @@ export function mountSlottedScrollbar(
   let disposed = false;
   let instance: OverlayScrollbarsInstance | null = null;
   let cancelIdle: (() => void) | null = null;
+  let cancelResumeIdle: (() => void) | null = null;
   let cancelChildResize: (() => void) | null = null;
   let detachTrackListeners: (() => void) | null = null;
   let cancelMotionWait: (() => void) | null = null;
@@ -400,12 +409,21 @@ export function mountSlottedScrollbar(
     (typeof viewport.hasAttribute === 'function' && viewport.hasAttribute('data-axis-running')) ||
     isHeroScrollbarBusy();
 
+  const scheduleAttachResume = () => {
+    if (disposed || cancelResumeIdle) return;
+    cancelResumeIdle = runWhenIdle(() => {
+      cancelResumeIdle = null;
+      flushPending();
+    }, POST_HERO_ATTACH_IDLE_MS);
+  };
+
   const waitForMotionSettle = () => {
     if (cancelMotionWait || disposed) return;
     cancelMotionWait = subscribeMotionSettle(viewport, isTransitionBusy, () => {
       cancelMotionWait = null;
       if (disposed) return;
-      scheduleFlush();
+      if (pendingAttach && !instance) scheduleAttachResume();
+      else scheduleFlush();
     });
   };
 
@@ -457,7 +475,7 @@ export function mountSlottedScrollbar(
   const scheduleUpdate = () => {
     if (disposed) return;
     if (!instance) {
-      if (pendingAttach) waitForMotionSettle();
+      if (pendingAttach && !cancelResumeIdle) waitForMotionSettle();
       return;
     }
     pendingSync = true;
@@ -575,6 +593,8 @@ export function mountSlottedScrollbar(
       disposed = true;
       cancelIdle?.();
       cancelIdle = null;
+      cancelResumeIdle?.();
+      cancelResumeIdle = null;
       cancelMotionWait?.();
       cancelMotionWait = null;
       if (frame) {
@@ -616,34 +636,48 @@ export function mountWrappedScrollbar(
   let disposed = false;
   let instance: OverlayScrollbarsInstance | null = null;
   let cancelIdle: (() => void) | null = null;
+  let cancelResumeIdle: (() => void) | null = null;
   let detachTrackListeners: (() => void) | null = null;
   let cancelMotionWait: (() => void) | null = null;
   let frame = 0;
   let pendingAttach = false;
   let pendingSync = false;
 
+  const flushPending = () => {
+    if (disposed) return;
+    if (isHeroScrollbarBusy()) {
+      waitForMotionSettle();
+      return;
+    }
+    if (pendingAttach && !instance) {
+      pendingAttach = false;
+      pendingSync = false;
+      beginAttach();
+      return;
+    }
+    if (pendingSync && instance && !instance.state().destroyed) {
+      pendingSync = false;
+      syncScrollbarGeometry(instance.elements().viewport, instance, axis);
+    }
+  };
+
   const waitForMotionSettle = () => {
     if (cancelMotionWait || disposed) return;
     cancelMotionWait = subscribeMotionSettle(null, isHeroScrollbarBusy, () => {
       cancelMotionWait = null;
-      if (disposed || frame) return;
+      if (disposed) return;
+      if (pendingAttach && !instance) {
+        if (cancelResumeIdle) return;
+        cancelResumeIdle = runWhenIdle(() => {
+          cancelResumeIdle = null;
+          flushPending();
+        }, POST_HERO_ATTACH_IDLE_MS);
+        return;
+      }
+      if (frame) return;
       const run = () => {
         frame = 0;
-        if (disposed) return;
-        if (isHeroScrollbarBusy()) {
-          waitForMotionSettle();
-          return;
-        }
-        if (pendingAttach && !instance) {
-          pendingAttach = false;
-          pendingSync = false;
-          beginAttach();
-          return;
-        }
-        if (pendingSync && instance && !instance.state().destroyed) {
-          pendingSync = false;
-          syncScrollbarGeometry(instance.elements().viewport, instance, axis);
-        }
+        flushPending();
       };
       if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(run);
       else run();
@@ -725,6 +759,8 @@ export function mountWrappedScrollbar(
       disposed = true;
       cancelIdle?.();
       cancelIdle = null;
+      cancelResumeIdle?.();
+      cancelResumeIdle = null;
       cancelMotionWait?.();
       cancelMotionWait = null;
       if (frame) {

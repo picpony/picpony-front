@@ -3985,6 +3985,16 @@ html[data-image-hero-transition] :is([data-image-detail-zoom], [data-image-detai
   will-change: opacity;
 }
 
+/* Suppress component CSS transitions (notably `transition-icon-button`'s opacity rule on
+   `DetailBack`) while pull-to-dismiss drives transform/opacity directly at pointer frequency,
+   preventing per-frame `transitioncancel`/`transitionrun`/`transitionstart` churn and lag. */
+[data-image-hero-pulling] .image-detail-overlay-content,
+[data-image-hero-pulling] [data-image-detail-reveal],
+[data-image-hero-pulling] [data-image-detail-chrome],
+[data-image-detail-floating-back][data-image-hero-pulling] {
+  transition: none;
+}
+
 /* The detail overlay's entrance, for the two tiers that do not fly.
  *
  * The route element's animation-none above is because the hero flight owns the entrance;
