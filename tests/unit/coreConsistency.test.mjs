@@ -1456,6 +1456,7 @@ test('P5-O5 / P5-O6 / P6-O13: the policies match the app, and nothing points out
 test('FollowHeight skips dead pre-commit height writes, batches sibling animations in one microtask, and guards Hero flights', async () => {
   const runtimeState = { phase: 'detail-idle' };
   let heroRunning = false;
+  let stepAnimating = false;
   const { default: FollowHeight } = load(
     'components/FollowHeight.tsx',
     {
@@ -1470,6 +1471,7 @@ test('FollowHeight skips dead pre-commit height writes, batches sibling animatio
       '@/lib/appearance': { motionTier: () => 'standard' },
       '@/lib/hero/runtime': {
         getImageHeroRuntime: () => runtimeState,
+        isImageHeroStepAnimating: () => stepAnimating,
         isImageHeroTransitionRunning: () => heroRunning,
       },
       '@/lib/springTiming': { springTiming: () => ({ duration: 200, easing: 'linear' }) },
@@ -1560,6 +1562,14 @@ test('FollowHeight skips dead pre-commit height writes, batches sibling animatio
   c.props = { watch: 'b', children: null };
   const snapC = c.getSnapshotBeforeUpdate({ watch: 'a', children: null });
   assert.equal(snapC, null);
+  assert.deepEqual(ops, []);
+
+  // While an in-place detail step is animating at detail-idle, FollowHeight also stays silent.
+  heroRunning = false;
+  runtimeState.phase = 'detail-idle';
+  stepAnimating = true;
+  c.props = { watch: 'c', children: null };
+  assert.equal(c.getSnapshotBeforeUpdate({ watch: 'b', children: null }), null);
   assert.deepEqual(ops, []);
 });
 

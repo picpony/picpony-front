@@ -855,11 +855,19 @@ test('the development preview cookie is honoured in development only', async () 
 
 // --- lib/overlayScrollbar.ts --------------------------------------------------------------
 
-function loadOverlayScrollbar({ dpr = 1, runtime, globals = {}, runWhenIdle, overrides = {} } = {}) {
+function loadOverlayScrollbar({
+  dpr = 1,
+  runtime,
+  stepAnimating = false,
+  globals = {},
+  runWhenIdle,
+  overrides = {},
+} = {}) {
   const heroState = runtime ?? {
     phase: 'gallery-idle',
     stage: { phase: 'idle' },
   };
+  let isStepAnimating = stepAnimating;
   const runtimeListeners = new Set();
   const stageListeners = new Set();
   const mod = load(
@@ -870,6 +878,7 @@ function loadOverlayScrollbar({ dpr = 1, runtime, globals = {}, runWhenIdle, ove
       '@/lib/constants': { MEDIA: { pointerCoarse: '(pointer: coarse)' } },
       '@/lib/hero/runtime': {
         getImageHeroRuntime: () => heroState,
+        isImageHeroStepAnimating: () => isStepAnimating,
         subscribeImageHeroRuntime: (fn) => {
           runtimeListeners.add(fn);
           return () => runtimeListeners.delete(fn);
@@ -887,6 +896,10 @@ function loadOverlayScrollbar({ dpr = 1, runtime, globals = {}, runWhenIdle, ove
   return {
     ...mod,
     heroState,
+    setStepAnimating: (next) => {
+      isStepAnimating = Boolean(next);
+      runtimeListeners.forEach((fn) => fn());
+    },
     notifyRuntime: () => runtimeListeners.forEach((fn) => fn()),
     notifyStage: () => stageListeners.forEach((fn) => fn()),
   };
@@ -1422,6 +1435,16 @@ test('mountSlottedScrollbar suppresses focus reflow in destroy and pauses observ
   assert.deepEqual(sleepCalls, [true, false], 'wakes OverlayScrollbars after pull settles');
   assert.equal(vBar.classes.has('os-scrollbar-auto-hide'), true, 'preserves auto-hide class across sleep(false)');
   assert.equal(vBar.classes.has('os-scrollbar-auto-hide-hidden'), false, 'preserves visible bar across sleep(false)');
+
+  // In-place detail step (`isImageHeroStepAnimating`) pauses and wakes OverlayScrollbars via runtime notifications.
+  ctx.setStepAnimating(true);
+  assert.deepEqual(sleepCalls, [true, false, true], 'puts OverlayScrollbars to sleep during detail step');
+  assert.equal(resizeObservers[0].disconnected, true, 'pauses child ResizeObserver during detail step');
+  ctx.setStepAnimating(false);
+  assert.equal(resizeObservers[0].disconnected, false, 'resumes child ResizeObserver after detail step');
+  assert.equal(rafs.length, 1, 'schedules one rAF wake after detail step');
+  rafs.shift()();
+  assert.deepEqual(sleepCalls, [true, false, true, false], 'wakes OverlayScrollbars after detail step settles');
 
   // Destroying a slotted scrollbar suppresses `activeElement.focus()` forced reflow and restores prototype focus.
   handle.destroy();

@@ -389,26 +389,12 @@ export function setStageReady(nodes: HeroStageNodes, ready: boolean) {
   nodes.floatingBack?.toggleAttribute('data-image-hero-stage-ready', ready);
 }
 
-/**
- * Read the flyer's primary WAAPI `Animation` without forcing a `getAnimations()` style recalc.
- * Post-merge hookup: once `HeroMotion.getPrimaryAnimation()` lands, this picks it up directly
- * (the fallback keeps `0810eaa` standalone compatibility).
- */
+/** Read the flyer's primary WAAPI `Animation` without forcing a `getAnimations()` style recalc. */
 export function getPrimaryFlightAnimation(motion: HeroMotion | null): Animation | null {
-  if (!motion) return null;
-  const candidate = motion as HeroMotion & { getPrimaryAnimation?: () => Animation | null };
-  if (typeof candidate.getPrimaryAnimation === 'function') {
-    return candidate.getPrimaryAnimation();
-  }
-  return motion.flight.flyer.getAnimations()[0] ?? null;
+  return motion?.getPrimaryAnimation() ?? null;
 }
 
-/**
- * The element carrying the pull-to-dismiss transform on a routed detail.
- * Post-merge hookup: once `HeroPullSurface.pullTarget` lands, this picks it up directly
- * (the fallback keeps `0810eaa` standalone compatibility).
- */
+/** The element carrying the pull-to-dismiss transform on a routed detail. */
 export function getPullTransformBoundary(route: HeroRoute): HTMLElement {
-  const pull = route.pull as (HeroPullSurface & { pullTarget?: HTMLElement }) | null;
-  return pull?.pullTarget ?? route.content;
+  return route.pull?.pullTarget ?? route.content;
 }

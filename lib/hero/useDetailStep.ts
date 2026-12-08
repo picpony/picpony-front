@@ -19,6 +19,7 @@ import type { ImagePreview } from '@/lib/types/image';
 import { imageHeroController } from './controller';
 import { prepareImageHeroStep, warmImageHeroSource } from './media';
 import { publishWhenHeroSettled } from './publish';
+import { setImageHeroStepAnimating } from './runtime';
 import {
   bindStepSwipe,
   playStepEnter,
@@ -200,6 +201,7 @@ export function useDetailStep({
     const next = draggingRef.current || phaseRef.current !== 'idle';
     if (stepAnimatingRef.current === next) return;
     stepAnimatingRef.current = next;
+    setImageHeroStepAnimating(next);
     optionsRef.current.onStepAnimatingChange?.(next);
   }, []);
 

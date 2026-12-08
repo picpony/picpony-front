@@ -667,6 +667,7 @@ test('FollowHeight track never clips growing loading panes and holds primed pres
     '@/lib/appearance': { motionTier: () => 'standard' },
     '@/lib/hero/runtime': {
       getImageHeroRuntime: () => ({ phase: 'gallery-idle' }),
+      isImageHeroStepAnimating: () => false,
       isImageHeroTransitionRunning: () => false,
     },
     '@/lib/springTiming': { springTiming: () => ({ duration: 200, easing: 'linear' }) },

@@ -126,7 +126,6 @@ function hasTouchCapability(): boolean {
 function hasMatchingStaticTouchAction(scroller: HTMLElement, next: string): boolean {
   if (scroller.style.touchAction) return false;
   if (next !== resolvePullTouchAction(0)) return false;
-  if (scroller.hasAttribute?.('data-image-hero-stage-scroll')) return true;
   const classes = scroller.classList;
   return Boolean(
     classes?.contains('image-detail-overlay-scroll') &&

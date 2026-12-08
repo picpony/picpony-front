@@ -2,6 +2,7 @@
 
 import type { ImagePreview } from '@/lib/types/image';
 import type { FrameAsset } from './frameCache';
+import type { HeroRect } from './geometry';
 
 export type HeroDirection = 'forward' | 'back';
 
@@ -36,6 +37,8 @@ export type ImageHeroSnapshot = {
    */
   previewFrame: FrameAsset | null;
   sourceKey: string | null;
+  /** Source thumbnail box measured during `prepareImageHero` so `armOpen` skips a duplicate layout read. */
+  sourceRect?: HeroRect;
   mediaType: 'image' | 'video';
   canAnimate: boolean;
   createdAt: number;

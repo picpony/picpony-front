@@ -3954,12 +3954,7 @@ a.image-hero-card-link:focus-visible::after {
 
 /* Match `bindHeroDismissGesture`'s top-edge `touch-action` from first paint so Frame 2 binding
    skips mutating `scroller.style.touchAction` across the Stage and route subtrees. */
-.image-detail-overlay-scroll[data-image-hero-stage-scroll] {
-  touch-action: pan-x pan-y pinch-zoom;
-}
-
 @supports (touch-action: pan-down) {
-  .image-detail-overlay-scroll[data-image-hero-stage-scroll],
   .image-detail-overlay-scroll.touch-pan-x.touch-pan-y.touch-pinch-zoom {
     touch-action: pan-x pan-down pinch-zoom;
   }

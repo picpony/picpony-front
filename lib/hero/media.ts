@@ -234,6 +234,7 @@ export function prepareImageHero(
     previewSrc,
     previewFrame,
     sourceKey: source.dataset.imageHeroSourceKey ?? null,
+    sourceRect: rect,
     mediaType,
     canAnimate: canAnimate && rect.width > 0 && rect.height > 0,
     createdAt: Date.now(),

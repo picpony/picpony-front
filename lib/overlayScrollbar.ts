@@ -8,7 +8,12 @@ import type {
 import { useEffect, useRef, type RefObject } from 'react';
 import { motionTier, scaledMs } from '@/lib/appearance';
 import { MEDIA } from '@/lib/constants';
-import { getImageHeroRuntime, subscribeImageHeroRuntime, subscribeImageHeroStage } from '@/lib/hero/runtime';
+import {
+  getImageHeroRuntime,
+  isImageHeroStepAnimating,
+  subscribeImageHeroRuntime,
+  subscribeImageHeroStage,
+} from '@/lib/hero/runtime';
 import { runWhenIdle } from '@/lib/utils';
 
 /**
@@ -326,18 +331,13 @@ const SKIP_OBSERVE_SELECTOR =
  */
 const POST_HERO_ATTACH_IDLE_MS = 240;
 
-function isHeroStepAnimating(): boolean {
-  // POST-MERGE HOOKUP (r2-core): return isImageHeroStepAnimating();
-  return false;
-}
-
 function findDetailOverlay(viewport?: HTMLElement | null): HTMLElement | null {
   if (!viewport || typeof viewport.closest !== 'function') return null;
   return viewport.closest<HTMLElement>('[data-image-detail-overlay]');
 }
 
 function isPullOrStepBusy(viewport?: HTMLElement | null): boolean {
-  if (isHeroStepAnimating()) return true;
+  if (isImageHeroStepAnimating()) return true;
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
     if (typeof root?.hasAttribute === 'function' && root.hasAttribute('data-image-hero-dismiss-gesture')) {

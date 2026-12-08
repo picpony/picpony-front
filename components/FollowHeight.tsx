@@ -2,7 +2,7 @@
 
 import { Component, type ReactNode } from 'react';
 import { motionTier } from '@/lib/appearance';
-import { getImageHeroRuntime, isImageHeroTransitionRunning } from '@/lib/hero/runtime';
+import { getImageHeroRuntime, isImageHeroStepAnimating, isImageHeroTransitionRunning } from '@/lib/hero/runtime';
 import type { SpringName } from '@/lib/spring';
 import { springTiming } from '@/lib/springTiming';
 
@@ -73,9 +73,9 @@ const HOLD_MAX_MS = 1200;
 /** Hero flights and picture steps own transitions; skip competing height animations while active. */
 function isHeroHeightSuppressed(): boolean {
   if (isImageHeroTransitionRunning()) return true;
+  if (isImageHeroStepAnimating()) return true;
   const runtime = getImageHeroRuntime();
   if (runtime.phase !== 'gallery-idle' && runtime.phase !== 'detail-idle') return true;
-  // POST-MERGE HOOKUP (r2-core): || isImageHeroStepAnimating()
   return false;
 }
 

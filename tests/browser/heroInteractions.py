@@ -691,7 +691,7 @@ def pull_frame(page, label):
       const box=n.getBoundingClientRect(),x=box.x+box.width/2,y=box.y+100;
       const send=(type,dy)=>n.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,
         pointerId:77,pointerType:'touch',isPrimary:true,clientX:x,clientY:y+dy}));
-      const value=()=>new DOMMatrixReadOnly(getComputedStyle(n.querySelector('.image-detail-overlay-content')).transform).m42;
+      const value=()=>new DOMMatrixReadOnly(getComputedStyle(n.closest('.os-detail-slot')||n).transform).m42;
       send('pointerdown',0);send('pointermove',20);
       requestAnimationFrame(()=>{
         const first=value();send('pointermove',45);
@@ -740,7 +740,7 @@ def pull_follow(page, label):
         page.wait_for_timeout(30)
         page.evaluate(f"window.__pull.send('pointermove',{dx},{dy})")
     page.wait_for_timeout(60)
-    pose = route.evaluate("""n=>{const m=new DOMMatrixReadOnly(getComputedStyle(n.querySelector('.image-detail-overlay-content')).transform);
+    pose = route.evaluate("""n=>{const m=new DOMMatrixReadOnly(getComputedStyle(n.closest('.os-detail-slot')||n).transform);
       return {x:m.m41,y:m.m42};}""")
     page.evaluate("window.__pull.send('pointercancel',40,160)")
     page.wait_for_function("!document.querySelector('[data-image-hero-pulling]')")
@@ -801,7 +801,7 @@ def pull_loading_content(page, fixtures, label):
         expect(page.locator('[data-image-hero-surface-id] [data-image-detail-reveal="header"]')).to_contain_text('fixture')
         values = route.evaluate("""n=>{
           const root=n.closest('[data-image-detail-overlay]');
-          return {y:new DOMMatrixReadOnly(getComputedStyle(n.querySelector('.image-detail-overlay-content')).transform).m42,
+          return {y:new DOMMatrixReadOnly(getComputedStyle(n.closest('.os-detail-slot')||n).transform).m42,
             surface:Number(getComputedStyle(root.querySelector('[data-image-detail-surface]')).opacity),
             fades:[...root.querySelectorAll('[data-image-detail-reveal]')].map(el=>Number(getComputedStyle(el).opacity))};
         }""")
@@ -811,7 +811,7 @@ def pull_loading_content(page, fixtures, label):
         assert route.evaluate('n=>n.clientWidth') == width_before, 'Pull changed the media gutter'
         page.evaluate("window.__heldPull('pointercancel',45)")
         page.wait_for_function("!document.querySelector('[data-image-hero-pulling]')")
-        assert route.evaluate("n=>getComputedStyle(n.querySelector('.image-detail-overlay-content')).transform")=='none'
+        assert route.evaluate("n=>getComputedStyle(n.closest('.os-detail-slot')||n).transform")=='none'
         assert route.evaluate('n=>getComputedStyle(n).overflowY') == 'auto'
         box = route.bounding_box()
         page.mouse.move(box['x']+box['width']/2,box['y']+box['height']/2)

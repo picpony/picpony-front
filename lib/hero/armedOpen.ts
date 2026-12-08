@@ -18,8 +18,6 @@ import {
 } from './sessionTypes';
 import type { HeroOpenIntent, HeroStageNodes, ImageHeroSnapshot } from './types';
 
-type SnapshotWithRect = ImageHeroSnapshot & { sourceRect?: HeroRect };
-
 /**
  * The opening's flyer and motion: the plane, the landing box, the flyer, and every track.
  * Shared by the click (`launchFlight`) and by a press building it ahead of the click inside
@@ -137,8 +135,7 @@ export function armOpen(
   // Reuse `sourceRect` from `prepareImageHero` when available, or capture it for touch while
   // layout is still clean ahead of mounting `<HeroStageActive />` so `prepareArmedFlight` does
   // not call `getBoundingClientRect()` twice in the same `pointerdown` task.
-  const premeasuredRect =
-    (snapshot as SnapshotWithRect).sourceRect ?? (pointerType !== 'mouse' ? getHeroRect(source) : null);
+  const premeasuredRect = snapshot.sourceRect ?? (pointerType !== 'mouse' ? getHeroRect(source) : null);
   const id = ++ctx.sessionSequence;
   const armed: ArmedOpen = {
     id,

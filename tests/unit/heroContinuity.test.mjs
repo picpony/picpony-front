@@ -3266,6 +3266,21 @@ test('touch armOpen triggers prepareArmedFlight deterministically on late regist
   assert.equal(controller.isDetailDataPublishable(42, false), true, 'initial uncached record publishes mid-flight');
   assert.equal(controller.isDetailDataPublishable(42, true), false, 'provisional refresh defers out of opening flight');
 
+  // Mid-flight reversal (opening -> reversing) clears opening freeze while preserving data-image-hero-flight.
+  controller.setPhase('reversing', openingSession, { pathname: '/', search: '' });
+  assert.equal(stageOverlay.hasAttribute('data-image-hero-opening'), false, 'reversing clears opening attr on stage');
+  assert.equal(routeOverlay.hasAttribute('data-image-hero-opening'), false, 'reversing clears opening attr on route');
+  assert.equal(
+    stageOverlay.getAttribute('data-image-hero-flight'),
+    'true',
+    'reversing preserves data-image-hero-flight on stage',
+  );
+  assert.equal(
+    routeOverlay.getAttribute('data-image-hero-flight'),
+    'true',
+    'reversing preserves data-image-hero-flight on route',
+  );
+
   controller.foreground = null;
   controller.setPhase('detail-idle', null, { pathname: '/', search: '' }, 42, rt.INITIAL_HERO_RUNTIME.stage);
   assert.equal(
@@ -3283,6 +3298,13 @@ test('touch armOpen triggers prepareArmedFlight deterministically on late regist
   controller.setPhase('closing.flight', closingSession, { pathname: '/', search: '' }, 42);
   assert.equal(routeOverlay.hasAttribute('data-image-hero-opening'), false);
   assert.equal(routeOverlay.getAttribute('data-image-hero-flight'), 'true', 'closing.flight marks route overlay');
+  controller.setPhase('reversing', closingSession, { pathname: '/', search: '' }, 42);
+  assert.equal(routeOverlay.hasAttribute('data-image-hero-opening'), false);
+  assert.equal(
+    routeOverlay.getAttribute('data-image-hero-flight'),
+    'true',
+    'reversing from closing preserves data-image-hero-flight on route',
+  );
   controller.foreground = null;
   controller.setPhase('gallery-idle', null, null, null);
   assert.equal(routeOverlay.hasAttribute('data-image-hero-flight'), false, 'gallery-idle clears route flight attr');
