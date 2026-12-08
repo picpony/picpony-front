@@ -8,6 +8,7 @@ import type {
 import { useEffect, useRef, type RefObject } from 'react';
 import { motionTier, scaledMs } from '@/lib/appearance';
 import { MEDIA } from '@/lib/constants';
+import { getImageHeroRuntime, subscribeImageHeroRuntime, subscribeImageHeroStage } from '@/lib/hero/runtime';
 import { runWhenIdle } from '@/lib/utils';
 
 /**
@@ -258,7 +259,67 @@ export function buildScrollbarOptions(
 }
 
 const SKIP_OBSERVE_SELECTOR =
-  '[data-image-hero-gallery-anchor],[data-image-hero-route-anchor],[data-image-hero-stage-anchor]';
+  '[data-image-hero-gallery-anchor],[data-image-hero-route-anchor],[data-image-hero-stage-anchor],[data-image-hero-close-shield]';
+
+/**
+ * Hero flight, handoff, arming, reversal and pull-to-dismiss own layout and scroll
+ * continuity. Defer lazy OverlayScrollbars attachment and geometry sync until Hero
+ * settles to `gallery-idle` or `detail-idle` with no active pull gesture.
+ */
+function isHeroScrollbarBusy(): boolean {
+  const runtime = getImageHeroRuntime();
+  if (runtime.phase !== 'gallery-idle' && runtime.phase !== 'detail-idle') return true;
+  if (runtime.stage && runtime.stage.phase !== 'idle') return true;
+  if (typeof document !== 'undefined') {
+    const root = document.documentElement;
+    if (
+      typeof root?.hasAttribute === 'function' &&
+      (root.hasAttribute('data-image-hero-transition') || root.hasAttribute('data-image-hero-dismiss-gesture'))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function subscribeMotionSettle(viewport: HTMLElement | null, isBusy: () => boolean, onSettle: () => void): () => void {
+  let active = true;
+  let observer: MutationObserver | null = null;
+  let unsubRuntime: (() => void) | null = null;
+  let unsubStage: (() => void) | null = null;
+
+  const stop = () => {
+    if (!active) return;
+    active = false;
+    observer?.disconnect();
+    observer = null;
+    unsubRuntime?.();
+    unsubRuntime = null;
+    unsubStage?.();
+    unsubStage = null;
+  };
+
+  const check = () => {
+    if (!active || isBusy()) return;
+    stop();
+    onSettle();
+  };
+
+  unsubRuntime = subscribeImageHeroRuntime(check);
+  unsubStage = subscribeImageHeroStage === subscribeImageHeroRuntime ? null : subscribeImageHeroStage(check);
+  if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+    observer = new MutationObserver(check);
+    if (viewport) observer.observe(viewport, { attributes: true, attributeFilter: ['data-axis-running'] });
+    if (document.documentElement) {
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-image-hero-transition', 'data-image-hero-dismiss-gesture'],
+      });
+    }
+  }
+
+  return stop;
+}
 
 /**
  * Descendant scroll containers whose offsets must survive OverlayScrollbars' initial
@@ -267,6 +328,18 @@ const SKIP_OBSERVE_SELECTOR =
  */
 const DESCENDANT_SCROLLER_SELECTOR =
   '[role="tablist"], .main-scrollbar, .popover-scrollbar, .scrollbar-hide, .overflow-x-auto, .overflow-y-auto, [data-app-scroll-container]';
+
+function hasRelevantChildMutation(records: MutationRecord[]): boolean {
+  for (const record of records) {
+    for (const node of Array.from(record.addedNodes)) {
+      if (node instanceof HTMLElement && !node.matches(SKIP_OBSERVE_SELECTOR)) return true;
+    }
+    for (const node of Array.from(record.removedNodes)) {
+      if (node instanceof HTMLElement && !node.matches(SKIP_OBSERVE_SELECTOR)) return true;
+    }
+  }
+  return false;
+}
 
 function observeDirectChildren(viewport: HTMLElement, onResize: () => void): () => void {
   if (typeof ResizeObserver === 'undefined') return () => {};
@@ -282,7 +355,8 @@ function observeDirectChildren(viewport: HTMLElement, onResize: () => void): () 
   syncChildren();
   const mutations =
     typeof MutationObserver !== 'undefined'
-      ? new MutationObserver(() => {
+      ? new MutationObserver((records) => {
+          if (!hasRelevantChildMutation(records)) return;
           syncChildren();
           onResize();
         })
@@ -314,61 +388,94 @@ export function mountSlottedScrollbar(
   let cancelIdle: (() => void) | null = null;
   let cancelChildResize: (() => void) | null = null;
   let detachTrackListeners: (() => void) | null = null;
-  let motionWaitObserver: MutationObserver | null = null;
+  let cancelMotionWait: (() => void) | null = null;
   let frame = 0;
+  let pendingAttach = false;
+  let pendingOptions = false;
+  let pendingSync = false;
 
   const ignoreMutations = axis === 'y' && viewport.tagName !== 'P' && !viewport.isContentEditable;
 
   const isTransitionBusy = () =>
-    viewport.hasAttribute('data-axis-running') || document.documentElement.hasAttribute('data-image-hero-transition');
+    (typeof viewport.hasAttribute === 'function' && viewport.hasAttribute('data-axis-running')) ||
+    isHeroScrollbarBusy();
 
   const waitForMotionSettle = () => {
-    if (motionWaitObserver || typeof MutationObserver === 'undefined') return;
-    const observer = new MutationObserver(() => {
-      if (disposed) {
-        observer.disconnect();
-        motionWaitObserver = null;
-        return;
-      }
-      if (!isTransitionBusy()) {
-        observer.disconnect();
-        motionWaitObserver = null;
-        scheduleUpdate();
-      }
-    });
-    motionWaitObserver = observer;
-    observer.observe(viewport, { attributes: true, attributeFilter: ['data-axis-running'] });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-image-hero-transition'],
+    if (cancelMotionWait || disposed) return;
+    cancelMotionWait = subscribeMotionSettle(viewport, isTransitionBusy, () => {
+      cancelMotionWait = null;
+      if (disposed) return;
+      scheduleFlush();
     });
   };
 
   const syncNow = () => {
     if (disposed || !instance || instance.state().destroyed) return;
     if (isTransitionBusy()) {
+      pendingSync = true;
       waitForMotionSettle();
       return;
     }
     syncScrollbarGeometry(viewport, instance, axis);
   };
 
-  const scheduleUpdate = () => {
-    if (disposed || !instance || frame) return;
+  const flushPending = () => {
+    if (disposed) return;
     if (isTransitionBusy()) {
       waitForMotionSettle();
       return;
     }
+    if (pendingAttach && !instance) {
+      pendingAttach = false;
+      pendingOptions = false;
+      pendingSync = false;
+      beginAttach();
+      return;
+    }
+    if (pendingOptions && instance && !instance.state().destroyed) {
+      pendingOptions = false;
+      instance.options(buildScrollbarOptions(axis, autoHide, ignoreMutations, autoHideSuspend));
+    }
+    if (pendingSync && instance && !instance.state().destroyed) {
+      pendingSync = false;
+      syncScrollbarGeometry(viewport, instance, axis);
+    }
+  };
+
+  const scheduleFlush = () => {
+    if (disposed || frame) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      flushPending();
+      return;
+    }
     frame = requestAnimationFrame(() => {
       frame = 0;
-      syncNow();
+      flushPending();
     });
   };
 
-  const onMediaChange = () => {
-    if (!disposed && instance && !instance.state().destroyed) {
-      instance.options(buildScrollbarOptions(axis, autoHide, ignoreMutations, autoHideSuspend));
+  const scheduleUpdate = () => {
+    if (disposed) return;
+    if (!instance) {
+      if (pendingAttach) waitForMotionSettle();
+      return;
     }
+    pendingSync = true;
+    if (isTransitionBusy()) {
+      waitForMotionSettle();
+      return;
+    }
+    scheduleFlush();
+  };
+
+  const onMediaChange = () => {
+    if (disposed || !instance || instance.state().destroyed) return;
+    if (isTransitionBusy()) {
+      pendingOptions = true;
+      waitForMotionSettle();
+      return;
+    }
+    instance.options(buildScrollbarOptions(axis, autoHide, ignoreMutations, autoHideSuspend));
   };
 
   const mediaQuery =
@@ -378,6 +485,12 @@ export function mountSlottedScrollbar(
 
   const attach = (mod: OverlayScrollbarsModule) => {
     if (disposed || !viewport.isConnected || !slot.isConnected) return;
+    if (isTransitionBusy()) {
+      pendingAttach = true;
+      started = false;
+      waitForMotionSettle();
+      return;
+    }
     const options = buildScrollbarOptions(axis, autoHide, ignoreMutations, autoHideSuspend);
     const existing = mod.OverlayScrollbars(viewport);
     if (existing) {
@@ -415,14 +528,9 @@ export function mountSlottedScrollbar(
   };
 
   let started = false;
-  const start = () => {
+  const beginAttach = () => {
     if (started || disposed) return;
     started = true;
-    cancelIdle?.();
-    cancelIdle = null;
-    viewport.removeEventListener('scroll', start);
-    viewport.removeEventListener('pointerenter', start);
-    viewport.removeEventListener('pointermove', start);
     if (loadedModule) {
       attach(loadedModule);
       return;
@@ -431,6 +539,21 @@ export function mountSlottedScrollbar(
       (mod) => attach(mod),
       () => {},
     );
+  };
+
+  const start = () => {
+    if (started || disposed) return;
+    cancelIdle?.();
+    cancelIdle = null;
+    viewport.removeEventListener('scroll', start);
+    viewport.removeEventListener('pointerenter', start);
+    viewport.removeEventListener('pointermove', start);
+    if (isTransitionBusy()) {
+      pendingAttach = true;
+      waitForMotionSettle();
+      return;
+    }
+    beginAttach();
   };
 
   if (observeInput) {
@@ -452,8 +575,8 @@ export function mountSlottedScrollbar(
       disposed = true;
       cancelIdle?.();
       cancelIdle = null;
-      motionWaitObserver?.disconnect();
-      motionWaitObserver = null;
+      cancelMotionWait?.();
+      cancelMotionWait = null;
       if (frame) {
         cancelAnimationFrame(frame);
         frame = 0;
@@ -494,14 +617,57 @@ export function mountWrappedScrollbar(
   let instance: OverlayScrollbarsInstance | null = null;
   let cancelIdle: (() => void) | null = null;
   let detachTrackListeners: (() => void) | null = null;
+  let cancelMotionWait: (() => void) | null = null;
+  let frame = 0;
+  let pendingAttach = false;
+  let pendingSync = false;
+
+  const waitForMotionSettle = () => {
+    if (cancelMotionWait || disposed) return;
+    cancelMotionWait = subscribeMotionSettle(null, isHeroScrollbarBusy, () => {
+      cancelMotionWait = null;
+      if (disposed || frame) return;
+      const run = () => {
+        frame = 0;
+        if (disposed) return;
+        if (isHeroScrollbarBusy()) {
+          waitForMotionSettle();
+          return;
+        }
+        if (pendingAttach && !instance) {
+          pendingAttach = false;
+          pendingSync = false;
+          beginAttach();
+          return;
+        }
+        if (pendingSync && instance && !instance.state().destroyed) {
+          pendingSync = false;
+          syncScrollbarGeometry(instance.elements().viewport, instance, axis);
+        }
+      };
+      if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(run);
+      else run();
+    });
+  };
 
   const syncNow = () => {
     if (disposed || !instance || instance.state().destroyed) return;
+    if (isHeroScrollbarBusy()) {
+      pendingSync = true;
+      waitForMotionSettle();
+      return;
+    }
     syncScrollbarGeometry(instance.elements().viewport, instance, axis);
   };
 
   const attach = (mod: OverlayScrollbarsModule) => {
     if (disposed || !host.isConnected) return;
+    if (isHeroScrollbarBusy()) {
+      pendingAttach = true;
+      started = false;
+      waitForMotionSettle();
+      return;
+    }
     const options = buildScrollbarOptions(axis, autoHide, false, autoHideSuspend);
     const existing = mod.OverlayScrollbars(host);
     if (existing) {
@@ -516,14 +682,9 @@ export function mountWrappedScrollbar(
   };
 
   let started = false;
-  const start = () => {
+  const beginAttach = () => {
     if (started || disposed) return;
     started = true;
-    cancelIdle?.();
-    cancelIdle = null;
-    host.removeEventListener('scroll', start);
-    host.removeEventListener('pointerenter', start);
-    host.removeEventListener('pointermove', start);
     if (loadedModule) {
       attach(loadedModule);
       return;
@@ -532,6 +693,21 @@ export function mountWrappedScrollbar(
       (mod) => attach(mod),
       () => {},
     );
+  };
+
+  const start = () => {
+    if (started || disposed) return;
+    cancelIdle?.();
+    cancelIdle = null;
+    host.removeEventListener('scroll', start);
+    host.removeEventListener('pointerenter', start);
+    host.removeEventListener('pointermove', start);
+    if (isHeroScrollbarBusy()) {
+      pendingAttach = true;
+      waitForMotionSettle();
+      return;
+    }
+    beginAttach();
   };
 
   if (defer) {
@@ -549,6 +725,12 @@ export function mountWrappedScrollbar(
       disposed = true;
       cancelIdle?.();
       cancelIdle = null;
+      cancelMotionWait?.();
+      cancelMotionWait = null;
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
       host.removeEventListener('scroll', start);
       host.removeEventListener('pointerenter', start);
       host.removeEventListener('pointermove', start);

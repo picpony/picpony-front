@@ -265,6 +265,19 @@ test('mediaFacts exposes poster and MP4 resolution without SSR hydration drift',
 
 test('DetailVideo retries fallbackSrc once on codec error (code 3/4) and attaches posterSrc', () => {
   const harness = createReactHarness();
+  const globals = {
+    window: { setTimeout: () => 1, clearTimeout() {} },
+    HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
+  };
+  const bridge = loadTsModule('components/detail/useDetailMediaHeroBridge.ts', {
+    jsx: false,
+    resolveImports: false,
+    overrides: {
+      react: harness.react,
+      '@/lib/hero/constants': { HERO_PREVIEW_FALLBACK_MS: 1000 },
+    },
+    globals,
+  });
   const { default: DetailVideo } = loadTsModule('components/DetailVideo.tsx', {
     resolveImports: false,
     overrides: {
@@ -273,15 +286,12 @@ test('DetailVideo retries fallbackSrc once on codec error (code 3/4) and attache
       'next/image': { default: 'Image' },
       './LoadingIndicator': { MediaLoadingPlaceholder: 'MediaLoadingPlaceholder' },
       './ErrorRetry': { default: 'ErrorRetry' },
-      '@/lib/hero/constants': { HERO_PREVIEW_FALLBACK_MS: 1000 },
+      './detail/useDetailMediaHeroBridge': bridge,
       '@/lib/spring': { SPRING_MS: { defaultEffects: 200 } },
       '@/lib/appearance': { MOTION_SPEED_SCALE: { slow: 1.4 } },
       '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
     },
-    globals: {
-      window: { setTimeout: () => 1, clearTimeout() {} },
-      HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
-    },
+    globals,
   });
 
   const props = {

@@ -167,6 +167,20 @@ function readHeroSessionId() {
   return getImageHeroRuntime().sessionId;
 }
 
+const EMPTY_SOURCES: readonly string[] = [];
+
+function subscribeTranslateSwitch(listener: () => void) {
+  return translateSwitch.subscribe({}, listener);
+}
+
+function readTranslateSwitch() {
+  return translateSwitch.peek({}).data;
+}
+
+function serverTranslateSwitch() {
+  return undefined;
+}
+
 /**
  * The picture's box, which the media fills. The box — not the media element — takes the hero's
  * geometry, so the step arrows can sit over the picture as its siblings; the media element is
@@ -621,9 +635,13 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   /* 收藏到…, per picture: stepping to the next one closes it. */
   const [pickerFor, setPickerFor] = useState<number | null>(null);
   const pickerOpen = pickerFor === imageId && session.token !== null;
+  const [pickerLatchedId, setPickerLatchedId] = useState<number | null>(null);
+  if (pickerOpen && pickerLatchedId !== imageId) setPickerLatchedId(imageId);
 
   const [shareMenu, setShareMenu] = useState<{ imageId: number; native: boolean } | null>(null);
   const shareOpen = shareMenu?.imageId === imageId;
+  const [shareMenuLatched, setShareMenuLatched] = useState(false);
+  if (shareOpen && !shareMenuLatched) setShareMenuLatched(true);
   const [sharingId, setSharingId] = useState<number | null>(null);
   const shareButtonRef = useRef<HTMLButtonElement>(null);
   const { share: shareToContact, shareDialog } = useShareToContact();
@@ -636,11 +654,15 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     reason: '',
   });
   const reportState = report.imageId === imageId ? report : { imageId, open: false, reason: '' };
+  const [reportLatched, setReportLatched] = useState(false);
+  if (reportState.open && !reportLatched) setReportLatched(true);
   const [reportBusy, setReportBusy] = useState(false);
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
 
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [tagModalLatched, setTagModalLatched] = useState(false);
+  if (selectedTag !== null && !tagModalLatched) setTagModalLatched(true);
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
   /* The route used to remount for every picture, so its per-picture state reset itself. A step
      keeps it mounted: what belongs to one picture resets when the picture changes (the rest is
@@ -925,6 +947,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
 
   // Fade newly published tail blocks in place. Tag rows instead use FollowHeight to move the
   // content below them; neither restarts the fixed chrome's entrance or the picture's flight.
+  const hasBodyContent = !(record === null && offline) && bodyError === null && (deferredBodyReady || bodyPrerender);
   const bodyContentRef = useRef<HTMLDivElement>(null);
   const bodySeenRef = useRef<{
     imageId: number;
@@ -940,7 +963,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     if (!visible || !previous || previous.imageId !== imageId || isStepping()) return;
     const fresh = previous.visible ? blocks.filter((block) => !previous.blocks.has(block)) : blocks;
     if (fresh.length > 0) playDetailArrival(fresh);
-  });
+  }, [bodyTailReady, hasBodyContent, imageId, isStepping]);
 
   // ---- Lightbox ----
   const handleOpenLightbox = useCallback(() => {
@@ -1018,7 +1041,10 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
 
   /* An arrow a step made unavailable (the list's true end) cannot keep focus, and the browser
      would drop it on the document at the next frame: hand it to the other arrow first. */
+  const prevStepDisabled = stepNeighbours.previous === null && !stepNeighbours.canLoadPrevious;
+  const nextStepDisabled = stepNeighbours.next === null && !stepNeighbours.canLoadNext;
   useLayoutEffect(() => {
+    if (!prevStepDisabled && !nextStepDisabled) return;
     const active = document.activeElement;
     if (!(active instanceof HTMLButtonElement) || !active.disabled) return;
     const group = active.closest<HTMLElement>('[data-image-detail-step]');
@@ -1027,7 +1053,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       (button) => button !== active && !button.disabled,
     );
     (sibling ?? overlayRef.current)?.focus({ preventScroll: true });
-  });
+  }, [imageId, nextStepDisabled, prevStepDisabled, stepNeighbours.inSequence]);
 
   // Stable dismiss bind: rebinding on isLoading/modal state disposed the gesture
   // mid-pull and made pull-to-dismiss feel random.
@@ -1075,11 +1101,15 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const facts = image ? mediaFacts(image, { preferWebm, detailSize, detailVideoSize }) : null;
   /* The service keys its cache on the original's canonical URL. */
   const translationSource = facts && !facts.isVideo && image?.view_url ? image.view_url : null;
-  const translationEnabled = useSyncExternalStore(
-    (listener) => translateSwitch.subscribe({}, listener),
-    () => translateSwitch.peek({}).data,
-    () => undefined,
-  );
+  const translationEnabled = useSyncExternalStore(subscribeTranslateSwitch, readTranslateSwitch, serverTranslateSwitch);
+  const detailSources = useMemo(() => (image ? sourceLinksOf(image) : EMPTY_SOURCES), [image]);
+  const infoReady = bodyTailReady && !recordPending;
+  const infoLayoutKey = useMemo(() => {
+    if (!infoReady) return 'pending';
+    let key = image?.description ?? '';
+    for (let i = 0; i < detailSources.length; i += 1) key += `\0${detailSources[i]}`;
+    return key;
+  }, [detailSources, image?.description, infoReady]);
   const translateOff = translationEnabled === false;
   const [checkingSwitchId, setCheckingSwitchId] = useState<number | null>(null);
   const imageTranslation = useImageTranslation(translateOff ? null : translationSource, {
@@ -1368,7 +1398,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
               icon={<MdChevronLeft />}
               data-image-detail-step-arrow
               aria-label="上一张"
-              disabled={stepNeighbours.previous === null && !stepNeighbours.canLoadPrevious}
+              disabled={prevStepDisabled}
               loading={stepLoading === -1}
               onClick={() => stepTo(-1)}
             />
@@ -1378,7 +1408,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
               icon={<MdChevronRight />}
               data-image-detail-step-arrow
               aria-label="下一张"
-              disabled={stepNeighbours.next === null && !stepNeighbours.canLoadNext}
+              disabled={nextStepDisabled}
               loading={stepLoading === 1}
               onClick={() => stepTo(1)}
             />
@@ -1498,17 +1528,18 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const videoPreviewSrc = heroVideoPreviewSrc ?? (facts.isVideo ? (facts.videoPosterSrc ?? undefined) : undefined);
   const videoPreviewKind: 'image' | 'video' = heroVideoPreviewSrc ? heroSeed!.mediaType : 'image';
   const canTranslate = Boolean(translationSource) && !translateOff;
-  const detailSources = sourceLinksOf(image);
-  const infoReady = bodyTailReady && !recordPending;
   const hasDescription = Boolean(image.description?.trim());
   const hasInfo = infoReady && (hasDescription || detailSources.length > 0);
-  const shareItems: MenuAction[] = [
-    { value: 'copy', label: '复制链接', icon: <MdLink size={ICON.standard} /> },
-    ...(shareMenu?.native
-      ? [{ value: 'native', label: '分享到其他应用', icon: <MdIosShare size={ICON.standard} /> }]
-      : []),
-    { value: 'contact', label: '分享给联系人', icon: <MdSend size={ICON.standard} /> },
-  ];
+  const mountShareMenu = shareMenuLatched || shareOpen;
+  const shareItems: MenuAction[] = mountShareMenu
+    ? [
+        { value: 'copy', label: '复制链接', icon: <MdLink size={ICON.standard} /> },
+        ...(shareMenu?.native
+          ? [{ value: 'native', label: '分享到其他应用', icon: <MdIosShare size={ICON.standard} /> }]
+          : []),
+        { value: 'contact', label: '分享给联系人', icon: <MdSend size={ICON.standard} /> },
+      ]
+    : [];
 
   return renderDetailShell(
     <div
@@ -1638,17 +1669,19 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                   ) : undefined
                 }
               >
-                <Menu
-                  open={shareOpen}
-                  onClose={() => setShareMenu(null)}
-                  anchorRef={shareButtonRef}
-                  aria-label="分享"
-                  items={shareItems}
-                  onSelect={handleShareSelect}
-                />
+                {mountShareMenu && (
+                  <Menu
+                    open={shareOpen}
+                    onClose={() => setShareMenu(null)}
+                    anchorRef={shareButtonRef}
+                    aria-label="分享"
+                    items={shareItems}
+                    onSelect={handleShareSelect}
+                  />
+                )}
               </DetailActions>
               {canTranslate && <ImageTranslationStatus translation={imageTranslation} />}
-              <FollowHeight watch={infoReady ? JSON.stringify([image.description, detailSources]) : 'pending'}>
+              <FollowHeight watch={infoLayoutKey}>
                 {hasInfo && (
                   <div className="space-y-5 pt-5">
                     {hasDescription && <DetailDescription description={image.description} />}
@@ -1711,17 +1744,21 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
           onDownload={handleDownload}
         />
       )}
-      <TagInfoModal tag={selectedTag} onClose={() => setSelectedTag(null)} />
-      <ReportDialog
-        open={reportState.open}
-        reason={reportState.reason}
-        busy={reportBusy}
-        onReasonChange={(reason) => setReport({ ...reportState, reason })}
-        onSubmit={handleReportSubmit}
-        onClose={() => setReport({ ...reportState, open: false })}
-      />
+      {(tagModalLatched || selectedTag !== null) && (
+        <TagInfoModal tag={selectedTag} onClose={() => setSelectedTag(null)} />
+      )}
+      {(reportLatched || reportState.open) && (
+        <ReportDialog
+          open={reportState.open}
+          reason={reportState.reason}
+          busy={reportBusy}
+          onReasonChange={(reason) => setReport({ ...reportState, reason })}
+          onSubmit={handleReportSubmit}
+          onClose={() => setReport({ ...reportState, open: false })}
+        />
+      )}
       {shareDialog}
-      {session.token && (
+      {session.token && (pickerOpen || pickerLatchedId === imageId) && (
         <FolderPicker
           key={`${session.token}:${imageId}`}
           open={pickerOpen}

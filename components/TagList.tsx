@@ -1,7 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Button from '@/components/Button';
 import Chip from '@/components/Chip';
 import EmptyState from '@/components/EmptyState';
@@ -9,6 +8,7 @@ import FollowHeight from '@/components/FollowHeight';
 import { DETAIL_TAG_SECTIONS, DetailTagPlaceholder, DetailTagSection } from '@/components/detail/DetailTagSections';
 import { useTooltip } from '@/components/Tooltip';
 import { formatCount } from '@/lib/format';
+import { getImageHeroNavigation } from '@/lib/hero/runtime';
 import { ratingTagChip, ratingTagRank, tagCategoryChip } from '@/lib/tagCategories';
 import { tagTranslationKey } from '@/lib/tagTranslations';
 
@@ -133,6 +133,34 @@ function TagChip({
  */
 const SETTLE_MS = 300;
 
+function labelOf(name: string, translations: Record<string, string | null> | undefined): string {
+  const translation = translations?.[tagTranslationKey(name)];
+  return typeof translation === 'string' && translation ? translation : name;
+}
+
+function buildSectionLayoutKey(
+  visible: readonly string[],
+  remaining: number,
+  translations: Record<string, string | null> | undefined,
+  counts: Record<string, number | null> | undefined,
+  includeCounts: boolean,
+): string {
+  let key = String(remaining);
+  for (let i = 0; i < visible.length; i += 1) {
+    const tag = visible[i]!;
+    key += `\0${labelOf(tag, translations)}`;
+    if (includeCounts) {
+      const count = counts?.[tag];
+      if (typeof count === 'number') key += `\x01${count}`;
+    }
+  }
+  return key;
+}
+
+function navigateToTagSearch(prefixedTag: string) {
+  getImageHeroNavigation()?.push(`/search?q=${encodeURIComponent(prefixedTag)}`);
+}
+
 /**
  * A picture's tags in three sections — artists, OCs, the rest — each a row of chips.
  *
@@ -154,14 +182,8 @@ export default function TagList({
   onShowMore,
   preparing = null,
 }: TagListProps) {
-  const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
-  const { artists, ocs, regularTags } = groupTags(tags);
-  const sections = DETAIL_TAG_SECTIONS.map((section) => ({
-    ...section,
-    tags: section.key === 'artists' ? artists : section.key === 'ocs' ? ocs : regularTags,
-    colors: section.category ? tagCategoryChip(section.category) : undefined,
-  }));
+  const { artists, ocs, regularTags } = useMemo(() => groupTags(tags), [tags]);
 
   /* Which chips, and in which mode: switching names or counts on or off is a new set, not a late
      arrival — it applies at once. */
@@ -193,71 +215,81 @@ export default function TagList({
     return () => observer.disconnect();
   }, [pending]);
 
-  const label = (name: string) => {
-    const translation = applied.translations?.[tagTranslationKey(name)];
-    return typeof translation === 'string' && translation ? translation : name;
-  };
+  const appliedTranslations = applied.translations;
+  const appliedCounts = applied.counts;
+  const limitArtists = visibleTagLimits.artists;
+  const limitOcs = visibleTagLimits.ocs;
+  const limitRegular = visibleTagLimits.regular;
 
-  return (
-    <div ref={rootRef}>
-      {sections.map((section) => {
-        const visible = section.tags.slice(0, visibleTagLimits[section.key]);
-        const remaining = section.tags.length - visible.length;
+  const preparedSections = useMemo(
+    () =>
+      DETAIL_TAG_SECTIONS.map((section) => {
+        const list = section.key === 'artists' ? artists : section.key === 'ocs' ? ocs : regularTags;
+        const limit = section.key === 'artists' ? limitArtists : section.key === 'ocs' ? limitOcs : limitRegular;
+        const visible = list.slice(0, limit);
+        const remaining = list.length - visible.length;
         const show = section.key === 'regular' || (!pending && visible.length > 0);
         // Measure only changes that can wrap a row, after the Hero publication gate opens.
         const layoutKey = !show
           ? 'empty'
           : pending
             ? 'pending'
-            : JSON.stringify([visible.map((tag) => [label(tag), applied.counts?.[tag]]), remaining]);
-        return (
-          <FollowHeight key={section.key} watch={layoutKey}>
-            {show && (
-              <div className={section.key !== 'regular' ? 'pb-5' : undefined}>
-                <DetailTagSection section={section}>
-                  {pending ? (
-                    <DetailTagPlaceholder />
-                  ) : visible.length === 0 ? (
-                    <EmptyState size="inline" title="暂无标签" entrance={false} />
-                  ) : (
-                    <>
-                      <div className="flex flex-wrap gap-2">
-                        {visible.map((tag) => (
-                          <TagChip
-                            key={tag}
-                            tag={tag}
-                            label={label(tag)}
-                            count={section.key === 'regular' ? applied.counts?.[tag] : undefined}
-                            colors={section.colors ?? regularTagColors(tag)}
-                            onClick={() =>
-                              section.prefix
-                                ? router.push(`/search?q=${encodeURIComponent(section.prefix + tag)}`, {
-                                    scroll: false,
-                                  })
-                                : onTagClick(tag)
-                            }
-                          />
-                        ))}
-                      </div>
-                      {remaining > 0 && (
-                        <Button
-                          variant="text"
-                          size="xs"
-                          className="-ms-3 mt-3 tabular-nums sm:-ms-4"
-                          loading={preparing === section.key}
-                          onClick={() => onShowMore(section.key)}
-                        >
-                          {section.more}（剩余 {formatCount(remaining)}）
-                        </Button>
-                      )}
-                    </>
-                  )}
-                </DetailTagSection>
-              </div>
-            )}
-          </FollowHeight>
-        );
-      })}
+            : buildSectionLayoutKey(visible, remaining, appliedTranslations, appliedCounts, section.key === 'regular');
+        return {
+          section,
+          colors: section.category ? tagCategoryChip(section.category) : undefined,
+          visible,
+          remaining,
+          show,
+          layoutKey,
+        };
+      }),
+    [appliedCounts, appliedTranslations, artists, limitArtists, limitOcs, limitRegular, ocs, pending, regularTags],
+  );
+
+  return (
+    <div ref={rootRef}>
+      {preparedSections.map(({ section, colors, visible, remaining, show, layoutKey }) => (
+        <FollowHeight key={section.key} watch={layoutKey}>
+          {show && (
+            <div className={section.key !== 'regular' ? 'pb-5' : undefined}>
+              <DetailTagSection section={section}>
+                {pending ? (
+                  <DetailTagPlaceholder />
+                ) : visible.length === 0 ? (
+                  <EmptyState size="inline" title="暂无标签" entrance={false} />
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      {visible.map((tag) => (
+                        <TagChip
+                          key={tag}
+                          tag={tag}
+                          label={labelOf(tag, appliedTranslations)}
+                          count={section.key === 'regular' ? appliedCounts?.[tag] : undefined}
+                          colors={colors ?? regularTagColors(tag)}
+                          onClick={() => (section.prefix ? navigateToTagSearch(section.prefix + tag) : onTagClick(tag))}
+                        />
+                      ))}
+                    </div>
+                    {remaining > 0 && (
+                      <Button
+                        variant="text"
+                        size="xs"
+                        className="-ms-3 mt-3 tabular-nums sm:-ms-4"
+                        loading={preparing === section.key}
+                        onClick={() => onShowMore(section.key)}
+                      >
+                        {section.more}（剩余 {formatCount(remaining)}）
+                      </Button>
+                    )}
+                  </>
+                )}
+              </DetailTagSection>
+            </div>
+          )}
+        </FollowHeight>
+      ))}
     </div>
   );
 }

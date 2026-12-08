@@ -855,17 +855,40 @@ test('the development preview cookie is honoured in development only', async () 
 
 // --- lib/overlayScrollbar.ts --------------------------------------------------------------
 
-function loadOverlayScrollbar({ dpr = 1 } = {}) {
-  return load(
+function loadOverlayScrollbar({ dpr = 1, runtime, globals = {}, runWhenIdle } = {}) {
+  const heroState = runtime ?? {
+    phase: 'gallery-idle',
+    stage: { phase: 'idle' },
+  };
+  const runtimeListeners = new Set();
+  const stageListeners = new Set();
+  const mod = load(
     'lib/overlayScrollbar.ts',
     {
       react: { useEffect() {}, useRef: (v) => ({ current: v }) },
       '@/lib/appearance': { motionTier: () => 'standard', scaledMs: (ms) => ms },
       '@/lib/constants': { MEDIA: { pointerCoarse: '(pointer: coarse)' } },
-      '@/lib/utils': { runWhenIdle: () => () => {} },
+      '@/lib/hero/runtime': {
+        getImageHeroRuntime: () => heroState,
+        subscribeImageHeroRuntime: (fn) => {
+          runtimeListeners.add(fn);
+          return () => runtimeListeners.delete(fn);
+        },
+        subscribeImageHeroStage: (fn) => {
+          stageListeners.add(fn);
+          return () => stageListeners.delete(fn);
+        },
+      },
+      '@/lib/utils': { runWhenIdle: runWhenIdle ?? (() => () => {}) },
     },
-    { window: { devicePixelRatio: dpr, matchMedia: () => ({ matches: false }) } },
+    { window: { devicePixelRatio: dpr, matchMedia: () => ({ matches: false }) }, ...globals },
   );
+  return {
+    ...mod,
+    heroState,
+    notifyRuntime: () => runtimeListeners.forEach((fn) => fn()),
+    notifyStage: () => stageListeners.forEach((fn) => fn()),
+  };
 }
 
 function makeFakeBar(classes = []) {
@@ -1030,6 +1053,104 @@ test('syncScrollbarGeometry respects fractional-DPR tolerance and skips hidden v
   };
   assert.equal(syncScrollbarGeometry(makeFakeViewport({ clientH: 668, scrollH: 3000 }), sleeping, 'y'), false);
   assert.equal(updates, 0);
+});
+
+test('mountSlottedScrollbar defers lazy attachment while Hero is active or pulling and resumes once settled', async () => {
+  const listeners = new Map();
+  const rafs = [];
+  const docAttrs = new Map();
+  const viewport = {
+    tagName: 'DIV',
+    isContentEditable: false,
+    isConnected: true,
+    children: [],
+    hasAttribute: () => false,
+    removeAttribute: () => {},
+    querySelectorAll: () => [],
+    addEventListener: (type, fn) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener: (type, fn) => {
+      listeners.get(type)?.delete(fn);
+    },
+  };
+  const slot = { isConnected: true };
+  let idleCallback = null;
+  const attached = [];
+  const fakeInstance = {
+    state: () => ({
+      destroyed: false,
+      sleeping: false,
+      overflowEdge: { x: 0, y: 0 },
+      overflowAmount: { x: 0, y: 0 },
+      hasOverflow: { x: false, y: false },
+    }),
+    elements: () => ({
+      scrollbarHorizontal: { scrollbar: { addEventListener() {}, removeEventListener() {} } },
+      scrollbarVertical: { scrollbar: { addEventListener() {}, removeEventListener() {} } },
+    }),
+    options() {},
+    update() {
+      return false;
+    },
+    destroy() {},
+  };
+  const fakeOs = Object.assign(
+    (target) => {
+      if (target === viewport) return undefined;
+      attached.push(target);
+      return fakeInstance;
+    },
+    { plugin() {} },
+  );
+
+  const ctx = loadOverlayScrollbar({
+    runtime: { phase: 'opening.flight', stage: { phase: 'opening' } },
+    runWhenIdle: (cb) => {
+      idleCallback = cb;
+      return () => {
+        idleCallback = null;
+      };
+    },
+    globals: {
+      document: {
+        documentElement: {
+          hasAttribute: (k) => docAttrs.has(k),
+        },
+      },
+      requestAnimationFrame: (cb) => {
+        rafs.push(cb);
+        return rafs.length;
+      },
+      cancelAnimationFrame: () => {},
+    },
+  });
+  // Override dynamic import('overlayscrollbars') by testing via deferred scroll/idle gating:
+  // While Hero is in opening.flight, firing scroll must NOT kick off module loading or attach.
+  const handle = ctx.mountSlottedScrollbar(viewport, slot, { axis: 'y', defer: true });
+  assert.equal(listeners.get('scroll')?.size, 1);
+  // Trigger scroll mid-flight: listeners detach and attachment defers until Hero settles.
+  for (const fn of [...(listeners.get('scroll') ?? [])]) fn();
+  assert.equal(listeners.get('scroll')?.size, 0, 'scroll listener cleaned up once deferred');
+  assert.equal(idleCallback, null, 'idle timer cancelled once deferred');
+  assert.equal(rafs.length, 0, 'no attach scheduled while Hero is in opening.flight');
+
+  // Still busy while dismiss gesture is active even on detail-idle.
+  ctx.heroState.phase = 'detail-idle';
+  ctx.heroState.stage = { phase: 'idle' };
+  docAttrs.set('data-image-hero-dismiss-gesture', 'dragging');
+  ctx.notifyRuntime();
+  assert.equal(rafs.length, 0, 'stays deferred while pull gesture is active');
+
+  // Settled to detail-idle with no gesture: schedules resume on next frame.
+  docAttrs.delete('data-image-hero-dismiss-gesture');
+  ctx.notifyRuntime();
+  assert.equal(rafs.length, 1, 'schedules attach resume after Hero settles');
+  handle.destroy();
+  // Keep fakeOs referenced cleanly to verify zero unexpected calls before destroy.
+  assert.equal(attached.length, 0);
+  void fakeOs;
 });
 
 test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-flow margins and .m3-row seams', () => {

@@ -15,16 +15,16 @@ import { MdFullscreen, MdRefresh } from 'react-icons/md';
 import IconButton from './IconButton';
 import { MediaLoadingPlaceholder } from './LoadingIndicator';
 import ErrorRetry from './ErrorRetry';
-import { HERO_PREVIEW_FALLBACK_MS } from '@/lib/hero/constants';
+import {
+  useDetailMediaHeroBridge,
+  type DetailMediaReadyCallback,
+  type DetailMediaTargetCallback,
+} from './detail/useDetailMediaHeroBridge';
 import { createInitialAttempt, resolveNextAttempt, type LoadAttempt } from '@/lib/imageLoader';
 import { SPRING_MS } from '@/lib/spring';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { warmImageHeroFrame } from '@/lib/hero';
 import { cn } from '@/lib/utils';
-
-type DetailMediaTargetCallback = (surfaceId: string, target: HTMLDivElement | null) => void;
-
-type DetailMediaReadyCallback = (surfaceId: string, target: HTMLDivElement) => void;
 
 type DetailImageProps = {
   imageId: number;
@@ -99,23 +99,28 @@ export default function DetailImage({
   showTranslation = false,
   onTranslationError,
 }: DetailImageProps) {
-  const targetRef = useRef<HTMLDivElement>(null);
   const finalImgRef = useRef<HTMLImageElement>(null);
   const previewImgRef = useRef<HTMLImageElement>(null);
-  const sourceRef = useRef({ previewSrc, finalSrc });
-  const surfaceIdRef = useRef(surfaceId);
-  const onPreviewReadyRef = useRef(onPreviewReady);
-  const onFinalReadyRef = useRef(onFinalReady);
-  const onPreviewFailedRef = useRef(onPreviewFailed);
-  const onMediaUnavailableRef = useRef(onMediaUnavailable);
-  const previewReadyRef = useRef(false);
-  const finalReadyRef = useRef(false);
-  const previewFailedRef = useRef(false);
-  const finalFailedRef = useRef(false);
-  const previewFallbackRef = useRef<number | null>(null);
-  const publishedPreviewSurfaceRef = useRef<string | null>(null);
-  const publishedFinalSurfaceRef = useRef<string | null>(null);
   const hasPreview = Boolean(previewSrc);
+  const {
+    targetRef,
+    sourceRef,
+    finalReadyRef,
+    markPreviewReady,
+    markPreviewFailed,
+    markFinalReady,
+    markFinalFailed,
+    resetFinalFailed,
+  } = useDetailMediaHeroBridge({
+    previewSrc,
+    finalSrc,
+    surfaceId,
+    onTargetChange,
+    onPreviewReady,
+    onFinalReady,
+    onPreviewFailed,
+    onMediaUnavailable,
+  });
 
   /* The final layer's ladder, reset when the picture changes (during render, so a new picture
      never paints a frame with the previous one's attempt). */
@@ -132,7 +137,9 @@ export default function DetailImage({
   /* Whether anything is on screen yet — the placeholder holds until then, and leaves one
      fade later (the wall-clock rule: a timer bounding a motion takes the slowest speed). */
   const [painted, setPainted] = useState<{ src: string; at: 'preview' | 'final' } | null>(null);
+  const [finalReadyFor, setFinalReadyFor] = useState<string | null>(null);
   const isPainted = painted?.src === finalSrc;
+  const finalReady = finalReadyFor === finalSrc;
   const [placeholderGone, setPlaceholderGone] = useState<string | null>(null);
   useLayoutEffect(() => {
     /* Synchronously suppress the loading placeholder before first paint when either layer is
@@ -183,149 +190,8 @@ export default function DetailImage({
      picked for a small slot — or, on a direct load, the record's thumbnail, and the
      final layer arrives as the CDN's own file in one hop. */
 
-  const publishPreviewReady = useCallback(() => {
-    const readySurfaceId = surfaceIdRef.current;
-    const target = targetRef.current;
-    const callback = onPreviewReadyRef.current;
-    if (!readySurfaceId || !target || !callback || publishedPreviewSurfaceRef.current === readySurfaceId) {
-      return;
-    }
-    publishedPreviewSurfaceRef.current = readySurfaceId;
-    callback(readySurfaceId, target);
-  }, []);
-
-  const publishFinalReady = useCallback(() => {
-    const readySurfaceId = surfaceIdRef.current;
-    const target = targetRef.current;
-    const callback = onFinalReadyRef.current;
-    if (!readySurfaceId || !target || !callback || publishedFinalSurfaceRef.current === readySurfaceId) {
-      return;
-    }
-    publishedFinalSurfaceRef.current = readySurfaceId;
-    callback(readySurfaceId, target);
-  }, []);
-
-  const clearPreviewFallback = useCallback(() => {
-    if (previewFallbackRef.current === null) return;
-    window.clearTimeout(previewFallbackRef.current);
-    previewFallbackRef.current = null;
-  }, []);
-
-  const markPreviewReady = useCallback(() => {
-    clearPreviewFallback();
-    previewReadyRef.current = true;
-    publishPreviewReady();
-  }, [clearPreviewFallback, publishPreviewReady]);
-
-  /**
-   * The preview will never paint: it errored, or it went quiet past the grace
-   * timer. The route is told first so `heroActive` drops and the CSS swap puts the
-   * *final* layer on top; then paintability is published — or, if neither layer
-   * will ever paint, the terminal answer the flight waits for goes out instead.
-   *
-   * Switch the DOM's layer flag before publishing readiness. The parent callback updates
-   * React's matching state, but that commit may be later than the Hero's atomic handoff.
-   */
-  const markPreviewFailed = useCallback(() => {
-    clearPreviewFallback();
-    if (previewFailedRef.current) return;
-    previewFailedRef.current = true;
-    targetRef.current?.setAttribute('data-image-detail-hero-active', 'false');
-    const failedSurfaceId = surfaceIdRef.current;
-    if (failedSurfaceId) onPreviewFailedRef.current?.(failedSurfaceId);
-    if (finalReadyRef.current) markPreviewReady();
-    else if (finalFailedRef.current && failedSurfaceId) {
-      onMediaUnavailableRef.current?.(failedSurfaceId);
-    }
-  }, [clearPreviewFallback, markPreviewReady]);
-
-  /** Every retry has failed. A paintable preview is still a handoff target, so only escalate
-   *  when there is none. */
-  const markFinalFailed = useCallback(() => {
-    finalFailedRef.current = true;
-    const failedSurfaceId = surfaceIdRef.current;
-    if (!failedSurfaceId || previewReadyRef.current) return;
-    onMediaUnavailableRef.current?.(failedSurfaceId);
-  }, []);
-
-  const markFinalReady = useCallback(() => {
-    const target = targetRef.current;
-    if (!target) return;
-    finalReadyRef.current = true;
-    target.setAttribute('data-image-detail-final-ready', 'true');
-    publishFinalReady();
-    /* A decoded final is enough on its own when there is no preview to wait for, or
-       when the one there was has already failed. Otherwise it starts the grace
-       timer — gated on both, or a dead preview holds the flight for the full
-       timeout while the picture sits decoded underneath it. */
-    if (!sourceRef.current.previewSrc || previewFailedRef.current) {
-      markPreviewReady();
-      return;
-    }
-    if (previewReadyRef.current || previewFallbackRef.current !== null) return;
-    previewFallbackRef.current = window.setTimeout(markPreviewFailed, HERO_PREVIEW_FALLBACK_MS);
-  }, [markPreviewFailed, markPreviewReady, publishFinalReady]);
-
-  useEffect(() => clearPreviewFallback, [clearPreviewFallback]);
-
-  useLayoutEffect(() => {
-    const target = targetRef.current;
-    const previous = sourceRef.current;
-    if (!target) return;
-
-    if (previous.previewSrc !== previewSrc) {
-      previewReadyRef.current = false;
-      previewFailedRef.current = false;
-      clearPreviewFallback();
-      publishedPreviewSurfaceRef.current = null;
-    }
-    if (previous.finalSrc !== finalSrc) {
-      finalReadyRef.current = false;
-      finalFailedRef.current = false;
-      publishedFinalSurfaceRef.current = null;
-      target.removeAttribute('data-image-detail-final-ready');
-      if (!previewSrc) {
-        previewReadyRef.current = false;
-        publishedPreviewSurfaceRef.current = null;
-      }
-    }
-    sourceRef.current = { previewSrc, finalSrc };
-    if (!previewSrc && finalReadyRef.current) previewReadyRef.current = true;
-  }, [clearPreviewFallback, finalSrc, previewSrc]);
-
-  useLayoutEffect(() => {
-    onPreviewReadyRef.current = onPreviewReady;
-    onFinalReadyRef.current = onFinalReady;
-    onPreviewFailedRef.current = onPreviewFailed;
-    onMediaUnavailableRef.current = onMediaUnavailable;
-    surfaceIdRef.current = surfaceId;
-    if (!surfaceId) {
-      publishedPreviewSurfaceRef.current = null;
-      publishedFinalSurfaceRef.current = null;
-      return;
-    }
-    if (previewReadyRef.current) publishPreviewReady();
-    if (finalReadyRef.current) publishFinalReady();
-  }, [
-    finalSrc,
-    onFinalReady,
-    onMediaUnavailable,
-    onPreviewFailed,
-    onPreviewReady,
-    previewSrc,
-    publishFinalReady,
-    publishPreviewReady,
-    surfaceId,
-  ]);
-
-  useLayoutEffect(() => {
-    if (!surfaceId || !onTargetChange) return;
-    onTargetChange(surfaceId, targetRef.current);
-    return () => onTargetChange(surfaceId, null);
-  }, [onTargetChange, surfaceId]);
-
   useEffect(() => {
-    if (heroActive || !finalReadyRef.current) return;
+    if (heroActive || (!finalReady && !finalReadyRef.current)) return;
     // Capture a static final frame away from the close intent. GIF/APNG media
     // is intentionally ignored by the warmer and is captured live on return.
     /* From an idle callback, not this passive effect: the warmer's first act is to pick the
@@ -350,7 +216,7 @@ export default function DetailImage({
       }
       cancelWarm?.();
     };
-  }, [finalSrc, heroActive]);
+  }, [finalReady, finalReadyRef, finalSrc, heroActive, targetRef]);
 
   /* The backoff: the next attempt goes on screen once its wait has passed. */
   useEffect(() => {
@@ -374,7 +240,7 @@ export default function DetailImage({
     if (!heldOffline && !finalGivenUp) return;
     const onOnline = () => {
       setHeldOfflineSrc(null);
-      finalFailedRef.current = false;
+      resetFinalFailed();
       setLadder((state) =>
         state.attempt.giveUp
           ? freshLadder(state.src, state.generation + 1)
@@ -383,7 +249,7 @@ export default function DetailImage({
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
-  }, [finalGivenUp, heldOffline]);
+  }, [finalGivenUp, heldOffline, resetFinalFailed]);
 
   const handleFinalError = useCallback(() => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -402,9 +268,9 @@ export default function DetailImage({
   }, [finalSrc]);
 
   const retryFinal = useCallback(() => {
-    finalFailedRef.current = false;
+    resetFinalFailed();
     setLadder((state) => freshLadder(state.src, state.generation + 1));
-  }, []);
+  }, [resetFinalFailed]);
 
   const markFinalDecoded = useCallback(
     (event: SyntheticEvent<HTMLImageElement>) => {
@@ -420,11 +286,12 @@ export default function DetailImage({
           if (sourceRef.current.finalSrc !== finalSrc || !element.isConnected || element.currentSrc !== loadedSrc)
             return;
           markFinalReady();
+          setFinalReadyFor(finalSrc);
           setPainted({ src: finalSrc, at: 'final' });
         });
       })();
     },
-    [finalSrc, markFinalReady],
+    [finalSrc, markFinalReady, sourceRef],
   );
 
   const markPreviewDecoded = useCallback(
@@ -446,7 +313,7 @@ export default function DetailImage({
         });
       })();
     },
-    [finalSrc, markPreviewReady, previewSrc],
+    [finalSrc, markPreviewReady, previewSrc, sourceRef],
   );
 
   const markTranslationDecoded = useCallback(

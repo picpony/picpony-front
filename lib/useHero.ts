@@ -200,7 +200,7 @@ export function useHeroLink<T extends HTMLElement>({
   );
 
   const warmRouteAndMedia = useCallback(
-    (priority: 'background' | 'immediate') => {
+    (priority: 'background' | 'immediate', { warmFrame = true }: { warmFrame?: boolean } = {}) => {
       if (!image) return;
       /* The row the card holds is the record's first paint (`primeImageDetailFromRow`): the
          flight and the detail render it at once, and the read below only refreshes it. */
@@ -211,14 +211,17 @@ export function useHeroLink<T extends HTMLElement>({
          rather than when the detail route commits (`warmDetailFinal`). Hover stays cheap. */
       if (priority === 'immediate') warmDetailFinal(image);
       cancelFrameWarmRef.current?.();
+      cancelFrameWarmRef.current = null;
       if (heroEngine) {
         void heroEngine.warmImageHero(image.id, priority);
-        /* `immediate` on the press path. Hover warming cannot reach a touch screen, so
-           without it the tapped card's capture always lands synchronously in the click
-           handler — see `warmImageHeroFrame`. */
-        cancelFrameWarmRef.current = heroEngine.warmImageHeroFrame(sourceRef.current, {
-          immediate: priority === 'immediate',
-        });
+        /* Skip `warmImageHeroFrame` when the caller runs synchronous `prepare()` in the same
+           handler — otherwise every press/click starts a frame warm and cancels it five lines
+           later. Hover/focus and scroll-time presses without immediate `prepare()` still warm. */
+        if (warmFrame) {
+          cancelFrameWarmRef.current = heroEngine.warmImageHeroFrame(sourceRef.current, {
+            immediate: priority === 'immediate',
+          });
+        }
       } else {
         let cancelled = false;
         cancelFrameWarmRef.current = () => {
@@ -320,7 +323,8 @@ export function useHeroLink<T extends HTMLElement>({
       // before it — the keyboard — pays for that here.
       const cached = preparedRef.current;
       if (!cached || Date.now() - cached.createdAt >= SNAPSHOT_REUSE_MS) {
-        warmRouteAndMedia('immediate');
+        const willPrepare = Boolean(sourceRef.current && heroEngine);
+        warmRouteAndMedia('immediate', { warmFrame: !willPrepare });
         prepare();
       }
       if (!activateHero()) return;
@@ -333,7 +337,7 @@ export function useHeroLink<T extends HTMLElement>({
         clickOwnedRef.current = false;
       });
     },
-    [activateHero, cancelIntent, prepare, warmRouteAndMedia],
+    [activateHero, cancelIntent, prepare, sourceRef, warmRouteAndMedia],
   );
 
   useEffect(
@@ -369,13 +373,14 @@ export function useHeroLink<T extends HTMLElement>({
       // hover at all — the earliest honest moment to start fetching, typically
       // 100ms or more before the click lands.
       cancelIntent();
-      warmRouteAndMedia('immediate');
+      const source = sourceRef.current;
+      const willPrepare = Boolean(source && heroEngine && !isScrollMoving());
+      warmRouteAndMedia('immediate', { warmFrame: !willPrepare });
       /* Lay the Stage out now, in the gap before the click (`armOpen`) — not while a fling is
          still running, where this press is far more likely to stop the scroll than to open. */
-      const source = sourceRef.current;
       tapRef.current = null;
       releaseOpenedAtRef.current = -Infinity;
-      if (source && heroEngine && !isScrollMoving()) {
+      if (willPrepare && source && heroEngine) {
         const snapshot = prepare();
         if (
           snapshot &&

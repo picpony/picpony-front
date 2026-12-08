@@ -15,6 +15,7 @@ const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 
 const indicator = await import('@/lib/loadingIndicator');
+const heroRuntime = await import('@/lib/hero/runtime');
 
 test('all seven M3E indicator shapes build valid closed cubic rings inside the 100×100 viewBox', () => {
   const shapes = indicator.inspectLoadingShapes();
@@ -258,6 +259,42 @@ test('shared clock suspends and wakes cleanly across concealed panes, inert/hidd
     assert.equal(indicator.getLoadingIndicatorStats().running, false);
     now = 3430;
     appRoot.removeAttribute('hidden');
+    for (const obs of observers) obs.trigger(appRoot);
+    assert.equal(indicator.getLoadingIndicatorStats().running, true);
+
+    // Hero pull gesture (`data-image-hero-dismiss-gesture`), Hero transition (`data-image-hero-transition`
+    // and runtime phase), and covered gallery (`data-scroll-hidden`) pause rAF cleanly and resume in phase.
+    const transformBeforePull = groupEl2.getAttribute('transform');
+    docRoot.setAttribute('data-image-hero-dismiss-gesture', 'dragging');
+    for (const obs of observers) obs.trigger(docRoot);
+    assert.deepEqual(indicator.getLoadingIndicatorStats(), {
+      subscribers: 1,
+      active: 0,
+      running: false,
+    });
+    assert.equal(rafCallbacks.size, 0, 'pull gesture pauses LoadingIndicator rAF immediately');
+    now = 3700;
+    docRoot.removeAttribute('data-image-hero-dismiss-gesture');
+    for (const obs of observers) obs.trigger(docRoot);
+    assert.equal(indicator.getLoadingIndicatorStats().running, true);
+    assert.equal(groupEl2.getAttribute('transform'), transformBeforePull, 'resumes smoothly after pull');
+
+    // Hero runtime closing.flight pauses and gallery-idle resumes.
+    heroRuntime.publishImageHeroRuntime({
+      ...heroRuntime.INITIAL_HERO_RUNTIME,
+      phase: 'closing.flight',
+      direction: 'back',
+    });
+    assert.equal(indicator.getLoadingIndicatorStats().running, false, 'closing.flight pauses rAF');
+    assert.equal(rafCallbacks.size, 0);
+    heroRuntime.publishImageHeroRuntime(heroRuntime.INITIAL_HERO_RUNTIME);
+    assert.equal(indicator.getLoadingIndicatorStats().running, true, 'gallery-idle resumes rAF');
+
+    // Covered background scroller (`data-scroll-hidden`) pauses underlying gallery indicators.
+    appRoot.setAttribute('data-scroll-hidden', '');
+    for (const obs of observers) obs.trigger(appRoot);
+    assert.equal(indicator.getLoadingIndicatorStats().running, false, 'covered scroller pauses rAF');
+    appRoot.removeAttribute('data-scroll-hidden');
     for (const obs of observers) obs.trigger(appRoot);
     assert.equal(indicator.getLoadingIndicatorStats().running, true);
 

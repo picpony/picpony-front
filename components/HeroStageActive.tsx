@@ -1,6 +1,6 @@
 'use client';
 
-import { useLayoutEffect, useRef } from 'react';
+import { memo, useLayoutEffect, useRef, type RefObject } from 'react';
 import DetailHeader from '@/components/DetailHeader';
 import DetailBack from '@/components/DetailBack';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
@@ -16,6 +16,86 @@ export interface HeroStageActiveProps {
   snapshot: ImageHeroSnapshot;
   sessionId: number | null;
 }
+
+function handleStageBackClick() {
+  interruptImageHero();
+}
+
+const StageBack = memo(function StageBack({ backRef }: { backRef: RefObject<HTMLButtonElement | null> }) {
+  return (
+    <DetailBack
+      ref={backRef}
+      passive
+      data-image-detail-back-button
+      data-image-detail-floating-back="stage"
+      data-image-hero-stage-back
+      data-image-hero-stage-foreground
+      onClick={handleStageBackClick}
+      className="image-detail-back"
+    />
+  );
+});
+
+/**
+ * Memoized inner Stage column so `armed -> opening -> landed` phase updates never
+ * reconcile `DetailHeader`, `DetailActions`, `DetailVotes` or `DetailTagSkeleton`
+ * on the click or landing frame.
+ */
+const HeroStageBody = memo(function HeroStageBody({
+  snapshot,
+  targetRef,
+}: {
+  snapshot: ImageHeroSnapshot;
+  targetRef: RefObject<HTMLDivElement | null>;
+}) {
+  // The stage is the geometry contract for the flight: it stays bound to the
+  // click-time snapshot so a late title or metadata update cannot move the
+  // landing target below the flyer. The real route receives the richer image
+  // after the atomic handoff.
+  const image = snapshot.image;
+  /* The card's row, when it already is the full record (a Derpibooru list row is). */
+  const record = completeDetailRow(image);
+
+  return (
+    <div className="image-detail-page mx-auto max-w-5xl px-2 sm:px-4">
+      <div className="image-detail-shell flex flex-col rounded-md bg-transparent">
+        <DetailHeader key={image.id} image={image} layout="stage" pending={record === null} />
+        <div
+          data-image-detail-media-pane
+          className="image-detail-media-pane relative flex w-full items-start justify-center px-4 pb-4 pt-2 sm:px-6"
+        >
+          {/* The landing target is an ordinary in-flow flex item, because
+        the routed `DetailImage` is one too and the two must measure
+        identically — a second box inside an absolutely-positioned
+        wrapper resolved its width against a containing block 16px
+        narrower per side, and the flyer landed wide and snapped in. */}
+          <div
+            ref={targetRef}
+            data-image-hero-stage-target
+            data-image-hero-stage-id={image.id}
+            aria-hidden="true"
+            className="invisible relative flex-none overflow-hidden rounded-lg"
+            style={getHeroMediaStyle(image)}
+          />
+        </div>
+        <div
+          data-image-detail-reveal="body"
+          className="image-detail-body image-detail-stage-body bg-transparent p-4 sm:p-6"
+        >
+          <div className="image-detail-body-inner mx-auto flex w-full max-w-5xl flex-col gap-5">
+            <DetailActions
+              imageId={image.id}
+              passive
+              canTranslate={Boolean(image.view_url) && snapshot.mediaType !== 'video'}
+              center={<DetailVotes image={record} pending={record === null} />}
+            />
+            <DetailTagSkeleton />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});
 
 /**
  * The active Hero Stage surface, dynamically imported by `HeroStage` so routes that never open a
@@ -54,14 +134,6 @@ export default function HeroStageActive({ phase, snapshot, sessionId }: HeroStag
     });
   }, [sessionId]);
 
-  // The stage is the geometry contract for the flight: it stays bound to the
-  // click-time snapshot so a late title or metadata update cannot move the
-  // landing target below the flyer. The real route receives the richer image
-  // after the atomic handoff.
-  const image = snapshot.image;
-  /* The card's row, when it already is the full record (a Derpibooru list row is). */
-  const record = completeDetailRow(image);
-
   return (
     <>
       {/* Before the overlay in the DOM: a Stage copy after the section was the last node of the
@@ -72,18 +144,7 @@ export default function HeroStageActive({ phase, snapshot, sessionId }: HeroStag
           `data-image-detail-reveal` on either copy: the cascade never reaches them. Their
           entrance is the `floatingBack` branch in `buildOverlayAnimations`, and the pull
           gesture reaches them through a compound selector on the element itself. */}
-      <DetailBack
-        ref={backRef}
-        passive
-        data-image-detail-back-button
-        data-image-detail-floating-back="stage"
-        data-image-hero-stage-back
-        data-image-hero-stage-foreground
-        onClick={() => {
-          interruptImageHero();
-        }}
-        className="image-detail-back"
-      />
+      <StageBack backRef={backRef} />
       <section
         ref={overlayRef}
         data-image-detail-overlay
@@ -120,43 +181,7 @@ export default function HeroStageActive({ phase, snapshot, sessionId }: HeroStag
               >
                 {/* The container transform's cross-fade block — see HERO_CONTENT_SELECTOR. */}
                 <div data-image-detail-crossfade className="w-full">
-                  <div className="image-detail-page mx-auto max-w-5xl px-2 sm:px-4">
-                    <div className="image-detail-shell flex flex-col rounded-md bg-transparent">
-                      <DetailHeader key={image.id} image={image} layout="stage" pending={record === null} />
-                      <div
-                        data-image-detail-media-pane
-                        className="image-detail-media-pane relative flex w-full items-start justify-center px-4 pb-4 pt-2 sm:px-6"
-                      >
-                        {/* The landing target is an ordinary in-flow flex item, because
-                      the routed `DetailImage` is one too and the two must measure
-                      identically — a second box inside an absolutely-positioned
-                      wrapper resolved its width against a containing block 16px
-                      narrower per side, and the flyer landed wide and snapped in. */}
-                        <div
-                          ref={targetRef}
-                          data-image-hero-stage-target
-                          data-image-hero-stage-id={image.id}
-                          aria-hidden="true"
-                          className="invisible relative flex-none overflow-hidden rounded-lg"
-                          style={getHeroMediaStyle(image)}
-                        />
-                      </div>
-                      <div
-                        data-image-detail-reveal="body"
-                        className="image-detail-body image-detail-stage-body bg-transparent p-4 sm:p-6"
-                      >
-                        <div className="image-detail-body-inner mx-auto flex w-full max-w-5xl flex-col gap-5">
-                          <DetailActions
-                            imageId={image.id}
-                            passive
-                            canTranslate={Boolean(image.view_url) && snapshot.mediaType !== 'video'}
-                            center={<DetailVotes image={record} pending={record === null} />}
-                          />
-                          <DetailTagSkeleton />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                  <HeroStageBody snapshot={snapshot} targetRef={targetRef} />
                 </div>
               </div>
               <div

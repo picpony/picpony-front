@@ -23,6 +23,7 @@
  */
 
 import { motionTier, type MotionTier } from '@/lib/appearance';
+import { getImageHeroRuntime, subscribeImageHeroRuntime } from '@/lib/hero/runtime';
 import { insideConcealedPane } from '@/lib/tabPaneVisibility';
 
 export const LOADING_SHAPE_COUNT = 7;
@@ -457,11 +458,17 @@ const CLOCK_RESET_IDLE_MS = 120;
 const ANCESTOR_WATCH_ATTRS = [
   'inert',
   'hidden',
+  'data-scroll-hidden',
+  'data-image-hero-leaving',
+  'data-image-hero-pulling',
   'data-tab-pane-active',
   'data-tab-pane-leaving',
   'data-tab-pane-entering',
   'data-tab-pane-done',
 ];
+
+const INACTIVE_ANCESTOR_SELECTOR =
+  '[inert], [hidden], [data-scroll-hidden], [data-image-hero-leaving], [data-image-hero-pulling]';
 
 const SCROLL_ROOT_SELECTOR =
   '[data-app-scroll-container], .image-detail-overlay-scroll, [data-image-hero-gallery-scroll]';
@@ -476,8 +483,9 @@ interface VisibilityPool {
 
 const subscribers = new Set<LoadingSubscriber>();
 const paintedSubscribers = new WeakSet<LoadingSubscriber>();
-const ancestorWatchers = new Map<Element, { observer: MutationObserver; count: number }>();
+const ancestorWatchers = new Map<Element, { observer: MutationObserver; subs: Set<LoadingSubscriber> }>();
 const subscriberAncestors = new WeakMap<LoadingSubscriber, Element[]>();
+const subscriberDomEligible = new WeakMap<LoadingSubscriber, boolean>();
 const visibilityPools = new Map<Element | null, VisibilityPool>();
 const subscriberVisibility = new WeakMap<
   LoadingSubscriber,
@@ -489,7 +497,27 @@ let lastActiveTime = 0;
 let pausedElapsedMs = 0;
 let hadActive = false;
 let attrObserver: MutationObserver | null = null;
+let unsubHeroRuntime: (() => void) | null = null;
 let visibilityBound = false;
+
+/**
+ * Pause SVG morphing during Hero transitions and pull-to-dismiss gestures so mutating
+ * `<path d="...">` never forces per-frame SVG Layout/Paint across active Hero overlays.
+ */
+function isHeroTransitionOrPullActive(): boolean {
+  const phase = getImageHeroRuntime().phase;
+  if (phase !== 'gallery-idle' && phase !== 'detail-idle') return true;
+  if (typeof document !== 'undefined') {
+    const root = document.documentElement;
+    if (
+      typeof root?.hasAttribute === 'function' &&
+      (root.hasAttribute('data-image-hero-transition') || root.hasAttribute('data-image-hero-dismiss-gesture'))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function isMotionTierValue(value: string | undefined): value is MotionTier {
   return value === 'standard' || value === 'reduced' || value === 'off';
@@ -513,10 +541,20 @@ function isDomElement(node: unknown): node is Element {
   return typeof Element !== 'undefined' && node instanceof Element;
 }
 
+function computeDomEligible(sub: LoadingSubscriber): boolean {
+  const el = sub.path;
+  if (!isDomElement(el)) return true;
+  if (!el.isConnected) return false;
+  if (insideConcealedPane(el)) return false;
+  if (el.closest(INACTIVE_ANCESTOR_SELECTOR)) return false;
+  return true;
+}
+
 /**
  * Whether a subscribed indicator is actually visible and eligible to animate.
  * Skips off-screen / `@container`-hidden targets, disconnected nodes, concealed tab panes,
- * closing `inert` overlays, and `[hidden]` subtrees with zero layout reads.
+ * covered gallery scrollers, closing/pulling overlays, and `[inert]` / `[hidden]` subtrees
+ * with zero layout reads or per-frame ancestor DOM traversals.
  */
 function isSubscriberActive(sub: LoadingSubscriber): boolean {
   const vis = subscriberVisibility.get(sub);
@@ -524,15 +562,16 @@ function isSubscriberActive(sub: LoadingSubscriber): boolean {
   const el = sub.path;
   if (!isDomElement(el)) return true;
   if (!el.isConnected) return false;
-  if (insideConcealedPane(el)) return false;
-  if (el.closest('[inert], [hidden]')) return false;
-  return true;
+  const cached = subscriberDomEligible.get(sub);
+  if (cached !== undefined) return cached;
+  return computeDomEligible(sub);
 }
 
 /**
- * Observe ancestor elements (up to, excluding `<html>`) for `inert`, `hidden`, and tab-pane
- * flag mutations (no `subtree: true`). Shared ancestors like `[data-app-root]`, `<main>`, and
- * `[data-tab-pane]` are ref-counted so 50 gallery cards share one observer per ancestor.
+ * Observe ancestor elements (up to, excluding `<html>`) for `inert`, `hidden`, covered-scroll,
+ * Hero leaving/pulling, and tab-pane flag mutations (no `subtree: true`). Shared ancestors like
+ * `[data-app-root]`, `<main>`, and `[data-tab-pane]` are ref-counted so 50 gallery cards share
+ * one observer per ancestor and cache their eligibility off the rAF path.
  */
 function watchAncestors(sub: LoadingSubscriber) {
   if (typeof MutationObserver === 'undefined' || !isDomElement(sub.path)) return;
@@ -543,27 +582,35 @@ function watchAncestors(sub: LoadingSubscriber) {
   }
   if (ancestors.length === 0) return;
   subscriberAncestors.set(sub, ancestors);
+  subscriberDomEligible.set(sub, computeDomEligible(sub));
   for (const node of ancestors) {
     const existing = ancestorWatchers.get(node);
     if (existing) {
-      existing.count += 1;
+      existing.subs.add(sub);
     } else {
-      const observer = new MutationObserver(syncDriver);
+      const subs = new Set<LoadingSubscriber>([sub]);
+      const observer = new MutationObserver(() => {
+        for (const affected of subs) {
+          subscriberDomEligible.set(affected, computeDomEligible(affected));
+        }
+        syncDriver();
+      });
       observer.observe(node, { attributes: true, attributeFilter: ANCESTOR_WATCH_ATTRS });
-      ancestorWatchers.set(node, { observer, count: 1 });
+      ancestorWatchers.set(node, { observer, subs });
     }
   }
 }
 
 function unwatchAncestors(sub: LoadingSubscriber) {
+  subscriberDomEligible.delete(sub);
   const ancestors = subscriberAncestors.get(sub);
   if (!ancestors) return;
   subscriberAncestors.delete(sub);
   for (const node of ancestors) {
     const entry = ancestorWatchers.get(node);
     if (!entry) continue;
-    entry.count -= 1;
-    if (entry.count <= 0) {
+    entry.subs.delete(sub);
+    if (entry.subs.size === 0) {
       entry.observer.disconnect();
       ancestorWatchers.delete(node);
     }
@@ -603,7 +650,8 @@ function watchVisibility(sub: LoadingSubscriber) {
             rafId !== 0 &&
             justEntered.length > 0 &&
             typeof performance !== 'undefined' &&
-            !(typeof document !== 'undefined' && document.hidden)
+            !(typeof document !== 'undefined' && document.hidden) &&
+            !isHeroTransitionOrPullActive()
           ) {
             const tier = currentTier();
             if (tier !== 'off') paintSubscribers(justEntered, performance.now(), tier);
@@ -656,12 +704,9 @@ function hasMountedPaintedSubscriber(): boolean {
 }
 
 function isDomEligible(sub: LoadingSubscriber): boolean {
-  const el = sub.path;
-  if (!isDomElement(el)) return true;
-  if (!el.isConnected) return false;
-  if (insideConcealedPane(el)) return false;
-  if (el.closest('[inert], [hidden]')) return false;
-  return true;
+  const cached = subscriberDomEligible.get(sub);
+  if (cached !== undefined) return cached;
+  return computeDomEligible(sub);
 }
 
 function noteIdle(now: number) {
@@ -739,7 +784,11 @@ function paintActiveSubscribers(now: number, tier: MotionTier): number {
 
 function tick(now: number) {
   rafId = 0;
-  if (subscribers.size === 0 || (typeof document !== 'undefined' && document.hidden)) {
+  if (
+    subscribers.size === 0 ||
+    (typeof document !== 'undefined' && document.hidden) ||
+    isHeroTransitionOrPullActive()
+  ) {
     noteIdle(now);
     return;
   }
@@ -756,7 +805,11 @@ function tick(now: number) {
 function syncDriver() {
   if (typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') return;
   const now = typeof performance !== 'undefined' ? performance.now() : 0;
-  if (subscribers.size === 0 || (typeof document !== 'undefined' && document.hidden)) {
+  if (
+    subscribers.size === 0 ||
+    (typeof document !== 'undefined' && document.hidden) ||
+    isHeroTransitionOrPullActive()
+  ) {
     stopLoop();
     noteIdle(now);
     return;
@@ -788,6 +841,9 @@ function onVisibilityChange() {
 }
 
 function attachGlobalListeners() {
+  if (!unsubHeroRuntime) {
+    unsubHeroRuntime = subscribeImageHeroRuntime(syncDriver);
+  }
   if (typeof document === 'undefined') return;
   if (!visibilityBound) {
     visibilityBound = true;
@@ -797,12 +853,22 @@ function attachGlobalListeners() {
     attrObserver = new MutationObserver(syncDriver);
     attrObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-motion', 'data-motion-effects', 'data-motion-feedback'],
+      attributeFilter: [
+        'data-motion',
+        'data-motion-effects',
+        'data-motion-feedback',
+        'data-image-hero-transition',
+        'data-image-hero-dismiss-gesture',
+      ],
     });
   }
 }
 
 function detachGlobalListeners() {
+  if (unsubHeroRuntime) {
+    unsubHeroRuntime();
+    unsubHeroRuntime = null;
+  }
   if (visibilityBound && typeof document !== 'undefined') {
     visibilityBound = false;
     document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -815,9 +881,12 @@ function detachGlobalListeners() {
 
 /** Read-only snapshot of live subscribers and rAF state for diagnostics and regression tests. */
 export function getLoadingIndicatorStats(): LoadingIndicatorStats {
+  const heroBusy = isHeroTransitionOrPullActive();
   let active = 0;
-  for (const sub of subscribers) {
-    if (isSubscriberActive(sub)) active += 1;
+  if (!heroBusy) {
+    for (const sub of subscribers) {
+      if (isSubscriberActive(sub)) active += 1;
+    }
   }
   return {
     subscribers: subscribers.size,
@@ -837,7 +906,7 @@ export function subscribeLoadingIndicator(subscriber: LoadingSubscriber): () => 
   watchVisibility(subscriber);
   const tier = currentTier();
   const docHidden = typeof document !== 'undefined' && document.hidden;
-  if (!docHidden && typeof performance !== 'undefined' && tier !== 'off') {
+  if (!docHidden && !isHeroTransitionOrPullActive() && typeof performance !== 'undefined' && tier !== 'off') {
     const now = performance.now();
     if (rafId !== 0 && isSubscriberActive(subscriber)) {
       // Loop already running: paint this new visible sibling immediately so it enters in phase.

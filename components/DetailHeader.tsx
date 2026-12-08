@@ -107,9 +107,14 @@ export default function DetailHeader({
   const now = useNow() ?? referenceNow;
   /* The uploader link is the one item here that is focusable, so it is the one
      that can carry a real tooltip (`useTooltip` hangs `aria-describedby` and
-     shows on focus as well as hover). The other items name a *value* on a
+     shows on focus as well as hover). Stage copies are inert and tooltip-free
+     (docs/hero.md#data-and-handoff). The other items name a *value* on a
      non-focusable element, so they take an `sr-only` label instead. */
-  const { anchorRef: uploaderRef, anchorProps: uploaderProps, tooltip: uploaderTooltip } = useTooltip('上传者');
+  const {
+    anchorRef: uploaderRef,
+    anchorProps: uploaderProps,
+    tooltip: uploaderTooltip,
+  } = useTooltip(isStage ? undefined : '上传者');
 
   const size = typeof image.size === 'number' && image.size > 0 ? formatBytes(image.size) : null;
   const created = typeof image.created_at === 'string' && image.created_at ? image.created_at : null;
@@ -132,22 +137,28 @@ export default function DetailHeader({
       <div className="image-detail-header-rows">
         <div className={cn(row, 'image-detail-header-byline text-label-l text-on-surface')}>
           {uploaderKnown && !anonymous ? (
-            <Link
-              href={`/derpi/user/${image.uploader_id}`}
-              prefetch={isStage ? false : undefined}
-              scroll={false}
-              ref={uploaderRef as React.Ref<HTMLAnchorElement>}
-              {...uploaderProps}
-              className="group relative flex min-w-0 shrink items-center gap-1.5 rounded-xs touch-target transition-ui hover:text-primary-ink focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
-            >
-              <MdPerson
-                size={ICON.dense}
-                className="shrink-0 text-on-surface-variant group-hover:text-primary-ink"
-                aria-hidden="true"
-              />
-              <span className="truncate decoration-1 underline-offset-2 group-hover:underline">{image.uploader}</span>
-              {uploaderTooltip}
-            </Link>
+            isStage ? (
+              <span className="flex min-w-0 shrink items-center gap-1.5 rounded-xs">
+                <MdPerson size={ICON.dense} className="shrink-0 text-on-surface-variant" aria-hidden="true" />
+                <span className="truncate">{image.uploader}</span>
+              </span>
+            ) : (
+              <Link
+                href={`/derpi/user/${image.uploader_id}`}
+                scroll={false}
+                ref={uploaderRef as React.Ref<HTMLAnchorElement>}
+                {...uploaderProps}
+                className="group relative flex min-w-0 shrink items-center gap-1.5 rounded-xs touch-target transition-ui hover:text-primary-ink focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
+              >
+                <MdPerson
+                  size={ICON.dense}
+                  className="shrink-0 text-on-surface-variant group-hover:text-primary-ink"
+                  aria-hidden="true"
+                />
+                <span className="truncate decoration-1 underline-offset-2 group-hover:underline">{image.uploader}</span>
+                {uploaderTooltip}
+              </Link>
+            )
           ) : (
             <div className="flex min-w-0 shrink items-center gap-1.5">
               <span className="sr-only">上传者</span>

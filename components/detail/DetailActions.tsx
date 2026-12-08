@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type Ref } from 'react';
+import { useEffect, useRef, type ComponentProps, type ReactNode, type Ref } from 'react';
 import { MdFlag, MdLibraryAdd, MdOpenInNew, MdShare, MdStar, MdStarBorder, MdTranslate } from 'react-icons/md';
 import Button from '@/components/Button';
+import { buttonClasses } from '@/components/buttonStyles';
 import IconButton, { iconButtonClasses } from '@/components/IconButton';
 import { useTooltip } from '@/components/Tooltip';
 import { DownloadGlyph, type DownloadGlyphHandle } from '@/components/icons/DownloadGlyph';
+import { SvgIcon } from '@/components/icons/SvgIcon';
 import { cn } from '@/lib/utils';
 
 const DERPI_LABEL = '在 Derpibooru 查看';
@@ -15,6 +17,37 @@ function ActionIconCopy(props: ComponentProps<typeof IconButton>) {
   return (
     <span aria-hidden="true" className={iconButtonClasses(props)}>
       {props.icon}
+    </span>
+  );
+}
+
+/** Static rest silhouette matching `DownloadGlyph`, without `useId` / `useEffect` / `clipPath`. */
+function DownloadIconCopy() {
+  return (
+    <SvgIcon>
+      <path d="M19 9h-4V3H9v6H5l7 7zM5 20h14v-2H5z" />
+    </SvgIcon>
+  );
+}
+
+/** Inert primary button copy for Stage & loading views: pixel-identical to `Button`, zero hooks. */
+function PrimaryButtonCopy({
+  variant,
+  icon,
+  className,
+  children,
+}: {
+  variant: 'filled' | 'tonal' | 'tertiary';
+  icon: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span aria-hidden="true" className={buttonClasses({ variant, className })}>
+      <span aria-hidden="true" className="inline-flex shrink-0 items-center justify-center [&>svg]:block">
+        {icon}
+      </span>
+      <span className="min-w-0 truncate">{children}</span>
     </span>
   );
 }
@@ -90,26 +123,41 @@ export default function DetailActions({
 
   /* Match the wide-row secondary capsule to the primary actions' total width.
      Both favourite labels share one grid cell so toggling never shifts the row.
+     Measured post-layout via `ResizeObserver` (never synchronously in `useLayoutEffect`,
+     which forced a double Stage + Route layout on every Hero open); skipped on `passive`
+     Stage/loading copies where the `14.125rem` fallback already matches and never affects height.
      The capsule's inset controls follow docs/design/layout.md#rows-and-responsive-regions. */
-  useLayoutEffect(() => {
+  useEffect(() => {
+    if (passive) return;
     const root = rootRef.current;
     const primary = primaryRef.current;
-    if (!root || !primary) return;
+    if (!root || !primary || typeof ResizeObserver === 'undefined') return;
     let last = '';
-    const sync = () => {
-      const width = primary.offsetWidth;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      const box = Array.isArray(entry?.borderBoxSize) ? entry.borderBoxSize[0] : entry?.borderBoxSize;
+      const rawWidth = box?.inlineSize ?? primary.offsetWidth;
+      const width = Math.round(rawWidth);
       if (width <= 0) return;
       const next = `${width}px`;
       if (next === last) return;
       last = next;
       root.style.setProperty('--detail-primary-w', next);
-    };
-    sync();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(sync);
-    observer.observe(primary);
+    });
+    observer.observe(primary, { box: 'border-box' });
     return () => observer.disconnect();
-  }, []);
+  }, [passive]);
+
+  const faveLabel = (
+    <span className="grid place-items-center">
+      <span aria-hidden={!isFaved || undefined} className={cn('col-start-1 row-start-1', !isFaved && 'invisible')}>
+        已收藏
+      </span>
+      <span aria-hidden={isFaved || undefined} className={cn('col-start-1 row-start-1', isFaved && 'invisible')}>
+        收藏
+      </span>
+    </span>
+  );
 
   return (
     <div
@@ -121,40 +169,40 @@ export default function DetailActions({
     >
       <div className="flex flex-col gap-3 @3xl:grid @3xl:grid-cols-[1fr_minmax(16rem,26rem)_1fr] @3xl:items-center @3xl:gap-x-4">
         <div ref={primaryRef} className="grid grid-cols-2 gap-2 @3xl:flex @3xl:items-center @3xl:justify-self-start">
-          <Button
-            variant="filled"
-            icon={<DownloadGlyph ref={downloadGlyph} />}
-            loading={downloading}
-            onClick={onDownload}
-            className="w-full @3xl:w-auto"
-          >
-            下载原图
-          </Button>
-          <Button
-            ref={faveRef}
-            variant={isFaved ? 'tertiary' : 'tonal'}
-            aria-label={passive ? undefined : '收藏'}
-            aria-pressed={passive ? undefined : isFaved}
-            loading={faveBusy}
-            className={cn('w-full @3xl:w-auto', isFaved && 'rounded-md data-pressed:rounded-sm forced-selected')}
-            icon={isFaved ? <MdStar className={cn(faveFill && 'animate-reaction-fill')} /> : <MdStarBorder />}
-            onClick={onFave}
-          >
-            <span className="grid place-items-center">
-              <span
-                aria-hidden={!isFaved || undefined}
-                className={cn('col-start-1 row-start-1', !isFaved && 'invisible')}
+          {passive ? (
+            <>
+              <PrimaryButtonCopy variant="filled" icon={<DownloadIconCopy />} className="w-full @3xl:w-auto">
+                下载原图
+              </PrimaryButtonCopy>
+              <PrimaryButtonCopy variant="tonal" icon={<MdStarBorder />} className="w-full @3xl:w-auto">
+                {faveLabel}
+              </PrimaryButtonCopy>
+            </>
+          ) : (
+            <>
+              <Button
+                variant="filled"
+                icon={<DownloadGlyph ref={downloadGlyph} />}
+                loading={downloading}
+                onClick={onDownload}
+                className="w-full @3xl:w-auto"
               >
-                已收藏
-              </span>
-              <span
-                aria-hidden={isFaved || undefined}
-                className={cn('col-start-1 row-start-1', isFaved && 'invisible')}
+                下载原图
+              </Button>
+              <Button
+                ref={faveRef}
+                variant={isFaved ? 'tertiary' : 'tonal'}
+                aria-label="收藏"
+                aria-pressed={isFaved}
+                loading={faveBusy}
+                className={cn('w-full @3xl:w-auto', isFaved && 'rounded-md data-pressed:rounded-sm forced-selected')}
+                icon={isFaved ? <MdStar className={cn(faveFill && 'animate-reaction-fill')} /> : <MdStarBorder />}
+                onClick={onFave}
               >
-                收藏
-              </span>
-            </span>
-          </Button>
+                {faveLabel}
+              </Button>
+            </>
+          )}
         </div>
         {center && (
           <div className="order-last flex w-full justify-center @3xl:order-none @3xl:justify-self-center">{center}</div>

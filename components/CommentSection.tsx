@@ -192,7 +192,7 @@ function CommentRow({
 
 /** Placeholder while comment count and multiline body heights are unknown. */
 function CommentRowsSkeleton() {
-  return <PageLoadingIndicator size="inline" indicatorSize="md" label="正在加载评论…" className="min-h-36" />;
+  return <PageLoadingIndicator size="inline" indicatorSize="md" autoPause label="正在加载评论…" className="min-h-36" />;
 }
 
 /**

@@ -808,6 +808,20 @@ for (const kind of ['Image', 'Video']) {
         useLayoutEffect() {},
         startTransition: (callback) => callback(),
       };
+      const globals = {
+        window: { setTimeout: () => 1, clearTimeout() {} },
+        requestAnimationFrame: (callback) => {
+          frames.set(++frameId, callback);
+          return frameId;
+        },
+        cancelAnimationFrame: (id) => frames.delete(id),
+        HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
+      };
+      const bridge = load(
+        'components/detail/useDetailMediaHeroBridge.ts',
+        { react, '@/lib/hero/constants': { HERO_PREVIEW_FALLBACK_MS: 1000 } },
+        globals,
+      );
       const dependencies = {
         react,
         'react/jsx-runtime': jsxRuntime,
@@ -816,6 +830,7 @@ for (const kind of ['Image', 'Video']) {
         './IconButton': { default: 'IconButton' },
         './LoadingIndicator': { MediaLoadingPlaceholder: 'MediaLoadingPlaceholder' },
         './ErrorRetry': { default: 'ErrorRetry' },
+        './detail/useDetailMediaHeroBridge': bridge,
         '@/lib/hero/constants': { HERO_PREVIEW_FALLBACK_MS: 1000 },
         '@/lib/imageLoader': {
           createInitialAttempt: (url) => ({ url, optimized: false, retries: 0, giveUp: false, delayMs: 0 }),
@@ -825,15 +840,7 @@ for (const kind of ['Image', 'Video']) {
         '@/lib/hero': {},
         '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
       };
-      const { default: Detail } = load(`components/Detail${kind}.tsx`, dependencies, {
-        window: { setTimeout: () => 1, clearTimeout() {} },
-        requestAnimationFrame: (callback) => {
-          frames.set(++frameId, callback);
-          return frameId;
-        },
-        cancelAnimationFrame: (id) => frames.delete(id),
-        HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
-      });
+      const { default: Detail } = load(`components/Detail${kind}.tsx`, dependencies, globals);
       const attributes = new Map([['data-image-detail-hero-active', 'true']]);
       const target = { setAttribute: (name, value) => attributes.set(name, value) };
       let handedOff = 0;
@@ -909,6 +916,7 @@ test('tag groups keep their distinct navigation actions and independent expansio
     useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
     useRef: () => ({ current: null }),
     useEffect: () => {},
+    useMemo: (factory) => factory(),
   };
   const tagSections = load('components/detail/DetailTagSections.tsx', {
     'react/jsx-runtime': jsxRuntime,
@@ -917,7 +925,7 @@ test('tag groups keep their distinct navigation actions and independent expansio
   const { default: TagList } = load('components/TagList.tsx', {
     react,
     'react/jsx-runtime': jsxRuntime,
-    'next/navigation': { useRouter: () => ({ push: (...args) => pushes.push(args) }) },
+    '@/lib/hero/runtime': { getImageHeroNavigation: () => ({ push: (...args) => pushes.push(args) }) },
     '@/components/Button': { default: 'Button' },
     '@/components/Chip': { default: 'Chip' },
     '@/components/EmptyState': { default: 'EmptyState' },

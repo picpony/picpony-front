@@ -13,14 +13,14 @@ import {
 } from 'react';
 import { MediaLoadingPlaceholder } from './LoadingIndicator';
 import ErrorRetry from './ErrorRetry';
-import { HERO_PREVIEW_FALLBACK_MS } from '@/lib/hero/constants';
+import {
+  useDetailMediaHeroBridge,
+  type DetailMediaReadyCallback,
+  type DetailMediaTargetCallback,
+} from './detail/useDetailMediaHeroBridge';
 import { SPRING_MS } from '@/lib/spring';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { cn } from '@/lib/utils';
-
-type DetailMediaTargetCallback = (surfaceId: string, target: HTMLDivElement | null) => void;
-
-type DetailMediaReadyCallback = (surfaceId: string, target: HTMLDivElement) => void;
 
 type DetailVideoProps = {
   imageId: number;
@@ -117,24 +117,11 @@ export default function DetailVideo({
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewVideoRef = useRef<HTMLVideoElement>(null);
   const previewImgRef = useRef<HTMLImageElement>(null);
-  const targetRef = useRef<HTMLDivElement>(null);
   /* Runtime codec-error fallback (code 3/4) retries Derpicdn's `.mp4` twin once before failing. */
   const [fallbackForFinal, setFallbackForFinal] = useState<string | null>(null);
   const activeFinalSrc =
     fallbackForFinal === finalSrc && fallbackSrc && fallbackSrc !== finalSrc ? fallbackSrc : finalSrc;
-  const sourceRef = useRef({ previewSrc, finalSrc: activeFinalSrc, propFinalSrc: finalSrc });
-  const surfaceIdRef = useRef(surfaceId);
-  const onPreviewReadyRef = useRef(onPreviewReady);
-  const onFinalReadyRef = useRef(onFinalReady);
-  const onPreviewFailedRef = useRef(onPreviewFailed);
-  const onMediaUnavailableRef = useRef(onMediaUnavailable);
-  const previewReadyRef = useRef(false);
-  const finalReadyRef = useRef(false);
-  const previewFailedRef = useRef(false);
-  const finalFailedRef = useRef(false);
-  const previewFallbackRef = useRef<number | null>(null);
-  const publishedPreviewSurfaceRef = useRef<string | null>(null);
-  const publishedFinalSurfaceRef = useRef<string | null>(null);
+  const propFinalSrcRef = useRef(finalSrc);
   const finalFrameLeaseRef = useRef<VideoFrameLease | null>(null);
   const previewFrameLeaseRef = useRef<VideoFrameLease | null>(null);
   const hasPreview = Boolean(previewSrc);
@@ -146,6 +133,9 @@ export default function DetailVideo({
   const [paintedSrc, setPaintedSrc] = useState<string | null>(null);
   const isPainted = paintedSrc === finalSrc;
   const [placeholderGone, setPlaceholderGone] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    propFinalSrcRef.current = finalSrc;
+  }, [finalSrc]);
   useLayoutEffect(() => {
     const finalEl = videoRef.current;
     const previewVid = previewVideoRef.current;
@@ -185,6 +175,47 @@ export default function DetailVideo({
     lease.cancel();
   }, []);
 
+  const handlePreviewMarkedReady = useCallback(() => {
+    setPaintedSrc(propFinalSrcRef.current);
+  }, []);
+
+  const handleFinalMarkedReady = useCallback(() => {
+    setPaintedSrc(propFinalSrcRef.current);
+  }, []);
+
+  const handleFinalMarkedFailed = useCallback(() => {
+    cancelFinalReady();
+    setFailedSrc(propFinalSrcRef.current);
+  }, [cancelFinalReady]);
+
+  const {
+    targetRef,
+    sourceRef,
+    finalReadyRef,
+    publishFinalReady,
+    markPreviewReady,
+    markPreviewFailed,
+    markFinalReady: markFinalPaintable,
+    markFinalFailed,
+    resetFinalReady,
+    resetFinalFailed,
+  } = useDetailMediaHeroBridge({
+    previewSrc,
+    finalSrc: activeFinalSrc,
+    surfaceId,
+    onTargetChange,
+    onPreviewReady,
+    onFinalReady,
+    onPreviewFailed,
+    onMediaUnavailable,
+    onPreviewMarkedReady: handlePreviewMarkedReady,
+    onFinalMarkedReady: handleFinalMarkedReady,
+    onBeforePreviewFailed: cancelPreviewReady,
+    onFinalMarkedFailed: handleFinalMarkedFailed,
+    onPreviewSourceChange: cancelPreviewReady,
+    onFinalSourceChange: cancelFinalReady,
+  });
+
   const setFinalVideoRef = useCallback(
     (video: HTMLVideoElement | null) => {
       const previous = videoRef.current;
@@ -193,13 +224,9 @@ export default function DetailVideo({
         previous.pause();
       }
       videoRef.current = video;
-      if (!video) {
-        finalReadyRef.current = false;
-        publishedFinalSurfaceRef.current = null;
-        targetRef.current?.removeAttribute('data-image-detail-final-ready');
-      }
+      if (!video) resetFinalReady();
     },
-    [cancelFinalReady],
+    [cancelFinalReady, resetFinalReady],
   );
 
   const setPreviewVideoRef = useCallback(
@@ -214,161 +241,25 @@ export default function DetailVideo({
     [cancelPreviewReady],
   );
 
-  const publishPreviewReady = useCallback(() => {
-    const readySurfaceId = surfaceIdRef.current;
-    const target = targetRef.current;
-    const callback = onPreviewReadyRef.current;
-    if (!readySurfaceId || !target || !callback || publishedPreviewSurfaceRef.current === readySurfaceId) {
-      return;
-    }
-    publishedPreviewSurfaceRef.current = readySurfaceId;
-    callback(readySurfaceId, target);
-  }, []);
-
-  const publishFinalReady = useCallback(() => {
-    const readySurfaceId = surfaceIdRef.current;
-    const target = targetRef.current;
-    const callback = onFinalReadyRef.current;
-    if (!readySurfaceId || !target || !callback || publishedFinalSurfaceRef.current === readySurfaceId) {
-      return;
-    }
-    publishedFinalSurfaceRef.current = readySurfaceId;
-    callback(readySurfaceId, target);
-  }, []);
-
-  const clearPreviewFallback = useCallback(() => {
-    if (previewFallbackRef.current === null) return;
-    window.clearTimeout(previewFallbackRef.current);
-    previewFallbackRef.current = null;
-  }, []);
-
-  const markPreviewReady = useCallback(() => {
-    clearPreviewFallback();
-    previewReadyRef.current = true;
-    publishPreviewReady();
-    setPaintedSrc(sourceRef.current.propFinalSrc);
-  }, [clearPreviewFallback, publishPreviewReady]);
-
-  /** Same contract as `DetailImage`'s — see the docstring there. */
-  const markPreviewFailed = useCallback(() => {
-    clearPreviewFallback();
-    if (previewFailedRef.current) return;
-    previewFailedRef.current = true;
-    targetRef.current?.setAttribute('data-image-detail-hero-active', 'false');
-    cancelPreviewReady();
-    const failedSurfaceId = surfaceIdRef.current;
-    if (failedSurfaceId) onPreviewFailedRef.current?.(failedSurfaceId);
-    if (finalReadyRef.current) markPreviewReady();
-    else if (finalFailedRef.current && failedSurfaceId) {
-      onMediaUnavailableRef.current?.(failedSurfaceId);
-    }
-  }, [cancelPreviewReady, clearPreviewFallback, markPreviewReady]);
-
-  const markFinalFailed = useCallback(() => {
-    finalFailedRef.current = true;
-    cancelFinalReady();
-    setFailedSrc(sourceRef.current.propFinalSrc);
-    const failedSurfaceId = surfaceIdRef.current;
-    if (!failedSurfaceId || previewReadyRef.current) return;
-    onMediaUnavailableRef.current?.(failedSurfaceId);
-  }, [cancelFinalReady]);
-
   const handleFinalError = useCallback(
     (event?: SyntheticEvent<HTMLVideoElement>) => {
       const code = event?.currentTarget?.error?.code;
       if ((code === 3 || code === 4) && fallbackSrc && fallbackSrc !== finalSrc && fallbackForFinal !== finalSrc) {
         cancelFinalReady();
-        finalReadyRef.current = false;
-        publishedFinalSurfaceRef.current = null;
-        targetRef.current?.removeAttribute('data-image-detail-final-ready');
+        resetFinalReady();
         setFallbackForFinal(finalSrc);
         return;
       }
       markFinalFailed();
     },
-    [cancelFinalReady, fallbackForFinal, fallbackSrc, finalSrc, markFinalFailed],
+    [cancelFinalReady, fallbackForFinal, fallbackSrc, finalSrc, markFinalFailed, resetFinalReady],
   );
 
   const retryFinal = useCallback(() => {
-    finalFailedRef.current = false;
+    resetFinalFailed();
     setFailedSrc(null);
     setReload((value) => value + 1);
-  }, []);
-
-  const markFinalPaintable = useCallback(() => {
-    const target = targetRef.current;
-    if (!target) return;
-    finalReadyRef.current = true;
-    target.setAttribute('data-image-detail-final-ready', 'true');
-    publishFinalReady();
-    setPaintedSrc(sourceRef.current.propFinalSrc);
-    if (!sourceRef.current.previewSrc || previewFailedRef.current) {
-      markPreviewReady();
-      return;
-    }
-    if (previewReadyRef.current || previewFallbackRef.current !== null) return;
-    previewFallbackRef.current = window.setTimeout(markPreviewFailed, HERO_PREVIEW_FALLBACK_MS);
-  }, [markPreviewFailed, markPreviewReady, publishFinalReady]);
-
-  useEffect(() => clearPreviewFallback, [clearPreviewFallback]);
-
-  useLayoutEffect(() => {
-    const target = targetRef.current;
-    const previous = sourceRef.current;
-    if (!target) return;
-
-    if (previous.previewSrc !== previewSrc) {
-      cancelPreviewReady();
-      previewReadyRef.current = false;
-      previewFailedRef.current = false;
-      clearPreviewFallback();
-      publishedPreviewSurfaceRef.current = null;
-    }
-    if (previous.finalSrc !== activeFinalSrc) {
-      cancelFinalReady();
-      finalReadyRef.current = false;
-      finalFailedRef.current = false;
-      publishedFinalSurfaceRef.current = null;
-      target.removeAttribute('data-image-detail-final-ready');
-      if (!previewSrc) {
-        previewReadyRef.current = false;
-        publishedPreviewSurfaceRef.current = null;
-      }
-    }
-    sourceRef.current = { previewSrc, finalSrc: activeFinalSrc, propFinalSrc: finalSrc };
-    if (!previewSrc && finalReadyRef.current) previewReadyRef.current = true;
-  }, [activeFinalSrc, previewSrc, cancelFinalReady, cancelPreviewReady, clearPreviewFallback, finalSrc]);
-
-  useLayoutEffect(() => {
-    onPreviewReadyRef.current = onPreviewReady;
-    onFinalReadyRef.current = onFinalReady;
-    onPreviewFailedRef.current = onPreviewFailed;
-    onMediaUnavailableRef.current = onMediaUnavailable;
-    surfaceIdRef.current = surfaceId;
-    if (!surfaceId) {
-      publishedPreviewSurfaceRef.current = null;
-      publishedFinalSurfaceRef.current = null;
-      return;
-    }
-    if (previewReadyRef.current) publishPreviewReady();
-    if (finalReadyRef.current) publishFinalReady();
-  }, [
-    activeFinalSrc,
-    previewSrc,
-    onFinalReady,
-    onMediaUnavailable,
-    onPreviewFailed,
-    onPreviewReady,
-    publishFinalReady,
-    publishPreviewReady,
-    surfaceId,
-  ]);
-
-  useLayoutEffect(() => {
-    if (!surfaceId || !onTargetChange) return;
-    onTargetChange(surfaceId, targetRef.current);
-    return () => onTargetChange(surfaceId, null);
-  }, [onTargetChange, surfaceId]);
+  }, [resetFinalFailed]);
 
   const markFinalReady = useCallback(
     (video: HTMLVideoElement) => {
@@ -395,7 +286,7 @@ export default function DetailVideo({
       });
       finalFrameLeaseRef.current = { video, cancel };
     },
-    [activeFinalSrc, cancelFinalReady, markFinalPaintable, publishFinalReady],
+    [activeFinalSrc, cancelFinalReady, finalReadyRef, markFinalPaintable, publishFinalReady, sourceRef],
   );
 
   useEffect(() => {
@@ -459,7 +350,7 @@ export default function DetailVideo({
       });
       previewFrameLeaseRef.current = { video, cancel };
     },
-    [previewSrc, cancelPreviewReady, markPreviewReady],
+    [previewSrc, cancelPreviewReady, markPreviewReady, sourceRef],
   );
 
   const handlePreviewImageLoaded = useCallback(
@@ -482,7 +373,7 @@ export default function DetailVideo({
           });
         });
     },
-    [previewSrc, markPreviewReady],
+    [previewSrc, markPreviewReady, sourceRef],
   );
 
   return (

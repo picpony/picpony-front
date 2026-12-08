@@ -259,6 +259,8 @@ interface PageLoadingIndicatorProps extends Omit<HTMLAttributes<HTMLDivElement>,
   indicatorSize?: LoadingIndicatorSize;
   /** Pause animation (e.g. while a host dialog/panel is closing). */
   paused?: boolean;
+  /** Pause automatically while off-screen via the shared `IntersectionObserver` pool. */
+  autoPause?: boolean;
   /**
    * Grace period (ms) before revealing the indicator and announcing `label`. Keeps layout box
    * and footer hold (`data-page-loading`) active from frame 0 while avoiding 1-frame flashes
@@ -288,6 +290,7 @@ export function PageLoadingIndicator({
   variant = 'contained',
   indicatorSize,
   paused = false,
+  autoPause = false,
   delay = 0,
   className = '',
   ...rest
@@ -312,6 +315,7 @@ export function PageLoadingIndicator({
         variant={variant}
         size={resolvedSize}
         decorative
+        autoPause={autoPause}
         paused={paused || !shown}
         className={
           delay > 0 ? cn('m3e-loading-reveal', shown ? 'opacity-100 scale-100' : 'opacity-0 scale-90') : undefined
