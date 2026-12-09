@@ -3409,12 +3409,14 @@ test('HeroPullSurface cancelSettle(true) freezes analytical pose, untracks backg
       closest: () => null,
       querySelector: () => null,
       querySelectorAll: () => [],
-      animate(_keyframes, timing) {
+      animate(keyframes, timing) {
         let resolveFinished;
         const finished = new Promise((resolve) => {
           resolveFinished = resolve;
         });
         const anim = {
+          element: this,
+          keyframes,
           timing,
           currentTime: 0,
           cancelled: false,
@@ -3434,11 +3436,13 @@ test('HeroPullSurface cancelSettle(true) freezes analytical pose, untracks backg
   const background = makeAnimatable({ parentElement: { scrollTop: 0, clientHeight: 800 } });
   const slot = makeAnimatable();
   const scroller = makeAnimatable({ closest: (sel) => (sel === '.os-detail-slot' ? slot : null) });
+  const detailSurface = makeAnimatable();
   const reveal = makeAnimatable();
   const compensator = makeAnimatable();
   const overlay = makeAnimatable({
     querySelector: (sel) => {
       if (sel === '.image-detail-overlay-scroll') return scroller;
+      if (sel === constants.HERO_SURFACE_SELECTOR) return detailSurface;
       if (sel === '.image-hero-flight-compensator') return compensator;
       return null;
     },
@@ -3476,15 +3480,32 @@ test('HeroPullSurface cancelSettle(true) freezes analytical pose, untracks backg
   const pull = new HeroPullSurface({ overlay, floatingBack: null }, { onOffset: (y, x) => offsets.push({ x, y }) });
   assert.equal(pull.pullTarget, slot);
   const startSample = createPullSample(120, 40);
+  assert.equal(startSample.surfaceOpacity, startSample.backgroundAmount, 'surfaceOpacity tracks backgroundAmount 1:1');
+  assert.ok(
+    Math.abs(startSample.surfaceOpacity - (1 - 120 / constants.BACKGROUND_REVEAL_DISTANCE_PX)) < 1e-9,
+    'surfaceOpacity fades across BACKGROUND_REVEAL_DISTANCE_PX',
+  );
   pull.applyImmediate(startSample);
   assert.equal(pull.isActive, true);
+  assert.equal(
+    detailSurface.style.opacity,
+    String(startSample.surfaceOpacity),
+    'drag writes surfaceOpacity to surface',
+  );
   assert.deepEqual(offsets.at(-1), { x: startSample.x, y: startSample.distance });
 
   let settleResolved = false;
   const settlePromise = pull.settle(startSample, 0).then(() => {
     settleResolved = true;
   });
-  assert.equal(animations.length, 4, 'animates pullTarget, reveal, fixed compensator, and background');
+  assert.equal(animations.length, 5, 'animates pullTarget, surface, reveal, fixed compensator, and background');
+  const surfaceSettleAnim = animations.find((a) => a.element === detailSurface);
+  assert.ok(surfaceSettleAnim, 'settle creates WAAPI opacity track for detailSurface');
+  assert.ok(
+    Math.abs(surfaceSettleAnim.keyframes[0].opacity - startSample.surfaceOpacity) < 1e-6,
+    'surface settle starts from dragged surfaceOpacity',
+  );
+  assert.equal(surfaceSettleAnim.keyframes.at(-1).opacity, 1, 'surface settle finishes at full opacity');
   assert.equal(trackedBg.size, 1, 'tracks background WAAPI animation during settle');
 
   // Interrupt mid-settle (e.g. Escape/Back calling cancelSettle(true) before pose measurement).
@@ -3496,6 +3517,10 @@ test('HeroPullSurface cancelSettle(true) freezes analytical pose, untracks backg
   assert.ok(frozen.distance > 0 && frozen.distance < startSample.distance, 'distance interpolated strictly mid-spring');
   assert.ok(frozen.x > 0 && frozen.x < startSample.x, 'horizontal follow interpolated strictly mid-spring');
   assert.ok(frozen.opacity > startSample.opacity && frozen.opacity < 1, 'opacity interpolated strictly mid-spring');
+  assert.ok(
+    frozen.surfaceOpacity > startSample.surfaceOpacity && frozen.surfaceOpacity < 1,
+    'surfaceOpacity interpolated strictly mid-spring',
+  );
   assert.equal(
     animations.every((a) => a.cancelled),
     true,
@@ -3503,6 +3528,7 @@ test('HeroPullSurface cancelSettle(true) freezes analytical pose, untracks backg
   );
   assert.equal(trackedBg.size, 0, 'untracks background WAAPI animation on cancelSettle');
   assert.equal(slot.style.transform, `translate3d(${frozen.x}px, ${frozen.distance}px, 0px)`);
+  assert.equal(detailSurface.style.opacity, String(frozen.surfaceOpacity));
   assert.equal(reveal.style.opacity, String(frozen.opacity));
   assert.deepEqual(offsets.at(-1), { x: frozen.x, y: frozen.distance });
 
@@ -3513,12 +3539,15 @@ test('HeroPullSurface cancelSettle(true) freezes analytical pose, untracks backg
   await Promise.resolve();
   assert.equal(pull.isActive, true, 'cancelled settle never runs reset() behind an interrupting flight');
   assert.equal(slot.style.transform, `translate3d(${frozen.x}px, ${frozen.distance}px, 0px)`);
+  assert.equal(detailSurface.style.opacity, String(frozen.surfaceOpacity));
   assert.notEqual(background.style.transform, '', 'background scale stays frozen for interrupting close/reversal');
   assert.equal(pull.cancelSettle(true), null, 'second cancelSettle is a cheap no-op');
 
   pull.reset();
   assert.equal(pull.isActive, false);
   assert.equal(slot.style.transform, '');
+  assert.equal(detailSurface.style.opacity, '');
+  assert.equal(reveal.style.opacity, '');
   assert.equal(background.style.transform, '');
 });
 
@@ -5873,4 +5902,324 @@ test('close-ready layers pre-warm after detail-idle settle, exposeGallery keeps 
     stepSrc.includes('schedulePostFrameTask') && stepSrc.includes('committingSwapRef.current = {'),
     'useDetailStep decouples post-exit swap out of serviceScriptedAnimations microtasks and renders via startTransition',
   );
+});
+
+test('pull dismiss fades [data-image-detail-surface] smoothly to 0, preserves container returns, and reverses cleanly to full host bounds', async () => {
+  const heroConstants = await import('@/lib/hero/constants.ts');
+  const heroGeometry = await import('@/lib/hero/geometry.ts');
+  const heroProgress = await import('@/lib/hero/progress.ts');
+
+  const computedOpacities = new Map();
+  const recordedAnimations = [];
+  const makeAnim = (element, keyframes, timing) => {
+    let resolveFinished;
+    const finished = new Promise((resolve) => {
+      resolveFinished = resolve;
+    });
+    const animation = {
+      currentTime: 0,
+      startTime: 0,
+      finished,
+      ready: Promise.resolve(),
+      cancel() {
+        resolveFinished();
+      },
+      finish() {
+        resolveFinished();
+      },
+      pause() {},
+      play() {},
+    };
+    recordedAnimations.push({ element, keyframes, timing, animation });
+    return animation;
+  };
+
+  const makeEl = (name, opacity = 1) => {
+    const el = {
+      name,
+      isConnected: true,
+      style: { borderRadius: '', transform: '', willChange: '', opacity: '' },
+      contains: () => false,
+      closest: () => null,
+      animate(keyframes, timing) {
+        return makeAnim(this, keyframes, timing);
+      },
+    };
+    computedOpacities.set(el, opacity);
+    return el;
+  };
+
+  const detailSurface = makeEl('surface', 0.54);
+  const reveal = makeEl('reveal', 0.14);
+  const content = makeEl('content', 1);
+  const floatingBack = makeEl('floatingBack', 0.14);
+  const clip = makeEl('clip', 1);
+  const unclip = makeEl('unclip', 1);
+  const host = { top: 0, left: 0, width: 400, height: 800 };
+  const card = { top: 200, left: 20, width: 150, height: 200 };
+  const overlay = {
+    isConnected: true,
+    style: {},
+    getBoundingClientRect: () => host,
+    querySelector: (sel) => {
+      if (sel === heroConstants.HERO_SURFACE_SELECTOR) return detailSurface;
+      if (sel === heroConstants.HERO_CONTENT_SELECTOR) return content;
+      if (sel === heroConstants.HERO_CLIP_SELECTOR) return clip;
+      if (sel === heroConstants.HERO_UNCLIP_SELECTOR) return unclip;
+      return null;
+    },
+    querySelectorAll: (sel) => (sel === heroConstants.HERO_REVEAL_SELECTOR ? [reveal] : []),
+  };
+
+  const overlayTracks = load(
+    'lib/hero/overlayTracks.ts',
+    {
+      './constants': heroConstants,
+      './containerTracks': {
+        animateAt: (element, keyframes, timing) => ({ animation: makeAnim(element, keyframes, timing), element }),
+        animateScalar: (element, track, duration) => ({
+          animation: makeAnim(element, track.keyframes, { duration, easing: track.easing }),
+          element,
+        }),
+      },
+      './progress': heroProgress,
+      '@/lib/appearance': { scaledMs: (ms) => ms },
+      '@/lib/sampledAnimation': sampling,
+    },
+    {
+      getComputedStyle: (el) => ({ opacity: String(computedOpacities.get(el) ?? 1) }),
+    },
+  );
+
+  // 1. readHeroOverlayOpacities captures surface only for dismiss, never for ordinary container returns.
+  const dismissReads = overlayTracks.readHeroOverlayOpacities(
+    { overlay, floatingBack, choreography: 'dismiss' },
+    'back',
+  );
+  assert.equal(dismissReads.get(detailSurface), 0.54);
+  assert.equal(dismissReads.get(reveal), 0.14);
+  assert.equal(dismissReads.get(floatingBack), 0.14);
+
+  const containerReads = overlayTracks.readHeroOverlayOpacities(
+    { overlay, floatingBack, choreography: 'container' },
+    'back',
+  );
+  assert.equal(containerReads.has(detailSurface), false, 'container return must leave surface untouched');
+  assert.equal(containerReads.get(floatingBack), 0.14);
+
+  // 2. buildDismissAnimations fades surface from liveOpacity -> 0 and prefers fromCurrent across rebuild().
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  const sampleLeg = {
+    direction: 'back',
+    duration: 240,
+    progress: heroConstants.HERO_FLIGHT_PROGRESS.back,
+  };
+  recordedAnimations.length = 0;
+  overlayTracks.buildDismissAnimations(overlay, floatingBack, sampleLeg, dismissReads);
+  const surfaceDismiss = recordedAnimations.find((entry) => entry.element === detailSurface);
+  assert.ok(surfaceDismiss, 'buildDismissAnimations animates [data-image-detail-surface]');
+  assert.deepEqual(plain(surfaceDismiss.keyframes), [{ opacity: 0.54 }, { opacity: 0 }]);
+  assert.deepEqual(plain(surfaceDismiss.timing), { duration: 240, easing: heroConstants.HIDE_EASING });
+
+  recordedAnimations.length = 0;
+  const rebuiltPoses = new Map([
+    [detailSurface, { opacity: 0.21 }],
+    [reveal, { opacity: 0.05 }],
+    [floatingBack, { opacity: 0.05 }],
+  ]);
+  overlayTracks.buildDismissAnimations(overlay, floatingBack, sampleLeg, dismissReads, rebuiltPoses);
+  const rebuiltSurfaceDismiss = recordedAnimations.find((entry) => entry.element === detailSurface);
+  assert.deepEqual(
+    plain(rebuiltSurfaceDismiss.keyframes),
+    [{ opacity: 0.21 }, { opacity: 0 }],
+    'buildDismissAnimations prefers fromCurrent live opacity on rebuild()',
+  );
+
+  // 3. Ordinary container return does not touch [data-image-detail-surface].
+  recordedAnimations.length = 0;
+  overlayTracks.buildOverlayAnimations(
+    { overlay, content, floatingBack, choreography: 'container', liveOpacity: containerReads },
+    sampleLeg,
+  );
+  assert.equal(
+    recordedAnimations.some((entry) => entry.element === detailSurface),
+    false,
+    'ordinary container return never animates [data-image-detail-surface]',
+  );
+
+  // 4. readOverlayPoses includes surface when includeReveal=true and skips it when false.
+  computedOpacities.set(detailSurface, 0.22);
+  assert.equal(overlayTracks.readOverlayPoses(overlay, content, floatingBack, false).has(detailSurface), false);
+  const reversePoses = overlayTracks.readOverlayPoses(overlay, content, floatingBack, true);
+  assert.deepEqual(plain(reversePoses.get(detailSurface)), { opacity: 0.22 });
+
+  // 5. HeroMotion dismiss -> forward reversal keeps full-screen host clip (no reverseContainerLeg jump)
+  // and fades [data-image-detail-surface] smoothly from its captured live opacity back to 1.
+  let reverseContainerLegCalls = 0;
+  const builtContainerLegs = [];
+  const motionMod = load(
+    'lib/hero/motion.ts',
+    {
+      './constants': heroConstants,
+      './geometry': heroGeometry,
+      './flight': {
+        applyFlightPose() {},
+        buildFlightKeyframes: () => ({
+          flyer: [],
+          clip: [],
+          clipDuration: 0,
+          clipStaticRadius: '0px',
+          clipSwitch: null,
+          image: [],
+        }),
+        createHeroLeg: (o) => ({ ...o, bow: 0, progress: heroConstants.HERO_FLIGHT_PROGRESS[o.direction] }),
+        evaluateLeg: () => ({
+          rect: { top: 80, left: 10, width: 240, height: 320 },
+          radius: 16,
+          speed: 0.4,
+          elapsed: 90,
+          pullOffset: 0,
+        }),
+        getFlightRadii: (_flight, dir) => ({ from: dir === 'back' ? 16 : 8, to: dir === 'back' ? 8 : 16 }),
+        moveFlightToPlane() {},
+        setFlightRole() {},
+      },
+      './plane': {
+        planeRectToScreen: (r) => r,
+        readPlaneScroll: () => ({ top: 0, left: 0 }),
+        screenRectToPlane: (r) => r,
+      },
+      './progress': heroProgress,
+      '@/lib/appearance': { motionScale: () => 1, motionTier: () => 'standard', scaledMs: (ms) => ms },
+      '@/lib/utils': utils,
+      './probe': { heroProbeMark() {} },
+      './follow': { followHeroWindowScroll: () => ({ offset: () => 0, release() {} }) },
+      './containerTracks': {
+        animateAt: (element, keyframes, timing) => ({ animation: makeAnim(element, keyframes, timing), element }),
+        animateContainerKeyframes: ({ clip: clipEl }) => [
+          { animation: makeAnim(clipEl, [], { duration: 100 }), element: clipEl },
+        ],
+        buildContainerKeyframeSet: (containerLeg) => {
+          builtContainerLegs.push(containerLeg);
+          return { clip: [], corner: [], cornerDelay: 0, cornerDuration: 0, counter: [] };
+        },
+        createContainerLeg: (c, dir) => ({
+          clipFrom: dir === 'forward' ? c.card : c.host,
+          clipTo: dir === 'forward' ? c.host : c.card,
+          radiusFrom: dir === 'forward' ? c.cardRadius : 0,
+          radiusTo: dir === 'forward' ? 0 : c.cardRadius,
+          host: c.host,
+          bow: 0,
+        }),
+        evaluateContainerLeg: () => ({ rect: card, radius: 8 }),
+        holdMotionTracks: (fn) => fn(),
+        isHoldingHeroMotion: () => false,
+        reverseContainerLeg: (p) => {
+          reverseContainerLegCalls += 1;
+          return p;
+        },
+        settle(owners) {
+          owners.forEach(({ animation }) => animation.cancel());
+        },
+      },
+      './overlayTracks': overlayTracks,
+      './backgroundTrack': {
+        buildBackgroundAnimation: () => ({
+          animation: makeAnim(makeEl('bg'), [], { duration: 100 }),
+          element: makeEl('bg'),
+        }),
+        cancelDeferredHeroBackgroundRelease() {},
+        claimHeroBackgroundOwner() {},
+        clearInactiveHeroBackground() {},
+        disownHeroBackground() {},
+        ownsHeroBackground: () => false,
+        readBackgroundPivot: () => 400,
+        readHeroBackgroundAmount: () => 0,
+        scheduleDeferredHeroBackgroundRelease() {},
+      },
+    },
+    { performance: { now: () => 1000 } },
+  );
+
+  const scroller = { isConnected: true, scrollTop: 0, scrollLeft: 0 };
+  const flight = {
+    layer: makeEl('layer'),
+    compensator: makeEl('compensator'),
+    flyer: makeEl('flyer'),
+    clip: makeEl('flyerClip'),
+    image: makeEl('flyerImg'),
+    plane: {
+      anchor: makeEl('anchor'),
+      scroller,
+      host: { element: scroller, ...host },
+      originLeft: 0,
+      originTop: 0,
+      scrollLeft: 0,
+      scrollTop: 0,
+      viewportWidth: host.width,
+      viewportHeight: host.height,
+      maxScrollLeft: 0,
+      maxScrollTop: 0,
+    },
+    base: { top: 0, left: 0, width: 300, height: 400 },
+    sourceRadius: 8,
+    targetRadius: 16,
+    sessionId: 1,
+    imageId: 7,
+    role: 'foreground',
+    release() {},
+  };
+
+  computedOpacities.set(detailSurface, 0.54);
+  recordedAnimations.length = 0;
+  const motion = new motionMod.HeroMotion({
+    flight,
+    from: { top: 100, left: 50, width: 300, height: 400 },
+    to: card,
+    direction: 'back',
+    background: null,
+    overlay,
+    floatingBack,
+    choreography: 'dismiss',
+    container: { card, cardRadius: 8, host },
+  });
+  assert.equal(builtContainerLegs.length, 0, 'dismiss choreography skips container clip tracks');
+  assert.ok(
+    recordedAnimations.some(
+      (entry) =>
+        entry.element === detailSurface && entry.keyframes[0]?.opacity === 0.54 && entry.keyframes[1]?.opacity === 0,
+    ),
+    'dismiss launch fades [data-image-detail-surface] from dragged opacity to 0',
+  );
+
+  // Mid-dismiss viewport rebuild: surface was at 0.31 before cancelShared dropped it back to 0.54.
+  computedOpacities.set(detailSurface, 0.31);
+  recordedAnimations.length = 0;
+  motion.rebuild(card);
+  const surfaceRebuild = recordedAnimations.find((entry) => entry.element === detailSurface);
+  assert.ok(surfaceRebuild, 'mid-dismiss rebuild continues fading [data-image-detail-surface]');
+  assert.deepEqual(
+    plain(surfaceRebuild.keyframes),
+    [{ opacity: 0.31 }, { opacity: 0 }],
+    'mid-dismiss rebuild preserves live surface opacity instead of snapping back',
+  );
+  assert.equal(builtContainerLegs.length, 0, 'mid-dismiss rebuild still skips container clip tracks');
+
+  // Mid-dismiss reopen: surface is now at 0.22; reverse() turns forward without jumping the clip box.
+  computedOpacities.set(detailSurface, 0.22);
+  recordedAnimations.length = 0;
+  const reversePromise = motion.reverse({ top: 0, left: 50, width: 300, height: 400 });
+  assert.equal(reverseContainerLegCalls, 0, 'dismiss -> forward reversal must not synthesize a mid-screen clip box');
+  assert.equal(builtContainerLegs.length, 1);
+  assert.deepEqual(plain(builtContainerLegs[0].clipFrom), host);
+  assert.deepEqual(plain(builtContainerLegs[0].clipTo), host);
+  assert.equal(builtContainerLegs[0].radiusFrom, 0);
+  assert.equal(builtContainerLegs[0].radiusTo, 0);
+  const surfaceReopen = recordedAnimations.find((entry) => entry.element === detailSurface);
+  assert.ok(surfaceReopen, 'dismiss -> forward reversal restores [data-image-detail-surface] smoothly');
+  assert.deepEqual(plain(surfaceReopen.keyframes), [{ opacity: 0.22 }, { opacity: 1 }]);
+  assert.equal(surfaceReopen.timing.easing, heroConstants.REVEAL_EASING);
+
+  motion.dispose();
+  await reversePromise;
 });

@@ -5,6 +5,7 @@ import {
   HERO_PROGRESS_SAMPLES,
   HERO_RETURN_FADE,
   HERO_REVEAL_SELECTOR,
+  HERO_SURFACE_SELECTOR,
   HIDE_CONTENT_DURATION_MS,
   HIDE_EASING,
   REVEAL_CONTENT_DURATION_MS,
@@ -65,11 +66,16 @@ export function readHeroOverlayOpacities(
   const reads = new Map<HTMLElement, number>();
   const { overlay, floatingBack, choreography, fromCurrent } = ctx;
   if (choreography === 'dismiss') {
+    const surface =
+      typeof overlay.querySelector === 'function' ? overlay.querySelector<HTMLElement>(HERO_SURFACE_SELECTOR) : null;
     const targets = new Set<HTMLElement>([
+      ...(surface ? [surface] : []),
       ...overlay.querySelectorAll<HTMLElement>(HERO_REVEAL_SELECTOR),
       ...(floatingBack ? [floatingBack] : []),
     ]);
-    targets.forEach((element) => reads.set(element, numericOpacity(element)));
+    targets.forEach((element) => {
+      if (!fromCurrent?.has(element)) reads.set(element, numericOpacity(element));
+    });
   } else if (floatingBack && direction !== 'forward' && !fromCurrent?.get(floatingBack)) {
     reads.set(floatingBack, numericOpacity(floatingBack));
   }
@@ -95,6 +101,9 @@ export function readOverlayPoses(
     poses.set(floatingBack, { opacity: numericOpacity(floatingBack) });
   }
   if (includeReveal && overlay) {
+    const surface =
+      typeof overlay.querySelector === 'function' ? overlay.querySelector<HTMLElement>(HERO_SURFACE_SELECTOR) : null;
+    if (surface && !poses.has(surface)) poses.set(surface, { opacity: numericOpacity(surface) });
     overlay.querySelectorAll<HTMLElement>(HERO_REVEAL_SELECTOR).forEach((element) => {
       if (!poses.has(element)) poses.set(element, { opacity: numericOpacity(element) });
     });
@@ -122,16 +131,20 @@ export function fadeTrack(
 }
 
 /**
- * Continue the finger's content fade in place while the opaque window returns to the card.
+ * Continue the finger's surface and content fade smoothly to zero while the flyer returns to the card.
  */
 export function buildDismissAnimations(
   overlay: HTMLElement,
   floatingBack: HTMLElement | null,
   leg: HeroLeg,
   liveOpacity?: Map<HTMLElement, number>,
+  fromCurrent?: Map<HTMLElement, OverlayPose>,
 ): AnimationOwner[] {
   const owners: AnimationOwner[] = [];
+  const surface =
+    typeof overlay.querySelector === 'function' ? overlay.querySelector<HTMLElement>(HERO_SURFACE_SELECTOR) : null;
   const targets = new Set<HTMLElement>([
+    ...(surface ? [surface] : []),
     ...overlay.querySelectorAll<HTMLElement>(HERO_REVEAL_SELECTOR),
     ...(floatingBack ? [floatingBack] : []),
   ]);
@@ -139,7 +152,12 @@ export function buildDismissAnimations(
     owners.push(
       animateAt(
         element,
-        [{ opacity: liveOpacity?.get(element) ?? numericOpacity(element) }, { opacity: 0 }],
+        [
+          {
+            opacity: fromCurrent?.get(element)?.opacity ?? liveOpacity?.get(element) ?? numericOpacity(element),
+          },
+          { opacity: 0 },
+        ],
         // The leg's own duration, not the closing constant: an interrupted reverse runs
         // short, and a fade outliving its own flight left the surface visibly settling
         // after the flyer had landed.
@@ -155,7 +173,7 @@ export function buildOverlayAnimations(ctx: OverlayContext, leg: HeroLeg): Anima
   const { direction, duration } = leg;
   const owners: AnimationOwner[] = [];
   if (choreography === 'dismiss') {
-    return buildDismissAnimations(overlay, floatingBack, leg, liveOpacity);
+    return buildDismissAnimations(overlay, floatingBack, leg, liveOpacity, fromCurrent);
   }
   /* **The window is the reveal; the content only dissolves.** The page behind it is laid out at
      its final size and position and held there — no travel, no scale. The plane never fades in
@@ -179,11 +197,19 @@ export function buildOverlayAnimations(ctx: OverlayContext, leg: HeroLeg): Anima
       ),
     );
   }
-  // Only the content dissolves. The opaque surface is revealed by the window in both directions.
+  // Container returns keep the surface opaque inside the shrinking window; reopening a dismissed
+  // surface restores its faded backdrop and reveal blocks from their captured live opacities.
   if (direction === 'forward' && fromCurrent) {
-    // A cancelled pull restores layout before this leg. Continue its faded elements from
-    // their captured opacity, so resetting the gesture cannot flash them back at full contrast.
-    for (const element of overlay.querySelectorAll<HTMLElement>(HERO_REVEAL_SELECTOR)) {
+    // A cancelled pull restores layout before this leg. Continue its faded surface and reveal
+    // elements from their captured opacity, so resetting the gesture cannot flash them back at
+    // full contrast.
+    const surface =
+      typeof overlay.querySelector === 'function' ? overlay.querySelector<HTMLElement>(HERO_SURFACE_SELECTOR) : null;
+    const targets = new Set<HTMLElement>([
+      ...(surface ? [surface] : []),
+      ...overlay.querySelectorAll<HTMLElement>(HERO_REVEAL_SELECTOR),
+    ]);
+    for (const element of targets) {
       const current = fromCurrent.get(element);
       if (!current || current.opacity >= 1) continue;
       owners.push(

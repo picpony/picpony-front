@@ -807,11 +807,12 @@ def pull_loading_content(page, fixtures, label):
         }""")
         assert abs(values['y']-(45-6)/(1+(45-6)/360))<.01, values
         assert all(abs(value-(1-(45-6)/140))<.001 for value in values['fades']),values
-        assert values['surface'] == 1, values
+        assert abs(values['surface']-(1-(45-6)/260))<.001, values
         assert route.evaluate('n=>n.clientWidth') == width_before, 'Pull changed the media gutter'
         page.evaluate("window.__heldPull('pointercancel',45)")
         page.wait_for_function("!document.querySelector('[data-image-hero-pulling]')")
         assert route.evaluate("n=>getComputedStyle(n.closest('.os-detail-slot')||n).transform")=='none'
+        assert route.evaluate("n=>Number(getComputedStyle(n.closest('[data-image-detail-overlay]').querySelector('[data-image-detail-surface]')).opacity)") == 1
         assert route.evaluate('n=>getComputedStyle(n).overflowY') == 'auto'
         box = route.bounding_box()
         page.mouse.move(box['x']+box['width']/2,box['y']+box['height']/2)

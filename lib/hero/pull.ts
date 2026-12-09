@@ -7,6 +7,7 @@ import {
   HERO_BACKGROUND_SINK_SCALE,
   HERO_CHROME_SELECTOR,
   HERO_REVEAL_SELECTOR,
+  HERO_SURFACE_SELECTOR,
   PULL_RELEASE_DURATION_MS,
   PULL_RELEASE_MIN_DURATION_MS,
   PULL_RELEASE_RESPONSE,
@@ -29,11 +30,12 @@ const PULL_ATTRIBUTE = 'imageHeroPulling';
 const PULL_READY_ATTRIBUTE = 'imageHeroPullReady';
 /** Keyframes per pull-settle spring — matches `step.ts`'s `RELEASE_SAMPLES`. */
 const PULL_SETTLE_SAMPLES = 24;
-const PULL_TARGET_SELECTOR = `.os-detail-slot, .image-detail-overlay-scroll, .image-detail-overlay-content, ${HERO_REVEAL_SELECTOR}, ${HERO_CHROME_SELECTOR}`;
+const PULL_TARGET_SELECTOR = `.os-detail-slot, .image-detail-overlay-scroll, .image-detail-overlay-content, ${HERO_SURFACE_SELECTOR}, ${HERO_REVEAL_SELECTOR}, ${HERO_CHROME_SELECTOR}`;
 
 type PullStyle = {
   element: HTMLElement;
   property: 'transform' | 'opacity';
+  role: 'transform' | 'content' | 'surface';
   original: string;
   rawWritten: string;
 };
@@ -65,6 +67,7 @@ type PullSettleState = {
   background: { element: HTMLElement; animation: Animation } | null;
   transformTrack: SampledTrack;
   opacityTrack: SampledTrack | null;
+  surfaceOpacityTrack: SampledTrack | null;
   resolve: () => void;
 };
 
@@ -78,12 +81,14 @@ export type HeroPullSample = {
   /** Horizontal travel applied once the drag is claimed, at the vertical band's ratio. */
   x: number;
   opacity: number;
+  /** Backdrop opacity for `[data-image-detail-surface]`, locked 1:1 with the gallery scale reveal. */
+  surfaceOpacity: number;
   backgroundAmount: number;
 };
 
 /** The nodes a dismissible detail surface is made of. */
 export type HeroPullNodes = {
-  /** Owns the moving pull container and fading reveal nodes. The surface stays opaque. */
+  /** Owns the moving pull container, fading surface backdrop, and fading reveal nodes. */
   overlay: HTMLElement;
   /** Rendered outside the overlay; participates in the same veil. */
   floatingBack: HTMLElement | null;
@@ -108,8 +113,8 @@ export type HeroPullOptions = {
  * Resolve the non-scrolling container that receives the pull `transform`:
  * `.os-detail-slot` on routed detail overlays (outside OverlayScrollbars' viewport so dragging
  * never mutates scrollable overflow bounds or wakes its MutationObserver) or
- * `.image-detail-overlay-scroll` on the Stage, keeping `[data-image-detail-surface]` stationary
- * and opaque behind it.
+ * `.image-detail-overlay-scroll` on the Stage, while `[data-image-detail-surface]` stays
+ * stationary and fades behind it.
  */
 export function resolveHeroPullTarget(surface: HTMLElement): HTMLElement | null {
   const scroller = surface.querySelector<HTMLElement>('.image-detail-overlay-scroll');
@@ -149,13 +154,15 @@ function resistedDistance(raw: number) {
 export function createPullSample(rawDistance: number, x = 0): HeroPullSample {
   const raw = Math.max(0, rawDistance);
   const distance = resistedDistance(raw);
+  const backgroundAmount = Math.max(0, 1 - raw / BACKGROUND_REVEAL_DISTANCE_PX);
   return {
     raw,
     rawX: x,
     distance,
     x: raw > 0 ? x * (distance / raw) : 0,
     opacity: Math.max(0, 1 - raw / SURFACE_FADE_DISTANCE_PX),
-    backgroundAmount: Math.max(0, 1 - raw / BACKGROUND_REVEAL_DISTANCE_PX),
+    surfaceOpacity: backgroundAmount,
+    backgroundAmount,
   };
 }
 
@@ -168,6 +175,7 @@ function isSamePullSample(a: HeroPullSample, b: HeroPullSample): boolean {
     a.distance === b.distance &&
     a.x === b.x &&
     a.opacity === b.opacity &&
+    a.surfaceOpacity === b.surfaceOpacity &&
     a.backgroundAmount === b.backgroundAmount
   );
 }
@@ -343,6 +351,20 @@ export class HeroPullSurface {
           )
         : null;
 
+    const surfaceSpan = 1 - startSample.surfaceOpacity;
+    const surfaceOpacityTrack =
+      surfaceSpan > 0.001
+        ? sampledTrack(
+            frames,
+            (v) => ({ opacity: clamp01(startSample.surfaceOpacity + surfaceSpan * v) }),
+            (progress) => {
+              const rawAt = Math.max(0, start * (1 - progress));
+              const opAt = Math.max(0, 1 - rawAt / BACKGROUND_REVEAL_DISTANCE_PX);
+              return (opAt - startSample.surfaceOpacity) / surfaceSpan;
+            },
+          )
+        : null;
+
     const bgSpan = 1 - startSample.backgroundAmount;
     const backgroundTrack =
       this.background && bgSpan > 0.001
@@ -367,23 +389,16 @@ export class HeroPullSurface {
     try {
       for (const style of this.styles) {
         if (!style.element.isConnected || typeof style.element.animate !== 'function') continue;
-        if (style.property === 'transform') {
-          const animation = style.element.animate(transformTrack.keyframes, {
-            duration,
-            easing: transformTrack.easing,
-            fill: 'both',
-          });
-          animations.push(animation);
-          if (!primary) primary = animation;
-        } else if (opacityTrack) {
-          const animation = style.element.animate(opacityTrack.keyframes, {
-            duration,
-            easing: opacityTrack.easing,
-            fill: 'both',
-          });
-          animations.push(animation);
-          if (!primary) primary = animation;
-        }
+        const track =
+          style.role === 'transform' ? transformTrack : style.role === 'surface' ? surfaceOpacityTrack : opacityTrack;
+        if (!track) continue;
+        const animation = style.element.animate(track.keyframes, {
+          duration,
+          easing: track.easing,
+          fill: 'both',
+        });
+        animations.push(animation);
+        if (!primary) primary = animation;
       }
 
       // In sticky split opening flights the flyer lives in `fixedAnchor` outside `pullTarget`,
@@ -446,6 +461,7 @@ export class HeroPullSurface {
         background: backgroundEntry,
         transformTrack,
         opacityTrack,
+        surfaceOpacityTrack,
         resolve,
       };
       this.settleState = state;
@@ -616,7 +632,12 @@ export class HeroPullSurface {
   private attachSettlingTargets(state: PullSettleState, added: PullStyle[]) {
     for (const style of added) {
       if (!style.element.isConnected || typeof style.element.animate !== 'function') continue;
-      const track = style.property === 'transform' ? state.transformTrack : state.opacityTrack;
+      const track =
+        style.role === 'transform'
+          ? state.transformTrack
+          : style.role === 'surface'
+            ? state.surfaceOpacityTrack
+            : state.opacityTrack;
       if (!track) continue;
       try {
         const animation = style.element.animate(track.keyframes, {
@@ -644,11 +665,12 @@ export class HeroPullSurface {
       this.markedMirrors = this.markedMirrors.filter((mirror) => mirror.isConnected);
     }
     const added: PullStyle[] = [];
-    const remember = (element: HTMLElement, property: PullStyle['property']) => {
+    const remember = (element: HTMLElement, property: PullStyle['property'], role: PullStyle['role']) => {
       if (this.styles.some((style) => style.element === element && style.property === property)) return;
       const entry: PullStyle = {
         element,
         property,
+        role,
         original: element.style[property],
         rawWritten: '',
       };
@@ -660,10 +682,12 @@ export class HeroPullSurface {
       if (!surface.isConnected) return;
       const target =
         surface === overlay && this.pullTarget.isConnected ? this.pullTarget : resolveHeroPullTarget(surface);
-      if (target) remember(target, 'transform');
+      if (target) remember(target, 'transform', 'transform');
+      const detailSurface = surface.querySelector<HTMLElement>(HERO_SURFACE_SELECTOR);
+      if (detailSurface) remember(detailSurface, 'opacity', 'surface');
       surface
         .querySelectorAll<HTMLElement>(`${HERO_REVEAL_SELECTOR}, ${HERO_CHROME_SELECTOR}`)
-        .forEach((element) => remember(element, 'opacity'));
+        .forEach((element) => remember(element, 'opacity', 'content'));
       if (surface !== overlay && !this.markedMirrors.includes(surface)) {
         surface.dataset[PULL_ATTRIBUTE] = '';
         this.markedMirrors.push(surface);
@@ -673,7 +697,7 @@ export class HeroPullSurface {
         }
       }
     });
-    if (floatingBack?.isConnected) remember(floatingBack, 'opacity');
+    if (floatingBack?.isConnected) remember(floatingBack, 'opacity', 'content');
     return added;
   }
 
@@ -682,9 +706,10 @@ export class HeroPullSurface {
     this.latest = sample;
     const transform = `translate3d(${sample.x}px, ${sample.distance}px, 0px)`;
     const veil = String(sample.opacity);
+    const surfaceVeil = String(sample.surfaceOpacity);
     this.styles.forEach((style) => {
       if (!style.element.isConnected) return;
-      const value = style.property === 'transform' ? transform : veil;
+      const value = style.role === 'transform' ? transform : style.role === 'surface' ? surfaceVeil : veil;
       if (style.rawWritten === value) return;
       style.element.style[style.property] = value;
       style.rawWritten = value;

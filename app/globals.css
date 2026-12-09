@@ -3980,9 +3980,9 @@ a.image-hero-card-link:focus-visible::after {
   }
 }
 
-/* Pull-to-dismiss translates the scroller over stationary opaque `[data-image-detail-surface]`,
+/* Pull-to-dismiss translates the scroller over stationary fading `[data-image-detail-surface]`,
    and an adopted opening Stage keeps its scroller over the revealed route; both flip the
-   scroller fill transparent while active. */
+   scroller fill transparent while active (and through dismiss `closing.flight`). */
 [data-image-detail-overlay][data-image-hero-pulling] .image-detail-overlay-scroll,
 [data-image-detail-overlay][data-image-hero-adopted] .image-detail-overlay-scroll {
   background-color: transparent;
@@ -4013,7 +4013,7 @@ a.image-hero-card-link:focus-visible::after {
  * Pull-to-dismiss.
  *
  * The gesture translates the non-scrolling pull container (`.os-detail-slot` on routes,
- * the Stage scroller on Stage) and fades reveal/chrome nodes directly. Promotion is scoped
+ * the Stage scroller on Stage) and fades the surface, reveal and chrome nodes directly. Promotion is scoped
  * to the active gesture; settle restores inline styles and removes these attributes.
  */
 [data-image-hero-pulling] .os-detail-slot,
@@ -4025,9 +4025,11 @@ a.image-hero-card-link:focus-visible::after {
 
 /* `pull-ready`: a finger is down where a pull could start — promoted ahead of the claim so the
    first dragged frame moves layers rather than creating them (`HeroPullController.prime`). */
+[data-image-hero-pulling] [data-image-detail-surface],
 [data-image-hero-pulling] [data-image-detail-reveal],
 [data-image-hero-pulling] [data-image-detail-chrome],
 [data-image-detail-floating-back][data-image-hero-pulling],
+[data-image-hero-pull-ready] [data-image-detail-surface],
 [data-image-hero-pull-ready] [data-image-detail-reveal],
 [data-image-hero-pull-ready] [data-image-detail-chrome],
 [data-image-detail-floating-back][data-image-hero-pull-ready] {
@@ -4059,6 +4061,7 @@ a.image-hero-card-link:focus-visible::after {
    preventing per-frame `transitioncancel`/`transitionrun`/`transitionstart` churn and lag. */
 [data-image-hero-pulling] .os-detail-slot,
 [data-image-hero-stage][data-image-hero-pulling] .image-detail-overlay-scroll,
+[data-image-hero-pulling] [data-image-detail-surface],
 [data-image-hero-pulling] [data-image-detail-reveal],
 [data-image-hero-pulling] [data-image-detail-chrome],
 [data-image-detail-floating-back][data-image-hero-pulling] {

@@ -947,6 +947,7 @@ export class HeroMotion {
     }
 
     // Shorter trips home get proportionally shorter durations.
+    const wasDismiss = this.choreography === 'dismiss';
     const direction: HeroDirection = previous.direction === 'forward' ? 'back' : 'forward';
     if (direction === 'forward') this.choreography = 'container';
     const fullTravel = heroRectCenterDistance(previous.from, previous.to);
@@ -965,18 +966,31 @@ export class HeroMotion {
     );
 
     // The container turns around from wherever it currently is, on the previous leg's own
-    // progress — the same instant the flyer is being caught at.
+    // progress — the same instant the flyer is being caught at. A dismiss kept the window at full
+    // host bounds (fading the surface instead of shrinking the clip), so reopening from dismiss
+    // holds full-screen host bounds rather than synthesizing a mid-screen clip box.
     if (this.containerLeg) {
-      const offset = previous.duration > 0 ? pose.elapsed / previous.duration : 1;
       const host = hostRect ?? this.containerLeg.host;
-      this.containerLeg = reverseContainerLeg(
-        this.containerLeg,
-        previous.direction,
-        progressAt(previous.progress, offset),
-        direction === 'forward' ? host : (destination ?? originScreen),
-        direction === 'forward' ? 0 : this.flight.sourceRadius,
-        host,
-      );
+      if (wasDismiss && direction === 'forward') {
+        this.containerLeg = {
+          ...this.containerLeg,
+          clipFrom: host,
+          clipTo: host,
+          radiusFrom: 0,
+          radiusTo: 0,
+          host,
+        };
+      } else {
+        const offset = previous.duration > 0 ? pose.elapsed / previous.duration : 1;
+        this.containerLeg = reverseContainerLeg(
+          this.containerLeg,
+          previous.direction,
+          progressAt(previous.progress, offset),
+          direction === 'forward' ? host : (destination ?? originScreen),
+          direction === 'forward' ? 0 : this.flight.sourceRadius,
+          host,
+        );
+      }
     }
 
     this.preread = {

@@ -18,6 +18,7 @@ export const HERO_BACKGROUND_VISUAL_SELECTOR = '[data-image-detail-background-vi
  */
 export const HERO_CLIP_SELECTOR = '[data-image-detail-clip]';
 export const HERO_UNCLIP_SELECTOR = '[data-image-detail-unclip]';
+export const HERO_SURFACE_SELECTOR = '[data-image-detail-surface]';
 /**
  * The block the container transform cross-fades — the open child only, one property: opacity.
  * Deliberately not the overlay's content node: that is the pull gesture's transform target
