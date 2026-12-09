@@ -34,14 +34,13 @@ function isDetailFinalOf(node: EventTarget | null, imageId: number): node is HTM
 }
 
 /**
- * Watch for the detail's final bitmap of `image` while `target` is flying, and upgrade it in place
- * (layering a decoded `<img>` inside static-`<img>` flyer wrappers, or repainting fallback canvases).
+ * Watch for the detail's final bitmap of `image` while `canvas` is flying, and repaint it in place.
  * Returns the disposer; hand it to the session's visual lease so it ends with the flyer.
  *
- * Stills only: an animated source decodes at frame 0, and upgrading a GIF mid-flight would
+ * Stills only: an animated source decodes at frame 0, and repainting a GIF mid-flight would
  * jump frames — those keep the frame the user pressed.
  */
-export function watchImageHeroFlightUpgrade(target: HTMLElement, image: ImagePreview): () => void {
+export function watchImageHeroFlightUpgrade(canvas: HTMLCanvasElement, image: ImagePreview): () => void {
   if (typeof document === 'undefined') return () => {};
   const imageId = image.id;
   let disposed = false;
@@ -56,11 +55,11 @@ export function watchImageHeroFlightUpgrade(target: HTMLElement, image: ImagePre
   };
 
   const upgrade = (media: HTMLImageElement, requireConnected: boolean) => {
-    if (disposed || !target.isConnected) return;
+    if (disposed || !canvas.isConnected) return;
     if (requireConnected && !media.isConnected) return;
     if (media.naturalWidth <= 0 || isVolatileVisualMedia(media)) return;
-    // One sharper upgrade finishes the watch; drop both probe and document watchers at once.
-    if (repaintHeroFrame(target, media)) cleanup();
+    // One sharper repaint finishes the upgrade; drop both probe and document watchers at once.
+    if (repaintHeroFrame(canvas, media)) cleanup();
   };
 
   /* `load` is not `decoded`: a `drawImage` of a loaded-but-undecoded 1280px JPEG decodes it

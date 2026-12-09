@@ -381,11 +381,11 @@ export const PULL_RELEASE_RESPONSE: SpringResponse = {
 
 /**
  * How many captured frames the LRU holds; memory is bounded separately by
- * `HERO_FRAME_CACHE_MAX_PIXELS`. 6, not fewer: at 4, scrolling past five warmed cards
- * guaranteed the next tap re-captured synchronously in the press handler — the mechanism
- * behind the press-time spike being intermittent rather than constant. The count is reachable
- * only while frames stay under ~442k pixels each; on larger captures the pixel budget evicts,
- * which is the correct priority since it is the thing protecting a phone.
+ * `HERO_FRAME_CACHE_MAX_PIXELS` (`1152 * 1152 * 6`). 6, not fewer: at 4, scrolling past five
+ * warmed cards guaranteed the next tap re-captured synchronously in the press handler — the
+ * mechanism behind the press-time spike being intermittent rather than constant — and sizing the
+ * pixel budget to six max-dimension frames prevents upgraded detail canvases from evicting after
+ * two opens while still bounding mobile texture memory.
  */
 export const HERO_FRAME_CACHE_LIMIT = 6;
 export const HERO_FRAME_MAX_DIMENSION = 1152;

@@ -3739,8 +3739,8 @@ test('watchDetailFinalProbe reuses in-flight probes, bounds warming, and watchIm
     { ...globals, document },
   );
 
-  const wrapper = { tagName: 'DIV', isConnected: true };
-  const stopUpgrade = watchImageHeroFlightUpgrade(wrapper, { id: 201, finalUrl: 'https://cdn.test/201/large.png' });
+  const canvas = { isConnected: true };
+  const stopUpgrade = watchImageHeroFlightUpgrade(canvas, { id: 201, finalUrl: 'https://cdn.test/201/large.png' });
   const probe201 = createdImages.at(-1);
   assert.equal(probe201.isConnected, false, 'probe is off-DOM while <PicDetail> is deferred');
   probe201.complete = true;
@@ -3749,15 +3749,14 @@ test('watchDetailFinalProbe reuses in-flight probes, bounds warming, and watchIm
   probe201.onload();
   await Promise.resolve();
   await Promise.resolve();
-  assert.equal(repainted.length, 1, 'off-DOM decoded probe upgrades flyer target');
-  assert.equal(repainted[0].canvas, wrapper);
+  assert.equal(repainted.length, 1, 'off-DOM decoded probe repaints flyer canvas');
   assert.equal(repainted[0].media, probe201);
   assert.equal(probe201.decoded, true, 'decode() runs before repaintHeroFrame');
   assert.equal(docListeners.size, 0, 'successful probe upgrade cleans up document load capture listener');
   stopUpgrade();
 
   // Animated GIF probe must be ignored without repainting.
-  const stopGif = watchImageHeroFlightUpgrade(wrapper, { id: 202, finalUrl: 'https://cdn.test/202/anim.gif' });
+  const stopGif = watchImageHeroFlightUpgrade(canvas, { id: 202, finalUrl: 'https://cdn.test/202/anim.gif' });
   const probe202 = createdImages.at(-1);
   probe202.complete = true;
   probe202.naturalWidth = 640;
@@ -4729,45 +4728,23 @@ test('return corner 1-step peak-velocity switch lands exact on card and cancels 
   m4.dispose();
 });
 
-test('repaintHeroFrame aliases upgraded canvas fallback keys without double-counting and warmHeroDetailFinalFrame warms non-fast-path images post-idle', async () => {
+test('repaintHeroFrame aliases upgraded canvas keys within 6x LRU cap and warmHeroDetailFinalFrame warms post-idle', async () => {
   const clock = transferClock();
   class FakeImage {
-    constructor(src = '', naturalWidth = 0, naturalHeight = 0) {
-      this._src = src;
+    constructor(src, naturalWidth, naturalHeight) {
+      this.src = src;
       this.currentSrc = src;
       this.naturalWidth = naturalWidth;
       this.naturalHeight = naturalHeight;
-      this.complete = Boolean(src && naturalWidth > 0);
+      this.complete = true;
       this.isConnected = true;
-      this.style = {};
-      this.attrs = new Map();
       this.listeners = new Map();
     }
-    get src() {
-      return this._src;
-    }
-    set src(value) {
-      this._src = value;
-      this.currentSrc = value;
-      // Simulate synchronous MemoryCache miss so non-SVG images also exercise the canvas fallback path.
-      this.complete = false;
-      this.naturalWidth = 0;
-      this.naturalHeight = 0;
-    }
     getAttribute(name) {
-      if (name === 'src') return this._src || null;
-      return this.attrs.has(name) ? this.attrs.get(name) : null;
+      return name === 'src' ? this.src : null;
     }
-    setAttribute(name, value) {
-      this.attrs.set(name, String(value));
-    }
-    removeAttribute(name) {
-      if (name === 'src') {
-        this._src = '';
-        this.currentSrc = '';
-      } else {
-        this.attrs.delete(name);
-      }
+    getBoundingClientRect() {
+      return { top: 0, bottom: 200, left: 0, right: 200, width: 200, height: 200 };
     }
     addEventListener(type, fn) {
       this.listeners.set(type, fn);
@@ -4780,6 +4757,7 @@ test('repaintHeroFrame aliases upgraded canvas fallback keys without double-coun
   let canvasSeq = 0;
   const makeCanvas = () => {
     const id = ++canvasSeq;
+    const listeners = new Map();
     const ctx = {
       imageSmoothingEnabled: true,
       imageSmoothingQuality: 'high',
@@ -4793,7 +4771,12 @@ test('repaintHeroFrame aliases upgraded canvas fallback keys without double-coun
       width: 0,
       height: 0,
       getContext: () => ctx,
-      addEventListener() {},
+      addEventListener(type, fn) {
+        listeners.set(type, fn);
+      },
+      dispatch(type) {
+        listeners.get(type)?.();
+      },
       remove() {},
       removeAttribute() {},
       getAnimations: () => [],
@@ -4801,8 +4784,8 @@ test('repaintHeroFrame aliases upgraded canvas fallback keys without double-coun
   };
   const idleCallbacks = [];
   const window = {
-    innerWidth: 411,
-    innerHeight: 800,
+    innerWidth: 1000,
+    innerHeight: 1000,
     devicePixelRatio: 2,
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
@@ -4816,9 +4799,7 @@ test('repaintHeroFrame aliases upgraded canvas fallback keys without double-coun
   };
   const globals = {
     window,
-    document: {
-      createElement: (tag) => (tag === 'img' ? new FakeImage() : makeCanvas()),
-    },
+    document: { createElement: () => makeCanvas() },
     HTMLImageElement: FakeImage,
     requestAnimationFrame: clock.requestAnimationFrame,
     cancelAnimationFrame: clock.cancelAnimationFrame,
@@ -4827,7 +4808,7 @@ test('repaintHeroFrame aliases upgraded canvas fallback keys without double-coun
     'lib/hero/frameCache.ts',
     {
       './constants': {
-        HERO_FRAME_CACHE_LIMIT: 2,
+        HERO_FRAME_CACHE_LIMIT: 6,
         HERO_FRAME_MAX_DIMENSION: 1152,
         HERO_FRAME_MAX_DPR: 1.875,
         HERO_MAX_HEIGHT_DVH: 80,
@@ -4849,15 +4830,14 @@ test('repaintHeroFrame aliases upgraded canvas fallback keys without double-coun
     globals,
   );
 
-  // 1. Capture fallback thumbnail -> lease primary canvas -> repaintHeroFrame from finalImg -> keeps both keys aliased.
+  // 1. Capture card thumbnail -> lease primary canvas -> repaintHeroFrame from finalImg -> keeps both keys aliased.
   const cardImg = new FakeImage('https://cdn.test/card-400.jpg', 400, 300);
   const finalImg = new FakeImage('https://cdn.test/final-1280.jpg', 1280, 960);
   const cardAsset = frameCache.captureHeroFrame(cardImg);
   assert.ok(cardAsset);
   assert.equal(drawCount, 1);
   const lease1 = cardAsset.acquire();
-  assert.equal(lease1.element, lease1.canvas);
-  assert.equal(frameCache.repaintHeroFrame(lease1.element, finalImg), true);
+  assert.equal(frameCache.repaintHeroFrame(lease1.canvas, finalImg), true);
   assert.equal(drawCount, 2);
   assert.equal(cardAsset.source, finalImg.currentSrc, 'upgraded asset updates its reported source');
   assert.ok(cardAsset.width > 400 && cardAsset.pixels === cardAsset.width * cardAsset.height);
@@ -4873,37 +4853,75 @@ test('repaintHeroFrame aliases upgraded canvas fallback keys without double-coun
   assert.equal(closeLease.canvas, lease1.canvas, 'reuses the exact already-GPU-uploaded primary canvas');
   closeLease.release(true);
 
-  // 2. Adding a second distinct asset fits within HERO_FRAME_CACHE_LIMIT = 2 (aliases are not double-counted).
-  const secondSvg = new FakeImage('https://cdn.test/badge.svg', 300, 200);
-  const secondAsset = frameCache.captureHeroFrame(secondSvg);
-  assert.ok(secondAsset);
-  assert.equal(drawCount, 3);
-  assert.equal(frameCache.captureHeroFrame(finalImg), cardAsset, 'aliased canvas stays cached beside second asset');
-  assert.equal(drawCount, 3);
+  // 2. Five more full 1152x1152 frames fit beside the 2-key aliased asset under HERO_FRAME_CACHE_LIMIT=6
+  //    and HERO_FRAME_CACHE_MAX_PIXELS = 1152 * 1152 * 6 (aliases are not double-counted).
+  const fullImgs = Array.from({ length: 5 }, (_, i) => new FakeImage(`https://cdn.test/full-${i}.jpg`, 1152, 1152));
+  const fullAssets = fullImgs.map((img) => frameCache.captureHeroFrame(img));
+  assert.equal(drawCount, 7);
+  assert.equal(fullAssets[0].pixels, 1152 * 1152);
+  assert.equal(frameCache.captureHeroFrame(finalImg), cardAsset, 'aliased asset stays cached at 6 full frames');
+  for (let i = 0; i < fullImgs.length; i += 1) {
+    assert.equal(frameCache.captureHeroFrame(fullImgs[i]), fullAssets[i], `full frame #${i} stays resident`);
+  }
+  assert.equal(drawCount, 7, 'zero evictions across 6 distinct full-size canvases');
 
-  // 3. warmHeroDetailFinalFrame waits 4 frames + idle slice before warming a non-fast-path (SVG) final image.
-  const uncachedFinal = new FakeImage('https://cdn.test/uncached-1000.svg', 1000, 750);
+  // Adding a 7th full-size canvas evicts the oldest distinct asset (including all aliases).
+  const seventhImg = new FakeImage('https://cdn.test/full-6.jpg', 1152, 1152);
+  const seventhAsset = frameCache.captureHeroFrame(seventhImg);
+  assert.ok(seventhAsset);
+  assert.equal(drawCount, 8);
+  const recappedCard = frameCache.captureHeroFrame(cardImg);
+  assert.notEqual(recappedCard, cardAsset, 'eviction dropped oldest aliased asset');
+  assert.equal(drawCount, 9);
+
+  // Context loss removes all aliased keys for the lost primary canvas.
+  const lostCard = new FakeImage('https://cdn.test/lost-card.jpg', 400, 300);
+  const lostFinal = new FakeImage('https://cdn.test/lost-final.jpg', 1280, 960);
+  const lostAsset = frameCache.captureHeroFrame(lostCard);
+  const lostLease = lostAsset.acquire();
+  assert.equal(frameCache.repaintHeroFrame(lostLease.canvas, lostFinal), true);
+  lostLease.release(true);
+  lostLease.canvas.dispatch('contextlost');
+  assert.equal(frameCache.isHeroFrameAlive(lostAsset), false);
+  const drawsBeforeReload = drawCount;
+  assert.notEqual(frameCache.captureHeroFrame(lostCard), lostAsset);
+  assert.notEqual(frameCache.captureHeroFrame(lostFinal), lostAsset);
+  assert.equal(drawCount, drawsBeforeReload + 2, 'contextlost purges every alias');
+
+  // 3. warmHeroDetailFinalFrame waits 4 frames + idle slice before warming an uncached JPEG final image.
+  const uncachedFinal = new FakeImage('https://cdn.test/uncached-1000.jpg', 1000, 750);
   const routeTarget = {
     isConnected: true,
     querySelector: (sel) => (sel === 'img.image-detail-final' ? uncachedFinal : null),
   };
   let active = true;
+  const drawsBeforeWarm = drawCount;
   const stopWarm = frameCache.warmHeroDetailFinalFrame(routeTarget, () => active);
   await clock.frame();
   await clock.frame();
   await clock.frame();
-  assert.equal(drawCount, 3, 'must stay off detail-idle settle tail frames');
+  assert.equal(drawCount, drawsBeforeWarm, 'must stay off detail-idle settle tail frames');
   await clock.frame();
   assert.equal(idleCallbacks.length, 1, 'schedules idle warm after settle tail');
   idleCallbacks.shift()?.();
-  assert.equal(drawCount, 4, 'warms uncached SVG final image during post-settle idle slice');
+  assert.equal(drawCount, drawsBeforeWarm + 1, 'warms uncached JPEG final image during post-settle idle slice');
   // Subsequent close hits cache with 0 draws.
   frameCache.captureHeroFrame(uncachedFinal);
-  assert.equal(drawCount, 4);
+  assert.equal(drawCount, drawsBeforeWarm + 1);
   stopWarm();
 
+  // warmImageHeroFrame also actively warms decoded gallery JPEG cards post-idle.
+  const galleryCard = new FakeImage('https://cdn.test/gallery-card.jpg', 400, 300);
+  const stopGalleryWarm = frameCache.warmImageHeroFrame(galleryCard);
+  assert.equal(idleCallbacks.length, 1, 'schedules idle warm for decoded gallery JPEG');
+  idleCallbacks.shift()?.();
+  assert.equal(drawCount, drawsBeforeWarm + 2, 'warms gallery card into canvas cache');
+  frameCache.captureHeroFrame(galleryCard);
+  assert.equal(drawCount, drawsBeforeWarm + 2);
+  stopGalleryWarm();
+
   // Cancels cleanly if active becomes false before settle tail ends.
-  const uncachedFinal2 = new FakeImage('https://cdn.test/uncached-2.svg', 1000, 750);
+  const uncachedFinal2 = new FakeImage('https://cdn.test/uncached-2.jpg', 1000, 750);
   const routeTarget2 = {
     isConnected: true,
     querySelector: () => uncachedFinal2,
@@ -4912,383 +4930,7 @@ test('repaintHeroFrame aliases upgraded canvas fallback keys without double-coun
   frameCache.warmHeroDetailFinalFrame(routeTarget2, () => active);
   await clock.frame();
   assert.equal(idleCallbacks.length, 0);
-  assert.equal(drawCount, 4);
-});
-
-test('captureHeroFrame uses zero-copy static <img> wrapper fast-path with flash-free layered upgrade and keeps canvas for volatile/svg/blob/miss media', () => {
-  const memoryCache = new Map([
-    ['https://cdn.test/card-400.jpg', { width: 400, height: 300 }],
-    ['https://cdn.test/mid-800.jpg', { width: 800, height: 600 }],
-    ['https://cdn.test/final-1280.jpg', { width: 1280, height: 960 }],
-    ['https://cdn.test/plain-500.webp', { width: 500, height: 400 }],
-    ['https://cdn.test/huge-1.png', { width: 2400, height: 1800 }],
-    ['https://cdn.test/huge-2.png', { width: 2400, height: 1800 }],
-    ['https://cdn.test/huge-3.png', { width: 2400, height: 1800 }],
-  ]);
-
-  const attachChildHelpers = (node) => {
-    node.children = [];
-    node.parentNode = null;
-    node.appendChild = (child) => {
-      if (child.parentNode) child.remove();
-      child.parentNode = node;
-      node.children.push(child);
-      return child;
-    };
-    node.remove = () => {
-      if (!node.parentNode) return;
-      const idx = node.parentNode.children.indexOf(node);
-      if (idx >= 0) node.parentNode.children.splice(idx, 1);
-      node.parentNode = null;
-    };
-    return node;
-  };
-
-  class FakeImage {
-    constructor(src = '', naturalWidth = 0, naturalHeight = 0, opts = {}) {
-      this.tagName = 'IMG';
-      this.alt = '';
-      this.draggable = true;
-      this.decoding = 'auto';
-      this.srcset = opts.srcset ?? '';
-      this.crossOrigin = opts.crossOrigin ?? null;
-      this.referrerPolicy = opts.referrerPolicy ?? '';
-      this.style = {};
-      this.attrs = new Map();
-      if (opts.crossOrigin !== undefined && opts.crossOrigin !== null) {
-        this.attrs.set('crossorigin', opts.crossOrigin);
-      }
-      if (opts.referrerPolicy) {
-        this.attrs.set('referrerpolicy', opts.referrerPolicy);
-      }
-      this.policyAtSrcAssign = null;
-      this._src = src;
-      this.currentSrc = src;
-      this.naturalWidth = naturalWidth;
-      this.naturalHeight = naturalHeight;
-      this.complete = Boolean(src && naturalWidth > 0 && naturalHeight > 0);
-      this.isConnected = opts.isConnected ?? true;
-      attachChildHelpers(this);
-    }
-    get src() {
-      return this._src;
-    }
-    set src(value) {
-      this.policyAtSrcAssign = {
-        crossOrigin: this.attrs.has('crossorigin') ? this.attrs.get('crossorigin') : null,
-        referrerPolicy: this.referrerPolicy,
-      };
-      this._src = value;
-      this.currentSrc = value;
-      const hit = memoryCache.get(value);
-      if (hit) {
-        this.complete = true;
-        this.naturalWidth = hit.width;
-        this.naturalHeight = hit.height;
-      } else {
-        this.complete = false;
-        this.naturalWidth = 0;
-        this.naturalHeight = 0;
-      }
-    }
-    getAttribute(name) {
-      if (name === 'src') return this._src || null;
-      return this.attrs.has(name) ? this.attrs.get(name) : null;
-    }
-    setAttribute(name, value) {
-      this.attrs.set(name, String(value));
-    }
-    hasAttribute(name) {
-      return this.attrs.has(name);
-    }
-    removeAttribute(name) {
-      if (name === 'src') {
-        this._src = '';
-        this.currentSrc = '';
-      } else {
-        this.attrs.delete(name);
-      }
-    }
-  }
-
-  class FakeVideo {
-    constructor(src, width, height) {
-      this.tagName = 'VIDEO';
-      this.currentSrc = src;
-      this.videoWidth = width;
-      this.videoHeight = height;
-    }
-  }
-
-  let cancelledAnimations = 0;
-  const makeDiv = () => {
-    const attrs = new Map();
-    const div = attachChildHelpers({
-      tagName: 'DIV',
-      className: '',
-      style: {},
-      dataset: {},
-      setAttribute(name, value) {
-        attrs.set(name, String(value));
-      },
-      getAttribute(name) {
-        return attrs.has(name) ? attrs.get(name) : null;
-      },
-      removeAttribute(name) {
-        if (name === 'style') this.style = {};
-        else if (name === 'class') this.className = '';
-        else attrs.delete(name);
-      },
-      getAnimations: () => [
-        {
-          cancel() {
-            cancelledAnimations += 1;
-          },
-        },
-      ],
-    });
-    return div;
-  };
-
-  let drawCount = 0;
-  const createdImages = [];
-  const makeCanvas = () => ({
-    tagName: 'CANVAS',
-    width: 0,
-    height: 0,
-    style: {},
-    getContext: () => ({
-      imageSmoothingEnabled: true,
-      imageSmoothingQuality: 'high',
-      isContextLost: () => false,
-      drawImage() {
-        drawCount += 1;
-      },
-    }),
-    addEventListener() {},
-    remove() {},
-    removeAttribute() {},
-    getAnimations: () => [],
-  });
-
-  let rafScheduled = 0;
-  let idleScheduled = 0;
-  const globals = {
-    window: {
-      location: { href: 'https://picpony.test/' },
-      innerWidth: 411,
-      innerHeight: 800,
-      devicePixelRatio: 2,
-      setTimeout: () => {
-        throw new Error('unexpected timer for static image warm');
-      },
-      clearTimeout() {},
-      requestIdleCallback: () => {
-        idleScheduled += 1;
-        return idleScheduled;
-      },
-      cancelIdleCallback() {},
-    },
-    document: {
-      createElement(tag) {
-        if (tag === 'img') {
-          const img = new FakeImage();
-          createdImages.push(img);
-          return img;
-        }
-        if (tag === 'div') return makeDiv();
-        return makeCanvas();
-      },
-    },
-    HTMLImageElement: FakeImage,
-    HTMLVideoElement: FakeVideo,
-    requestAnimationFrame: () => {
-      rafScheduled += 1;
-      return rafScheduled;
-    },
-    cancelAnimationFrame() {},
-  };
-
-  const frameCache = load(
-    'lib/hero/frameCache.ts',
-    {
-      './constants': {
-        HERO_FRAME_CACHE_LIMIT: 6,
-        HERO_FRAME_MAX_DIMENSION: 1152,
-        HERO_FRAME_MAX_DPR: 1.875,
-        HERO_MAX_HEIGHT_DVH: 80,
-      },
-      './dom': {
-        getMediaPixelSize: (m) => {
-          if (m instanceof FakeVideo) return { width: m.videoWidth, height: m.videoHeight };
-          return m.complete && m.naturalWidth > 0 ? { width: m.naturalWidth, height: m.naturalHeight } : null;
-        },
-        getVisualMedia: (el) => el,
-        getVisualMediaSrc: (m) => m.currentSrc,
-        isVolatileVisualMedia: (m) => m instanceof FakeVideo || /\.(?:gif|apng)(?:[?#]|$)/i.test(m.currentSrc),
-      },
-      './input': {
-        initializeHeroInput() {},
-        isHeroInteractionQuiet: () => true,
-        subscribeHeroInteraction: () => () => {},
-      },
-      '@/lib/utils': utils,
-    },
-    globals,
-  );
-
-  // 1. Static image with fetch policy takes the zero-copy wrapper path and assigns policy before src.
-  const cardImg = new FakeImage('https://cdn.test/card-400.jpg', 200, 150, {
-    srcset: 'https://cdn.test/card-400.jpg 400w',
-    crossOrigin: 'anonymous',
-    referrerPolicy: 'no-referrer',
-  });
-  const asset = frameCache.captureHeroFrame(cardImg);
-  assert.ok(asset);
-  assert.equal(drawCount, 0, 'static <img> fast-path must not run Canvas2D drawImage');
-  assert.equal(asset.width, 400, 'bare-src pin reports un-density-corrected intrinsic width');
-  assert.equal(asset.height, 300);
-  assert.equal(asset.pixels, 120_000);
-  assert.equal(asset.alive(), true);
-
-  const lease = asset.acquire();
-  assert.equal(lease.canvas, null);
-  assert.equal(lease.element.tagName, 'DIV');
-  assert.equal(lease.element.style.opacity, undefined);
-  assert.equal(lease.element.style.overflow, undefined);
-  assert.equal(lease.element.style.isolation, undefined);
-  assert.equal(lease.element.children.length, 1);
-  const baseImg = lease.element.children[0];
-  assert.equal(baseImg.src, 'https://cdn.test/card-400.jpg');
-  assert.equal(baseImg.srcset, '');
-  assert.equal(baseImg.decoding, 'sync');
-  assert.equal(baseImg.draggable, false);
-  assert.equal(baseImg.alt, '');
-  assert.equal(baseImg.style.width, '100%');
-  assert.equal(baseImg.style.height, '100%');
-  assert.equal(baseImg.style.display, 'block');
-  assert.equal(baseImg.style.objectFit, 'fill');
-  assert.equal(baseImg.style.willChange, undefined);
-  assert.deepEqual(baseImg.policyAtSrcAssign, { crossOrigin: 'anonymous', referrerPolicy: 'no-referrer' });
-
-  // Omitting crossorigin on the source leaves crossorigin unset on the pinned flyer <img>.
-  const plainImg = new FakeImage('https://cdn.test/plain-500.webp', 500, 400);
-  const plainLease = frameCache.captureHeroFrame(plainImg).acquire();
-  assert.equal(plainLease.element.children[0].hasAttribute('crossorigin'), false);
-  assert.equal(plainLease.element.children[0].referrerPolicy, '');
-  plainLease.release(true);
-
-  // 2. Same-URL and smaller/equal upgrades are rejected cleanly.
-  assert.equal(frameCache.repaintHeroFrame(lease.element, cardImg), false);
-  const tinyImg = new FakeImage('https://cdn.test/plain-500.webp', 400, 300);
-  assert.equal(frameCache.repaintHeroFrame(lease.element, tinyImg), false);
-  assert.deepEqual(lease.element.children, [baseImg]);
-
-  // 3. Layered flash-free upgrade keeps base <img> underneath and prunes intermediate overlay layers.
-  const midImg = new FakeImage('https://cdn.test/mid-800.jpg', 800, 600);
-  assert.equal(frameCache.repaintHeroFrame(lease.element, midImg), true);
-  assert.equal(drawCount, 0);
-  assert.equal(lease.element.children.length, 2);
-  const midLayer = lease.element.children[1];
-  assert.equal(lease.element.children[0], baseImg, 'base <img> remains underneath during upgrade');
-  assert.equal(midLayer.src, 'https://cdn.test/mid-800.jpg');
-  assert.equal(midLayer.style.position, 'absolute');
-  assert.equal(midLayer.style.inset, '0');
-  assert.equal(midLayer.style.objectFit, 'fill');
-  assert.equal(asset.source, 'https://cdn.test/mid-800.jpg');
-  assert.equal(asset.width, 800);
-  assert.equal(asset.height, 600);
-
-  const finalImg = new FakeImage('https://cdn.test/final-1280.jpg', 1280, 960, { referrerPolicy: 'origin' });
-  assert.equal(frameCache.repaintHeroFrame(lease.element, finalImg), true);
-  assert.equal(lease.element.children.length, 2, 'intermediate upgrade layer is pruned');
-  assert.equal(lease.element.children[0], baseImg);
-  assert.equal(lease.element.children[1].src, 'https://cdn.test/final-1280.jpg');
-  assert.deepEqual(lease.element.children[1].policyAtSrcAssign, { crossOrigin: null, referrerPolicy: 'origin' });
-  assert.equal(midLayer.parentNode, null);
-  assert.equal(asset.source, 'https://cdn.test/final-1280.jpg');
-  assert.equal(asset.width, 1280);
-  assert.equal(asset.height, 960);
-  assert.equal(asset.pixels, 1280 * 960);
-
-  // Concurrent lease creates its own pinned copy at the upgraded source without stealing the mounted node.
-  const concurrent = asset.acquire();
-  assert.equal(concurrent.element.children[0].src, 'https://cdn.test/final-1280.jpg');
-  assert.notEqual(concurrent.element.children[0], lease.element.children[1]);
-  assert.equal(lease.element.children.length, 2);
-
-  // Release clears wrapper children, cancels animations, and frees the upgraded pin cleanly for re-acquire.
-  lease.element.className = 'image-hero-flyer-image';
-  lease.element.setAttribute('aria-hidden', 'true');
-  lease.release();
-  assert.equal(cancelledAnimations, 1);
-  assert.equal(lease.element.className, '');
-  assert.equal(lease.element.getAttribute('aria-hidden'), null);
-  assert.equal(lease.element.children.length, 0);
-  concurrent.release(true);
-
-  const nextLease = asset.acquire();
-  assert.equal(nextLease.element.children[0].src, 'https://cdn.test/final-1280.jpg');
-  assert.equal(nextLease.element.children[0].style.position, '');
-  assert.equal(nextLease.element.children[0].style.inset, '');
-  nextLease.release(true);
-
-  // 4. Connected MemoryCache-miss upgrade returns false without reparenting; off-DOM probe adopts cleanly.
-  const noStoreHost = makeDiv();
-  const connectedNoStore = new FakeImage('https://cdn.test/nostore-2000.png', 2000, 1500, { isConnected: true });
-  noStoreHost.appendChild(connectedNoStore);
-  const leaseForProbe = asset.acquire();
-  assert.equal(frameCache.repaintHeroFrame(leaseForProbe.element, connectedNoStore), false);
-  assert.equal(connectedNoStore.parentNode, noStoreHost);
-
-  const offDomProbe = new FakeImage('https://cdn.test/nostore-2000.png', 2000, 1500, { isConnected: false });
-  assert.equal(frameCache.repaintHeroFrame(leaseForProbe.element, offDomProbe), true);
-  assert.equal(leaseForProbe.element.children[1], offDomProbe);
-  assert.equal(offDomProbe.decoding, 'sync');
-  assert.equal(offDomProbe.style.position, 'absolute');
-  assert.equal(asset.width, 2000);
-  leaseForProbe.release(true);
-
-  // 5. Large static close captures bypass Canvas2D copy and LRU pressure, and warm helpers are no-ops.
-  for (const url of ['https://cdn.test/huge-1.png', 'https://cdn.test/huge-2.png', 'https://cdn.test/huge-3.png']) {
-    const closeImg = new FakeImage(url, 2400, 1800);
-    const closeAsset = frameCache.captureHeroFrame(closeImg);
-    assert.ok(closeAsset);
-    const closeLease = closeAsset.acquire();
-    assert.equal(closeLease.canvas, null);
-    closeLease.release(true);
-  }
-  const stopDetailWarm = frameCache.warmHeroDetailFinalFrame({
-    isConnected: true,
-    querySelector: () => finalImg,
-  });
-  const stopCardWarm = frameCache.warmImageHeroFrame(cardImg, { immediate: true });
-  stopDetailWarm();
-  stopCardWarm();
-  assert.equal(rafScheduled, 0, 'warmHeroDetailFinalFrame must not schedule frames for decoded static <img>');
-  assert.equal(idleScheduled, 0, 'warm helpers must not schedule idle callbacks for decoded static <img>');
-  assert.equal(drawCount, 0);
-
-  // 6. Volatile, SVG, blob:, and MemoryCache-miss media remain on the Canvas2D capture path.
-  const fallbackSources = [
-    new FakeVideo('https://cdn.test/clip.mp4', 640, 360),
-    new FakeImage('https://cdn.test/anim.gif', 480, 360),
-    new FakeImage('https://cdn.test/anim.apng', 480, 360),
-    new FakeImage('https://cdn.test/vector.svg', 480, 360),
-    new FakeImage('https://picpony.test/_next/image?url=https%3A%2F%2Fcdn.test%2Fvector.svg&w=640', 480, 360),
-    new FakeImage('data:image/svg+xml,<svg/>', 480, 360),
-    new FakeImage('blob:https://picpony.test/abc', 480, 360),
-    new FakeImage('https://cdn.test/uncached-miss.png', 480, 360),
-  ];
-  for (const media of fallbackSources) {
-    const fallbackAsset = frameCache.captureHeroFrame(media);
-    assert.ok(fallbackAsset, `expected canvas fallback for ${media.currentSrc}`);
-    const fallbackLease = fallbackAsset.acquire();
-    assert.equal(fallbackLease.canvas, fallbackLease.element, `expected canvas element for ${media.currentSrc}`);
-    fallbackLease.release(true);
-  }
-  assert.equal(drawCount, fallbackSources.length);
-  assert.equal(createdImages.at(-1).src, '', 'failed MemoryCache clone clears src before canvas fallback');
+  assert.equal(drawCount, drawsBeforeWarm + 2);
 });
 
 test('bindHeroDismissGesture primes on eligible pointerdown after reads, clears on tap/cancel, and avoids pre-commit writes', () => {

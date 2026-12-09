@@ -5,37 +5,11 @@ import { getMediaPixelSize, getVisualMedia, getVisualMediaSrc, isVolatileVisualM
 import { initializeHeroInput, isHeroInteractionQuiet, subscribeHeroInteraction } from './input';
 import { clamp } from '@/lib/utils';
 
-const HERO_FRAME_CACHE_MAX_PIXELS = HERO_FRAME_MAX_DIMENSION * HERO_FRAME_MAX_DIMENSION * 2;
+const HERO_FRAME_CACHE_MAX_PIXELS = HERO_FRAME_MAX_DIMENSION * HERO_FRAME_MAX_DIMENSION * 6;
 
 export type FrameLease = {
-  element: HTMLElement;
-  /** Backing canvas when captured through Canvas2D; `null` for the static `<img>` fast-path. */
-  canvas: HTMLCanvasElement | null;
+  canvas: HTMLCanvasElement;
   release: (animationsCleared?: boolean) => void;
-};
-
-type ImageFetchPolicy = {
-  crossOrigin: string | null;
-  referrerPolicy: string;
-};
-
-type StaticImageAssetState = {
-  src: string;
-  normalizedSrc: string;
-  policy: ImageFetchPolicy;
-  width: number;
-  height: number;
-  /** Keeps the decoded image strongly referenced across retained snapshots and interruptions. */
-  pin: HTMLImageElement;
-  pinLeased: boolean;
-};
-
-type StaticImageLeaseState = {
-  asset: StaticImageAssetState;
-  wrapper: HTMLElement;
-  baseImg: HTMLImageElement;
-  upgradeImg: HTMLImageElement | null;
-  released: boolean;
 };
 
 export type FrameAsset = {
@@ -63,102 +37,6 @@ const heroFrameCache = new Map<string, FrameAsset>();
 const assetByPrimary = new WeakMap<HTMLCanvasElement, FrameAsset>();
 /** Internal source updater so an upgraded primary canvas updates its asset's reported source URL. */
 const assetSourceUpdaters = new WeakMap<FrameAsset, (source: string) => void>();
-/** Active static-`<img>` flyer wrappers, keyed so `repaintHeroFrame` layers sharper `<img>` nodes in place. */
-const staticLeaseByWrapper = new WeakMap<HTMLElement, StaticImageLeaseState>();
-
-function isCanvasElement(element: HTMLElement): element is HTMLCanvasElement {
-  if (typeof HTMLCanvasElement !== 'undefined') return element instanceof HTMLCanvasElement;
-  return typeof (element as Partial<HTMLCanvasElement>).getContext === 'function';
-}
-
-function isDecodedImageReady(img: HTMLImageElement): boolean {
-  return Boolean(img.complete && img.naturalWidth > 0 && img.naturalHeight > 0);
-}
-
-function isNonFastPathImageSource(src: string): boolean {
-  if (!src) return true;
-  if (/^(?:blob:|data:image\/svg\+xml\b)/i.test(src)) return true;
-  let decoded = src;
-  try {
-    decoded = decodeURIComponent(src);
-  } catch {
-    // A malformed escape does not prevent the plain URL checks below.
-  }
-  if (/\.svg(?:[?#]|$)/i.test(decoded)) return true;
-  try {
-    const base = typeof window === 'undefined' ? 'http://localhost/' : window.location.href;
-    const nested = new URL(decoded, base).searchParams.get('url');
-    if (!nested || nested === src) return false;
-    let decodedNested = nested;
-    try {
-      decodedNested = decodeURIComponent(nested);
-    } catch {
-      // The URLSearchParams value may already be decoded.
-    }
-    return /\.svg(?:[?#]|$)/i.test(decodedNested);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Decoded still raster `<img>` elements can fly directly as a pinned `<img>` inside a plain
- * wrapper instead of copying pixels through Canvas2D's separate decode cache. Videos, animated
- * formats (`.gif`/`.apng`), SVGs and `blob:` URLs remain on the Canvas2D capture path.
- */
-function canUseStaticImageFastPath(media: VisualMedia): boolean {
-  if (typeof HTMLImageElement === 'undefined' || !(media instanceof HTMLImageElement)) return false;
-  if (!isDecodedImageReady(media)) return false;
-  const src = media.currentSrc;
-  if (!src || isNonFastPathImageSource(src)) return false;
-  return !isVolatileVisualMedia(media);
-}
-
-function readImageFetchPolicy(media: HTMLImageElement): ImageFetchPolicy {
-  const attrCrossOrigin = typeof media.getAttribute === 'function' ? media.getAttribute('crossorigin') : null;
-  const crossOrigin = attrCrossOrigin !== null ? attrCrossOrigin : (media.crossOrigin ?? null);
-  const referrerPolicy =
-    media.referrerPolicy ||
-    (typeof media.getAttribute === 'function' ? media.getAttribute('referrerpolicy') : '') ||
-    '';
-  return { crossOrigin, referrerPolicy };
-}
-
-function applyImageFetchPolicy(img: HTMLImageElement, policy: ImageFetchPolicy) {
-  if (policy.crossOrigin !== null) {
-    img.crossOrigin = policy.crossOrigin;
-    img.setAttribute?.('crossorigin', policy.crossOrigin);
-  }
-  if (policy.referrerPolicy) {
-    img.referrerPolicy = policy.referrerPolicy;
-    img.setAttribute?.('referrerpolicy', policy.referrerPolicy);
-  }
-}
-
-function applyFlyerImageLayerStyle(img: HTMLImageElement, overlay: boolean) {
-  img.style.width = '100%';
-  img.style.height = '100%';
-  img.style.display = 'block';
-  img.style.objectFit = 'fill';
-  if (overlay) {
-    img.style.position = 'absolute';
-    img.style.inset = '0';
-  } else {
-    img.style.position = '';
-    img.style.inset = '';
-  }
-}
-
-function createPinnedFlyerImage(src: string, policy: ImageFetchPolicy, overlay: boolean): HTMLImageElement {
-  const img = document.createElement('img');
-  img.alt = '';
-  img.draggable = false;
-  img.decoding = 'sync';
-  applyImageFetchPolicy(img, policy);
-  applyFlyerImageLayerStyle(img, overlay);
-  img.src = src;
-  return img;
-}
 
 function getHeroFrameDimension(width: number, height: number) {
   const ratio = width / height;
@@ -209,9 +87,7 @@ function watchContextLoss(canvas: HTMLCanvasElement) {
       lostPrimaries.add(canvas);
       const owner = assetByPrimary.get(canvas);
       if (!owner) return;
-      heroFrameCache.forEach((asset, key) => {
-        if (asset === owner) heroFrameCache.delete(key);
-      });
+      deleteHeroFrameAsset(owner);
     },
     { once: true },
   );
@@ -279,9 +155,9 @@ function trimHeroFrameCache() {
   }
 }
 
-function clearElementPresentation(element: HTMLElement, animationsCleared = false) {
+function clearCanvasPresentation(canvas: HTMLCanvasElement, animationsCleared = false) {
   if (!animationsCleared) {
-    element.getAnimations?.().forEach((animation) => {
+    canvas.getAnimations?.().forEach((animation) => {
       try {
         animation.cancel();
       } catch {
@@ -289,148 +165,10 @@ function clearElementPresentation(element: HTMLElement, animationsCleared = fals
       }
     });
   }
-  element.remove();
-  element.removeAttribute('style');
-  element.removeAttribute('class');
-  element.removeAttribute('aria-hidden');
-}
-
-function createStaticImageAsset(
-  src: string,
-  normalizedSrc: string,
-  policy: ImageFetchPolicy,
-  pin: HTMLImageElement,
-): FrameAsset {
-  const state: StaticImageAssetState = {
-    src,
-    normalizedSrc,
-    policy,
-    width: pin.naturalWidth,
-    height: pin.naturalHeight,
-    pin,
-    pinLeased: false,
-  };
-
-  return {
-    get source() {
-      return state.normalizedSrc;
-    },
-    get width() {
-      return state.width;
-    },
-    get height() {
-      return state.height;
-    },
-    get pixels() {
-      return state.width * state.height;
-    },
-    alive: () => Boolean(state.src && isDecodedImageReady(state.pin)),
-    acquire() {
-      const wrapper = document.createElement('div');
-      let baseImg: HTMLImageElement;
-      if (!state.pinLeased) {
-        state.pinLeased = true;
-        baseImg = state.pin;
-        applyFlyerImageLayerStyle(baseImg, false);
-      } else {
-        baseImg = createPinnedFlyerImage(state.src, state.policy, false);
-      }
-      wrapper.appendChild(baseImg);
-      const leaseState: StaticImageLeaseState = {
-        asset: state,
-        wrapper,
-        baseImg,
-        upgradeImg: null,
-        released: false,
-      };
-      staticLeaseByWrapper.set(wrapper, leaseState);
-
-      return {
-        element: wrapper,
-        canvas: null,
-        release(animationsCleared = false) {
-          if (leaseState.released) return;
-          leaseState.released = true;
-          staticLeaseByWrapper.delete(wrapper);
-          clearElementPresentation(wrapper, animationsCleared);
-          const { upgradeImg } = leaseState;
-          const heldPin = baseImg === state.pin || upgradeImg === state.pin;
-          upgradeImg?.remove();
-          leaseState.upgradeImg = null;
-          baseImg.remove();
-          if (heldPin) {
-            applyFlyerImageLayerStyle(state.pin, false);
-            state.pinLeased = false;
-          }
-        },
-      };
-    },
-  };
-}
-
-function captureStaticImageFrame(media: HTMLImageElement): FrameAsset | null {
-  const src = media.currentSrc;
-  const normalizedSrc = getVisualMediaSrc(media);
-  if (!src || !normalizedSrc) return null;
-  const policy = readImageFetchPolicy(media);
-  const pin = createPinnedFlyerImage(src, policy, false);
-  // Require a synchronous MemoryCache / list-of-available-images hit; otherwise drop `src` and
-  // fall back to Canvas2D capture so take-off never starts on an incomplete image.
-  if (!isDecodedImageReady(pin)) {
-    pin.removeAttribute('src');
-    return null;
-  }
-  return createStaticImageAsset(src, normalizedSrc, policy, pin);
-}
-
-function upgradeStaticImageLease(lease: StaticImageLeaseState, media: VisualMedia): boolean {
-  if (lease.released || typeof HTMLImageElement === 'undefined' || !(media instanceof HTMLImageElement)) return false;
-  if (!canUseStaticImageFastPath(media)) return false;
-  const nextNormalizedSrc = getVisualMediaSrc(media);
-  const { asset } = lease;
-  if (!nextNormalizedSrc || nextNormalizedSrc === asset.normalizedSrc) return false;
-  const estimatedSize = getMediaPixelSize(media);
-  if (!estimatedSize || estimatedSize.width * estimatedSize.height <= asset.width * asset.height) return false;
-
-  const nextSrc = media.currentSrc;
-  const nextPolicy = readImageFetchPolicy(media);
-  const candidate = createPinnedFlyerImage(nextSrc, nextPolicy, true);
-  let nextImg: HTMLImageElement;
-  if (isDecodedImageReady(candidate)) {
-    if (candidate.naturalWidth * candidate.naturalHeight <= asset.width * asset.height) {
-      candidate.removeAttribute('src');
-      return false;
-    }
-    nextImg = candidate;
-  } else {
-    candidate.removeAttribute('src');
-    if (media.isConnected || media.parentNode || media.srcset) return false;
-    if (media.naturalWidth * media.naturalHeight <= asset.width * asset.height) return false;
-    // Off-DOM decoded probe (e.g. served with `Cache-Control: no-store` where cloning cannot hit
-    // MemoryCache synchronously): layer the already-decoded probe directly to avoid a blank frame
-    // or redundant network fetch.
-    media.alt = '';
-    media.draggable = false;
-    media.decoding = 'sync';
-    applyFlyerImageLayerStyle(media, true);
-    nextImg = media;
-  }
-
-  const previousUpgrade = lease.upgradeImg;
-  // Append above the base `<img>` before removing any intermediate upgrade so no blank frame occurs.
-  lease.wrapper.appendChild(nextImg);
-  if (previousUpgrade && previousUpgrade !== nextImg) {
-    previousUpgrade.remove();
-  }
-  lease.upgradeImg = nextImg;
-  asset.src = nextSrc;
-  asset.normalizedSrc = nextNormalizedSrc;
-  asset.policy = nextPolicy;
-  asset.width = nextImg.naturalWidth;
-  asset.height = nextImg.naturalHeight;
-  asset.pin = nextImg;
-  asset.pinLeased = true;
-  return true;
+  canvas.remove();
+  canvas.removeAttribute('style');
+  canvas.removeAttribute('class');
+  canvas.removeAttribute('aria-hidden');
 }
 
 function copyCanvas(source: HTMLCanvasElement) {
@@ -478,12 +216,11 @@ function createFrameAsset(source: string, primary: HTMLCanvasElement): FrameAsse
 
       let released = false;
       return {
-        element: canvas,
         canvas,
         release(animationsCleared = false) {
           if (released) return;
           released = true;
-          clearElementPresentation(canvas, animationsCleared);
+          clearCanvasPresentation(canvas, animationsCleared);
           if (ownsPrimary) {
             primaryLeased = false;
           } else {
@@ -504,14 +241,6 @@ function createFrameAsset(source: string, primary: HTMLCanvasElement): FrameAsse
 
 export function captureHeroFrame(media: VisualMedia | null, originalWidth?: number): FrameAsset | null {
   if (!media) return null;
-  if (
-    typeof HTMLImageElement !== 'undefined' &&
-    media instanceof HTMLImageElement &&
-    canUseStaticImageFastPath(media)
-  ) {
-    const staticAsset = captureStaticImageFrame(media);
-    if (staticAsset) return staticAsset;
-  }
   const capture = getHeroFrameCapture(media, originalWidth);
   if (!capture) return null;
 
@@ -551,22 +280,23 @@ export function captureHeroFrame(media: VisualMedia | null, originalWidth?: numb
 }
 
 /**
- * Upgrade a **live flyer element** from a sharper decoded source of the same picture, in place.
- * Returns whether it upgraded. See `lib/hero/upgrade.ts` for why the flight needs this.
+ * Repaint a **live flyer canvas** from a sharper decoded source of the same picture, in place.
+ * Returns whether it repainted. See `lib/hero/upgrade.ts` for why the flight needs this.
  *
- * - For static-`<img>` flyer wrappers, stacks a pinned `decoding="sync"` overlay `<img>` above
- *   the base `<img>` (keeping the base underneath until release for a flash-free swap and pruning
- *   any earlier intermediate overlay) and updates the owning asset's intrinsic metadata.
- * - For Canvas2D fallback flyers, applies the same sizing rule as `captureHeroFrame` (only upward),
- *   blitting already-decoded still images directly or staging video frames via a scratch canvas,
- *   and retains earlier non-volatile cache keys aliased alongside `media`'s key so both Close
- *   Frame 1 and repeat opens hit the warm canvas without double-counting pixels.
+ * - Same sizing rule as a capture (`getHeroFrameCapture`), so the result is exactly what a
+ *   capture of `media` would have been — never above the viewport × DPR cap.
+ * - Only upward: a source with no more pixels than the canvas already holds is ignored, so a final
+ *   smaller than the card's capture (a tiny original) never downgrades the flyer.
+ * - Drawn into a scratch canvas first: assigning `width` clears the live canvas, and a
+ *   `drawImage` that throws after that would leave the flyer blank. The second blit is
+ *   canvas-to-canvas, a GPU copy.
+ * - When the canvas is the primary of a cached non-volatile asset, prior cache keys (such as the
+ *   card thumbnail URL) stay aliased alongside `media`'s upgraded key — deduplicated in LRU
+ *   accounting and exposed through live `FrameAsset` getters — so both Close Frame 1 and repeat
+ *   opens reuse the warm GPU texture without double-counting pixels. Volatile upgrades clear all
+ *   aliases via `deleteHeroFrameAsset`.
  */
-export function repaintHeroFrame(target: HTMLElement, media: VisualMedia): boolean {
-  const staticLease = staticLeaseByWrapper.get(target);
-  if (staticLease) return upgradeStaticImageLease(staticLease, media);
-  if (!isCanvasElement(target)) return false;
-  const canvas = target;
+export function repaintHeroFrame(canvas: HTMLCanvasElement, media: VisualMedia): boolean {
   const capture = getHeroFrameCapture(media);
   if (!capture) return false;
   if (capture.width * capture.height <= canvas.width * canvas.height) return false;
@@ -624,7 +354,8 @@ export function repaintHeroFrame(target: HTMLElement, media: VisualMedia): boole
       deleteHeroFrameAsset(owner);
     } else {
       // Keep prior keys (e.g. the card thumbnail URL) aliased to the upgraded canvas alongside
-      // `media`'s key so both Close Frame 1 and repeat fallback opens hit warm cache.
+      // `media`'s key so both Close Frame 1 and repeat opens hit the warm canvas without
+      // double-counting pixels or triggering a synchronous `FinalizeFrame` upload.
       assetSourceUpdaters.get(owner)?.(capture.source);
       const nextKey = getHeroFrameCacheKey(capture);
       heroFrameCache.delete(nextKey);
@@ -650,15 +381,12 @@ export function repaintHeroFrame(target: HTMLElement, media: VisualMedia): boole
  */
 export function warmImageHeroFrame(source: HTMLElement | null, { immediate = false }: { immediate?: boolean } = {}) {
   if (!source || typeof window === 'undefined') return () => {};
-  const initialMedia = getVisualMedia(source);
-  // Animated media must be captured at activation so the flyer starts on the frame the user
-  // actually saw, and decoded static `<img>` elements take the zero-copy `<img>` fast-path without
-  // caching a Canvas2D copy.
-  if (initialMedia && (isVolatileVisualMedia(initialMedia) || canUseStaticImageFastPath(initialMedia))) {
-    return () => {};
-  }
   initializeHeroInput();
+  const initialMedia = getVisualMedia(source);
   const initialCapture = initialMedia ? getHeroFrameCapture(initialMedia) : null;
+  // Animated media must be captured at activation so the flyer starts on the
+  // frame the user actually saw. A warm capture cannot be reused correctly.
+  if (initialMedia && isVolatileVisualMedia(initialMedia)) return () => {};
   if (
     initialMedia &&
     initialCapture &&
@@ -706,7 +434,7 @@ export function warmImageHeroFrame(source: HTMLElement | null, { immediate = fal
     if (!immediate && !isHeroInteractionQuiet()) return;
     const media = getVisualMedia(source);
     if (!media) return;
-    if (isVolatileVisualMedia(media) || canUseStaticImageFastPath(media)) {
+    if (isVolatileVisualMedia(media)) {
       finish();
       return;
     }
@@ -765,10 +493,6 @@ const DETAIL_FINAL_WARM_FRAMES = 4;
  */
 export function warmHeroDetailFinalFrame(target: HTMLElement | null, isStillActive: () => boolean = () => true) {
   if (!target || typeof window === 'undefined') return () => {};
-  const initialFinal = target.querySelector?.<HTMLImageElement>(DETAIL_FINAL_SELECTOR) ?? null;
-  if (initialFinal && (isVolatileVisualMedia(initialFinal) || canUseStaticImageFastPath(initialFinal))) {
-    return () => {};
-  }
   initializeHeroInput();
   let cancelled = false;
   let frame = 0;
@@ -815,7 +539,7 @@ export function warmHeroDetailFinalFrame(target: HTMLElement | null, isStillActi
       cleanup();
       return;
     }
-    if (isVolatileVisualMedia(finalImg) || canUseStaticImageFastPath(finalImg)) {
+    if (isVolatileVisualMedia(finalImg)) {
       cleanup();
       return;
     }
