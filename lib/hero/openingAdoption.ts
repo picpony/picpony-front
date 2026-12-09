@@ -149,7 +149,7 @@ export function promoteAdoption(ctx: HeroControllerContext, session: OpeningSess
   session.shared.add(adoption.input);
   adoption.owned = true;
   // Once the route owns both the visible pixels and the replanted flyer, pause the hidden
-  // Stage's container/corner/content tracks so it stops ticking off-screen.
+  // Stage's container tracks (clip and counter-transform) while keeping `content` synchronized.
   if (motion && !stage.overlay.contains(motion.flight.layer)) {
     motion.setStageTracksPaused(true);
   }

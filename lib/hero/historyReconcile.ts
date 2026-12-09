@@ -240,7 +240,7 @@ export function handleHistoryNavigation(ctx: HeroControllerContext, navigation: 
   replayHistoryOpen(ctx, navigation);
 }
 
-export function replayHistoryOpen(ctx: HeroControllerContext, navigation: HeroHistoryNavigation) {
+function replayHistoryOpen(ctx: HeroControllerContext, navigation: HeroHistoryNavigation) {
   const record = navigation.record!;
   const source = findThumbnail(record.imageId, record.snapshot.sourceKey);
   /* A ladder a step rewrote may carry no frame (the list never painted that picture); the card
@@ -466,7 +466,7 @@ export function scheduleIdleRecovery(ctx: HeroControllerContext) {
 }
 
 /** A tap queued while the screen was unsettled, once nothing is running any more. */
-export function drainPendingOpen(ctx: HeroControllerContext) {
+function drainPendingOpen(ctx: HeroControllerContext) {
   const pending = ctx.pendingOpen;
   if (!pending || ctx.foreground || ctx.stepSync.promise) return;
   if (ctx.runtime.phase !== 'gallery-idle') return;

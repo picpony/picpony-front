@@ -178,7 +178,7 @@ export function armOpen(
   // not call `getBoundingClientRect()` twice in the same `pointerdown` task.
   const premeasuredRect = snapshot.sourceRect ?? (pointerType !== 'mouse' ? getHeroRect(source) : null);
   // Pre-promote the gallery background visual layer during finger-down dwell, batched before
-  // `<HeroStageActive />` mounts so style/layout happens once and Frame 1 avoids cold tile alloc.
+  // `<HeroStageActive />` mounts so opening launch uses a pre-promoted layer (`docs/hero.md#opening`).
   // If a prior close's deferred `will-change` release is still counting down, cancel it and keep
   // a release fallback so disarming without launching still releases `will-change` cleanly.
   const background = getHeroBackgroundVisual();

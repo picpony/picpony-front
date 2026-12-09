@@ -36,6 +36,7 @@ export {
   getImageHeroStage,
   initializeImageHeroHistory,
   interruptImageHero,
+  isImageHeroDetailDataPublishable,
   isImageHeroTransitionRunning,
   observeImageHeroClientNavigation,
   registerImageDetailClose,
@@ -122,9 +123,4 @@ export function isImageHeroPublicationQuiet() {
 /** The detail's body may mount now — see `HeroController.isDetailBodyPublishable`. */
 export function isImageHeroDetailBodyPublishable() {
   return imageHeroController.isDetailBodyPublishable();
-}
-
-/** True when this image's detail data may be shown without disturbing a flight. */
-export function isImageHeroDetailDataPublishable(imageId: number) {
-  return imageHeroController.isDetailDataPublishable(imageId);
 }

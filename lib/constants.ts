@@ -256,6 +256,7 @@ export const MEDIA = {
      600px desktop window is not. Mirrors the pointer variants and the touch floor
      in globals.css so anything branching in JS cannot drift from the CSS. */
   pointerCoarse: '(pointer: coarse)',
+  anyPointerCoarse: '(any-pointer: coarse)',
   pointerFine: '(pointer: fine)',
   /* The two user-preference queries. These matchMedia strings fail silently when
      hand-typed — a typo never matches — so every copy lives here. */

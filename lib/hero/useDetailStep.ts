@@ -167,7 +167,7 @@ export type DetailStepOptions = {
   onError: (error: unknown) => void;
   /** Fires whenever horizontal drag or step exit/enter/return animation starts or settles. */
   onStepAnimatingChange?: (active: boolean) => void;
-  /** Fires late in `playStepExit` (once outgoing content has faded past 99%) so heavy body tail subtrees can unmount ahead of `commitSwap`'s `flushSync`. */
+  /** Fires late in `playStepExit` (once outgoing content has faded past 99%) so heavy body tail subtrees can unmount concurrently ahead of `commitSwap` (`docs/hero.md#data-and-handoff`). */
   onPrepareSwap?: () => void;
 };
 

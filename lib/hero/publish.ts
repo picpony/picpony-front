@@ -38,7 +38,7 @@ export function publishWhenHeroSettled(callback: () => void, { idle = true, canP
   const clearScheduled = () => {
     if (firstFrame) cancelAnimationFrame(firstFrame);
     if (secondFrame) cancelAnimationFrame(secondFrame);
-    if (idleCallback) window.cancelIdleCallback(idleCallback);
+    if (idleCallback && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleCallback);
     firstFrame = 0;
     secondFrame = 0;
     idleCallback = 0;

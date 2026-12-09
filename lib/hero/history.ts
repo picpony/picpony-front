@@ -142,7 +142,13 @@ function afterDispatch(task: () => void) {
     dispatchChannel = new MessageChannel();
     dispatchChannel.port1.onmessage = () => {
       const pending = dispatchQueue.splice(0);
-      for (const run of pending) run();
+      for (const run of pending) {
+        try {
+          run();
+        } catch {
+          // Isolate callbacks so one failure never skips queued waiters.
+        }
+      }
     };
   }
   dispatchQueue.push(task);
@@ -497,39 +503,24 @@ class HeroHistoryDriver {
     this.provisionalTokens.delete(record.token);
   }
 
-  /**
-   * Push the synchronous Back barrier at the gallery URL, before the router has
-   * begun committing the detail route.
-   */
-  claim(record: HeroHistoryRecord) {
-    if (!this.isStableForWrite()) return false;
-    if (typeof isHistoryLayersIdle === 'function' && !isHistoryLayersIdle()) return false;
-    const expected = normalizeHref(`${record.background.pathname}${record.background.search}`);
-    if (currentHeroHref() !== expected) return false;
-
-    const current = this.currentMarker();
-    const currentKey = currentNavigationKey();
-    const reuseCurrent = current?.role === 'provisional' || Boolean(currentKey && this.provisionalKeys.has(currentKey));
-    if (current && !reuseCurrent) return false;
-
+  private writeProvisionalEntry(
+    record: HeroHistoryRecord,
+    reuseCurrent: boolean,
+    backgroundKey: string | null,
+    existing: HeroMarker | null,
+    beforeKey: string | null,
+    retiredToken?: string,
+  ): boolean {
     const prevDepth = record.backgroundDepth;
     const prevBgKey = record.backgroundKey;
     const prevProvKey = record.provisionalKey;
-
-    const backgroundKey = reuseCurrent
-      ? (current?.backgroundKey ??
-        (current ? (this.recordForToken(current.token)?.backgroundKey ?? null) : null) ??
-        (currentKey ? (this.provisionalKeys.get(currentKey) ?? null) : null) ??
-        prevBgKey ??
-        this.previousEntryKey())
-      : currentKey;
 
     record.backgroundDepth = 2;
     record.backgroundKey = backgroundKey;
     const marker = markerFor(record, 'provisional');
     try {
       if (reuseCurrent) {
-        if (current) this.provisionalTokens.delete(current.token);
+        if (existing) this.provisionalTokens.delete(existing.token);
         window.history.replaceState(stateWithMarker(marker), '', window.location.href);
       } else {
         window.history.pushState(stateWithMarker(marker), '', window.location.href);
@@ -545,7 +536,7 @@ class HeroHistoryDriver {
     if (
       landed?.token !== record.token ||
       landed.role !== 'provisional' ||
-      (!reuseCurrent && currentKey && afterKey === currentKey)
+      (!reuseCurrent && beforeKey && afterKey === beforeKey)
     ) {
       record.backgroundDepth = prevDepth;
       record.backgroundKey = prevBgKey;
@@ -554,11 +545,38 @@ class HeroHistoryDriver {
     }
     record.provisionalKey = afterKey;
     if (afterKey) this.rememberProvisionalKey(afterKey, record.backgroundKey);
+    if (retiredToken) this.provisionalTokens.delete(retiredToken);
     this.records.set(record.token, record);
     this.provisionalTokens.add(record.token);
     this.syncCursor('provisional', record.token);
     this.trimRecords(record.token);
     return true;
+  }
+
+  /**
+   * Push the synchronous Back barrier at the gallery URL, before the router has
+   * begun committing the detail route.
+   */
+  claim(record: HeroHistoryRecord) {
+    if (!this.isStableForWrite()) return false;
+    if (typeof isHistoryLayersIdle === 'function' && !isHistoryLayersIdle()) return false;
+    const expected = normalizeHref(`${record.background.pathname}${record.background.search}`);
+    if (currentHeroHref() !== expected) return false;
+
+    const current = this.currentMarker();
+    const currentKey = currentNavigationKey();
+    const reuseCurrent = current?.role === 'provisional' || Boolean(currentKey && this.provisionalKeys.has(currentKey));
+    if (current && !reuseCurrent) return false;
+
+    const backgroundKey = reuseCurrent
+      ? (current?.backgroundKey ??
+        (current ? (this.recordForToken(current.token)?.backgroundKey ?? null) : null) ??
+        (currentKey ? (this.provisionalKeys.get(currentKey) ?? null) : null) ??
+        record.backgroundKey ??
+        this.previousEntryKey())
+      : currentKey;
+
+    return this.writeProvisionalEntry(record, reuseCurrent, backgroundKey, current, currentKey);
   }
 
   /** Convert the committed detail entry into the base/guard pair. */
@@ -611,47 +629,17 @@ class HeroHistoryDriver {
       const writeProvisional = (reuseCurrent: boolean, bgKey: string | null): boolean => {
         if (!current() || currentHeroHref() !== expectedHref) return false;
         if (typeof isHistoryLayersIdle === 'function' && !isHistoryLayersIdle()) return false;
-        const prevDepth = nextRecord.backgroundDepth;
-        const prevBgKey = nextRecord.backgroundKey;
-        const prevProvKey = nextRecord.provisionalKey;
         const beforeKey = currentNavigationKey();
         const existing = this.currentMarker();
-        nextRecord.backgroundDepth = 2;
-        nextRecord.backgroundKey = bgKey ?? prevBgKey ?? (reuseCurrent ? this.previousEntryKey() : beforeKey);
-        const marker = markerFor(nextRecord, 'provisional');
-        try {
-          if (reuseCurrent) {
-            if (existing) this.provisionalTokens.delete(existing.token);
-            window.history.replaceState(stateWithMarker(marker), '', window.location.href);
-          } else {
-            window.history.pushState(stateWithMarker(marker), '', window.location.href);
-          }
-        } catch {
-          nextRecord.backgroundDepth = prevDepth;
-          nextRecord.backgroundKey = prevBgKey;
-          nextRecord.provisionalKey = prevProvKey;
-          return false;
-        }
-        const landed = this.currentMarker();
-        const afterKey = currentNavigationKey();
-        if (
-          landed?.token !== nextRecord.token ||
-          landed.role !== 'provisional' ||
-          (!reuseCurrent && beforeKey && afterKey === beforeKey)
-        ) {
-          nextRecord.backgroundDepth = prevDepth;
-          nextRecord.backgroundKey = prevBgKey;
-          nextRecord.provisionalKey = prevProvKey;
-          return false;
-        }
-        nextRecord.provisionalKey = afterKey;
-        if (afterKey) this.rememberProvisionalKey(afterKey, nextRecord.backgroundKey);
-        this.provisionalTokens.delete(collapseRecord.token);
-        this.records.set(nextRecord.token, nextRecord);
-        this.provisionalTokens.add(nextRecord.token);
-        this.syncCursor('provisional', nextRecord.token);
-        this.trimRecords(nextRecord.token);
-        return true;
+        const resolvedBgKey = bgKey ?? nextRecord.backgroundKey ?? (reuseCurrent ? this.previousEntryKey() : beforeKey);
+        return this.writeProvisionalEntry(
+          nextRecord,
+          reuseCurrent,
+          resolvedBgKey,
+          existing,
+          beforeKey,
+          collapseRecord.token,
+        );
       };
 
       const marker = this.currentMarker();
@@ -1371,7 +1359,7 @@ class HeroHistoryDriver {
     /* A pop between a live detail's `guard` and `base` keeps the exact same URL, hash, and Next.js
        App Router tree (`stateWithMarker` copied `base`'s `__NA` and tree onto `guard`). Stop
        propagation ahead of Next.js's `onPopState` (mirroring `lib/historyLayers.ts`) so `close-back`
-       and `retarget` never run a redundant `ACTION_RESTORE` + React microtask flush on Frame 1. */
+       and in-place `retarget` never trigger a redundant `ACTION_RESTORE` (docs/hero.md#closing-and-pull). */
     const sameDetailGuardPair = Boolean(
       record &&
       marker &&

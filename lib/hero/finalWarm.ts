@@ -5,7 +5,7 @@ import { readDetailImageSize } from '@/lib/mediaSizeStore';
 import type { ImagePreview } from '@/lib/types/image';
 
 /** The URL the detail's final `<img>` will request for this picture, or `''` for none. */
-export function detailFinalRequestUrl(image: ImagePreview): string {
+function detailFinalRequestUrl(image: ImagePreview): string {
   const facts = mediaFacts(image, { detailSize: readDetailImageSize() });
   return facts.isVideo ? '' : facts.imageSrc;
 }

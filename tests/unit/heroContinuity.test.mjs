@@ -4969,6 +4969,7 @@ test('bindHeroDismissGesture primes on eligible pointerdown after reads, clears 
     DISMISS_VELOCITY_PX_PER_MS: 0.5,
     DISMISS_RETREAT_VELOCITY_PX_PER_MS: 0.25,
     DRAG_ACTIVATION_PX: 6,
+    MEDIA: { anyPointerCoarse: '(any-pointer: coarse)' },
     TOUCH_AXIS_LOCK_PX: 6,
   };
   const win = Object.assign(new EventTarget(), {
@@ -5684,8 +5685,6 @@ test('HeroMotion defers followHeroWindowScroll on back launches until enableWind
         applyFlightPose() {},
         buildFlightKeyframes: () => ({
           flyer: [],
-          clip: [],
-          clipDuration: 0,
           clipStaticRadius: '0px',
           clipSwitch: null,
           image: [],
@@ -5725,7 +5724,7 @@ test('HeroMotion defers followHeroWindowScroll on back launches until enableWind
       './containerTracks': {
         animateAt: () => ({ animation: makeAnim(), element: makeNode() }),
         animateContainerKeyframes: () => [{ animation: makeAnim(), element: clip }],
-        buildContainerKeyframeSet: () => ({ clip: [], corner: [], cornerDelay: 0, cornerDuration: 0, counter: [] }),
+        buildContainerKeyframeSet: () => ({ clip: [], counter: [] }),
         createContainerLeg: (c) => ({
           clipFrom: c.host,
           clipTo: c.card,
@@ -6066,8 +6065,6 @@ test('pull dismiss fades [data-image-detail-surface] smoothly to 0, preserves co
         applyFlightPose() {},
         buildFlightKeyframes: () => ({
           flyer: [],
-          clip: [],
-          clipDuration: 0,
           clipStaticRadius: '0px',
           clipSwitch: null,
           image: [],
@@ -6101,7 +6098,7 @@ test('pull dismiss fades [data-image-detail-surface] smoothly to 0, preserves co
         ],
         buildContainerKeyframeSet: (containerLeg) => {
           builtContainerLegs.push(containerLeg);
-          return { clip: [], corner: [], cornerDelay: 0, cornerDuration: 0, counter: [] };
+          return { clip: [], counter: [] };
         },
         createContainerLeg: (c, dir) => ({
           clipFrom: dir === 'forward' ? c.card : c.host,

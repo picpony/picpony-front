@@ -43,9 +43,19 @@ export type OverlayContext = {
 
 export type OverlayPose = { opacity: number };
 
-export function numericOpacity(element: HTMLElement) {
+function numericOpacity(element: HTMLElement) {
   const value = Number.parseFloat(getComputedStyle(element).opacity);
   return Number.isFinite(value) ? value : 1;
+}
+
+function collectOverlayRevealTargets(overlay: HTMLElement, floatingBack?: HTMLElement | null): Set<HTMLElement> {
+  const surface =
+    typeof overlay.querySelector === 'function' ? overlay.querySelector<HTMLElement>(HERO_SURFACE_SELECTOR) : null;
+  return new Set<HTMLElement>([
+    ...(surface ? [surface] : []),
+    ...overlay.querySelectorAll<HTMLElement>(HERO_REVEAL_SELECTOR),
+    ...(floatingBack ? [floatingBack] : []),
+  ]);
 }
 
 /**
@@ -66,14 +76,7 @@ export function readHeroOverlayOpacities(
   const reads = new Map<HTMLElement, number>();
   const { overlay, floatingBack, choreography, fromCurrent } = ctx;
   if (choreography === 'dismiss') {
-    const surface =
-      typeof overlay.querySelector === 'function' ? overlay.querySelector<HTMLElement>(HERO_SURFACE_SELECTOR) : null;
-    const targets = new Set<HTMLElement>([
-      ...(surface ? [surface] : []),
-      ...overlay.querySelectorAll<HTMLElement>(HERO_REVEAL_SELECTOR),
-      ...(floatingBack ? [floatingBack] : []),
-    ]);
-    targets.forEach((element) => {
+    collectOverlayRevealTargets(overlay, floatingBack).forEach((element) => {
       if (!fromCurrent?.has(element)) reads.set(element, numericOpacity(element));
     });
   } else if (floatingBack && direction !== 'forward' && !fromCurrent?.get(floatingBack)) {
@@ -101,10 +104,7 @@ export function readOverlayPoses(
     poses.set(floatingBack, { opacity: numericOpacity(floatingBack) });
   }
   if (includeReveal && overlay) {
-    const surface =
-      typeof overlay.querySelector === 'function' ? overlay.querySelector<HTMLElement>(HERO_SURFACE_SELECTOR) : null;
-    if (surface && !poses.has(surface)) poses.set(surface, { opacity: numericOpacity(surface) });
-    overlay.querySelectorAll<HTMLElement>(HERO_REVEAL_SELECTOR).forEach((element) => {
+    collectOverlayRevealTargets(overlay).forEach((element) => {
       if (!poses.has(element)) poses.set(element, { opacity: numericOpacity(element) });
     });
   }
@@ -141,14 +141,7 @@ export function buildDismissAnimations(
   fromCurrent?: Map<HTMLElement, OverlayPose>,
 ): AnimationOwner[] {
   const owners: AnimationOwner[] = [];
-  const surface =
-    typeof overlay.querySelector === 'function' ? overlay.querySelector<HTMLElement>(HERO_SURFACE_SELECTOR) : null;
-  const targets = new Set<HTMLElement>([
-    ...(surface ? [surface] : []),
-    ...overlay.querySelectorAll<HTMLElement>(HERO_REVEAL_SELECTOR),
-    ...(floatingBack ? [floatingBack] : []),
-  ]);
-  targets.forEach((element) => {
+  collectOverlayRevealTargets(overlay, floatingBack).forEach((element) => {
     owners.push(
       animateAt(
         element,
@@ -203,13 +196,7 @@ export function buildOverlayAnimations(ctx: OverlayContext, leg: HeroLeg): Anima
     // A cancelled pull restores layout before this leg. Continue its faded surface and reveal
     // elements from their captured opacity, so resetting the gesture cannot flash them back at
     // full contrast.
-    const surface =
-      typeof overlay.querySelector === 'function' ? overlay.querySelector<HTMLElement>(HERO_SURFACE_SELECTOR) : null;
-    const targets = new Set<HTMLElement>([
-      ...(surface ? [surface] : []),
-      ...overlay.querySelectorAll<HTMLElement>(HERO_REVEAL_SELECTOR),
-    ]);
-    for (const element of targets) {
+    for (const element of collectOverlayRevealTargets(overlay)) {
       const current = fromCurrent.get(element);
       if (!current || current.opacity >= 1) continue;
       owners.push(

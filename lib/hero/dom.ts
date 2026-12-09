@@ -9,7 +9,7 @@ export type DomLease = {
   release: () => void;
 };
 
-export const NO_OP_LEASE: DomLease = { release() {} };
+const NO_OP_LEASE: DomLease = { release() {} };
 
 type LeasedStyleProperty =
   | 'opacity'
@@ -131,7 +131,7 @@ export function isHeroTargetSticky(target: HTMLElement | null): boolean {
 
 const MATRIX_2D_RE = /^matrix\(([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),([^)]+)\)$/;
 
-export type ParsedMatrix2D = {
+type ParsedMatrix2D = {
   a: number;
   b: number;
   c: number;
@@ -400,7 +400,7 @@ export function getVisualMediaSrc(media: VisualMedia) {
   return normalizeHeroSrc(media.currentSrc || media.getAttribute('src') || '');
 }
 
-export function getMediaSize(media: VisualMedia) {
+function getMediaSize(media: VisualMedia) {
   const isVideo = media instanceof HTMLVideoElement;
   if (isVideo && media.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return null;
   if (!isVideo && !media.complete) return null;

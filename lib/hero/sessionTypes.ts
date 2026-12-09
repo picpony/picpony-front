@@ -253,7 +253,7 @@ export type ClosingSession = HeroSessionBase & {
   routeScroll: { left: number; top: number };
   /** Resting media box survives a browser Back that unmounts the routed surface. */
   detailRect: HeroRect;
-  /** Puts `inert` on the leaving route; deferred until the flight runs (`exposeGallery`). */
+  /** Disables interaction on the leaving route (`aria-hidden` + close-shield when `deferInert` is set, or `inert` otherwise); deferred until `exposeGallery`. */
   applyRouteInert?: (() => void) | null;
   routeFreeze?: DomLease | null;
 };

@@ -6,6 +6,7 @@ import {
   DISMISS_VELOCITY_PX_PER_MS,
   DISMISS_RETREAT_VELOCITY_PX_PER_MS,
   DRAG_ACTIVATION_PX,
+  MEDIA,
   TOUCH_AXIS_LOCK_PX,
 } from './constants';
 import { HeroVelocityTracker } from './velocity';
@@ -117,13 +118,12 @@ function hasTouchCapability(): boolean {
     return true;
   }
   if ('ontouchstart' in window) return true;
-  return window.matchMedia('(any-pointer: coarse)').matches;
+  return window.matchMedia(MEDIA.anyPointerCoarse).matches;
 }
 
 /**
  * Whether `scroller` already carries `next` via static CSS (`app/globals.css` / Tailwind utilities)
- * with no inline override, so writing `scroller.style.touchAction` on Frame 2 would be a redundant
- * style mutation triggering Blink's subtree-wide `UpdateLayoutTree`.
+ * with no inline override, so skipping `scroller.style.touchAction` avoids a redundant subtree restyle.
  */
 function hasMatchingStaticTouchAction(scroller: HTMLElement, next: string): boolean {
   if (scroller.style.touchAction) return false;
@@ -217,10 +217,10 @@ export function bindHeroDismissGesture({
     window.clearTimeout(touchActionTimer);
     touchActionTimer = 0;
   };
-  const syncTouchAction = (scrollTop?: number, force = false) => {
+  const syncTouchAction = (scrollTop?: number) => {
     const resolvedScrollTop = scrollTop ?? scroller.scrollTop;
     const next = resolvePullTouchAction(resolvedScrollTop);
-    if (!force && !writtenTouchAction && (!hasTouchCapability() || hasMatchingStaticTouchAction(scroller, next))) {
+    if (!writtenTouchAction && (!hasTouchCapability() || hasMatchingStaticTouchAction(scroller, next))) {
       return;
     }
     if (scroller.style.touchAction !== next) scroller.style.touchAction = next;
@@ -398,9 +398,9 @@ export function bindHeroDismissGesture({
     tracker.add(event.timeStamp, 0, 0);
     armPointerWatchdog();
     attachCandidateListeners();
-    // Prime pull layers on eligible `pointerdown` (after all reads above) so fast or synthetic
-    // pulls that cross `TOUCH_AXIS_LOCK_PX` on the first `pointermove` move promoted layers
-    // instead of cold-promoting and rasterizing on Frame 1. Cleared immediately on tap/scroll/cancel.
+    // Prime pull layers on eligible `pointerdown` (after geometry reads above) so fast or synthetic
+    // pulls crossing `TOUCH_AXIS_LOCK_PX` on the first `pointermove` drive already-promoted layers
+    // (see docs/hero.md#input). Cleared immediately on tap, scroll, or pre-drag cancel.
     candidatePrimed = true;
     onCandidate?.(true);
   }

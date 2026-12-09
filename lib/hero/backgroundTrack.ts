@@ -48,8 +48,8 @@ export function untrackHeroBackgroundAnimation(element: HTMLElement, animation: 
 /**
  * Frames to wait past `gallery-idle` before dropping `will-change: transform` on
  * `[data-image-detail-background-visual]` (matching `coverGallery`'s settle window).
- * Keeps Blink's 1,168-element stacking-context/containing-block restyle off settle frames
- * while still releasing GPU layer memory cleanly once the gallery is idle.
+ * Keeps stacking-context restyles off settle frames while releasing GPU layer memory once idle
+ * (`docs/hero.md#rendering-constraints`).
  */
 const BACKGROUND_WILL_CHANGE_DEFER_FRAMES = 4;
 const BACKGROUND_WILL_CHANGE_IDLE_TIMEOUT_MS = 150;
@@ -58,7 +58,7 @@ const BACKGROUND_WILL_CHANGE_IDLE_TIMEOUT_MS = 150;
 const pendingWillChangeReleases = new WeakMap<HTMLElement, () => void>();
 
 export type ClearHeroBackgroundOptions = {
-  /** Retain `will-change: transform` across `detail-idle` so Open settle avoids a 1,168el restyle and Close F1 stays pre-promoted. */
+  /** Retain `will-change: transform` across `detail-idle` so settle avoids a stacking-context restyle and closing launches stay pre-promoted. */
   keepWillChange?: boolean;
   /** Release `will-change: transform` after 4 settle frames + idle slice past `gallery-idle`. */
   deferWillChangeRelease?: boolean;
@@ -203,7 +203,7 @@ export function clearInactiveHeroBackground(element: HTMLElement | null, options
 
 /**
  * Refresh a retained idle background visual's `transform-origin` only while it is untransformed
- * and the gallery viewport centre has drifted, avoiding a Close Frame 1 style write.
+ * and the gallery viewport centre has drifted, avoiding a style write at close launch.
  */
 export function syncIdleHeroBackgroundOrigin(element: HTMLElement | null, pivot: number): void {
   if (!element || backgroundOwners.has(element) || element.style.transform) return;

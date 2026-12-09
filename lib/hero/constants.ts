@@ -5,6 +5,8 @@ import type { HeroProgressModel } from './progress';
 import type { SpringResponse } from './spring';
 import type { HeroDirection } from './types';
 
+export { MEDIA } from '@/lib/constants';
+
 // ---------------------------------------------------------------------------
 // DOM contracts
 // ---------------------------------------------------------------------------

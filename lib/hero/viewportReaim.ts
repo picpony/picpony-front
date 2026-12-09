@@ -85,7 +85,7 @@ export function measureViewportDestination(
   };
 }
 
-export function applyViewportMeasurement(
+function applyViewportMeasurement(
   ctx: HeroControllerContext,
   session: HeroSession,
   measurement: ViewportMeasurement | null,

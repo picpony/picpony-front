@@ -116,7 +116,7 @@ export type HeroPullOptions = {
  * `.image-detail-overlay-scroll` on the Stage, while `[data-image-detail-surface]` stays
  * stationary and fades behind it.
  */
-export function resolveHeroPullTarget(surface: HTMLElement): HTMLElement | null {
+function resolveHeroPullTarget(surface: HTMLElement): HTMLElement | null {
   const scroller = surface.querySelector<HTMLElement>('.image-detail-overlay-scroll');
   if (scroller) {
     return scroller.closest<HTMLElement>('.os-detail-slot') ?? scroller;

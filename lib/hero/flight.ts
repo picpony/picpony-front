@@ -273,7 +273,7 @@ export function evaluateLeg(leg: HeroLeg, time: number): HeroPose {
 const RETURN_CORNER_SWITCH_RATIO = 0.18;
 /** Skip the mid-flight corner switch when takeoff local radius already lands within 1.5px on both axes. */
 const RETURN_CORNER_SKIP_EPSILON_PX = 1.5;
-/** Prefer circular local radius (`rx === ry`) up to 15% aspect mismatch to keep Skia on its zero-RenderPass shader mask. */
+/** Prefer a circular local radius (`rx === ry`) up to 15% aspect mismatch to stay on the compositor's fast rounded-rect mask. */
 const RETURN_CORNER_CIRCULAR_ASPECT_TOLERANCE = 0.15;
 
 export type FlightClipSwitch = {
@@ -285,8 +285,6 @@ export type FlightClipSwitch = {
 
 export type FlightKeyframes = {
   flyer: Keyframe[];
-  clip: Keyframe[];
-  clipDuration: number;
   clipStaticRadius: string;
   clipSwitch: FlightClipSwitch | null;
   image: Keyframe[];
@@ -308,10 +306,11 @@ function resolveStaticFlightClipRadius(flight: HeroFlight, fallbackRadius = 0): 
 /**
  * Local-space landing `border-radius` for a return (`back`) leg so `flight.clip` lands at the
  * card's exact screen corner radius (`toRadius`). Uses a circular radius (`rx === ry`) whenever
- * `|endSx - endSy| / max(endSx, endSy) <= 0.15` so Adreno/Viz keeps its zero-RenderPass shader
- * mask, and switches to exact elliptical `rx / ry` only for strongly cropped thumbnails.
+ * `|endSx - endSy| / max(endSx, endSy) <= 0.15` to stay on the fast rounded-rect mask path, and
+ * falls back to exact elliptical `rx / ry` only for strongly cropped thumbnails (see
+ * `docs/hero.md#track-construction`).
  */
-export function resolveReturnLandingClipRadius(base: HeroRect, to: HeroRect, toRadius: number): string {
+function resolveReturnLandingClipRadius(base: HeroRect, to: HeroRect, toRadius: number): string {
   if (!(toRadius > 0)) return '0px';
   if (!(base.width > 0) || !(base.height > 0) || !(to.width > 0) || !(to.height > 0)) {
     return `${toRadius}px`;
@@ -331,7 +330,7 @@ export function resolveReturnLandingClipRadius(base: HeroRect, to: HeroRect, toR
  * Resolve the single peak-velocity mid-flight `borderRadius` switch for return (`back`) legs.
  * Returns `null` on forward legs or when the takeoff local radius already lands within 1.5px.
  */
-export function resolveReturnClipSwitch(flight: HeroFlight, leg: HeroLeg): FlightClipSwitch | null {
+function resolveReturnClipSwitch(flight: HeroFlight, leg: HeroLeg): FlightClipSwitch | null {
   if (leg.direction !== 'back') return null;
   const { base } = flight;
   const { to, fromRadius, toRadius, duration } = leg;
@@ -394,8 +393,6 @@ export function buildFlightKeyframes(flight: HeroFlight, leg: HeroLeg): FlightKe
 
   return {
     flyer,
-    clip: [],
-    clipDuration: 0,
     clipStaticRadius,
     clipSwitch: resolveReturnClipSwitch(flight, leg),
     image,

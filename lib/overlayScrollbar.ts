@@ -631,8 +631,9 @@ export function mountSlottedScrollbar(
     cancelMotionWait = subscribeMotionSettle(viewport, isTransitionBusy, () => {
       cancelMotionWait = null;
       if (disposed) return;
-      if (pendingAttach && !instance) scheduleIdleResume();
-      else if (pendingSync || pendingOptions) scheduleIdleResume();
+      if ((pendingAttach && !instance) || pendingSync || pendingOptions) {
+        scheduleIdleResume();
+      }
     });
   };
 

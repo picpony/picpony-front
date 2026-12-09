@@ -10,11 +10,14 @@ import {
   type DomLease,
 } from './dom';
 
+import type { HeroPullSurface } from './pull';
+import type { HeroScrollPlane } from './plane';
+import type { HeroRouteRegistration } from './types';
+
 /**
  * Concrete descendants inside a detail overlay that restore `pointer-events: auto` over an
  * inherited `pointer-events: none` (`app/globals.css`, `DetailImage.tsx`, `DetailBack.tsx`).
- * Leasing `pointerEvents: 'none'` directly on these few nodes on Close Frame 2 lets CSS remove
- * `[data-image-hero-leaving] :is(...)`, eliminating full-subtree `UpdateLayoutTree` (~150 nodes).
+ * Leasing `pointerEvents: 'none'` directly on these nodes lets CSS avoid a descendant selector.
  */
 const LEAVING_POINTER_OVERRIDE_SELECTOR = '.pointer-events-auto, .image-detail-back, .image-detail-final';
 /**
@@ -22,9 +25,6 @@ const LEAVING_POINTER_OVERRIDE_SELECTOR = '.pointer-events-auto, .image-detail-b
  * `pointer-events: none` leases on `route.overlay` (covers paused-animation tests or slow closes).
  */
 const SHIELD_FALLBACK_RELEASE_MS = 360;
-import type { HeroPullSurface } from './pull';
-import type { HeroScrollPlane } from './plane';
-import type { HeroRouteRegistration } from './types';
 
 /**
  * A target seal follows `route.target` as the detail media remounts (preview →
@@ -292,15 +292,13 @@ export class HeroRouteRegistry {
     };
     const applyInert = () => {
       if (released || lock || route.interaction !== interaction) return;
-      /* A close's leaving route never toggles `inert` or inherited `pointer-events: none` on
-         `route.overlay` on Close Frame 2: Blink falls off its independent-inherited fast path on
-         every descendant with `::before` (`.state-layer`) or `@3xl:` container queries (traced at
-         233–832 elements / 4.6–12.4ms on mobile). Instead, blur active focus inside the leaving
-         route, cut accessibility with `aria-hidden="true"`, disable `floatingBack`, and keep the
-         gallery-anchored close-shield covering the leaving route through the ~308ms flight (native
-         wheel/touch scrolls `#app-main`, card taps replay via `watchShieldTap`). A bounded
-         fallback timer still falls back to direct `pointer-events: none` leases if a close stays
-         paused or outlives its flight. */
+      /* A close's leaving route avoids toggling `inert` or inherited `pointer-events: none` on
+         `route.overlay` mid-flight so the overlay subtree is not restyled while animating. Instead,
+         blur active focus inside the leaving route, cut accessibility with `aria-hidden="true"`,
+         disable `floatingBack`, and keep the gallery-anchored close-shield covering the leaving
+         route through the flight (native wheel/touch scrolls `#app-main`, card taps replay via
+         `watchShieldTap`). A bounded fallback timer still falls back to direct `pointer-events:
+         none` leases if a close stays paused or outlives its flight (docs/hero.md#closing-and-pull). */
       const light = deferInert;
       if (light) {
         const active = typeof document !== 'undefined' ? document.activeElement : null;
@@ -343,7 +341,7 @@ export class HeroRouteRegistry {
       shield.setAttribute('aria-hidden', 'true');
       // Keep the first gesture in the gallery's native scroll space while mounting inside the
       // out-of-flow `.image-hero-gallery-anchor` so adding/removing the shield never mutates
-      // `#app-main`'s child list or forces gallery layout on Close Frame 1 / Frame 2. A fixed
+      // `#app-main`'s child list or forces gallery layout during the return flight. A fixed
       // shield on body latched touch to the non-scrolling document; removing it cannot retarget
       // that gesture. The full, premeasured scroll range keeps controls covered as the gallery
       // moves. See docs/hero.md#closing-and-pull.
@@ -403,8 +401,8 @@ export class HeroRouteRegistry {
 /**
  * Light seal for newly mounted opening routes: hides via `visibility: hidden` (which also removes
  * descendants from tab order), blocks pointer input, sets `aria-hidden="true"`, and blurs any
- * focus without ever setting `inert=""` (avoiding the 120-element `UpdateLayoutTree` restyle when
- * `opening.handoff` reveals the route).
+ * focus without setting `inert=""`, avoiding an `inert` subtree restyle at reveal
+ * (`docs/hero.md#opening`).
  */
 function leaseHeroRouteSealedLight(route: HeroRoute): DomLease {
   const active = typeof document !== 'undefined' ? document.activeElement : null;
@@ -422,9 +420,9 @@ function leaseHeroRouteSealedLight(route: HeroRoute): DomLease {
 }
 
 /**
- * Deferred variant of `leaseHeroRouteSealed` for reversal/close frame 1: hides, blocks pointer
- * input, removes from accessibility/tab order, and blurs focus immediately without forcing an
- * `inert` subtree recalc (300–780 nodes) before the reversed flight's first frame presents.
+ * Deferred variant of `leaseHeroRouteSealed` for reversal/close launch: hides, blocks pointer
+ * input, removes from accessibility/tab order, and blurs focus immediately while deferring `inert`
+ * past the first presented frame so the subtree is not restyled ahead of takeoff.
  */
 function leaseHeroRouteSealedDeferred(route: HeroRoute): DomLease {
   const baseLease = leaseHeroRouteSealedLight(route);
@@ -468,7 +466,6 @@ const SHIELD_TAP_SLOP_PX = 10;
 
 type ShieldTapWatcher = {
   releaseIfIdle: () => void;
-  stop: () => void;
 };
 
 /**
@@ -541,6 +538,5 @@ function watchShieldTap(shield: HTMLElement, onTap: (x: number, y: number) => vo
       shield.removeEventListener('pointerdown', onDown);
       if (!start) stop();
     },
-    stop,
   };
 }

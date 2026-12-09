@@ -644,9 +644,8 @@ async function beginClosing(
       container: { card: to, cardRadius, host },
       // A swipe-down keeps the finger's content pose inside the returning window.
       choreography,
-      // Defer `ScrollTimeline` window-scroll follow until `exposeGallery` (Frame 2) or first
-      // gallery scroll so Close Frame 1 avoids a second Blink lifecycle pass and full-scroller
-      // layer promotion while the close-shield still covers the gallery.
+      // Keep `ScrollTimeline` window-scroll follow strictly lazy until the gallery scroller actually
+      // scrolls during `closing.flight` (see `docs/hero.md#closing-and-pull`).
       deferWindowScroll: true,
       speed: releaseSpeedAlong(session.intent.releaseVelocity, from, to),
     });
@@ -735,7 +734,7 @@ async function finishClosing(ctx: HeroControllerContext, session: ClosingSession
 
     // Seal before cancelling the window, so the route cannot flash its resting full-page pose.
     // Defer releasing `will-change: transform` on the gallery background past `gallery-idle`
-    // settle frames so Blink's 1,168-element stacking-context restyle stays off Close settle.
+    // settle frames to keep stacking-context restyles off close settle (`docs/hero.md#rendering-constraints`).
     ctx.teardownSession(session, {
       sealRoute: session.owner,
       resetPull: true,
@@ -988,7 +987,7 @@ function ensureRetirement(ctx: HeroControllerContext, session: ClosingSession) {
   return session.retirement;
 }
 
-export function finishRetiring(ctx: HeroControllerContext, session: HeroSession) {
+function finishRetiring(ctx: HeroControllerContext, session: HeroSession) {
   ctx.teardownSession(session, { clearBackground: false });
   if (ctx.retiring === session) ctx.retiring = null;
 }

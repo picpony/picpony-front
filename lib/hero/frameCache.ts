@@ -287,14 +287,14 @@ export function captureHeroFrame(media: VisualMedia | null, originalWidth?: numb
  *   capture of `media` would have been — never above the viewport × DPR cap.
  * - Only upward: a source with no more pixels than the canvas already holds is ignored, so a final
  *   smaller than the card's capture (a tiny original) never downgrades the flyer.
- * - Drawn into a scratch canvas first: assigning `width` clears the live canvas, and a
- *   `drawImage` that throws after that would leave the flyer blank. The second blit is
- *   canvas-to-canvas, a GPU copy.
+ * - Decoded `HTMLImageElement` sources blit directly into the live canvas in one pass;
+ *   `HTMLVideoElement` sources stage through a scratch canvas first so a mid-seek `drawImage`
+ *   error never leaves the resized live canvas blank.
  * - When the canvas is the primary of a cached non-volatile asset, prior cache keys (such as the
  *   card thumbnail URL) stay aliased alongside `media`'s upgraded key — deduplicated in LRU
- *   accounting and exposed through live `FrameAsset` getters — so both Close Frame 1 and repeat
- *   opens reuse the warm GPU texture without double-counting pixels. Volatile upgrades clear all
- *   aliases via `deleteHeroFrameAsset`.
+ *   accounting and exposed through live `FrameAsset` getters — so both return launches and repeat
+ *   opens reuse the warm canvas without double-counting pixels (see `docs/hero.md#sharpness`).
+ *   Volatile upgrades clear all aliases via `deleteHeroFrameAsset`.
  */
 export function repaintHeroFrame(canvas: HTMLCanvasElement, media: VisualMedia): boolean {
   const capture = getHeroFrameCapture(media);
@@ -354,8 +354,8 @@ export function repaintHeroFrame(canvas: HTMLCanvasElement, media: VisualMedia):
       deleteHeroFrameAsset(owner);
     } else {
       // Keep prior keys (e.g. the card thumbnail URL) aliased to the upgraded canvas alongside
-      // `media`'s key so both Close Frame 1 and repeat opens hit the warm canvas without
-      // double-counting pixels or triggering a synchronous `FinalizeFrame` upload.
+      // `media`'s key so return launches and repeat opens hit the warm cache without double-counting
+      // pixels or re-uploading on launch (`docs/hero.md#sharpness`).
       assetSourceUpdaters.get(owner)?.(capture.source);
       const nextKey = getHeroFrameCacheKey(capture);
       heroFrameCache.delete(nextKey);
@@ -404,7 +404,7 @@ export function warmImageHeroFrame(source: HTMLElement | null, { immediate = fal
   let secondFrame = 0;
 
   const clearScheduled = () => {
-    if (idleId) window.cancelIdleCallback(idleId);
+    if (idleId && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId);
     if (timerId) window.clearTimeout(timerId);
     if (firstFrame) cancelAnimationFrame(firstFrame);
     if (secondFrame) cancelAnimationFrame(secondFrame);
@@ -486,10 +486,10 @@ const DETAIL_FINAL_WARM_FRAMES = 4;
 
 /**
  * Warm a settled detail route's final `<img>` into `heroFrameCache` during a post-`detail-idle`
- * idle slice (strictly after the settle tail frames) so Close Frame 1 hits warm cache even when
- * mid-flight `repaintHeroFrame` did not run (e.g. small originals or post-handoff final loads).
- * When `repaintHeroFrame` already re-keyed the upgraded canvas, `captureHeroFrame` hits the LRU
- * in O(1) with zero extra allocation or GPU upload.
+ * idle slice (after the settle frames) so return launches hit warm cache even when mid-flight
+ * `repaintHeroFrame` did not run (e.g. small originals or post-handoff final loads). When
+ * `repaintHeroFrame` already re-keyed the upgraded canvas, `captureHeroFrame` hits the LRU in
+ * O(1) with zero extra allocation (`docs/hero.md#sharpness`).
  */
 export function warmHeroDetailFinalFrame(target: HTMLElement | null, isStillActive: () => boolean = () => true) {
   if (!target || typeof window === 'undefined') return () => {};

@@ -28,8 +28,8 @@ const LIVE = 'data-gallery-live';
 const RELEASE_CHUNK = 4;
 /**
  * Frames to wait past `detail-idle` / `gallery-idle` before mutating `data-gallery-covered`
- * (`content-visibility: auto`). Keeps the 50-card DisplayLock + DrawGL spike cleanly off the
- * settle frames while staying well under browser-test idle waits (`covered_release` 150ms).
+ * (`content-visibility: auto`), keeping off-screen content transitions off settle frames
+ * (`docs/hero.md#closing-and-pull`).
  */
 const SETTLE_DEFER_FRAMES = 4;
 /** Ceiling on post-`detail-idle` cover deferral if rAF is throttled in a background/headless tab. */
@@ -143,8 +143,7 @@ function schedulePostSettleCover(main: HTMLElement, requireDetailIdle: boolean) 
  * A detail covers the gallery: skip what is off screen (idempotent).
  *
  * Defers applying `data-gallery-covered` out of opening flights and past the `detail-idle`
- * settle tail so adding `content-visibility: auto` never triggers DisplayLock invalidations or
- * masonry-item repaints during flight or handoff frames.
+ * settle frames so `content-visibility: auto` transitions stay off flight and handoff frames.
  */
 export function coverGallery(main: HTMLElement) {
   if (main.hasAttribute(COVERED)) {

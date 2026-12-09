@@ -54,7 +54,7 @@ import {
 } from './sessionTypes';
 import type { HeroOpenIntent, HeroStageNodes, ImageHeroStageState } from './types';
 
-export function bindOpeningDismiss(ctx: HeroControllerContext, session: OpeningSession, stage: HeroStageNodes) {
+function bindOpeningDismiss(ctx: HeroControllerContext, session: OpeningSession, stage: HeroStageNodes) {
   if (!isDetailMobilePullDismissEnabled()) return;
   const pull = new HeroPullSurface(
     { overlay: stage.overlay, floatingBack: stage.floatingBack },
@@ -140,7 +140,7 @@ export function bindOpeningPullRecognizer(
   });
 }
 
-export function bindOpeningScroll(ctx: HeroControllerContext, session: OpeningSession, stage: HeroStageNodes) {
+function bindOpeningScroll(ctx: HeroControllerContext, session: OpeningSession, stage: HeroStageNodes) {
   const continuity = session.scrollContinuity ?? new HeroScrollContinuity(stage.scroller);
   continuity.replacePeers(stage.scroller);
   session.scrollContinuity = continuity;
@@ -529,7 +529,7 @@ export function launchFlight(
   scheduleOpeningBindings(ctx, session, stage, motion);
 }
 
-export function scheduleOpeningBindings(
+function scheduleOpeningBindings(
   ctx: HeroControllerContext,
   session: OpeningSession,
   stage: HeroStageNodes,
@@ -1070,8 +1070,8 @@ export function completeOpeningHandoff(ctx: HeroControllerContext, session: Open
   const settledRoute = session.handoffRoute;
   session.handoffRoute = null;
   if (ctx.stage?.sessionId === session.id) setStageReady(ctx.stage.nodes, false);
-  // Keep `will-change: transform` on `[data-image-detail-background-visual]` across `detail-idle`
-  // so Open settle avoids Blink's 1,168el stacking-context restyle and Close F1 stays pre-promoted.
+  // Retain `will-change: transform` on `[data-image-detail-background-visual]` across `detail-idle`
+  // so settle avoids a stacking-context restyle and closing stays pre-promoted (docs/hero.md#rendering-constraints).
   session.motion?.dispose({ keepBackgroundWillChange: true });
   session.motion = null;
   session.visual.dispose();
@@ -1406,24 +1406,14 @@ export async function returnToBackground(
       // Never claimed B: collapse the superseded detail's remaining ladder to the gallery.
       onBackground = await imageHeroHistory.ensureBackground(session.collapseRecord, current);
       if (onBackground) imageHeroHistory.forget(session.collapseRecord);
-    } else if (navigationHandled && session.provisionalClaimed) {
-      // The browser moved us; collapse whatever ladder we managed to build.
+    } else if (session.provisionalClaimed) {
+      // Collapse whatever ladder or provisional barrier we claimed back to the gallery.
       onBackground = await imageHeroHistory.ensureBackground(session.record, current);
     } else if (!navigationHandled && session.routeNavigationStarted) {
-      // We moved ourselves and must undo it.
-      onBackground =
-        session.historyRestore || session.provisionalClaimed
-          ? await imageHeroHistory.ensureBackground(session.record, current)
-          : await imageHeroHistory.returnUnmarkedToBackground(
-              session.intent.background!,
-              session.record.token,
-              current,
-            );
-    } else if (!navigationHandled && session.provisionalClaimed) {
-      // Reversed before its deferred push (`runOpening`): only the barrier to take down.
-      onBackground = await imageHeroHistory.ensureBackground(session.record, current);
-    } else if (session.provisionalClaimed && imageHeroHistory.overshotBackground?.(session.record)) {
-      onBackground = await imageHeroHistory.ensureBackground(session.record, current);
+      // We moved ourselves without a provisional barrier and must undo it.
+      onBackground = session.historyRestore
+        ? await imageHeroHistory.ensureBackground(session.record, current)
+        : await imageHeroHistory.returnUnmarkedToBackground(session.intent.background!, session.record.token, current);
     }
   }
   return onBackground;

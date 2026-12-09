@@ -388,8 +388,8 @@ export class HeroController implements HeroControllerContext {
     const foreground = this.foreground;
     if (foreground) {
       // During an opening, `handoffOpening` reveals the newly mounted route once paintable
-      // (or unmounts it on reversal): omit `inert` completely so neither the deferred timer
-      // nor `opening.handoff`'s reveal triggers a 120-element `UpdateLayoutTree`.
+      // (or unmounts it on reversal): omit `inert` so revealing the route avoids an `inert`
+      // subtree restyle (`docs/hero.md#opening`).
       this.routes.seal(route, foreground.owner, { omitInert: foreground.kind === 'opening' });
     } else if (this.runtime.phase === 'detail-idle') {
       const activeId = this.runtime.imageId;

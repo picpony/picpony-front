@@ -1,4 +1,4 @@
-/** Deterministic regressions for C1 idle close plan, C2 concurrent ensureBackground restore, and C3 close F1 trims. */
+/** Deterministic regressions for idle return close-plan caching, gallery-collapse history propagation, and close-flight DOM/style trims. */
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
@@ -670,7 +670,7 @@ function createNextHistoryHarness({ useMessageChannel = true, patchedReplaceStat
         setHistoryLayerGate() {},
         settleHistoryLayers: async () => {},
       },
-      '@/lib/utils': { randomId: () => 'c2-test' },
+      '@/lib/utils': { randomId: () => 'hero-history-test' },
     },
     { window: windowObj, MessageChannel: useMessageChannel ? FakeMessageChannel : undefined },
   );
@@ -720,7 +720,7 @@ function createNextHistoryHarness({ useMessageChannel = true, patchedReplaceStat
   };
 }
 
-test('C1 caches idle return close plan after 4 rAFs + idle with zero live DOM/animate writes and skips geometry reads on hit', async () => {
+test('caches idle return close plan after 4 rAFs + idle with zero live DOM/animate writes and skips geometry reads on hit', async () => {
   const h = createClosePlanHarness();
   h.resetCounts();
 
@@ -763,7 +763,7 @@ test('C1 caches idle return close plan after 4 rAFs + idle with zero live DOM/an
   assert.equal(getEventListeners(h.windowObj, 'resize').length, 0);
   assert.equal(getEventListeners(h.visualViewport, 'resize').length, 0);
 
-  // C3(c): concrete zoom, step-arrow and scrollbar elements receive inline hide leases during close.
+  // Concrete zoom, step-arrow and scrollbar elements receive inline hide leases during close.
   assert.equal(h.zoomBtn.style.opacity, '0');
   assert.equal(h.zoomBtn.style.transition, 'none');
   assert.equal(h.stepArrow.style.opacity, '0');
@@ -780,7 +780,7 @@ test('C1 caches idle return close plan after 4 rAFs + idle with zero live DOM/an
   assert.equal(h.detailScrollbar.style.transition, '');
 });
 
-test('C1 invalidates the cached close plan across scroll, resize, motion change, route/record change, disconnect, pullActive, and destroy', () => {
+test('invalidates the cached close plan across scroll, resize, motion change, route/record change, disconnect, pullActive, and destroy', () => {
   const cases = [
     ['route scroller scroll', (h) => h.overlayScroller.dispatchEvent(new Event('scroll'))],
     ['gallery scroller scroll', (h) => h.appMain.dispatchEvent(new Event('scroll'))],
@@ -840,7 +840,7 @@ test('C1 invalidates the cached close plan across scroll, resize, motion change,
   back.controller.destroy();
 });
 
-test('C1 cold path deduplicates gallery scroll plane and ancestor-untransformed landing rect reads', () => {
+test('cold close path deduplicates gallery scroll plane and ancestor-untransformed landing rect reads', () => {
   const h = createClosePlanHarness();
   h.resetCounts();
   void h.controller.requestClose({ imageId: 42, navigation: h.nav, cause: 'escape' });
@@ -852,7 +852,7 @@ test('C1 cold path deduplicates gallery scroll plane and ancestor-untransformed 
   h.controller.destroy();
 });
 
-test('C1 dismiss cause bypasses the warm container close plan and falls back to live calculation', () => {
+test('dismiss cause bypasses the warm container close plan and falls back to live calculation', () => {
   const h = createClosePlanHarness({ pullActive: false });
   h.clock.warmToIdle();
   h.resetCounts();
@@ -870,7 +870,7 @@ test('C1 dismiss cause bypasses the warm container close plan and falls back to 
   h.controller.destroy();
 });
 
-test('C1 HeroMotion reuses precomputed flight and container keyframes once without rebuilding them', () => {
+test('HeroMotion reuses precomputed flight and container keyframes once without rebuilding them', () => {
   let flightKeyframesBuilt = 0;
   let containerKeyframesBuilt = 0;
   let legsBuilt = 0;
@@ -1031,7 +1031,7 @@ test('ensureBackground landing popstate propagates to bubble listeners so RouteS
   assert.equal(h.entries.length, 4, 'preserves forward stack for forward-replay');
 });
 
-test('C3 omits dead data-image-hero-closing on #app-main, retains background transformOrigin when keepWillChange is set, and canonicalizes leased transition cleanup', () => {
+test('closing.flight omits dead data-image-hero-closing on #app-main, retains background transformOrigin when keepWillChange is set, and canonicalizes leased transition cleanup', () => {
   // (a) closing.flight writes data-image-hero-closing strictly on .os-slot-page.
   const h = createClosePlanHarness();
   const closingSession = { id: 9, kind: 'closing', snapshot: h.getRecord().snapshot };

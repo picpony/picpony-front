@@ -1,5 +1,5 @@
 /**
- * Deterministic regressions for mobile opening swipe-back double-back / overshoot (FM-1..FM-8)
+ * Deterministic regressions for mobile opening swipe-back double-back and overshoot recovery
  * across both Navigation API (Chrome 109+) and non-Navigation-API (Firefox 115 / Safari 16.4)
  * browsers, always anchored above a preceding `[0: /prev]` history entry (`index >= 1`).
  */
@@ -96,25 +96,54 @@ function createHistorySuite({
     return Boolean(task);
   };
 
+  const hasZeroTimers = () => {
+    for (const entry of timers.values()) {
+      if (entry.delay <= 0) return true;
+    }
+    return false;
+  };
+
+  const flushZeroTimers = () => {
+    for (const [id, entry] of [...timers.entries()]) {
+      if (entry.delay > 0) continue;
+      if (entry.handle) clearTimeout(entry.handle);
+      timers.delete(id);
+      entry.cb();
+    }
+  };
+
+  const settleQueue = async (maxRounds = 16) => {
+    for (let i = 0; i < maxRounds; i += 1) {
+      drainIpc();
+      flushZeroTimers();
+      await flushMicrotasks();
+      if (ipcQueue.length === 0 && !hasZeroTimers()) break;
+    }
+  };
+
   const window = {
     location: new URL(entries[index].href),
     setTimeout(cb, delay = 0) {
       const id = nextTimer++;
-      const handle = setTimeout(() => {
-        timers.delete(id);
-        cb();
-      }, delay);
+      const handle =
+        manualQueue && delay <= 0
+          ? null
+          : setTimeout(() => {
+              timers.delete(id);
+              cb();
+            }, delay);
       timers.set(id, { handle, cb, delay });
       return id;
     },
     clearTimeout(id) {
       const entry = timers.get(id);
       if (entry) {
-        clearTimeout(entry.handle);
+        if (entry.handle) clearTimeout(entry.handle);
         timers.delete(id);
       }
     },
-    requestAnimationFrame: (cb) => setTimeout(cb, 0),
+    requestAnimationFrame: (cb) => window.setTimeout(cb, 0),
+    cancelAnimationFrame: (id) => window.clearTimeout(id),
     addEventListener(type, listener, options) {
       let set = winListeners.get(type);
       if (!set) {
@@ -270,7 +299,9 @@ function createHistorySuite({
   history.initialize((nav) => navigations.push(nav));
 
   const cleanup = () => {
-    for (const entry of timers.values()) clearTimeout(entry.handle);
+    for (const entry of timers.values()) {
+      if (entry.handle) clearTimeout(entry.handle);
+    }
     timers.clear();
   };
 
@@ -287,6 +318,8 @@ function createHistorySuite({
     ipcQueue,
     drainIpc,
     stepOneIpc,
+    flushZeroTimers,
+    settleQueue,
     cleanup,
     getIndex: () => index,
     getMinIndexSeen: () => minIndexSeen,
@@ -322,7 +355,8 @@ function makeRecord(history, id, sessionId = id) {
 async function waitSettle(promise, suite) {
   for (let i = 0; i < 40; i += 1) {
     suite.drainIpc();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    suite.flushZeroTimers();
+    await flushMicrotasks();
     let done = false;
     let value;
     await Promise.race([
@@ -406,7 +440,7 @@ test('Navigation API: overshoot (including same-URL [0: /user/1] behind [1: /use
 
     // Overshoot past [1: gallery] onto [0].
     s.window.history.go(-2);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await s.settleQueue();
     assert.equal(s.getIndex(), 0);
     assert.equal(s.history.isAtRecordBackground(record), false, 'same-URL [0] must NOT pass as [1]');
     assert.equal(s.history.findBackgroundEntry(record)?.delta, 1);
@@ -420,7 +454,7 @@ test('Navigation API: overshoot (including same-URL [0: /user/1] behind [1: /use
 
     // Multi-entry overshoot recovered atomically by recoverSkippedBackground.
     s.window.history.go(-1);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await s.settleQueue();
     assert.equal(s.getIndex(), 0);
     assert.equal(s.history.overshotBackground(record), true);
     assert.equal(await s.history.recoverSkippedBackground(record), true);
@@ -447,7 +481,7 @@ test('Navigation API: collapseToProvisional swaps [2] in place without exposing 
       assert.equal(s.history.install(recordA), true);
       if (fromRole === 'base') {
         s.window.history.back();
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await s.settleQueue();
       }
     }
 
@@ -471,7 +505,7 @@ test('Navigation API: collapseToProvisional swaps [2] in place without exposing 
 
     // A single user Back during B's opening pops [2] -> [1: gallery] cleanly.
     s.window.history.back();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await s.settleQueue();
     assert.equal(s.getIndex(), 1);
     assert.equal(s.getKey(), bgKey);
     assert.equal(s.history.isAtRecordBackground(recordB), true);
@@ -561,7 +595,7 @@ test('Navigation API: aborted traverseTo settles cleanly without unhandled rejec
 // Part B: Non-Navigation-API Fallback (Firefox 115 ESR / Safari 16.4)
 // ===========================================================================
 
-test('Non-Nav-API: same-URL Next.js replaceState preserves __picponyImageHero while cross-URL does not (Pillar 2)', (t) => {
+test('Non-Nav-API: same-URL Next.js replaceState preserves __picponyImageHero while cross-URL does not', (t) => {
   const s = createHistorySuite({ withNavigationApi: false, useRealHistoryLayers: true });
   t.after(s.cleanup);
 
@@ -593,7 +627,7 @@ test('Non-Nav-API: same-URL Next.js replaceState preserves __picponyImageHero wh
   assert.equal(s.history.currentMarker(), null, 'cross-URL replace drops the Hero marker');
 });
 
-test('Non-Nav-API: stale observeRoute without popstate (FM-2) causes 0 traversals in ensureBackground', async (t) => {
+test('Non-Nav-API: stale observeRoute without popstate causes 0 traversals in ensureBackground', async (t) => {
   const s = createHistorySuite({ withNavigationApi: false });
   t.after(s.cleanup);
 
@@ -612,7 +646,7 @@ test('Non-Nav-API: stale observeRoute without popstate (FM-2) causes 0 traversal
   assert.equal(s.getIndex(), 1);
 });
 
-test('Non-Nav-API: stale position === provisional never overwrites [1: gallery] in claim() (FM-8)', (t) => {
+test('Non-Nav-API: stale position === provisional never overwrites [1: gallery] in claim()', (t) => {
   const s = createHistorySuite({ withNavigationApi: false });
   t.after(s.cleanup);
 
@@ -630,7 +664,7 @@ test('Non-Nav-API: stale position === provisional never overwrites [1: gallery] 
   assert.equal(s.history.currentMarker()?.token, record2.token);
 });
 
-test('Non-Nav-API: claim() during active historyLayers traversal returns false without enqueueing into held[] (FM-7)', async (t) => {
+test('Non-Nav-API: claim() during active historyLayers traversal returns false without enqueueing into held[]', async (t) => {
   const s = createHistorySuite({ withNavigationApi: false, useRealHistoryLayers: true, manualQueue: true });
   t.after(s.cleanup);
 
@@ -709,6 +743,7 @@ function createOpeningFlowHarness({ withNavigationApi = true, sameUrlPreceding =
     ],
     initialIndex: 1,
     useRealHistoryLayers: true,
+    manualQueue: true,
   });
 
   const pushed = [];
@@ -749,8 +784,8 @@ function createOpeningFlowHarness({ withNavigationApi = true, sameUrlPreceding =
     window: suite.window,
     document: suite.document,
     performance: { now: () => Date.now() },
-    requestAnimationFrame: (cb) => setTimeout(cb, 0),
-    cancelAnimationFrame: (id) => clearTimeout(id),
+    requestAnimationFrame: (cb) => suite.window.setTimeout(cb, 0),
+    cancelAnimationFrame: (id) => suite.window.clearTimeout(id),
     MessageChannel: undefined,
   };
 
@@ -987,6 +1022,7 @@ function createOpeningFlowHarness({ withNavigationApi = true, sameUrlPreceding =
     replaced,
     reversed,
     makeIntent,
+    settle: () => suite.settleQueue(),
     resolveLanded: () => resolveLanded?.(),
     resolveReverse: () => resolveReverse?.(),
   };
@@ -1002,33 +1038,33 @@ for (const mode of [
     t.after(h.suite.cleanup);
     const bgKey = h.suite.getKey(1);
 
-    // Open card -> synchronous claim pushes [2: provisional], router.push deferred (Option B).
+    // Open card -> synchronous claim pushes [2: provisional], router.push deferred until opening.landed.
     h.ctx.startOpening(h.makeIntent(3000));
     assert.equal(h.suite.getIndex(), 2);
-    assert.deepEqual(h.pushed, [], 'Option B: router.push deferred off opening.flight');
+    assert.deepEqual(h.pushed, [], 'router.push deferred until opening.landed');
 
     // Back #1 during opening.flight pops [2] -> [1] and starts reversing.
     h.suite.window.history.back();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await h.settle();
     assert.equal(h.suite.getIndex(), 1);
     assert.equal(h.ctx.foreground?.reversing, true);
 
     // Back #2 during reversing pops [1] -> [0] (overshoot!). Must be recovered forward onto [1]!
     h.suite.window.history.back();
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await h.settle();
     assert.equal(h.suite.getIndex(), 1, 'Back #2 overshoot recovered forward onto [1]');
     assert.equal(h.suite.getKey(), bgKey);
     assert.equal(h.ctx.foreground?.reversing, true, 'still reversing until animation completes');
 
     // Back #3 during the SAME reversing flight pops [1] -> [0] again — must ALSO recover to [1]!
     h.suite.window.history.back();
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await h.settle();
     assert.equal(h.suite.getIndex(), 1, 'Back #3 overshoot also recovered forward onto [1]');
     assert.equal(h.suite.getKey(), bgKey);
 
     // Now the reversing animation lands -> settles cleanly to gallery-idle at exact [1: bgKey].
     h.resolveReverse();
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await h.settle();
     assert.equal(h.suite.getIndex(), 1);
     assert.equal(h.suite.getKey(), bgKey);
     assert.equal(h.suite.window.location.pathname, '/user/1');
@@ -1036,7 +1072,7 @@ for (const mode of [
   });
 }
 
-test('Integration: parallel collapse (close-A -> open-B) protects B mid-flight without calling router.push early (FM-1)', async (t) => {
+test('Integration: parallel collapse (close-A -> open-B) protects B mid-flight without calling router.push early', async (t) => {
   const h = createOpeningFlowHarness({ withNavigationApi: true });
   t.after(h.suite.cleanup);
   const bgKey = h.suite.getKey(1);
@@ -1050,24 +1086,24 @@ test('Integration: parallel collapse (close-A -> open-B) protects B mid-flight w
 
   // Tap B while A is closing: collapseToProvisional runs immediately in parallel with opening.flight.
   h.ctx.startOpening(h.makeIntent(3002), { collapseRecord: recordA });
-  await new Promise((resolve) => setTimeout(resolve, 15));
+  await h.settle();
 
   assert.equal(h.suite.getIndex(), 2, 'B already holds [2: provisional] while still in opening.flight');
   assert.equal(h.suite.history.currentMarker()?.imageId, 3002);
   assert.equal(h.suite.history.currentMarker()?.role, 'provisional');
-  assert.deepEqual(h.pushed, [], 'Option B intact: router.push(/pic/3002) waits until opening.landed');
+  assert.deepEqual(h.pushed, [], 'router.push(/pic/3002) waits until opening.landed');
 
   // User swipes Back during B's opening.flight -> pops [2] -> [1], lands cleanly on bgKey.
   h.suite.window.history.back();
-  await new Promise((resolve) => setTimeout(resolve, 15));
+  await h.settle();
   h.resolveReverse();
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  await h.settle();
   assert.equal(h.suite.getIndex(), 1);
   assert.equal(h.suite.getKey(), bgKey);
   assert.equal(h.ctx.runtime.phase, 'gallery-idle');
 });
 
-test('Integration: resumeOpening & retargetReversing claim synchronously with zero unguarded window (FM-1)', async (t) => {
+test('Integration: resumeOpening & retargetReversing claim synchronously with zero unguarded window', async (t) => {
   const h = createOpeningFlowHarness({ withNavigationApi: true });
   t.after(h.suite.cleanup);
   const bgKey = h.suite.getKey(1);
@@ -1077,7 +1113,7 @@ test('Integration: resumeOpening & retargetReversing claim synchronously with ze
   h.ctx.startOpening(intentA);
   assert.equal(h.suite.getIndex(), 2);
   h.suite.window.history.back();
-  await flushMicrotasks();
+  await h.settle();
   assert.equal(h.suite.getIndex(), 1);
   const reversingA = h.ctx.foreground;
   assert.equal(reversingA?.reversing, true);
@@ -1088,9 +1124,9 @@ test('Integration: resumeOpening & retargetReversing claim synchronously with ze
 
   // Back again reverses back onto exact [1: bgKey].
   h.suite.window.history.back();
-  await new Promise((resolve) => setTimeout(resolve, 15));
+  await h.settle();
   h.resolveReverse();
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  await h.settle();
   assert.equal(h.suite.getIndex(), 1);
   assert.equal(h.suite.getKey(), bgKey);
   assert.equal(h.ctx.runtime.phase, 'gallery-idle');
@@ -1099,7 +1135,7 @@ test('Integration: resumeOpening & retargetReversing claim synchronously with ze
   h.ctx.startOpening(h.makeIntent(4002));
   assert.equal(h.suite.getIndex(), 2);
   h.suite.window.history.back();
-  await flushMicrotasks();
+  await h.settle();
   assert.equal(h.suite.getIndex(), 1);
   assert.equal(h.ctx.foreground?.reversing, true);
 
@@ -1109,13 +1145,13 @@ test('Integration: resumeOpening & retargetReversing claim synchronously with ze
   assert.deepEqual(
     h.pushed.filter((p) => p === '/pic/4003'),
     [],
-    'Option B intact on retarget',
+    'router.push deferred on retarget until opening.landed',
   );
 
   h.suite.window.history.back();
-  await new Promise((resolve) => setTimeout(resolve, 15));
+  await h.settle();
   h.resolveReverse();
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  await h.settle();
   assert.equal(h.suite.getIndex(), 1);
   assert.equal(h.suite.getKey(), bgKey);
   assert.equal(h.ctx.runtime.phase, 'gallery-idle');
@@ -1137,9 +1173,9 @@ test('Integration: resumeOpening & retargetReversing claim synchronously with ze
   assert.equal(h.suite.history.currentMarker()?.imageId, 4005);
 
   h.suite.window.history.back();
-  await new Promise((resolve) => setTimeout(resolve, 15));
+  await h.settle();
   h.resolveReverse();
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  await h.settle();
   assert.equal(h.suite.getIndex(), 1);
   assert.equal(h.suite.getKey(), bgKey);
   assert.equal(h.ctx.runtime.phase, 'gallery-idle');
@@ -1158,22 +1194,22 @@ test('Integration: resumeOpening & retargetReversing claim synchronously with ze
 
   h.suite.resetMinIndex();
   assert.equal(h.openingFlow.retargetReversing(h.ctx, h.ctx.foreground, h.makeIntent(4007)), true);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await h.settle();
   assert.equal(h.suite.getIndex(), 2, 'retarget from [3: /pic/A] collapsed directly onto [2: prov B]');
   assert.equal(h.suite.getKey(), provKey4);
   assert.equal(h.suite.getMinIndexSeen(), 2, 'never exposed unguarded [1: gallery]');
   assert.equal(h.suite.history.currentMarker()?.imageId, 4007);
 
   h.suite.window.history.back();
-  await new Promise((resolve) => setTimeout(resolve, 15));
+  await h.settle();
   h.resolveReverse();
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  await h.settle();
   assert.equal(h.suite.getIndex(), 1);
   assert.equal(h.suite.getKey(), bgKey);
   assert.equal(h.ctx.runtime.phase, 'gallery-idle');
 });
 
-test('Integration (Non-Nav-API): handleHistoryNavigation recovers overshoot from any previous position (Pillar 5)', async (t) => {
+test('Integration (Non-Nav-API): handleHistoryNavigation recovers overshoot from any previous position', async (t) => {
   for (const previous of ['provisional', 'base', 'guard', 'background']) {
     const h = createOpeningFlowHarness({ withNavigationApi: false });
     t.after(h.suite.cleanup);
@@ -1194,13 +1230,13 @@ test('Integration (Non-Nav-API): handleHistoryNavigation recovers overshoot from
       href: '/prev',
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await h.settle();
     assert.equal(h.suite.getIndex(), 1, `overshoot from previous=${previous} recovered forward to [1]`);
     assert.equal(h.suite.window.location.pathname, '/user/1');
   }
 });
 
-test('Integration: returnToBackground guards entire fallback chain with !onBackground (Pillar 3)', async (t) => {
+test('Integration: returnToBackground guards entire fallback chain with !onBackground', async (t) => {
   const h = createOpeningFlowHarness({ withNavigationApi: false });
   t.after(h.suite.cleanup);
 
@@ -1208,7 +1244,7 @@ test('Integration: returnToBackground guards entire fallback chain with !onBackg
   const session = h.ctx.foreground;
   // Move cleanly to [1: /user/1] via Back.
   h.suite.window.history.back();
-  await new Promise((resolve) => setTimeout(resolve, 15));
+  await h.settle();
   assert.equal(h.suite.getIndex(), 1);
 
   const gosBefore = h.suite.historyCalls.filter((c) => c.kind === 'go').length;
@@ -1262,7 +1298,7 @@ test('Non-Nav-API: collapseToProvisional swaps [2] in place from guard/base and 
   assert.equal(s2.history.currentMarker()?.role, 'provisional');
 });
 
-test('Integration: reconcileIdleLocation clears stale provisional cursor via reconcileLocation (Pillar 3)', (t) => {
+test('Integration: reconcileIdleLocation clears stale provisional cursor via reconcileLocation', (t) => {
   const h = createOpeningFlowHarness({ withNavigationApi: false });
   t.after(h.suite.cleanup);
 

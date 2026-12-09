@@ -37,9 +37,9 @@ type RetainedFrameEntry = { src: string; asset: FrameAsset };
 const lastPressFrames = new Map<number, RetainedFrameEntry>();
 const MAX_LAST_PRESS_FRAMES = 6;
 /**
- * Shared pixel cap across `lastPressFrames` and `warmedDetailFrames`, matching
- * `HERO_FRAME_CACHE_MAX_PIXELS` (`1152 * 1152 * 2`) so secondary maps cannot pin
- * evicted canvases past the phone memory budget. Kept local to preserve module
+ * Intentionally tighter pixel cap (`1152 * 1152 * 2`, below `HERO_FRAME_CACHE_MAX_PIXELS`)
+ * shared across `lastPressFrames` and `warmedDetailFrames` so secondary maps cannot pin
+ * evicted canvases past the retained-frame memory budget. Kept local to preserve module
  * isolation in unit tests that stub `./constants` and `./frameCache`.
  */
 const MAX_RETAINED_FRAME_PIXELS = 1152 * 1152 * 2;

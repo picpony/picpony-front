@@ -250,7 +250,7 @@ type HeroMotionOptions = {
   choreography?: HeroChoreography;
   /**
    * Defer attaching `followHeroWindowScroll` (`ScrollTimeline` on the gallery scroller) until
-   * `enableWindowScroll()` (Frame 2's `exposeGallery`) or the first Frame-1 gallery scroll.
+   * the first gallery scroll during a return flight (or an explicit `enableWindowScroll()` call).
    */
   deferWindowScroll?: boolean;
   /**
@@ -662,11 +662,11 @@ export class HeroMotion {
   }
 
   /**
-   * Pause (cancel) or resume the Stage's own hidden container tracks (clip transform, non-composited
-   * corner `borderRadius`, and counter-transform) once an adopted route owns the visible pixels and
-   * flyer. Keeps `this.content`'s single compositor opacity track, `floatingBack`, and the gallery
-   * background sink synchronized, and re-binds `sharedCompletion` to the live tracks (including
-   * active mirrors) so cancellation never stalls or prematurely settles the leg.
+   * Pause (cancel) or resume the Stage's own hidden container tracks (clip transform and
+   * counter-transform) once an adopted route owns the visible pixels and flyer. Keeps
+   * `this.content`'s single compositor opacity track, `floatingBack`, and the gallery background
+   * sink synchronized, and re-binds `sharedCompletion` to the live tracks (including active
+   * mirrors) so cancellation never stalls or prematurely settles the leg.
    */
   setStageTracksPaused(paused: boolean) {
     if (this.disposed || this.retired || this.sharedReleased || this.stageTracksPaused === paused) return;
@@ -816,7 +816,7 @@ export class HeroMotion {
 
   /**
    * Attach a deferred return window-scroll follow (`ScrollTimeline` on the gallery scroller).
-   * Called on Close Frame 2 (`exposeGallery`) or immediately on the first Frame-1 gallery scroll.
+   * Invoked lazily on the first gallery scroll during a return flight (or explicitly by callers).
    */
   enableWindowScroll() {
     const pending = this.pendingWindowScroll;
@@ -1297,16 +1297,7 @@ export class HeroMotion {
 
   finish() {
     this.deferredHeldOverlay = null;
-    if (this.pendingClipSwitch) {
-      const target = this.pendingClipSwitch;
-      this.clearClipSwitch();
-      this.clipSwitchApplied = true;
-      if (this.flight.clip.style.borderRadius !== target.radius) {
-        this.flight.clip.style.borderRadius = target.radius;
-      }
-    } else {
-      this.clearClipSwitch();
-    }
+    this.applyPendingClipSwitch();
     settle(this.visual, true);
     settle([...this.shared, ...this.containerTracks, ...this.mirrorTracks()], true);
     this.landedCompletion.resolve();
@@ -1335,19 +1326,23 @@ export class HeroMotion {
     this.pendingClipSwitch = null;
   }
 
+  private applyPendingClipSwitch() {
+    const target = this.pendingClipSwitch;
+    this.clearClipSwitch();
+    if (!target) return;
+    this.clipSwitchApplied = true;
+    if (this.flight.clip.style.borderRadius !== target.radius) {
+      this.flight.clip.style.borderRadius = target.radius;
+    }
+  }
+
   private armClipSwitchTimer(clipSwitch: FlightClipSwitch, revision: number) {
     this.pendingClipSwitch = clipSwitch;
     const schedule = typeof window !== 'undefined' ? window.setTimeout : setTimeout;
     this.clipSwitchTimer = schedule(() => {
       this.clipSwitchTimer = 0;
       if (this.disposed || revision !== this.visualRevision) return;
-      const target = this.pendingClipSwitch;
-      this.pendingClipSwitch = null;
-      if (!target) return;
-      this.clipSwitchApplied = true;
-      if (this.flight.clip.style.borderRadius !== target.radius) {
-        this.flight.clip.style.borderRadius = target.radius;
-      }
+      this.applyPendingClipSwitch();
     }, clipSwitch.delayMs) as unknown as number;
   }
 
@@ -1387,18 +1382,9 @@ export class HeroMotion {
       // Pushed one at a time and settled in the catch: built as one array literal, a throw
       // on the second or third call orphaned the animations the first had created.
       owners.push(animateAt(this.flight.flyer, keyframes.flyer, timing));
-      if (keyframes.clip.length > 0) {
-        owners.push(
-          animateAt(this.flight.clip, keyframes.clip, {
-            duration: keyframes.clipDuration,
-            easing: 'linear',
-          }),
-        );
-      } else {
-        const initialRadius = this.clipSwitchApplied && clipSwitch ? clipSwitch.radius : keyframes.clipStaticRadius;
-        if (this.flight.clip.style.borderRadius !== initialRadius) {
-          this.flight.clip.style.borderRadius = initialRadius;
-        }
+      const initialRadius = this.clipSwitchApplied && clipSwitch ? clipSwitch.radius : keyframes.clipStaticRadius;
+      if (this.flight.clip.style.borderRadius !== initialRadius) {
+        this.flight.clip.style.borderRadius = initialRadius;
       }
       owners.push(animateAt(this.flight.image, keyframes.image, timing));
     } catch {
@@ -1413,14 +1399,7 @@ export class HeroMotion {
     this.rebaseOnStart(owners[0]?.animation, revision);
     void Promise.allSettled(owners.map(({ animation }) => animation.finished)).then(() => {
       if (revision !== this.visualRevision) return;
-      if (this.pendingClipSwitch) {
-        const target = this.pendingClipSwitch;
-        this.clearClipSwitch();
-        this.clipSwitchApplied = true;
-        if (this.flight.clip.style.borderRadius !== target.radius) {
-          this.flight.clip.style.borderRadius = target.radius;
-        }
-      }
+      this.applyPendingClipSwitch();
       this.landedCompletion.resolve();
     });
   }

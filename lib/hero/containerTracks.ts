@@ -54,9 +54,6 @@ export type HeroContainerLeg = {
 
 export type ContainerKeyframeSet = {
   clip: Keyframe[];
-  corner: Keyframe[];
-  cornerDelay: number;
-  cornerDuration: number;
   counter: Keyframe[];
 };
 
@@ -86,26 +83,6 @@ export function holdMotionTracks<T extends { held: Animation[] | null }>(build: 
 }
 
 /**
- * /perf's A/B switch (`data-perf-no-corner` on `<html>`): the corner tracks are the only
- * non-composited properties in a flight, and Gecko repaints the clipped picture on every frame
- * they tick. With the switch on, a borderRadius track becomes an empty animation with the same
- * timing (so ownership, seeking and cancel are unchanged) and the corner is held at its first
- * frame. Diagnostic only; never set outside a perf run.
- */
-export function cornerAblation(element: HTMLElement, keyframes: Keyframe[]): Keyframe[] {
-  if (
-    typeof document === 'undefined' ||
-    !document.documentElement.hasAttribute('data-perf-no-corner') ||
-    !keyframes.some((frame) => 'borderRadius' in frame)
-  ) {
-    return keyframes;
-  }
-  const first = keyframes[0]?.borderRadius;
-  if (typeof first === 'string') element.style.borderRadius = first;
-  return keyframes.map(({ offset }) => ({ offset }));
-}
-
-/**
  * Start an animation **now**, meaning at the next frame the compositor produces — never at a
  * wall-clock instant this code picks. Explicitly setting `animation.startTime` anchors a leg
  * to an instant that has already passed: if the first frame after the press lands 200ms later,
@@ -117,7 +94,7 @@ export function animateAt(
   keyframes: Keyframe[],
   timing: KeyframeAnimationOptions,
 ): AnimationOwner {
-  const animation = element.animate(cornerAblation(element, keyframes), {
+  const animation = element.animate(keyframes, {
     ...timing,
     fill: 'both',
   });
@@ -202,13 +179,12 @@ export function reverseContainerLeg(
 
 /**
  * Build the window's compositor-only keyframe set once per leg so the Stage and any mid-flight
- * mirror share identical keyframe arrays without re-evaluating 48 arc poses on attach.
+ * mirror share identical keyframe arrays without re-evaluating arc poses on attach.
  *
- * `.image-detail-clip` intentionally keeps a static `0px` corner during flight (`corner: []`):
- * animating non-composited `borderRadius` on a viewport-sized clipped wrapper forced 84–97 GPU
- * tile re-rasterizations and 4–5 RenderPasses per frame on high-DPR mobile WebViews, while the
- * foreground flyer already carries the rounded picture edges. `formatHeroContainerRadius` stays
- * intact in `geometry.ts` for `bun run hero:path` containment invariants.
+ * `.image-detail-clip` stays at a static `0px` corner during flight so the window animates only
+ * compositor `transform` tracks while the foreground flyer carries rounded corners (see
+ * `docs/hero.md#track-construction`). `formatHeroContainerRadius` remains in `geometry.ts` for
+ * `bun run hero:path` containment checks.
  */
 export function buildContainerKeyframeSet(container: HeroContainerLeg, leg: HeroLeg): ContainerKeyframeSet {
   const frames = sampleProgress(leg.progress, HERO_PROGRESS_SAMPLES);
@@ -224,7 +200,7 @@ export function buildContainerKeyframeSet(container: HeroContainerLeg, leg: Hero
     counter[index] = { offset, transform: formatHeroContainerCompensator(pose) };
   }
 
-  return { clip, corner: [], cornerDelay: 0, cornerDuration: 0, counter };
+  return { clip, counter };
 }
 
 /**
@@ -241,17 +217,10 @@ export function animateContainerKeyframes(
   const timing = { duration, easing: 'linear' } satisfies KeyframeAnimationOptions;
   const owners: AnimationOwner[] = [];
   try {
-    if (set.corner.length === 0 && nodes.clip.style.borderRadius && nodes.clip.style.borderRadius !== '0px') {
+    if (nodes.clip.style.borderRadius && nodes.clip.style.borderRadius !== '0px') {
       nodes.clip.style.borderRadius = '';
     }
     owners.push(animateAt(nodes.clip, set.clip, timing));
-    if (set.corner.length > 0) {
-      const cornerTiming: KeyframeAnimationOptions =
-        set.cornerDelay > 0
-          ? { delay: set.cornerDelay, duration: set.cornerDuration, easing: 'linear' }
-          : { duration: set.cornerDuration, easing: 'linear' };
-      owners.push(animateAt(nodes.clip, set.corner, cornerTiming));
-    }
     owners.push(animateAt(nodes.unclip, set.counter, timing));
     return owners;
   } catch (error) {
