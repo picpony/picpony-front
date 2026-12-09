@@ -79,9 +79,53 @@ type StepView = {
   location: number;
   /** A step's history half is still rewriting the URL, so the location is not yet the truth. */
   stepping: boolean;
+  /** Monotonic swap commit counter so even an A → B → A swap runs post-commit handoff reliably. */
+  commitSeq: number;
 };
 
 type PendingSwap = { id: number; direction: StepDirection };
+
+type CommittingSwap = {
+  id: number;
+  direction: StepDirection;
+  wasScrolled: boolean;
+  focusWasInside: boolean;
+  seq: number;
+};
+
+let postFrameChannel: MessageChannel | null = null;
+const postFrameQueue: Array<() => void> = [];
+
+/**
+ * Schedule `task` in a macrotask outside the current `BeginMainFrame` (`serviceScriptedAnimations`
+ * microtask checkpoint) so a finishing WAAPI animation lets Frame N commit cleanly before the swap
+ * renders. Uses `MessageChannel` to avoid nested timer clamping, with `setTimeout(0)` fallback.
+ */
+function schedulePostFrameTask(task: () => void): () => void {
+  let cancelled = false;
+  const run = () => {
+    if (!cancelled) task();
+  };
+  if (typeof MessageChannel === 'undefined') {
+    const id = window.setTimeout(run, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(id);
+    };
+  }
+  if (!postFrameChannel) {
+    postFrameChannel = new MessageChannel();
+    postFrameChannel.port1.onmessage = () => {
+      const pending = postFrameQueue.splice(0);
+      for (const fn of pending) fn();
+    };
+  }
+  postFrameQueue.push(run);
+  if (postFrameQueue.length === 1) postFrameChannel.port2.postMessage(null);
+  return () => {
+    cancelled = true;
+  };
+}
 
 type StepLoadResult = { ok: true; toId: number; preview: ImagePreview } | { ok: false; error?: unknown };
 
@@ -171,9 +215,16 @@ export function useDetailStep({
     target: locationId,
     location: locationId,
     stepping: false,
+    commitSeq: 0,
   }));
   if (!view.stepping && view.location !== locationId) {
-    setView({ id: locationId, target: locationId, location: locationId, stepping: false });
+    setView({
+      id: locationId,
+      target: locationId,
+      location: locationId,
+      stepping: false,
+      commitSeq: view.commitSeq,
+    });
   }
   const [loading, setLoading] = useState<StepDirection | null>(null);
   const neighbours = useImageNeighbours(view.target);
@@ -192,6 +243,9 @@ export function useDetailStep({
   const phaseRef = useRef<'idle' | 'exit' | 'enter' | 'return'>('idle');
   const stepGenerationRef = useRef(0);
   const pendingSwapRef = useRef<PendingSwap | null>(null);
+  const committingSwapRef = useRef<CommittingSwap | null>(null);
+  const commitSeqRef = useRef(0);
+  const cancelPendingCommitRef = useRef<(() => void) | null>(null);
   const draggingRef = useRef(false);
   const stepAnimatingRef = useRef(false);
   /** Where the content was when the finger took it over — the drag's offsets are added to it. */
@@ -225,6 +279,8 @@ export function useDetailStep({
       window.clearTimeout(prepareSwapTimerRef.current);
       prepareSwapTimerRef.current = 0;
     }
+    cancelPendingCommitRef.current?.();
+    cancelPendingCommitRef.current = null;
     exitScrollRef.current?.stop();
     exitScrollRef.current = null;
   }, []);
@@ -257,6 +313,7 @@ export function useDetailStep({
       draggingRef.current = false;
       phaseRef.current = 'idle';
       pendingSwapRef.current = null;
+      committingSwapRef.current = null;
       syncStepAnimating();
     };
   }, [cancelPendingEnter, clearExitTracking, syncStepAnimating]);
@@ -294,70 +351,53 @@ export function useDetailStep({
     [scrollerRef],
   );
 
-  /**
-   * The swap itself: one synchronous commit while nothing of the outgoing picture is visible,
-   * the scroller back at the top, the engine told the picture it published is on screen, and the
-   * incoming half started from the same frame. `instant` is the engine asking for it now (a close
-   * must measure the picture about to be shown) and skips the incoming half.
-   */
-  const commitSwap = useCallback(
-    (instant: boolean, deferEnter = !instant) => {
-      const swap = pendingSwapRef.current;
-      if (!swap || !mountedRef.current) return;
-      pendingSwapRef.current = null;
-      const trackedExitScroll = exitScrollRef.current;
-      clearExitTracking();
-      const element = contentRef.current;
-      const active = document.activeElement;
-      const focusWasInside = Boolean(element && active instanceof HTMLElement && element.contains(active));
-      // Reuse scroll state captured before `playStepExit` (plus passive scroll tracking during
-      // exit) so `commitSwap` inside `motion.finished` avoids a forced style+layout read.
-      const scroller = scrollerRef ? scrollerRef.current : getAppScroller();
-      const wasScrolled = trackedExitScroll ? trackedExitScroll.scrolled : scroller ? scroller.scrollTop !== 0 : false;
-      flushSync(() => {
-        setView((current) => ({
-          ...current,
-          id: swap.id,
-          target: viewRef.current.target,
-          stepping: viewRef.current.stepping,
-        }));
-      });
-      if (wasScrolled) resetScroll(true);
+  const finishCommittedSwap = useCallback(
+    (
+      swap: { id: number; direction: StepDirection; wasScrolled: boolean; focusWasInside: boolean },
+      instant: boolean,
+      deferEnter: boolean,
+    ) => {
+      if (swap.wasScrolled) resetScroll(true);
       imageHeroController.settleDetailStep(swap.id);
       cancelPendingEnter();
       motionRef.current?.cancel();
       motionRef.current = null;
+      const element = contentRef.current;
       if (!element || instant || motionTier('image') === 'off') {
         settleStepMotion(element);
         phaseRef.current = 'idle';
         syncStepAnimating();
       } else if (deferEnter) {
-        // Hold the incoming start pose statically across the `flushSync` frame and launch
-        // `playStepEnter` on the next `rAF` so synchronous commit/layout/paint never stalls
-        // a live compositor animation.
+        // Hold the incoming start pose statically across the swap frame's UpdateLifecycle
+        // (layout + paint at opacity 0), then launch `playStepEnter` on the following rAF so
+        // starting WAAPI animations never forces a second UpdateLayoutTree pass in the swap frame.
         phaseRef.current = 'enter';
         syncStepAnimating();
         holdStepEnterStart(element, swap.direction);
         const direction = swap.direction;
-        const frame = requestAnimationFrame(() => {
-          if (pendingEnterRef.current?.frame !== frame) return;
-          pendingEnterRef.current = null;
-          const target = contentRef.current ?? element;
-          if (
-            !mountedRef.current ||
-            phaseRef.current !== 'enter' ||
-            !target.isConnected ||
-            motionTier('image') === 'off' ||
-            imageHeroController.hasForeground()
-          ) {
-            settleStepMotion(target);
-            phaseRef.current = 'idle';
-            syncStepAnimating();
-            return;
-          }
-          startStepEnter(target, direction);
+        const pending = { frame: 0, element, direction };
+        pendingEnterRef.current = pending;
+        pending.frame = requestAnimationFrame(() => {
+          if (pendingEnterRef.current !== pending) return;
+          pending.frame = requestAnimationFrame(() => {
+            if (pendingEnterRef.current !== pending) return;
+            pendingEnterRef.current = null;
+            const target = contentRef.current ?? element;
+            if (
+              !mountedRef.current ||
+              phaseRef.current !== 'enter' ||
+              !target.isConnected ||
+              motionTier('image') === 'off' ||
+              imageHeroController.hasForeground()
+            ) {
+              settleStepMotion(target);
+              phaseRef.current = 'idle';
+              syncStepAnimating();
+              return;
+            }
+            startStepEnter(target, direction);
+          });
         });
-        pendingEnterRef.current = { frame, element, direction };
       } else {
         phaseRef.current = 'enter';
         syncStepAnimating();
@@ -365,26 +405,88 @@ export function useDetailStep({
       }
       /* The swap replaced the body the focus was in (its action row mounts again with the new
          record): keep the keyboard in the viewer rather than on the document. */
-      if (focusWasInside && (!document.activeElement || document.activeElement === document.body)) {
+      if (swap.focusWasInside && (!document.activeElement || document.activeElement === document.body)) {
         rootRef.current?.focus({ preventScroll: true });
       }
     },
-    [
-      cancelPendingEnter,
-      clearExitTracking,
-      contentRef,
-      resetScroll,
-      rootRef,
-      scrollerRef,
-      startStepEnter,
-      syncStepAnimating,
-    ],
+    [cancelPendingEnter, contentRef, resetScroll, rootRef, startStepEnter, syncStepAnimating],
+  );
+
+  useLayoutEffect(() => {
+    const committed = committingSwapRef.current;
+    if (!committed || committed.seq !== view.commitSeq) return;
+    committingSwapRef.current = null;
+    if (pendingSwapRef.current?.id === committed.id) {
+      pendingSwapRef.current = null;
+    }
+    clearExitTracking();
+    finishCommittedSwap(committed, false, true);
+  }, [clearExitTracking, finishCommittedSwap, view.commitSeq]);
+
+  /**
+   * The swap itself: commits the incoming picture while nothing of the outgoing picture is visible,
+   * returns the scroller to the top, notifies the engine, and starts the incoming half.
+   *
+   * - Normal post-exit swaps (`!instant && deferEnter`) run via `startTransition` so React 19
+   *   time-slices rendering in 5ms chunks while `playStepExit`'s `fill: forwards` holds `opacity: 0`,
+   *   then hand off to `finishCommittedSwap` in `useLayoutEffect` before paint.
+   * - `instant` (close / motion-off) and `!deferEnter` (mid-exit swipe takeover) flush synchronously
+   *   with `flushSync` so layout measurements and drag handover see the incoming DOM immediately.
+   */
+  const commitSwap = useCallback(
+    (instant: boolean, deferEnter = !instant) => {
+      const swap = pendingSwapRef.current;
+      if (!swap || !mountedRef.current) return;
+      const element = contentRef.current;
+      const active = document.activeElement;
+      const focusWasInside = Boolean(element && active instanceof HTMLElement && element.contains(active));
+      // Reuse scroll state captured before `playStepExit` (plus passive scroll tracking during
+      // exit) so `commitSwap` avoids a forced style+layout read.
+      const scroller = scrollerRef ? scrollerRef.current : getAppScroller();
+      const trackedExitScroll = exitScrollRef.current;
+      const wasScrolled = trackedExitScroll ? trackedExitScroll.scrolled : scroller ? scroller.scrollTop !== 0 : false;
+      const seq = ++commitSeqRef.current;
+      if (!instant && deferEnter) {
+        committingSwapRef.current = {
+          id: swap.id,
+          direction: swap.direction,
+          wasScrolled,
+          focusWasInside,
+          seq,
+        };
+        startTransition(() => {
+          setView((current) => ({
+            ...current,
+            id: swap.id,
+            target: viewRef.current.target,
+            stepping: viewRef.current.stepping,
+            commitSeq: seq,
+          }));
+        });
+        return;
+      }
+      pendingSwapRef.current = null;
+      committingSwapRef.current = null;
+      clearExitTracking();
+      flushSync(() => {
+        setView((current) => ({
+          ...current,
+          id: swap.id,
+          target: viewRef.current.target,
+          stepping: viewRef.current.stepping,
+          commitSeq: seq,
+        }));
+      });
+      finishCommittedSwap({ id: swap.id, direction: swap.direction, wasScrolled, focusWasInside }, instant, false);
+    },
+    [clearExitTracking, contentRef, finishCommittedSwap, scrollerRef],
   );
 
   /** The history rewrite failed: the URL still names the picture the view last agreed with. */
   const revert = useCallback(() => {
     stepGenerationRef.current += 1;
     pendingSwapRef.current = null;
+    committingSwapRef.current = null;
     cancelPendingEnter();
     clearExitTracking();
     motionRef.current?.cancel();
@@ -398,6 +500,7 @@ export function useDetailStep({
         target: current.location,
         location: current.location,
         stepping: false,
+        commitSeq: current.commitSeq,
       }));
     });
   }, [cancelPendingEnter, clearExitTracking, contentRef, syncStepAnimating]);
@@ -436,6 +539,7 @@ export function useDetailStep({
           commitSwap(true);
         } else {
           clearExitTracking();
+          committingSwapRef.current = null;
           const scroller = scrollerRef ? scrollerRef.current : getAppScroller();
           const initialScrolled = scroller ? scroller.scrollTop !== 0 : false;
           const exitScroll = { scrolled: initialScrolled, stop: () => {} };
@@ -452,7 +556,7 @@ export function useDetailStep({
           const motion = playStepExit(element, direction, speed);
           motionRef.current = motion;
           // At 75% of `fastEffects`, outgoing opacity is < 0.008 (visually transparent), leaving
-          // ~35-55ms for concurrent body-tail pruning before `commitSwap`'s `flushSync` lands.
+          // ~35-55ms for concurrent body-tail pruning before the swap lands.
           const pruneDelay = Math.round(springTiming('fastEffects', 'image').duration * 0.75);
           prepareSwapTimerRef.current = window.setTimeout(() => {
             prepareSwapTimerRef.current = 0;
@@ -460,9 +564,36 @@ export function useDetailStep({
             optionsRef.current.onPrepareSwap?.();
           }, pruneDelay);
           void motion.finished.then((completed) => {
-            if (completed && motionRef.current === motion) commitSwap(false);
+            if (!completed || motionRef.current !== motion || !mountedRef.current) return;
+            // Decouple swap scheduling out of WAAPI's `serviceScriptedAnimations` microtask
+            // checkpoint so Frame N finishes cleanly while `fill: forwards` holds `opacity: 0`.
+            cancelPendingCommitRef.current?.();
+            cancelPendingCommitRef.current = schedulePostFrameTask(() => {
+              cancelPendingCommitRef.current = null;
+              if (!mountedRef.current || motionRef.current !== motion || !pendingSwapRef.current) return;
+              commitSwap(false);
+            });
           });
         }
+      } else if (committingSwapRef.current) {
+        // A rapid step arrived after `playStepExit` finished while the concurrent swap was still
+        // rendering: redirect the in-flight transition directly to the latest target.
+        const nextSeq = ++commitSeqRef.current;
+        committingSwapRef.current = {
+          ...committingSwapRef.current,
+          id: toId,
+          direction,
+          seq: nextSeq,
+        };
+        startTransition(() => {
+          setView((current) => ({
+            ...current,
+            id: toId,
+            target: toId,
+            stepping: true,
+            commitSeq: nextSeq,
+          }));
+        });
       }
       void synced.then((ok) => {
         // Ignore superseded step syncs so rapid A → B → C cannot drop `stepping` early or revert C.

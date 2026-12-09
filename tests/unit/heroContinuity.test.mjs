@@ -5869,4 +5869,8 @@ test('close-ready layers pre-warm after detail-idle settle, exposeGallery keeps 
     stepSrc.includes('optionsRef.current.onPrepareSwap?.()'),
     'useDetailStep notifies onPrepareSwap late in playStepExit before commitSwap',
   );
+  assert.ok(
+    stepSrc.includes('schedulePostFrameTask') && stepSrc.includes('committingSwapRef.current = {'),
+    'useDetailStep decouples post-exit swap out of serviceScriptedAnimations microtasks and renders via startTransition',
+  );
 });
