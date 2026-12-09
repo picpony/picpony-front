@@ -1,10 +1,11 @@
 /**
  * Hero flight sharpness probe (`bun run perf:sharpness` / `bun run perf:sharpness:assert`).
  *
- * Samples the `.image-hero-flyer-image` canvas resolution against its painted device-pixel box
- * during an opening flight. Uses a cached live Derpibooru page so Next's image optimizer optimizes
- * real images. With `--fake-cdn` (and no `--throttle` / `--no-hover`), asserts that the flyer
- * repaints from the decoded final above the card's bitmap width and stays within a 1.5x upscale.
+ * Samples the `.image-hero-flyer-image` bitmap resolution (canvas dimensions or topmost complete
+ * child `<img>` `naturalWidth`) against its painted device-pixel box during an opening flight. Uses
+ * a cached live Derpibooru page so Next's image optimizer optimizes real images. With `--fake-cdn`
+ * (and no `--throttle` / `--no-hover`), asserts that the flyer upgrades from the decoded final
+ * above the card's bitmap width and stays within a 1.5x upscale.
  *
  * Flags / environment:
  *   [width]                Viewport width (default 1920)
@@ -208,6 +209,19 @@ await withNextFixtureServer(
             .filter((r) => r.startTime > window.__hoverAt)
             .map((r) => decodeURIComponent(r.name).slice(-58));
 
+          const readFlyerBitmap = (el) => {
+            if (el instanceof HTMLCanvasElement) {
+              return { kind: 'canvas', naturalW: el.width, naturalH: el.height };
+            }
+            const imgs = el.querySelectorAll('img');
+            for (let i = imgs.length - 1; i >= 0; i -= 1) {
+              const img = imgs[i];
+              if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+                return { kind: 'img', naturalW: img.naturalWidth, naturalH: img.naturalHeight };
+              }
+            }
+            return { kind: 'img', naturalW: 0, naturalH: 0 };
+          };
           const samples = [];
           const t0 = performance.now();
           link.click();
@@ -219,11 +233,13 @@ await withNextFixtureServer(
               const finOn = fin && fin.naturalWidth > 0 && Number(getComputedStyle(fin).opacity) > 0.5;
               if (fly) {
                 const r = fly.getBoundingClientRect();
+                const bitmap = readFlyerBitmap(fly);
                 samples.push({
                   t: Math.round(performance.now() - t0),
                   layer: 'flyer',
+                  kind: bitmap.kind,
                   paintedW: Math.round(r.width * (window.devicePixelRatio || 1)),
-                  naturalW: fly.width,
+                  naturalW: bitmap.naturalW,
                 });
               } else {
                 const p = finOn ? fin : prev;
@@ -322,11 +338,11 @@ await withNextFixtureServer(
           if (fly.length) {
             const worst = fly.reduce((a, b) => (b.paintedW / b.naturalW > a.paintedW / a.naturalW ? b : a));
             console.log(
-              `\nflight: canvas ${fly[0].naturalW}px, worst ${worst.paintedW}px painted = ` +
+              `\nflight (${fly[0].kind}): bitmap ${fly[0].naturalW}px, worst ${worst.paintedW}px painted = ` +
                 `${(worst.paintedW / worst.naturalW).toFixed(2)}x upscale at t=${worst.t}ms`,
             );
           } else {
-            console.log('\nflight: no flyer canvas sampled (no flight ran)');
+            console.log('\nflight: no flyer bitmap sampled (no flight ran)');
           }
           const last = out.samples.at(-1);
           if (last) {
@@ -360,7 +376,7 @@ await withNextFixtureServer(
             failed = true;
           } else {
             console.log(
-              `\nOK: flight repainted to a ${sharp[0].naturalW}px canvas at t=${sharp[0].t}ms (card has ${card}px), peak ${worst.toFixed(2)}x after.`,
+              `\nOK: flight (${sharp[0].kind}) upgraded to a ${sharp[0].naturalW}px bitmap at t=${sharp[0].t}ms (card has ${card}px), peak ${worst.toFixed(2)}x after.`,
             );
           }
         }

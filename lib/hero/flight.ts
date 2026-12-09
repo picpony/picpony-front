@@ -130,7 +130,7 @@ export type HeroFlight = {
   compensator: HTMLElement;
   flyer: HTMLElement;
   clip: HTMLElement;
-  image: HTMLCanvasElement;
+  image: HTMLElement;
   frameLease: FrameLease;
   plane: HeroScrollPlane;
   /** The box the flyer element is sized to; all transforms are relative to it. */
@@ -478,7 +478,7 @@ export function createHeroFlight({
   let constructed = false;
 
   try {
-    const image = frameLease.canvas;
+    const image = frameLease.element;
     image.className = 'image-hero-flyer-image';
     image.setAttribute('aria-hidden', 'true');
     /* **A picture with transparency carries its surface home.** Its alpha composites over
