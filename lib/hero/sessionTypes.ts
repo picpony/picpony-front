@@ -182,10 +182,14 @@ export type HeroSessionBase = {
 export type HeroPredecessor = {
   /** Still wearing the Stage's shared tracks until `takePredecessorSurface`. */
   motion: HeroMotion | null;
-  /** The replaced open's history, back on the background. */
+  /** The replaced open's history, back on the background or reused in place for the successor. */
   unwind: Promise<boolean>;
   /** Its record's token: the unwind's own traversal is not a user's Back. */
   token: string;
+  /** The replaced open's history record, when its ladder may still need collapsing or in-place reuse. */
+  record?: HeroHistoryRecord;
+  /** Any in-flight skipped-background recovery already running on the replaced open. */
+  backgroundRecovery?: Promise<boolean> | null;
   /** Told once the successor took the surface (or will not): the motion may be disposed. */
   released: () => void;
 };

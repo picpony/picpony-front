@@ -3,6 +3,7 @@
 import {
   consumeHistoryLayerPop,
   historyLayerBeneath,
+  isHistoryLayersIdle,
   registerPriorityPopState,
   setHistoryLayerGate,
   settleHistoryLayers,
@@ -16,6 +17,53 @@ const HISTORY_LAYER_KEY = '__picponyLayer';
 const HISTORY_TIMEOUT_MS = 4000;
 const LATE_POP_TTL_MS = 12000;
 const MAX_MEMORY_RECORDS = 4;
+const MAX_PROVISIONAL_KEYS = 16;
+
+type NavigationHistoryEntryLike = {
+  key?: string;
+  index?: number;
+  url?: string | null;
+};
+
+type NavigationLike = {
+  currentEntry?: NavigationHistoryEntryLike | null;
+  entries?: () => NavigationHistoryEntryLike[];
+  traverseTo?: (key: string) => {
+    committed?: Promise<unknown>;
+    finished?: Promise<unknown>;
+  };
+};
+
+function navigationApi(): NavigationLike | null {
+  if (typeof window === 'undefined') return null;
+  return (window as unknown as { navigation?: NavigationLike }).navigation ?? null;
+}
+
+function currentNavigationKey(): string | null {
+  const key = navigationApi()?.currentEntry?.key;
+  return typeof key === 'string' && key.length > 0 ? key : null;
+}
+
+function findNavigationEntry(key: string | null): { entry: NavigationHistoryEntryLike; delta: number } | null {
+  if (!key) return null;
+  const nav = navigationApi();
+  if (!nav || typeof nav.entries !== 'function') return null;
+  const current = nav.currentEntry;
+  if (!current || typeof current.index !== 'number' || current.index < 0) return null;
+  let list: NavigationHistoryEntryLike[];
+  try {
+    list = nav.entries();
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(list)) return null;
+  for (const entry of list) {
+    if (entry?.key === key && typeof entry.index === 'number' && entry.index >= 0) {
+      return { entry, delta: entry.index - current.index };
+    }
+  }
+  return null;
+}
 
 type StableHistoryRole = 'base' | 'guard';
 type HistoryRole = 'provisional' | StableHistoryRole;
@@ -31,6 +79,8 @@ export type HeroMarker = {
   background: ImageHeroBackgroundLocation;
   /** History entries between the detail base and the gallery. */
   backgroundDepth: 1 | 2;
+  /** Navigation API entry key of the gallery entry beneath this ladder, if known. */
+  backgroundKey?: string;
 };
 
 export type HeroHistoryRecord = {
@@ -41,6 +91,10 @@ export type HeroHistoryRecord = {
   background: ImageHeroBackgroundLocation;
   snapshot: ImageHeroSnapshot;
   backgroundDepth: 1 | 2;
+  /** Immutable Navigation API entry key of the gallery entry beneath this ladder (`[1]`). */
+  backgroundKey: string | null;
+  /** Immutable Navigation API entry key of the provisional rung (`[2]`), if claimed. */
+  provisionalKey: string | null;
 };
 
 export type HeroHistoryNavigation = {
@@ -48,7 +102,7 @@ export type HeroHistoryNavigation = {
   position: HistoryPosition;
   marker: HeroMarker | null;
   record: HeroHistoryRecord | null;
-  /** This pop was caused by our own `history.go`, not by the user. */
+  /** This pop was caused by our own `history.go` / `navigation.traverseTo`, not by the user. */
   programmatic: boolean;
   programmaticToken: string | null;
   /** Arrived after its traversal had already timed out. */
@@ -58,6 +112,8 @@ export type HeroHistoryNavigation = {
 
 type PopWaiter = {
   accept: (marker: HeroMarker | null, href: string) => boolean;
+  /** Optional predicate for an unintended landing (e.g. concurrent-Back overshoot) that should settle immediately. */
+  abortOn?: (marker: HeroMarker | null, href: string) => boolean;
   ownerToken: string | null;
   /** `afterDispatch`: settle now, resolve once the popstate dispatch has finished. */
   finish: (matched: boolean, afterDispatch?: boolean) => void;
@@ -170,6 +226,9 @@ export function readHeroHistoryMarker(state: unknown): HeroMarker | null {
     detailHref: marker.detailHref,
     background: marker.background,
     backgroundDepth: marker.backgroundDepth === 2 ? 2 : 1,
+    ...(typeof marker.backgroundKey === 'string' && marker.backgroundKey.length > 0
+      ? { backgroundKey: marker.backgroundKey }
+      : {}),
   };
 }
 
@@ -235,6 +294,7 @@ function markerFor(record: HeroHistoryRecord, role: HistoryRole): HeroMarker {
     detailHref: record.detailHref,
     background: record.background,
     backgroundDepth: record.backgroundDepth,
+    ...(record.backgroundKey ? { backgroundKey: record.backgroundKey } : {}),
   };
 }
 
@@ -270,6 +330,8 @@ class HeroHistoryDriver {
   /** Traversals that timed out but may still arrive. */
   private lateWaiters = new Set<LatePopWaiter>();
   private provisionalTokens = new Set<string>();
+  /** Known Navigation API provisional entry keys mapped to their underlying gallery `backgroundKey`. */
+  private provisionalKeys = new Map<string, string | null>();
   private transaction: Promise<unknown> = Promise.resolve();
   private queuedTransactions = 0;
   private stabilityListeners = new Set<() => void>();
@@ -284,6 +346,29 @@ class HeroHistoryDriver {
     this.lastFullHref = typeof window !== 'undefined' ? window.location.href : '';
   }
 
+  private rememberProvisionalKey(provisionalKey: string, backgroundKey: string | null) {
+    this.provisionalKeys.delete(provisionalKey);
+    this.provisionalKeys.set(provisionalKey, backgroundKey);
+    while (this.provisionalKeys.size > MAX_PROVISIONAL_KEYS) {
+      const oldest = this.provisionalKeys.keys().next().value as string | undefined;
+      if (!oldest) break;
+      this.provisionalKeys.delete(oldest);
+    }
+  }
+
+  private previousEntryKey(): string | null {
+    const nav = navigationApi();
+    if (!nav || typeof nav.entries !== 'function') return null;
+    const currentIndex = nav.currentEntry?.index;
+    if (typeof currentIndex !== 'number' || currentIndex <= 0) return null;
+    try {
+      const prev = nav.entries()[currentIndex - 1];
+      return typeof prev?.key === 'string' && prev.key.length > 0 ? prev.key : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** Keep cursor synchronized after non-Hero client navigations so stale tokens never match a later pop. */
   noteObservedLocation() {
     if (typeof window === 'undefined') return;
@@ -291,7 +376,20 @@ class HeroHistoryDriver {
     this.lastFullHref = window.location.href;
     if (!marker) {
       this.lastToken = null;
-      if (this.position !== 'provisional') this.position = 'background';
+      const href = currentHeroHref();
+      const currentKey = currentNavigationKey();
+      let routedProvisional = false;
+      if (this.position === 'provisional') {
+        for (const token of this.provisionalTokens) {
+          const record = this.records.get(token);
+          if (!record) continue;
+          if (record.detailHref === href && (!currentKey || currentKey !== record.backgroundKey)) {
+            routedProvisional = true;
+            break;
+          }
+        }
+      }
+      this.position = routedProvisional ? 'provisional' : 'background';
     } else {
       this.lastToken = marker.token;
       this.position = marker.role;
@@ -350,6 +448,26 @@ class HeroHistoryDriver {
     );
   }
 
+  findBackgroundEntry(record: HeroHistoryRecord): { entry: NavigationHistoryEntryLike; delta: number } | null {
+    return findNavigationEntry(record.backgroundKey);
+  }
+
+  overshotBackground(record: HeroHistoryRecord): boolean {
+    const bg = this.findBackgroundEntry(record);
+    return bg !== null && bg.delta > 0;
+  }
+
+  isAtRecordBackground(record: HeroHistoryRecord): boolean {
+    const expected = normalizeHref(`${record.background.pathname}${record.background.search}`);
+    if (currentHeroHref() !== expected || this.currentMarker() !== null) return false;
+    const currentKey = currentNavigationKey();
+    if (currentKey) {
+      if (this.provisionalKeys.has(currentKey)) return false;
+      if (record.backgroundKey) return currentKey === record.backgroundKey;
+    }
+    return true;
+  }
+
   createRecord(
     snapshot: ImageHeroSnapshot,
     background: ImageHeroBackgroundLocation,
@@ -364,6 +482,8 @@ class HeroHistoryDriver {
       background,
       snapshot,
       backgroundDepth: 1,
+      backgroundKey: null,
+      provisionalKey: null,
     };
   }
 
@@ -383,14 +503,29 @@ class HeroHistoryDriver {
    */
   claim(record: HeroHistoryRecord) {
     if (!this.isStableForWrite()) return false;
+    if (typeof isHistoryLayersIdle === 'function' && !isHistoryLayersIdle()) return false;
     const expected = normalizeHref(`${record.background.pathname}${record.background.search}`);
     if (currentHeroHref() !== expected) return false;
 
     const current = this.currentMarker();
-    const reuseCurrent = current?.role === 'provisional' || (!current && this.position === 'provisional');
+    const currentKey = currentNavigationKey();
+    const reuseCurrent = current?.role === 'provisional' || Boolean(currentKey && this.provisionalKeys.has(currentKey));
     if (current && !reuseCurrent) return false;
 
+    const prevDepth = record.backgroundDepth;
+    const prevBgKey = record.backgroundKey;
+    const prevProvKey = record.provisionalKey;
+
+    const backgroundKey = reuseCurrent
+      ? (current?.backgroundKey ??
+        (current ? (this.recordForToken(current.token)?.backgroundKey ?? null) : null) ??
+        (currentKey ? (this.provisionalKeys.get(currentKey) ?? null) : null) ??
+        prevBgKey ??
+        this.previousEntryKey())
+      : currentKey;
+
     record.backgroundDepth = 2;
+    record.backgroundKey = backgroundKey;
     const marker = markerFor(record, 'provisional');
     try {
       if (reuseCurrent) {
@@ -400,14 +535,25 @@ class HeroHistoryDriver {
         window.history.pushState(stateWithMarker(marker), '', window.location.href);
       }
     } catch {
-      record.backgroundDepth = 1;
+      record.backgroundDepth = prevDepth;
+      record.backgroundKey = prevBgKey;
+      record.provisionalKey = prevProvKey;
       return false;
     }
     const landed = this.currentMarker();
-    if (landed?.token !== record.token || landed.role !== 'provisional') {
-      record.backgroundDepth = 1;
+    const afterKey = currentNavigationKey();
+    if (
+      landed?.token !== record.token ||
+      landed.role !== 'provisional' ||
+      (!reuseCurrent && currentKey && afterKey === currentKey)
+    ) {
+      record.backgroundDepth = prevDepth;
+      record.backgroundKey = prevBgKey;
+      record.provisionalKey = prevProvKey;
       return false;
     }
+    record.provisionalKey = afterKey;
+    if (afterKey) this.rememberProvisionalKey(afterKey, record.backgroundKey);
     this.records.set(record.token, record);
     this.provisionalTokens.add(record.token);
     this.syncCursor('provisional', record.token);
@@ -438,45 +584,324 @@ class HeroHistoryDriver {
 
   /** Collapse this record's whole ladder and land back on the gallery. */
   ensureBackground(record: HeroHistoryRecord, current: () => boolean = () => true) {
+    return this.enqueue(false, () => this.collapseToBackgroundUnqueued(record, current));
+  }
+
+  /**
+   * Collapse an outgoing detail ladder (`collapseRecord`) directly onto its provisional gallery
+   * rung and replace that rung in place with `nextRecord`'s provisional barrier — keeping zero
+   * unguarded exposure of the underlying gallery entry `[1]` and avoiding an unactivated
+   * `pushState`. Falls back to landing on `[1]` and claiming `nextRecord` when no provisional
+   * rung exists (`backgroundDepth === 1` or already on `[1]`).
+   */
+  collapseToProvisional(
+    collapseRecord: HeroHistoryRecord,
+    nextRecord: HeroHistoryRecord,
+    current: () => boolean = () => true,
+  ) {
+    if (!nextRecord.backgroundKey && collapseRecord.backgroundKey) {
+      nextRecord.backgroundKey = collapseRecord.backgroundKey;
+    }
     return this.enqueue(false, async () => {
-      if (!current()) return false;
-      const expectedHref = normalizeHref(`${record.background.pathname}${record.background.search}`);
-      const currentHref = currentHeroHref();
-      const marker = this.currentMarker();
-      const ownsUnmarkedProvisional =
-        !marker && this.position === 'provisional' && this.provisionalTokens.has(record.token);
+      if (!current() || this.hasLateTraversal()) return false;
+      const expectedHref = normalizeHref(`${collapseRecord.background.pathname}${collapseRecord.background.search}`);
+      const nav = navigationApi();
+      const canTraverseTo = Boolean(nav && typeof nav.traverseTo === 'function');
 
-      if (currentHref === expectedHref && !marker && !ownsUnmarkedProvisional) {
-        this.syncCursor('background', null);
+      const writeProvisional = (reuseCurrent: boolean, bgKey: string | null): boolean => {
+        if (!current() || currentHeroHref() !== expectedHref) return false;
+        if (typeof isHistoryLayersIdle === 'function' && !isHistoryLayersIdle()) return false;
+        const prevDepth = nextRecord.backgroundDepth;
+        const prevBgKey = nextRecord.backgroundKey;
+        const prevProvKey = nextRecord.provisionalKey;
+        const beforeKey = currentNavigationKey();
+        const existing = this.currentMarker();
+        nextRecord.backgroundDepth = 2;
+        nextRecord.backgroundKey = bgKey ?? prevBgKey ?? (reuseCurrent ? this.previousEntryKey() : beforeKey);
+        const marker = markerFor(nextRecord, 'provisional');
+        try {
+          if (reuseCurrent) {
+            if (existing) this.provisionalTokens.delete(existing.token);
+            window.history.replaceState(stateWithMarker(marker), '', window.location.href);
+          } else {
+            window.history.pushState(stateWithMarker(marker), '', window.location.href);
+          }
+        } catch {
+          nextRecord.backgroundDepth = prevDepth;
+          nextRecord.backgroundKey = prevBgKey;
+          nextRecord.provisionalKey = prevProvKey;
+          return false;
+        }
+        const landed = this.currentMarker();
+        const afterKey = currentNavigationKey();
+        if (
+          landed?.token !== nextRecord.token ||
+          landed.role !== 'provisional' ||
+          (!reuseCurrent && beforeKey && afterKey === beforeKey)
+        ) {
+          nextRecord.backgroundDepth = prevDepth;
+          nextRecord.backgroundKey = prevBgKey;
+          nextRecord.provisionalKey = prevProvKey;
+          return false;
+        }
+        nextRecord.provisionalKey = afterKey;
+        if (afterKey) this.rememberProvisionalKey(afterKey, nextRecord.backgroundKey);
+        this.provisionalTokens.delete(collapseRecord.token);
+        this.records.set(nextRecord.token, nextRecord);
+        this.provisionalTokens.add(nextRecord.token);
+        this.syncCursor('provisional', nextRecord.token);
+        this.trimRecords(nextRecord.token);
         return true;
+      };
+
+      const marker = this.currentMarker();
+      const currentHref = currentHeroHref();
+      const currentKey = currentNavigationKey();
+
+      // Case 1: Already standing on the gallery entry `[1]`.
+      if (this.isAtRecordBackground(collapseRecord)) {
+        this.provisionalTokens.delete(collapseRecord.token);
+        this.syncCursor('background', null);
+        return writeProvisional(false, collapseRecord.backgroundKey ?? currentKey);
       }
-      if (this.hasLateTraversal()) return false;
-      if (marker && marker.token !== record.token) return false;
 
-      const role = marker?.role ?? (ownsUnmarkedProvisional ? 'provisional' : null);
-      // A provisional entry that already routed sits one level deeper.
-      const routedProvisional = role === 'provisional' && currentHref === record.detailHref;
-      const steps =
-        role === 'guard'
-          ? -(record.backgroundDepth + 1)
-          : role === 'base'
-            ? -record.backgroundDepth
-            : role === 'provisional'
-              ? routedProvisional
-                ? -2
-                : -1
-              : 0;
-      if (!steps) return false;
+      // Case 2: Already standing on `[2: provisional A]` (reuse in place, 0 traversals).
+      const onCollapseProvisional =
+        currentHref === expectedHref &&
+        ((marker?.token === collapseRecord.token && marker.role === 'provisional') ||
+          Boolean(currentKey && collapseRecord.provisionalKey && currentKey === collapseRecord.provisionalKey));
+      if (onCollapseProvisional) {
+        const bgKey =
+          collapseRecord.backgroundKey ??
+          marker?.backgroundKey ??
+          (currentKey ? (this.provisionalKeys.get(currentKey) ?? null) : null);
+        return writeProvisional(true, bgKey);
+      }
 
-      const confirmed = await this.goAndConfirm(
-        steps,
-        (marker, href) => href === expectedHref && !marker,
+      if (marker && marker.token !== collapseRecord.token) return false;
+
+      // Case 3 (Navigation API): Traverse directly onto `[2: provisional A]` and swap in place.
+      const provEntry = canTraverseTo ? findNavigationEntry(collapseRecord.provisionalKey) : null;
+      if (collapseRecord.backgroundDepth === 2 && provEntry && provEntry.delta !== 0 && collapseRecord.provisionalKey) {
+        const targetProvKey = collapseRecord.provisionalKey;
+        if (provEntry.delta < 0) {
+          const ownsLadder = Boolean(
+            marker?.token === collapseRecord.token ||
+            currentHref === collapseRecord.detailHref ||
+            (!marker && currentHref === expectedHref && this.provisionalTokens.has(collapseRecord.token)),
+          );
+          if (!ownsLadder) return false;
+        }
+        const landedAt = await this.traverseToAndConfirmAt(
+          targetProvKey,
+          (next, href) =>
+            href === expectedHref &&
+            (currentNavigationKey() === targetProvKey ||
+              (next?.token === collapseRecord.token && next.role === 'provisional')),
+          collapseRecord.token,
+        );
+        if (landedAt === null || !current() || landedAt !== this.popSerial || this.hasLateTraversal()) {
+          return false;
+        }
+        if (currentHeroHref() !== expectedHref || currentNavigationKey() !== targetProvKey) return false;
+        return writeProvisional(true, collapseRecord.backgroundKey);
+      }
+
+      // Case 3 (Non-Navigation-API fallback): Step directly onto `[2: provisional A]` and swap in place.
+      if (!canTraverseTo && collapseRecord.backgroundDepth === 2) {
+        const ownsUnmarked =
+          !marker &&
+          this.position === 'provisional' &&
+          this.provisionalTokens.has(collapseRecord.token) &&
+          currentHref === collapseRecord.detailHref;
+        const role = marker?.role ?? (ownsUnmarked ? 'provisional' : null);
+        const steps =
+          role === 'guard'
+            ? -2
+            : role === 'base'
+              ? -1
+              : role === 'provisional' && currentHref === collapseRecord.detailHref
+                ? -1
+                : 0;
+        if (steps) {
+          let landedOnBackground = false;
+          let overshot = false;
+          const landedAt = await this.goAndConfirmAt(
+            steps,
+            (next, href) =>
+              href === expectedHref && next?.token === collapseRecord.token && next.role === 'provisional',
+            collapseRecord.token,
+            (next, href) => {
+              if (!next && href === expectedHref) {
+                landedOnBackground = true;
+                return true;
+              }
+              if (!next && href !== expectedHref && href !== collapseRecord.detailHref) {
+                overshot = true;
+                return true;
+              }
+              return false;
+            },
+          );
+          const landedOnOvershoot =
+            overshot ||
+            (!this.currentMarker() &&
+              currentHeroHref() !== expectedHref &&
+              currentHeroHref() !== collapseRecord.detailHref);
+          if (landedOnOvershoot && !this.currentMarker() && currentHeroHref() !== expectedHref) {
+            const recovered = await this.goAndConfirm(
+              1,
+              (next, href) => href === expectedHref && !next,
+              collapseRecord.token,
+            );
+            if (!recovered || !current() || !this.isAtRecordBackground(collapseRecord)) return false;
+            this.provisionalTokens.delete(collapseRecord.token);
+            this.syncCursor('background', null);
+            return writeProvisional(false, collapseRecord.backgroundKey);
+          }
+          if (landedOnBackground || (!this.hasLateTraversal() && this.isAtRecordBackground(collapseRecord))) {
+            if (!current() || !this.isAtRecordBackground(collapseRecord)) return false;
+            this.provisionalTokens.delete(collapseRecord.token);
+            this.syncCursor('background', null);
+            return writeProvisional(false, collapseRecord.backgroundKey);
+          }
+          if (landedAt === null || !current() || landedAt !== this.popSerial || this.hasLateTraversal()) {
+            return false;
+          }
+          const landedMarker = this.currentMarker();
+          if (
+            currentHeroHref() !== expectedHref ||
+            landedMarker?.token !== collapseRecord.token ||
+            landedMarker.role !== 'provisional'
+          ) {
+            return false;
+          }
+          return writeProvisional(true, collapseRecord.backgroundKey ?? landedMarker.backgroundKey ?? null);
+        }
+      }
+
+      // Case 4: Fallback (`backgroundDepth === 1` or provisional entry missing) — land on `[1]` then push `[2]`.
+      const collapsed = await this.collapseToBackgroundUnqueued(collapseRecord, current);
+      if (!collapsed || !current() || !this.isAtRecordBackground(collapseRecord)) return false;
+      return writeProvisional(false, collapseRecord.backgroundKey ?? currentNavigationKey());
+    });
+  }
+
+  private async collapseToBackgroundUnqueued(
+    record: HeroHistoryRecord,
+    current: () => boolean = () => true,
+  ): Promise<boolean> {
+    if (!current()) return false;
+    const expectedHref = normalizeHref(`${record.background.pathname}${record.background.search}`);
+
+    if (this.isAtRecordBackground(record)) {
+      this.provisionalTokens.delete(record.token);
+      this.syncCursor('background', null);
+      return true;
+    }
+    if (this.hasLateTraversal()) return false;
+
+    const currentHref = currentHeroHref();
+    const marker = this.currentMarker();
+    if (marker && marker.token !== record.token) return false;
+
+    // Exact absolute traversal via Navigation API when the background entry is addressable.
+    const bg = this.findBackgroundEntry(record);
+    const nav = navigationApi();
+    if (bg && nav && typeof nav.traverseTo === 'function' && record.backgroundKey) {
+      if (bg.delta === 0) {
+        if (currentHref === expectedHref && !marker) {
+          this.provisionalTokens.delete(record.token);
+          this.syncCursor('background', null);
+          return true;
+        }
+        return false;
+      }
+      const currentKey = currentNavigationKey();
+      if (bg.delta < 0) {
+        const ownsLadder = Boolean(
+          marker?.token === record.token ||
+          (currentKey && currentKey === record.provisionalKey) ||
+          currentHref === record.detailHref ||
+          (!marker && currentHref === expectedHref && this.provisionalTokens.has(record.token)),
+        );
+        if (!ownsLadder) return false;
+      }
+      // When bg.delta > 0, history already overshot behind `[1: gallery]`: traverseTo steps
+      // FORWARD directly onto `record.backgroundKey` — never backward.
+      const targetKey = record.backgroundKey;
+      const confirmed = await this.traverseToAndConfirm(
+        targetKey,
+        (next, href) => href === expectedHref && !next && currentNavigationKey() === targetKey,
         record.token,
       );
-      const landed = current() && confirmed && !this.currentMarker() && currentHeroHref() === expectedHref;
-      if (landed) this.syncCursor('background', null);
+      const landed = current() && confirmed && this.isAtRecordBackground(record);
+      if (landed) {
+        this.provisionalTokens.delete(record.token);
+        this.syncCursor('background', null);
+      }
       return landed;
-    });
+    }
+
+    // Non-Navigation-API fallback (Firefox 115 ESR / Safari 16.4):
+    // `lib/historyLayers.ts` preserves `__picponyImageHero` across same-URL router `replaceState`,
+    // so an unmarked provisional entry can only exist once the router pushed `record.detailHref`
+    // before `install()` — never on an unmarked `/gallery` entry.
+    const ownsUnmarkedProvisional =
+      !marker &&
+      this.position === 'provisional' &&
+      this.provisionalTokens.has(record.token) &&
+      currentHref === record.detailHref;
+
+    const role = marker?.role ?? (ownsUnmarkedProvisional ? 'provisional' : null);
+    // A provisional entry that already routed sits one level deeper.
+    const routedProvisional = role === 'provisional' && currentHref === record.detailHref;
+    const steps =
+      role === 'guard'
+        ? -(record.backgroundDepth + 1)
+        : role === 'base'
+          ? -record.backgroundDepth
+          : role === 'provisional'
+            ? routedProvisional
+              ? -2
+              : -1
+            : 0;
+    if (!steps) return false;
+
+    let overshot = false;
+    const confirmed = await this.goAndConfirm(
+      steps,
+      (next, href) => href === expectedHref && !next,
+      record.token,
+      (next, href) => {
+        if (!next && href !== expectedHref && href !== record.detailHref) {
+          overshot = true;
+          return true;
+        }
+        return false;
+      },
+    );
+    const landedOnOvershoot =
+      overshot ||
+      (confirmed &&
+        !this.currentMarker() &&
+        currentHeroHref() !== expectedHref &&
+        currentHeroHref() !== record.detailHref);
+    if (landedOnOvershoot && current() && !this.currentMarker() && currentHeroHref() !== expectedHref) {
+      const recovered = await this.goAndConfirm(1, (next, href) => href === expectedHref && !next, record.token);
+      const recoveredLanding = current() && recovered && !this.currentMarker() && currentHeroHref() === expectedHref;
+      if (recoveredLanding) {
+        this.provisionalTokens.delete(record.token);
+        this.syncCursor('background', null);
+      }
+      return recoveredLanding;
+    }
+    const landed = current() && confirmed && !this.currentMarker() && currentHeroHref() === expectedHref;
+    if (landed) {
+      this.provisionalTokens.delete(record.token);
+      this.syncCursor('background', null);
+    }
+    return landed;
   }
 
   /** Step back off an entry we never managed to mark. */
@@ -504,13 +929,41 @@ class HeroHistoryDriver {
   recoverSkippedBackground(record: HeroHistoryRecord) {
     return this.enqueue(false, async () => {
       const expected = normalizeHref(`${record.background.pathname}${record.background.search}`);
-      if (currentHeroHref() === expected && !this.currentMarker()) {
+      if (this.isAtRecordBackground(record)) {
+        this.provisionalTokens.delete(record.token);
         this.syncCursor('background', null);
         return true;
       }
       if (this.hasLateTraversal() || this.currentMarker()) return false;
+      const bg = this.findBackgroundEntry(record);
+      const nav = navigationApi();
+      if (bg && nav && typeof nav.traverseTo === 'function' && record.backgroundKey) {
+        if (bg.delta === 0) {
+          const landed = this.isAtRecordBackground(record);
+          if (landed) {
+            this.provisionalTokens.delete(record.token);
+            this.syncCursor('background', null);
+          }
+          return landed;
+        }
+        const targetKey = record.backgroundKey;
+        const confirmed = await this.traverseToAndConfirm(
+          targetKey,
+          (marker, href) => !marker && href === expected && currentNavigationKey() === targetKey,
+          record.token,
+        );
+        const landed = confirmed && this.isAtRecordBackground(record);
+        if (landed) {
+          this.provisionalTokens.delete(record.token);
+          this.syncCursor('background', null);
+        }
+        return landed;
+      }
       const confirmed = await this.goAndConfirm(1, (marker, href) => !marker && href === expected, record.token);
-      if (confirmed) this.syncCursor('background', null);
+      if (confirmed) {
+        this.provisionalTokens.delete(record.token);
+        this.syncCursor('background', null);
+      }
       return confirmed;
     });
   }
@@ -666,10 +1119,31 @@ class HeroHistoryDriver {
   collapseOrphanMarker(marker: HeroMarker) {
     return this.enqueue(false, async () => {
       if (this.hasLateTraversal()) return false;
+      const expected = normalizeHref(`${marker.background.pathname}${marker.background.search}`);
+      const bg = findNavigationEntry(marker.backgroundKey ?? null);
+      const nav = navigationApi();
+      if (bg && nav && typeof nav.traverseTo === 'function' && marker.backgroundKey) {
+        if (bg.delta === 0) {
+          const landed = currentHeroHref() === expected && !this.currentMarker();
+          if (landed) this.syncCursor('background', null);
+          return landed;
+        }
+        const targetKey = marker.backgroundKey;
+        const confirmed = await this.traverseToAndConfirm(
+          targetKey,
+          (next, href) => href === expected && !next && currentNavigationKey() === targetKey,
+          marker.token,
+        );
+        const landed =
+          confirmed && currentHeroHref() === expected && !this.currentMarker() && currentNavigationKey() === targetKey;
+        if (landed) this.syncCursor('background', null);
+        return landed;
+      }
       const steps =
         marker.role === 'guard' ? -(marker.backgroundDepth + 1) : marker.role === 'base' ? -marker.backgroundDepth : -1;
-      const expected = normalizeHref(`${marker.background.pathname}${marker.background.search}`);
-      return this.goAndConfirm(steps, (next, href) => href === expected && !next, marker.token);
+      const confirmed = await this.goAndConfirm(steps, (next, href) => href === expected && !next, marker.token);
+      if (confirmed) this.syncCursor('background', null);
+      return confirmed;
     });
   }
 
@@ -735,13 +1209,86 @@ class HeroHistoryDriver {
     return observed;
   }
 
+  /** `navigation.traverseTo(key)` plus proof that it actually landed on that exact entry. */
+  private traverseToAndConfirm(
+    key: string,
+    accept: (marker: HeroMarker | null, href: string) => boolean,
+    ownerToken: string | null,
+  ) {
+    return this.traverseToAndConfirmAt(key, accept, ownerToken).then((at) => at !== null);
+  }
+
+  private traverseToAndConfirmAt(
+    key: string,
+    accept: (marker: HeroMarker | null, href: string) => boolean,
+    ownerToken: string | null,
+  ) {
+    const nav = navigationApi();
+    const traverseTo = nav?.traverseTo;
+    if (!nav || typeof traverseTo !== 'function') return Promise.resolve(null);
+    return new Promise<number | null>((resolve) => {
+      let timeout = 0;
+      let settled = false;
+      const waiter: PopWaiter = {
+        accept,
+        ownerToken,
+        finish: (matched, deferred = false) => {
+          if (settled) return;
+          settled = true;
+          if (timeout) window.clearTimeout(timeout);
+          this.waiters.delete(waiter);
+          const at = matched ? this.popSerial : null;
+          if (deferred) afterDispatch(() => resolve(at));
+          else resolve(at);
+        },
+      };
+      this.waiters.add(waiter);
+      timeout = window.setTimeout(() => {
+        const marker = this.currentMarker();
+        const href = currentHeroHref();
+        const matched = this.accepts(accept, marker, href);
+        if (!matched) {
+          this.lateWaiters.add({ accept, ownerToken, expiresAt: Date.now() + LATE_POP_TTL_MS });
+        }
+        waiter.finish(matched);
+      }, HISTORY_TIMEOUT_MS);
+      try {
+        const result = traverseTo.call(nav, key);
+        result?.finished?.catch(() => {});
+        result?.committed?.then(
+          () => {
+            if (settled) return;
+            // Handle same-entry no-ops (e.g. a concurrent user Back already moved onto `key`
+            // right before the browser processed `traverseTo`, so no extra `popstate` fires).
+            afterDispatch(() => {
+              if (settled) return;
+              if (currentNavigationKey() === key && this.accepts(accept, this.currentMarker(), currentHeroHref())) {
+                waiter.finish(true);
+              }
+            });
+          },
+          () => {
+            if (settled) return;
+            // `committed` rejected (AbortError / InvalidStateError): this traversal will never land.
+            const matched =
+              currentNavigationKey() === key && this.accepts(accept, this.currentMarker(), currentHeroHref());
+            waiter.finish(matched);
+          },
+        );
+      } catch {
+        waiter.finish(false);
+      }
+    });
+  }
+
   /** `history.go` plus proof that it actually landed where we asked. */
   private goAndConfirm(
     delta: number,
     accept: (marker: HeroMarker | null, href: string) => boolean,
     ownerToken: string | null,
+    abortOn?: (marker: HeroMarker | null, href: string) => boolean,
   ) {
-    return this.goAndConfirmAt(delta, accept, ownerToken).then((at) => at !== null);
+    return this.goAndConfirmAt(delta, accept, ownerToken, abortOn).then((at) => at !== null);
   }
 
   /**
@@ -753,12 +1300,14 @@ class HeroHistoryDriver {
     delta: number,
     accept: (marker: HeroMarker | null, href: string) => boolean,
     ownerToken: string | null,
+    abortOn?: (marker: HeroMarker | null, href: string) => boolean,
   ) {
     return new Promise<number | null>((resolve) => {
       let timeout = 0;
       let settled = false;
       const waiter: PopWaiter = {
         accept,
+        abortOn,
         ownerToken,
         finish: (matched, deferred = false) => {
           if (settled) return;
@@ -806,11 +1355,16 @@ class HeroHistoryDriver {
     let programmatic = late.matched;
     let programmaticToken = late.ownerToken;
     for (const waiter of [...this.waiters]) {
-      if (!this.accepts(waiter.accept, marker, href)) continue;
-      programmatic = true;
-      programmaticToken ??= waiter.ownerToken;
-      // Settled now (the pop is ours), resolved after the dispatch — see `afterDispatch`.
-      waiter.finish(true, true);
+      if (this.accepts(waiter.accept, marker, href)) {
+        programmatic = true;
+        programmaticToken ??= waiter.ownerToken;
+        // Settled now (the pop is ours), resolved after the dispatch — see `afterDispatch`.
+        waiter.finish(true, true);
+      } else if (waiter.abortOn && this.accepts(waiter.abortOn, marker, href)) {
+        programmatic = true;
+        programmaticToken ??= waiter.ownerToken;
+        waiter.finish(false, true);
+      }
     }
 
     const record = marker ? this.recordForToken(marker.token) : null;

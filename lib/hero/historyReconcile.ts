@@ -73,6 +73,15 @@ export function handleHistoryNavigation(ctx: HeroControllerContext, navigation: 
       return;
     }
     const background = normalizeHeroHref(backgroundHref(foreground.intent.background!));
+
+    // Check Navigation API exact overshoot BEFORE the `navigation.href === background` early
+    // return, catching even a same-URL preceding entry `[0: /user/1]` behind `[1: /user/1]`.
+    if (!navigation.programmatic && imageHeroHistory.overshotBackground?.(foreground.record)) {
+      foreground.backgroundRecovery = imageHeroHistory.recoverSkippedBackground(foreground.record);
+      void ctx.reverseOpening(foreground, true);
+      return;
+    }
+
     if (navigation.href === background) {
       const ownsParallelCollapse = Boolean(
         navigation.programmatic &&
@@ -92,12 +101,12 @@ export function handleHistoryNavigation(ctx: HeroControllerContext, navigation: 
     }
     if (!navigation.programmatic) {
       if (
-        navigation.previous === 'provisional' &&
         navigation.position === 'background' &&
+        navigation.href !== background &&
         navigation.href !== foreground.record.detailHref
       ) {
-        // Back skipped past the provisional barrier; recover the gallery entry.
-        foreground.backgroundRecovery ??= imageHeroHistory.recoverSkippedBackground(foreground.record);
+        // Back overshot past the gallery entry from any rung or during reversal; recover `[1]`.
+        foreground.backgroundRecovery = imageHeroHistory.recoverSkippedBackground(foreground.record);
       }
       void ctx.reverseOpening(foreground, true);
     }
@@ -292,6 +301,9 @@ export function replayHistoryOpen(ctx: HeroControllerContext, navigation: HeroHi
 }
 
 export function isRecordBackground(record: HeroHistoryRecord) {
+  if (typeof imageHeroHistory.isAtRecordBackground === 'function') {
+    return imageHeroHistory.isAtRecordBackground(record);
+  }
   return (
     currentHeroHref() === normalizeHeroHref(backgroundHref(record.background)) &&
     imageHeroHistory.currentMarker() === null
@@ -337,6 +349,7 @@ export async function restoreGuardStrict(record: HeroHistoryRecord, current: () 
 export function reconcileIdleLocation(ctx: HeroControllerContext, repairGuard = true, stage?: ImageHeroStageState) {
   const detailMatch = window.location.pathname.match(DETAIL_PATHNAME);
   if (!detailMatch) {
+    imageHeroHistory.reconcileLocation?.();
     ctx.detailRecord = null;
     ctx.currentSnapshot = null;
     ctx.routes.sealAllExcept(null);

@@ -196,6 +196,21 @@ function withMarker(data: unknown, marker: LayerMarker): unknown {
   return copy;
 }
 
+/**
+ * Next.js `HistoryUpdater` calls `replaceState({ __NA: true, ... }, '', canonicalUrl)` without
+ * copying custom keys, which would silently wipe `__picponyImageHero` on same-URL refreshes,
+ * `router.replace`, and `ACTION_RESTORE`. Preserve any existing Hero marker across same-URL
+ * router replaces, mirroring `__picponyLayer` preservation.
+ */
+function preserveHeroMarker(data: unknown): unknown {
+  if (!isRouterState(data) || HERO_KEY in data) return data;
+  const current = window.history.state;
+  if (!current || typeof current !== 'object') return data;
+  const hero = (current as Record<string, unknown>)[HERO_KEY];
+  if (hero === undefined) return data;
+  return { ...data, [HERO_KEY]: hero };
+}
+
 /** Same document location for this protocol: path and query; a fragment is not a new page. */
 function sameLocation(a: string, b: string) {
   try {
@@ -393,12 +408,14 @@ function intercept(kind: 'push' | 'replace', data: unknown, unused: string, url?
     }
     const current = readMarker(window.history.state);
     const target = url == null || url === '' ? window.location.href : String(url);
-    if (current && kind === 'replace' && sameLocation(target, window.location.href)) {
+    const sameUrlReplace = kind === 'replace' && sameLocation(target, window.location.href);
+    if (current && sameUrlReplace) {
       // Next committing a refresh or a restore on a layer's entry: it stays a layer entry.
       write(kind, withMarker(data, current), unused, url);
     } else if (!current || !entries.length || !isOwn(current)) {
       // An ordinary entry — or a stale layer entry, which collapses whenever it is reached.
-      write(kind, withoutMarker(data), unused, url);
+      const cleaned = withoutMarker(data);
+      write(kind, sameUrlReplace ? preserveHeroMarker(cleaned) : cleaned, unused, url);
       if (kind === 'push') orphan = false;
     } else {
       // A navigation (or any other new entry) from inside the layers supersedes them.
@@ -826,6 +843,11 @@ export function useHistoryLayer(
   }, [active, parent]);
 
   return handle;
+}
+
+/** True when no overlay history layer is mounted and no layer traversal is in flight. */
+export function isHistoryLayersIdle(): boolean {
+  return !traversal && !entries.length;
 }
 
 /** The history state is a layer entry (ours, or a stale one from before a reload). */

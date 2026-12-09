@@ -879,6 +879,7 @@ export class HeroController implements HeroControllerContext {
     this.lifecycleAbort = new AbortController();
     initializeHeroInput();
     this.observedHref = currentHeroHref();
+    imageHeroHistory.reconcileLocation?.();
     this.reconcileIdleLocation();
   };
 

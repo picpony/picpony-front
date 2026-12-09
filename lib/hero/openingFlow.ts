@@ -178,6 +178,11 @@ export function startOpening(ctx: HeroControllerContext, intent: HeroOpenIntent,
   const record =
     options.historyRecord ?? imageHeroHistory.createRecord(intent.snapshot, background, intent.detailHref, id);
   if (options.historyRecord) imageHeroHistory.remember(record);
+  const inheritedBackgroundKey =
+    options.collapseRecord?.backgroundKey ?? options.predecessor?.record?.backgroundKey ?? null;
+  if (!record.backgroundKey && inheritedBackgroundKey) {
+    record.backgroundKey = inheritedBackgroundKey;
+  }
 
   const session: OpeningSession = {
     id,
@@ -229,8 +234,32 @@ export function startOpening(ctx: HeroControllerContext, intent: HeroOpenIntent,
 
   // Plant a same-URL history entry now: it is a synchronous Back barrier while
   // the App Router is still preparing its asynchronous route commit.
+  const expectedBackground = normalizeHeroHref(backgroundHref(background));
   if (!session.historyRestore && !session.collapseRecord && !session.predecessor && !session.provisionalClaimed) {
     session.provisionalClaimed = imageHeroHistory.claim(record);
+  } else if (session.collapseRecord && !session.historyRestore && !session.provisionalClaimed) {
+    // If the superseded close already landed on `[1: gallery]`, claim synchronously inside the tap
+    // handler with transient user activation; otherwise `runOpening` reuses `[2]` in place via
+    // `collapseToProvisional` parallel with `opening.flight`.
+    if (ctx.isRecordBackground(session.collapseRecord) && imageHeroHistory.claim(record)) {
+      session.provisionalClaimed = true;
+      imageHeroHistory.forget(session.collapseRecord);
+    }
+  } else if (session.predecessor && !session.historyRestore && !session.provisionalClaimed) {
+    const predRecord = session.predecessor.record;
+    const onPredProvisional =
+      Boolean(predRecord) &&
+      currentHeroHref() === expectedBackground &&
+      imageHeroHistory.currentRole() === 'provisional' &&
+      imageHeroHistory.currentMarker()?.token === predRecord!.token;
+    const predReady =
+      !session.predecessor.backgroundRecovery &&
+      (!predRecord || ctx.isRecordBackground(predRecord) || onPredProvisional);
+    if (predReady && imageHeroHistory.claim(record)) {
+      session.provisionalClaimed = true;
+      if (predRecord) imageHeroHistory.forget(predRecord);
+      session.predecessor.unwind = Promise.resolve(true);
+    }
   }
 
   ctx.foreground = session;
@@ -281,19 +310,63 @@ export async function runOpening(
   ctx: HeroControllerContext,
   session: OpeningSession,
   launchedStage: HeroStageNodes | null = null,
+  pendingBackgroundRecovery: Promise<boolean> | null = null,
 ) {
   const { intent } = session;
   try {
     let collapse: Promise<boolean> | null = null;
-    /** A retarget's own navigation, behind its predecessor's unwind (`navigateAfterUnwind`). */
+    /** A retarget's or resumed open's own navigation. */
     let navigation: Promise<boolean> | null = null;
     if (session.resuming) {
-      navigation = resumeOpeningNavigation(ctx, session);
+      navigation = resumeOpeningNavigation(ctx, session, pendingBackgroundRecovery);
     } else if (session.collapseRecord) {
-      collapse = imageHeroHistory.ensureBackground(session.collapseRecord);
+      if (session.provisionalClaimed) {
+        collapse = Promise.resolve(true);
+      } else {
+        const collapseRecord = session.collapseRecord;
+        const hasCollapseToProvisional = typeof imageHeroHistory.collapseToProvisional === 'function';
+        const collapseOp = hasCollapseToProvisional
+          ? imageHeroHistory.collapseToProvisional(collapseRecord, session.record, () => ctx.owns(session))
+          : imageHeroHistory.ensureBackground(collapseRecord, () => ctx.owns(session));
+        collapse = collapseOp.then((ok) => {
+          if (ok && ctx.foreground === session) {
+            if (hasCollapseToProvisional) session.provisionalClaimed = true;
+            imageHeroHistory.forget(collapseRecord);
+          }
+          return ok;
+        });
+      }
       session.collapsePromise = collapse;
     } else if (session.predecessor) {
-      navigation = navigateAfterUnwind(ctx, session, session.predecessor.unwind);
+      const pred = session.predecessor;
+      if (!session.provisionalClaimed && pred.record) {
+        const predRecord = pred.record;
+        const recovery = pred.backgroundRecovery;
+        const hasCollapseToProvisional = typeof imageHeroHistory.collapseToProvisional === 'function';
+        pred.unwind = (async () => {
+          if (recovery) {
+            let onBg = await recovery.catch(() => false);
+            if (!ctx.owns(session)) return false;
+            if (!onBg) {
+              onBg = ctx.isRecordBackground(predRecord);
+              if (!onBg) {
+                const href = backgroundHref(session.intent.background!);
+                session.intent.navigation.replace(href);
+                onBg = await ctx.waitForRouterCommit(href, session.abort.signal);
+                if (!ctx.owns(session) || !onBg) return false;
+              }
+            }
+          }
+          const ok = hasCollapseToProvisional
+            ? await imageHeroHistory.collapseToProvisional(predRecord, session.record, () => ctx.owns(session))
+            : await imageHeroHistory.ensureBackground(predRecord, () => ctx.owns(session));
+          if (ok && ctx.foreground === session) {
+            if (hasCollapseToProvisional) session.provisionalClaimed = true;
+            imageHeroHistory.forget(predRecord);
+          }
+          return ok;
+        })();
+      }
     } else if (!session.historyRestore && !session.routeNavigationStarted) {
       /* Only the check here; the push itself waits for the flight's first frame (below). The
          flightless paths push the moment they run (`recoverOpeningWithoutFlight`). */
@@ -306,6 +379,9 @@ export async function runOpening(
 
     if (session.skipFlight) {
       dropPreparedFlight(session);
+      if (session.predecessor && !navigation) {
+        navigation = navigateAfterUnwind(ctx, session, session.predecessor.unwind);
+      }
       if (navigation && !(await navigation)) {
         if (ctx.owns(session)) await ctx.reverseOpening(session, false);
         return;
@@ -331,6 +407,9 @@ export async function runOpening(
     if (!stage || !intent.source.isConnected || !frame) {
       dropPreparedFlight(session);
       dropPredecessor(session);
+      if (session.predecessor && !navigation) {
+        navigation = navigateAfterUnwind(ctx, session, session.predecessor.unwind);
+      }
       if (navigation && !(await navigation)) {
         if (ctx.owns(session)) await ctx.reverseOpening(session, false);
         return;
@@ -353,7 +432,7 @@ export async function runOpening(
        scroll burst on the Stage, bounded by `HERO_LANDED_ROUTE_DEFER_MAX_MS` — keeps `<PicDetail>`
        mount, style/layout, and dual-overlay RenderPasses completely off the flight frames. */
     let deferElapsed = 0;
-    if (!session.routeNavigationStarted && !navigation && !collapse) {
+    if (!session.routeNavigationStarted && !navigation && !collapse && !session.predecessor) {
       if (!isHeroInteractionQuiet()) {
         const deferStart = performance.now();
         await waitForHeroInteractionQuiet(
@@ -371,6 +450,9 @@ export async function runOpening(
     }
 
     if (collapse && !(await commitParallelCollapse(ctx, session, collapse))) return;
+    if (session.predecessor && !navigation) {
+      navigation = navigateAfterUnwind(ctx, session, session.predecessor.unwind);
+    }
     if (navigation && !(await navigation)) {
       if (ctx.owns(session)) await ctx.reverseOpening(session, false);
       return;
@@ -485,6 +567,7 @@ export function resumeOpening(ctx: HeroControllerContext, previous: OpeningSessi
           inputs: motion.readReverseInputs(),
         }
       : null;
+  const pendingBackgroundRecovery = previous.backgroundRecovery;
   const session: OpeningSession = {
     ...previous,
     intent: { ...previous.intent, source: intent.source, navigation: intent.navigation },
@@ -509,6 +592,19 @@ export function resumeOpening(ctx: HeroControllerContext, previous: OpeningSessi
     reverseTurn: null,
     prepared: null,
   };
+  // Re-claim the provisional barrier synchronously inside the tap handler when already back on
+  // `[1: gallery]` so transient user activation is preserved and there is no unguarded window.
+  if (!previous.collapsePromise && !previous.predecessor && !pendingBackgroundRecovery) {
+    const marker = imageHeroHistory.currentMarker();
+    const expectedBg = normalizeHeroHref(backgroundHref(previous.record.background));
+    if (currentHeroHref() === expectedBg) {
+      if (marker?.token === previous.record.token && marker.role === 'provisional') {
+        session.provisionalClaimed = true;
+      } else if (!marker && ctx.isRecordBackground(previous.record)) {
+        session.provisionalClaimed = imageHeroHistory.claim(session.record);
+      }
+    }
+  }
   previous.abort.abort();
   previous.scrollBridge?.release();
   previous.scrollContinuity?.release();
@@ -538,14 +634,18 @@ export function resumeOpening(ctx: HeroControllerContext, previous: OpeningSessi
       ? undefined
       : { phase: 'opening', snapshot: session.snapshot, sessionId: session.id };
   ctx.setPhase('opening.flight', session, session.intent.background!, undefined, nextStage);
-  void runOpening(ctx, session);
+  void runOpening(ctx, session, null, pendingBackgroundRecovery);
   return true;
 }
 
 /** Reuse the current rung, or reclaim its original gallery entry after an in-flight collapse. */
-async function resumeOpeningNavigation(ctx: HeroControllerContext, session: OpeningSession) {
-  const pending = session.collapsePromise ?? session.predecessor?.unwind;
-  if (pending && !(await pending)) return false;
+async function resumeOpeningNavigation(
+  ctx: HeroControllerContext,
+  session: OpeningSession,
+  pendingBackgroundRecovery: Promise<boolean> | null = null,
+) {
+  const pending = session.collapsePromise ?? session.predecessor?.unwind ?? pendingBackgroundRecovery;
+  if (pending && !(await pending.catch(() => false))) return false;
   if (!(await imageHeroHistory.waitForStable()) || !ctx.owns(session)) return false;
   const href = currentHeroHref();
   const marker = imageHeroHistory.currentMarker();
@@ -591,7 +691,9 @@ async function commitParallelCollapse(ctx: HeroControllerContext, session: Openi
 
   imageHeroHistory.forget(session.collapseRecord!);
   session.routeFloor = ctx.routes.currentEpoch;
-  session.provisionalClaimed = imageHeroHistory.claim(session.record);
+  if (!session.provisionalClaimed) {
+    session.provisionalClaimed = imageHeroHistory.claim(session.record);
+  }
   if (!startRouteNavigation(session)) {
     await failParallelOpen(ctx, session);
     return false;
@@ -611,7 +713,6 @@ function handOffRetiringOpening(
   opening: OpeningSession,
   motion: HeroMotion,
   landed: Promise<unknown>,
-  unwind: Promise<boolean>,
   intent: HeroOpenIntent,
 ) {
   ctx.retiringOpenings.add(opening);
@@ -633,8 +734,10 @@ function handOffRetiringOpening(
   ctx.startOpening(intent, {
     predecessor: {
       motion,
-      unwind,
+      unwind: Promise.resolve(true),
       token: opening.record.token,
+      record: opening.record,
+      backgroundRecovery: opening.backgroundRecovery,
       released: () => {
         handedOver = true;
         finish();
@@ -646,8 +749,8 @@ function handOffRetiringOpening(
 /**
  * **A tap on another card while the open is already turning back** — the picture flying home
  * after a pull, an Escape, a Back — opens it at once: the reversal carries on flying home
- * untouched, its history unwind becomes the new open's gate, and the new open takes the Stage's
- * reversing surface over from wherever it is.
+ * untouched, its history rung is reused in place (or claimed synchronously on `[1: gallery]`),
+ * and the new open takes the Stage's reversing surface over from wherever it is.
  */
 export function retargetReversing(ctx: HeroControllerContext, opening: OpeningSession, intent: HeroOpenIntent) {
   if (
@@ -663,21 +766,15 @@ export function retargetReversing(ctx: HeroControllerContext, opening: OpeningSe
   }
   const motion = opening.motion;
   if (!motion) return false;
-  const { landed, navigationHandled } = opening.reverseTurn;
-  const unwind = returnToBackground(ctx, opening, navigationHandled)
-    .then((onBackground) => {
-      if (onBackground) imageHeroHistory.forget(opening.record);
-      return onBackground;
-    })
-    .catch(() => false);
+  const { landed } = opening.reverseTurn;
   opening.scrollBridge?.release();
   opening.scrollContinuity?.release();
   opening.scrollContinuity = null;
-  handOffRetiringOpening(ctx, opening, motion, landed, unwind, intent);
+  handOffRetiringOpening(ctx, opening, motion, landed, intent);
   return true;
 }
 
-/** A retarget's navigation: claim and push once the predecessor's history is unwound. */
+/** A retarget's navigation: push once the predecessor's history is unwound and committed. */
 async function navigateAfterUnwind(ctx: HeroControllerContext, session: OpeningSession, unwind: Promise<boolean>) {
   const unwound = await unwind.catch(() => false);
   if (!ctx.owns(session) || !unwound) return false;
@@ -687,7 +784,9 @@ async function navigateAfterUnwind(ctx: HeroControllerContext, session: OpeningS
     if (!ctx.owns(session)) return false;
   }
   session.routeFloor = ctx.routes.currentEpoch;
-  session.provisionalClaimed = imageHeroHistory.claim(session.record);
+  if (!session.provisionalClaimed) {
+    session.provisionalClaimed = imageHeroHistory.claim(session.record);
+  }
   return startRouteNavigation(session);
 }
 
@@ -1221,7 +1320,9 @@ export async function reverseOpening(
   }
   if (ctx.foreground !== session) return;
 
-  const onBackground = await returnToBackground(ctx, session, navigationHandled, () => ctx.foreground === session);
+  const onBackground = restoreRecord
+    ? false
+    : await returnToBackground(ctx, session, navigationHandled, () => ctx.foreground === session);
   if (ctx.foreground !== session) return;
 
   // An unclaimed touch still holds its flyer. A managed return can settle the pixels while
@@ -1270,42 +1371,60 @@ export async function returnToBackground(
   navigationHandled: boolean,
   current: () => boolean = () => true,
 ) {
-  // A retarget that never navigated has only its predecessor's unwind to finish.
+  // Wait for any in-flight predecessor or parallel-collapse transaction before inspecting location.
   if (session.predecessor && !session.routeNavigationStarted) {
-    const unwound = await session.predecessor.unwind.catch(() => false);
+    await session.predecessor.unwind.catch(() => false);
     if (!current()) return false;
-    if (!session.provisionalClaimed) return unwound;
   }
+  if (session.collapsePromise && !session.routeNavigationStarted) {
+    await session.collapsePromise.catch(() => false);
+    if (!current()) return false;
+  }
+
   let onBackground = session.backgroundRecovery
-    ? await session.backgroundRecovery
-    : navigationHandled && ctx.isRecordBackground(session.record);
+    ? (await session.backgroundRecovery) && ctx.isRecordBackground(session.record)
+    : ctx.isRecordBackground(session.record);
   if (!current()) return false;
 
-  // Recovery ran but did not land: force the URL back and confirm the commit.
+  // Recovery ran but did not land: re-check exact location before falling back to a URL replace.
   if (!onBackground && session.backgroundRecovery) {
-    const href = backgroundHref(session.intent.background!);
-    session.intent.navigation.replace(href);
-    onBackground = await ctx.waitForRouterCommit(href);
-    if (!current()) return false;
+    onBackground = ctx.isRecordBackground(session.record);
+    if (!onBackground) {
+      const href = backgroundHref(session.intent.background!);
+      session.intent.navigation.replace(href);
+      onBackground = await ctx.waitForRouterCommit(href);
+      if (!current()) return false;
+    }
   }
 
-  if (!onBackground && session.collapseRecord && !session.routeNavigationStarted) {
-    // Never navigated: the only thing to undo is the collapse already started.
-    onBackground = await (session.collapsePromise ??
-      imageHeroHistory.ensureBackground(session.collapseRecord, current));
-    if (onBackground) imageHeroHistory.forget(session.collapseRecord);
-  } else if (navigationHandled && session.provisionalClaimed) {
-    // The browser moved us; collapse whatever ladder we managed to build.
-    onBackground = await imageHeroHistory.ensureBackground(session.record, current);
-  } else if (!navigationHandled && session.routeNavigationStarted) {
-    // We moved ourselves and must undo it.
-    onBackground =
-      session.historyRestore || session.provisionalClaimed
-        ? await imageHeroHistory.ensureBackground(session.record, current)
-        : await imageHeroHistory.returnUnmarkedToBackground(session.intent.background!, session.record.token, current);
-  } else if (!navigationHandled && session.provisionalClaimed) {
-    // Reversed before its deferred push (`runOpening`): only the barrier to take down.
-    onBackground = await imageHeroHistory.ensureBackground(session.record, current);
+  if (!onBackground) {
+    if (session.predecessor?.record && !session.provisionalClaimed && !session.routeNavigationStarted) {
+      // Never claimed B: collapse the predecessor's remaining ladder directly to the gallery.
+      onBackground = await imageHeroHistory.ensureBackground(session.predecessor.record, current);
+      if (onBackground) imageHeroHistory.forget(session.predecessor.record);
+    } else if (session.collapseRecord && !session.provisionalClaimed && !session.routeNavigationStarted) {
+      // Never claimed B: collapse the superseded detail's remaining ladder to the gallery.
+      onBackground = await imageHeroHistory.ensureBackground(session.collapseRecord, current);
+      if (onBackground) imageHeroHistory.forget(session.collapseRecord);
+    } else if (navigationHandled && session.provisionalClaimed) {
+      // The browser moved us; collapse whatever ladder we managed to build.
+      onBackground = await imageHeroHistory.ensureBackground(session.record, current);
+    } else if (!navigationHandled && session.routeNavigationStarted) {
+      // We moved ourselves and must undo it.
+      onBackground =
+        session.historyRestore || session.provisionalClaimed
+          ? await imageHeroHistory.ensureBackground(session.record, current)
+          : await imageHeroHistory.returnUnmarkedToBackground(
+              session.intent.background!,
+              session.record.token,
+              current,
+            );
+    } else if (!navigationHandled && session.provisionalClaimed) {
+      // Reversed before its deferred push (`runOpening`): only the barrier to take down.
+      onBackground = await imageHeroHistory.ensureBackground(session.record, current);
+    } else if (session.provisionalClaimed && imageHeroHistory.overshotBackground?.(session.record)) {
+      onBackground = await imageHeroHistory.ensureBackground(session.record, current);
+    }
   }
   return onBackground;
 }
