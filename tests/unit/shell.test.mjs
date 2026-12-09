@@ -1092,33 +1092,6 @@ test('mountSlottedScrollbar defers lazy attachment while Hero is active or pulli
   const slot = { isConnected: true };
   let idleCallback = null;
   const idleCalls = [];
-  const attached = [];
-  const fakeInstance = {
-    state: () => ({
-      destroyed: false,
-      sleeping: false,
-      overflowEdge: { x: 0, y: 0 },
-      overflowAmount: { x: 0, y: 0 },
-      hasOverflow: { x: false, y: false },
-    }),
-    elements: () => ({
-      scrollbarHorizontal: { scrollbar: { addEventListener() {}, removeEventListener() {} } },
-      scrollbarVertical: { scrollbar: { addEventListener() {}, removeEventListener() {} } },
-    }),
-    options() {},
-    update() {
-      return false;
-    },
-    destroy() {},
-  };
-  const fakeOs = Object.assign(
-    (target) => {
-      if (target === viewport) return undefined;
-      attached.push(target);
-      return fakeInstance;
-    },
-    { plugin() {} },
-  );
 
   const ctx = loadOverlayScrollbar({
     runtime: { phase: 'opening.flight', stage: { phase: 'opening' } },
@@ -1170,9 +1143,6 @@ test('mountSlottedScrollbar defers lazy attachment while Hero is active or pulli
   assert.equal(idleCalls[1].cancelled, false);
   handle.destroy();
   assert.equal(idleCalls[1].cancelled, true, 'destroy cancels pending post-Hero idle attach');
-  // Keep fakeOs referenced cleanly to verify zero unexpected calls before destroy.
-  assert.equal(attached.length, 0);
-  void fakeOs;
 });
 
 test('mountSlottedScrollbar and mountWrappedScrollbar resume on stage-only disarmOpen without runtime notification', () => {
@@ -1707,7 +1677,6 @@ test('mountWrappedScrollbar destroy preserves inner descendant focus when live b
     body,
     documentElement: { hasAttribute: () => false },
   };
-  let currentHost = null;
   const makeWrappedInstance = () => {
     const state = { destroyed: false, sleeping: false };
     return {
@@ -1727,16 +1696,8 @@ test('mountWrappedScrollbar destroy preserves inner descendant focus when live b
       },
     };
   };
-  const fakeOs = Object.assign(
-    (target) => {
-      if (target === currentHost) return undefined;
-      return makeWrappedInstance();
-    },
-    { plugin() {} },
-  );
   // Wrapper mode calls `OverlayScrollbars(host, options)` with 2 arguments; check options to distinguish lookup vs init.
-  const fakeOsInit = Object.assign((target, opts) => (opts ? makeWrappedInstance() : undefined), { plugin() {} });
-  void fakeOs;
+  const fakeOsInit = Object.assign((_target, opts) => (opts ? makeWrappedInstance() : undefined), { plugin() {} });
 
   const ctx = loadOverlayScrollbar({
     runtime: { phase: 'gallery-idle', stage: { phase: 'idle' } },
@@ -1754,23 +1715,20 @@ test('mountWrappedScrollbar destroy preserves inner descendant focus when live b
   });
 
   // Live wrapper unwrap with focus on a descendant preserves focus restoration.
-  currentHost = makeHost(true, true);
-  const liveHandle = ctx.mountWrappedScrollbar(currentHost, { axis: 'x', defer: false });
+  const liveHandle = ctx.mountWrappedScrollbar(makeHost(true, true), { axis: 'x', defer: false });
   liveHandle.destroy();
   assert.equal(innerFocusCalls, 1, 'live wrapper unwrap keeps focus on inner descendant');
 
   // During Hero return (`closing.flight`), even an inner element is departing so refocus is suppressed.
   ctx.heroState.phase = 'closing.flight';
-  currentHost = makeHost(true, true);
-  const closingHandle = ctx.mountWrappedScrollbar(currentHost, { axis: 'x', defer: false });
+  const closingHandle = ctx.mountWrappedScrollbar(makeHost(true, true), { axis: 'x', defer: false });
   closingHandle.destroy();
   assert.equal(innerFocusCalls, 1, 'departing Hero close suppresses wrapper destroy refocus');
 
   // When focus sits on `document.body`, wrapper destroy skips redundant `body.focus()`.
   ctx.heroState.phase = 'gallery-idle';
   fakeDocument.activeElement = body;
-  currentHost = makeHost(false, true);
-  const bodyHandle = ctx.mountWrappedScrollbar(currentHost, { axis: 'x', defer: false });
+  const bodyHandle = ctx.mountWrappedScrollbar(makeHost(false, true), { axis: 'x', defer: false });
   bodyHandle.destroy();
   assert.equal(bodyFocusCalls, 0, 'never refocuses document.body during destroy');
 });

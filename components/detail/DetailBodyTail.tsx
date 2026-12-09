@@ -252,14 +252,18 @@ const DetailBodyTail = memo(function DetailBodyTail({
   useEffect(() => {
     if (!deferredBodyReady || offline || bodyError !== null) return;
     prefetchImageComments(imageId);
+    let cancelled = false;
     if (loadedCommentSection) {
       if (CommentSectionComp !== loadedCommentSection) {
         const cached = loadedCommentSection;
-        queueMicrotask(() => setCommentSectionComp(() => cached));
+        queueMicrotask(() => {
+          if (!cancelled) setCommentSectionComp(() => cached);
+        });
       }
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
-    let cancelled = false;
     void loadCommentSection().then(
       (comp) => {
         if (!cancelled) setCommentSectionComp(() => comp);

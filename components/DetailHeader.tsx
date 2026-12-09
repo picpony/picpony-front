@@ -4,7 +4,7 @@ import Link from 'next/link';
 import type { ReactNode, Ref } from 'react';
 import type { ImagePreview } from '@/lib/types/image';
 import Skeleton from '@/components/Skeleton';
-import { pathIcon } from '@/components/icons/SvgIcon';
+import { MdPerson } from '@/components/icons/shell';
 import { ICON } from '@/lib/icons';
 import { formatBytes, formatCompactDateTime, formatDate, formatDateTime } from '@/lib/format';
 import { describeImage } from '@/lib/imageDescription';
@@ -12,10 +12,6 @@ import { imageFormatOf } from '@/lib/mediaSize';
 import { useNow } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 import { OptionalTooltip } from '@/components/Tooltip';
-
-const PersonGlyph = /*#__PURE__*/ pathIcon(
-  'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4m0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4',
-);
 
 type DetailHeaderProps = {
   image: ImagePreview;
@@ -136,7 +132,7 @@ function DetailHeaderMarkup({
           {uploaderKnown && !anonymous ? (
             isStage ? (
               <span className="flex min-w-0 shrink items-center gap-1.5 rounded-xs">
-                <PersonGlyph size={ICON.dense} className="shrink-0 text-on-surface-variant" aria-hidden="true" />
+                <MdPerson size={ICON.dense} className="shrink-0 text-on-surface-variant" aria-hidden="true" />
                 <span className="truncate">{image.uploader}</span>
               </span>
             ) : (
@@ -152,7 +148,7 @@ function DetailHeaderMarkup({
                     {...anchorProps}
                     className="group relative flex min-w-0 shrink items-center gap-1.5 rounded-xs touch-target transition-ui hover:text-primary-ink focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
                   >
-                    <PersonGlyph
+                    <MdPerson
                       size={ICON.dense}
                       className="shrink-0 text-on-surface-variant group-hover:text-primary-ink"
                       aria-hidden="true"
@@ -167,7 +163,7 @@ function DetailHeaderMarkup({
           ) : (
             <div className="flex min-w-0 shrink items-center gap-1.5">
               <span className="sr-only">上传者</span>
-              <PersonGlyph size={ICON.dense} className="shrink-0 text-on-surface-variant" aria-hidden="true" />
+              <MdPerson size={ICON.dense} className="shrink-0 text-on-surface-variant" aria-hidden="true" />
               <MetaValue
                 value={anonymous ? <span className="truncate">匿名用户</span> : null}
                 pending={pending}

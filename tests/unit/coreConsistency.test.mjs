@@ -1675,7 +1675,7 @@ test('passive Stage chrome (DetailBack, DetailHeader, DetailActions) allocates z
     'react/jsx-runtime': jsxRuntime,
     'next/link': { default: 'Link' },
     '@/components/Skeleton': { default: 'Skeleton' },
-    '@/components/icons/SvgIcon': svgIconStub,
+    '@/components/icons/shell': { MdPerson: 'MdPerson' },
     '@/lib/icons': { ICON: { dense: 16 } },
     '@/lib/format': {
       formatBytes: (n) => `${n}B`,
@@ -1756,7 +1756,7 @@ test('FollowHeight ref-counts data-follow-height-running on its enclosing scroll
     style: { height: '', clipPath: '' },
     setAttribute() {},
     removeAttribute() {},
-    closest: (sel) => (sel === '[data-follow-height-quiet]' ? null : scroller),
+    closest: () => scroller,
     querySelector: () => null,
     getBoundingClientRect() {
       return { height: this._height };
@@ -1960,7 +1960,7 @@ test('DetailBack activates on clean touch pointerup, consumes the trailing click
   hooks.dispose();
 });
 
-test('FollowHeight skips quiet prop, [data-follow-height-quiet] ancestors, and sub-1px deltas', async () => {
+test('FollowHeight skips sub-1px deltas and animates >= 1px expansions', async () => {
   const { default: FollowHeight } = load(
     'components/FollowHeight.tsx',
     {
@@ -1984,14 +1984,13 @@ test('FollowHeight skips quiet prop, [data-follow-height-quiet] ancestors, and s
   );
 
   const ops = [];
-  let quietAncestor = false;
   const makeNode = (height) => ({
     isConnected: true,
     _height: height,
     style: { height: '', clipPath: '' },
     setAttribute() {},
     removeAttribute() {},
-    closest: (sel) => (sel === '[data-follow-height-quiet]' && quietAncestor ? {} : null),
+    closest: () => null,
     querySelector: () => null,
     getBoundingClientRect() {
       ops.push('read');
@@ -2003,27 +2002,14 @@ test('FollowHeight skips quiet prop, [data-follow-height-quiet] ancestors, and s
     },
   });
 
-  // 1. `quiet={true}` skips layout read and animation completely.
-  const box = new FollowHeight({ watch: 'pending', quiet: true, children: null });
-  const node = makeNode(0);
+  // 1. Sub-1px rounding deltas skip WAAPI animation.
+  const box = new FollowHeight({ watch: 'initial', children: null });
+  const node = makeNode(100);
   box.setNode(node);
-  box.props = { watch: 'ready', quiet: true, children: null };
-  assert.equal(box.getSnapshotBeforeUpdate({ watch: 'pending', quiet: true, children: null }), null);
-  assert.deepEqual(ops, []);
-
-  // 2. `[data-follow-height-quiet]` ancestor suppresses descendant FollowHeight (e.g. TagList sections).
-  quietAncestor = true;
-  box.props = { watch: 'step-2', quiet: false, children: null };
-  assert.equal(box.getSnapshotBeforeUpdate({ watch: 'ready', quiet: false, children: null }), null);
-  assert.deepEqual(ops, []);
-
-  // 3. Once quiet clears, sub-1px rounding deltas still skip WAAPI animation.
-  quietAncestor = false;
-  node._height = 100;
-  box.props = { watch: 'subpixel', quiet: false, children: null };
-  const subSnap = box.getSnapshotBeforeUpdate({ watch: 'step-2', quiet: false, children: null });
+  box.props = { watch: 'subpixel', children: null };
+  const subSnap = box.getSnapshotBeforeUpdate({ watch: 'initial', children: null });
   node._height = 100.8;
-  box.componentDidUpdate({ watch: 'step-2', quiet: false, children: null }, null, subSnap);
+  box.componentDidUpdate({ watch: 'initial', children: null }, null, subSnap);
   await Promise.resolve();
   assert.deepEqual(
     ops.filter((op) => op.startsWith('animate:')),
@@ -2031,13 +2017,13 @@ test('FollowHeight skips quiet prop, [data-follow-height-quiet] ancestors, and s
     'sub-1px delta must not spawn a WAAPI height run',
   );
 
-  // 4. Late-arriving real expansion (>= 1px) animates normally once quiet clears.
+  // 2. Real expansion (>= 1px) animates normally.
   ops.length = 0;
   node._height = 100;
-  box.props = { watch: 'expanded', quiet: false, children: null };
-  const growSnap = box.getSnapshotBeforeUpdate({ watch: 'subpixel', quiet: false, children: null });
+  box.props = { watch: 'expanded', children: null };
+  const growSnap = box.getSnapshotBeforeUpdate({ watch: 'subpixel', children: null });
   node._height = 220;
-  box.componentDidUpdate({ watch: 'subpixel', quiet: false, children: null }, null, growSnap);
+  box.componentDidUpdate({ watch: 'subpixel', children: null }, null, growSnap);
   await Promise.resolve();
   assert.deepEqual(
     ops.filter((op) => op.startsWith('animate:')),

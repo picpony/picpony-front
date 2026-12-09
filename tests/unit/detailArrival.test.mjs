@@ -204,7 +204,7 @@ test('PicDetail uses shimmer DetailTagSkeleton instead of static placeholders wh
   assert.ok(shimmers[1].props.className.includes('h-8 w-24 pointer-coarse:my-1'));
 });
 
-test('DetailBodyTail + TagList bootstrap overlay tags in 1 rAF, chain info in 2 rAFs, remove followQuiet, and fade arriving tags & info', async () => {
+test('DetailBodyTail + TagList bootstrap overlay tags in 1 rAF, chain info in 2 rAFs, and fade arriving tags & info', async () => {
   const frames = createFrameQueue();
   const hooks = createReactHarness();
   const react = { ...hooks.react, startTransition: (fn) => fn() };
@@ -295,19 +295,13 @@ test('DetailBodyTail + TagList bootstrap overlay tags in 1 rAF, chain info in 2 
     return { rawTree, expanded };
   };
 
-  // Frame 0 (overlay mount): TagList mounts in pending=true with tags=undefined, FollowHeight has no quiet suppression.
+  // Frame 0 (overlay mount): TagList mounts in pending=true with tags=undefined.
   stepAnimating = true;
   let { rawTree, expanded } = renderOnce();
   await hooks.effects();
 
-  assert.equal(
-    findElement(expanded, (el) => el.props?.['data-follow-height-quiet'] !== undefined),
-    undefined,
-    'DetailBodyTail must not emit data-follow-height-quiet',
-  );
   const follow0 = findElement(expanded, (el) => el.type === 'FollowHeight');
   assert.equal(follow0.props.watch, 'pending');
-  assert.equal(follow0.props.quiet, undefined, 'FollowHeight must not receive quiet prop');
   assert.equal(
     findElement(expanded, (el) => el.type === 'DetailDescription'),
     undefined,
@@ -492,6 +486,334 @@ test('DetailBodyTail page presentation renders tags and info immediately without
   assert.equal(frames.pendingCount(), 0);
   assert.equal(arrivalCalls.length, 0, 'direct SSR/page paint must not play detail arrival fade');
   tagListMod.hooks.dispose();
+  hooks.dispose();
+});
+
+test('TagChip keeps one stable Chip tree across async translations and navigateToTagSearch falls back when Hero router is unset', () => {
+  const hooks = createReactHarness();
+  const tooltipLabels = [];
+  const assigned = [];
+  const tagSections = load('components/detail/DetailTagSections.tsx', {
+    'react/jsx-runtime': hooks.jsxRuntime,
+    '@/components/Skeleton': { default: 'Skeleton' },
+  });
+  const { default: TagList } = load(
+    'components/TagList.tsx',
+    {
+      react: hooks.react,
+      'react/jsx-runtime': hooks.jsxRuntime,
+      '@/components/Button': { default: 'Button' },
+      '@/components/Chip': { default: 'Chip' },
+      '@/components/EmptyState': { default: 'EmptyState' },
+      '@/components/FollowHeight': { default: 'FollowHeight' },
+      '@/components/detail/DetailTagSections': tagSections,
+      '@/components/Tooltip': {
+        useTooltip: (label) => {
+          tooltipLabels.push(label);
+          return {
+            anchorRef: { current: null },
+            anchorProps: label ? { 'data-tooltip-anchor': '' } : {},
+            tooltip: label ? { type: 'TooltipBubble', props: { label } } : null,
+          };
+        },
+      },
+      '@/lib/format': { formatCount: (n) => String(n) },
+      '@/lib/hero/runtime': { getImageHeroNavigation: () => undefined },
+      '@/lib/tagCategories': {
+        ratingTagChip: () => undefined,
+        ratingTagRank: () => -1,
+        tagCategoryChip: () => 'cat',
+      },
+      '@/lib/tagTranslations': { tagTranslationKey: (t) => t },
+    },
+    {
+      window: {
+        setTimeout: () => 1,
+        clearTimeout() {},
+        location: { assign: (href) => assigned.push(href) },
+      },
+    },
+  );
+
+  const limits = { imageId: 1, artists: 16, ocs: 16, regular: 24 };
+  const renderWith = (translations) => {
+    const raw = hooks.render(() =>
+      TagList({
+        tags: ['artist:Twilight', 'pony'],
+        visibleTagLimits: limits,
+        translations,
+        onTagClick() {},
+        onShowMore() {},
+      }),
+    );
+    const chipNodes = findAllElements(raw, (el) => typeof el.type === 'function' && el.type.name === 'TagChip');
+    return chipNodes.map((node) => ({
+      tag: node.props.tag,
+      label: node.props.label,
+      rendered: node.type(node.props),
+    }));
+  };
+
+  // Untranslated pass: TagChip renders Fragment -> [Chip, null] without switching wrapper type.
+  const before = renderWith({});
+  const ponyBefore = before.find((entry) => entry.tag === 'pony');
+  assert.ok(ponyBefore);
+  assert.equal(ponyBefore.rendered.type, hooks.jsxRuntime.Fragment);
+  assert.equal(ponyBefore.rendered.props.children[0].type, 'Chip');
+  assert.equal(ponyBefore.rendered.props.children[1], null);
+
+  // Translated pass: TagList updates `applied` during render, so render twice like React's derived-state pass.
+  tooltipLabels.length = 0;
+  renderWith({ pony: '小马' });
+  const after = renderWith({ pony: '小马' });
+  const ponyAfter = after.find((entry) => entry.tag === 'pony');
+  assert.ok(ponyAfter);
+  assert.equal(ponyAfter.rendered.type, hooks.jsxRuntime.Fragment);
+  assert.equal(ponyAfter.rendered.props.children[0].type, 'Chip');
+  assert.equal(ponyAfter.rendered.props.children[1].type, 'TooltipBubble');
+  assert.ok(tooltipLabels.includes('pony'), 'translated chip passes original tag to useTooltip');
+
+  // Artist chip click falls back to window.location.assign when Hero navigation is not bound.
+  const artist = after.find((entry) => entry.tag === 'Twilight');
+  assert.ok(artist);
+  artist.rendered.props.children[0].props.onClick();
+  assert.deepEqual(assigned, ['/search?q=artist%3ATwilight']);
+  hooks.dispose();
+});
+
+test('PicDetail clears stepPrunedId when step settled before subscribe, scales closingPruned delay, and skips pull-to-dismiss', async () => {
+  const hooks = createReactHarness();
+  const react = {
+    ...hooks.react,
+    startTransition: (fn) => fn(),
+    useId: () => ':r1:',
+    useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+  };
+  const runtimeListeners = new Set();
+  const runtime = { phase: 'detail-idle', direction: null, sessionId: null, imageId: 42, galleryExposed: false };
+  let stepAnimating = false;
+  let motionMultiplier = 1;
+  let capturedPrepareSwap = null;
+  const docAttrs = new Set();
+  const timers = new Map();
+  let nextTimerId = 1;
+
+  const notifyRuntime = () => {
+    for (const fn of [...runtimeListeners]) fn();
+  };
+
+  const image = {
+    id: 42,
+    width: 800,
+    height: 600,
+    tags: ['safe', 'pony'],
+    view_url: 'https://derpicdn.net/img/view/42.png',
+  };
+
+  const { default: PicDetail } = load(
+    'components/PicDetail.tsx',
+    {
+      react,
+      'react/jsx-runtime': hooks.jsxRuntime,
+      'next/dynamic': { default: () => 'PicLightbox' },
+      'next/navigation': {
+        useParams: () => ({ id: '42' }),
+        useRouter: () => ({ push() {}, replace() {} }),
+      },
+      'next/offline': { useOffline: () => false },
+      '@/components/Button': { default: 'Button' },
+      '@/components/DetailBack': { default: 'DetailBack' },
+      '@/components/DetailHeader': { default: 'DetailHeader' },
+      '@/components/DetailImage': { default: 'DetailImage' },
+      '@/components/DetailVideo': { default: 'DetailVideo' },
+      '@/components/EmptyState': { default: 'EmptyState' },
+      '@/components/ErrorRetry': { default: 'ErrorRetry' },
+      '@/components/IconButton': { default: 'IconButton' },
+      '@/components/PageBack': { default: 'PageBack' },
+      '@/components/ScrollArea': { default: 'ScrollArea' },
+      '@/components/Skeleton': { default: 'Skeleton' },
+      '@/components/LoadingIndicator': { MediaLoadingPlaceholder: 'MediaLoadingPlaceholder' },
+      '@/components/Toast': { showToast() {} },
+      '@/components/detail/DetailActions': { default: 'DetailActions' },
+      '@/components/detail/DetailActionsBar': { default: 'DetailActionsBar' },
+      '@/components/detail/DetailBodyTail': { default: 'DetailBodyTail' },
+      '@/components/detail/DetailTagSections': { default: 'DetailTagSkeleton' },
+      '@/components/detail/DetailVotes': { default: 'DetailVotes' },
+      '@/components/detail/ImageTranslationStatus': { default: 'ImageTranslationStatus' },
+      '@/components/icons/common': { MdChevronLeft: 'MdChevronLeft', MdChevronRight: 'MdChevronRight' },
+      '@/components/MarkdownRenderer': { warmMarkdownDocument: () => Promise.resolve() },
+      '@/lib/api/errors': { apiErrorMessage: () => 'err', isNotFound: () => false, isRetryable: () => false },
+      '@/lib/api/picpony': { addBrowsingHistory: () => Promise.resolve() },
+      '@/lib/appearance': { scaledMs: (ms) => ms * motionMultiplier },
+      '@/lib/backNavigation': { useBackOrParent: () => () => {} },
+      '@/lib/detail': {
+        detailStillPreview: () => undefined,
+        mediaFacts: () => ({ isVideo: false, imageSrc: image.view_url, videoSrc: '', videoPosterSrc: null }),
+        peekImageDetail: () => ({ image }),
+        peekImageDetailError: () => null,
+        prefetchImageDetail: () => Promise.resolve(),
+        primeImageDetailFromRow() {},
+        seedImageDetail() {},
+        subscribeImageDetail: () => () => {},
+      },
+      '@/lib/download': { downloadOriginal: () => Promise.resolve() },
+      '@/lib/imageDescription': { describeImage: () => 'desc' },
+      '@/lib/mediaSize': { microImageSource: () => '' },
+      '@/lib/mediaSizeStore': { useDetailImageSize: () => 'large', useDetailVideoSize: () => 'follow' },
+      '@/lib/hero/constants': {
+        HERO_DURATIONS: { forward: 268, back: 268 },
+        HERO_RETURN_FADE: { start: 0, end: 0.3 },
+        HIDE_CONTENT_DURATION_MS: 138,
+      },
+      '@/lib/hero/mediaBox': { getHeroMediaStyle: () => ({}) },
+      '@/lib/hero/useDetailStep': {
+        useDetailStep: (opts) => {
+          capturedPrepareSwap = opts.onPrepareSwap;
+          return {
+            imageId: 42,
+            neighbours: { inSequence: true, previous: 41, next: 43, canLoadPrevious: false, canLoadNext: false },
+            loading: null,
+            step() {},
+            bindSwipe() {},
+            isStepping: () => false,
+          };
+        },
+      },
+      '@/lib/detailTransit': {
+        findDetailOriginLink: () => null,
+        opensFromDetailOrigin: () => false,
+        playDetailEntrance: () => () => {},
+      },
+      '@/lib/hero': {
+        bindImageHeroDismissGesture: () => () => {},
+        findImageHeroCardLink: () => null,
+        getImageHeroOrigin: () => null,
+        getImageHeroRuntime: () => runtime,
+        interruptImageHero: () => false,
+        isImageHeroDetailBodyPublishable: () => true,
+        isImageHeroDetailDataPublishable: () => true,
+        isImageHeroPublicationQuiet: () => true,
+        leaveImageHeroOrphanLadder: () => null,
+        markImageHeroRoutePreviewPaintable() {},
+        markImageHeroRouteResolvedWithoutMedia() {},
+        publishWhenHeroSettled: () => () => {},
+        registerImageDetailClose: () => () => {},
+        registerImageHeroRoute: () => () => {},
+        requestImageHeroClose: () => Promise.resolve(),
+        subscribeImageHeroRuntime: (fn) => {
+          runtimeListeners.add(fn);
+          return () => runtimeListeners.delete(fn);
+        },
+        updateImageHeroRouteTarget() {},
+      },
+      '@/lib/hero/probe': { heroProbeMark() {} },
+      '@/lib/hero/runtime': { isImageHeroStepAnimating: () => stepAnimating },
+      '@/lib/hooks': {
+        useEscapeBack() {},
+        useHashEntityId: () => null,
+        useSession: () => ({ token: null }),
+      },
+      '@/lib/ime': { isImeEvent: () => false },
+      '@/lib/overlay': { useMounted: () => true, useOverlayLayer() {} },
+      '@/lib/resources': { translateSwitch: { peek: () => true, subscribe: () => () => {} } },
+      '@/lib/settingsSync': { useSyncedSetting: () => true },
+      '@/lib/tagTranslations': { rememberTagTranslations() {} },
+      '@/lib/translation': {
+        useImageTranslation: () => ({ url: null, shown: false, reportBroken() {}, toggle() {} }),
+      },
+      '@/lib/utils': { cn: (...parts) => parts.filter(Boolean).join(' '), runWhenIdle: () => () => {} },
+      '@/lib/videoFormat': { buildVideoSources: () => [], supportsWebmVideo: () => true },
+    },
+    {
+      document: {
+        title: '',
+        activeElement: null,
+        documentElement: { hasAttribute: (name) => docAttrs.has(name) },
+      },
+      window: {
+        setTimeout: (fn, delay) => {
+          const id = nextTimerId++;
+          timers.set(id, { fn, delay });
+          return id;
+        },
+        clearTimeout: (id) => {
+          timers.delete(id);
+        },
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      queueMicrotask,
+    },
+  );
+
+  const renderDetail = () => hooks.render(() => PicDetail({ presentation: 'overlay' }));
+
+  // 1. Bug #1: step prunes DetailBodyTail, then reverts and settles BEFORE stepPrunedId effect subscribes.
+  let tree = renderDetail();
+  await hooks.effects();
+  assert.ok(findElement(tree, (el) => el.type === 'DetailBodyTail'));
+
+  stepAnimating = true;
+  capturedPrepareSwap();
+  // Step reverts and finishes before React commits and subscribes the stepPrunedId effect.
+  stepAnimating = false;
+  tree = renderDetail();
+  assert.equal(
+    findElement(tree, (el) => el.type === 'DetailBodyTail'),
+    undefined,
+  );
+  assert.ok(findElement(tree, (el) => el.type === 'DetailTagSkeleton'));
+  await hooks.effects();
+  await Promise.resolve();
+  tree = renderDetail();
+  assert.ok(
+    findElement(tree, (el) => el.type === 'DetailBodyTail'),
+    'stepPrunedId clears via immediate quiet check instead of stranding DetailTagSkeleton',
+  );
+
+  // 2. Bug #2a: container close scales prune delay with image motion speed (1.4x slow -> 194ms).
+  motionMultiplier = 1.4;
+  runtime.phase = 'closing.flight';
+  runtime.direction = 'back';
+  notifyRuntime();
+  assert.equal(timers.size, 1);
+  const [entry] = [...timers.values()];
+  assert.equal(entry.delay, Math.ceil(138 * 1.4), 'prune delay scales with image motion speed');
+  timers.clear();
+  entry.fn();
+  tree = renderDetail();
+  assert.equal(
+    findElement(tree, (el) => el.type === 'DetailBodyTail'),
+    undefined,
+    'container close prunes lower body',
+  );
+  const crossfade = findElement(tree, (el) => el.props?.['data-image-detail-crossfade'] !== undefined);
+  assert.equal(crossfade.props.style?.visibility, 'hidden');
+
+  // Reversal restores lower body.
+  runtime.phase = 'reversing';
+  runtime.direction = 'forward';
+  notifyRuntime();
+  tree = renderDetail();
+  assert.ok(
+    findElement(tree, (el) => el.type === 'DetailBodyTail'),
+    'reversal restores lower body',
+  );
+
+  // 3. Bug #2b: pull-to-dismiss skips mid-flight pruning even after dismiss-gesture clears on galleryExposed.
+  runtime.phase = 'detail-idle';
+  runtime.direction = null;
+  notifyRuntime();
+  docAttrs.add('data-image-hero-dismiss-gesture');
+  runtime.phase = 'closing.flight';
+  runtime.direction = 'back';
+  notifyRuntime();
+  assert.equal(timers.size, 0, 'pull-to-dismiss never schedules mid-flight prune');
+  docAttrs.delete('data-image-hero-dismiss-gesture');
+  runtime.galleryExposed = true;
+  notifyRuntime();
+  assert.equal(timers.size, 0, 'subsequent galleryExposed during same pull-to-dismiss keeps prune skipped');
+
   hooks.dispose();
 });
 

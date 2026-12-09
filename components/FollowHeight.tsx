@@ -39,12 +39,6 @@ interface FollowHeightProps {
    * skeleton and jump back up; a growth expands immediately rather than clipping arriving content.
    */
   track?: boolean;
-  /**
-   * Suppresses height measurement and WAAPI animation for this update (e.g. while an initial
-   * detail reveal or in-place picture step swaps an entire image's sections rather than
-   * expanding late-arriving content for the same image).
-   */
-  quiet?: boolean;
 }
 
 /**
@@ -80,15 +74,9 @@ const HOLD_MAX_MS = 1200;
 const FOLLOW_HEIGHT_SCROLLER_SELECTOR =
   '[data-os-axis], [data-overlayscrollbars-viewport], [data-app-scroll-container], .image-detail-overlay-scroll, .app-scroller';
 const FOLLOW_HEIGHT_RUNNING_ATTR = 'data-follow-height-running';
-const FOLLOW_HEIGHT_QUIET_SELECTOR = '[data-follow-height-quiet]';
 /** Ignore sub-1px DPR rounding noise so static rows never spawn redundant WAAPI height runs. */
 const MIN_HEIGHT_DELTA_PX = 1;
 const activeFollowHeightCounts = new WeakMap<HTMLElement, number>();
-
-/** True when an ancestor opts out of height animations (e.g. during initial detail or step reveal). */
-function isQuietContext(node: HTMLElement): boolean {
-  return typeof node.closest === 'function' && Boolean(node.closest(FOLLOW_HEIGHT_QUIET_SELECTOR));
-}
 
 /** Hero flights and picture steps own transitions; skip competing height animations while active. */
 function isHeroHeightSuppressed(): boolean {
@@ -464,7 +452,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
     const node = this.node;
     if (!node || this.props.track || motionTier('list') === 'off') return null;
     if (this.props.watch !== undefined && Object.is(previous.watch, this.props.watch)) return null;
-    if (this.props.quiet || isHeroHeightSuppressed() || isQuietContext(node)) {
+    if (isHeroHeightSuppressed()) {
       if (this.run || this.pendingAnimation) this.stop();
       return null;
     }
@@ -501,13 +489,7 @@ export default class FollowHeight extends Component<FollowHeightProps> {
   startBatchedAnimation(entry: PendingHeightAnimation) {
     if (this.pendingAnimation !== entry) return;
     this.pendingAnimation = null;
-    if (
-      entry.node.isConnected === false ||
-      this.props.quiet ||
-      motionTier('list') === 'off' ||
-      isHeroHeightSuppressed() ||
-      isQuietContext(entry.node)
-    ) {
+    if (entry.node.isConnected === false || motionTier('list') === 'off' || isHeroHeightSuppressed()) {
       return;
     }
     this.animate(entry.node, entry.from, entry.to);

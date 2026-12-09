@@ -41,6 +41,7 @@ import { MdChevronLeft, MdChevronRight } from '@/components/icons/common';
 import { warmMarkdownDocument } from '@/components/MarkdownRenderer';
 import { apiErrorMessage, isNotFound, isRetryable } from '@/lib/api/errors';
 import { addBrowsingHistory } from '@/lib/api/picpony';
+import { scaledMs } from '@/lib/appearance';
 import { useBackOrParent } from '@/lib/backNavigation';
 import {
   detailStillPreview,
@@ -56,6 +57,7 @@ import { downloadOriginal } from '@/lib/download';
 import { describeImage } from '@/lib/imageDescription';
 import { microImageSource } from '@/lib/mediaSize';
 import { useDetailImageSize, useDetailVideoSize } from '@/lib/mediaSizeStore';
+import { HERO_DURATIONS, HERO_RETURN_FADE, HIDE_CONTENT_DURATION_MS } from '@/lib/hero/constants';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
 import { useDetailStep } from '@/lib/hero/useDetailStep';
 import { findDetailOriginLink, opensFromDetailOrigin, playDetailEntrance } from '@/lib/detailTransit';
@@ -118,6 +120,8 @@ function warmLightbox() {
 }
 
 const LIGHTBOX_HOVER_MOVE_PX = 4;
+/** Base delay before pruning lower overlay body during a container return: past both content and floating-chrome fades. */
+const CLOSE_PRUNE_BASE_MS = Math.max(HIDE_CONTENT_DURATION_MS, Math.ceil(HERO_DURATIONS.back * HERO_RETURN_FADE.end));
 const LIGHTBOX_IDLE_WARM_MS = 400;
 
 type PicDetailProps = {
@@ -673,26 +677,41 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   }, [deferredBodyId, imageId]);
 
   /* If a step pruned `<DetailBodyTail>` late in `playStepExit` and was then reverted or cancelled
-     back to the same `imageId`, restore it as soon as step motion settles. */
+     back to the same `imageId`, restore it as soon as step motion settles — including when stepping
+     already settled before this effect subscribed. */
   useEffect(() => {
     if (stepPrunedId === null) return;
+    let cancelled = false;
     const clearIfQuiet = () => {
-      if (isImageHeroStepAnimating()) return;
+      if (cancelled || isImageHeroStepAnimating()) return;
       startTransition(() => setStepPrunedId(null));
     };
     const unsub = subscribeImageHeroRuntime(clearIfQuiet);
-    return unsub;
+    if (!isImageHeroStepAnimating()) queueMicrotask(clearIfQuiet);
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, [stepPrunedId]);
 
-  /* During a return flight at the top of the detail, `[data-image-detail-crossfade]` and
-     `[data-image-detail-chrome]` finish fading to `opacity: 0` by 30% of the leg (<=129ms even at
-     slow speed). Pruning the lower body (`<DetailActionsBar>`, `<DetailBodyTail>`, placeholder)
-     and floating step arrows in the idle mid-flight window (~140ms) keeps `<DetailHeader>` and
-     `<DetailImage>`/`<DetailVideo>` (`route.target`) unshifted while moving heavy Fiber unmount
-     off `ensureBackground`'s synchronous `popstate` commit at landing; reversing restores them. */
+  /* During a container return at the top of the detail, `[data-image-detail-crossfade]` fades out
+     over `HERO_RETURN_FADE` (0..30% of the leg) and floating chrome over `HIDE_CONTENT_DURATION_MS`.
+     Pruning the lower body (`<DetailActionsBar>`, `<DetailBodyTail>`, placeholder) and floating
+     step arrows once those fades finish (scaled with the `image` motion clock) keeps
+     `<DetailHeader>` and `<DetailImage>`/`<DetailVideo>` (`route.target`) unshifted while moving
+     heavy Fiber unmount off `ensureBackground`'s synchronous `popstate` commit at landing;
+     reversing restores them. Pull-to-dismiss fades `[data-image-detail-reveal]` across the entire
+     leg (`buildDismissAnimations`), so skip mid-flight pruning whenever a pull surface or dismiss
+     gesture owns the closing flight. */
   useEffect(() => {
     if (presentation !== 'overlay') return;
     let timer = 0;
+    let closingDismiss = false;
+    const isPullDismissActive = () =>
+      Boolean(
+        overlayRef.current?.hasAttribute('data-image-hero-pulling') ||
+        (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-image-hero-dismiss-gesture')),
+      );
     const clear = () => {
       if (!timer) return;
       window.clearTimeout(timer);
@@ -701,17 +720,25 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     const sync = () => {
       const runtime = getImageHeroRuntime();
       if (runtime.phase === 'closing.flight' && runtime.direction === 'back') {
-        if (timer) return;
+        if (isPullDismissActive()) {
+          closingDismiss = true;
+          clear();
+          return;
+        }
+        if (closingDismiss || timer) return;
+        const delay = Math.ceil(scaledMs(CLOSE_PRUNE_BASE_MS, 'image'));
+        if (delay <= 0) return;
         timer = window.setTimeout(() => {
           timer = 0;
           const live = getImageHeroRuntime();
-          if (live.phase !== 'closing.flight' || live.direction !== 'back') return;
+          if (live.phase !== 'closing.flight' || live.direction !== 'back' || isPullDismissActive()) return;
           const scroller = overlayScrollerRef.current;
           if (scroller && scroller.scrollTop > 0.5) return;
           startTransition(() => setClosingPruned(true));
-        }, 140);
+        }, delay);
         return;
       }
+      closingDismiss = false;
       clear();
       if (runtime.phase !== 'gallery-idle') {
         setClosingPruned((current) => (current ? false : current));

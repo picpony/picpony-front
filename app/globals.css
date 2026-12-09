@@ -4024,7 +4024,7 @@ a.image-hero-card-link:focus-visible::after {
 }
 
 /* `pull-ready`: a finger is down where a pull could start — promoted ahead of the claim so the
-   first dragged frame moves layers rather than creating them (`HeroPullController.prime`). */
+   first dragged frame moves layers rather than creating them (`HeroPullSurface.prime`). */
 [data-image-hero-pulling] [data-image-detail-surface],
 [data-image-hero-pulling] [data-image-detail-reveal],
 [data-image-hero-pulling] [data-image-detail-chrome],

@@ -2275,41 +2275,45 @@ def _open_spa_profile_tab(page):
     """Open a clean tab on `/` and SPA-navigate to `/user/1` via real `<Link href="/user/1">`,
     so `[0: /]` is a sameDocument SPA entry sitting behind `[1: /user/1]`."""
     tab = page.context.new_page()
-    tab.set_default_timeout(12000)
-    tab_errors = []
-    tab.on('pageerror', lambda e: tab_errors.append(str(e)))
-    tab.goto(BASE + '/', wait_until='networkidle')
-    link = tab.locator('a[href="/user/1"]').first
-    link.wait_for(state='attached')
-    link.evaluate('n => n.click()')
-    expect(tab).to_have_url(BASE + '/user/1')
-    expect(tab.locator('[data-tab-pane-active] ' + THUMB)).to_have_count(12)
-    state(tab, 'gallery-idle')
-    tab.locator('[data-tab-pane-active] ' + THUMB + '[data-image-hero-id="3000"]').evaluate(
-        """n => { const s = document.querySelector('[data-image-hero-gallery-scroll]');
-          if (s) s.scrollTop += n.getBoundingClientRect().top - s.getBoundingClientRect().top - 140; }"""
-    )
-    tab.wait_for_function("""() => {
-      for (const id of [3000, 3001]) {
-        const i = document.querySelector(`[data-tab-pane-active] [data-image-hero-id="${id}"] img`);
-        if (!i?.complete || i.naturalWidth <= 0 || getComputedStyle(i).opacity !== '1') return false;
-      }
-      return true;
-    }""")
-    tab.wait_for_timeout(450)
-    before = tab.evaluate("""() => {
-      const nav = window.navigation;
-      const entries = nav ? nav.entries() : [];
-      return {
-        key: nav?.currentEntry?.key ?? null,
-        index: nav?.currentEntry?.index ?? -1,
-        prevPath: entries[0] ? new URL(entries[0].url).pathname : null,
-        prevSameDocument: Boolean(entries[0]?.sameDocument),
-      };
-    }""")
-    assert before['index'] >= 1, f'Expected SPA gallery at index >= 1, got {before}'
-    assert before['prevPath'] == '/' and before['prevSameDocument'], f'Expected sameDocument / behind /user/1: {before}'
-    return tab, before, tab_errors
+    try:
+        tab.set_default_timeout(12000)
+        tab_errors = []
+        tab.on('pageerror', lambda e: tab_errors.append(str(e)))
+        tab.goto(BASE + '/', wait_until='networkidle')
+        link = tab.locator('a[href="/user/1"]').first
+        link.wait_for(state='attached')
+        link.evaluate('n => n.click()')
+        expect(tab).to_have_url(BASE + '/user/1')
+        expect(tab.locator('[data-tab-pane-active] ' + THUMB)).to_have_count(12)
+        state(tab, 'gallery-idle')
+        tab.locator('[data-tab-pane-active] ' + THUMB + '[data-image-hero-id="3000"]').evaluate(
+            """n => { const s = document.querySelector('[data-image-hero-gallery-scroll]');
+              if (s) s.scrollTop += n.getBoundingClientRect().top - s.getBoundingClientRect().top - 140; }"""
+        )
+        tab.wait_for_function("""() => {
+          for (const id of [3000, 3001]) {
+            const i = document.querySelector(`[data-tab-pane-active] [data-image-hero-id="${id}"] img`);
+            if (!i?.complete || i.naturalWidth <= 0 || getComputedStyle(i).opacity !== '1') return false;
+          }
+          return true;
+        }""")
+        tab.wait_for_timeout(450)
+        before = tab.evaluate("""() => {
+          const nav = window.navigation;
+          const entries = nav ? nav.entries() : [];
+          return {
+            key: nav?.currentEntry?.key ?? null,
+            index: nav?.currentEntry?.index ?? -1,
+            prevPath: entries[0] ? new URL(entries[0].url).pathname : null,
+            prevSameDocument: Boolean(entries[0]?.sameDocument),
+          };
+        }""")
+        assert before['index'] >= 1, f'Expected SPA gallery at index >= 1, got {before}'
+        assert before['prevPath'] == '/' and before['prevSameDocument'], f'Expected sameDocument / behind /user/1: {before}'
+        return tab, before, tab_errors
+    except Exception:
+        tab.close()
+        raise
 
 
 def _assert_spa_gallery_restored(tab, before, image_id, tab_errors):
@@ -2338,7 +2342,7 @@ def _card_link(tab, image_id):
 
 
 def opening_back_flight(page, label):
-    """Back during opening.flight (before Option B router.push) lands on exact [1: /user/1], never [0: /]."""
+    """Back during opening.flight (before deferred router.push) lands on exact [1: /user/1], never [0: /]."""
     tab, before, tab_errors = _open_spa_profile_tab(page)
     try:
         _card_link(tab, 3000).evaluate('n => n.click()')
@@ -2487,7 +2491,7 @@ def opening_back_routed_and_handoff(page, label):
 
 
 def opening_back_parallel_collapse(page, label):
-    """Close A -> immediately tap B (collapseRecord) -> Back 40ms into B's opening.flight lands on exact [1: /user/1] (FM-1)."""
+    """Close A -> immediately tap B (collapseRecord) -> Back 40ms into B's opening.flight lands on exact [1: /user/1]."""
     tab, before, tab_errors = _open_spa_profile_tab(page)
     try:
         _card_link(tab, 3000).evaluate('n => n.click()')

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import Button from '@/components/Button';
 import Chip from '@/components/Chip';
 import EmptyState from '@/components/EmptyState';
@@ -90,40 +90,6 @@ interface TagListProps {
   preparing?: TagSection | null;
 }
 
-function TagChipLabel({ label, count }: { label: string; count: number | null | undefined }) {
-  return (
-    /* The count sits outside the truncating label: a long tag used to lose its count first. */
-    <span className="flex min-w-0 items-baseline gap-1">
-      <span className="truncate">{label}</span>
-      {typeof count === 'number' && <span className="shrink-0 text-label-s tabular-nums">{formatCount(count)}</span>}
-    </span>
-  );
-}
-
-function TagChipWithTooltip({
-  tooltipLabel,
-  label,
-  count,
-  colors,
-  onClick,
-}: {
-  tooltipLabel: string;
-  label: string;
-  count: number | null | undefined;
-  colors?: string;
-  onClick: () => void;
-}) {
-  const { anchorRef, anchorProps, tooltip } = useTooltip(tooltipLabel);
-  return (
-    <>
-      <Chip ref={anchorRef as React.Ref<HTMLButtonElement>} {...anchorProps} colors={colors} onClick={onClick}>
-        <TagChipLabel label={label} count={count} />
-      </Chip>
-      {tooltip}
-    </>
-  );
-}
-
 function TagChip({
   tag,
   label,
@@ -140,17 +106,22 @@ function TagChip({
   const translated = label !== tag;
   /* The real tag, on demand: a translated chip shows the glossary's name, and two tags can share
      one (两个都叫 「碧琪」). Hover or focus shows it, a long press on touch; a long English name the
-     chip truncates shows its whole self the same way. Plain short tags take the zero-hook branch. */
-  const tooltipLabel = translated || tag.length > 24 ? tag : undefined;
-  if (tooltipLabel) {
-    return (
-      <TagChipWithTooltip tooltipLabel={tooltipLabel} label={label} count={count} colors={colors} onClick={onClick} />
-    );
-  }
+     chip truncates shows its whole self the same way. Keep `<Chip>` at one stable tree position
+     so async translations never unmount the button or drop focus, hover or press ripples. */
+  const { anchorRef, anchorProps, tooltip } = useTooltip(translated || tag.length > 24 ? tag : undefined);
   return (
-    <Chip colors={colors} onClick={onClick}>
-      <TagChipLabel label={label} count={count} />
-    </Chip>
+    <>
+      <Chip ref={anchorRef as Ref<HTMLButtonElement>} {...anchorProps} colors={colors} onClick={onClick}>
+        {/* The count sits outside the truncating label: a long tag used to lose its count first. */}
+        <span className="flex min-w-0 items-baseline gap-1">
+          <span className="truncate">{label}</span>
+          {typeof count === 'number' && (
+            <span className="shrink-0 text-label-s tabular-nums">{formatCount(count)}</span>
+          )}
+        </span>
+      </Chip>
+      {tooltip}
+    </>
   );
 }
 
@@ -187,8 +158,14 @@ function buildSectionLayoutKey(
   return key;
 }
 
+const LOCATION_NAVIGATION = {
+  push: (href: string) => {
+    if (typeof window !== 'undefined') window.location.assign(href);
+  },
+};
+
 function navigateToTagSearch(prefixedTag: string) {
-  getImageHeroNavigation()?.push(`/search?q=${encodeURIComponent(prefixedTag)}`);
+  (getImageHeroNavigation() ?? LOCATION_NAVIGATION).push(`/search?q=${encodeURIComponent(prefixedTag)}`);
 }
 
 /**
