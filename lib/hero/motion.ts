@@ -7,6 +7,7 @@ import {
   HERO_REVERSE_BASE_RATIO,
   HERO_REVERSE_MIN_DURATION_MS,
   HERO_REVERSE_TRAVEL_RATIO,
+  HERO_TARGET_RADIUS_PX,
   HERO_UNCLIP_SELECTOR,
   HIDE_EASING,
   FLIGHT_REBUILD_MIN_MS,
@@ -22,6 +23,7 @@ import {
   moveFlightToPlane,
   setFlightRole,
   type FlightClipSwitch,
+  type FlightKeyframes,
   type HeroFlight,
   type HeroFlightRole,
   type HeroLeg,
@@ -76,17 +78,131 @@ import {
   readBackgroundPivot,
   readHeroBackgroundAmount,
   scheduleDeferredHeroBackgroundRelease,
+  syncIdleHeroBackgroundOrigin,
   type ClearHeroBackgroundOptions,
 } from './backgroundTrack';
 
-export type { ClearHeroBackgroundOptions, HeroContainer };
+export type { ClearHeroBackgroundOptions, ContainerKeyframeSet, HeroContainer };
 export {
   cancelDeferredHeroBackgroundRelease,
   clearInactiveHeroBackground,
   readHeroBackgroundAmount,
   readHeroOverlayOpacities,
   scheduleDeferredHeroBackgroundRelease,
+  syncIdleHeroBackgroundOrigin,
 };
+
+/**
+ * Snapshot of the active image-category motion preferences (and diagnostic corner toggle) used
+ * to reject a pre-computed idle return plan if settings changed before the close launched.
+ */
+export function currentHeroMotionKey(): string {
+  const noCorner =
+    typeof document !== 'undefined' && Boolean(document.documentElement?.hasAttribute?.('data-perf-no-corner'));
+  return `${motionTier('image')}|${motionScale('image')}|${noCorner ? '1' : '0'}`;
+}
+
+/** Pure in-memory return-flight leg and keyframes prepared during settled `detail-idle`. */
+export type PrecomputedReturnTracks = {
+  motionKey: string;
+  planeHostWidth: number;
+  planeHostHeight: number;
+  leg: HeroLeg;
+  containerLeg: HeroContainerLeg | null;
+  containerKeyframes: ContainerKeyframeSet | null;
+  flightKeyframes: FlightKeyframes;
+  content: HTMLElement | null;
+  clip: HTMLElement | null;
+  unclip: HTMLElement | null;
+  overlayScroller: HTMLElement | null;
+};
+
+/**
+ * Solve bow geometry and build compositor keyframe arrays for a settled container return without
+ * inserting live flight DOM or invoking `Element.prototype.animate()`.
+ */
+export function precomputeReturnMotionTracks({
+  overlay,
+  plane,
+  from,
+  to,
+  cardRadius,
+  host,
+}: {
+  overlay: HTMLElement;
+  plane: HeroScrollPlane;
+  from: HeroRect;
+  to: HeroRect;
+  cardRadius: number;
+  host: HeroRect;
+}): PrecomputedReturnTracks {
+  const query = typeof overlay.querySelector === 'function' ? overlay.querySelector.bind(overlay) : null;
+  const content = query ? query<HTMLElement>(HERO_CONTENT_SELECTOR) : null;
+  const clip = query ? query<HTMLElement>(HERO_CLIP_SELECTOR) : null;
+  const unclip = query ? query<HTMLElement>(HERO_UNCLIP_SELECTOR) : null;
+  const overlayScroller =
+    unclip && typeof unclip.querySelector === 'function'
+      ? unclip.querySelector<HTMLElement>('.image-detail-overlay-scroll')
+      : null;
+  const planeScroll: HeroPlaneScroll = { top: plane.scrollTop, left: plane.scrollLeft };
+  const planeFrom = screenRectToPlane(from, plane, planeScroll);
+  const planeTo = screenRectToPlane(to, plane, planeScroll);
+  const baseAspect = planeFrom.height > 0 ? planeFrom.width / planeFrom.height : 1;
+  const motionKey = currentHeroMotionKey();
+  const duration = Math.round(HERO_DURATIONS.back * motionScale('image'));
+  let leg = createHeroLeg({
+    from: planeFrom,
+    to: planeTo,
+    fromRadius: HERO_TARGET_RADIUS_PX,
+    toRadius: cardRadius,
+    direction: 'back',
+    duration,
+    startedAt: 0,
+    baseAspect,
+  });
+  let containerLeg: HeroContainerLeg | null = null;
+  if (clip && unclip) {
+    const baseContainer = createContainerLeg({ card: to, cardRadius, host }, 'back');
+    if (typeof clip.contains === 'function' && clip.contains(plane.anchor)) {
+      const bows = solveHeroArcContainBows(
+        { from: leg.from, to: leg.to, bow: leg.bow },
+        {
+          from: screenRectToPlane(baseContainer.clipFrom, plane, planeScroll),
+          to: screenRectToPlane(baseContainer.clipTo, plane, planeScroll),
+        },
+        screenRectToPlane(baseContainer.host, plane, planeScroll),
+      );
+      if (bows.inner !== leg.bow) leg = { ...leg, bow: bows.inner };
+      containerLeg = { ...baseContainer, bow: bows.outer };
+    } else {
+      containerLeg = { ...baseContainer, bow: leg.bow };
+    }
+  }
+  const containerKeyframes =
+    containerLeg && motionTier('image') === 'standard' ? buildContainerKeyframeSet(containerLeg, leg) : null;
+  const flightKeyframes = buildFlightKeyframes(
+    {
+      layer: plane.anchor,
+      plane,
+      base: planeFrom,
+      targetRadius: HERO_TARGET_RADIUS_PX,
+    } as HeroFlight,
+    leg,
+  );
+  return {
+    motionKey,
+    planeHostWidth: plane.host.width,
+    planeHostHeight: plane.host.height,
+    leg,
+    containerLeg,
+    containerKeyframes,
+    flightKeyframes,
+    content,
+    clip,
+    unclip,
+    overlayScroller,
+  };
+}
 
 function readRect(element: HTMLElement): HeroRect {
   const { top, left, width, height } = element.getBoundingClientRect();
@@ -162,6 +278,8 @@ type HeroMotionOptions = {
     /** Live opacities the shared tracks start from (`readHeroOverlayOpacities`). */
     opacities?: Map<HTMLElement, number>;
   };
+  /** Pre-solved return-leg geometry and keyframes built while idle (`precomputeReturnMotionTracks`). */
+  precomputed?: PrecomputedReturnTracks | null;
 };
 
 /**
@@ -291,6 +409,10 @@ export class HeroMotion {
   private sharedCompletion = createCompletion();
   /** `HeroMotionOptions.preread`, consumed by the current leg build only. */
   private preread: HeroMotionOptions['preread'] | null = null;
+  /** Single-use keyframes and scroller node from `HeroMotionOptions.precomputed`. */
+  private precomputedFlightKeyframes: FlightKeyframes | null = null;
+  private precomputedContainerKeyframes: ContainerKeyframeSet | null = null;
+  private precomputedOverlayScroller: HTMLElement | null = null;
 
   constructor(options: HeroMotionOptions) {
     this.flight = options.flight;
@@ -299,14 +421,51 @@ export class HeroMotion {
     this.floatingBack = options.floatingBack;
     this.choreography = options.choreography ?? 'container';
     this.deferWindowScroll = Boolean(options.deferWindowScroll);
-    this.content = this.overlay?.querySelector<HTMLElement>(HERO_CONTENT_SELECTOR) ?? null;
-    this.clip = this.overlay?.querySelector<HTMLElement>(HERO_CLIP_SELECTOR) ?? null;
-    this.unclip = this.overlay?.querySelector<HTMLElement>(HERO_UNCLIP_SELECTOR) ?? null;
 
     const { direction } = options;
     const continueBackground = options.continueBackground ?? false;
     // Batch every remaining layout/style read BEFORE any `animate()` call below dirties style.
     const planeScroll = options.preread?.planeScroll ?? readPlaneScroll(this.flight.plane);
+    const from = screenRectToPlane(options.from, this.flight.plane, planeScroll);
+    const to = screenRectToPlane(options.to, this.flight.plane, planeScroll);
+    const radii = getFlightRadii(this.flight, direction);
+    const pre = options.precomputed;
+    const canReusePrecomputed = Boolean(
+      pre &&
+      direction === 'back' &&
+      this.choreography === 'container' &&
+      options.speed === undefined &&
+      !options.sharedFrom &&
+      this.overlay &&
+      options.container &&
+      pre.motionKey === currentHeroMotionKey() &&
+      this.flight.plane.host.width === pre.planeHostWidth &&
+      this.flight.plane.host.height === pre.planeHostHeight &&
+      this.flight.base.width === pre.leg.from.width &&
+      this.flight.base.height === pre.leg.from.height &&
+      radii.from === pre.leg.fromRadius &&
+      radii.to === pre.leg.toRadius &&
+      from.left === pre.leg.from.left &&
+      from.top === pre.leg.from.top &&
+      from.width === pre.leg.from.width &&
+      from.height === pre.leg.from.height &&
+      to.left === pre.leg.to.left &&
+      to.top === pre.leg.to.top &&
+      to.width === pre.leg.to.width &&
+      to.height === pre.leg.to.height &&
+      (!pre.content || pre.content.isConnected) &&
+      (!pre.clip || pre.clip.isConnected) &&
+      (!pre.unclip || pre.unclip.isConnected),
+    );
+    if (canReusePrecomputed && pre) {
+      this.content = pre.content;
+      this.clip = pre.clip;
+      this.unclip = pre.unclip;
+    } else {
+      this.content = this.overlay?.querySelector<HTMLElement>(HERO_CONTENT_SELECTOR) ?? null;
+      this.clip = this.overlay?.querySelector<HTMLElement>(HERO_CLIP_SELECTOR) ?? null;
+      this.unclip = this.overlay?.querySelector<HTMLElement>(HERO_UNCLIP_SELECTOR) ?? null;
+    }
     const backgroundAmount =
       options.preread?.backgroundAmount ??
       (this.background && continueBackground ? readHeroBackgroundAmount(this.background) : undefined);
@@ -331,43 +490,48 @@ export class HeroMotion {
         : undefined);
     this.preread = { planeScroll, backgroundAmount, backgroundPivot, opacities };
 
-    /* Gated on the two window nodes rather than on the content node, which is the correction to
-       what this used to require: the leg no longer measures the content, so a tree without the
-       cross-fade block would have lost the whole container transform for nothing. The host is
-       read before any track starts, and it is the one box in the chain that is never
-       transformed — which is also why `rebuildContainer` can re-read it safely. */
-    if (this.overlay && this.clip && this.unclip && options.container) {
-      this.containerLeg = createContainerLeg(
-        {
-          card: options.container.card,
-          cardRadius: options.container.cardRadius,
-          host: options.container.host ?? readRect(this.overlay),
-        },
+    if (canReusePrecomputed && pre) {
+      this.containerLeg = pre.containerLeg;
+      this.leg = { ...pre.leg, startedAt: timelineNow() + 1 };
+      this.precomputedFlightKeyframes = pre.flightKeyframes;
+      this.precomputedContainerKeyframes = pre.containerKeyframes;
+      this.precomputedOverlayScroller = pre.overlayScroller;
+    } else {
+      /* Gated on the two window nodes rather than on the content node, which is the correction to
+         what this used to require: the leg no longer measures the content, so a tree without the
+         cross-fade block would have lost the whole container transform for nothing. The host is
+         read before any track starts, and it is the one box in the chain that is never
+         transformed — which is also why `rebuildContainer` can re-read it safely. */
+      if (this.overlay && this.clip && this.unclip && options.container) {
+        this.containerLeg = createContainerLeg(
+          {
+            card: options.container.card,
+            cardRadius: options.container.cardRadius,
+            host: options.container.host ?? readRect(this.overlay),
+          },
+          direction,
+        );
+      }
+      /* The animation speed reaches the flight here rather than in `constants.ts`, and it must:
+         `scripts/gen/heroPath.mjs` imports that file directly and cannot resolve `lib/appearance`
+         (it needs `matchMedia`). The scale also has to be applied at all, because the gallery
+         card's chrome fade is asserted to stay inside the flight's clock. Sample count stays
+         safe across the range (308ms at 缓慢 / 47 intervals = 6.55ms), and the reverse floor is
+         scaled with it, so it binds at the same point at every speed. */
+      const duration = Math.round(HERO_DURATIONS[direction] * motionScale('image'));
+      this.leg = createHeroLeg({
+        from,
+        to,
+        fromRadius: radii.from,
+        toRadius: radii.to,
         direction,
-      );
+        duration,
+        startedAt: timelineNow() + 1,
+        baseAspect: this.baseAspect,
+        speed: options.speed,
+      });
+      this.settleBows();
     }
-    const from = screenRectToPlane(options.from, this.flight.plane, planeScroll);
-    const to = screenRectToPlane(options.to, this.flight.plane, planeScroll);
-    const radii = getFlightRadii(this.flight, direction);
-    /* The animation speed reaches the flight here rather than in `constants.ts`, and it must:
-       `scripts/gen/heroPath.mjs` imports that file directly and cannot resolve `lib/appearance`
-       (it needs `matchMedia`). The scale also has to be applied at all, because the gallery
-       card's chrome fade is asserted to stay inside the flight's clock. Sample count stays
-       safe across the range (308ms at 缓慢 / 47 intervals = 6.55ms), and the reverse floor is
-       scaled with it, so it binds at the same point at every speed. */
-    const duration = Math.round(HERO_DURATIONS[direction] * motionScale('image'));
-    this.leg = createHeroLeg({
-      from,
-      to,
-      fromRadius: radii.from,
-      toRadius: radii.to,
-      direction,
-      duration,
-      startedAt: timelineNow() + 1,
-      baseAspect: this.baseAspect,
-      speed: options.speed,
-    });
-    this.settleBows();
 
     heroProbeMark('hx:t:leg');
     this.startVisual();
@@ -376,6 +540,9 @@ export class HeroMotion {
     /* Only true for the build that read them: anything later (a rebuild, a reversal, a scroll
        since) reads live. */
     this.preread = null;
+    this.precomputedFlightKeyframes = null;
+    this.precomputedContainerKeyframes = null;
+    this.precomputedOverlayScroller = null;
     heroProbeMark('hx:t:shared');
   }
 
@@ -1192,10 +1359,12 @@ export class HeroMotion {
 
   private startVisual() {
     this.clearClipSwitch();
+    const precomputed = this.precomputedFlightKeyframes;
+    this.precomputedFlightKeyframes = null;
     const owners: AnimationOwner[] = [];
     let clipSwitch: FlightClipSwitch | null = null;
     try {
-      const keyframes = buildFlightKeyframes(this.flight, this.leg);
+      const keyframes = precomputed ?? buildFlightKeyframes(this.flight, this.leg);
       clipSwitch = keyframes.clipSwitch;
       const timing = {
         duration: this.leg.duration,
@@ -1259,6 +1428,10 @@ export class HeroMotion {
     fromCurrent?: Map<HTMLElement, OverlayPose>,
     pauseStageTracks = false,
   ) {
+    const precomputedContainer = this.precomputedContainerKeyframes;
+    this.precomputedContainerKeyframes = null;
+    const precomputedScroller = this.precomputedOverlayScroller;
+    this.precomputedOverlayScroller = null;
     const owners: AnimationOwner[] = [];
     const deferWindowScroll = this.deferWindowScroll;
     this.deferWindowScroll = false;
@@ -1326,7 +1499,7 @@ export class HeroMotion {
             this.choreography !== 'dismiss' &&
             motionTier('image') === 'standard'
           ) {
-            this.containerKeyframes = buildContainerKeyframeSet(this.containerLeg, this.leg);
+            this.containerKeyframes = precomputedContainer ?? buildContainerKeyframeSet(this.containerLeg, this.leg);
             if (!pauseStageTracks) {
               this.containerTracks = animateContainerKeyframes(
                 { clip: this.clip, unclip: this.unclip },
@@ -1334,7 +1507,10 @@ export class HeroMotion {
                 this.leg.duration,
               );
               if (this.leg.direction === 'back' && !this.containedFlightLayer()) {
-                const scroller = this.unclip.querySelector<HTMLElement>('.image-detail-overlay-scroll');
+                const scroller =
+                  precomputedScroller?.isConnected && this.unclip.contains(precomputedScroller)
+                    ? precomputedScroller
+                    : this.unclip.querySelector<HTMLElement>('.image-detail-overlay-scroll');
                 if (scroller) {
                   const plane = this.flight.plane;
                   const startTop = this.preread?.planeScroll?.top ?? plane.scroller.scrollTop;

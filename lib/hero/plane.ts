@@ -76,10 +76,18 @@ function createPlane(anchor: HTMLElement, scroller: HTMLElement, host: HTMLEleme
   };
 }
 
-export function getGalleryScrollPlane(): HeroScrollPlane | null {
-  const anchor = document.querySelector<HTMLElement>(HERO_GALLERY_ANCHOR_SELECTOR);
-  const scroller = document.querySelector<HTMLElement>(HERO_BACKGROUND_SELECTOR);
-  return anchor && scroller ? createPlane(anchor, scroller) : null;
+export function getGalleryScrollPlane(scrollerHint?: HTMLElement | null): HeroScrollPlane | null {
+  const scroller =
+    scrollerHint?.isConnected &&
+    typeof scrollerHint.matches === 'function' &&
+    scrollerHint.matches(HERO_BACKGROUND_SELECTOR)
+      ? scrollerHint
+      : document.querySelector<HTMLElement>(HERO_BACKGROUND_SELECTOR);
+  if (!scroller) return null;
+  const anchor =
+    scroller.querySelector?.<HTMLElement>(HERO_GALLERY_ANCHOR_SELECTOR) ??
+    document.querySelector<HTMLElement>(HERO_GALLERY_ANCHOR_SELECTOR);
+  return anchor ? createPlane(anchor, scroller) : null;
 }
 
 export function getElementScrollPlane(anchor: HTMLElement, scroller: HTMLElement, host?: HTMLElement) {

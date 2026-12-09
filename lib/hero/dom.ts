@@ -17,9 +17,15 @@ type LeasedStyleProperty =
   | 'pointerEvents'
   | 'transform'
   | 'transformOrigin'
+  | 'transition'
   | 'willChange'
   | 'minHeight'
   | 'touchAction';
+
+/** Concrete routed-detail controls hidden without transition during a closing flight. */
+const CLOSING_FLIGHT_CHROME_SELECTOR = '[data-image-detail-zoom], [data-image-detail-step-arrow]';
+/** Routed-detail OverlayScrollbars tracks hidden immediately during a closing flight. */
+const CLOSING_FLIGHT_SCROLLBAR_SELECTOR = '.os-detail-slot > .os-scrollbar';
 
 type InlineStyleLeaseEntry = {
   id: symbol;
@@ -297,7 +303,7 @@ export function findImageHeroThumbnail(imageId: number, sourceKey?: string | nul
      keeps both trees. Land in the active pane rather than the first DOM match.
      Check layout, not visibility: the flight itself hides the real thumbnail
      while its captured frame is on screen. */
-  const candidates = [
+  const activeCandidates = [
     ...document.querySelectorAll<HTMLElement>(`[data-image-hero-role="thumbnail"][data-image-hero-id="${id}"]`),
   ].filter((candidate) => {
     /* Every enclosing pane, not only the nearest: a concealed pane keeps its layout
@@ -310,9 +316,20 @@ export function findImageHeroThumbnail(imageId: number, sourceKey?: string | nul
     ) {
       if (!pane.hasAttribute('data-tab-pane-active')) return false;
     }
-    return candidate.getClientRects().length > 0;
+    return true;
   });
-  return candidates.find((candidate) => candidate.dataset.imageHeroSourceKey === sourceKey) ?? candidates[0] ?? null;
+  if (sourceKey) {
+    for (const candidate of activeCandidates) {
+      if (candidate.dataset.imageHeroSourceKey === sourceKey && candidate.getClientRects().length > 0) {
+        return candidate;
+      }
+    }
+  }
+  for (const candidate of activeCandidates) {
+    if (sourceKey && candidate.dataset.imageHeroSourceKey === sourceKey) continue;
+    if (candidate.getClientRects().length > 0) return candidate;
+  }
+  return null;
 }
 
 /** The card link around a picture's thumbnail — where focus returns as its detail closes. */
@@ -326,20 +343,38 @@ export function findImageHeroCardLink(imageId: number, sourceKey?: string | null
  * 上一张 / 下一张, one the list never scrolled to) would carry the picture out of view instead
  * of home; the close asks the list to reveal it first.
  */
-export function isHeroThumbnailInView(thumbnail: HTMLElement | null) {
+export function isHeroThumbnailInView(
+  thumbnail: HTMLElement | null,
+  preread?: {
+    cardRect?: HeroRect | null;
+    host?: Pick<HeroRect, 'top' | 'left' | 'width' | 'height'> | null;
+    background?: HTMLElement | null;
+  },
+) {
   if (!thumbnail?.isConnected) return false;
-  const scroller = document.querySelector<HTMLElement>(HERO_BACKGROUND_SELECTOR);
-  if (!scroller) return false;
-  const card = getHeroRectWithoutAncestorTransform(thumbnail, getHeroBackgroundVisual());
-  const box = scroller.getBoundingClientRect();
-  const top = box.top + scroller.clientTop;
-  const left = box.left + scroller.clientLeft;
-  const bottom = top + scroller.clientHeight;
-  const right = left + scroller.clientWidth;
+  let top: number;
+  let left: number;
+  let width: number;
+  let height: number;
+  if (preread?.host) {
+    ({ top, left, width, height } = preread.host);
+  } else {
+    const scroller = document.querySelector<HTMLElement>(HERO_BACKGROUND_SELECTOR);
+    if (!scroller) return false;
+    const box = scroller.getBoundingClientRect();
+    top = box.top + scroller.clientTop;
+    left = box.left + scroller.clientLeft;
+    width = scroller.clientWidth;
+    height = scroller.clientHeight;
+  }
+  const background = preread?.background !== undefined ? preread.background : getHeroBackgroundVisual();
+  const card = preread?.cardRect ?? getHeroRectWithoutAncestorTransform(thumbnail, background);
+  const bottom = top + height;
+  const right = left + width;
   const visibleWidth = Math.min(card.left + card.width, right) - Math.max(card.left, left);
   const visibleHeight = Math.min(card.top + card.height, bottom) - Math.max(card.top, top);
   if (visibleWidth <= 0 || visibleHeight <= 0) return false;
-  return visibleHeight >= Math.min(card.height, scroller.clientHeight) / 2;
+  return visibleHeight >= Math.min(card.height, height) / 2;
 }
 
 let backgroundVisual: HTMLElement | null = null;
@@ -510,12 +545,11 @@ export function getVisualMedia(element: HTMLElement | null): VisualMedia | null 
     ].filter((media) => media.closest<HTMLElement>('[data-image-detail-hero-active]') === detailHost);
     const final = layers.find((media) => media.dataset.imageDetailLayer === 'final') ?? null;
     const preview = layers.find((media) => media.dataset.imageDetailLayer === 'preview') ?? null;
-    const candidates = [preview, final]
-      .filter((media): media is VisualMedia => Boolean(media && isPaintableVisualMedia(media)))
-      .map((media) => ({ media, opacity: getPresentedMediaOpacity(media) }))
-      .filter(({ opacity }) => opacity > 0.001)
-      .sort((a, b) => b.opacity - a.opacity);
-    return candidates[0]?.media ?? null;
+    const previewOpacity = preview && isPaintableVisualMedia(preview) ? getPresentedMediaOpacity(preview) : 0;
+    if (preview && previewOpacity >= 1) return preview;
+    const finalOpacity = final && isPaintableVisualMedia(final) ? getPresentedMediaOpacity(final) : 0;
+    if (preview && previewOpacity > 0.001 && previewOpacity >= finalOpacity) return preview;
+    return final && finalOpacity > 0.001 ? final : null;
   }
 
   if (directMedia) return isPaintableVisualMedia(directMedia) ? directMedia : null;
@@ -580,9 +614,14 @@ export function leaseInlineStyles(
       state = { baseline: element.style[property], entries: [] };
       leases.set(property, state);
     }
-    state.entries.push({ id: leaseId, value });
+    const entry: InlineStyleLeaseEntry = { id: leaseId, value };
+    state.entries.push(entry);
     try {
       element.style[property] = value;
+      // Record the browser's canonical inline serialization (e.g. `transition: 'none'`) so release
+      // recognizes ownership even when a shorthand expands on readback.
+      const applied = element.style[property];
+      if (typeof applied === 'string') entry.value = applied;
     } catch {
       // Ignore browser-specific readonly style members.
     }
@@ -594,19 +633,19 @@ export function leaseInlineStyles(
       if (released) return;
       released = true;
       for (let index = entries.length - 1; index >= 0; index -= 1) {
-        const [property, written] = entries[index];
+        const [property] = entries[index];
         const state = leases.get(property);
         if (!state) continue;
         const leaseIndex = state.entries.findIndex((entry) => entry.id === leaseId);
         if (leaseIndex < 0) continue;
         const wasTop = leaseIndex === state.entries.length - 1;
-        state.entries.splice(leaseIndex, 1);
+        const [removed] = state.entries.splice(leaseIndex, 1);
         // Only the visible (top) owner may write; inner releases just unstack.
         if (!wasTop) continue;
 
         const next = state.entries.at(-1);
         // Something outside the lease system took over this property; leave it.
-        if (!next && element.style[property] !== written) {
+        if (!next && element.style[property] !== removed.value) {
           leases.delete(property);
           continue;
         }
@@ -715,6 +754,24 @@ export function leaseHeroCardChrome(element: HTMLElement | null): DomLease {
       leaseInlineStyles(chrome, { opacity: '0', willChange: 'opacity' }),
     ),
   );
+}
+
+/**
+ * Lease inline suppression directly on concrete detail zoom/step controls and scrollbar tracks
+ * during a closing flight so those nodes do not rely on ancestor `[data-image-hero-flight]` rules.
+ */
+export function leaseHeroClosingFlightChrome(overlay: HTMLElement | null): DomLease {
+  if (!overlay || typeof overlay.querySelectorAll !== 'function') return NO_OP_LEASE;
+  const leases: DomLease[] = [];
+  overlay.querySelectorAll<HTMLElement>(CLOSING_FLIGHT_CHROME_SELECTOR).forEach((node) => {
+    leases.push(leaseInlineStyles(node, { opacity: '0', transition: 'none' }));
+  });
+  overlay.querySelectorAll<HTMLElement>(CLOSING_FLIGHT_SCROLLBAR_SELECTOR).forEach((node) => {
+    leases.push(
+      leaseInlineStyles(node, { opacity: '0', visibility: 'hidden', pointerEvents: 'none', transition: 'none' }),
+    );
+  });
+  return leases.length > 0 ? combineHeroLeases(...leases) : NO_OP_LEASE;
 }
 
 /**

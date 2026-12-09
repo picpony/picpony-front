@@ -163,8 +163,8 @@ export function disownHeroBackground(
   if (!element || backgroundOwners.get(element) !== owner) return;
   if (clear) {
     element.style.transform = '';
-    element.style.transformOrigin = '';
     if (!keepWillChange) {
+      element.style.transformOrigin = '';
       cancelDeferredHeroBackgroundRelease(element);
       element.style.willChange = '';
     }
@@ -186,17 +186,30 @@ export function clearInactiveHeroBackground(element: HTMLElement | null, options
     });
   }
   element.style.transform = '';
-  element.style.transformOrigin = '';
   if (options.keepWillChange) {
     cancelDeferredHeroBackgroundRelease(element);
     if (element.style.willChange !== 'transform') element.style.willChange = 'transform';
-  } else if (options.deferWillChangeRelease) {
-    scheduleDeferredHeroBackgroundRelease(element);
   } else {
-    cancelDeferredHeroBackgroundRelease(element);
-    element.style.willChange = '';
+    element.style.transformOrigin = '';
+    if (options.deferWillChangeRelease) {
+      scheduleDeferredHeroBackgroundRelease(element);
+    } else {
+      cancelDeferredHeroBackgroundRelease(element);
+      element.style.willChange = '';
+    }
   }
   return true;
+}
+
+/**
+ * Refresh a retained idle background visual's `transform-origin` only while it is untransformed
+ * and the gallery viewport centre has drifted, avoiding a Close Frame 1 style write.
+ */
+export function syncIdleHeroBackgroundOrigin(element: HTMLElement | null, pivot: number): void {
+  if (!element || backgroundOwners.has(element) || element.style.transform) return;
+  if (element.style.willChange !== 'transform' && !element.style.transformOrigin) return;
+  const origin = `center ${pivot}px`;
+  if (element.style.transformOrigin !== origin) element.style.transformOrigin = origin;
 }
 
 export function readBackgroundPivot(element: HTMLElement): number {
@@ -247,11 +260,12 @@ export function buildBackgroundAnimation({
   // Read the scroller pivot only when transformOrigin will actually be written.
   if (!continueFromCurrent || from <= 0.001 || !element.style.transformOrigin) {
     const centre = prereadPivot ?? readBackgroundPivot(element);
-    element.style.transformOrigin = `center ${centre}px`;
+    const origin = `center ${centre}px`;
+    if (element.style.transformOrigin !== origin) element.style.transformOrigin = origin;
   }
   // Defer promoting the entire gallery layer during `holdHeroMotion` (armed press) so
   // presses that become scrolls never allocate a full-gallery GPU texture; `release()` sets it.
-  if (!isHoldingHeroMotion()) element.style.willChange = 'transform';
+  if (!isHoldingHeroMotion() && element.style.willChange !== 'transform') element.style.willChange = 'transform';
   // Follow the entire spring. Compressing it into an early window spent the depth in ~60ms.
   const owner = animateScalar(
     element,

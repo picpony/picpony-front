@@ -12,16 +12,25 @@ import {
   getHeroRectWithoutAncestorTransform,
   getVisualMedia,
   isHeroThumbnailInView,
+  isVolatileVisualMedia,
   leaseHeroCardChrome,
+  leaseHeroClosingFlightChrome,
   leaseHeroVisibility,
 } from './dom';
 import { createHeroFlight } from './flight';
-import { captureHeroFrame, isHeroFrameAlive } from './frameCache';
+import { captureHeroFrame, isHeroFrameAlive, type FrameAsset } from './frameCache';
+import type { HeroRect } from './geometry';
 import { releaseSpeedAlong } from './geometry';
 import { bindHeroDismissGesture, type HeroPullRelease } from './gestures';
 import { currentHeroHref, imageHeroHistory, type HeroHistoryRecord } from './history';
 import { hasActiveHeroInput, isHeroInteractionQuietFor } from './input';
-import { HeroMotion, readHeroBackgroundAmount, readHeroOverlayOpacities } from './motion';
+import {
+  HeroMotion,
+  precomputeReturnMotionTracks,
+  readHeroBackgroundAmount,
+  readHeroOverlayOpacities,
+  syncIdleHeroBackgroundOrigin,
+} from './motion';
 import { getGalleryScrollPlane, type HeroScrollPlane } from './plane';
 import { HeroPullSurface } from './pull';
 import type { HeroRoute } from './routes';
@@ -39,6 +48,7 @@ import {
   type ClosingSession,
   type HeroControllerContext,
   type HeroSession,
+  type PreparedClosePlan,
 } from './sessionTypes';
 import type { HeroCloseIntent, HeroNavigation, ImageHeroCloseOutcome } from './types';
 
@@ -75,11 +85,15 @@ export function bindRouteDismiss(
     canStart: () => prepareRouteDismiss(ctx, route) && canStart(),
     onPull: (sample) => {
       // The recognizer has already coalesced this into the scheduler's write phase.
-      if (active()) pull.applyImmediate(sample);
+      if (active()) {
+        ctx.clearPreparedClosePlan?.();
+        pull.applyImmediate(sample);
+      }
     },
     onCandidate: (ready) => pull.prime(ready),
     onCancel: ({ sample, velocity }: HeroPullRelease) => pull.settle(sample, velocity),
     onCommit: ({ sample, velocity, velocityX }: HeroPullRelease) => {
+      ctx.clearPreparedClosePlan?.();
       pull.commit(sample);
       void ctx.requestClose({
         imageId: route.imageId,
@@ -121,14 +135,126 @@ function prepareRouteDismiss(ctx: HeroControllerContext, route: HeroRoute) {
   return ctx.runtime.phase === 'detail-idle' && ctx.runtime.imageId === route.imageId;
 }
 
+type ClosingPreread = {
+  plan?: PreparedClosePlan | null;
+  plane?: HeroScrollPlane | null;
+  to?: HeroRect | null;
+  background?: HTMLElement | null;
+};
+
+function readThumbnailVisibility(thumbnail: HTMLElement | null) {
+  const background = thumbnail ? getHeroBackgroundVisual() : null;
+  const plane = thumbnail ? getGalleryScrollPlane(background?.parentElement) : null;
+  const to = thumbnail ? getHeroRectWithoutAncestorTransform(thumbnail, background) : null;
+  const inView = thumbnail ? isHeroThumbnailInView(thumbnail, { cardRect: to, host: plane?.host, background }) : false;
+  return { background, plane, to, inView };
+}
+
+/**
+ * Snapshot settled detail/gallery geometry and pre-compute return keyframes entirely in memory
+ * (no flight layer, shield DOM node, or WAAPI animation attached). Also keeps a retained idle
+ * background visual's `transform-origin` aligned after the read pass finishes.
+ */
+export function prepareReturnClosePlan(route: HeroRoute, record: HeroHistoryRecord): PreparedClosePlan | null {
+  if (typeof precomputeReturnMotionTracks !== 'function') return null;
+  const target = route.target;
+  if (!route.overlay.isConnected || !target?.isConnected || route.pull?.isActive) return null;
+  const sourceKey = record.snapshot.sourceKey ?? null;
+  const thumbnail = findThumbnail(route.imageId, sourceKey);
+  const background = getHeroBackgroundVisual();
+  const plane = getGalleryScrollPlane(background?.parentElement);
+  const backgroundPivot =
+    plane && background?.parentElement === plane.scroller ? plane.scrollTop + plane.viewportHeight / 2 : undefined;
+  const syncOrigin = () => {
+    if (background && backgroundPivot !== undefined) syncIdleHeroBackgroundOrigin?.(background, backgroundPivot);
+  };
+  if (!thumbnail?.isConnected || !plane) {
+    syncOrigin();
+    return null;
+  }
+  const to = getHeroRectWithoutAncestorTransform(thumbnail, background);
+  if (!isHeroThumbnailInView(thumbnail, { cardRect: to, host: plane.host, background })) {
+    syncOrigin();
+    return null;
+  }
+  const from = getHeroRect(target);
+  const host = getHeroRect(route.overlay);
+  if (from.width <= 0 || from.height <= 0 || to.width <= 0 || to.height <= 0 || host.width <= 0 || host.height <= 0) {
+    syncOrigin();
+    return null;
+  }
+  const cardRadius = getHeroCornerRadius(thumbnail);
+  const routeScroll = { left: route.scroller.scrollLeft, top: route.scroller.scrollTop };
+  const floatingBack = route.floatingBack ?? null;
+  const opacities = readHeroOverlayOpacities(
+    { overlay: route.overlay, floatingBack, choreography: 'container' },
+    'back',
+  );
+  const rawMedia = getVisualMedia(target);
+  let visualMedia: HTMLImageElement | null = null;
+  let visualMediaSrc = '';
+  let liveAsset: FrameAsset | null = null;
+  if (
+    typeof HTMLImageElement !== 'undefined' &&
+    rawMedia instanceof HTMLImageElement &&
+    rawMedia.dataset?.imageDetailLayer === 'final' &&
+    !(typeof isVolatileVisualMedia === 'function' && isVolatileVisualMedia(rawMedia)) &&
+    rawMedia.complete &&
+    rawMedia.naturalWidth > 0 &&
+    rawMedia.currentSrc
+  ) {
+    const captured = captureHeroFrame(rawMedia);
+    if (isHeroFrameAlive(captured)) {
+      visualMedia = rawMedia;
+      visualMediaSrc = rawMedia.currentSrc;
+      liveAsset = captured;
+    }
+  }
+  const precomputed = precomputeReturnMotionTracks({
+    overlay: route.overlay,
+    plane,
+    from,
+    to,
+    cardRadius,
+    host,
+  });
+  syncOrigin();
+  return {
+    imageId: route.imageId,
+    recordToken: record.token,
+    recordDetailHref: record.detailHref,
+    sourceKey,
+    route,
+    target,
+    floatingBack,
+    thumbnail,
+    plane,
+    background,
+    backgroundPivot,
+    from,
+    to,
+    cardRadius,
+    host,
+    routeScroll,
+    detailRect: from,
+    opacities,
+    choreography: 'container',
+    motionKey: precomputed.motionKey,
+    precomputed,
+    visualMedia,
+    visualMediaSrc,
+    liveAsset,
+  };
+}
+
 export function startClosing(ctx: HeroControllerContext, intent: HeroCloseIntent): Promise<ImageHeroCloseOutcome> {
   // Already waiting for the list (a Back arriving during a button's close): one close.
   if (ctx.closePreparation) return ctx.closePreparation;
-  ctx.clearDetailFinalWarm?.();
   // A step still mid-transition swaps now: the close measures the picture about to be shown.
   ctx.stepSync.flushSwap();
   const record = ctx.currentDetailRecord(intent.imageId, true);
   if (!record) {
+    ctx.clearDetailFinalWarm?.();
     /* A viewer with no ladder (opened without a flight) closes by history alone, and there is
        nothing to land on — but the list still follows it to the picture on screen, turning its
        own page after the close if 上一张 / 下一张 carried the viewer past it. Not awaited:
@@ -141,10 +267,27 @@ export function startClosing(ctx: HeroControllerContext, intent: HeroCloseIntent
   }
 
   const route = ctx.routes.findByImage(intent.imageId, currentHeroHref());
+  const plan =
+    route && intent.cause !== 'dismiss' && !intent.releaseVelocity
+      ? (ctx.takePreparedClosePlan?.(intent.imageId, route, record) ?? null)
+      : null;
+  ctx.clearDetailFinalWarm?.();
+  if (plan && route) {
+    return beginClosing(ctx, intent, record, route, plan.thumbnail, { plan });
+  }
+
   const findCard = () => findThumbnail(intent.imageId, record.snapshot.sourceKey);
   const thumbnail = route?.target ? findCard() : null;
-  if (!route?.target || isHeroThumbnailInView(thumbnail)) {
+  if (!route?.target) {
     return beginClosing(ctx, intent, record, route, thumbnail);
+  }
+  const initial = readThumbnailVisibility(thumbnail);
+  if (initial.inView) {
+    return beginClosing(ctx, intent, record, route, thumbnail, {
+      plane: initial.plane,
+      to: initial.to,
+      background: initial.background,
+    });
   }
 
   /* The card is off screen or not in the list at all — after 上一张 / 下一张 it usually is
@@ -159,10 +302,12 @@ export function startClosing(ctx: HeroControllerContext, intent: HeroCloseIntent
     ]);
     // In the DOM is not yet on screen: the list's own scroll to it may still be settling.
     let shown = revealed ? findCard() : null;
+    let visibility = readThumbnailVisibility(shown);
     const settleBy = performance.now() + STEP_REVEAL_SETTLE_MS;
-    while (revealed && !isHeroThumbnailInView(shown) && performance.now() < settleBy) {
+    while (revealed && !visibility.inView && performance.now() < settleBy) {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       shown = findCard();
+      visibility = readThumbnailVisibility(shown);
     }
     if (
       ctx.foreground ||
@@ -171,7 +316,14 @@ export function startClosing(ctx: HeroControllerContext, intent: HeroCloseIntent
     ) {
       return 'handled';
     }
-    return beginClosing(ctx, intent, record, route, isHeroThumbnailInView(shown) ? shown : null);
+    return beginClosing(
+      ctx,
+      intent,
+      record,
+      route,
+      visibility.inView ? shown : null,
+      visibility.inView ? { plane: visibility.plane, to: visibility.to, background: visibility.background } : undefined,
+    );
   })();
   ctx.closePreparation = preparation;
   void preparation.finally(() => {
@@ -295,24 +447,58 @@ export function retainReturnInput(ctx: HeroControllerContext, scroll: HeroScroll
   });
 }
 
+function resolveClosingLiveAsset(
+  plan: PreparedClosePlan | null,
+  route: HeroRoute | null,
+  thumbnail: HTMLElement | null,
+  record: HeroHistoryRecord,
+): FrameAsset | null {
+  if (
+    plan?.liveAsset &&
+    plan.visualMedia?.isConnected &&
+    plan.target.contains(plan.visualMedia) &&
+    plan.visualMedia.complete &&
+    plan.visualMedia.naturalWidth > 0 &&
+    plan.visualMedia.currentSrc === plan.visualMediaSrc &&
+    isHeroFrameAlive(plan.liveAsset)
+  ) {
+    return plan.liveAsset;
+  }
+  if (!route?.target) return null;
+  return (
+    captureHeroFrame(getVisualMedia(route.target)) ??
+    (isHeroFrameAlive(record.snapshot.previewFrame) ? record.snapshot.previewFrame : null) ??
+    (thumbnail ? captureHeroFrame(getVisualMedia(thumbnail)) : null)
+  );
+}
+
 async function beginClosing(
   ctx: HeroControllerContext,
   intent: HeroCloseIntent,
   record: HeroHistoryRecord,
   route: HeroRoute | null,
   thumbnail: HTMLElement | null,
+  cached?: ClosingPreread,
 ): Promise<ImageHeroCloseOutcome> {
-  const plane = thumbnail ? getGalleryScrollPlane() : null;
-  // Capture what the detail is showing right now, so the return flight starts
-  // from the real pixels rather than the stale activation snapshot.
-  /* Then the open's own frame — only while it still holds pixels (a canvas loses them with
-     the GPU context, `isHeroFrameAlive`) — and then the card the picture flies home to. A
-     dead frame flew an invisible picture home; no frame at all dropped the return to a cut. */
-  const liveAsset = route?.target
-    ? (captureHeroFrame(getVisualMedia(route.target)) ??
-      (isHeroFrameAlive(record.snapshot.previewFrame) ? record.snapshot.previewFrame : null) ??
-      (thumbnail ? captureHeroFrame(getVisualMedia(thumbnail)) : null))
-    : null;
+  // Freeze any in-flight WAAPI pull-settle spring before trusting a cached plan or measuring.
+  if (route) route.pull?.cancelSettle(true);
+  const pullActive = Boolean(route?.pull?.isActive);
+  const plan = !pullActive && route?.target && cached?.plan && cached.plan.target === route.target ? cached.plan : null;
+  const background = plan
+    ? plan.background
+    : cached?.background !== undefined
+      ? cached.background
+      : thumbnail
+        ? getHeroBackgroundVisual()
+        : null;
+  const plane = plan
+    ? plan.plane
+    : cached?.plane !== undefined
+      ? cached.plane
+      : thumbnail
+        ? getGalleryScrollPlane(background?.parentElement)
+        : null;
+  const liveAsset = resolveClosingLiveAsset(plan, route, thumbnail, record);
 
   // Nothing to fly between: fall back to an ordinary history collapse.
   if (!route?.target || !thumbnail || !plane || !liveAsset) {
@@ -322,41 +508,36 @@ async function beginClosing(
     return (await ctx.restoreGuardStrict(record)) ? 'restored' : 'handled';
   }
 
-  // Freeze any in-flight WAAPI pull-settle spring at its analytical pose BEFORE reading geometry,
-  // opacities, or background scale so `settle()`'s `fill: 'both'` tracks cannot compete with
-  // `closing.flight` or trigger `pull.reset()` mid-close.
-  route.pull?.cancelSettle(true);
-  const pullActive = Boolean(route.pull?.isActive);
-
-  /* Batch EVERY geometry and computed-style read here on the clean layout BEFORE the first
-     write of the close (flight DOM insertion, shield, `html[data-image-hero-transition]`).
-     Reading `opacities` or `backgroundAmount` after `setPhase('closing.flight')` previously
-     forced a synchronous style recalc right in front of the return flight's first frame. */
-  const from = getHeroRect(route.target);
-  const to = getGalleryLandingRect(thumbnail);
-  const cardRadius = getHeroCornerRadius(thumbnail);
-  const host = getHeroRect(route.overlay);
-  const routeScroll = { left: route.scroller.scrollLeft, top: route.scroller.scrollTop };
-  const pullPose = pullActive && route.pull?.pullTarget.contains(route.target) ? route.pull.getPose() : null;
-  const detailRect = pullPose
-    ? {
-        top: from.top - pullPose.distance,
-        left: from.left - pullPose.x,
-        width: from.width,
-        height: from.height,
-      }
-    : intent.cause === 'dismiss' || pullActive
-      ? getHeroRectWithoutAncestorTransform(route.target, getPullTransformBoundary(route))
-      : from;
-  const background = getHeroBackgroundVisual();
-  const backgroundPivot =
-    background?.parentElement === plane.scroller ? plane.scrollTop + plane.viewportHeight / 2 : undefined;
-  const choreography = intent.cause === 'dismiss' ? 'dismiss' : 'container';
+  // Batch remaining reads before the first DOM write; a warm idle close plan bypasses them.
+  const choreography = plan ? plan.choreography : intent.cause === 'dismiss' ? 'dismiss' : 'container';
   const continueBackground = intent.backgroundMode === 'continue' || pullActive;
-  const opacities = readHeroOverlayOpacities(
-    { overlay: route.overlay, floatingBack: route.floatingBack, choreography },
-    'back',
-  );
+  let measured: Pick<
+    PreparedClosePlan,
+    'from' | 'to' | 'cardRadius' | 'host' | 'routeScroll' | 'detailRect' | 'backgroundPivot' | 'opacities'
+  >;
+  if (plan) {
+    measured = plan;
+  } else {
+    const from = getHeroRect(route.target);
+    const to = !pullActive && cached?.to ? cached.to : getHeroRectWithoutAncestorTransform(thumbnail, background);
+    const cardRadius = getHeroCornerRadius(thumbnail);
+    const host = getHeroRect(route.overlay);
+    const routeScroll = { left: route.scroller.scrollLeft, top: route.scroller.scrollTop };
+    const pullPose = pullActive && route.pull?.pullTarget.contains(route.target) ? route.pull.getPose() : null;
+    const detailRect = pullPose
+      ? { top: from.top - pullPose.distance, left: from.left - pullPose.x, width: from.width, height: from.height }
+      : intent.cause === 'dismiss' || pullActive
+        ? getHeroRectWithoutAncestorTransform(route.target, getPullTransformBoundary(route))
+        : from;
+    const backgroundPivot =
+      background?.parentElement === plane.scroller ? plane.scrollTop + plane.viewportHeight / 2 : undefined;
+    const opacities = readHeroOverlayOpacities(
+      { overlay: route.overlay, floatingBack: route.floatingBack, choreography },
+      'back',
+    );
+    measured = { from, to, cardRadius, host, routeScroll, detailRect, backgroundPivot, opacities };
+  }
+  const { from, to, cardRadius, host, routeScroll, detailRect, backgroundPivot, opacities } = measured;
   const backgroundAmount = continueBackground && background ? readHeroBackgroundAmount(background) : undefined;
 
   const scrollContinuity = new HeroScrollContinuity(plane.scroller);
@@ -433,6 +614,9 @@ async function beginClosing(
       sessionId: session.id,
       imageId: session.snapshot.image.id,
     });
+    if (typeof leaseHeroClosingFlightChrome === 'function') {
+      session.shared.add(leaseHeroClosingFlightChrome(route.overlay));
+    }
     session.visual.add(flight.release);
     session.visual.add(ctx.routes.sealTarget(route));
     session.visual.add(leaseHeroCardChrome(thumbnail));
@@ -450,6 +634,7 @@ async function beginClosing(
         backgroundAmount,
         opacities,
       },
+      precomputed: plan?.precomputed ?? null,
       overlay: route.overlay,
       floatingBack: route.floatingBack,
       continueBackground,

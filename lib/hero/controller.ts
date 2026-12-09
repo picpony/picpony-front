@@ -10,6 +10,7 @@ import {
   cancelReplayShieldTap,
   cancelRevealFocus,
   disposeRetiring,
+  prepareReturnClosePlan,
   releaseReturnedScroll,
   resolveClosing,
   resumeClosing,
@@ -26,7 +27,14 @@ import {
   HERO_ROUTE_TIMEOUT_MS,
   SNAPSHOT_TTL,
 } from './constants';
-import { combineHeroLeases, getHeroBackgroundVisual, leaseAttribute, leaseInlineStyles, type DomLease } from './dom';
+import {
+  combineHeroLeases,
+  getHeroBackgroundVisual,
+  leaseAttribute,
+  leaseHeroClosingFlightChrome,
+  leaseInlineStyles,
+  type DomLease,
+} from './dom';
 import {
   currentHeroHref,
   imageHeroHistory,
@@ -56,6 +64,7 @@ import {
 import { warmHeroDetailFinalFrame } from './frameCache';
 import {
   clearInactiveHeroBackground,
+  currentHeroMotionKey,
   scheduleDeferredHeroBackgroundRelease,
   type ClearHeroBackgroundOptions,
 } from './motion';
@@ -69,7 +78,7 @@ import {
   startOpening,
 } from './openingFlow';
 import { heroProbeMark } from './probe';
-import { HeroRouteRegistry } from './routes';
+import { HeroRouteRegistry, type HeroRoute } from './routes';
 import { bindImageHeroEngine, getImageHeroRuntime, publishImageHeroRuntime } from './runtime';
 import { heroFrameScheduler } from './scheduler';
 import type { HeroScrollContinuity } from './scroll';
@@ -84,6 +93,7 @@ import {
   type HeroSession,
   type OpeningOptions,
   type OpeningSession,
+  type PreparedClosePlan,
   type StageRegistration,
   type TeardownOptions,
   type ViewportMeasurement,
@@ -146,7 +156,7 @@ export class HeroController implements HeroControllerContext {
   private openingLeases = new Map<HTMLElement, DomLease>();
   /** `data-image-hero-flight="true"` on registered overlays during active flights or armed Stages. */
   private flightLeases = new Map<HTMLElement, DomLease>();
-  /** `data-image-hero-closing="true"` on `#app-main` / `.os-slot-page` during `closing.flight`. */
+  /** `data-image-hero-closing="true"` on `.os-slot-page` during `closing.flight`. */
   private closingLeases = new Map<HTMLElement, DomLease>();
   /** A close waiting for the list to bring its card into view (`startClosing`). */
   /** @internal */
@@ -184,6 +194,8 @@ export class HeroController implements HeroControllerContext {
   idleRecovery: Promise<void> | null = null;
   private cancelPendingFinalWarm: (() => void) | null = null;
   private cancelPendingCloseLayerWarm: (() => void) | null = null;
+  private preparedClosePlan: PreparedClosePlan | null = null;
+  private disposePreparedClosePlanListeners: (() => void) | null = null;
   private closeReadyLeases = new Map<HTMLElement, DomLease>();
   /** @internal */
   readonly stepSync = new DetailStepSync({
@@ -370,6 +382,7 @@ export class HeroController implements HeroControllerContext {
   registerRoute(registration: HeroRouteRegistration) {
     this.initialize();
     const route = this.routes.register(registration, normalizeHeroHref(`/pic/${registration.imageId}`));
+    if (this.preparedClosePlan?.imageId === route.imageId) this.clearPreparedClosePlan();
     const releaseClicks = guardRouteClicks(this, route);
 
     const foreground = this.foreground;
@@ -395,11 +408,15 @@ export class HeroController implements HeroControllerContext {
       const shared = foreground.shared;
       const visual = foreground.visual;
       const targetSeal = this.routes.sealTarget(route);
+      const chromeLease =
+        typeof leaseHeroClosingFlightChrome === 'function' ? leaseHeroClosingFlightChrome(route.overlay) : null;
       const mirror = detach ? { release: detach } : null;
       if (mirror) shared.add(mirror);
+      if (chromeLease) shared.add(chromeLease);
       visual.add(targetSeal);
       releaseMirror = () => {
         if (mirror) shared.release(mirror);
+        if (chromeLease) shared.release(chromeLease);
         visual.release(targetSeal);
       };
       if (foreground.reversing) this.routes.reveal(route, foreground.owner);
@@ -412,6 +429,7 @@ export class HeroController implements HeroControllerContext {
       releaseMirror?.();
       const owner = this.foreground;
       if (owner?.kind === 'opening' && owner.adoption?.route === route) releaseAdoption(this, owner);
+      if (this.preparedClosePlan?.route === route) this.clearPreparedClosePlan();
       this.releaseCloseReadyFor(route.overlay, route.floatingBack);
       this.routes.unregister(route);
       this.syncOverlayAttributes();
@@ -422,6 +440,9 @@ export class HeroController implements HeroControllerContext {
   updateRouteTarget(surfaceId: string, target: HTMLElement | null) {
     const route = this.routes.get(surfaceId);
     if (!route) return;
+    if (this.preparedClosePlan?.route === route && target !== this.preparedClosePlan.target) {
+      this.clearPreparedClosePlan();
+    }
     this.routes.setTarget(route, target);
     this.events.notify();
   }
@@ -429,6 +450,7 @@ export class HeroController implements HeroControllerContext {
   markRouteResolvedWithoutMedia(surfaceId: string) {
     const route = this.routes.get(surfaceId);
     if (!route || route.resolvedWithoutMedia) return;
+    if (this.preparedClosePlan?.route === route) this.clearPreparedClosePlan();
     route.resolvedWithoutMedia = true;
     this.events.notify();
   }
@@ -436,6 +458,7 @@ export class HeroController implements HeroControllerContext {
   markRoutePreviewPaintable(surfaceId: string, target?: HTMLElement | null) {
     const route = this.routes.get(surfaceId);
     if (!route) return;
+    if (this.preparedClosePlan?.route === route) this.clearPreparedClosePlan();
     if (target) this.routes.setTarget(route, target);
     route.previewPaintable = true;
     route.overlay.dataset.imageHeroPreview = 'paintable';
@@ -443,6 +466,7 @@ export class HeroController implements HeroControllerContext {
   }
 
   observeRoute(href: string) {
+    if (normalizeHeroHref(href) !== this.observedHref) this.clearPreparedClosePlan();
     observeRoute(this, href);
   }
 
@@ -735,10 +759,18 @@ export class HeroController implements HeroControllerContext {
   }
 
   private onHistoryNavigation = (navigation: HeroHistoryNavigation) => {
+    const keepForClosingBack =
+      !navigation.programmatic &&
+      navigation.previous === 'guard' &&
+      navigation.position === 'base' &&
+      navigation.record !== null &&
+      navigation.record.token === this.preparedClosePlan?.recordToken;
+    if (!keepForClosingBack) this.clearPreparedClosePlan();
     handleHistoryNavigation(this, navigation);
   };
 
   private onViewportInvalidation = () => {
+    this.clearPreparedClosePlan();
     this.handleViewportInvalidation();
   };
 
@@ -889,21 +921,95 @@ export class HeroController implements HeroControllerContext {
   }
 
   /** @internal */
+  clearPreparedClosePlan() {
+    this.preparedClosePlan = null;
+    const dispose = this.disposePreparedClosePlanListeners;
+    this.disposePreparedClosePlanListeners = null;
+    dispose?.();
+  }
+
+  private cachePreparedClosePlan(plan: PreparedClosePlan | null) {
+    this.clearPreparedClosePlan();
+    if (!plan) return;
+    const invalidate = () => this.clearPreparedClosePlan();
+    const listeners: Array<() => void> = [];
+    const listen = (
+      target:
+        | {
+            addEventListener?: EventTarget['addEventListener'];
+            removeEventListener?: EventTarget['removeEventListener'];
+          }
+        | null
+        | undefined,
+      type: string,
+    ) => {
+      if (!target || typeof target.addEventListener !== 'function') return;
+      target.addEventListener(type, invalidate, { passive: true });
+      listeners.push(() => target.removeEventListener?.(type, invalidate));
+    };
+    const routeScroller = plan.route.scroller;
+    const planeScroller = plan.plane.scroller;
+    listen(routeScroller, 'scroll');
+    if (planeScroller !== routeScroller) listen(planeScroller, 'scroll');
+    if (typeof window !== 'undefined') {
+      listen(window, 'resize');
+      listen(window.visualViewport, 'resize');
+    }
+    this.preparedClosePlan = plan;
+    this.disposePreparedClosePlanListeners = () => {
+      for (const remove of listeners) remove();
+    };
+  }
+
+  /** @internal */
+  takePreparedClosePlan(imageId: number, route: HeroRoute, record: HeroHistoryRecord): PreparedClosePlan | null {
+    const plan = this.preparedClosePlan;
+    this.clearPreparedClosePlan();
+    if (!plan || typeof currentHeroMotionKey !== 'function') return null;
+    if (
+      plan.imageId !== imageId ||
+      plan.route !== route ||
+      plan.recordToken !== record.token ||
+      plan.recordDetailHref !== record.detailHref ||
+      plan.sourceKey !== (record.snapshot.sourceKey ?? null) ||
+      plan.choreography !== 'container' ||
+      plan.motionKey !== currentHeroMotionKey() ||
+      !plan.thumbnail.isConnected ||
+      !plan.route.overlay.isConnected ||
+      !plan.target.isConnected ||
+      plan.route.target !== plan.target ||
+      !plan.plane.anchor.isConnected ||
+      !plan.plane.scroller.isConnected ||
+      (plan.background !== null && !plan.background.isConnected) ||
+      plan.route.floatingBack !== plan.floatingBack ||
+      (plan.floatingBack !== null && !plan.floatingBack.isConnected) ||
+      plan.route.pull?.isActive
+    ) {
+      return null;
+    }
+    return plan;
+  }
+
+  /** @internal */
   clearDetailFinalWarm() {
     this.cancelPendingFinalWarm?.();
     this.cancelPendingFinalWarm = null;
     this.cancelPendingCloseLayerWarm?.();
     this.cancelPendingCloseLayerWarm = null;
+    this.clearPreparedClosePlan();
   }
 
   /** @internal */
   scheduleDetailFinalWarm(
-    route: {
-      imageId: number;
-      target: HTMLElement | null;
-      overlay?: HTMLElement;
-      floatingBack?: HTMLElement | null;
-    } | null,
+    route:
+      | HeroRoute
+      | {
+          imageId: number;
+          target: HTMLElement | null;
+          overlay?: HTMLElement;
+          floatingBack?: HTMLElement | null;
+        }
+      | null,
   ) {
     this.clearDetailFinalWarm();
     if (!route) return;
@@ -939,6 +1045,18 @@ export class HeroController implements HeroControllerContext {
         idleId = 0;
         timerId = 0;
         if (cancelled || !stillSettled() || !overlay.isConnected) return;
+        // Read geometry and precompute return keyframes BEFORE writing `data-image-hero-close-ready`
+        // so the idle slice never flushes its own `will-change` mutation.
+        if (
+          typeof prepareReturnClosePlan === 'function' &&
+          'scroller' in route &&
+          route.scroller &&
+          route.target?.isConnected &&
+          !route.pull?.isActive
+        ) {
+          const record = this.currentDetailRecord(settledImageId, true);
+          if (record) this.cachePreparedClosePlan(prepareReturnClosePlan(route, record));
+        }
         const wanted = new Set<HTMLElement>([overlay]);
         if (floatingBack?.isConnected) wanted.add(floatingBack);
         this.syncLeaseAttributeSet(this.closeReadyLeases, 'data-image-hero-close-ready', '', wanted);
@@ -1183,6 +1301,12 @@ export class HeroController implements HeroControllerContext {
       else delete root.dataset.imageHeroTransition;
       root.dataset.imageHeroState = phase;
     }
+    if (
+      this.preparedClosePlan &&
+      (phase !== 'detail-idle' || session !== null || this.preparedClosePlan.imageId !== imageId)
+    ) {
+      this.clearPreparedClosePlan();
+    }
     this.updateRuntime(patch);
     heroProbeMark(`hero-phase:${phase}`);
     this.syncOverlayAttributes();
@@ -1259,7 +1383,6 @@ export class HeroController implements HeroControllerContext {
               ? document.querySelector<HTMLElement>(HERO_BACKGROUND_SELECTOR)
               : null;
         if (main) {
-          closingWanted.add(main);
           const slot = main.parentElement;
           if (slot?.classList?.contains('os-slot-page')) closingWanted.add(slot);
         }

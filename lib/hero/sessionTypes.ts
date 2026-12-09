@@ -9,10 +9,11 @@ import {
   type DomLease,
 } from './dom';
 import type { HeroFlight } from './flight';
+import type { FrameAsset } from './frameCache';
 import type { HeroScrollFollow } from './follow';
 import type { HeroRect } from './geometry';
 import type { HeroHistoryRecord } from './history';
-import type { ClearHeroBackgroundOptions, HeroMotion } from './motion';
+import type { ClearHeroBackgroundOptions, HeroMotion, PrecomputedReturnTracks } from './motion';
 import type { HeroScrollPlane } from './plane';
 import type { HeroPullSurface } from './pull';
 import type { HeroRoute, HeroRouteRegistry } from './routes';
@@ -113,6 +114,38 @@ export type PreparedFlight = {
   sourceRect: HeroRect;
   stage: HeroStageNodes;
   viewport: { width: number; height: number };
+};
+
+/**
+ * Pure in-memory return close plan cached after `detail-idle` settles (4 rAFs + idle).
+ * Holds no live flight layer, shield DOM node, or WAAPI animation; invalidated immediately on
+ * detail/gallery scroll, resize, step swap, route/record change, motion-preference drift, or teardown.
+ */
+export type PreparedClosePlan = {
+  imageId: number;
+  recordToken: string;
+  recordDetailHref: string;
+  sourceKey: string | null;
+  route: HeroRoute;
+  target: HTMLElement;
+  floatingBack: HTMLElement | null;
+  thumbnail: HTMLElement;
+  plane: HeroScrollPlane;
+  background: HTMLElement | null;
+  backgroundPivot: number | undefined;
+  from: HeroRect;
+  to: HeroRect;
+  cardRadius: number;
+  host: HeroRect;
+  routeScroll: { left: number; top: number };
+  detailRect: HeroRect;
+  opacities: Map<HTMLElement, number>;
+  choreography: 'container';
+  motionKey: string;
+  precomputed: PrecomputedReturnTracks;
+  visualMedia: HTMLImageElement | null;
+  visualMediaSrc: string;
+  liveAsset: FrameAsset | null;
 };
 
 export type ArmedOpen = {
@@ -288,6 +321,8 @@ export interface HeroControllerContext {
   clearBackgroundVisual(options?: ClearHeroBackgroundOptions): void;
   scheduleDetailFinalWarm(route: HeroRoute | null): void;
   clearDetailFinalWarm(): void;
+  clearPreparedClosePlan(): void;
+  takePreparedClosePlan(imageId: number, route: HeroRoute, record: HeroHistoryRecord): PreparedClosePlan | null;
   concealRetainedStage(sessionId: number): void;
   waitForInputTransfer(session: HeroSession, sync?: () => void): Promise<boolean>;
   waitForRouterCommit(expectedHref: string, signal?: AbortSignal, waitForPaint?: boolean): Promise<boolean>;
