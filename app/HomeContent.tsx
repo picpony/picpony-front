@@ -110,12 +110,49 @@ function replaceHomeUrl(view: GalleryView, page: number) {
  * gallery shows is written back once the gallery's own entry is current, a task later —
  * never in the task of a history traversal (R10-001).
  */
+/**
+ * Leaf subscriber isolating `usePathname()` from `GalleryPane` so opening or closing a `/pic/[id]`
+ * overlay over `/` never re-renders the gallery shell when its own query parameters are unchanged.
+ */
+function GalleryUrlSync({
+  view,
+  page,
+  desired,
+  syncedUrl,
+  onSynced,
+}: {
+  view: GalleryView;
+  page: number;
+  desired: string;
+  syncedUrl: string;
+  onSynced: (url: string) => void;
+}) {
+  const ownEntry = usePathname() === '/';
+  useEffect(() => {
+    if (!ownEntry || desired === syncedUrl) return;
+    const abort = new AbortController();
+    let timer = 0;
+    void waitForImageHeroTransition(abort.signal).then(() => {
+      if (abort.signal.aborted) return;
+      timer = window.setTimeout(() => {
+        if (window.location.pathname !== '/' || isImageHeroTransitionRunning()) return;
+        onSynced(desired);
+        replaceHomeUrl(view, page);
+      }, 0);
+    });
+    return () => {
+      abort.abort();
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [ownEntry, desired, syncedUrl, view, page, onSynced]);
+  return null;
+}
+
 function useGalleryNav() {
   const searchParams = useBackgroundSearchParams();
   const urlView: GalleryView = searchParams.get('view') === 'discussed' ? 'home-discussed' : 'home-feed';
   const urlPage = searchPage(searchParams.get('page'));
   const urlKey = `${urlView}:${urlPage}`;
-  const ownEntry = usePathname() === '/';
 
   const [nav, setNav] = useState<GalleryNav>(() => ({
     view: urlView,
@@ -134,23 +171,10 @@ function useGalleryNav() {
   const view = nav.view;
   const page = nav.pages[view];
   const desired = `${view}:${page}`;
-  useEffect(() => {
-    if (!ownEntry || desired === nav.url) return;
-    const abort = new AbortController();
-    let timer = 0;
-    void waitForImageHeroTransition(abort.signal).then(() => {
-      if (abort.signal.aborted) return;
-      timer = window.setTimeout(() => {
-        if (window.location.pathname !== '/' || isImageHeroTransitionRunning()) return;
-        setNav((current) => ({ ...current, url: desired }));
-        replaceHomeUrl(view, page);
-      }, 0);
-    });
-    return () => {
-      abort.abort();
-      if (timer) window.clearTimeout(timer);
-    };
-  }, [ownEntry, desired, nav.url, view, page]);
+  const markUrlSynced = useCallback(
+    (url: string) => setNav((current) => (current.url === url ? current : { ...current, url })),
+    [],
+  );
 
   const setView = useCallback((next: GalleryView) => setNav((current) => ({ ...current, view: next })), []);
   const setFeedPage = useCallback(
@@ -161,7 +185,16 @@ function useGalleryNav() {
     (next: number) => setNav((current) => ({ ...current, pages: { ...current.pages, 'home-discussed': next } })),
     [],
   );
-  return { view, pages: nav.pages, setView, setFeedPage, setDiscussedPage };
+  return {
+    view,
+    pages: nav.pages,
+    desired,
+    syncedUrl: nav.url,
+    markUrlSynced,
+    setView,
+    setFeedPage,
+    setDiscussedPage,
+  };
 }
 
 /* ---------------------------------------------------------------------------
@@ -709,7 +742,7 @@ function GalleryPane({
   featured: FeaturedSeed | null;
   enabled: boolean;
 }) {
-  const { view, pages, setView, setFeedPage, setDiscussedPage } = useGalleryNav();
+  const { view, pages, desired, syncedUrl, markUrlSynced, setView, setFeedPage, setDiscussedPage } = useGalleryNav();
   /* Bumped by a list's retry so the 近日推荐 banner re-requests alongside it — see
      `FeaturedBanner`'s `reloadKey` prop. */
   const [bannerReloadKey, setBannerReloadKey] = useState(0);
@@ -732,6 +765,7 @@ function GalleryPane({
 
   return (
     <>
+      <GalleryUrlSync view={view} page={pages[view]} desired={desired} syncedUrl={syncedUrl} onSynced={markUrlSynced} />
       <FeaturedBanner seed={featured} reloadKey={bannerReloadKey} enabled={enabled} />
       <div
         className="contents"

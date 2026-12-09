@@ -2152,3 +2152,93 @@ test('app/globals.css forbids universal general-sibling (~ *) selectors that tri
     );
   }
 });
+
+test('detail overlay uses size+layout+style containment and gallery anchor uses style-only containment', () => {
+  const css = readRepoFile('app/globals.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const overlayMatch = css.match(/(?:^|\})\s*\[data-image-detail-overlay\]\s*\{([^}]*)\}/);
+  assert.ok(overlayMatch, '[data-image-detail-overlay] base rule must exist in app/globals.css');
+  assert.match(overlayMatch[1], /container\s*:\s*image-detail-chrome\s*\/\s*size\s*;/);
+  assert.match(overlayMatch[1], /contain\s*:\s*layout\s+style\s*;/);
+
+  const anchorBlocks = [...css.matchAll(/(?<=^|\})\s*([^{}]*\.image-hero-gallery-anchor[^{}]*)\{([^}]*)\}/g)].map(
+    (m) => m[2],
+  );
+  assert.ok(anchorBlocks.length > 0, '.image-hero-gallery-anchor rule must exist in app/globals.css');
+  const anchorDecls = anchorBlocks.join('\n');
+  assert.match(anchorDecls, /contain\s*:\s*style\s*;/, '.image-hero-gallery-anchor must declare contain: style');
+  assert.doesNotMatch(
+    anchorDecls,
+    /contain\s*:[^;]*\b(?:layout|paint|size|strict|content)\b/,
+    '.image-hero-gallery-anchor must not add layout/paint/size containment that creates a stacking context',
+  );
+
+  const picDetail = readRepoFile('components/PicDetail.tsx');
+  assert.equal(
+    (picDetail.match(/data-image-detail-overlay/g) ?? []).length,
+    1,
+    'PicDetail emits data-image-detail-overlay strictly on its absolute overlay shell, not direct page view',
+  );
+  assert.match(picDetail, /style=\{\{\s*contentVisibility:\s*'visible',\s*contain:\s*'none'\s*\}\}/);
+});
+
+test('useBackgroundSearchParams stabilizes ReadonlyURLSearchParams identity by serialized query string', async () => {
+  const { ReadonlyURLSearchParams } = await import('next/navigation.js');
+  let frozenValue = null;
+  let liveParams = new ReadonlyURLSearchParams();
+  let memoEntry = null;
+  const react = {
+    createContext: (initial) => ({ _current: initial, Provider: 'Provider' }),
+    useContext: () => frozenValue,
+    useMemo: (factory, deps) => {
+      if (memoEntry && deps.length === memoEntry.deps.length && deps.every((d, i) => Object.is(d, memoEntry.deps[i]))) {
+        return memoEntry.value;
+      }
+      const value = factory();
+      memoEntry = { deps, value };
+      return value;
+    },
+  };
+  const { useBackgroundSearchParams } = load('components/BackgroundLocation.tsx', {
+    react,
+    'react/jsx-runtime': createReactHarness().jsxRuntime,
+    'next/navigation': { ReadonlyURLSearchParams, useSearchParams: () => liveParams },
+  });
+
+  const empty1 = useBackgroundSearchParams();
+  assert.ok(empty1 instanceof ReadonlyURLSearchParams);
+  assert.equal(empty1.toString(), '');
+  assert.throws(() => empty1.set('a', '1'), /ReadonlyURLSearchParams/);
+
+  liveParams = new ReadonlyURLSearchParams();
+  assert.equal(useBackgroundSearchParams(), empty1, 'fresh empty live params keep identity');
+
+  frozenValue = '';
+  assert.equal(useBackgroundSearchParams(), empty1, 'freezing an empty query keeps identity');
+
+  frozenValue = '?tab=forum';
+  const forum1 = useBackgroundSearchParams();
+  assert.notEqual(forum1, empty1);
+  assert.equal(forum1.get('tab'), 'forum');
+
+  frozenValue = null;
+  liveParams = new ReadonlyURLSearchParams('tab=forum');
+  assert.equal(useBackgroundSearchParams(), forum1, 'unfreezing to an identical live query keeps identity');
+
+  liveParams = new ReadonlyURLSearchParams('tab=forum');
+  assert.equal(useBackgroundSearchParams(), forum1, 'fresh live params with identical query keep identity');
+
+  frozenValue = 'tab=forum&page=2';
+  const page2 = useBackgroundSearchParams();
+  assert.notEqual(page2, forum1);
+  assert.equal(page2.get('page'), '2');
+});
+
+test('HomeContent isolates usePathname inside null-rendering GalleryUrlSync leaf', () => {
+  const home = readRepoFile('app/HomeContent.tsx').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.equal((home.match(/\busePathname\s*\(/g) ?? []).length, 1, 'HomeContent should subscribe to usePathname once');
+  assert.match(
+    home,
+    /function GalleryUrlSync\([\s\S]*?const ownEntry = usePathname\(\) === '\/';[\s\S]*?return null;\s*\}/,
+    'usePathname() must live inside the null-rendering GalleryUrlSync leaf component',
+  );
+});

@@ -3106,6 +3106,13 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
   pointer-events: none;
 }
 
+/* Isolate style containment when inserting or removing the close-shield inside the gallery anchor.
+ * Never add layout containment here: it creates a stacking context that breaks `--z-hero-back` /
+ * `--z-hero-flight` interleaving around `--z-detail-overlay`. */
+.image-hero-gallery-anchor {
+  contain: style;
+}
+
 /* Gallery cards use paint containment, which clips descendant outlines to the padding box.
    A UA rectangular focus ring then survives only as four corner stubs on rounded thumbs.
    Suppress it for mouse/history focus; keyboard uses an *inset* ring that stays inside the
@@ -3221,11 +3228,14 @@ a.image-hero-card-link:focus-visible::after {
   padding-top: var(--image-detail-overlay-offset);
 }
 
-/* The overlay section fills the content host to the subpixel, so querying `image-detail-chrome`
- * at `56rem` agrees with `image-detail-frame` (`56rem`) when repositioning step arrows in split
- * mode. */
+/* The overlay section fills the content host (`absolute inset-0`, definite inline and block size;
+ * direct `/pic/[id]` page loads omit this attribute), so querying `image-detail-chrome` at `56rem`
+ * agrees with `image-detail-frame` (`56rem`) when repositioning step arrows in split mode, and
+ * `size` + `layout style` containment pairs with `overflow: hidden` as a relayout boundary while
+ * inner `.image-detail-body` keeps `contain: none` (docs/hero.md#data-and-handoff). */
 [data-image-detail-overlay] {
-  container: image-detail-chrome / inline-size;
+  container: image-detail-chrome / size;
+  contain: layout style;
 }
 
 /* 上一张 / 下一张 on the routed detail: the dialog's trailing actions, pinned opposite the back

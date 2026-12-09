@@ -1,9 +1,10 @@
 'use client';
 
 import { createContext, useContext, useMemo } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { ReadonlyURLSearchParams, useSearchParams } from 'next/navigation';
 
 const FrozenSearchParamsContext = createContext<string | null>(null);
+const EMPTY_SEARCH_PARAMS = new ReadonlyURLSearchParams();
 
 /** Serves the search params captured before a background navigation, if any, so
  *  background UI does not react to the foreground route's URL changes. `null`
@@ -19,12 +20,13 @@ export function BackgroundLocationProvider({
   return <FrozenSearchParamsContext.Provider value={frozenSearch}>{children}</FrozenSearchParamsContext.Provider>;
 }
 
-export function useBackgroundSearchParams() {
+/** Stabilizes the returned `ReadonlyURLSearchParams` reference by serialized query string so
+ *  navigations that emit a fresh empty or identical instance do not churn background consumers. */
+export function useBackgroundSearchParams(): ReadonlyURLSearchParams {
   const frozenSearch = useContext(FrozenSearchParamsContext);
   const liveSearchParams = useSearchParams();
+  const raw = frozenSearch ?? liveSearchParams.toString();
+  const search = raw.startsWith('?') ? raw.slice(1) : raw;
 
-  return useMemo(
-    () => (frozenSearch === null ? liveSearchParams : new URLSearchParams(frozenSearch)),
-    [frozenSearch, liveSearchParams],
-  );
+  return useMemo(() => (search === '' ? EMPTY_SEARCH_PARAMS : new ReadonlyURLSearchParams(search)), [search]);
 }

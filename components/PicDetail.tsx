@@ -383,6 +383,9 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const [deferredBodyId, setDeferredBodyId] = useState<number | null>(() =>
     heroSeed || (presentation === 'overlay' && opensFromDetailOrigin(imageId)) ? null : imageId,
   );
+  // Defer mounting `DetailActionsBar` behind the zero-hook passive copy during initial Hero
+  // overlay landing; direct `/pic/[id]` loads and non-Hero overlays mount interactive immediately.
+  const [actionsMounted, setActionsMounted] = useState(() => !(presentation === 'overlay' && Boolean(heroSeed)));
 
   /* Keyed by image id, like `finalReadyId`: the route is reused across detail↔detail
      navigations, so a per-image answer must not outlive its image. */
@@ -577,6 +580,41 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     window.addEventListener('online', retryRecord);
     return () => window.removeEventListener('online', retryRecord);
   }, [recordFailedRetryably, retryRecord]);
+
+  // Upgrade the landing passive actions bar to the live `DetailActionsBar` one frame after
+  // `detail-idle`, strictly independent of record arrival so primary actions become interactive
+  // right after handoff without inflating the `opening.landed` commit.
+  useEffect(() => {
+    if (actionsMounted) return;
+    let cancelled = false;
+    let frame = 0;
+    const clearFrame = () => {
+      if (!frame) return;
+      cancelAnimationFrame(frame);
+      frame = 0;
+    };
+    const isReady = () => getImageHeroRuntime().phase === 'detail-idle';
+    const sync = () => {
+      if (cancelled) return;
+      if (!isReady()) {
+        clearFrame();
+        return;
+      }
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (cancelled || !isReady()) return;
+        startTransition(() => setActionsMounted(true));
+      });
+    };
+    sync();
+    const unsub = subscribeImageHeroRuntime(sync);
+    return () => {
+      cancelled = true;
+      clearFrame();
+      unsub();
+    };
+  }, [actionsMounted]);
 
   // Only values and rich content wait for the flight. On an in-place step from an already-settled
   // picture, wait until `playStepEnter` settles before mounting `<TagList>` chips so step frames
@@ -1302,21 +1340,37 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
             {!closingPruned && (
               <>
                 <div>
-                  <DetailActionsBar
-                    imageId={imageId}
-                    image={image}
-                    record={record}
-                    recordPending={recordPending}
-                    deferredBodyReady={actionsBodyReady}
-                    downloading={downloadingId === image.id}
-                    canTranslate={canTranslate}
-                    translationShown={imageTranslation.shown}
-                    translationBusy={translationBusy}
-                    onDownload={handleDownload}
-                    onTranslate={handleTranslate}
-                    onLayeredChange={setActionsLayered}
-                  />
-                  {canTranslate && <ImageTranslationStatus translation={imageTranslation} />}
+                  {actionsMounted ? (
+                    <>
+                      <DetailActionsBar
+                        imageId={imageId}
+                        image={image}
+                        record={record}
+                        recordPending={recordPending}
+                        deferredBodyReady={actionsBodyReady}
+                        downloading={downloadingId === image.id}
+                        canTranslate={canTranslate}
+                        translationShown={imageTranslation.shown}
+                        translationBusy={translationBusy}
+                        onDownload={handleDownload}
+                        onTranslate={handleTranslate}
+                        onLayeredChange={setActionsLayered}
+                      />
+                      {canTranslate && <ImageTranslationStatus translation={imageTranslation} />}
+                    </>
+                  ) : (
+                    <DetailActions
+                      imageId={image.id}
+                      passive
+                      canTranslate={canTranslate}
+                      center={
+                        recordPending ||
+                        (typeof record?.upvotes === 'number' && typeof record?.downvotes === 'number') ? (
+                          <DetailVotes image={record} pending={recordPending} />
+                        ) : undefined
+                      }
+                    />
+                  )}
                 </div>
                 {(deferredBodyReady && stepPrunedId !== imageId) ||
                 bodyError !== null ||
