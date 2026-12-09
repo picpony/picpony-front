@@ -34,7 +34,7 @@ import { showToast } from '@/components/Toast';
 import DetailActions from '@/components/detail/DetailActions';
 import DetailActionsBar from '@/components/detail/DetailActionsBar';
 import DetailBodyTail from '@/components/detail/DetailBodyTail';
-import DetailTagSkeleton, { DETAIL_TAG_SECTIONS, DetailTagSection } from '@/components/detail/DetailTagSections';
+import DetailTagSkeleton from '@/components/detail/DetailTagSections';
 import DetailVotes from '@/components/detail/DetailVotes';
 import ImageTranslationStatus from '@/components/detail/ImageTranslationStatus';
 import { MdChevronLeft, MdChevronRight } from '@/components/icons/common';
@@ -165,22 +165,6 @@ function serverTranslateSwitch() {
  * still the landing target and measures exactly the box.
  */
 const MEDIA_FILL: CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%' };
-
-/**
- * Zero-hook, non-shimmer regular tag placeholder shown while `<DetailBodyTail>` waits for
- * Hero open settlement, keeping the `标签` heading and row geometry identical to Stage and
- * `TagList` without mounting `FollowHeight` or tag hooks on `opening.landed`.
- */
-function StaticRegularTagPlaceholder() {
-  return (
-    <DetailTagSection section={DETAIL_TAG_SECTIONS[2]}>
-      <div aria-hidden="true" className="flex gap-2">
-        <div className="h-8 w-16 rounded-sm bg-surface-container-high pointer-coarse:my-1" />
-        <div className="h-8 w-24 rounded-sm bg-surface-container-high pointer-coarse:my-1" />
-      </div>
-    </DetailTagSection>
-  );
-}
 
 // ---------------------------------------------------------------------------
 // The loading placeholder, shared with the route's streaming fallback
@@ -1395,7 +1379,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                     cancelReplyRef={cancelReplyRef}
                   />
                 ) : (
-                  <StaticRegularTagPlaceholder />
+                  <DetailTagSkeleton />
                 )}
               </>
             )}

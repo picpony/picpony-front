@@ -279,47 +279,59 @@ export default function TagList({
 
   return (
     <div ref={rootRef}>
-      {preparedSections.map(({ section, colors, visible, remaining, show, layoutKey }) => (
-        <FollowHeight key={section.key} watch={layoutKey}>
-          {show && (
-            <div className={section.key !== 'regular' ? 'pb-5' : undefined}>
-              <DetailTagSection section={section}>
-                {pending ? (
-                  <DetailTagPlaceholder />
-                ) : visible.length === 0 ? (
-                  <EmptyState size="inline" title="暂无标签" entrance={false} />
-                ) : (
-                  <>
-                    <div className="flex flex-wrap gap-2">
-                      {visible.map((tag) => (
-                        <TagChip
-                          key={tag}
-                          tag={tag}
-                          label={labelOf(tag, appliedTranslations)}
-                          count={section.key === 'regular' ? appliedCounts?.[tag] : undefined}
-                          colors={colors ?? regularTagColors(tag)}
-                          onClick={() => (section.prefix ? navigateToTagSearch(section.prefix + tag) : onTagClick(tag))}
-                        />
-                      ))}
-                    </div>
-                    {remaining > 0 && (
-                      <Button
-                        variant="text"
-                        size="xs"
-                        className="-ms-3 mt-3 tabular-nums sm:-ms-4"
-                        loading={preparing === section.key}
-                        onClick={() => onShowMore(section.key)}
-                      >
-                        {section.more}（剩余 {formatCount(remaining)}）
-                      </Button>
-                    )}
-                  </>
-                )}
-              </DetailTagSection>
-            </div>
-          )}
-        </FollowHeight>
-      ))}
+      {preparedSections.map(({ section, colors, visible, remaining, show, layoutKey }) => {
+        const isRegular = section.key === 'regular';
+        const content =
+          visible.length === 0 ? (
+            <EmptyState size="inline" title="暂无标签" entrance={false} />
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-2">
+                {visible.map((tag) => (
+                  <TagChip
+                    key={tag}
+                    tag={tag}
+                    label={labelOf(tag, appliedTranslations)}
+                    count={isRegular ? appliedCounts?.[tag] : undefined}
+                    colors={colors ?? regularTagColors(tag)}
+                    onClick={() => (section.prefix ? navigateToTagSearch(section.prefix + tag) : onTagClick(tag))}
+                  />
+                ))}
+              </div>
+              {remaining > 0 && (
+                <Button
+                  variant="text"
+                  size="xs"
+                  className="-ms-3 mt-3 tabular-nums sm:-ms-4"
+                  loading={preparing === section.key}
+                  onClick={() => onShowMore(section.key)}
+                >
+                  {section.more}（剩余 {formatCount(remaining)}）
+                </Button>
+              )}
+            </>
+          );
+        return (
+          <FollowHeight key={section.key} watch={layoutKey}>
+            {show && (
+              <div
+                data-image-detail-tag-arrival={!isRegular ? '' : undefined}
+                className={!isRegular ? 'pb-5' : undefined}
+              >
+                <DetailTagSection section={section}>
+                  {pending ? (
+                    <DetailTagPlaceholder />
+                  ) : isRegular ? (
+                    <div data-image-detail-tag-arrival="">{content}</div>
+                  ) : (
+                    content
+                  )}
+                </DetailTagSection>
+              </div>
+            )}
+          </FollowHeight>
+        );
+      })}
     </div>
   );
 }

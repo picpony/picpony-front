@@ -26,7 +26,7 @@ import TagList, {
 } from '@/components/TagList';
 import DetailDescription from '@/components/detail/DetailDescription';
 import DetailSources from '@/components/detail/DetailSources';
-import { DETAIL_TAG_SECTIONS, DetailTagSection } from '@/components/detail/DetailTagSections';
+import DetailTagSkeleton from '@/components/detail/DetailTagSections';
 import { playDetailArrival } from '@/components/detail/detailArrival';
 import { apiErrorMessage, isNotFound, isRetryable } from '@/lib/api/errors';
 import { LS_KEYS } from '@/lib/constants';
@@ -97,19 +97,57 @@ interface TagData {
 const isRegularTag = (tag: string) => !tag.startsWith('artist:') && !tag.startsWith('oc:');
 
 /**
- * Zero-hook static regular tag frame held during an in-place step swap until `playStepEnter`
- * settles, so `TagList` mounts once with the destination image's tags instead of animating
- * placeholder-to-tag `FollowHeight` expansions across a step.
+ * Wait `frames` animation frames while no in-place step transition is animating, then invoke `run`.
+ * If a step starts before the countdown completes, subscribe to Hero runtime updates and restart
+ * once stepping settles.
  */
-function StepTagPlaceholder() {
-  return (
-    <DetailTagSection section={DETAIL_TAG_SECTIONS[2]}>
-      <div aria-hidden="true" className="flex gap-2">
-        <div className="h-8 w-16 rounded-sm bg-surface-container-high pointer-coarse:my-1" />
-        <div className="h-8 w-24 rounded-sm bg-surface-container-high pointer-coarse:my-1" />
-      </div>
-    </DetailTagSection>
-  );
+function scheduleAfterFrames(frames: number, run: () => void): () => void {
+  let cancelled = false;
+  let frame = 0;
+  let unsubRuntime: (() => void) | null = null;
+
+  const cancelFrame = () => {
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+  };
+
+  const step = (remaining: number) => {
+    if (cancelled || frame) return;
+    if (isImageHeroStepAnimating()) {
+      if (!unsubRuntime) {
+        unsubRuntime = subscribeImageHeroRuntime(() => {
+          if (isImageHeroStepAnimating()) return;
+          unsubRuntime?.();
+          unsubRuntime = null;
+          step(frames);
+        });
+      }
+      return;
+    }
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (cancelled) return;
+      if (isImageHeroStepAnimating()) {
+        step(frames);
+        return;
+      }
+      if (remaining > 1) {
+        step(remaining - 1);
+        return;
+      }
+      run();
+    });
+  };
+
+  step(frames);
+  return () => {
+    cancelled = true;
+    cancelFrame();
+    unsubRuntime?.();
+    unsubRuntime = null;
+  };
 }
 
 /**
@@ -182,86 +220,29 @@ const DetailBodyTail = memo(function DetailBodyTail({
   onReplyActiveChange,
   cancelReplyRef,
 }: DetailBodyTailProps) {
-  /* Keyed by image id so stepping to a neighbour keeps `bodyTailReady` false on the swap frame
-     without a render-phase `setState` double-render, and waits until `isImageHeroStepAnimating()`
-     clears so `CommentSection` mounts cleanly right after `playStepEnter` settles instead of
-     mid-enter. Overlay opens also publish tags first and tail sections two frames later, while
-     direct page loads render everything immediately for SSR/hydration. */
+  /* Keyed by image id so stepping to a neighbour keeps both `tagsPublished` and `bodyTailReady`
+     false on the swap frame without a render-phase `setState` double-render, and waits until
+     `isImageHeroStepAnimating()` clears before advancing. On overlay mount (`deferredBodyReady`),
+     `TagList` first renders for one frame in its zero-chip `pending` state so the next frame's
+     `tagsPublished` flip updates it in place and springs all three tag sections via `FollowHeight`,
+     followed two frames later by `bodyTailReady` for optional description/sources and comments.
+     Direct page loads render everything immediately for SSR/hydration. */
+  const [tagsPublishedId, setTagsPublishedId] = useState<number | null>(() =>
+    presentation === 'page' && deferredBodyReady ? imageId : null,
+  );
+  const tagsPublished = deferredBodyReady && tagsPublishedId === imageId;
   const [bodyTailId, setBodyTailId] = useState<number | null>(() =>
     presentation === 'page' && deferredBodyReady ? imageId : null,
   );
-  const bodyTailReady = deferredBodyReady && bodyTailId === imageId;
-  /* Hold `FollowHeight` quiet across initial overlay body-tail publication and in-place step
-     swaps (replacing a whole image's sections), then re-enable it one frame after `bodyTailReady`
-     so late-arriving metadata (`recordPending: true -> false`), `显示更多` and `展开简介` glide
-     smoothly on the layout spring. */
-  const [followQuietDoneId, setFollowQuietDoneId] = useState<number | null>(() =>
-    presentation === 'page' && deferredBodyReady ? imageId : null,
-  );
-  const followQuiet = !bodyTailReady || followQuietDoneId !== imageId;
+  const bodyTailReady = tagsPublished && bodyTailId === imageId;
   useEffect(() => {
-    if (!bodyTailReady || followQuietDoneId === imageId) return;
-    let frame = requestAnimationFrame(() => {
-      frame = 0;
-      setFollowQuietDoneId(imageId);
-    });
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-    };
-  }, [bodyTailReady, followQuietDoneId, imageId]);
+    if (!deferredBodyReady || tagsPublishedId === imageId) return;
+    return scheduleAfterFrames(1, () => startTransition(() => setTagsPublishedId(imageId)));
+  }, [deferredBodyReady, imageId, tagsPublishedId]);
   useEffect(() => {
-    if (!deferredBodyReady || bodyTailId === imageId) return;
-    let cancelled = false;
-    let frame = 0;
-    let unsubRuntime: (() => void) | null = null;
-
-    const cancelFrame = () => {
-      if (frame) {
-        cancelAnimationFrame(frame);
-        frame = 0;
-      }
-    };
-
-    const schedule = () => {
-      if (cancelled || frame) return;
-      if (isImageHeroStepAnimating()) {
-        if (!unsubRuntime) {
-          unsubRuntime = subscribeImageHeroRuntime(() => {
-            if (isImageHeroStepAnimating()) return;
-            unsubRuntime?.();
-            unsubRuntime = null;
-            schedule();
-          });
-        }
-        return;
-      }
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        if (cancelled) return;
-        if (isImageHeroStepAnimating()) {
-          schedule();
-          return;
-        }
-        frame = requestAnimationFrame(() => {
-          frame = 0;
-          if (cancelled) return;
-          if (isImageHeroStepAnimating()) {
-            schedule();
-            return;
-          }
-          startTransition(() => setBodyTailId(imageId));
-        });
-      });
-    };
-
-    schedule();
-    return () => {
-      cancelled = true;
-      cancelFrame();
-      unsubRuntime?.();
-      unsubRuntime = null;
-    };
-  }, [bodyTailId, deferredBodyReady, imageId]);
+    if (!tagsPublished || bodyTailId === imageId) return;
+    return scheduleAfterFrames(2, () => startTransition(() => setBodyTailId(imageId)));
+  }, [bodyTailId, imageId, tagsPublished]);
 
   /* Load `CommentSection` lazily only once body publication begins; cache at module scope so
      subsequent opens and steps mount it synchronously on `bodyTailReady`. */
@@ -476,8 +457,32 @@ const DetailBodyTail = memo(function DetailBodyTail({
     return key;
   }, [detailSources, image.description, infoReady]);
 
-  // Fade newly published tail blocks in place. Tag rows instead use FollowHeight to move the
-  // content below them; neither restarts the fixed chrome's entrance or the picture's flight.
+  // Fade newly published tags, info and comment blocks in place alongside FollowHeight expansion;
+  // persistent `<h2>标签</h2>` stays untouched, and neither restarts the fixed chrome or flight.
+  const tagsPending = !tagsPublished || (recordPending && !image.tags?.length);
+  const tagsRootRef = useRef<HTMLDivElement>(null);
+  const tagsSeenRef = useRef<{ imageId: number; pending: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const root = tagsRootRef.current;
+    const previous = tagsSeenRef.current;
+    const pending = !deferredBodyReady || tagsPending;
+    tagsSeenRef.current = { imageId, pending };
+    if (pending || !root || !previous || previous.imageId !== imageId || !previous.pending || isStepping()) return;
+    const blocks = [...root.querySelectorAll<HTMLElement>('[data-image-detail-tag-arrival]')];
+    if (blocks.length > 0) playDetailArrival(blocks);
+  }, [deferredBodyReady, imageId, isStepping, tagsPending]);
+
+  const infoContentRef = useRef<HTMLDivElement>(null);
+  const infoSeenRef = useRef<{ imageId: number; visible: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const node = infoContentRef.current;
+    const previous = infoSeenRef.current;
+    const visible = hasInfo && node !== null;
+    infoSeenRef.current = { imageId, visible };
+    if (!visible || !previous || previous.imageId !== imageId || previous.visible || isStepping()) return;
+    playDetailArrival([node]);
+  }, [hasInfo, imageId, isStepping]);
+
   const canRenderComments =
     !(record === null && offline) && bodyError === null && bodyTailReady && CommentSectionComp !== null;
   const bodyContentRef = useRef<HTMLDivElement>(null);
@@ -502,30 +507,32 @@ const DetailBodyTail = memo(function DetailBodyTail({
       <div className="flex flex-col gap-5">
         {/* Optional description/sources and tags share one wrapper so an empty `<FollowHeight>`
             adds zero height and zero flex gap between actions and the `标签` heading. */}
-        <div data-follow-height-quiet={followQuiet ? '' : undefined}>
-          <FollowHeight watch={infoLayoutKey} quiet={followQuiet}>
+        <div>
+          <FollowHeight watch={infoLayoutKey}>
             {hasInfo && (
-              <div className="space-y-5 pb-5">
+              <div ref={infoContentRef} className="space-y-5 pb-5">
                 {hasDescription && <DetailDescription description={image.description} />}
                 <DetailSources image={image} />
               </div>
             )}
           </FollowHeight>
-          {deferredBodyReady ? (
-            <TagList
-              key={imageId}
-              tags={image.tags}
-              pending={recordPending && !image.tags?.length}
-              visibleTagLimits={visibleTagLimits}
-              translations={showChineseTags ? currentTagData.translations : undefined}
-              counts={showTagCounts ? currentTagData.counts : undefined}
-              onTagClick={setSelectedTag}
-              onShowMore={handleShowMore}
-              preparing={preparing?.imageId === imageId ? preparing.section : null}
-            />
-          ) : (
-            <StepTagPlaceholder />
-          )}
+          <div ref={tagsRootRef}>
+            {deferredBodyReady ? (
+              <TagList
+                key={imageId}
+                tags={tagsPublished ? image.tags : undefined}
+                pending={tagsPending}
+                visibleTagLimits={visibleTagLimits}
+                translations={showChineseTags ? currentTagData.translations : undefined}
+                counts={showTagCounts ? currentTagData.counts : undefined}
+                onTagClick={setSelectedTag}
+                onShowMore={handleShowMore}
+                preparing={preparing?.imageId === imageId ? preparing.section : null}
+              />
+            ) : (
+              <DetailTagSkeleton />
+            )}
+          </div>
         </div>
         <div>
           {record === null && offline ? (
