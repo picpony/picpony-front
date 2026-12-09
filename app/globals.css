@@ -4036,7 +4036,10 @@ a.image-hero-card-link:focus-visible::after {
 
 /* `close-ready`: pre-warmed in the post-`detail-idle` idle slice (released on `gallery-idle` /
    unmount) so Esc, Back and horizontal step move already-promoted layers instead of cold-promoting
-   and rasterizing `.image-detail-clip`, `.image-detail-unclip`, crossfade and back on Frame 1. */
+   and rasterizing `.image-detail-clip`, `.image-detail-unclip`, crossfade, media target and back
+   on Frame 1. Promoting `[data-image-hero-role='detail']` isolates `sealTarget`'s `opacity: 0`
+   on its own composited layer (culled with zero RenderPass) without repainting the full-page
+   `[data-image-detail-crossfade]` backing store. */
 [data-image-detail-overlay][data-image-hero-close-ready] .image-detail-clip,
 [data-image-detail-overlay][data-image-hero-close-ready] .image-detail-unclip {
   will-change: transform;
@@ -4046,7 +4049,8 @@ a.image-hero-card-link:focus-visible::after {
   will-change: transform, opacity;
 }
 
-[data-image-detail-floating-back][data-image-hero-close-ready] {
+[data-image-detail-floating-back][data-image-hero-close-ready],
+[data-image-detail-overlay][data-image-hero-close-ready] [data-image-hero-role='detail'] {
   will-change: opacity;
 }
 

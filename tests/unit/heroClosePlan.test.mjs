@@ -1017,75 +1017,18 @@ test('C1 HeroMotion reuses precomputed flight and container keyframes once witho
   motion.dispose();
 });
 
-test('C2 suppresses eager Next onPopState on programmatic ensureBackground and replays via replaceState outside popstate', async () => {
-  for (const useMessageChannel of [true, false]) {
-    const h = createNextHistoryHarness({ useMessageChannel });
-    const ensurePromise = h.history.ensureBackground(h.record).then((ok) => {
-      h.order.push(`resolved:${ok}`);
-      return ok;
-    });
-    await h.flushMicrotasks();
-
-    assert.equal(h.getIndex(), 0);
-    assert.equal(h.nextPopEvents.length, 0, 'suppressed synchronous bubble popstate listener');
-    assert.equal(h.replaceCalls.length, 0, 'waits until afterDispatch before calling replaceState');
-
-    await h.flushAfterDispatch();
-    assert.equal(await ensurePromise, true);
-    assert.equal(h.replaceCalls.length, 1);
-    assert.equal(h.replaceCalls[0].windowEventType, undefined);
-    assert.equal('__NA' in h.replaceCalls[0].data, false, 'strips __NA so patched replaceState calls restore()');
-    assert.equal('_N' in h.replaceCalls[0].data, false, 'strips _N so patched replaceState calls restore()');
-    assert.equal(h.replaceCalls[0].data.custom, 'keep-me');
-    assert.equal(h.nextRestores.length, 1);
-    assert.deepEqual(h.nextRestores[0], { href: 'https://fixture.test/user/1', tree: h.baseTree });
-    assert.equal(h.entries[0].state.__NA, true, 'restores __NA via Next patch');
-    assert.equal(h.entries[0].state.__PRIVATE_NEXTJS_INTERNALS_TREE, h.baseTree);
-    assert.equal(h.entries.length, 4, 'preserves forward stack for forward-replay');
-    assert.deepEqual(h.order, ['replaceState-restore', 'resolved:true'], 'queues restore ahead of waiter resolution');
-  }
-});
-
-test('C2 re-attaches Next internal history keys when replaceState is unpatched', async () => {
-  const h = createNextHistoryHarness({ patchedReplaceState: false });
-  const promise = h.history.ensureBackground(h.record);
+test('ensureBackground landing popstate propagates to bubble listeners so RouteScrollMemory records traversedKey', async () => {
+  const h = createNextHistoryHarness();
+  const ensurePromise = h.history.ensureBackground(h.record);
   await h.flushMicrotasks();
   await h.flushAfterDispatch();
-  assert.equal(await promise, true);
-  assert.equal(h.replaceCalls.length, 2, 'safeguard issues a second replaceState restoring stripped internals');
+
+  assert.equal(await ensurePromise, true);
+  assert.equal(h.getIndex(), 0);
+  assert.equal(h.nextPopEvents.length, 1, 'gallery collapse popstate must reach bubble popstate listeners');
+  assert.equal(h.replaceCalls.length, 0, 'gallery collapse must not synthesize replaceState');
   assert.equal(h.entries[0].state.__NA, true);
-  assert.equal(h.entries[0].state.__PRIVATE_NEXTJS_INTERNALS_TREE, h.baseTree);
-  assert.equal(h.entries[0].state.custom, 'keep-me');
-});
-
-test('C2 skips deferred replaceState on popSerial race and leaves user/non-Hero pops eager', async () => {
-  // 1. A rapid pop arriving before afterDispatch increments popSerial and cancels the stale replaceState.
-  const race = createNextHistoryHarness();
-  const promise = race.history.ensureBackground(race.record);
-  await race.flushMicrotasks();
-  assert.equal(race.nextPopEvents.length, 0);
-  // Forward-replay hits provisional entry before MessageChannel drains.
-  race.dispatchPop(1);
-  await race.flushAfterDispatch();
-  assert.equal(await promise, false);
-  assert.equal(race.replaceCalls.length, 0, 'stale ensureBackground pop must not clobber newer entry');
-  assert.equal(race.nextPopEvents.length, 1, 'non-ensureBackground forward pop reaches Next onPopState untouched');
-
-  // 2. Direct user browser Back straight to gallery (__NA: true, no ensureBackground waiter) remains eager.
-  const userPop = createNextHistoryHarness();
-  userPop.dispatchPop(0);
-  await userPop.flushAfterDispatch();
-  assert.equal(userPop.nextPopEvents.length, 1, 'user pop to gallery must propagate eagerly');
-  assert.equal(userPop.replaceCalls.length, 0);
-
-  // 3. Entries without __NA: true propagate natively instead of calling replaceState.
-  const plain = createNextHistoryHarness({ initialNA: false });
-  const plainDone = plain.history.ensureBackground(plain.record);
-  await plain.flushMicrotasks();
-  await plain.flushAfterDispatch();
-  assert.equal(await plainDone, true);
-  assert.equal(plain.nextPopEvents.length, 1);
-  assert.equal(plain.replaceCalls.length, 0);
+  assert.equal(h.entries.length, 4, 'preserves forward stack for forward-replay');
 });
 
 test('C3 omits dead data-image-hero-closing on #app-main, retains background transformOrigin when keepWillChange is set, and canonicalizes leased transition cleanup', () => {

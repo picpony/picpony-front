@@ -1149,6 +1149,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                   ref={stepContentRef}
                   data-image-detail-crossfade
                   className={cn('w-full', centred && 'flex flex-1 flex-col')}
+                  style={closingPruned ? { visibility: 'hidden' } : undefined}
                 >
                   {content}
                 </div>

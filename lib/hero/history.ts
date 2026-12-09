@@ -59,8 +59,6 @@ export type HeroHistoryNavigation = {
 type PopWaiter = {
   accept: (marker: HeroMarker | null, href: string) => boolean;
   ownerToken: string | null;
-  /** Normalized gallery href whose programmatic `ensureBackground` landing restores via `replaceState`. */
-  deferRestoreHref?: string;
   /** `afterDispatch`: settle now, resolve once the popstate dispatch has finished. */
   finish: (matched: boolean, afterDispatch?: boolean) => void;
 };
@@ -211,12 +209,9 @@ function stateWithMarker(marker: HeroMarker) {
  * one way that could fail (a remount restoring the unpatched pair): an entry without `__NA` makes
  * Next reload the page when a later Back lands on it.
  */
-function isNextAppHistoryState(state: unknown): state is Record<string, unknown> {
-  return Boolean(state && typeof state === 'object' && (state as Record<string, unknown>).__NA === true);
-}
-
-/** Re-attach Next.js App Router internals if an unpatched `replaceState` stripped `__NA`. */
-function restoreNextInternalStateIfStripped(previous: Record<string, unknown> | null, href: string) {
+function replaceEntryUrl(marker: HeroMarker, href: string) {
+  const previous = window.history.state as Record<string, unknown> | null;
+  window.history.replaceState({ [HISTORY_STATE_KEY]: { version: 2, ...marker } }, '', href);
   const written = window.history.state as Record<string, unknown> | null;
   if (previous && written && !written.__NA && previous.__NA) {
     window.history.replaceState(
@@ -229,12 +224,6 @@ function restoreNextInternalStateIfStripped(previous: Record<string, unknown> | 
       href,
     );
   }
-}
-
-function replaceEntryUrl(marker: HeroMarker, href: string) {
-  const previous = window.history.state as Record<string, unknown> | null;
-  window.history.replaceState({ [HISTORY_STATE_KEY]: { version: 2, ...marker } }, '', href);
-  restoreNextInternalStateIfStripped(previous, href);
 }
 
 function markerFor(record: HeroHistoryRecord, role: HistoryRole): HeroMarker {
@@ -483,7 +472,6 @@ class HeroHistoryDriver {
         steps,
         (marker, href) => href === expectedHref && !marker,
         record.token,
-        expectedHref,
       );
       const landed = current() && confirmed && !this.currentMarker() && currentHeroHref() === expectedHref;
       if (landed) this.syncCursor('background', null);
@@ -752,9 +740,8 @@ class HeroHistoryDriver {
     delta: number,
     accept: (marker: HeroMarker | null, href: string) => boolean,
     ownerToken: string | null,
-    deferRestoreHref?: string,
   ) {
-    return this.goAndConfirmAt(delta, accept, ownerToken, deferRestoreHref).then((at) => at !== null);
+    return this.goAndConfirmAt(delta, accept, ownerToken).then((at) => at !== null);
   }
 
   /**
@@ -766,7 +753,6 @@ class HeroHistoryDriver {
     delta: number,
     accept: (marker: HeroMarker | null, href: string) => boolean,
     ownerToken: string | null,
-    deferRestoreHref?: string,
   ) {
     return new Promise<number | null>((resolve) => {
       let timeout = 0;
@@ -774,7 +760,6 @@ class HeroHistoryDriver {
       const waiter: PopWaiter = {
         accept,
         ownerToken,
-        deferRestoreHref,
         finish: (matched, deferred = false) => {
           if (settled) return;
           settled = true;
@@ -805,44 +790,10 @@ class HeroHistoryDriver {
     });
   }
 
-  /**
-   * Replay a suppressed programmatic `ensureBackground` landing outside the `popstate` dispatch
-   * via Next.js 16's patched `history.replaceState` (`app-router.js:302-313`). Stripping `__NA`
-   * and `_N` causes Next to copy the gallery entry's own `__NA` and tree back in place (keeping
-   * the history index, entry key, and forward stack intact) and dispatch `ACTION_RESTORE` while
-   * `window.event` is no longer `popstate`, letting React 19 schedule it concurrently instead of
-   * promoting the transition through `shouldAttemptEagerTransition()`.
-   */
-  private restoreDeferredBackground(landedSerial: number, landedFullHref: string, retried = false) {
-    if (typeof window === 'undefined') return;
-    if (landedSerial !== this.popSerial) return;
-    if (this.currentMarker() !== null) return;
-    if (window.location.href !== landedFullHref) return;
-    const activeEvent = (window as Window & { event?: Event }).event;
-    if (activeEvent?.type === 'popstate') {
-      if (!retried) {
-        window.setTimeout(() => this.restoreDeferredBackground(landedSerial, landedFullHref, true), 0);
-      }
-      return;
-    }
-    const previous = window.history.state;
-    if (!isNextAppHistoryState(previous)) return;
-    const clone: Record<string, unknown> = { ...previous };
-    delete clone.__NA;
-    delete clone._N;
-    try {
-      window.history.replaceState(clone, '', landedFullHref);
-      restoreNextInternalStateIfStripped(previous, landedFullHref);
-    } catch {
-      // Leave reconciliation to the caller's router-commit timeout if the browser rejects the write.
-    }
-  }
-
   private handlePopState = (event: PopStateEvent) => {
     // A pop between a layer entry and the rung beneath it is not a ladder move.
     if (consumeHistoryLayerPop(event)) return;
     this.popSerial += 1;
-    const landedSerial = this.popSerial;
     const previous = this.position;
     const previousToken = this.lastToken;
     const previousFullHref = this.lastFullHref;
@@ -854,30 +805,10 @@ class HeroHistoryDriver {
     const late = this.consumeLateTraversal(marker, href);
     let programmatic = late.matched;
     let programmaticToken = late.ownerToken;
-    const matchedWaiters: PopWaiter[] = [];
-    let deferBackgroundRestore = false;
     for (const waiter of [...this.waiters]) {
       if (!this.accepts(waiter.accept, marker, href)) continue;
       programmatic = true;
       programmaticToken ??= waiter.ownerToken;
-      if (
-        !late.matched &&
-        marker === null &&
-        waiter.deferRestoreHref === href &&
-        isNextAppHistoryState(event.state) &&
-        typeof event.stopImmediatePropagation === 'function'
-      ) {
-        deferBackgroundRestore = true;
-      }
-      matchedWaiters.push(waiter);
-    }
-    if (deferBackgroundRestore) {
-      event.stopImmediatePropagation();
-      // Queue before settling waiters so the deferred `ACTION_RESTORE` is always ordered ahead of
-      // continuations awaiting `ensureBackground`, including under the `setTimeout` fallback.
-      afterDispatch(() => this.restoreDeferredBackground(landedSerial, fullHref));
-    }
-    for (const waiter of matchedWaiters) {
       // Settled now (the pop is ours), resolved after the dispatch — see `afterDispatch`.
       waiter.finish(true, true);
     }
