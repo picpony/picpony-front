@@ -63,6 +63,14 @@ RECORDER = """() => {
       return original.apply(this,args);
     };
   }
+  if ('Navigation' in window && typeof Navigation.prototype?.traverseTo === 'function') {
+    const originalTraverseTo = Navigation.prototype.traverseTo;
+    Navigation.prototype.traverseTo = function(key, ...rest) {
+      if(window.__heroRecord)window.__heroLog.events.push({at:performance.now(),type:'navigation.traverseTo',
+        arg:key,from:location.pathname});
+      return originalTraverseTo.apply(this,[key,...rest]);
+    };
+  }
   window.addEventListener('popstate', e => {
     if(window.__heroRecord)window.__heroLog.events.push({at:performance.now(),type:'popstate',
       marker:heroRole(e.state),at_url:location.pathname});
@@ -1468,18 +1476,37 @@ def pending_history_turn(page, label, restoring=False):
     before = page.evaluate('({key:navigation.currentEntry.key,index:navigation.currentEntry.index})')
     open_image(page)
     page.evaluate("""positive => {
-      const native=History.prototype.go;
+      const nativeGo=History.prototype.go;
+      const hasNav='Navigation' in window && typeof Navigation.prototype?.traverseTo==='function';
+      const nativeTraverseTo=hasNav?Navigation.prototype.traverseTo:null;
       window.__releaseHeroGo=null;
-      window.__restoreHeroGo=()=>{History.prototype.go=native;};
+      window.__restoreHeroGo=()=>{
+        History.prototype.go=nativeGo;
+        if (hasNav && nativeTraverseTo) Navigation.prototype.traverseTo=nativeTraverseTo;
+      };
       let held=false;
       History.prototype.go=function(delta) {
         if (!held && (positive?delta>0:delta<0)) {
           held=true;
-          window.__releaseHeroGo=()=>Reflect.apply(native,this,[delta]);
+          window.__releaseHeroGo=()=>{Reflect.apply(nativeGo,this,[delta]);};
           return;
         }
-        return Reflect.apply(native,this,[delta]);
+        return Reflect.apply(nativeGo,this,[delta]);
       };
+      if (!positive && hasNav && nativeTraverseTo) {
+        Navigation.prototype.traverseTo=function(key, ...rest) {
+          if (!held) {
+            held=true;
+            window.__releaseHeroGo=()=>{
+              const res=Reflect.apply(nativeTraverseTo,this,[key,...rest]);
+              res?.committed?.catch?.(()=>{});
+              res?.finished?.catch?.(()=>{});
+            };
+            return {committed:new Promise(()=>{}), finished:new Promise(()=>{})};
+          }
+          return Reflect.apply(nativeTraverseTo,this,[key,...rest]);
+        };
+      }
     }""", restoring)
     try:
         source = page.locator('[data-tab-pane-active] '+THUMB+'[data-image-hero-id="3000"]').locator('..')
@@ -2243,6 +2270,280 @@ def direct_back(page, label):
         tab.close()
     return {'replaced': True}
 
+
+def _open_spa_profile_tab(page):
+    """Open a clean tab on `/` and SPA-navigate to `/user/1` via real `<Link href="/user/1">`,
+    so `[0: /]` is a sameDocument SPA entry sitting behind `[1: /user/1]`."""
+    tab = page.context.new_page()
+    tab.set_default_timeout(12000)
+    tab_errors = []
+    tab.on('pageerror', lambda e: tab_errors.append(str(e)))
+    tab.goto(BASE + '/', wait_until='networkidle')
+    link = tab.locator('a[href="/user/1"]').first
+    link.wait_for(state='attached')
+    link.evaluate('n => n.click()')
+    expect(tab).to_have_url(BASE + '/user/1')
+    expect(tab.locator('[data-tab-pane-active] ' + THUMB)).to_have_count(12)
+    state(tab, 'gallery-idle')
+    tab.locator('[data-tab-pane-active] ' + THUMB + '[data-image-hero-id="3000"]').evaluate(
+        """n => { const s = document.querySelector('[data-image-hero-gallery-scroll]');
+          if (s) s.scrollTop += n.getBoundingClientRect().top - s.getBoundingClientRect().top - 140; }"""
+    )
+    tab.wait_for_function("""() => {
+      for (const id of [3000, 3001]) {
+        const i = document.querySelector(`[data-tab-pane-active] [data-image-hero-id="${id}"] img`);
+        if (!i?.complete || i.naturalWidth <= 0 || getComputedStyle(i).opacity !== '1') return false;
+      }
+      return true;
+    }""")
+    tab.wait_for_timeout(450)
+    before = tab.evaluate("""() => {
+      const nav = window.navigation;
+      const entries = nav ? nav.entries() : [];
+      return {
+        key: nav?.currentEntry?.key ?? null,
+        index: nav?.currentEntry?.index ?? -1,
+        prevPath: entries[0] ? new URL(entries[0].url).pathname : null,
+        prevSameDocument: Boolean(entries[0]?.sameDocument),
+      };
+    }""")
+    assert before['index'] >= 1, f'Expected SPA gallery at index >= 1, got {before}'
+    assert before['prevPath'] == '/' and before['prevSameDocument'], f'Expected sameDocument / behind /user/1: {before}'
+    return tab, before, tab_errors
+
+
+def _assert_spa_gallery_restored(tab, before, image_id, tab_errors):
+    assert_clean(tab, image_id)
+    after = tab.evaluate("""() => {
+      const nav = window.navigation;
+      const entries = nav ? nav.entries() : [];
+      return {
+        key: nav?.currentEntry?.key ?? null,
+        index: nav?.currentEntry?.index ?? -1,
+        marker: history.state?.__picponyImageHero ?? null,
+        navMarker: nav?.currentEntry?.getState?.()?.__picponyImageHero ?? null,
+        activeMarkers: entries.slice(0, (nav?.currentEntry?.index ?? 0) + 1)
+          .map(e => ({ path: new URL(e.url).pathname, marker: e.getState?.()?.__picponyImageHero ?? null })),
+      };
+    }""")
+    assert after['index'] == before['index'] and after['key'] == before['key'], {'before': before, 'after': after}
+    assert after['marker'] is None and after['navMarker'] is None, {'leftoverMarker': after}
+    assert all(e['marker'] is None for e in after['activeMarkers']), {'activeMarkers': after['activeMarkers']}
+    assert not tab_errors, tab_errors
+    return after
+
+
+def _card_link(tab, image_id):
+    return tab.locator(f'[data-tab-pane-active] {THUMB}[data-image-hero-id="{image_id}"]').locator('..')
+
+
+def opening_back_flight(page, label):
+    """Back during opening.flight (before Option B router.push) lands on exact [1: /user/1], never [0: /]."""
+    tab, before, tab_errors = _open_spa_profile_tab(page)
+    try:
+        _card_link(tab, 3000).evaluate('n => n.click()')
+        state(tab, 'opening.flight')
+        tab.wait_for_timeout(20)
+        tab.evaluate('history.back()')
+        state(tab, 'gallery-idle')
+        tab.wait_for_timeout(200)
+        after = _assert_spa_gallery_restored(tab, before, 3000, tab_errors)
+        return {'index': after['index'], 'sameKey': after['key'] == before['key']}
+    finally:
+        tab.close()
+
+
+def opening_double_back_reversing(page, label):
+    """Back during opening.flight followed 40ms later by a 2nd Back during reversing consumes the 2nd Back and stays on [1: /user/1]."""
+    tab, before, tab_errors = _open_spa_profile_tab(page)
+    try:
+        _card_link(tab, 3000).evaluate('n => n.click()')
+        state(tab, 'opening.flight')
+        tab.wait_for_timeout(80)
+        tab.evaluate('history.back()')
+        state(tab, 'reversing')
+        tab.wait_for_timeout(40)
+        tab.evaluate('history.back()')
+        state(tab, 'gallery-idle')
+        tab.wait_for_timeout(200)
+        after = _assert_spa_gallery_restored(tab, before, 3000, tab_errors)
+        return {'index': after['index'], 'sameKey': after['key'] == before['key']}
+    finally:
+        tab.close()
+
+
+def opening_back_routed_and_handoff(page, label):
+    """Back right after router.push commits /pic/3000 (pre-install), right after install (opening.handoff), and concurrent with ensureBackground."""
+    tab, before, tab_errors = _open_spa_profile_tab(page)
+    try:
+        # 1. Back immediately after router.push commits /pic/3000 (before install).
+        tab.evaluate("""() => {
+          window.__routedBackFired = false;
+          const fire = () => {
+            if (window.__routedBackFired) return;
+            if (location.pathname === '/pic/3000' && !history.state?.__picponyImageHero) {
+              window.__routedBackFired = true;
+              cleanup();
+              queueMicrotask(() => history.back());
+            }
+          };
+          const nav = window.navigation;
+          let cleanup = () => {};
+          if (nav && typeof nav.addEventListener === 'function') {
+            nav.addEventListener('currententrychange', fire);
+            cleanup = () => nav.removeEventListener('currententrychange', fire);
+          } else {
+            const timer = setInterval(fire, 4);
+            cleanup = () => clearInterval(timer);
+          }
+          window.__restoreRoutedHook = cleanup;
+        }""")
+        try:
+            _card_link(tab, 3000).evaluate('n => n.click()')
+            tab.wait_for_function('window.__routedBackFired === true')
+            state(tab, 'gallery-idle')
+            tab.wait_for_timeout(200)
+        finally:
+            tab.evaluate('window.__restoreRoutedHook?.()')
+        _assert_spa_gallery_restored(tab, before, 3000, tab_errors)
+
+        # 2. Back right after install inside opening.handoff.
+        tab.evaluate("""() => {
+          window.__handoffBackFired = false;
+          const root = document.documentElement;
+          const fire = () => {
+            if (window.__handoffBackFired) return;
+            if (root.dataset.imageHeroState === 'opening.handoff' && history.state?.__picponyImageHero?.role === 'guard') {
+              window.__handoffBackFired = true;
+              cleanup();
+              history.back();
+            }
+          };
+          const obs = new MutationObserver(fire);
+          obs.observe(root, { attributes: true, attributeFilter: ['data-image-hero-state'] });
+          const nav = window.navigation;
+          if (nav && typeof nav.addEventListener === 'function') {
+            nav.addEventListener('currententrychange', fire);
+          }
+          const cleanup = () => {
+            obs.disconnect();
+            if (nav && typeof nav.removeEventListener === 'function') {
+              nav.removeEventListener('currententrychange', fire);
+            }
+          };
+          window.__disconnectHandoffObs = cleanup;
+        }""")
+        try:
+            _card_link(tab, 3000).evaluate('n => n.click()')
+            tab.wait_for_function('window.__handoffBackFired === true')
+            state(tab, 'gallery-idle')
+            tab.wait_for_timeout(200)
+        finally:
+            tab.evaluate('window.__disconnectHandoffObs?.()')
+        _assert_spa_gallery_restored(tab, before, 3000, tab_errors)
+
+        # 3. Concurrent history.back() racing ensureBackground on Escape close.
+        _card_link(tab, 3000).evaluate('n => n.click()')
+        state(tab, 'detail-idle')
+        tab.wait_for_timeout(150)
+        tab.evaluate("""() => {
+          window.__concurrentBackFired = false;
+          const hasNav = 'Navigation' in window && typeof Navigation.prototype?.traverseTo === 'function';
+          if (hasNav) {
+            const nativeTraverse = Navigation.prototype.traverseTo;
+            window.__restoreConcurrentHook = () => { Navigation.prototype.traverseTo = nativeTraverse; };
+            Navigation.prototype.traverseTo = function(...args) {
+              if (!window.__concurrentBackFired) {
+                window.__concurrentBackFired = true;
+                Navigation.prototype.traverseTo = nativeTraverse;
+                history.back();
+              }
+              return Reflect.apply(nativeTraverse, this, args);
+            };
+          } else {
+            const nativeGo = History.prototype.go;
+            window.__restoreConcurrentHook = () => { History.prototype.go = nativeGo; };
+            History.prototype.go = function(delta) {
+              if (!window.__concurrentBackFired && delta < 0) {
+                window.__concurrentBackFired = true;
+                History.prototype.go = nativeGo;
+                history.back();
+              }
+              return Reflect.apply(nativeGo, this, [delta]);
+            };
+          }
+        }""")
+        try:
+            tab.keyboard.press('Escape')
+            tab.wait_for_function('window.__concurrentBackFired === true')
+            state(tab, 'gallery-idle')
+            tab.wait_for_timeout(200)
+        finally:
+            tab.evaluate('window.__restoreConcurrentHook?.()')
+        after = _assert_spa_gallery_restored(tab, before, 3000, tab_errors)
+        return {'index': after['index'], 'sameKey': after['key'] == before['key'], 'routed': True, 'handoff': True, 'concurrent': True}
+    finally:
+        tab.close()
+
+
+def opening_back_parallel_collapse(page, label):
+    """Close A -> immediately tap B (collapseRecord) -> Back 40ms into B's opening.flight lands on exact [1: /user/1] (FM-1)."""
+    tab, before, tab_errors = _open_spa_profile_tab(page)
+    try:
+        _card_link(tab, 3000).evaluate('n => n.click()')
+        state(tab, 'detail-idle')
+        tab.wait_for_timeout(150)
+        tab.keyboard.press('Escape')
+        state(tab, 'closing.flight')
+        _card_link(tab, 3001).evaluate('n => n.click()')
+        state(tab, 'opening.flight')
+        tab.wait_for_timeout(40)
+        tab.evaluate('history.back()')
+        state(tab, 'gallery-idle')
+        tab.wait_for_timeout(200)
+        after = _assert_spa_gallery_restored(tab, before, 3001, tab_errors)
+        assert tab.locator('[data-tab-pane-active] [data-image-hero-id="3000"]').evaluate('n => getComputedStyle(n).opacity') == '1'
+        return {'index': after['index'], 'sameKey': after['key'] == before['key']}
+    finally:
+        tab.close()
+
+
+def opening_back_resume_and_retarget(page, label):
+    """Open A -> Back (reversing) -> resume A / retarget B -> Back 30ms later stays on exact [1: /user/1]."""
+    tab, before, tab_errors = _open_spa_profile_tab(page)
+    try:
+        # 1. Resume A during reversing, then Back 30ms later.
+        _card_link(tab, 3000).evaluate('n => n.click()')
+        state(tab, 'opening.flight')
+        tab.wait_for_timeout(80)
+        tab.evaluate('history.back()')
+        state(tab, 'reversing')
+        _card_link(tab, 3000).evaluate('n => n.click()')
+        state(tab, 'opening.flight')
+        tab.wait_for_timeout(30)
+        tab.evaluate('history.back()')
+        state(tab, 'gallery-idle')
+        tab.wait_for_timeout(200)
+        _assert_spa_gallery_restored(tab, before, 3000, tab_errors)
+
+        # 2. Retarget B during reversing, then Back 30ms later.
+        _card_link(tab, 3000).evaluate('n => n.click()')
+        state(tab, 'opening.flight')
+        tab.wait_for_timeout(80)
+        tab.evaluate('history.back()')
+        state(tab, 'reversing')
+        _card_link(tab, 3001).evaluate('n => n.click()')
+        state(tab, 'opening.flight')
+        tab.wait_for_timeout(30)
+        tab.evaluate('history.back()')
+        state(tab, 'gallery-idle')
+        tab.wait_for_timeout(200)
+        after = _assert_spa_gallery_restored(tab, before, 3001, tab_errors)
+        assert tab.locator('[data-tab-pane-active] [data-image-hero-id="3000"]').evaluate('n => getComputedStyle(n).opacity') == '1'
+        return {'index': after['index'], 'sameKey': after['key'] == before['key'], 'resumed': True, 'retargeted': True}
+    finally:
+        tab.close()
+
 def opening_native_wheel(page, cdp, fixtures, label, close_after_handoff=False):
     """One native wheel stream starts on the Stage and outlives its visual handoff."""
     fixtures.hold_details = False
@@ -2427,7 +2728,12 @@ def run(browser, name, width, only=None):
                       ('swipe-video', lambda label: swipe_video(page,cdp,fixtures,label)),
                       ('swipe-exit-video', lambda label: swipe_exit_video(page,fixtures,label)),
                       ('swipe-page-end', lambda label: swipe_page_end(page,cdp,label)),
-                      ('swipe-marathon', lambda label: swipe_marathon(page,cdp,fixtures,label))]
+                      ('swipe-marathon', lambda label: swipe_marathon(page,cdp,fixtures,label)),
+                      ('opening-back-flight', lambda label: opening_back_flight(page,label)),
+                      ('opening-double-back-reversing', lambda label: opening_double_back_reversing(page,label)),
+                      ('opening-back-routed-and-handoff', lambda label: opening_back_routed_and_handoff(page,label)),
+                      ('opening-back-parallel-collapse', lambda label: opening_back_parallel_collapse(page,label)),
+                      ('opening-back-resume-and-retarget', lambda label: opening_back_resume_and_retarget(page,label))]
         if only:
             cases = [(case,work) for case,work in cases if case in only]
         if REQUESTED_CASES:
