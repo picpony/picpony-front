@@ -540,7 +540,10 @@ async function beginClosing(
   const { from, to, cardRadius, host, routeScroll, detailRect, backgroundPivot, opacities } = measured;
   const backgroundAmount = continueBackground && background ? readHeroBackgroundAmount(background) : undefined;
 
-  const scrollContinuity = new HeroScrollContinuity(plane.scroller);
+  const scrollContinuity = new HeroScrollContinuity(plane.scroller, {
+    left: plane.scrollLeft,
+    top: plane.scrollTop,
+  });
   // An opening may already have removed the original wheel receiver. Carry its lease into
   // this close before trying the route itself; see docs/hero.md#input.
   const inheritedInput = ctx.returnedScroll;

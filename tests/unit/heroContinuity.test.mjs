@@ -4328,11 +4328,11 @@ test('flight-first runOpening defers router.push until motion.landed + quiet scr
   assert.equal(bgVisual.style.willChange, '', 'mid-flight reversal clears background willChange');
   assert.equal(stageScroller.style.pointerEvents, '', 'second stage scroller restores cleanly');
 
-  // 4. closing.flight marks #app-main and .os-slot-page with data-image-hero-closing="true" and clears immediately.
+  // 4. closing.flight marks .os-slot-page (not #app-main) with data-image-hero-closing="true" and clears immediately.
   const closingSession = { id: 99, kind: 'closing', snapshot };
   controller.foreground = closingSession;
   controller.setPhase('closing.flight', closingSession, { pathname: '/', search: '' }, 77);
-  assert.equal(appMain.getAttribute('data-image-hero-closing'), 'true');
+  assert.equal(appMain.hasAttribute('data-image-hero-closing'), false);
   assert.equal(slotPage.getAttribute('data-image-hero-closing'), 'true');
   controller.foreground = null;
   controller.setPhase('gallery-idle', null, null, null);
@@ -5817,11 +5817,11 @@ test('backgroundTrack retains will-change across detail-idle and defers release 
   const owner = Symbol('open-1');
   bgTrack.claimHeroBackgroundOwner(bg, owner);
 
-  // 1. Opening handoff -> detail-idle: clears transform/origin immediately, keeps will-change warm.
+  // 1. Opening handoff -> detail-idle: clears transform immediately, keeps transformOrigin and will-change warm.
   bgTrack.disownHeroBackground(bg, owner, true, true);
   bgTrack.clearInactiveHeroBackground(bg, { keepWillChange: true });
   assert.equal(bg.style.transform, '');
-  assert.equal(bg.style.transformOrigin, '');
+  assert.equal(bg.style.transformOrigin, 'center 400px');
   assert.equal(bg.style.willChange, 'transform', 'keeps will-change warm across detail-idle');
 
   // 2. Close -> gallery-idle: clears transform/origin immediately, defers will-change release by 4 rAFs + idle.

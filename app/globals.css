@@ -3840,10 +3840,11 @@ a.image-hero-card-link:focus-visible::after {
  * children as a bare universal) gives Blink nothing to narrow the invalidation by, so the
  * attribute's arrival on <html> restyled the whole document — 653 of a gallery's 763 elements,
  * about 50ms on a phone, at take-off and again at landing. */
-/* Flat attribute selectors (never `:is(...)` under an overlay attribute) so Blink invalidates
-   only the zoom and step-arrow buttons rather than the whole overlay subtree on flight entry. */
-[data-image-detail-overlay][data-image-hero-flight] [data-image-detail-zoom],
-[data-image-detail-overlay][data-image-hero-flight] [data-image-detail-step-arrow] {
+/* Flat attribute selectors scoped to opening flights (never `:is(...)` under an overlay
+   attribute); closing flights and remounted closing mirrors suppress these concrete nodes inline
+   via `leaseHeroClosingFlightChrome`, while `reverseOpening` seals routed overlays back to Stage. */
+[data-image-detail-overlay][data-image-hero-opening] [data-image-detail-zoom],
+[data-image-detail-overlay][data-image-hero-opening] [data-image-detail-step-arrow] {
   opacity: 0 !important;
   transition: none !important;
 }
@@ -4850,7 +4851,7 @@ html:is(
 /* Covered gallery and active Hero overlays hide only their sibling `.os-scrollbar` tracks:
    zero inherited properties change on `<main>` or its gallery subtree. */
 [data-scroll-hidden] > .os-scrollbar,
-[data-image-detail-overlay][data-image-hero-flight] .os-detail-slot > .os-scrollbar,
+[data-image-detail-overlay][data-image-hero-opening] .os-detail-slot > .os-scrollbar,
 [data-image-detail-overlay][data-image-hero-pulling] .os-detail-slot > .os-scrollbar {
   opacity: 0 !important;
   visibility: hidden !important;

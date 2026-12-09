@@ -76,8 +76,8 @@ export class HeroScrollContinuity {
   private returnManaged = false;
   private retired: (() => void) | null = null;
 
-  constructor(primary: HTMLElement) {
-    this.replacePeers(primary);
+  constructor(primary: HTMLElement, initial?: HeroScrollOffset) {
+    this.replacePeers(primary, initial);
   }
 
   /** The visible receiver, as distinct from the last peer that happened to scroll. */
