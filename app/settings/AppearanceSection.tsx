@@ -182,21 +182,21 @@ const PREVIEW_RECTS: Record<DetailLayout, Record<string, PreviewRect>> = {
     rule: { left: '22%', top: '73%', width: '56%', height: '1px' },
     commentA: { left: '22%', top: '78%', width: '56%', height: '15%' },
     commentB: { left: '22%', top: '78%', width: '56%', height: '15%', opacity: 0 },
-    divider: { left: '50%', top: '0%', width: '1px', height: '100%', opacity: 0 },
+    divider: { left: '60%', top: '0%', width: '1px', height: '100%', opacity: 0 },
     scrollbar: { left: 'calc(100% - 6px)', top: '20%', width: '2px', height: '24%' },
   },
   split: {
     avatar: { left: '2.5%', top: '6%', width: '8px', height: '8px' },
-    dots: { left: 'calc(50% - 2.5% - 20px)', top: '6%', width: '20px', height: '8px' },
-    titleA: { left: '54%', top: '7%', width: '28%', height: '6px' },
-    titleB: { left: '54%', top: '15%', width: '18%', height: '4px' },
-    artwork: { left: '4%', top: '22%', width: '42%', height: '44%' },
-    actions: { left: '54%', top: '26%', width: '40%', height: '10px' },
-    tags: { left: '54%', top: '38%', width: '26%', height: '8px' },
-    rule: { left: '54%', top: '47%', width: '40%', height: '1px' },
-    commentA: { left: '54%', top: '52%', width: '40%', height: '14%' },
-    commentB: { left: '54%', top: '70%', width: '40%', height: '14%' },
-    divider: { left: '50%', top: '0%', width: '1px', height: '100%' },
+    dots: { left: 'calc(60% - 2.5% - 20px)', top: '6%', width: '20px', height: '8px' },
+    titleA: { left: '63.5%', top: '7%', width: '24%', height: '6px' },
+    titleB: { left: '63.5%', top: '15%', width: '16%', height: '4px' },
+    artwork: { left: '4%', top: '20%', width: '52%', height: '48%' },
+    actions: { left: '63.5%', top: '26%', width: '32%', height: '10px' },
+    tags: { left: '63.5%', top: '38%', width: '24%', height: '8px' },
+    rule: { left: '63.5%', top: '47%', width: '32%', height: '1px' },
+    commentA: { left: '63.5%', top: '52%', width: '32%', height: '14%' },
+    commentB: { left: '63.5%', top: '70%', width: '32%', height: '14%' },
+    divider: { left: '60%', top: '0%', width: '1px', height: '100%' },
     scrollbar: { left: 'calc(100% - 6px)', top: '22%', width: '2px', height: '24%' },
   },
 };
@@ -256,11 +256,11 @@ function DetailLayoutPreview({ layout, className }: { layout: DetailLayout; clas
       >
         <MiniatureArtwork />
       </PreviewBlock>
-      <PreviewBlock rect={rect.actions} className="flex items-center gap-2">
-        <span className="forced-mark h-2.5 w-7 shrink-0 rounded-full bg-primary" />
-        <span className="forced-boundary h-2.5 w-6 shrink-0 rounded-full bg-secondary-container" />
+      <PreviewBlock rect={rect.actions} className="flex items-center gap-1.5">
+        <span className="forced-mark h-2.5 w-1/6 shrink-0 rounded-full bg-primary" />
+        <span className="forced-boundary h-2.5 w-1/7 shrink-0 rounded-full bg-secondary-container" />
         <MiniatureVotes className="min-w-0 flex-1" />
-        <span className="forced-boundary h-2.5 w-14 shrink-0 rounded-full bg-surface-container-highest" />
+        <span className="forced-boundary h-2.5 w-1/4 shrink-0 rounded-full bg-surface-container-highest" />
       </PreviewBlock>
       <PreviewBlock rect={rect.tags}>
         <MiniatureTags widths={[20, 30, 24]} />

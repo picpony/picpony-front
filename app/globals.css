@@ -3203,6 +3203,9 @@ a.image-hero-card-link:focus-visible::after {
      column's full width beside nothing. */
   --image-detail-overlay-offset: 1.75rem;
   --image-detail-page-padding: 1rem;
+  /* Split-layout right-pane share (`左右分栏`, 60/40 = 3:2): shared by the overlay grid, direct
+     `/pic/[id]` grid and left-pane step-arrow offset so all three stay pixel-locked. */
+  --image-detail-split-info-share: 40%;
   /* The strip's header height: the `label-l` byline over the `body-s` caption in a narrow
      column, one row of the two in a wide one (`.image-detail-header-rows` below; `DetailHeader`
      fixes the rows, and truncates rather than wraps). It must equal the rendered height exactly — Stage and
@@ -3262,7 +3265,7 @@ a.image-hero-card-link:focus-visible::after {
  * arrows at the dialog's top-right edge. */
 @container image-detail-chrome (min-width: 56rem) {
   html[data-detail-layout='split'] .image-detail-step[data-image-detail-split-layout] {
-    right: calc(50% + 1rem);
+    right: calc(var(--image-detail-split-info-share, 40%) + 1rem);
   }
 }
 
@@ -3551,7 +3554,9 @@ a.image-hero-card-link:focus-visible::after {
 
   html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-shell {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns:
+      minmax(0, calc(100% - var(--image-detail-split-info-share, 40%)))
+      minmax(0, var(--image-detail-split-info-share, 40%));
     grid-template-rows: auto 1fr;
     border-radius: 0;
   }
@@ -3584,7 +3589,7 @@ a.image-hero-card-link:focus-visible::after {
     border-bottom: 1px solid var(--md-sys-color-outline-variant);
   }
 
-  /* Override the 48rem single-row stacked rules: inside the 50% right column, return to a compact
+  /* Override the 48rem single-row stacked rules: inside the 40% right column, return to a compact
    * left-aligned two-line stack (`label-l` byline over `body-s` caption) whose 72px inner height
    * levels optically with the left pane's top chrome band (`16px..56px` + `16px` air). */
   html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-header-stage,
@@ -3671,7 +3676,9 @@ a.image-hero-card-link:focus-visible::after {
 
   html[data-detail-layout='split'] .page-back-room-5xl .image-detail-shell {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns:
+      minmax(0, calc(100% - var(--image-detail-split-info-share, 40%)))
+      minmax(0, var(--image-detail-split-info-share, 40%));
     grid-template-rows: auto 1fr;
     border-radius: 0;
     border-bottom: 1px solid var(--md-sys-color-outline-variant);
