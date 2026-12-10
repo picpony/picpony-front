@@ -178,7 +178,8 @@ export type DetailStep = {
   neighbours: ImageNeighbours;
   /** The direction whose next page is loading (the button shows it busy). */
   loading: StepDirection | null;
-  step: (direction: StepDirection) => void;
+  /** Turn the page; resolves with whether the step was started. */
+  step: (direction: StepDirection) => Promise<boolean>;
   /** A callback ref for the picture's box: binds the horizontal swipe. */
   bindSwipe: (node: HTMLElement | null) => (() => void) | undefined;
   /** A step is moving the content, loading, or under a finger — the pull-down stands aside. */
@@ -682,12 +683,7 @@ export function useDetailStep({
     [contentRef, loadThenStart, start, startReturnMotion],
   );
 
-  const step = useCallback(
-    (direction: StepDirection) => {
-      void runStep(direction);
-    },
-    [runStep],
-  );
+  const step = useCallback((direction: StepDirection) => runStep(direction), [runStep]);
 
   const isStepping = useCallback(
     () => phaseRef.current !== 'idle' || draggingRef.current || pendingLoadRef.current !== null,
