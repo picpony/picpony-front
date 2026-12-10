@@ -2798,6 +2798,55 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
   container: page / inline-size;
 }
 
+/* Full-bleed site footer plinth (`components/SiteFooter.tsx`): cancels `[data-page-content]`'s
+ * inline gutters so the flat-top `surface-container` block spans `<section>` edge-to-edge and sits
+ * flush with its rounded bottom corners, while owning bottom safe-area and floating home-bar
+ * clearance so the fill continues seamlessly behind `TabNavBar` without leaving an unstyled strip
+ * beneath it (stepping symmetrically from the `surface-container-low` sidebar while staying below
+ * the floating `surface-container-high` `TabNavBar` in both schemes). */
+.site-footer {
+  --footer-pb: 1.5rem;
+  --footer-home-air: 0.25rem;
+  width: calc(100% + 2rem);
+  margin-inline: -1rem;
+  padding-bottom: calc(var(--footer-pb) + env(safe-area-inset-bottom));
+}
+
+@media (width >= 40rem) {
+  .site-footer {
+    --footer-home-air: 0.5rem;
+    width: calc(100% + 3rem);
+    margin-inline: -1.5rem;
+  }
+}
+
+/* Whisper-soft internal hairlines inside the site footer (horizontal rule at 10%/12%; compact
+ * 14px vertical separator bumped slightly to 16%/18% so the internal/external seam stays legible).
+ * Uses owned `--md-sys-color-on-surface-rgb` channels for Chrome 109 compatibility across
+ * all built-in, sky, mono and custom themes, stepping to `CanvasText` in forced colours. */
+.site-footer-divider {
+  background-color: rgb(var(--md-sys-color-on-surface-rgb) / 10%);
+}
+
+.dark .site-footer-divider {
+  background-color: rgb(var(--md-sys-color-on-surface-rgb) / 12%);
+}
+
+.site-footer-divider-v {
+  background-color: rgb(var(--md-sys-color-on-surface-rgb) / 16%);
+}
+
+.dark .site-footer-divider-v {
+  background-color: rgb(var(--md-sys-color-on-surface-rgb) / 18%);
+}
+
+@media (forced-colors: active) {
+  .site-footer-divider,
+  .site-footer-divider-v {
+    background-color: CanvasText;
+  }
+}
+
 /* Where focus lands after a route change or the skip link: a heading, or `main` while the
  * page has none yet. It was not tabbed to, so it wears no ring — the next Tab continues from
  * it, which is the whole point. */
@@ -2821,8 +2870,8 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
     scroll-padding-bottom: var(--home-bar-footprint);
   }
 
-  [data-home-bar] [data-page-content] {
-    padding-bottom: var(--home-bar-footprint);
+  [data-home-bar] .site-footer {
+    padding-bottom: calc(var(--home-bar-footprint) + var(--footer-home-air));
   }
 }
 
@@ -2831,8 +2880,8 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
     scroll-padding-bottom: var(--home-bar-footprint);
   }
 
-  .app-sidebar[data-sidebar-mode='hidden'] + [data-home-bar] [data-page-content] {
-    padding-bottom: var(--home-bar-footprint);
+  .app-sidebar[data-sidebar-mode='hidden'] + [data-home-bar] .site-footer {
+    padding-bottom: calc(var(--home-bar-footprint) + var(--footer-home-air));
   }
 }
 
@@ -3664,7 +3713,7 @@ a.image-hero-card-link:focus-visible::after {
 
 /* Direct `/pic/[id]` split layout: cancels `[data-page-content]`'s 24px top and inline gutters so
  * opening a link and opening from a list are pixel-identical, and closes the vertical divider
- * cleanly on a bottom hairline above the centred site footer. */
+ * cleanly on a bottom hairline above the site footer. */
 @container page (min-width: 53rem) {
   html[data-detail-layout='split'] .page-back-room-5xl.image-detail-page {
     --image-detail-split-height: max(15rem, calc(100dvh - var(--app-chrome-bottom, 4rem) - 1.5rem));

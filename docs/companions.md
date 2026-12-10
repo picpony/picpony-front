@@ -17,7 +17,7 @@ In `/settings`, `MascotSettings`, `PoniesSettings` and `AssistantSettings` rende
 - Ordinary navigation and Hero flight are not reasons to recreate the companions.
 - Away pauses ponies in place and fades the mascot. `isScreenQuiet` is for interruptions such as announcements, not companion chrome.
 
-Shared bottom chrome (`TabNavBar` when not suppressed by the expanded desktop drawer, `CartBar` and `SelectionBar`) publishes `--app-bottom-chrome` and `data-bottom-chrome` through the ref-counted `lib/bottomChrome.ts` registry. The mascot follows bottom-chrome arrival with the layout spring after the page handoff, and leaves on FastEffects; it uses the page clock gated by the ambient setting. While docked sidebar resize holds `<main>` at `max(before, after)` (`useSidebarResize`), `[data-mascot-dock]` counter-translates on the drawer's exact clock so the mascot stays anchored to the visible right edge rather than sliding past it. The pony layer ends above that band.
+Shared bottom chrome (`TabNavBar` when not suppressed by the expanded desktop drawer, `CartBar` and `SelectionBar`) publishes `--app-bottom-chrome` and `data-bottom-chrome` through the ref-counted `lib/bottomChrome.ts` registry. The mascot follows bottom-chrome arrival with the layout spring after the page handoff, and leaves on FastEffects; it uses the page clock gated by the ambient setting. `Mascot` also clamps its lowest reachable height 16 px above the live `.site-footer` inside `#app-main` (`--mascot-footer-lift` written locally on `.lift` and combined with `--app-bottom-chrome` via `max(...)`, computed by `lib/mascot/footerFloor.ts`), locking 1:1 during scroll (`data-footer-tracking`) while transitioning smoothly on route and layout changes, ignoring `data-page-held` placeholders, holding steady across `data-page-transit` tab switches, and preserving its offset during away fades. While docked sidebar resize holds `<main>` at `max(before, after)` (`useSidebarResize`), `[data-mascot-dock]` counter-translates on the drawer's exact clock so the mascot stays anchored to the visible right edge rather than sliding past it. The pony layer ends above that band.
 
 ## Mascot geometry and input
 
@@ -73,6 +73,6 @@ Settings debounce a sequence of selection edits and keep the local draft until t
 
 ## Verification
 
-Run `bun run check`. Focused coverage includes `tests/unit/mascotPreferences.test.mjs`, `tests/unit/mascotShape.test.mjs`, `tests/unit/poniesStage.test.mjs` and `tests/unit/ponyChooser.test.mjs`.
+Run `bun run check`. Focused coverage includes `tests/unit/mascotFooterFloor.test.mjs`, `tests/unit/mascotPreferences.test.mjs`, `tests/unit/mascotShape.test.mjs`, `tests/unit/poniesStage.test.mjs` and `tests/unit/ponyChooser.test.mjs`.
 
 Verify the changed interaction in all relevant motion tiers, with mouse and touch input. Use the [motion system](motion-system.md) for spring roles and watchdogs.

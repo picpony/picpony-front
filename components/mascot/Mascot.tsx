@@ -19,6 +19,7 @@ import { MEDIA } from '@/lib/constants';
 import { MASCOT_KEYS, MASCOT_PIXELS, writeStored } from '@/lib/mascot/settings';
 import { useResource } from '@/lib/resource';
 import { mascotConfig } from '@/lib/mascot/queries';
+import { computeFooterOverlap } from '@/lib/mascot/footerFloor';
 import { shapeHead, shapeLift, shapePath } from '@/lib/mascot/shapeModel';
 import { MOTION_SPEED_SCALE, entranceMotion, motionTier, scaledMs } from '@/lib/appearance';
 import { getAppScroller } from '@/lib/appScroller';
@@ -115,6 +116,7 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
   const [bubbleOpen, setBubbleOpen] = useState(false);
   const [announcement, setAnnouncement] = useState('');
 
+  const liftNode = useRef<HTMLDivElement | null>(null);
   const control = useRef<HTMLButtonElement | null>(null);
   const stage = useRef<HTMLDivElement | null>(null);
   const figure = useRef<HTMLSpanElement | null>(null);
@@ -303,6 +305,99 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
     node.style.setProperty('--bubble-bottom', `${bottom}px`);
     node.style.setProperty('--bubble-tail', `${tail}px`);
   }, [bubble, artW, artH]);
+
+  /* Clamp the mascot's lowest reachable floor 16px above the live `.site-footer` inside `#app-main`.
+     Scroll updates lock 1:1 (`data-footer-tracking`) while route swaps and layout resizes glide on
+     `.lift`'s spring; `--mascot-footer-lift` is retained across away fades so the figure never
+     drops into the footer while leaving (docs/companions.md#loading-and-visibility). */
+  useLayoutEffect(() => {
+    const lift = liftNode.current;
+    const scroller = getAppScroller();
+    if (!active || !lift || !scroller) return;
+
+    const visual = scroller.querySelector<HTMLElement>('[data-image-detail-background-visual]');
+    let footer: HTMLElement | null = null;
+    let lastPx = -1;
+    let trackingTimer = 0;
+
+    const write = (px: number, tracking: boolean) => {
+      if (px === lastPx) return;
+      lastPx = px;
+      if (tracking) {
+        lift.setAttribute('data-footer-tracking', '');
+        clearTimeout(trackingTimer);
+        trackingTimer = window.setTimeout(() => {
+          trackingTimer = 0;
+          lift.removeAttribute('data-footer-tracking');
+        }, 120);
+      }
+      if (px > 0) lift.style.setProperty('--mascot-footer-lift', `${px}px`);
+      else lift.style.removeProperty('--mascot-footer-lift');
+    };
+
+    const footerAttrObserver = new MutationObserver(() => sync(false));
+    const resizeObserver = new ResizeObserver(() => sync(false));
+    resizeObserver.observe(scroller);
+    if (visual) resizeObserver.observe(visual);
+
+    const attachFooter = (next: HTMLElement | null) => {
+      if (next === footer) return;
+      if (footer) resizeObserver.unobserve(footer);
+      footerAttrObserver.disconnect();
+      footer = next;
+      if (footer) {
+        resizeObserver.observe(footer);
+        footerAttrObserver.observe(footer, {
+          attributes: true,
+          attributeFilter: ['data-page-held', 'data-page-transit'],
+        });
+      }
+    };
+
+    const sync = (tracking: boolean) => {
+      if (!footer || !footer.isConnected) {
+        attachFooter(scroller.querySelector<HTMLElement>('[data-page-content] > footer.site-footer'));
+      }
+      if (!footer) {
+        write(0, tracking);
+        return;
+      }
+      if (footer.hasAttribute('data-page-transit')) return;
+      const scrollerRect = scroller.getBoundingClientRect();
+      const footerRect = footer.getBoundingClientRect();
+      const px = computeFooterOverlap(
+        scrollerRect.bottom,
+        scrollerRect.height,
+        footerRect.top,
+        footer.hasAttribute('data-page-held'),
+      );
+      write(px, tracking);
+    };
+
+    const bindFooter = () => {
+      attachFooter(scroller.querySelector<HTMLElement>('[data-page-content] > footer.site-footer'));
+      sync(false);
+    };
+
+    const pageObserver = visual ? new MutationObserver(bindFooter) : null;
+    if (visual && pageObserver) pageObserver.observe(visual, { childList: true });
+
+    const onScroll = () => sync(true);
+    const onResize = () => sync(false);
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onResize);
+    bindFooter();
+
+    return () => {
+      clearTimeout(trackingTimer);
+      lift.removeAttribute('data-footer-tracking');
+      scroller.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onResize);
+      pageObserver?.disconnect();
+      footerAttrObserver.disconnect();
+      resizeObserver.disconnect();
+    };
+  }, [active, src, failed]);
 
   function closeBubble() {
     clearTimeout(dismissTimer.current);
@@ -626,7 +721,7 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
 
   return (
     <div data-mascot-dock="" className={cn(styles.dock, 'z-page-chrome')}>
-      <div className={styles.lift}>
+      <div ref={liftNode} className={styles.lift}>
         <div
           ref={stage}
           data-mascot=""

@@ -33,6 +33,7 @@ import CompanionHost from './mascot/CompanionHost';
 import ChristmasAmbienceHost from './ChristmasAmbienceHost';
 import { MaintenanceNotice, useStaleStaffHintCleanup } from './MaintenanceScreen';
 import SidebarNav from './SidebarNav';
+import SiteFooter from './SiteFooter';
 import { useSidebarResize } from './useSidebarResize';
 import ScrollArea from './ScrollArea';
 import { useAuthModal } from './AuthModal';
@@ -95,7 +96,6 @@ import { SPRING_MS } from '@/lib/spring';
 import { heroOwnsScreen } from '@/lib/appScroller';
 import { clearBottomChrome, setBottomChrome } from '@/lib/bottomChrome';
 import { clearAllTabScroll } from '@/lib/tabScroll';
-import { holdFooterWhileLoading } from '@/lib/pageLoadingHold';
 import { ensureHomeBackStack, homeTabOf, setHomeTabSwitcher, writeHomeTab, type HomeTab } from '@/lib/homeTabs';
 import {
   clearUserInfo,
@@ -1446,7 +1446,7 @@ export default function AppLayout({
                   <div
                     key={`${backgroundPathname}:${sessionEpoch}`}
                     data-page-content
-                    className="animate-page-transition flex flex-1 flex-col p-4 sm:p-6"
+                    className="animate-page-transition flex flex-1 flex-col gap-10 px-4 pt-4 sm:gap-14 sm:px-6 sm:pt-6"
                   >
                     {/* A flex column, and `[&>*]:w-full` is not optional with it. The column
                         exists so `StatusView`'s `fill` can be `flex-1` — a percentage
@@ -1458,73 +1458,7 @@ export default function AppLayout({
                         fall back to shrink-to-fit. Safe because every route puts exactly one
                         element in here. */}
                     <div className="flex flex-1 flex-col [&>*]:w-full">{children}</div>
-                    {/* Inside the page, not beside it: as a sibling of the content the mark
-                        was the one thing a page transition could not move. `page-chrome` is
-                        left on for the one move it still cannot join — a tab switch, where
-                        the panes that slide are above it inside the same page — and for the
-                        hold while the page is still a placeholder (globals.css).
-                        **Centred at every width**: it belongs to no page column, and aligned
-                        to the scroller's edge it lined up with nothing on the list routes. */}
-                    <footer
-                      /* Held (not shown) while the page is still a placeholder — decided by
-                         `holdFooterWhileLoading`, painted held by the server. */
-                      ref={holdFooterWhileLoading}
-                      data-page-held=""
-                      className="page-chrome mt-auto flex flex-col items-center gap-4 pt-10 text-center text-on-surface-variant sm:pt-12"
-                    >
-                      {/* `text-outline`, not a dimmed copy of the footer's own ink: `Logo`
-                          paints through a mask from `currentColor`, and `outline` is the
-                          documented role for a *graphic* that should read quieter than the
-                          prose beside it (clears the 3:1 non-text bar). Not interactive:
-                          nobody points at a footer mark to see it draw. */}
-                      <Logo className="h-8 w-auto text-outline" interactive={false} />
-                      <nav
-                        aria-label="站内导航"
-                        className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-label-l"
-                      >
-                        <Link
-                          scroll={false}
-                          href="/about"
-                          className="touch-target rounded-xs transition-ui focus-visible:outline-hidden hover:text-on-surface hover:underline focus-visible:ring-2 focus-ring"
-                        >
-                          关于本站
-                        </Link>
-                        <span aria-hidden="true" className="text-outline">
-                          ·
-                        </span>
-                        <Link
-                          scroll={false}
-                          href="/stats"
-                          className="touch-target rounded-xs transition-ui focus-visible:outline-hidden hover:text-on-surface hover:underline focus-visible:ring-2 focus-ring"
-                        >
-                          站点统计
-                        </Link>
-                        <span aria-hidden="true" className="text-outline">
-                          ·
-                        </span>
-                        <Link
-                          scroll={false}
-                          href="/policy"
-                          className="touch-target rounded-xs transition-ui focus-visible:outline-hidden hover:text-on-surface hover:underline focus-visible:ring-2 focus-ring"
-                        >
-                          声明与政策
-                        </Link>
-                      </nav>
-                      <div className="text-body-s">
-                        <p>© 2026 PicPony. All rights reserved. @黄昏夜雨</p>
-                        <p>本站为 Derpibooru 第三方镜像站点</p>
-                        <p>
-                          <a
-                            href="https://github.com/picpony"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="touch-target rounded-xs transition-ui focus-visible:outline-hidden hover:text-on-surface hover:underline focus-visible:ring-2 focus-ring"
-                          >
-                            在 GitHub 查看源代码
-                          </a>
-                        </p>
-                      </div>
-                    </footer>
+                    <SiteFooter pathname={backgroundPathname} />
                   </div>
                 </div>
                 <div data-image-hero-gallery-anchor aria-hidden="true" className="image-hero-gallery-anchor" />

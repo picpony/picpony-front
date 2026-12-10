@@ -33,11 +33,19 @@
 .lift {
   /* The pill's clock (the page tier's speed), gated by the ambient switch that owns the figure. */
   --motion-pill-scale: calc(var(--motion-scale-page) * var(--motion-enabled-ambient));
+  --mascot-bottom-inset: max(16px, env(safe-area-inset-bottom));
   position: absolute;
   right: max(16px, env(safe-area-inset-right));
   bottom: 0;
   transform: translateY(
-    calc(-1 * max(0px, var(--app-bottom-chrome, 0px) + 4px - max(16px, env(safe-area-inset-bottom))))
+    calc(
+      -1 *
+        max(
+          0px,
+          var(--app-bottom-chrome, 0px) + 4px - var(--mascot-bottom-inset),
+          var(--mascot-footer-lift, 0px) + 16px - var(--mascot-bottom-inset)
+        )
+    )
   );
   transition: transform calc(var(--motion-base-spring-fast-effects) * var(--motion-pill-scale))
     var(--ease-spring-effects);
@@ -48,6 +56,13 @@
      layout spring, after the page's hand-off. */
   transition: transform calc(var(--motion-base-spring-layout) * var(--motion-pill-scale)) var(--ease-spring-effects)
     calc(var(--motion-base-handoff) * var(--motion-pill-scale));
+}
+
+/* Scroll-driven footer clearance locks 1:1 to `#app-main` without rubber-band lag.
+   Both selectors beat `:global(html[data-bottom-chrome]) .lift` (0,2,1) with specificity (0,3,1). */
+:global(html) .lift[data-footer-tracking],
+:global(html[data-bottom-chrome]) .lift[data-footer-tracking] {
+  transition: none;
 }
 
 .stage {

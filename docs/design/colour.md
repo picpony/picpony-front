@@ -181,6 +181,7 @@ Arrow keys choose a palette, Home/End choose endpoints. Guard rapid changes agai
 | Search suggestions and filled field | `surface-container-highest` |
 | Plain tooltip | `inverse-surface` |
 | Progress/slider track | `secondary-container` |
+| Site footer | `surface-container` across both schemes (no top stroke, `forced-boundary` in forced colours), full-colour `PicPonyMark` brand emblem, `on-surface` active nav link, `on-surface-variant` resting links and colophon, and owned `--md-sys-color-on-surface-rgb` internal hairlines (`.site-footer-divider` / `.site-footer-divider-v`) |
 
 Dialog rows step to `surface-container-highest`, and filled `DropZone` uses `surface="dialog"` to step to `surface-container-highest` inside dialogs. When a dialog row hosts filled `surface-container-highest` controls (such as `SettingsRow surface="dialog"`), the row steps down to `surface-container` instead so its controls keep a distinct edge. Quote surfaces follow their host; see [rich text](typography-and-copy.md#colour-media-and-links). Elevation levels are owned by [Surfaces](surfaces.md#elevation).
 
