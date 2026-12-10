@@ -83,8 +83,7 @@ interface SidebarNavProps {
 
    The padding is **asymmetric, and that is the spec's** (`NavigationDrawer.kt`:
    `padding(start = 16.dp, end = 24.dp)`), which gives the trailing unread badge
-   its air. The shape is not the spec's `CornerFull` pill: a section's rows are one
-   run, cut the way a list cuts one (`.sidebar-run`, `app/globals.css`). */
+   its air. The drawer uses the grouped-list shape (`.sidebar-run`, `app/globals.css`). */
 const ROW = cn(
   'sidebar-row relative flex h-12 pointer-coarse:h-14 w-full items-center',
   'focus-visible:outline-hidden transition-ui state-layer',
@@ -335,138 +334,140 @@ const SidebarNav = memo(function SidebarNav({
   return (
     <CompactSidebar value={compact}>
       <nav aria-label="主导航" className="sidebar-nav flex flex-1 select-none flex-col gap-1 px-3 pb-3">
-        <Section>
-          {/* `scroll={false}` unconditionally: these two are the same control as the tab
+        <div className="sidebar-destinations contents">
+          <Section>
+            {/* `scroll={false}` unconditionally: these two are the same control as the tab
               bar, and the tab machinery owns the scroller (it restores each tab's own offset).
               `lib/scrollMemory.ts` owns every other case and skips a search-only change. */}
-          <NavItem
-            href="/"
-            icon={<HomeGlyph filled={onHome && !forumTab} size={ICON.standard} />}
-            label="首页"
-            active={onHome && !forumTab}
-            homeTab="gallery"
-            onClick={onNavigate}
-            onReselect={onReselect}
-          />
-          <SidebarContentFilter visible={showHomeFilter} />
-          <NavItem
-            href="/?tab=forum"
-            icon={<ForumGlyph filled={(onHome && forumTab) || inThread} size={ICON.standard} />}
-            label="论坛"
-            active={(onHome && forumTab) || inThread}
-            current={onHome && forumTab}
-            homeTab="forum"
-            badge={forumUnread}
-            badgeLabel={`${forumUnread} 个新帖`}
-            onClick={onNavigate}
-            onReselect={onReselect}
-          />
-          {/* Material Icons' magnifier has no filled form — both sets draw the same glyph — so
+            <NavItem
+              href="/"
+              icon={<HomeGlyph filled={onHome && !forumTab} size={ICON.standard} />}
+              label="首页"
+              active={onHome && !forumTab}
+              homeTab="gallery"
+              onClick={onNavigate}
+              onReselect={onReselect}
+            />
+            <SidebarContentFilter visible={showHomeFilter} />
+            <NavItem
+              href="/?tab=forum"
+              icon={<ForumGlyph filled={(onHome && forumTab) || inThread} size={ICON.standard} />}
+              label="论坛"
+              active={(onHome && forumTab) || inThread}
+              current={onHome && forumTab}
+              homeTab="forum"
+              badge={forumUnread}
+              badgeLabel={`${forumUnread} 个新帖`}
+              onClick={onNavigate}
+              onReselect={onReselect}
+            />
+            {/* Material Icons' magnifier has no filled form — both sets draw the same glyph — so
               here the active pill alone carries the state, and the glyph animates itself. Every
               other row swaps. */}
-          <NavItem
-            href="/search"
-            icon={<SearchGlyph size={ICON.standard} />}
-            label="搜索"
-            active={backgroundPathname === '/search'}
-            onClick={onNavigate}
-            onReselect={onReselect}
-          />
-        </Section>
-
-        {user && (
-          <Section label="创作">
             <NavItem
-              href="/upload"
-              icon={<UploadGlyph filled={backgroundPathname === '/upload'} size={ICON.standard} />}
-              label="发布图片"
-              active={backgroundPathname === '/upload'}
-              onClick={onNavigate}
-              onReselect={onReselect}
-            />
-            <NavItem
-              href="/forum/create"
-              icon={<NoteAddGlyph filled={backgroundPathname === '/forum/create'} size={ICON.standard} />}
-              label="发布帖子"
-              active={backgroundPathname === '/forum/create'}
+              href="/search"
+              icon={<SearchGlyph size={ICON.standard} />}
+              label="搜索"
+              active={backgroundPathname === '/search'}
               onClick={onNavigate}
               onReselect={onReselect}
             />
           </Section>
-        )}
 
-        {user && (
-          <Section label="我的">
-            <NavItem
-              href="/favorites"
-              icon={<FavoritesGlyph filled={backgroundPathname === '/favorites'} size={ICON.standard} />}
-              label="我的收藏"
-              active={backgroundPathname === '/favorites'}
-              onClick={onNavigate}
-              onReselect={onReselect}
-            />
-            <NavItem
-              href="/subscriptions"
-              icon={<SubscriptionsGlyph filled={backgroundPathname === '/subscriptions'} size={ICON.standard} />}
-              label="标签订阅"
-              active={backgroundPathname === '/subscriptions' || backgroundPathname.startsWith('/subscriptions/')}
-              current={backgroundPathname === '/subscriptions'}
-              badge={subscriptionUpdates}
-              badgeLabel={`${subscriptionUpdates} 张新图片`}
-              onClick={onNavigate}
-              onReselect={onReselect}
-            />
-            <NavItem
-              href="/messages"
-              icon={<BellGlyph filled={backgroundPathname === '/messages'} size={ICON.standard} />}
-              label="消息"
-              active={backgroundPathname === '/messages'}
-              badge={unread}
-              onClick={onNavigate}
-              onReselect={onReselect}
-            />
-            <NavItem
-              href="/history"
-              icon={<HistoryGlyph size={ICON.standard} />}
-              label="浏览历史"
-              active={backgroundPathname === '/history'}
-              onClick={onNavigate}
-              onReselect={onReselect}
-            />
-            <NavItem
-              href="/tasks"
-              icon={<TasksGlyph filled={backgroundPathname === '/tasks'} size={ICON.standard} />}
-              label="任务"
-              active={backgroundPathname === '/tasks'}
-              onClick={onNavigate}
-              onReselect={onReselect}
-            />
-            <NavItem
-              href="/shop"
-              icon={<StoreGlyph filled={backgroundPathname === '/shop'} size={ICON.standard} />}
-              label="金币商店"
-              active={backgroundPathname === '/shop'}
-              onClick={onNavigate}
-              onReselect={onReselect}
-            />
-            <NavItem
-              href="/block-groups"
-              icon={<BlockGroupsGlyph filled={backgroundPathname === '/block-groups'} size={ICON.standard} />}
-              label="屏蔽组"
-              active={backgroundPathname === '/block-groups'}
-              onClick={onNavigate}
-              onReselect={onReselect}
-            />
-            <NavItem
-              href="/tag-groups"
-              icon={<TagGroupsGlyph filled={backgroundPathname === '/tag-groups'} size={ICON.standard} />}
-              label="标签组"
-              active={backgroundPathname === '/tag-groups'}
-              onClick={onNavigate}
-              onReselect={onReselect}
-            />
-          </Section>
-        )}
+          {user && (
+            <Section label="创作">
+              <NavItem
+                href="/upload"
+                icon={<UploadGlyph filled={backgroundPathname === '/upload'} size={ICON.standard} />}
+                label="发布图片"
+                active={backgroundPathname === '/upload'}
+                onClick={onNavigate}
+                onReselect={onReselect}
+              />
+              <NavItem
+                href="/forum/create"
+                icon={<NoteAddGlyph filled={backgroundPathname === '/forum/create'} size={ICON.standard} />}
+                label="发布帖子"
+                active={backgroundPathname === '/forum/create'}
+                onClick={onNavigate}
+                onReselect={onReselect}
+              />
+            </Section>
+          )}
+
+          {user && (
+            <Section label="我的">
+              <NavItem
+                href="/favorites"
+                icon={<FavoritesGlyph filled={backgroundPathname === '/favorites'} size={ICON.standard} />}
+                label="我的收藏"
+                active={backgroundPathname === '/favorites'}
+                onClick={onNavigate}
+                onReselect={onReselect}
+              />
+              <NavItem
+                href="/subscriptions"
+                icon={<SubscriptionsGlyph filled={backgroundPathname === '/subscriptions'} size={ICON.standard} />}
+                label="标签订阅"
+                active={backgroundPathname === '/subscriptions' || backgroundPathname.startsWith('/subscriptions/')}
+                current={backgroundPathname === '/subscriptions'}
+                badge={subscriptionUpdates}
+                badgeLabel={`${subscriptionUpdates} 张新图片`}
+                onClick={onNavigate}
+                onReselect={onReselect}
+              />
+              <NavItem
+                href="/messages"
+                icon={<BellGlyph filled={backgroundPathname === '/messages'} size={ICON.standard} />}
+                label="消息"
+                active={backgroundPathname === '/messages'}
+                badge={unread}
+                onClick={onNavigate}
+                onReselect={onReselect}
+              />
+              <NavItem
+                href="/history"
+                icon={<HistoryGlyph size={ICON.standard} />}
+                label="浏览历史"
+                active={backgroundPathname === '/history'}
+                onClick={onNavigate}
+                onReselect={onReselect}
+              />
+              <NavItem
+                href="/tasks"
+                icon={<TasksGlyph filled={backgroundPathname === '/tasks'} size={ICON.standard} />}
+                label="任务"
+                active={backgroundPathname === '/tasks'}
+                onClick={onNavigate}
+                onReselect={onReselect}
+              />
+              <NavItem
+                href="/shop"
+                icon={<StoreGlyph filled={backgroundPathname === '/shop'} size={ICON.standard} />}
+                label="金币商店"
+                active={backgroundPathname === '/shop'}
+                onClick={onNavigate}
+                onReselect={onReselect}
+              />
+              <NavItem
+                href="/block-groups"
+                icon={<BlockGroupsGlyph filled={backgroundPathname === '/block-groups'} size={ICON.standard} />}
+                label="屏蔽组"
+                active={backgroundPathname === '/block-groups'}
+                onClick={onNavigate}
+                onReselect={onReselect}
+              />
+              <NavItem
+                href="/tag-groups"
+                icon={<TagGroupsGlyph filled={backgroundPathname === '/tag-groups'} size={ICON.standard} />}
+                label="标签组"
+                active={backgroundPathname === '/tag-groups'}
+                onClick={onNavigate}
+                onReselect={onReselect}
+              />
+            </Section>
+          )}
+        </div>
 
         {/* The rule before the settings group, drawn in every state now that the group is: it
             separates where you can go from the app's own controls. `shrink-0` for the same

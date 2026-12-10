@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MdAutoAwesome, MdInfoOutline, MdWarningAmber } from 'react-icons/md';
+import AssistantStars from '@/components/assistant/AssistantStars';
 import Button from '@/components/Button';
 import Chip from '@/components/Chip';
 import SwapContent from '@/components/SwapContent';
@@ -138,7 +139,10 @@ function Note({ icon, children }: { icon: ReactNode; children: ReactNode }) {
  * flip to indeterminate, which is the state `ProgressBar`'s own note forbids. It was also the only
  * reason this state needed a second line inside the 40dp row every state shares. The sweep over
  * the words carries "still running" instead (`text-shimmer`, globals.css), so nothing the row
- * promises the reader rests on a figure that cannot be kept.
+ * promises the reader rests on a figure that cannot be kept. The glyph in front of it is 彩彩 AI's
+ * own working mark — `AssistantStars`, the same two hand-off sparkles the assistant panel's status
+ * strip runs, on the same clock as the sweep beside them — because this wait is the assistant
+ * working, and not a second dialect of it.
  */
 function PendingParse({ text, estimateMs }: { text: string; estimateMs: number }) {
   /* One timer, not a ticker: with no progress to interpolate, the only thing left to notice is the
@@ -153,7 +157,7 @@ function PendingParse({ text, estimateMs }: { text: string; estimateMs: number }
   const seconds = Math.max(1, Math.round(estimateMs / 1000));
   return (
     <p className="flex min-w-0 flex-1 items-center gap-2 text-body-m text-on-surface-variant">
-      <MdAutoAwesome size={ICON.control} className="shrink-0 text-primary-ink" aria-hidden="true" />
+      <AssistantStars />
       <span className="text-shimmer min-w-0 truncate tabular-nums">
         {late ? `解析耗时较长，仍在处理「${text}」…` : `正在解析「${text}」，预计 ${seconds} 秒…`}
       </span>

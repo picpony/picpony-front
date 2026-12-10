@@ -26,6 +26,8 @@ import DetailVideo from '@/components/DetailVideo';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import IconButton from '@/components/IconButton';
+import { CHEVRON_LEFT, CHEVRON_RIGHT } from '@/components/icons/common';
+import { StepGlyph, type StepGlyphHandle } from '@/components/icons/StepGlyph';
 import PageBack from '@/components/PageBack';
 import ScrollArea from '@/components/ScrollArea';
 import Skeleton from '@/components/Skeleton';
@@ -37,7 +39,6 @@ import DetailBodyTail from '@/components/detail/DetailBodyTail';
 import DetailTagSkeleton from '@/components/detail/DetailTagSections';
 import DetailVotes from '@/components/detail/DetailVotes';
 import ImageTranslationStatus from '@/components/detail/ImageTranslationStatus';
-import { MdChevronLeft, MdChevronRight } from '@/components/icons/common';
 import { warmMarkdownDocument } from '@/components/MarkdownRenderer';
 import { apiErrorMessage, isNotFound, isRetryable } from '@/lib/api/errors';
 import { addBrowsingHistory } from '@/lib/api/picpony';
@@ -59,7 +60,7 @@ import { microImageSource } from '@/lib/mediaSize';
 import { useDetailImageSize, useDetailVideoSize } from '@/lib/mediaSizeStore';
 import { HERO_DURATIONS, HERO_RETURN_FADE, HIDE_CONTENT_DURATION_MS } from '@/lib/hero/constants';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
-import { useDetailStep } from '@/lib/hero/useDetailStep';
+import { useDetailStep, type StepDirection } from '@/lib/hero/useDetailStep';
 import { findDetailOriginLink, opensFromDetailOrigin, playDetailEntrance } from '@/lib/detailTransit';
 import {
   bindImageHeroDismissGesture,
@@ -293,6 +294,23 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       cancelled = true;
     };
   }, [imageId, routeImageId, steppedForRoute]);
+  /** The two arrows' glyphs, and the arrow whose spinner is up. The nudge waits for that spinner
+     to leave and the button to give its icon back, so a press that had to read the next page nudges
+     when the read is done, and a press whose page was already in hand — no spinner, nothing to wait
+     for — nudges nothing. */
+  const previousGlyph = useRef<StepGlyphHandle>(null);
+  const nextGlyph = useRef<StepGlyphHandle>(null);
+  const busyArrow = useRef<StepDirection | null>(null);
+  useEffect(() => {
+    if (stepLoading !== null) {
+      busyArrow.current = stepLoading;
+      return;
+    }
+    const direction = busyArrow.current;
+    if (direction === null) return;
+    busyArrow.current = null;
+    (direction === -1 ? previousGlyph.current : nextGlyph.current)?.strike();
+  }, [stepLoading]);
   /* Latch the last opening session id alone: `closing.flight`, `reversing`, `detail-idle` and
      `gallery-idle` never produce a new origin snapshot for a mounted detail, so skipping those
      publishes avoids synchronously re-rendering this tree on Close Frame 1 and on settle. */
@@ -1115,7 +1133,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
             <IconButton
               variant="quiet"
               size="md"
-              icon={<MdChevronLeft />}
+              icon={<StepGlyph ref={previousGlyph} d={CHEVRON_LEFT} direction={-1} />}
               data-image-detail-step-arrow
               aria-label="上一张"
               disabled={prevStepDisabled}
@@ -1125,7 +1143,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
             <IconButton
               variant="quiet"
               size="md"
-              icon={<MdChevronRight />}
+              icon={<StepGlyph ref={nextGlyph} d={CHEVRON_RIGHT} direction={1} />}
               data-image-detail-step-arrow
               aria-label="下一张"
               disabled={nextStepDisabled}
