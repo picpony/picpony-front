@@ -1412,6 +1412,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                     <DetailActions
                       imageId={image.id}
                       passive
+                      isVideo={Boolean(facts?.isVideo)}
                       canTranslate={canTranslate}
                       center={
                         recordPending ||

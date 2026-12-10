@@ -55,7 +55,15 @@ function DownloadIconCopy() {
  * Zero-hook inert copy for Hero Stage and loading skeletons: pixel-identical geometry to
  * `DetailActionsLive` without refs, effects, `useTooltip`, `ResizeObserver` or `react-icons`.
  */
-function DetailActionsPassive({ canTranslate, center }: { canTranslate: boolean; center?: ReactNode }) {
+function DetailActionsPassive({
+  canTranslate,
+  isVideo,
+  center,
+}: {
+  canTranslate: boolean;
+  isVideo: boolean;
+  center?: ReactNode;
+}) {
   return (
     <div data-image-detail-actions inert aria-hidden="true" className="@container w-full">
       <div className="flex flex-col gap-3 @3xl:grid @3xl:grid-cols-[1fr_minmax(16rem,26rem)_1fr] @3xl:items-center @3xl:gap-x-4">
@@ -64,7 +72,7 @@ function DetailActionsPassive({ canTranslate, center }: { canTranslate: boolean;
             <span aria-hidden="true" className="inline-flex shrink-0 items-center justify-center [&>svg]:block">
               <DownloadIconCopy />
             </span>
-            <span className="min-w-0 truncate">下载原图</span>
+            <span className="min-w-0 truncate">{isVideo ? '下载视频' : '下载原图'}</span>
           </span>
           <span aria-hidden="true" className={PASSIVE_TONAL_BTN_CLASS}>
             <span aria-hidden="true" className="inline-flex shrink-0 items-center justify-center [&>svg]:block">
@@ -114,6 +122,8 @@ interface DetailActionsProps {
   faveFill?: boolean;
   faveBusy?: boolean;
   downloading?: boolean;
+  /** A video saves its file too, but the control says so. */
+  isVideo?: boolean;
   sharing?: boolean;
   pickerOpen?: boolean;
   shareOpen?: boolean;
@@ -139,6 +149,7 @@ function DetailActionsLive({
   faveFill = false,
   faveBusy = false,
   downloading = false,
+  isVideo = false,
   sharing = false,
   pickerOpen = false,
   shareOpen = false,
@@ -261,7 +272,7 @@ function DetailActionsLive({
             onClick={onDownload}
             className="w-full @3xl:w-auto"
           >
-            下载原图
+            {isVideo ? '下载视频' : '下载原图'}
           </Button>
           <Button
             ref={faveRef}
@@ -334,7 +345,13 @@ function DetailActionsLive({
 /** Shared by the Stage, loading view and live detail; see docs/hero.md#data-and-handoff. */
 export default function DetailActions(props: DetailActionsProps) {
   if (props.passive) {
-    return <DetailActionsPassive canTranslate={props.canTranslate ?? true} center={props.center} />;
+    return (
+      <DetailActionsPassive
+        canTranslate={props.canTranslate ?? true}
+        isVideo={props.isVideo ?? false}
+        center={props.center}
+      />
+    );
   }
   return <DetailActionsLive {...props} />;
 }

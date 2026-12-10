@@ -124,6 +124,7 @@ const HeroStageBody = memo(function HeroStageBody({
             <DetailActions
               imageId={image.id}
               passive
+              isVideo={snapshot.mediaType === 'video'}
               canTranslate={Boolean(image.view_url) && snapshot.mediaType !== 'video'}
               center={<DetailVotes image={record} pending={record === null} />}
             />

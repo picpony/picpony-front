@@ -17,6 +17,7 @@ import { addPrivacyFave } from '@/lib/api/favorites';
 import { getBrowsingSettings } from '@/lib/api/client';
 import { createShareLink } from '@/lib/api/share';
 import { plainTextOf } from '@/lib/derpiMarkup';
+import { isVideoImage } from '@/lib/mediaSize';
 import { favoritesHref, goesToPrivacySpace, resolveDefaultFolder, type DefaultFolder } from '@/lib/favorites';
 import { favouriteImage, favouritesChanged, restoreFavourite, unfavouriteImage } from '@/lib/favoritesActions';
 import {
@@ -498,6 +499,7 @@ const DetailActionsBar = memo(function DetailActionsBar({
         faveFill={faveFillFor === imageId}
         faveBusy={faveBusy}
         downloading={downloading}
+        isVideo={isVideoImage(record ?? image)}
         sharing={sharingId === image.id}
         pickerOpen={pickerOpen}
         shareOpen={shareOpen}
