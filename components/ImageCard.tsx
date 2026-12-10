@@ -216,7 +216,10 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
                     posterCardLoaded && !failed ? 'opacity-100' : 'opacity-0'
                   }`}
                 >
-                  <span className="card-video-play flex size-10 items-center justify-center rounded-full bg-media-plate text-on-media">
+                  <span
+                    data-card-badge="center"
+                    className="card-video-play flex size-10 items-center justify-center rounded-full bg-media-plate text-on-media"
+                  >
                     <MdPlayArrow size={ICON.standard} />
                   </span>
                 </span>
@@ -264,14 +267,26 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
           {(typeof image.score === 'number' || comments !== null || onSite > 0) && (
             <div className="absolute inset-x-2 bottom-2 flex items-center justify-between gap-1.5">
               {typeof image.score === 'number' && (
-                <Badge tone="media" size="sm" icon={<MdArrowUpward />} className="rounded-bl-sm">
+                <Badge
+                  tone="media"
+                  size="sm"
+                  icon={<MdArrowUpward />}
+                  data-card-badge="bottom-left"
+                  className="rounded-bl-sm"
+                >
                   {formatCount(image.score)}
                 </Badge>
               )}
               {(comments !== null || onSite > 0) && (
                 /* Derpibooru's count, then PicPony's own as `+n` — the original front end's
                    reading, and the one the detail's merged comment list adds up to. */
-                <Badge tone="media" size="sm" icon={<MdComment />} className="ms-auto rounded-br-sm">
+                <Badge
+                  tone="media"
+                  size="sm"
+                  icon={<MdComment />}
+                  data-card-badge="bottom-right"
+                  className="ms-auto rounded-br-sm"
+                >
                   {formatCount(comments ?? 0)}
                   {onSite > 0 && `+${formatCount(onSite)}`}
                 </Badge>
@@ -286,7 +301,7 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
            the card's link would be a button nested in an anchor. The plate itself passes the
            pointer through, so a press anywhere else still opens the picture. */
         <div className="card-failure pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-surface-container-high px-2 text-center text-on-surface-variant">
-          <div className="card-failure-body flex flex-col items-center justify-center gap-2">
+          <div data-card-badge="center" className="card-failure-body flex flex-col items-center justify-center gap-2">
             <MdBrokenImage size={ICON.standard} className="shrink-0" aria-hidden="true" />
             <span className="card-failure-caption text-label-m">图片加载失败</span>
             <Button
@@ -323,12 +338,14 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
             revealed ? 'pointer-events-none opacity-0' : 'opacity-100'
           }`}
         >
-          <MdVisibilityOff size={ICON.standard} aria-hidden="true" />
-          <span className="text-label-l text-on-surface">剧透</span>
-          <span className="card-spoiler-tags line-clamp-2 max-w-full text-body-s break-words">
-            {spoilers.join('、')}
+          <span data-card-badge="center" className="flex w-full flex-col items-center justify-center gap-1">
+            <MdVisibilityOff size={ICON.standard} aria-hidden="true" />
+            <span className="text-label-l text-on-surface">剧透</span>
+            <span className="card-spoiler-tags line-clamp-2 max-w-full text-body-s break-words">
+              {spoilers.join('、')}
+            </span>
+            <span className="card-spoiler-hint text-label-m">点按显示</span>
           </span>
-          <span className="card-spoiler-hint text-label-m">点按显示</span>
         </button>
       )}
     </div>

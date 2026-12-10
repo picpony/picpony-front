@@ -61,7 +61,7 @@ const BANNER_HEIGHT = 'max(220px, min(42dvh, 460px))';
  */
 export function FeaturedBannerSkeleton({ paused = false }: { paused?: boolean }) {
   return (
-    <div className="mb-6 sm:mb-8 overflow-hidden rounded-lg" aria-hidden="true">
+    <div data-sidebar-banner="" className="mb-6 sm:mb-8 overflow-hidden rounded-lg" aria-hidden="true">
       <div className="relative w-full" style={{ paddingBottom: BANNER_HEIGHT }}>
         <MediaLoadingPlaceholder size="md" paused={paused} className="rounded-lg" />
       </div>
@@ -268,7 +268,7 @@ export default function FeaturedBanner({
        corner morph is a no-op and the handoff is continuous. All layers are
        coincident, so they must move together — including the skeleton's two,
        or the placeholder stops matching what it replaces. */
-    <div className="relative mb-6 sm:mb-8">
+    <div data-sidebar-banner="" className="relative mb-6 sm:mb-8">
       <Link
         {...heroLinkProps}
         ref={linkRef}
@@ -287,7 +287,7 @@ export default function FeaturedBanner({
           className="relative w-full overflow-hidden rounded-lg bg-surface-container-high"
           style={{ paddingBottom: BANNER_HEIGHT }}
         >
-          <div className="absolute inset-0">
+          <div data-sidebar-banner-media="" className="absolute inset-0">
             {isVideo ? (
               usePosterOnly && posterRawUrl ? (
                 <FadeInImage
@@ -402,7 +402,7 @@ export default function FeaturedBanner({
               ].join(', '),
             }}
           />
-          <div className="absolute bottom-0 left-0 right-0 p-4 sm:p-6 md:p-8">
+          <div data-sidebar-banner-content="" className="absolute bottom-0 left-0 right-0 p-4 sm:p-6 md:p-8">
             <Badge
               size="md"
               data-featured-badge=""
@@ -496,7 +496,7 @@ export default function FeaturedBanner({
  */
 function FeaturedFailure({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="mb-6 sm:mb-8 overflow-hidden rounded-lg">
+    <div data-sidebar-banner="" className="mb-6 sm:mb-8 overflow-hidden rounded-lg">
       <div className="relative w-full" style={{ paddingBottom: BANNER_HEIGHT }}>
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-surface-container-high px-6 text-center text-on-surface-variant">
           <MdBrokenImage size={ICON.large} aria-hidden="true" />

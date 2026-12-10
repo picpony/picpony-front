@@ -16,14 +16,30 @@ POSE = """() => {
   const side = document.querySelector('#app-sidebar'), box = side.getBoundingClientRect();
   const host = document.querySelector('[data-image-detail-host]').getBoundingClientRect();
   const page = document.querySelector('.app-scroller');
-  const card = page.querySelector('[data-masonry-id]')?.getBoundingClientRect();
+  const visual = page.querySelector('[data-image-detail-background-visual]');
+  const cardEl = page.querySelector('[data-masonry-id]');
+  const card = cardEl?.getBoundingClientRect();
+  const scoreEl = cardEl?.querySelector('[data-card-badge="bottom-left"]');
+  const score = scoreEl?.getBoundingClientRect();
+  const bannerEl = page.querySelector('[data-sidebar-banner]');
+  const bannerRect = bannerEl?.getBoundingClientRect();
+  const bannerBadge = bannerEl?.querySelector('[data-featured-badge]')?.getBoundingClientRect();
+  const tabBtn = page.querySelector('[data-sidebar-clip] [role="tab"]')?.getBoundingClientRect();
   const label = side.querySelector('.sidebar-row .sidebar-label');
   const search = side.querySelector('.sidebar-row[href="/search"]');
   const upload = side.querySelector('.sidebar-row[href="/upload"]');
   return {width: box.width, right: box.right, page: host.left,
     contentWidth: page.getBoundingClientRect().width, heldWidth: page.style.minWidth,
-    layoutWidth: page.querySelector('[data-image-detail-background-visual]').getBoundingClientRect().width,
+    layoutWidth: visual.getBoundingClientRect().width,
+    visualContain: getComputedStyle(visual).contain,
+    banner: bannerRect ? {left: bannerRect.left - host.left, width: bannerRect.width} : null,
+    bannerBadgeWidth: bannerBadge ? bannerBadge.width : null,
+    tabWidth: tabBtn ? tabBtn.width : null,
     card: card ? {left: card.left - host.left, top: card.top, width: card.width, height: card.height} : null,
+    cardBadge: card && score ? {
+      width: score.width, height: score.height,
+      insetLeft: score.left - card.left, insetBottom: card.bottom - score.bottom,
+    } : null,
     mode: side.dataset.sidebarMode, inert: side.inert,
     seamRadii: upload ? [parseFloat(getComputedStyle(search).borderBottomLeftRadius),
                          parseFloat(getComputedStyle(upload).borderTopLeftRadius)] : [],
@@ -431,6 +447,25 @@ def cycle(page, target, animated=True):
         wider = max(before['contentWidth'], after['contentWidth'])
         assert all(abs(f['contentWidth'] - wider) < 1 for f in moving), moving
         assert all(abs(f['layoutWidth'] - after['layoutWidth']) < 1 for f in moving), moving
+        assert all(f['visualContain'] == 'layout style' for f in moving), moving
+        assert after['visualContain'] in ('content', 'layout paint style'), after
+        if before['banner'] and after['banner']:
+            low, high = sorted([before['banner']['width'], after['banner']['width']])
+            if high - low > 2:
+                assert any(low + 0.5 < f['banner']['width'] < high - 0.5 for f in moving), moving
+                assert all(
+                    abs(
+                        (f['banner']['width'] - before['banner']['width'])
+                        / (after['banner']['width'] - before['banner']['width'])
+                        - (f['page'] - before['page']) / (after['page'] - before['page'])
+                    )
+                    < 0.05
+                    for f in moving
+                ), moving
+            if before['bannerBadgeWidth'] is not None:
+                assert all(abs(f['bannerBadgeWidth'] - before['bannerBadgeWidth']) < 0.6 for f in moving), moving
+        if before['tabWidth'] is not None:
+            assert all(abs(f['tabWidth'] - before['tabWidth']) < 0.6 for f in moving), moving
         if before['card'] and after['card']:
             low, high = sorted([before['card']['width'], after['card']['width']])
             if high - low > 2:
@@ -445,6 +480,14 @@ def cycle(page, target, animated=True):
                 ), moving
                 ratio = before['card']['width'] / before['card']['height']
                 assert all(abs(f['card']['width'] / f['card']['height'] - ratio) < 0.01 for f in moving), moving
+                if before['cardBadge'] is not None:
+                    assert all(
+                        abs(f['cardBadge']['width'] - before['cardBadge']['width']) < 0.6
+                        and abs(f['cardBadge']['height'] - before['cardBadge']['height']) < 0.6
+                        and abs(f['cardBadge']['insetLeft'] - before['cardBadge']['insetLeft']) < 0.8
+                        and abs(f['cardBadge']['insetBottom'] - before['cardBadge']['insetBottom']) < 0.8
+                        for f in moving
+                    ), moving
             low, high = sorted([before['card']['left'], after['card']['left']])
             if high - low > 2:
                 assert any(low + 0.5 < f['card']['left'] < high - 0.5 for f in moving), moving

@@ -333,7 +333,10 @@ function ImageCardVideoInner({ src, poster, onGiveUp }: ImageCardVideoProps) {
           visualReady && !hoverPlaying ? 'opacity-100' : 'opacity-0'
         }`}
       >
-        <span className="card-video-play flex size-10 items-center justify-center rounded-full bg-media-plate text-on-media">
+        <span
+          data-card-badge="center"
+          className="card-video-play flex size-10 items-center justify-center rounded-full bg-media-plate text-on-media"
+        >
           <MdPlayArrow size={ICON.standard} />
         </span>
       </span>

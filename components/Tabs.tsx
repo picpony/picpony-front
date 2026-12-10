@@ -536,7 +536,7 @@ export default function Tabs<T extends string = string>({
        so the 2dp indicator (bottom of the row) is drawn *on* the divider, covering it
        under the selected tab — `TabRow`'s arrangement. It sat 1px above the rule, a
        pink bar with a grey hairline under it. */
-    <div className={cn('border-outline-variant border-b', className)}>
+    <div data-sidebar-clip="" className={cn('border-outline-variant border-b', className)}>
       <div
         ref={containerRef}
         role="tablist"

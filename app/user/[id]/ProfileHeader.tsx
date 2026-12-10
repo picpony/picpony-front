@@ -51,26 +51,38 @@ const BANNER_BOX = 'aspect-[3/1] sm:aspect-[4/1] max-h-80 rounded-2xl sm:rounded
 function Banner({ profile }: { profile: ProfileUser | undefined }) {
   if (!profile) {
     return (
-      <div aria-hidden="true" className={`relative w-full overflow-hidden bg-surface-container-high ${BANNER_BOX}`}>
+      <div
+        data-sidebar-banner=""
+        aria-hidden="true"
+        className={`relative w-full overflow-hidden bg-surface-container-high ${BANNER_BOX}`}
+      >
         <MediaLoadingPlaceholder variant="contained" size="md" />
       </div>
     );
   }
   const src = profile.banner ? getAssetUrl(profile.banner) : '';
   if (!src)
-    return <div aria-hidden="true" className="h-24 w-full rounded-2xl bg-primary-container sm:h-32 sm:rounded-3xl" />;
-  return (
-    <div className={`relative w-full overflow-hidden bg-surface-container-high ${BANNER_BOX}`}>
-      <FadeInImage
-        src={src}
-        alt={`${profile.username} 的主页横幅`}
-        fill
-        /* The detail column is 1024px at most; `fill` alone resolved to `100vw`. */
-        sizes={MEDIA_SIZES.profileBanner}
-        eager
-        fetchPriority="high"
-        className="object-cover"
+    return (
+      <div
+        data-sidebar-banner=""
+        aria-hidden="true"
+        className="h-24 w-full rounded-2xl bg-primary-container sm:h-32 sm:rounded-3xl"
       />
+    );
+  return (
+    <div data-sidebar-banner="" className={`relative w-full overflow-hidden bg-surface-container-high ${BANNER_BOX}`}>
+      <div data-sidebar-banner-media="" className="absolute inset-0">
+        <FadeInImage
+          src={src}
+          alt={`${profile.username} 的主页横幅`}
+          fill
+          /* The detail column is 1024px at most; `fill` alone resolved to `100vw`. */
+          sizes={MEDIA_SIZES.profileBanner}
+          eager
+          fetchPriority="high"
+          className="object-cover"
+        />
+      </div>
     </div>
   );
 }

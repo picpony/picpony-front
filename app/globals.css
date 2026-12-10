@@ -3070,6 +3070,15 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
   transform-origin: center top;
 }
 
+/* During docked sidebar resize, `useSidebarResize` holds `#app-main` at the wider window width
+   and reflows `[data-image-detail-background-visual]` once at the destination width while visible
+   blocks glide across the held window. Paint containment on the narrower visual wrapper sliced
+   right-edge content off on frame 0 when expanding the sidebar; `<section data-image-detail-host>`
+   already clips to the moving bounds via `overflow: hidden`. */
+#app-main[data-sidebar-resizing] > [data-image-detail-background-visual] {
+  contain: layout style;
+}
+
 /*
  * Each anchor lives in its native scroll coordinate system, positioned at the scroll origin
  * captured by the controller, so normal and inertial scrolling move the flyer with its

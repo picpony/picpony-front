@@ -941,6 +941,7 @@ const CardSelection = memo(function CardSelection({
       <span
         aria-hidden="true"
         data-selection-disc={ticked ? 'checked' : undefined}
+        data-card-badge="top-left"
         className={cn(
           'absolute top-2 left-2 flex size-6 items-center justify-center rounded-full border-2',
           /* Arriving (selection mode on), the box grows on FastSpatial like `Radio`'s dot; its

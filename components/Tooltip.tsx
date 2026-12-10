@@ -239,11 +239,17 @@ export interface OptionalTooltipSlot {
 }
 
 const EMPTY_ANCHOR_PROPS: TooltipAnchorProps = {};
-const EMPTY_OPTIONAL_SLOT: OptionalTooltipSlot = { anchorRef: null, anchorProps: EMPTY_ANCHOR_PROPS };
+
+type ExternalTooltipTarget = HTMLElement | RefObject<HTMLElement | null> | null;
+
+function resolveExternalTarget(target?: ExternalTooltipTarget): HTMLElement | null {
+  if (!target) return null;
+  return 'current' in target ? target.current : target;
+}
 
 export function useTooltip(
   label?: string,
-  externalTarget?: HTMLElement | null,
+  externalTarget?: ExternalTooltipTarget,
 ): {
   anchorRef: RefObject<HTMLElement | null>;
   anchorProps: TooltipAnchorProps;
@@ -254,7 +260,7 @@ export function useTooltip(
   const [state, setState] = useState<{
     open: boolean;
     label: string | undefined;
-    target: HTMLElement | null | undefined;
+    target: ExternalTooltipTarget | undefined;
   }>(() => ({ open: false, label, target: externalTarget }));
   const timers = useRef<{
     show: number | null;
@@ -415,45 +421,47 @@ export function useTooltip(
     [keepOpen, setOpen],
   );
 
-  // Third-party toolbars own their buttons. Bind the same behaviour directly
-  // instead of adding another tooltip recipe or a wrapper around their DOM.
+  // Third-party toolbars and `OptionalTooltip` own their DOM elements. Bind the same behaviour
+  // directly instead of adding another tooltip recipe or remounting the control when a label flips.
   useLayoutEffect(() => {
-    if (!externalTarget || !label) return;
-    anchorRef.current = externalTarget;
-    const hadAnchorAttr = externalTarget.hasAttribute('data-tooltip-anchor');
-    if (!hadAnchorAttr) externalTarget.setAttribute('data-tooltip-anchor', '');
-    externalTarget.addEventListener('pointerenter', showForPointer);
-    externalTarget.addEventListener('pointerleave', leaveForPointer);
-    externalTarget.addEventListener('pointerdown', onPress);
-    externalTarget.addEventListener('focus', showForFocus);
-    externalTarget.addEventListener('blur', hide);
-    externalTarget.addEventListener('contextmenu', onContextMenu);
+    const target = resolveExternalTarget(externalTarget);
+    if (!target || !label) return;
+    anchorRef.current = target;
+    const hadAnchorAttr = target.hasAttribute('data-tooltip-anchor');
+    if (!hadAnchorAttr) target.setAttribute('data-tooltip-anchor', '');
+    target.addEventListener('pointerenter', showForPointer);
+    target.addEventListener('pointerleave', leaveForPointer);
+    target.addEventListener('pointerdown', onPress);
+    target.addEventListener('focus', showForFocus);
+    target.addEventListener('blur', hide);
+    target.addEventListener('contextmenu', onContextMenu);
     return () => {
       cancel();
-      if (!hadAnchorAttr) externalTarget.removeAttribute('data-tooltip-anchor');
-      externalTarget.removeEventListener('pointerenter', showForPointer);
-      externalTarget.removeEventListener('pointerleave', leaveForPointer);
-      externalTarget.removeEventListener('pointerdown', onPress);
-      externalTarget.removeEventListener('focus', showForFocus);
-      externalTarget.removeEventListener('blur', hide);
-      externalTarget.removeEventListener('contextmenu', onContextMenu);
-      if (anchorRef.current === externalTarget) anchorRef.current = null;
+      if (!hadAnchorAttr) target.removeAttribute('data-tooltip-anchor');
+      target.removeEventListener('pointerenter', showForPointer);
+      target.removeEventListener('pointerleave', leaveForPointer);
+      target.removeEventListener('pointerdown', onPress);
+      target.removeEventListener('focus', showForFocus);
+      target.removeEventListener('blur', hide);
+      target.removeEventListener('contextmenu', onContextMenu);
+      if (anchorRef.current === target) anchorRef.current = null;
     };
   }, [externalTarget, label, showForPointer, leaveForPointer, onPress, showForFocus, hide, cancel, onContextMenu]);
 
   useLayoutEffect(() => {
-    if (!externalTarget || !label || !open) return;
-    const ids = new Set(externalTarget.getAttribute('aria-describedby')?.split(/\s+/).filter(Boolean));
+    const target = resolveExternalTarget(externalTarget);
+    if (!target || !label || !open) return;
+    const ids = new Set(target.getAttribute('aria-describedby')?.split(/\s+/).filter(Boolean));
     ids.add(id);
-    externalTarget.setAttribute('aria-describedby', [...ids].join(' '));
+    target.setAttribute('aria-describedby', [...ids].join(' '));
     return () => {
-      const remaining = externalTarget
+      const remaining = target
         .getAttribute('aria-describedby')
         ?.split(/\s+/)
         .filter((value) => value && value !== id)
         .join(' ');
-      if (remaining) externalTarget.setAttribute('aria-describedby', remaining);
-      else externalTarget.removeAttribute('aria-describedby');
+      if (remaining) target.setAttribute('aria-describedby', remaining);
+      else target.removeAttribute('aria-describedby');
     };
   }, [externalTarget, label, open, id]);
 
@@ -512,25 +520,16 @@ export function useTooltip(
   };
 }
 
-function ActiveOptionalTooltip({
-  label,
-  children,
-}: {
-  label: string;
-  children: (slot: OptionalTooltipSlot) => ReactNode;
-}) {
-  const { anchorRef, anchorProps, tooltip } = useTooltip(label);
-  return (
-    <>
-      {children({ anchorRef, anchorProps })}
-      {tooltip}
-    </>
-  );
+function ActiveOptionalTooltip({ label, targetRef }: { label: string; targetRef: RefObject<HTMLElement | null> }) {
+  const { tooltip } = useTooltip(label, targetRef);
+  return tooltip;
 }
 
 /**
- * Zero-hook optional tooltip wrapper: when `label` is `undefined`, renders `children` directly
- * without calling `useTooltip` (0 hooks instead of 18+).
+ * Low-overhead optional tooltip wrapper: keeps the anchor subtree at a single stable tree
+ * position so toggling `label` (e.g. sidebar expanded ↔ icon rail) never remounts `<Link>` rows,
+ * drops `useLinkStatus()` pending indicators, or interrupts CSS row transitions, while mounting
+ * `useTooltip` only when `label` is set.
  */
 export function OptionalTooltip({
   label,
@@ -539,8 +538,13 @@ export function OptionalTooltip({
   label?: string;
   children: (slot: OptionalTooltipSlot) => ReactNode;
 }) {
-  if (!label) return <>{children(EMPTY_OPTIONAL_SLOT)}</>;
-  return <ActiveOptionalTooltip label={label}>{children}</ActiveOptionalTooltip>;
+  const anchorRef = useRef<HTMLElement | null>(null);
+  return (
+    <>
+      {children({ anchorRef, anchorProps: EMPTY_ANCHOR_PROPS })}
+      {label ? <ActiveOptionalTooltip label={label} targetRef={anchorRef} /> : null}
+    </>
+  );
 }
 
 export default Tooltip;
