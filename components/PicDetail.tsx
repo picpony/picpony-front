@@ -498,23 +498,25 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     onError: (error) => showToast(apiErrorMessage(error), 'error'),
   });
   if (imageId !== routeImageId && steppedForRoute !== routeImageId) setSteppedForRoute(routeImageId);
-  /** The two arrows' glyphs, and the arrow whose spinner is up. The nudge waits for that spinner
-     to leave and the button to give its icon back, so a press that had to read the next page nudges
-     when the read is done, and a press whose page was already in hand — no spinner, nothing to wait
-     for — nudges nothing. */
+  /** The two arrows' glyphs, and the arrow whose press is still turning the page. The nudge waits
+     for that page to be on screen: a press that had to read the next page is done reading by then
+     and the arrow has its icon back from the spinner, and a press whose page was already in hand
+     still nudges. A press the detail refused never reaches a swap, so it nudges nothing. */
   const previousGlyph = useRef<StepGlyphHandle>(null);
   const nextGlyph = useRef<StepGlyphHandle>(null);
-  const busyArrow = useRef<StepDirection | null>(null);
+  const steppedBy = useRef<StepDirection | null>(null);
+  const stepFromArrow = (direction: StepDirection) => {
+    steppedBy.current = direction;
+    void stepTo(direction).then((started) => {
+      if (!started) steppedBy.current = null;
+    });
+  };
   useEffect(() => {
-    if (stepLoading !== null) {
-      busyArrow.current = stepLoading;
-      return;
-    }
-    const direction = busyArrow.current;
+    const direction = steppedBy.current;
     if (direction === null) return;
-    busyArrow.current = null;
+    steppedBy.current = null;
     (direction === -1 ? previousGlyph.current : nextGlyph.current)?.strike();
-  }, [stepLoading]);
+  }, [imageId]);
   /* The session id alone: every other runtime field changes several times per flight and on
      every step, and this is the largest tree on screen — subscribed to the whole runtime, it
      re-rendered at the press of every 上一张 / 下一张, in the frame the step starts. */
@@ -1389,7 +1391,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
               aria-label="上一张"
               disabled={stepNeighbours.previous === null && !stepNeighbours.canLoadPrevious}
               loading={stepLoading === -1}
-              onClick={() => stepTo(-1)}
+              onClick={() => stepFromArrow(-1)}
             />
             <IconButton
               variant="quiet"
@@ -1399,7 +1401,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
               aria-label="下一张"
               disabled={stepNeighbours.next === null && !stepNeighbours.canLoadNext}
               loading={stepLoading === 1}
-              onClick={() => stepTo(1)}
+              onClick={() => stepFromArrow(1)}
             />
           </div>
         )}
@@ -1482,12 +1484,12 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
             </Button>
           )}
           {stepActions && canPrevious && (
-            <Button variant="tonal" loading={stepLoading === -1} onClick={() => stepTo(-1)}>
+            <Button variant="tonal" loading={stepLoading === -1} onClick={() => void stepTo(-1)}>
               上一张
             </Button>
           )}
           {stepActions && canNext && (
-            <Button variant="tonal" loading={stepLoading === 1} onClick={() => stepTo(1)}>
+            <Button variant="tonal" loading={stepLoading === 1} onClick={() => void stepTo(1)}>
               下一张
             </Button>
           )}
