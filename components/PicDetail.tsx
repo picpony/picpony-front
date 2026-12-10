@@ -294,25 +294,43 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       cancelled = true;
     };
   }, [imageId, routeImageId, steppedForRoute]);
-  /** The two arrows' glyphs, and the arrow whose press is still turning the page. The nudge waits
-     for that page to be on screen: a press that had to read the next page is done reading by then
-     and the arrow has its icon back from the spinner, and a press whose page was already in hand
-     still nudges. A press the detail refused never reaches a swap, so it nudges nothing. */
+  /** The two arrows' glyphs, and any strike waiting for a page-boundary spinner to hand its glyph
+     back. An accepted press whose neighbour is already in hand strikes immediately in the click
+     turn (alongside `playStepExit`, rather than waiting for `imageId` to commit); a press that had
+     to load the next page strikes on the commit that replaces the spinner with the arrow; a
+     refused press or failed load nudges nothing. */
   const previousGlyph = useRef<StepGlyphHandle>(null);
   const nextGlyph = useRef<StepGlyphHandle>(null);
-  const steppedBy = useRef<StepDirection | null>(null);
+  const pendingArrowStrike = useRef<StepDirection | null>(null);
+  const stepLoadingRef = useRef<StepDirection | null>(stepLoading);
+  const strikeArrow = (direction: StepDirection) => {
+    const handle = direction === -1 ? previousGlyph.current : nextGlyph.current;
+    if (handle) {
+      pendingArrowStrike.current = null;
+      handle.strike();
+      return;
+    }
+    if (stepLoadingRef.current === direction) {
+      pendingArrowStrike.current = direction;
+    }
+  };
   const stepFromArrow = (direction: StepDirection) => {
-    steppedBy.current = direction;
     void stepTo(direction).then((started) => {
-      if (!started) steppedBy.current = null;
+      if (started) {
+        strikeArrow(direction);
+      } else if (pendingArrowStrike.current === direction) {
+        pendingArrowStrike.current = null;
+      }
     });
   };
-  useEffect(() => {
-    const direction = steppedBy.current;
+  useLayoutEffect(() => {
+    stepLoadingRef.current = stepLoading;
+    if (stepLoading !== null) return;
+    const direction = pendingArrowStrike.current;
     if (direction === null) return;
-    steppedBy.current = null;
+    pendingArrowStrike.current = null;
     (direction === -1 ? previousGlyph.current : nextGlyph.current)?.strike();
-  }, [imageId]);
+  }, [stepLoading]);
   /* Latch the last opening session id alone: `closing.flight`, `reversing`, `detail-idle` and
      `gallery-idle` never produce a new origin snapshot for a mounted detail, so skipping those
      publishes avoids synchronously re-rendering this tree on Close Frame 1 and on settle. */

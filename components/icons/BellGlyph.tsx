@@ -12,6 +12,7 @@ import {
 } from '@/lib/spring';
 import { clamp01, cn } from '@/lib/utils';
 import { SvgIcon, type IconProps } from './SvgIcon';
+import { strikeSpeed, swingAt } from './impulseSpring';
 import { useGlyphTrigger } from './rowGlyph';
 import { useSolidStyle } from './useSolidStyle';
 
@@ -40,29 +41,6 @@ const SWING = { bell: 12, clapper: 24 };
 /** Where the fill starts — the upper inside of the bell — and how far it has to reach to take in
  *  the whole silhouette from there. */
 const FILL = { x: 12, y: 9, radius: 15 };
-
-/** The launch speed a strike from rest needs for its first swing to reach `degrees`. */
-function strikeSpeed(spec: SpringSpec, degrees: number) {
-  const omega = Math.sqrt(spec.stiffness);
-  // Critically damped: v·t·e^(−ωt) crests at t = 1/ω, one e-th of the way up.
-  if (spec.damping >= 1) return degrees * omega * Math.E;
-  const decay = spec.damping * omega;
-  const damped = omega * Math.sqrt(1 - spec.damping * spec.damping);
-  const crest = Math.atan(damped / decay) / damped;
-  return (degrees * damped) / (Math.exp(-decay * crest) * Math.sin(damped * crest));
-}
-
-/** The oscillator `seconds` after a strike that left it at `from` degrees moving at `launch`. */
-function swingAt(spec: SpringSpec, from: number, launch: number, seconds: number) {
-  const omega = Math.sqrt(spec.stiffness);
-  if (spec.damping >= 1) return Math.exp(-omega * seconds) * (from + (launch + omega * from) * seconds);
-  const decay = spec.damping * omega;
-  const damped = omega * Math.sqrt(1 - spec.damping * spec.damping);
-  return (
-    Math.exp(-decay * seconds) *
-    (from * Math.cos(damped * seconds) + ((launch + decay * from) / damped) * Math.sin(damped * seconds))
-  );
-}
 
 /**
  * The message bell, in the app bar and in the drawer's 消息 row. A click strikes it: the bell and

@@ -1,44 +1,65 @@
 'use client';
 
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
-import { glyphMotion, scaledMs } from '@/lib/appearance';
-import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
-import { shapeFor } from '@/lib/springTiming';
-import { clamp01 } from '@/lib/utils';
+import { glyphMotion, motionScale } from '@/lib/appearance';
+import { SETTLE_THRESHOLD, SPRINGS } from '@/lib/spring';
+import { impulseSettle, strikeSpeed, swingAt } from './impulseSpring';
 import { SvgIcon, type IconProps } from './SvgIcon';
 
-/** How far the glyph is shoved, in units of the 24 box: enough for the eye to catch the jump and
- *  small enough that the arrow never leaves its own button. */
+/** How far a single strike from rest nudges the glyph, in units of the 24×24 box: enough for the
+ *  eye to catch cleanly while keeping chevrons and first/last-page bars well inside their frame. */
 const NUDGE = 3;
+
+/** Soft displacement ceiling for rapid consecutive strikes so repeated clicks stay responsive
+ *  without pushing the glyph past its 24×24 box. */
+const MAX_NUDGE = 4.5;
+
+/** Half a 60 Hz frame, in ms: when a click lands inside the current frame after vsync, the first
+ *  `rAF` callback receives a timestamp earlier than `performance.now()`. Leading a fresh launch
+ *  from rest by this amount ensures the very first painted frame already shows smooth movement
+ *  instead of holding at `0` for an extra frame. */
+const FIRST_FRAME_LEAD_MS = 8;
+
+const STEP_SPRING = SPRINGS.fastSpatial;
+const BASE_LAUNCH = strikeSpeed(STEP_SPRING, NUDGE);
 
 /** What the control that owns the glyph asks of it. */
 export interface StepGlyphHandle {
-  /** Play the nudge now. The control calls this from its own press; the glyph does not listen
-   *  for the press itself. */
+  /** Play the directional impulse now. The control calls this when its press activates; the glyph
+   *  does not attach its own click listener. */
   strike: () => void;
 }
 
 /**
- * A paging glyph — 上一张 / 下一张, 第一页 / 上一页 / 下一页 / 最后一页 — as the arrow that is shoved and
- * glides home.
+ * A paging glyph — 上一张 / 下一张, 第一页 / 上一页 / 下一页 / 最后一页 — mounted on `fastSpatial`.
  *
- * `strike` jumps the glyph `NUDGE` units the way it points, in the frame it is asked and with no
- * clock of its own, and then lets it travel back to rest on `slowSpatial`: the jump is instant and
- * the return is the slow half, so a press reads as the arrow having pushed the page away. A strike
- * landing mid-return jumps again from rest. 减弱 and 关闭 play nothing.
+ * `strike` delivers an immediate velocity impulse in `direction` rather than teleporting the icon:
+ * the glyph launches at peak velocity from its current pose (so Frame 1 already reads as movement),
+ * crests smoothly at `NUDGE`, and springs back to rest on `fastSpatial`. A strike landing
+ * mid-gesture continues from the last painted pose with headroom-bounded impulse, so rapid clicks
+ * never snap or clip. 减弱 and 关闭 play nothing.
  */
 export const StepGlyph = forwardRef<StepGlyphHandle, IconProps & { d: string; direction: -1 | 1 }>(function StepGlyph(
   { d, direction, ...props },
   ref,
 ) {
   const glyph = useRef<SVGGElement>(null);
-  const strikeRef = useRef<() => void>(() => {});
-  /* A strike asked for while this glyph's effects were still being mounted. React's dev
-       double-invoke of a fresh mount cancels the frame such a strike scheduled, so the mount that
-       follows it starts the gesture instead. */
+  const strikeRef = useRef<(() => void) | null>(null);
+  /* A strike asked for before this glyph's effect finished mounting (for example on the commit
+     where a loading spinner hands the arrow back) or during React dev's double-invoke of a fresh
+     mount. Cleared once a frame ticks or motion is gated off. */
   const wanted = useRef(false);
 
-  useImperativeHandle(ref, () => ({ strike: () => strikeRef.current() }), []);
+  useImperativeHandle(
+    ref,
+    () => ({
+      strike: () => {
+        wanted.current = true;
+        strikeRef.current?.();
+      },
+    }),
+    [],
+  );
 
   useEffect(() => {
     const node = glyph.current;
@@ -46,51 +67,65 @@ export const StepGlyph = forwardRef<StepGlyphHandle, IconProps & { d: string; di
 
     let frame = 0;
     let struckAt = 0;
-    let returnMs = 0;
-    let ease: (progress: number) => number = (progress) => progress;
-
-    const write = (offset: number) => {
-      node.setAttribute('transform', `translate(${offset.toFixed(3)} 0)`);
-    };
+    let scale = 1;
+    let settle = 0;
+    let from = 0;
+    let launch = 0;
+    let needsFirstFrameLead = false;
+    /* Last offset written on screen, so a rapid re-strike continues smoothly from it. */
+    let pose = 0;
 
     const tick = (now: number) => {
       frame = 0;
-      const elapsed = now - struckAt;
-      if (elapsed < returnMs) {
-        write(direction * NUDGE * (1 - ease(clamp01(elapsed / returnMs))));
+      wanted.current = false;
+      if (needsFirstFrameLead) {
+        needsFirstFrameLead = false;
+        if (now - struckAt < FIRST_FRAME_LEAD_MS) {
+          struckAt = now - FIRST_FRAME_LEAD_MS;
+        }
+      }
+      const seconds = Math.max(0, (now - struckAt) / (1000 * scale));
+      if (seconds < settle) {
+        pose = swingAt(STEP_SPRING, from, launch, seconds);
+        node.setAttribute('transform', `translate(${pose.toFixed(3)} 0)`);
         frame = requestAnimationFrame(tick);
         return;
       }
       /* The arrow is back where the markup draws it: hand it back. */
+      pose = 0;
       node.removeAttribute('transform');
     };
 
     const start = () => {
       // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (!glyphMotion()) return;
-      ease = springEase(SHAPE_SPEC[shapeFor('slowSpatial', 'feedback')]);
-      returnMs = scaledMs(SPRING_MS.slowSpatial, 'feedback');
+      if (!glyphMotion()) {
+        wanted.current = false;
+        return;
+      }
+      const nextScale = motionScale('feedback');
+      if (nextScale <= 0) {
+        wanted.current = false;
+        return;
+      }
+      scale = nextScale;
+      from = frame ? pose : 0;
+      needsFirstFrameLead = from === 0;
+      const headroom = Math.max(0, 1 - Math.max(0, from * direction) / MAX_NUDGE);
+      launch = direction * BASE_LAUNCH * headroom;
+      settle = impulseSettle(STEP_SPRING, from, launch, NUDGE * SETTLE_THRESHOLD);
       struckAt = performance.now();
-      /* The jump is the gesture's first frame, not a move with a clock of its own. */
-      write(direction * NUDGE);
       if (!frame) frame = requestAnimationFrame(tick);
     };
 
-    const strike = () => {
-      wanted.current = true;
-      start();
-    };
-
-    strikeRef.current = strike;
-    if (wanted.current) {
-      wanted.current = false;
-      start();
-    }
+    strikeRef.current = start;
+    if (wanted.current) start();
     return () => {
+      strikeRef.current = null;
       if (frame) {
         cancelAnimationFrame(frame);
         frame = 0;
       }
+      node.removeAttribute('transform');
     };
   }, [direction]);
 
