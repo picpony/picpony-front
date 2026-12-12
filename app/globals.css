@@ -7095,6 +7095,11 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-ambient='off'])
  * `.newyear-only` is the kinetic glyph accent gate: `SchemeGlyph`'s dark-mode star throws four
  * firework sparks along its diagonals, riding the glyph's own gesture in the glyph's own ink, so
  * they carry no motion and no colour of their own.
+ *
+ * Site footer: the 回纹 unit as a 四方连续 fill over the whole block — a square spiral repeated on a
+ * 30×36 cell, in the theme's own `primary-ink`, permanently resident with no motion. It is painted
+ * above the footer's own surface and below its content, so the block keeps its height and its text
+ * keeps its ink.
  * --------------------------------------------------------------------------- */
 .newyear-bar-fireworks {
   display: none;
@@ -7144,9 +7149,43 @@ html[data-palette='newyear']:not([data-festive='off']) .newyear-only {
   display: revert;
 }
 
+/* The footer's `position` and stacking context are established only while the fill is
+ * painted, so no other theme's footer geometry changes. The fill itself sits at `z-index: -1`:
+ * above the footer's own surface, below its content. */
+html[data-palette='newyear']:not([data-festive='off']) .site-footer {
+  position: relative;
+  isolation: isolate;
+}
+
+/* The 回纹 unit as a 四方连续 tile: a 24×30 square spiral on a 30×36 cell, so the repeat leaves
+ * a stroke-width of air to the right of and below every unit and never shows a seam. The phase is
+ * shifted by half a cell so the field is cropped mid-motif on every edge: no unit sits whole in
+ * the footer's top-left, so the texture reads as continuing past the block instead of beginning
+ * there. */
+html[data-palette='newyear']:not([data-festive='off']) .site-footer::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--md-sys-color-primary-ink);
+  opacity: 0.04;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2030%2036'%3E%3Cpath%20fill='%23000'%20d='M0%200H24V6H0ZM0%200H6V30H0ZM0%2024H24V30H0ZM18%206H24V18H18ZM12%2012H24V18H12Z'/%3E%3C/svg%3E")
+    repeat -15px -18px / 30px 36px;
+  mask: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2030%2036'%3E%3Cpath%20fill='%23000'%20d='M0%200H24V6H0ZM0%200H6V30H0ZM0%2024H24V30H0ZM18%206H24V18H18ZM12%2012H24V18H12Z'/%3E%3C/svg%3E")
+    repeat -15px -18px / 30px 36px;
+}
+
+/* The deep surface already carries more contrast than the light one, so the fill steps down to
+ * keep the same whisper from the dark footer. */
+html.dark[data-palette='newyear']:not([data-festive='off']) .site-footer::before {
+  opacity: 0.02;
+}
+
 @media (forced-colors: active) {
   .newyear-bar-fireworks,
-  .newyear-only {
+  .newyear-only,
+  html[data-palette='newyear']:not([data-festive='off']) .site-footer::before {
     display: none !important;
   }
 }
