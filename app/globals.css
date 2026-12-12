@@ -7086,10 +7086,11 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-ambient='off'])
 /* ---------------------------------------------------------------------------
  * New Year limited-edition theme (`newyear` / 新年)
  *
- * App-bar fireworks on the header's left: three flat burst silhouettes in the bar's own
- * `on-primary-variant` ink, permanently resident with no motion — the same treatment as the
- * Christmas bar filigree. Gated on
- * `html[data-palette='newyear']:not([data-festive='off'])` and hidden under
+ * App-bar ornaments on the header's edges: two flat firework bursts on the left and two
+ * hanging firecracker strings on the right, all in the bar's own `on-primary-variant` ink,
+ * permanently resident with no motion — the same treatment as the Christmas bar filigree. The
+ * strings only appear from 40rem up, where the bar's trailing padding reserves their room. Gated
+ * on `html[data-palette='newyear']:not([data-festive='off'])` and hidden under
  * `forced-colors: active`.
  *
  * `.newyear-only` is the kinetic glyph accent gate: `SchemeGlyph`'s dark-mode star throws four
@@ -7141,6 +7142,31 @@ html[data-palette='newyear']:not([data-festive='off']) .newyear-bar-fireworks {
   }
 }
 
+.newyear-bar-firecrackers {
+  display: none;
+}
+
+html[data-palette='newyear']:not([data-festive='off']) .newyear-bar-firecrackers {
+  display: block;
+  width: 6.5rem;
+  color: var(--md-sys-color-on-primary-variant);
+}
+
+.newyear-bar-firecracker {
+  display: block;
+  width: 100%;
+  height: auto;
+  opacity: 0.17;
+}
+
+/* The bar reserves trailing air only from 40rem up; below it the strings would sit on the
+ * controls. */
+@media (max-width: 40rem) {
+  html[data-palette='newyear']:not([data-festive='off']) .newyear-bar-firecrackers {
+    display: none;
+  }
+}
+
 .newyear-only {
   display: none;
 }
@@ -7184,6 +7210,7 @@ html.dark[data-palette='newyear']:not([data-festive='off']) .site-footer::before
 
 @media (forced-colors: active) {
   .newyear-bar-fireworks,
+  .newyear-bar-firecrackers,
   .newyear-only,
   html[data-palette='newyear']:not([data-festive='off']) .site-footer::before {
     display: none !important;
