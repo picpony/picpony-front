@@ -7093,10 +7093,6 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-ambient='off'])
  * on `html[data-palette='newyear']:not([data-festive='off'])` and hidden under
  * `forced-colors: active`.
  *
- * `.newyear-only` is the kinetic glyph accent gate: `SchemeGlyph`'s dark-mode star throws four
- * firework sparks along its diagonals, riding the glyph's own gesture in the glyph's own ink, so
- * they carry no motion and no colour of their own.
- *
  * Site footer: the 回纹 unit as a 四方连续 fill over the whole block — a square spiral repeated on a
  * 30×36 cell, in the theme's own `primary-ink`, permanently resident with no motion. It is painted
  * above the footer's own surface and below its content, so the block keeps its height and its text
@@ -7167,14 +7163,6 @@ html[data-palette='newyear']:not([data-festive='off']) .newyear-bar-firecrackers
   }
 }
 
-.newyear-only {
-  display: none;
-}
-
-html[data-palette='newyear']:not([data-festive='off']) .newyear-only {
-  display: revert;
-}
-
 /* The footer's `position` and stacking context are established only while the fill is
  * painted, so no other theme's footer geometry changes. The fill itself sits at `z-index: -1`:
  * above the footer's own surface, below its content. */
@@ -7211,7 +7199,6 @@ html.dark[data-palette='newyear']:not([data-festive='off']) .site-footer::before
 @media (forced-colors: active) {
   .newyear-bar-fireworks,
   .newyear-bar-firecrackers,
-  .newyear-only,
   html[data-palette='newyear']:not([data-festive='off']) .site-footer::before {
     display: none !important;
   }
