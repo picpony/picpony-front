@@ -7091,6 +7091,10 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-ambient='off'])
  * Christmas bar filigree. Gated on
  * `html[data-palette='newyear']:not([data-festive='off'])` and hidden under
  * `forced-colors: active`.
+ *
+ * `.newyear-only` is the kinetic glyph accent gate: `SchemeGlyph`'s dark-mode star throws four
+ * firework sparks along its diagonals, riding the glyph's own gesture in the glyph's own ink, so
+ * they carry no motion and no colour of their own.
  * --------------------------------------------------------------------------- */
 .newyear-bar-fireworks {
   display: none;
@@ -7132,8 +7136,17 @@ html[data-palette='newyear']:not([data-festive='off']) .newyear-bar-fireworks {
   }
 }
 
+.newyear-only {
+  display: none;
+}
+
+html[data-palette='newyear']:not([data-festive='off']) .newyear-only {
+  display: revert;
+}
+
 @media (forced-colors: active) {
-  .newyear-bar-fireworks {
+  .newyear-bar-fireworks,
+  .newyear-only {
     display: none !important;
   }
 }

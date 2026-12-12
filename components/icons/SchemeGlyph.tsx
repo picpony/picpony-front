@@ -14,6 +14,11 @@ const STAR = 'M0 -3 L0.64 -0.64 L3 0 L0.64 0.64 L0 3 L-0.64 0.64 L-3 0 L-0.64 -0
 /** Diagonal four-point cross-glint layered under `.christmas-only` to form an 8-pointed Bethlehem
  *  star inside the crescent moon while riding the existing hover twinkle loop. */
 const STAR_GLINT = 'M1.55 -1.55 L0.42 0 L1.55 1.55 L0 0.42 L-1.55 1.55 L-0.42 0 L-1.55 -1.55 L0 -0.42 Z';
+/** Four firework sparks thrown off the dark glyph's star along its diagonals under the New Year
+ *  seasonal theme; hidden on every other theme via `.newyear-only` and riding the same twinkle
+ *  loop. They stand clear of the star's own points, so the burst reads as sparks rather than as
+ *  the Christmas glint's joined 8-point star. */
+const STAR_SPARKS = 'M1.2 -1.2L2.12 -2.12M-1.2 -1.2L-2.12 -2.12M1.2 1.2L2.12 2.12M-1.2 1.2L-2.12 2.12';
 
 const CENTRE = 12;
 const SUN_RADIUS = 5;
@@ -281,6 +286,14 @@ function SchemeMorph({ scheme, size }: { scheme: ColorScheme; size: number }) {
         <g ref={starPath}>
           <path d={STAR} />
           <path className="christmas-only" d={STAR_GLINT} />
+          <path
+            className="newyear-only"
+            d={STAR_SPARKS}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={0.7}
+            strokeLinecap="round"
+          />
         </g>
       </g>
     </svg>
