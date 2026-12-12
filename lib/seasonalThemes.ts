@@ -39,6 +39,11 @@ export interface SeasonalThemeDef {
   readonly defaultDaysAfter: number;
 }
 
+/**
+ * Themes with an automatic holiday window, used only when `/api/v1/bootstrap` omits
+ * `seasonal_themes`. `newyear` is deliberately absent: the backend registers it without a
+ * window and administrators open it manually.
+ */
 export const SEASONAL_THEME_DEFS: readonly SeasonalThemeDef[] = [
   {
     id: CHRISTMAS_PALETTE,

@@ -132,6 +132,7 @@ const {
   MULTI_TONES,
   CHRISTMAS_PALETTE,
   CUSTOM_PALETTE,
+  NEWYEAR_PALETTE,
   SKY_PALETTE,
   MIN_SEED_CHROMA,
   ON_PRIMARY_VARIANT_FLOOR,
@@ -314,6 +315,32 @@ const THEMES = [
       light: 74,
       dark: 160,
       from: '浅色取雪缎暖白纸面（H74），深色取静谧冬松暗绒（H160）',
+    },
+  },
+  {
+    id: NEWYEAR_PALETTE,
+    label: '新年',
+    limited: true,
+    fill: { hue: 28, tone: 40, register: 'deep' },
+    from:
+      '新年海报主红 #BF0B1A（H23.8 T40）向朱侧偏 4° 至 H28：与 error（H22）留出色相间隔，' +
+      '又与默认（H5.4）相隔 22.6°；A 的深色上沿 T40，大面积彩度封顶 C48',
+    second: {
+      hue: 348,
+      chroma: 16,
+      from:
+        '海报点睛玫红 #F32A5B（H12.6）落在 error 保护带且离主色不足 40°，' +
+        '选态取允许范围内最接近的 H348 玫红（与 error 容器保持 ΔE ≥ 7）',
+    },
+    spark: {
+      hue: 53,
+      chroma: 50,
+      from: '海报手写体金橙 #F4862D（H53 C58）压到 C50：灯笼金点缀，避开 warning 保护带并保持 ΔE ≥ 7',
+    },
+    neutral: {
+      light: 24,
+      dark: 20,
+      from: '浅色取红纸暖白（H24），深色取灯笼暗红（H20）',
     },
   },
 ];
@@ -2040,6 +2067,9 @@ ${skyEntries.join('\n')}
 
 /** The seasonal limited-edition Christmas palette. Mirrors \`CHRISTMAS_PALETTE\` in \`lib/paletteRule.ts\`. */
 export const CHRISTMAS_PALETTE = '${CHRISTMAS_PALETTE}';
+
+/** The seasonal limited-edition New Year palette. Mirrors \`NEWYEAR_PALETTE\` in \`lib/paletteRule.ts\`. */
+export const NEWYEAR_PALETTE = '${NEWYEAR_PALETTE}';
 
 /** The dynamic time-of-day palette. Mirrors \`SKY_PALETTE\` in \`lib/paletteRule.ts\`. */
 export const SKY_PALETTE = '${SKY_PALETTE}';

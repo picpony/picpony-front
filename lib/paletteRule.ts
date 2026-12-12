@@ -1019,6 +1019,9 @@ export function skyPhaseBlocksCss(
 /** The seasonal limited-edition Christmas palette's `data-palette` value. */
 export const CHRISTMAS_PALETTE = 'christmas';
 
+/** The seasonal limited-edition New Year palette's `data-palette` value. */
+export const NEWYEAR_PALETTE = 'newyear';
+
 /** The dynamic time-of-day palette's `data-palette` value. */
 export const SKY_PALETTE = 'sky';
 

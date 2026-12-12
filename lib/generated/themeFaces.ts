@@ -55,6 +55,10 @@ export const THEME_FACES: Record<BuiltInPaletteId, ThemeFace> = {
     light: { page: '#ffffff', pick: '#fedcc6', accent: '#b4516e', monoPage: '#ffffff', monoPick: '#d2e8d3' },
     dark: { page: '#0a0f0c', pick: '#5e402b', accent: '#ffb1c3', monoPage: '#0a0f0b', monoPick: '#384b3c' },
   },
+  newyear: {
+    light: { page: '#ffffff', pick: '#fcd9e9', accent: '#af5c14', monoPage: '#ffffff', monoPick: '#ffdad4' },
+    dark: { page: '#140c0c', pick: '#603b4f', accent: '#ffb786', monoPage: '#140c0b', monoPick: '#5d3f3a' },
+  },
 };
 
 export const SKY_FACES: Record<SkyPhaseId, FaceScheme> = {

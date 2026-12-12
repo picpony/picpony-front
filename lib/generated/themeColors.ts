@@ -105,6 +105,13 @@ export const PALETTES = [
     light: { primary: '#2c5c3b', onPrimary: '#ffffff' },
     dark: { primary: '#224a2f', onPrimary: '#ffffff' },
   },
+  {
+    id: 'newyear',
+    label: '新年',
+    limited: true,
+    light: { primary: '#9c4234', onPrimary: '#ffffff' },
+    dark: { primary: '#863226', onPrimary: '#ffffff' },
+  },
 ] as const satisfies readonly PaletteEntry[];
 
 export const SKY_PHASES = [
@@ -184,6 +191,9 @@ export const SKY_PHASES = [
 
 /** The seasonal limited-edition Christmas palette. Mirrors `CHRISTMAS_PALETTE` in `lib/paletteRule.ts`. */
 export const CHRISTMAS_PALETTE = 'christmas';
+
+/** The seasonal limited-edition New Year palette. Mirrors `NEWYEAR_PALETTE` in `lib/paletteRule.ts`. */
+export const NEWYEAR_PALETTE = 'newyear';
 
 /** The dynamic time-of-day palette. Mirrors `SKY_PALETTE` in `lib/paletteRule.ts`. */
 export const SKY_PALETTE = 'sky';
