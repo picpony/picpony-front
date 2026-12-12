@@ -7082,3 +7082,58 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-ambient='off'])
     background-color: CanvasText !important;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * New Year limited-edition theme (`newyear` / 新年)
+ *
+ * App-bar fireworks on the header's left: three flat burst silhouettes in the bar's own
+ * `on-primary-variant` ink, permanently resident with no motion — the same treatment as the
+ * Christmas bar filigree. Gated on
+ * `html[data-palette='newyear']:not([data-festive='off'])` and hidden under
+ * `forced-colors: active`.
+ * --------------------------------------------------------------------------- */
+.newyear-bar-fireworks {
+  display: none;
+}
+
+html[data-palette='newyear']:not([data-festive='off']) .newyear-bar-fireworks {
+  display: block;
+  width: min(14rem, 34%);
+  color: var(--md-sys-color-on-primary-variant);
+}
+
+.newyear-firework {
+  position: absolute;
+  height: auto;
+  opacity: 0.17;
+}
+
+.newyear-firework-a {
+  left: 0;
+  top: -6px;
+  width: 76px;
+}
+
+.newyear-firework-b {
+  left: 30%;
+  top: 10px;
+  width: 44px;
+}
+
+@media (max-width: 40rem) {
+  .newyear-firework-a {
+    left: 0;
+    top: 4px;
+    width: 56px;
+  }
+
+  .newyear-firework-b {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .newyear-bar-fireworks {
+    display: none !important;
+  }
+}
