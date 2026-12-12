@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent,
 import { MdClose, MdDeleteSweep, MdHistory, MdImageSearch, MdSearch, MdWarningAmber } from 'react-icons/md';
 import Button from '@/components/Button';
 import IconButton from '@/components/IconButton';
+import { SearchGlyph } from '@/components/icons/SearchGlyph';
 import { Input } from '@/components/Input';
 import Popover, { estimateMenuHeight, suggestionRow } from '@/components/Popover';
 import type { TagSuggestion } from '@/lib/api/semantic';
@@ -277,7 +278,9 @@ export default function SearchField({
                 icon={<MdImageSearch />}
                 className={value ? 'max-sm:hidden' : undefined}
               />
-              <Button type="submit" variant="filled" icon={<MdSearch />} responsiveLabel>
+              {/* The submit takes the app bar's own search glyph, so a press lifts the magnifier
+                  and crosses the glint exactly as the header's 搜索 does. */}
+              <Button type="submit" variant="filled" icon={<SearchGlyph />} responsiveLabel>
                 搜索
               </Button>
             </>

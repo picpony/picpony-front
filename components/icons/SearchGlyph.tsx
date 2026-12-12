@@ -32,7 +32,7 @@ const GLINT = 'var(--md-sys-color-logo-keyline)';
 const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
 
 /**
- * The search glyph, in the app bar and in the drawer's 搜索 row. A click lifts the magnifier: it
+ * The search glyph, in the app bar, in the drawer's 搜索 row and on /search's submit button. A click lifts the magnifier: it
  * turns about the end of its handle, so the lens rises as if a hand raised it to look, and then
  * settles back — two moves on `fastSpatial`, the second starting just before the first has settled
  * so the gesture reads as one. A glint crosses the lens while it is up. In the drawer's row the
