@@ -228,6 +228,42 @@ function NewYearFireworks() {
   );
 }
 
+/**
+ * Two simple firecracker strings hanging from the bar's trailing edge: one central cord with
+ * crackers strung on both sides at each node, plus a small tassel; one string shorter than the
+ * other. Static, in the bar's own ink, like the fireworks opposite.
+ */
+function NewYearFirecrackers() {
+  const strings = [
+    { x: 36, tail: 48, nodes: [5, 19, 33] },
+    { x: 68, tail: 33, nodes: [5, 19] },
+  ] as const;
+
+  return (
+    <span
+      aria-hidden="true"
+      className="newyear-bar-firecrackers pointer-events-none absolute top-[env(safe-area-inset-top)] right-0 h-16 overflow-hidden"
+    >
+      <svg aria-hidden="true" viewBox="0 0 104 64" fill="currentColor" className="newyear-bar-firecracker">
+        {strings.map(({ x, tail, nodes }) => (
+          <g key={x}>
+            <g stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" fill="none">
+              <path d={`M${x} 0V${tail}`} />
+              <path d={`M${x} ${tail}l-3.5 5.5M${x} ${tail}v5.5M${x} ${tail}l3.5 5.5`} />
+            </g>
+            {nodes.map((y) => (
+              <g key={y}>
+                <rect x={x - 8} y={y} width="8" height="13" rx="2" transform={`rotate(24 ${x} ${y})`} />
+                <rect x={x} y={y} width="8" height="13" rx="2" transform={`rotate(-24 ${x} ${y})`} />
+              </g>
+            ))}
+          </g>
+        ))}
+      </svg>
+    </span>
+  );
+}
+
 interface UserInfo {
   id?: number;
   username: string;
@@ -1177,6 +1213,7 @@ export default function AppLayout({
               className="christmas-only christmas-bar-filigree pointer-events-none absolute inset-0 overflow-hidden"
             />
             <NewYearFireworks />
+            <NewYearFirecrackers />
             <IconButton
               variant="on-primary"
               size="md"
