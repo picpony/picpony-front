@@ -721,7 +721,7 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
 
   return (
     <div data-mascot-dock="" className={cn(styles.dock, 'z-page-chrome')}>
-      <div ref={liftNode} className={styles.lift}>
+      <div ref={liftNode} data-state={shown ? 'shown' : 'hidden'} className={styles.lift}>
         <div
           ref={stage}
           data-mascot=""

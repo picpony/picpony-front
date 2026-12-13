@@ -65,6 +65,14 @@
   transition: none;
 }
 
+/* Hidden or leaving, the stage slides 16px down. Clip that travel at the lift's own foot — the
+   dock's line, which is the page column's bottom — so it never lengthens `#app-main` and leaves a
+   blank strip under the site footer at the end of a page. Shown keeps the lift open: the bubble
+   rises above the stage and the collapse control sits past its corner. */
+.lift[data-state='hidden'] {
+  overflow: hidden;
+}
+
 .stage {
   position: relative;
   width: var(--box-w);
