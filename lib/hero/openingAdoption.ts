@@ -1,6 +1,6 @@
 'use client';
 
-import { HERO_CONTENT_SELECTOR, HERO_HANDOFF_SCROLL_QUIET_MS, HERO_REVEAL_SELECTOR } from './constants';
+import { HERO_CONTENT_SELECTOR, HERO_HANDOFF_SCROLL_QUIET_MS } from './constants';
 import { combineHeroLeases, leaseAttribute, leaseInlineStyles } from './dom';
 import { canFollowHeroScroll, type HeroScrollFollow } from './follow';
 import { isHeroInteractionQuiet, readHeroScrollInput, waitForHeroInteractionQuiet } from './input';
@@ -51,11 +51,9 @@ export function adoptOpeningRoute(
     if (scroll.routeTop !== parked) route.scroller.scrollTop = parked;
     scroll = { ...scroll, routeTop: parked };
   } else {
-    /* In split mode the left media pane is sticky, so translating the whole cross-fade block
-       would move the route's picture away from the stationary flyer; follow only the scrolling
-       right-column blocks instead. */
-    const revealNodes = sticky ? [...route.content.querySelectorAll<HTMLElement>(HERO_REVEAL_SELECTOR)] : [];
-    const followTarget: HTMLElement | readonly HTMLElement[] = revealNodes.length > 0 ? revealNodes : node;
+    // Only the body scrolls in split mode. The media and the header above the feed stay pinned.
+    const followTarget = sticky ? node.querySelector<HTMLElement>('[data-image-detail-reveal="body"]') : node;
+    if (!followTarget) return false;
     follow = bridge.follow(route.scroller, route.content, followTarget, {
       source: scroll.top,
       target: scroll.routeTop,

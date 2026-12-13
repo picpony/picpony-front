@@ -1444,12 +1444,14 @@ export default function AppLayout({
               />
             </ScrollArea>
           </aside>
+          {/* Clip the hidden home bar's 8dp translation without making the outer frame
+              scrollable. Native focus and anchor jumps must only move the inner scroller. */}
           <section
             data-image-detail-host
             data-home-bar={onHome || undefined}
             inert={modalDrawerOpen || undefined}
             className={cn(
-              'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface pr-[env(safe-area-inset-right)] sm:m-3 sm:rounded-md',
+              'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-surface pr-[env(safe-area-inset-right)] sm:m-3 sm:rounded-md',
               /* The left inset is the drawer's while it is docked open beside the content. */
               (isOverlayDrawer || !dockedVisible) && 'pl-[env(safe-area-inset-left)]',
             )}

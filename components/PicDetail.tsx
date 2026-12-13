@@ -164,11 +164,7 @@ function serverTranslateSwitch() {
   return undefined;
 }
 
-/**
- * The picture's box, which the media fills. The box — not the media element — takes the hero's
- * geometry, so the step arrows can sit over the picture as its siblings; the media element is
- * still the landing target and measures exactly the box.
- */
+/** The media fills the sized box so the Hero landing target measures exactly that box. */
 const MEDIA_FILL: CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%' };
 
 // ---------------------------------------------------------------------------
@@ -186,7 +182,7 @@ function DetailSkeleton({ gutter = '', page = false }: { gutter?: string; page?:
       data-page-loading={page ? '' : undefined}
       className={cn('image-detail-page mx-auto max-w-5xl', page && 'page-back-room-5xl', gutter)}
     >
-      <div className="image-detail-shell flex flex-col rounded-md bg-transparent">
+      <div className="image-detail-shell image-detail-shell-loading flex flex-col rounded-md bg-transparent">
         {/* `DetailHeader`'s real shape: a `label-l` byline (20px line box) and a `body-s` caption
             (18px line box) — stacked and centred on a narrow frame, one row edge to edge from 48rem. */}
         <div className="image-detail-header image-detail-header-route px-4 py-3 sm:px-6">
@@ -276,6 +272,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     scrollerRef: presentation === 'overlay' ? overlayScrollerRef : null,
     isBlocked: () => stepBlockedRef.current(),
     onError: (error) => showToast(apiErrorMessage(error), 'error'),
+    onStepAnimatingChange: (active) => overlayRef.current?.toggleAttribute('data-image-detail-stepping', active),
     onPrepareSwap: () => {
       const leavingId = stepImageIdRef.current;
       startTransition(() => setStepPrunedId(leavingId));
@@ -1133,23 +1130,11 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
           onClick={handleBackToGallery}
           className="image-detail-back"
         />
-        {/* 上一张 / 下一张 in the list the picture was opened from (decision 19): the
-            dialog's trailing actions, pinned opposite the back affordance and wearing what it
-            wears — `quiet`, so a disc at rest and the tonal 12dp square only under the pointer.
-            In split mode (`data-image-detail-split-layout`, omitted on full-width empty/error
-            views), they move to the top-right corner of the stationary left media pane so they
-            never float over the scrolling right info feed. Hidden outright when the picture
-            belongs to no list; at a true end an arrow is unavailable, and it shows the wait
-            while the next page loads. Absent from the hero Stage, so they stand down during a
-            flight (globals.css); the pull fades them with the back affordance
-            (`data-image-detail-chrome`). */}
+        {/* Keep the pair outside the sliding content. The split info header reserves its
+            trailing edge for them so neither scrolling nor changing aspect ratio moves a
+            button under the pointer. */}
         {stepNeighbours.inSequence && !closingPruned && (
-          <div
-            data-image-detail-step
-            data-image-detail-chrome
-            data-image-detail-split-layout={!centred ? '' : undefined}
-            className="image-detail-step"
-          >
+          <div data-image-detail-step data-image-detail-chrome className="image-detail-step">
             <IconButton
               variant="quiet"
               size="md"

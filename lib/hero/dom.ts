@@ -120,7 +120,7 @@ export function getHeroCornerRadius(element: HTMLElement) {
  * Whether a detail media target rides inside a sticky split pane rather than scrolling with the
  * detail's scroller. A sticky target stays pinned to the overlay's own box while the right info
  * feed scrolls, so an opening flyer must mount in the non-scrolling plane (`fixedAnchor`) and
- * compositor scroll-follow must translate only the scrolling right-column blocks.
+ * compositor scroll-follow must translate only the feed body below its sticky header.
  */
 export function isHeroTargetSticky(target: HTMLElement | null): boolean {
   if (!target?.isConnected) return false;

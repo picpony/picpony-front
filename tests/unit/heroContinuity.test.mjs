@@ -244,7 +244,7 @@ test('a measured scroll follower starts without reads and preserves a clamped ta
   scrolled.release();
 });
 
-test('scroll-driven follow animates multiple scrolling blocks on one timeline in split mode', () => {
+test('scroll-driven follow animates multiple scrolling blocks on one timeline', () => {
   const source = { scrollTop: 0, scrollHeight: 800, clientHeight: 400 };
   const target = { scrollTop: 0 };
   const records = [];

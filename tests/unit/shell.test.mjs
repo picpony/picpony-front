@@ -2001,13 +2001,40 @@ test('captureVisualClone keeps out-of-flow pruned nodes hidden and preserves in-
   assert.equal(survivingRow.getAttribute('data-forum-row'), 'comment:101');
 });
 
+function loadScrollTo(globals) {
+  return load(
+    'lib/scrollTo.ts',
+    {
+      '@/lib/appScroller': { getAppScroller: () => null },
+      '@/lib/appearance': { motionTier: () => 'off' },
+      '@/lib/tabStrip': { stripProgress: () => (t) => t, STRIP_LAUNCH: 0.5 },
+      '@/lib/utils': { clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)) },
+    },
+    globals,
+  );
+}
+
+test('top-aligned anchors clear sticky detail controls and respect an explicit offset', () => {
+  const scroller = {
+    scrollTop: 0,
+    scrollHeight: 2000,
+    clientHeight: 800,
+    getBoundingClientRect: () => ({ top: 100 }),
+  };
+  const target = { getBoundingClientRect: () => ({ top: 500 - scroller.scrollTop, height: 100 }) };
+  let scrollPaddingTop = '73px';
+  const { scrollAppToElement } = loadScrollTo({ getComputedStyle: () => ({ scrollPaddingTop }) });
+  scrollAppToElement(target, { scroller });
+  assert.equal(scroller.scrollTop, 400 - 73 - 8);
+  scrollAppToElement(target, { scroller, offset: 20 });
+  assert.equal(scroller.scrollTop, 400 - 20);
+  scrollPaddingTop = 'auto';
+  scrollAppToElement(target, { scroller });
+  assert.equal(scroller.scrollTop, 400 - 8);
+});
+
 test('comfortableAnchorOffset places short rows around the upper third, centers tall rows and clamps at minOffset', () => {
-  const { comfortableAnchorOffset } = load('lib/scrollTo.ts', {
-    '@/lib/appScroller': { getAppScroller: () => null },
-    '@/lib/appearance': { motionTier: () => 'standard', scaledMs: (ms) => ms },
-    '@/lib/tabStrip': { stripProgress: () => (t) => t, STRIP_LAUNCH: 0.5 },
-    '@/lib/utils': { clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)) },
-  });
+  const { comfortableAnchorOffset } = loadScrollTo();
   // Short row on desktop viewport (~760px): lands around 34% down (~258px), showing context above.
   assert.equal(comfortableAnchorOffset(96, 760), 258);
   // Medium-tall row (~320px): centered vertically (220px) so the full row stays in view.

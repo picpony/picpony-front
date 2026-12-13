@@ -187,8 +187,8 @@ const PREVIEW_RECTS: Record<DetailLayout, Record<string, PreviewRect>> = {
   },
   split: {
     avatar: { left: '2.5%', top: '6%', width: '8px', height: '8px' },
-    dots: { left: 'calc(60% - 2.5% - 20px)', top: '6%', width: '20px', height: '8px' },
-    titleA: { left: '63.5%', top: '7%', width: '24%', height: '6px' },
+    dots: { left: 'calc(100% - 2.5% - 20px)', top: '6%', width: '20px', height: '8px' },
+    titleA: { left: '63.5%', top: '7%', width: 'calc(34% - 28px)', height: '6px' },
     titleB: { left: '63.5%', top: '15%', width: '16%', height: '4px' },
     artwork: { left: '4%', top: '20%', width: '52%', height: '48%' },
     actions: { left: '63.5%', top: '26%', width: '32%', height: '10px' },

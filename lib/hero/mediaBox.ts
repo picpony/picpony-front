@@ -56,10 +56,9 @@ export function getHeroMediaStyle(image: HeroMediaDimensions): CSSProperties {
   const { width, height, aspectRatio } = getHeroMediaDimensions(image);
   return {
     aspectRatio: `${width} / ${height}`,
-    // The cap is the *smaller* of 80dvh and the viewport minus the chrome around the media
-    // (see `HERO_MEDIA_VIEWPORT_CHROME_PX`); without the second term a portrait picture
-    // lands in a box whose bottom is below the overlay's, and the flight clips it.
-    width: `min(100%, ${width}px, calc(${MEDIA_MAX_HEIGHT} * ${aspectRatio}))`,
+    // Give the split grid a definite preferred width before it sizes the tracks. A percentage
+    // inside width would depend on the very track being measured. maxWidth fits it afterwards.
+    width: `min(${width}px, calc(${MEDIA_MAX_HEIGHT} * ${aspectRatio}))`,
     maxWidth: '100%',
     maxHeight: MEDIA_MAX_HEIGHT,
   };

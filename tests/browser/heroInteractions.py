@@ -1007,6 +1007,131 @@ def wait_detail(page, image_id, timeout=4000):
     expect(page).to_have_url(BASE + f'/pic/{image_id}', timeout=timeout)
 
 
+def split_layout(page, label):
+    """Follow an aspect-ratio change with the pointer still on 下一张, including a native scroll jump."""
+    tab = page.context.new_page()
+    viewport = {'width': 1600, 'height': 900}
+    select_split = "document.documentElement.dataset.detailLayout='split'"
+
+    def wait_step(image_id):
+        wait_detail(tab, image_id)
+        tab.wait_for_function("() => !document.querySelector('[data-image-detail-stepping]')")
+
+    def geometry():
+        return tab.locator('.image-detail-shell').evaluate("""shell => {
+          const box = element => {
+            const {x, y, width, height} = element.getBoundingClientRect();
+            return [x, y, width, height];
+          };
+          const get = selector => box(shell.querySelector(selector));
+          const step = document.querySelector('[data-image-detail-step]');
+          return {
+            frame: box(shell), media: get('[data-image-detail-media]'), header: get('.image-detail-header'),
+            meta: get('.image-detail-header-rows'), body: get('.image-detail-body-inner'), step: step && box(step),
+            overflow: shell.scrollWidth - shell.clientWidth, grid: getComputedStyle(shell).display === 'grid'
+          };
+        }""")
+
+    def check_alignment(g):
+        assert g['grid'] and not g['overflow'] and g['step'], g
+        sx, sy, sw, sh = g['step']
+        hx, hy, _, hh = g['header']
+        mx, my, mw, mh = g['meta']
+        body_x, _, body_width, _ = g['body']
+        assert hx < sx and hy <= sy and sy + sh <= hy + hh, g
+        assert abs(sy + sh / 2 - my - mh / 2) < .5, g
+        assert abs(mx - body_x) < .5 and sx - (mx + mw) >= 16 - .5, g
+        assert abs(sx + sw - body_x - body_width) < .5, g
+        left_gap = g['media'][0] - g['frame'][0]
+        right_gap = hx - (g['media'][0] + g['media'][2])
+        assert abs(left_gap - right_gap) < .5, g
+
+    try:
+        tab.set_viewport_size(viewport)
+        fresh_profile(tab)
+        tab.evaluate(select_split)
+        tab.evaluate(LANDING)
+        open_image(tab)
+        flights = [f for f in tab.evaluate('window.__landingOn=false;window.__landing') if f['flyer']]
+        first = geometry()
+        assert flights and within(flights[-1]['flyer'], flights[-1]['target']), flights[-1:]
+        assert within(flights[-1]['target'], first['media']), first
+        next_button = tab.get_by_role('button', name='下一张').bounding_box()
+        pointer = (next_button['x'] + next_button['width'] / 2, next_button['y'] + next_button['height'] / 2)
+        check_alignment(first)
+        widths = [first['header'][2]]
+        for image_id in (3001, 3002, 3003):
+            tab.mouse.click(*pointer)
+            wait_step(image_id)
+            current = geometry()
+            check_alignment(current)
+            assert within(current['step'], first['step']), (first, current)
+            widths.append(current['header'][2])
+        # At a 1288px frame wide pictures hit the floor, square ones fit by height,
+        # and the narrow portrait reaches the upper bound.
+        assert widths[0] == widths[2] == 473 and widths[3] == 595, widths
+        assert widths[0] < widths[1] < widths[3], widths
+        # A late description above the tags must not cause a corrective scroll that
+        # interrupts the wheel stream inherited from the Stage.
+        offsets = tab.get_by_role('heading', name='标签', exact=True).first.evaluate("""async heading => {
+          const scroll = heading.closest('.image-detail-overlay-scroll');
+          const description = document.createElement('div');
+          const paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          heading.closest('.image-detail-body-inner').prepend(description);
+          heading.scrollIntoView({block:'start'});
+          await paint();
+          const header = scroll.querySelector('.image-detail-header');
+          const gap = heading.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+          const before = scroll.scrollTop;
+          description.style.height = '64px';
+          await paint();
+          const after = scroll.scrollTop;
+          description.remove();
+          return {gap, before, after};
+        }""")
+        assert abs(offsets['gap']) <= .5, offsets
+        assert offsets['before'] > 0 and offsets['before'] == offsets['after'], offsets
+        scrolled = geometry()
+        assert scrolled['body'][1] < current['body'][1], scrolled
+        for key in ('media', 'header', 'step'):
+            assert within(scrolled[key], current[key]), (key, current, scrolled)
+        tab.set_viewport_size({'width': 1920, 'height': 900})
+        assert geometry()['header'][2] == 672
+        # At the 56rem threshold the text can slide behind the stationary buttons during
+        # a swipe. Check the actual drag, both the reserved area and the hit target.
+        tab.set_viewport_size({'width': 1208, 'height': 768})
+        narrow = geometry()
+        assert narrow['frame'][2] == 896 and narrow['header'][2] == 424, narrow
+        check_alignment(narrow)
+        x, y, w, h = narrow['media']
+        held = touch_swipe(tab, tab.context.new_cdp_session(tab), x + w / 4, y + h / 2, 180, hold="""() => {
+          const slot = document.querySelector('.os-detail-slot');
+          const {x, y} = document.querySelector('[data-image-detail-step]').getBoundingClientRect();
+          const cover = getComputedStyle(slot, '::after');
+          const left = slot.getBoundingClientRect().right - parseFloat(cover.width);
+          const hit = document.elementFromPoint(x + 20, y + 20).closest('button')?.getAttribute('aria-label');
+          return {x, y, left, hit};
+        }""")
+        assert within([held['x'], held['y']], narrow['step'][:2]) and held['hit'] == '上一张', held
+        assert held['left'] is not None and held['left'] < held['x'], held
+        wait_step(3002)
+        assert within(geometry()['step'], narrow['step']), narrow
+        tab.set_viewport_size({'width': 1207, 'height': 768})
+        assert not geometry()['grid']
+
+        tab.set_viewport_size(viewport)
+        tab.goto(BASE + '/pic/3000', wait_until='networkidle')
+        expect(tab.locator('[data-image-hero-role="detail"]')).to_be_visible()
+        tab.evaluate(select_split)
+        direct = geometry()
+        assert direct['step'] is None and direct['grid'], direct
+        for key in ('header', 'media'):
+            assert within(first[key], direct[key]), (key, first, direct)
+        return {'infoWidths': widths, 'step': first['step']}
+    finally:
+        tab.close()
+
+
 def prev_next(page, label):
     open_image(page)
     before = page.evaluate(NAV)
@@ -2664,6 +2789,7 @@ def run(browser, name, width, only=None):
         if width >= 500:
             cases += [('wheel-before', lambda label: wheel_return(page,label,0,True)),
                       ('stale-wheel-takeover', lambda label: stale_wheel_takeover(page,label)),
+                      ('split-layout', lambda label: split_layout(page,label)),
                       ('opening-native-wheel', lambda label: opening_native_wheel(page,cdp,fixtures,label)),
                       ('opening-native-wheel-close', lambda label: opening_native_wheel(page,cdp,fixtures,label,True))]
         else:

@@ -31,7 +31,13 @@ The shell provides `px-4 pt-4 sm:px-6 sm:pt-6` and vertical `gap-10 sm:gap-14` o
 
 Search filters and blocking groups use container queries. Messages need 42 rem for an 18 rem contact pane and a 24 rem conversation. Below that, an open conversation becomes a full-height modal view beside the scroller with its own history layer. Measure the column, not the viewport; retain the contact-collapse preference across resizing.
 
-Image detail supports an optional side-by-side split layout (`html[data-detail-layout='split']`), configured under `个性化` in `/settings`: a 60/40 CSS grid (`--image-detail-split-info-share: 40%`) with a sticky left media pane and a scrollable right info feed capped at `max-w-4xl`, keeping one scroll container and identical DOM order across both layouts. It activates at 56 rem on `image-detail-frame` / `image-detail-chrome` (53 rem on `page` inside `[data-page-content]`'s horizontal padding) and falls back to the stacked layout below that threshold. In split mode, overlay step arrows move to the top-right corner of the left pane so they never overlap scrolling comments. Direct `/pic/[id]` loads match the overlay pixel-for-pixel and terminate the pane divider on a bottom hairline above the site footer.
+### Image detail
+
+The `左右分栏` setting under `个性化` in `/settings` sets `html[data-detail-layout='split']`. The split grid activates at a 56 rem detail frame. A direct `/pic/[id]` load cancels the page gutters at 53 rem to create the same frame and closes the divider above the footer. Narrower frames use the stacked layout. Both layouts share one scroll container and DOM order.
+
+- Size the left pane from the image's natural width, available height and aspect ratio. Centre the image without upscaling it. Keep 4.5 rem clear above tall images for the back button. Both panes use inline gutters of 2.5% of the frame, clamped to 1.5–2 rem.
+- Give the remaining width to the information pane. At 56 rem its bounds are 26.5–28 rem. The lower bound grows by one eighth of the extra frame width up to 32 rem. The upper bound grows by three eighths up to 42 rem. This leaves at least half of the frame for the image pane. While dimensions are unknown, clamp a 40% estimate to the same bounds.
+- Pin the overlay's step buttons at the top right, aligned with the actions below. The sticky two-line header reserves 6.5 rem for the pair and clearance. Use the compact date when the remaining text area is under 20 rem. Keep the buttons outside the [Hero](../hero.md#opening) and step transforms.
 
 Under the same `图片详情页` section, visitors may toggle touch pull-to-dismiss (`detailMobilePullDismiss`), touch horizontal swipe stepping (`detailMobileSwipeStep`) and narrow-screen top-right step buttons (`detailMobileStepButtons`). When `html[data-detail-mobile-step='off']` is set, `.image-detail-step` hides below `md` (768 px); below `sm` (640 px), the overlay drops only its extra `--image-detail-overlay-offset` (`1.75rem`) while keeping `.image-detail-page`'s `1rem` top padding so the detail shifts up by 28 px, with symmetric 2.5 rem inline clearance on `.image-detail-header-byline` beside the back button and a full-width caption beneath it (reducing medium 640–767 px header clearance from 5 rem to 2 rem), applied identically to `HeroStage` and the routed overlay.
 
@@ -153,6 +159,8 @@ The app bar uses `px-4 sm:px-26` independently of drawer columns. Its band remai
 Do not add whole-control press scaling. Handle-specific press changes and the primitives' corner morphs remain defined by [Component motion](../motion.md).
 
 ## Verification
+
+Run `bun run test:hero --profile=desktop --case=split-layout` against a production build to compare the Stage, overlay and direct page. Check that stepping and native comment jumps keep the buttons in place.
 
 Run `bun run check`. Run `bun run test:sidebar` against a production build after changing sidebar modes; it checks the desktop cycle, layout frames, interrupted transitions, stored preferences and the independent phone drawer. Inspect narrow/wide content widths and fine/coarse pointers, including an open drawer. Check both painted bounds and hit regions; follow [CSS verification](../css-traps.md).
 

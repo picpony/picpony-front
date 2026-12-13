@@ -126,8 +126,7 @@ export function followHeroWindowScroll(
  * @param source  The scroller the input is latched to (the Stage's).
  * @param target  The scroller whose content must look scrolled with it (the route's).
  * @param node    What carries the translate: one or more children of `target` with no transform of
- *   their own for the duration (the cross-fade block in the stacked layout, or the scrolling
- *   right-column blocks in the split layout so the sticky media pane stays pinned).
+ *   their own for the duration (the stacked cross-fade block or just the split feed body).
  */
 export function followHeroScroll(
   source: HTMLElement,

@@ -3261,9 +3261,6 @@ a.image-hero-card-link:focus-visible::after {
      column's full width beside nothing. */
   --image-detail-overlay-offset: 1.75rem;
   --image-detail-page-padding: 1rem;
-  /* Split-layout right-pane share (`左右分栏`, 60/40 = 3:2): shared by the overlay grid, direct
-     `/pic/[id]` grid and left-pane step-arrow offset so all three stay pixel-locked. */
-  --image-detail-split-info-share: 40%;
   /* The strip's header height: the `label-l` byline over the `body-s` caption in a narrow
      column, one row of the two in a wide one (`.image-detail-header-rows` below; `DetailHeader`
      fixes the rows, and truncates rather than wraps). It must equal the rendered height exactly — Stage and
@@ -3276,6 +3273,12 @@ a.image-hero-card-link:focus-visible::after {
   --image-detail-header-height: calc(
     1.5rem + var(--image-detail-byline-line) + var(--image-detail-caption-line) + 0.25rem
   );
+  --image-detail-split-header-height: calc(
+    1.875rem + 1px + var(--image-detail-byline-line) + var(--image-detail-caption-line) + 0.25rem
+  );
+  /* The overlay chrome and both detail frames have the same inline size. Grow the gutter
+     continuously so the image never loses width when the window gets wider. */
+  --image-detail-split-gutter: clamp(1.5rem, 2.5cqi, 2rem);
 }
 
 @media (min-width: 640px) {
@@ -3317,13 +3320,42 @@ a.image-hero-card-link:focus-visible::after {
   }
 }
 
-/* In split mode, move 上一张 / 下一张 to the top-right corner of the stationary left media pane
- * so they never float over the scrolling right info feed. Only active on views carrying the
- * split shell (`data-image-detail-split-layout`): full-width empty/error states keep their step
- * arrows at the dialog's top-right edge. */
+/* Pin the arrows to the trailing edge of the info header, outside the moving step content.
+ * The Stage reserves the same two 40dp buttons, their 8dp gap and 16dp of clearance. */
 @container image-detail-chrome (min-width: 56rem) {
-  html[data-detail-layout='split'] .image-detail-step[data-image-detail-split-layout] {
-    right: calc(var(--image-detail-split-info-share, 40%) + 1rem);
+  html[data-detail-layout='split'] .image-detail-step {
+    right: var(--image-detail-split-gutter);
+  }
+
+  html[data-detail-layout='split'] .image-detail-step + .image-detail-clip,
+  html[data-detail-layout='split'] [data-image-hero-stage] .image-detail-clip {
+    --image-detail-step-space: 6.5rem;
+  }
+
+  html[data-detail-layout='split'] .image-detail-overlay-scroll {
+    scroll-padding-top: var(--image-detail-split-header-height);
+    /* Late tags and comments can move the browser's anchor beneath the pinned header.
+       A corrective scroll here interrupts the wheel stream inherited from the Stage. */
+    overflow-anchor: none;
+  }
+
+  /* The shared axis can carry the byline past its reserved space during a swipe. Fade it
+     under the stationary buttons, below the scrollbar and clear of the header hairline. */
+  html[data-detail-layout='split']
+    [data-image-detail-stepping]
+    .image-detail-step
+    + .image-detail-clip
+    .os-detail-slot::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 1;
+    width: calc(var(--image-detail-step-space) + var(--image-detail-split-gutter));
+    height: calc(var(--image-detail-split-header-height) - 1px);
+    pointer-events: none;
+    background-color: var(--md-sys-color-surface);
+    mask-image: linear-gradient(to right, transparent, currentColor 0.75rem);
   }
 }
 
@@ -3589,20 +3621,20 @@ a.image-hero-card-link:focus-visible::after {
  * Both `HeroStage` and the routed overlay share `.image-detail-overlay-content` and the exact
  * height/header tokens, so the landing box and body scroll reservation stay pixel-identical.
  * --------------------------------------------------------------------------- */
-@container image-detail-frame (min-width: 56rem) {
-  html[data-detail-layout='split'] .image-detail-overlay-content {
-    --image-detail-split-height: max(15rem, calc(100dvh - var(--app-chrome-bottom, 4rem) - 1.5rem));
-    --image-detail-media-max-height: max(220px, calc(var(--image-detail-split-height) - 6.5rem));
-    --image-detail-header-height: calc(
-      1.875rem + 1px + var(--image-detail-byline-line) + var(--image-detail-caption-line) + 0.25rem
-    );
-    /* Reserve constant scrollable feed height across Stage, handoff and FollowHeight expansion
-     * so native mid-flight wheel/touch streams never clamp backward or drop their relay when
-     * below-fold sections animate in; normal images with tags/comments exceed this naturally. */
-    --image-detail-body-min-height: calc(var(--image-detail-split-height) + 16rem);
-    padding-top: 0;
+/* A direct load lives inside the page's 24dp gutters. Cancel those gutters and give it
+ * the same measurement frame as the overlay and Stage, including the space above the footer. */
+@container page (min-width: 53rem) {
+  html[data-detail-layout='split'] .page-back-room-5xl.image-detail-page {
+    container: image-detail-frame / inline-size;
+    width: calc(100% + 3rem);
+    max-width: none;
+    margin-inline: -1.5rem;
+    margin-top: -1.5rem;
+    padding: 0;
   }
+}
 
+@container image-detail-frame (min-width: 56rem) {
   html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-page {
     max-width: none;
     width: 100%;
@@ -3610,139 +3642,45 @@ a.image-hero-card-link:focus-visible::after {
     padding: 0;
   }
 
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-shell {
+  html[data-detail-layout='split'] .image-detail-shell {
+    --image-detail-split-height: max(15rem, calc(100dvh - var(--app-chrome-bottom, 4rem) - 1.5rem));
+    --image-detail-media-max-height: calc(var(--image-detail-split-height) - 6.5rem);
+    --image-detail-header-height: var(--image-detail-split-header-height);
+    /* At 56rem the feed gets 26.5–28rem. Give it 1/8 to 3/8 of each additional rem
+       until the reading widths top out. The picture always gets at least half the frame. */
+    --image-detail-extra-width: calc(100% - 56rem);
+    --image-detail-info-min: min(32rem, 26.5rem + var(--image-detail-extra-width) / 8);
+    --image-detail-info-max: min(42rem, 28rem + var(--image-detail-extra-width) * 3 / 8);
+    /* max-content measures the height-limited picture plus its gutters (lib/hero/mediaBox.ts).
+       The feed takes the remainder. Its text never participates in the sizing decision. */
     display: grid;
     grid-template-columns:
-      minmax(0, calc(100% - var(--image-detail-split-info-share, 40%)))
-      minmax(0, var(--image-detail-split-info-share, 40%));
+      minmax(calc(100% - var(--image-detail-info-max)), max-content)
+      minmax(var(--image-detail-info-min), 1fr);
     grid-template-rows: auto 1fr;
     border-radius: 0;
   }
 
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-media-pane {
-    grid-column: 1;
-    grid-row: 1 / -1;
-    align-self: start;
-    position: sticky;
-    top: 0;
-    height: var(--image-detail-split-height);
-    min-height: 0;
-    padding: 4.5rem 1.5rem 2rem;
-    align-items: center;
-    justify-content: center;
+  /* Reserve enough feed height through Stage, handoff and FollowHeight expansion to keep
+     mid-flight wheel and touch streams from clamping backwards. */
+  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-shell {
+    --image-detail-body-min-height: calc(var(--image-detail-split-height) + 16rem);
   }
 
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-media-skeleton {
-    position: static;
-    inset: auto;
-    width: 100%;
-    height: 100%;
-  }
-
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-header {
-    grid-column: 2;
-    grid-row: 1;
-    padding: 1rem 1.5rem 0.875rem;
-    border-left: 1px solid var(--md-sys-color-outline-variant);
-    border-bottom: 1px solid var(--md-sys-color-outline-variant);
-  }
-
-  /* Override the 48rem single-row stacked rules: inside the 40% right column, return to a compact
-   * left-aligned two-line stack (`label-l` byline over `body-s` caption) whose 72px inner height
-   * levels optically with the left pane's top chrome band (`16px..56px` + `16px` air). */
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-header-stage,
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-header-route {
-    --image-detail-header-height: calc(
-      1.875rem + 1px + var(--image-detail-byline-line) + var(--image-detail-caption-line) + 0.25rem
-    );
-  }
-
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-header-rows {
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: flex-start;
-    row-gap: 0.25rem;
-    column-gap: 0;
-    padding-inline: 0;
-    width: 100%;
-    max-width: 56rem;
-  }
-
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-header-rows > :first-child,
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-header-rows > :last-child {
-    justify-content: flex-start;
-  }
-
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-header-caption {
-    font-size: var(--text-body-s);
-    line-height: var(--text-body-s--line-height);
-    font-weight: var(--text-body-s--font-weight);
-    letter-spacing: var(--text-body-s--letter-spacing);
-  }
-
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-header-caption > :first-child {
-    color: inherit;
-  }
-
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-body {
-    grid-column: 2;
-    grid-row: 2;
-    padding: 1.5rem 1.5rem 2.5rem;
-    border-left: 1px solid var(--md-sys-color-outline-variant);
-  }
-
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-body-inner {
-    margin-inline: 0;
-    max-width: 56rem;
-  }
-}
-
-@container image-detail-frame (min-width: 72rem) {
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-media-pane {
-    padding-inline: 2rem;
-  }
-
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-header {
-    padding-inline: 2rem;
-  }
-
-  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-body {
-    padding-inline: 2rem;
-  }
-}
-
-/* Direct `/pic/[id]` split layout: cancels `[data-page-content]`'s 24px top and inline gutters so
- * opening a link and opening from a list are pixel-identical, and closes the vertical divider
- * cleanly on a bottom hairline above the site footer. */
-@container page (min-width: 53rem) {
-  html[data-detail-layout='split'] .page-back-room-5xl.image-detail-page {
-    --image-detail-split-height: max(15rem, calc(100dvh - var(--app-chrome-bottom, 4rem) - 1.5rem));
-    --image-detail-media-max-height: max(220px, calc(var(--image-detail-split-height) - 6.5rem));
-    --image-detail-header-height: calc(
-      1.875rem + 1px + var(--image-detail-byline-line) + var(--image-detail-caption-line) + 0.25rem
-    );
+  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-shell {
     --image-detail-body-min-height: max(
       0px,
       calc(var(--image-detail-split-height) - var(--image-detail-header-height))
     );
-    width: calc(100% + 3rem);
-    max-width: none;
-    margin-inline: -1.5rem;
-    margin-top: -1.5rem;
-    padding: 0;
-  }
-
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-shell {
-    display: grid;
-    grid-template-columns:
-      minmax(0, calc(100% - var(--image-detail-split-info-share, 40%)))
-      minmax(0, var(--image-detail-split-info-share, 40%));
-    grid-template-rows: auto 1fr;
-    border-radius: 0;
     border-bottom: 1px solid var(--md-sys-color-outline-variant);
   }
 
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-media-pane {
+  /* A cold load has no media dimensions yet. Start between the same bounds. */
+  html[data-detail-layout='split'] .image-detail-shell-loading {
+    grid-template-columns: minmax(0, 1fr) clamp(var(--image-detail-info-min), 40%, var(--image-detail-info-max));
+  }
+
+  html[data-detail-layout='split'] .image-detail-media-pane {
     grid-column: 1;
     grid-row: 1 / -1;
     align-self: start;
@@ -3750,83 +3688,91 @@ a.image-hero-card-link:focus-visible::after {
     top: 0;
     height: var(--image-detail-split-height);
     min-height: 0;
-    padding: 4.5rem 1.5rem 2rem;
+    padding: 4.5rem var(--image-detail-split-gutter) 2rem;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
   }
 
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-media-skeleton {
+  /* Balance the extra 40dp above the picture while there is room. Tall pictures can use
+     all of this spacer without entering the back button's band. */
+  html[data-detail-layout='split']
+    .image-detail-shell:not(.image-detail-shell-loading)
+    .image-detail-media-pane::after {
+    content: '';
+    flex: 0 1 2.5rem;
+  }
+
+  html[data-detail-layout='split'] .image-detail-media-skeleton {
     position: static;
     inset: auto;
     width: 100%;
     height: 100%;
   }
 
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-header {
+  html[data-detail-layout='split'] .image-detail-header {
+    --image-detail-header-height: var(--image-detail-split-header-height);
     grid-column: 2;
     grid-row: 1;
-    padding: 1rem 1.5rem 0.875rem;
+    display: flex;
+    align-items: center;
+    min-height: var(--image-detail-header-height);
+    padding: 0 var(--image-detail-split-gutter);
     border-left: 1px solid var(--md-sys-color-outline-variant);
     border-bottom: 1px solid var(--md-sys-color-outline-variant);
   }
 
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-header-route {
-    --image-detail-header-height: calc(
-      1.875rem + 1px + var(--image-detail-byline-line) + var(--image-detail-caption-line) + 0.25rem
-    );
+  html[data-detail-layout='split'] .image-detail-overlay-content .image-detail-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background-color: var(--md-sys-color-surface);
   }
 
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-header-rows {
+  html[data-detail-layout='split'] .image-detail-header-rows {
+    container: image-detail-meta / inline-size;
     flex-direction: column;
     align-items: flex-start;
     justify-content: flex-start;
     row-gap: 0.25rem;
     column-gap: 0;
     padding-inline: 0;
-    width: 100%;
-    max-width: 56rem;
+    width: calc(100% - var(--image-detail-step-space, 0px));
   }
 
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-header-rows > :first-child,
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-header-rows > :last-child {
+  html[data-detail-layout='split'] .image-detail-header-rows > :first-child,
+  html[data-detail-layout='split'] .image-detail-header-rows > :last-child {
     justify-content: flex-start;
   }
 
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-header-caption {
+  html[data-detail-layout='split'] .image-detail-header-caption {
     font-size: var(--text-body-s);
     line-height: var(--text-body-s--line-height);
     font-weight: var(--text-body-s--font-weight);
     letter-spacing: var(--text-body-s--letter-spacing);
   }
 
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-header-caption > :first-child {
+  html[data-detail-layout='split'] .image-detail-header-caption > :first-child {
     color: inherit;
   }
 
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-body {
+  html[data-detail-layout='split'] .image-detail-body {
     grid-column: 2;
     grid-row: 2;
-    padding: 1.5rem 1.5rem 2.5rem;
+    z-index: 0;
+    padding: 1.5rem var(--image-detail-split-gutter) 2.5rem;
     border-left: 1px solid var(--md-sys-color-outline-variant);
-  }
-
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-body-inner {
-    margin-inline: 0;
-    max-width: 56rem;
   }
 }
 
-@container page (min-width: 69rem) {
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-media-pane {
-    padding-inline: 2rem;
+/* Measure the byline after reserving both buttons, even on a large screen. */
+@container image-detail-meta (width < 20rem) {
+  .image-detail-date-compact {
+    display: inline;
   }
 
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-header {
-    padding-inline: 2rem;
-  }
-
-  html[data-detail-layout='split'] .page-back-room-5xl .image-detail-body {
-    padding-inline: 2rem;
+  .image-detail-date-full {
+    display: none;
   }
 }
 

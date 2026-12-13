@@ -197,7 +197,12 @@ export function scrollAppToElement(
   const scroller = override ?? getAppScroller();
   const jump = !smooth || motionTier('scroll') === 'off';
   const targetRect = target.getBoundingClientRect();
-  const minOffset = offset ?? (align === 'comfortable' ? 88 : 8);
+  // Match native focus scrolling under a sticky header (e.g. split detail replies).
+  const topInset =
+    scroller && align === 'top' && offset === undefined
+      ? Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0
+      : 0;
+  const minOffset = offset ?? (align === 'comfortable' ? 88 : topInset + 8);
 
   if (!scroller) {
     const effective =
