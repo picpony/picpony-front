@@ -2,6 +2,7 @@
 
 import type { CSSProperties } from 'react';
 import CheckGlyph from '@/components/CheckGlyph';
+import type { Season } from '@/components/SeasonalPendant';
 import type { FaceScheme, PaletteHues, PaletteTone } from '@/lib/appearance';
 import { cn } from '@/lib/utils';
 
@@ -33,12 +34,9 @@ export function tileRippleStyle(tone: PaletteTone, scheme: 'light' | 'dark'): CS
  */
 const SIZES = {
   tile: { bar: 'h-6', row: 'top-6 px-2', pick: 'h-2.5 w-1/2 max-w-12', accent: 'size-2.5' },
-  featured: { bar: 'h-7', row: 'top-7 px-2.5', pick: 'h-3 w-1/2 max-w-14', accent: 'size-3' },
+  featured: { bar: 'h-8', row: 'top-8 px-2.5', pick: 'h-3 w-1/2 max-w-14', accent: 'size-3' },
   compact: { bar: 'h-4', row: 'top-4 px-1.5', pick: 'h-2 w-5', accent: 'size-2' },
 } as const;
-
-/** Concave 4-point sparkle star (16×16) matching the Christmas wordmark star in `AppLayout`. */
-const SPARKLE_STAR_PATH = 'M8 0.6 Q9.15 6.85 15.4 8 Q9.15 9.15 8 15.4 Q6.85 9.15 0.6 8 Q6.85 6.85 8 0.6 Z';
 
 /**
  * A theme in miniature: a band of its `primary` across the top — its app bar — over its own page,
@@ -72,7 +70,7 @@ export default function PaletteTileFace({
   hues,
   selected = false,
   size = 'tile',
-  variant = 'default',
+  season,
 }: {
   /** The theme's bar in the scheme in force. */
   tone: PaletteTone;
@@ -83,11 +81,10 @@ export default function PaletteTileFace({
   selected?: boolean;
   size?: keyof typeof SIZES;
   /** Optional seasonal miniature motif rendered inside the bar at `-z-10`. */
-  variant?: 'default' | 'christmas';
+  season?: Season;
 }) {
   const multi = hues === 'multi';
   const geometry = SIZES[size];
-  const christmas = variant === 'christmas';
   return (
     <>
       <span
@@ -100,27 +97,8 @@ export default function PaletteTileFace({
         className={cn('absolute inset-x-0 top-0 -z-10', geometry.bar)}
         style={{ background: tone.primary }}
       >
-        {christmas && (
-          <span
-            className="forced-colors:hidden pointer-events-none absolute inset-0 overflow-hidden"
-            style={{ color: tone.onPrimary }}
-          >
-            {/* Leading sparkle trio kept clear of the top-right selected check disc. */}
-            <svg
-              viewBox="0 0 16 16"
-              className="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 opacity-85"
-              fill="currentColor"
-            >
-              <path d={SPARKLE_STAR_PATH} transform="rotate(12 8 8)" />
-            </svg>
-            <svg viewBox="0 0 16 16" className="absolute top-1 left-6 size-2 opacity-45" fill="currentColor">
-              <path d={SPARKLE_STAR_PATH} transform="rotate(-10 8 8)" />
-            </svg>
-            <svg viewBox="0 0 16 16" className="absolute bottom-1 left-8 size-1.5 opacity-30" fill="currentColor">
-              <path d={SPARKLE_STAR_PATH} transform="rotate(16 8 8)" />
-            </svg>
-            <span className="absolute inset-x-0 bottom-0 h-px opacity-25" style={{ background: tone.onPrimary }} />
-          </span>
+        {season && (
+          <span className="seasonal-scene opacity-80" data-season={season} style={{ color: tone.onPrimary }} />
         )}
       </span>
       <span

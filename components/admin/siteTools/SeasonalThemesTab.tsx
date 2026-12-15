@@ -12,7 +12,6 @@ import PaletteTileFace from '@/components/PaletteTileFace';
 import Select, { type SelectOption } from '@/components/Select';
 import { showToast } from '@/components/Toast';
 import {
-  CHRISTMAS_PALETTE,
   PALETTES,
   applySeasonalThemeSnapshot,
   reconcileSeasonalThemes,
@@ -159,7 +158,7 @@ function SeasonalThemePreview({ id }: { id: string }) {
         face={face}
         hues={hues}
         size="featured"
-        variant={entry.id === CHRISTMAS_PALETTE ? 'christmas' : 'default'}
+        season={'limited' in entry ? entry.id : undefined}
       />
     </span>
   );
@@ -437,8 +436,8 @@ function SeasonalThemesTab({ token }: AdminPanelProps) {
         isLoading={read.refreshing}
       />
       <AdminNote>
-        节日主题默认在节日当天前后各 15
-        天（北京时间）自动生效，期间自动为全站用户与访客切换一次并记录原主题；手动启用仅开放选择，不会自动切换，可通过「全部生效」主动推送；手动关闭或过期后将隐藏主题并恢复原主题。
+        圣诞夜默认在节日前后各 15
+        天（北京时间）自动生效，新年默认关闭。自动生效时为全站用户与访客切换一次并记录原主题；手动启用仅开放选择，可通过「全部生效」主动推送；手动关闭或过期后将隐藏主题并恢复原主题。
       </AdminNote>
       <ReadState
         title="节日主题加载失败"

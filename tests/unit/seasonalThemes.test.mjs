@@ -342,6 +342,26 @@ test('resolveEffectivePalette restores sky, valid custom, and falls back to defa
   assert.equal(selfRef.palette, 'default');
 });
 
+test('switching between active editions shares festive effects and preserves the original palette', () => {
+  seasonal.installSeasonalThemes(['christmas', 'newyear'].map((id) => themeRow({ id, mode: 'enabled', active: true })));
+  appearance.commitPalette('luna');
+  appearance.commitPalette('christmas');
+  appearance.commitFestiveEffects(false);
+  appearance.commitPalette('newyear');
+  assert.equal(appearance.currentPalette(), 'newyear');
+  assert.equal(env.values.get(LS_KEYS.paletteBeforeLimited), 'luna');
+  assert.equal(env.root.dataset.festive, 'off');
+  assert.equal(env.cookies.get(COOKIE_KEYS.festiveEffects), 'false');
+
+  appearance.commitFestiveEffects(true);
+  assert.equal(env.values.get(LS_KEYS.festiveEffects), 'true');
+  assert.equal(env.root.dataset.festive, undefined);
+  appearance.applySeasonalThemeSnapshot(themeRow({ id: 'newyear', mode: 'disabled', restore_epoch: 1 }));
+  assert.equal(appearance.reconcileSeasonalThemes(), true);
+  assert.equal(appearance.currentPalette(), 'luna');
+  assert.equal(appearance.currentFestiveEffects(), true);
+});
+
 test('live appearance manual sequence luna -> christmas -> christmas -> rarity -> christmas -> disable restores rarity', () => {
   seasonal.installSeasonalThemes([themeRow({ mode: 'disabled', active: false, restore_epoch: 1 })]);
   appearance.commitPalette('luna');

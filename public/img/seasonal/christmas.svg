@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 104 64">
+  <!-- A single-ink cutout. Broad gaps under the eaves and inside the window stay open at 52 × 32. -->
+  <defs>
+    <path id="fir" d="M0 0C-1 4-4 9-7 12Q-5 12.5-3 12Q-6 17-10 21Q-7 21.5-5 20.5Q-8 26-13 29Q-10 30-7 29Q-10 34-16 38Q-9 40-1.5 39V43H1.5V39Q9 40 16 38Q10 34 7 29Q10 30 13 29Q8 26 5 20.5Q7 21.5 10 21Q6 17 3 12Q5 12.5 7 12C4 9 1 4 0 0Z"/>
+  </defs>
+
+  <path d="M44 6a9 9 0 1 0 9.5 13A10 10 0 0 1 44 6Z"/>
+  <path opacity=".55" d="M60.75 19C58.75 13 69.75 15 71.75 9C71.75 16 63.75 14 60.75 19Z"/>
+  <path d="M39.5 38 51.875 27Q53 26 55 26H58.5V21.5H63V26H63.5Q65 26 66.125 27L78.5 38Q80.75 40 77.75 40H64.25L53 30 41.75 40H40.25Q37.25 40 39.5 38Z"/>
+
+  <!-- Apply each wash after the drift covers the tree trunks. The far bank clears the window. -->
+  <g opacity=".9">
+    <g opacity=".62">
+      <g opacity=".82">
+        <path opacity=".36" d="M0 31C20 29 30 41 44 44V55H74V44Q87 43 104 64H0Z"/>
+        <use href="#fir" transform="translate(1 21) scale(.68)"/>
+        <use href="#fir" transform="translate(30 23) scale(.64)"/>
+        <use href="#fir" transform="translate(85 35) scale(.55)"/>
+      </g>
+      <path opacity=".72" d="M64 43H74V54L64 51Z"/>
+      <path d="M0 58C24 58 37 48 56 49S85 60 104 64H0Z"/>
+    </g>
+    <path fill-rule="evenodd" d="M44 42 53 34 62 42V50H44ZM50 48h6v-5a3 3 0 0 0-6 0Z"/>
+    <use href="#fir" transform="translate(15 7)"/>
+    <path d="M0 49C31 41 50 63 86 64H0Z"/>
+  </g>
+</svg>
