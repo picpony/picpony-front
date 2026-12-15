@@ -28,17 +28,5 @@ export const MdNotificationsNone = /*#__PURE__*/ pathIcon(
 export const MdOutlineChatBubbleOutline = /*#__PURE__*/ pathIcon(
   'M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2m0 14H6l-2 2V4h16z',
 );
-export function MdOutlineEmojiEmotions(props: IconProps) {
-  return (
-    <SvgIcon {...props}>
-      <circle key="0" cx="15.5" cy="9.5" r="1.5" />
-      <circle key="1" cx="8.5" cy="9.5" r="1.5" />
-      <path key="2" d="M12 18c2.28 0 4.22-1.66 5-4H7c.78 2.34 2.72 4 5 4" />
-      <path
-        key="3"
-        d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2M12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8"
-      />
-    </SvgIcon>
-  );
-}
-export const MdSend = /*#__PURE__*/ pathIcon('M2.01 21 23 12 2.01 3 2 10l15 2-15 2z');
+export const SEND_PATH = 'M2.01 21 23 12 2.01 3 2 10l15 2-15 2z';
+export const MdSend = /*#__PURE__*/ pathIcon(SEND_PATH);

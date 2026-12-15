@@ -2,16 +2,8 @@
 
 import { Suspense, use, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import {
-  MdDeleteOutline,
-  MdEdit,
-  MdIosShare,
-  MdLink,
-  MdMoreVert,
-  MdOutlineThumbUp,
-  MdShare,
-  MdThumbUp,
-} from 'react-icons/md';
+import { MdDeleteOutline, MdEdit, MdIosShare, MdLink, MdOutlineThumbUp, MdThumbUp } from 'react-icons/md';
+import { MoreGlyph, ShareGlyph } from '@/components/icons/actionGlyphs';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import ErrorRetry from '@/components/ErrorRetry';
@@ -715,7 +707,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
                     aria-haspopup="menu"
                     aria-expanded={moreOpen}
                     loading={deletingPost}
-                    icon={<MdMoreVert />}
+                    icon={<MoreGlyph />}
                     onClick={() => setMoreOpen((open) => !open)}
                     className="-me-2 -mt-1 shrink-0"
                   />
@@ -793,7 +785,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
                 aria-haspopup="menu"
                 aria-expanded={shareMenu !== null}
                 loading={sharing}
-                icon={<MdShare />}
+                icon={<ShareGlyph />}
                 onClick={() =>
                   setShareMenu((open) => (open ? null : { native: typeof navigator.share === 'function' }))
                 }

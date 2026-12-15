@@ -268,7 +268,7 @@ export interface DetailActionsBarProps {
   canTranslate: boolean;
   translationShown: boolean;
   translationBusy: boolean;
-  onDownload: () => void;
+  onDownload: (onSaved: () => void) => void;
   onTranslate: () => void;
   onLayeredChange: (layered: boolean) => void;
 }
@@ -302,12 +302,9 @@ const DetailActionsBar = memo(function DetailActionsBar({
   const privacyFaved = usePrivacyFaved(deferredBodyReady ? session.token : null, imageId);
   const isFaved = (favesRead.data?.ids.includes(imageId) ?? false) || privacyFaved;
   const { ref: faveButtonRef, toss: tossFaveIcon } = useIconToss(imageId);
-  const [favePending, setFavePending] = useState<{ imageId: number; token: string } | null>(null);
-  /* The picture whose star the user pressed on: the fill plays for that press only. Keyed on the
-     picture, so walking to a neighbour that is already a favourite does not replay it, and the
-     star lighting up because the favourites list arrived after the detail did is not a press. */
-  const [faveFillFor, setFaveFillFor] = useState<number | null>(null);
-  const faveBusy = favePending?.imageId === imageId && favePending.token === session.token;
+  // A second picture can be acted on before the first request finishes. Keep both slots.
+  const [favePending, setFavePending] = useState<{ imageId: number; token: string }[]>([]);
+  const faveBusy = favePending.some((entry) => entry.imageId === imageId && entry.token === session.token);
 
   /* 收藏到…, per picture: stepping to the next one closes it. */
   const [pickerFor, setPickerFor] = useState<number | null>(null);
@@ -352,7 +349,7 @@ const DetailActionsBar = memo(function DetailActionsBar({
     [onLayeredChange],
   );
 
-  const handleToggleFave = () => {
+  const handleToggleFave = (onSaved: () => void) => {
     const token = readToken();
     if (!token) {
       openAuth('login');
@@ -370,11 +367,10 @@ const DetailActionsBar = memo(function DetailActionsBar({
        privacy space, which a press takes it out of whatever that setting says. */
     const privacyOnly = privacyFaved && !(favesRead.data?.ids.includes(targetId) ?? false);
     const cancelToss = isFaved && (oneTapFave || privacyOnly) ? tossFaveIcon() : undefined;
-    /* Cleared on an un-fave, so a failed one putting the star back is not a press. */
-    setFaveFillFor(isFaved ? null : targetId);
-    setFavePending({ imageId: targetId, token });
+    const request = { imageId: targetId, token };
+    setFavePending((current) => [...current, request]);
     void sendFavePress(token, target, { oneTap: oneTapFave, defaultFolder, autoPrivacy }).then((outcome) => {
-      setFavePending((current) => (current?.imageId === targetId && current.token === token ? null : current));
+      setFavePending((current) => current.filter((entry) => entry !== request));
       if (readToken() !== token || !outcome.ok || (outcome.kind !== 'unfaved' && outcome.kind !== 'privacy-removed'))
         cancelToss?.();
       /* A different account now: nothing of this answer is said to it. */
@@ -383,6 +379,7 @@ const DetailActionsBar = memo(function DetailActionsBar({
         showToast(outcome.message, 'error');
         return;
       }
+      if (!isFaved && (outcome.kind === 'faved' || outcome.kind === 'privacy')) onSaved();
       if (outcome.kind === 'picker') {
         setPickerFor(targetId);
       } else if (outcome.kind === 'privacy') {
@@ -496,7 +493,6 @@ const DetailActionsBar = memo(function DetailActionsBar({
       <DetailActions
         imageId={image.id}
         isFaved={isFaved}
-        faveFill={faveFillFor === imageId}
         faveBusy={faveBusy}
         downloading={downloading}
         isVideo={isVideoImage(record ?? image)}

@@ -32,13 +32,14 @@ import {
   MdFavoriteBorder,
   MdHistory,
   MdImage,
-  MdOutlineSettings,
   MdRefresh,
   MdSend,
   MdStop,
   MdTaskAlt,
   MdVerifiedUser,
 } from 'react-icons/md';
+import { HistoryGlyph } from '@/components/icons/HistoryGlyph';
+import { SettingsGlyph } from '@/components/icons/SettingsGlyph';
 import SidePanel from '@/components/SidePanel';
 import Sheet from '@/components/Sheet';
 import ScrollArea from '@/components/ScrollArea';
@@ -1321,7 +1322,7 @@ function Conversation({
               selected={history}
               aria-label="全部聊天记录"
               tooltip={history ? '已显示全部记录，点击仅看近期' : '查看全部聊天记录'}
-              icon={<MdHistory />}
+              icon={<HistoryGlyph />}
               onClick={() => setHistory((value) => !value)}
             />
           )}
@@ -1336,12 +1337,7 @@ function Conversation({
             />
           )}
           {state.available && (
-            <IconButton
-              size="md"
-              aria-label="彩彩 AI 设置"
-              icon={<MdOutlineSettings />}
-              onClick={openAssistantSettings}
-            />
+            <IconButton size="md" aria-label="彩彩 AI 设置" icon={<SettingsGlyph />} onClick={openAssistantSettings} />
           )}
           <IconButton size="md" dismiss aria-label="关闭" icon={<MdClose />} onClick={close} />
         </div>

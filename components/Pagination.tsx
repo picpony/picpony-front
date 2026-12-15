@@ -362,7 +362,7 @@ export function LoadMoreButton({ onClick, isLoading, disabled }: LoadMoreButtonP
           </span>
         }
         icon={
-          <MdRefresh className="transition-[rotate] spring-fast-spatial group-hover/load-more:rotate-180 no-motion:group-hover/load-more:rotate-0" />
+          <MdRefresh className="glyph-motion:transition-[rotate] glyph-motion:spring-fast-spatial glyph-motion:group-hover/load-more:rotate-180" />
         }
       >
         {isLoading ? '正在加载' : '加载更多'}

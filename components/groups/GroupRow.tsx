@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState, type ReactNode } from 'react';
-import { MdMoreVert } from 'react-icons/md';
+import { MoreGlyph } from '@/components/icons/actionGlyphs';
 import Badge from '@/components/Badge';
 import IconButton from '@/components/IconButton';
 import Menu, { type MenuAction } from '@/components/Menu';
@@ -114,7 +114,7 @@ export function GroupMenu({
         ref={anchorRef}
         variant={active ? 'on-container' : 'standard'}
         className={active ? 'ripple-secondary' : undefined}
-        icon={<MdMoreVert />}
+        icon={<MoreGlyph />}
         aria-label={label}
         tooltip="更多操作"
         aria-haspopup="menu"

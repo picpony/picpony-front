@@ -327,6 +327,7 @@ const SidebarNav = memo(function SidebarNav({
   const showHomeFilter = isSidebarFilterVisible({ onHome, forumTab, expanded, compact });
   /* A thread belongs to 论坛: the destination stays lit while you read one. */
   const inThread = backgroundPathname.startsWith('/forum/') && backgroundPathname !== '/forum/create';
+  const inSubscriptions = backgroundPathname === '/subscriptions' || backgroundPathname.startsWith('/subscriptions/');
   const staff = isStaff(user?.role);
   /* 标签订阅's count: the new pictures across the account's subscriptions (the original's badge). */
   const subscriptionUpdates = useSubscriptionUpdates();
@@ -407,9 +408,9 @@ const SidebarNav = memo(function SidebarNav({
               />
               <NavItem
                 href="/subscriptions"
-                icon={<SubscriptionsGlyph filled={backgroundPathname === '/subscriptions'} size={ICON.standard} />}
+                icon={<SubscriptionsGlyph filled={inSubscriptions} size={ICON.standard} />}
                 label="标签订阅"
-                active={backgroundPathname === '/subscriptions' || backgroundPathname.startsWith('/subscriptions/')}
+                active={inSubscriptions}
                 current={backgroundPathname === '/subscriptions'}
                 badge={subscriptionUpdates}
                 badgeLabel={`${subscriptionUpdates} 张新图片`}

@@ -691,6 +691,10 @@ function syncEditorContext(current: Editor, panels: RichTextEditorPanelsHandle) 
   panels.context(null);
 }
 
+// Frequent tools keep their icons still; the shared wave and toggle state carry the press.
+const TOOL_FEEDBACK =
+  'state-layer transition-icon-button focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset disabled:disabled-content';
+
 function ToolButton({
   toolKey,
   active,
@@ -713,6 +717,8 @@ function ToolButton({
         {...anchorProps}
         type="button"
         data-toolbar-tool={toolKey}
+        data-ripple=""
+        className={TOOL_FEEDBACK}
         aria-label={label}
         aria-pressed={TOGGLES.has(toolKey) ? active : undefined}
         aria-haspopup={PANEL_TOOLS.has(toolKey) ? 'dialog' : undefined}
@@ -1224,6 +1230,8 @@ export default function RichTextEditor({
             <button
               type="button"
               data-toolbar-toggle=""
+              data-ripple=""
+              className={TOOL_FEEDBACK}
               aria-label="更多格式"
               aria-expanded={expanded}
               aria-controls={toolbarId}

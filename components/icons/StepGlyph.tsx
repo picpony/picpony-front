@@ -1,8 +1,9 @@
 'use client';
 
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
-import { glyphMotion, motionScale } from '@/lib/appearance';
+import { glyphMotion } from '@/lib/appearance';
 import { SETTLE_THRESHOLD, SPRINGS } from '@/lib/spring';
+import { createGlyphClock } from './glyphClock';
 import { impulseSettle, strikeSpeed, swingAt } from './impulseSpring';
 import { SvgIcon, type IconProps } from './SvgIcon';
 
@@ -13,12 +14,6 @@ const NUDGE = 3;
 /** Soft displacement ceiling for rapid consecutive strikes so repeated clicks stay responsive
  *  without pushing the glyph past its 24×24 box. */
 const MAX_NUDGE = 4.5;
-
-/** Half a 60 Hz frame, in ms: when a click lands inside the current frame after vsync, the first
- *  `rAF` callback receives a timestamp earlier than `performance.now()`. Leading a fresh launch
- *  from rest by this amount ensures the very first painted frame already shows smooth movement
- *  instead of holding at `0` for an extra frame. */
-const FIRST_FRAME_LEAD_MS = 8;
 
 const STEP_SPRING = SPRINGS.fastSpatial;
 const BASE_LAUNCH = strikeSpeed(STEP_SPRING, NUDGE);
@@ -66,25 +61,17 @@ export const StepGlyph = forwardRef<StepGlyphHandle, IconProps & { d: string; di
     if (!node) return;
 
     let frame = 0;
-    let struckAt = 0;
-    let scale = 1;
+    const clock = createGlyphClock();
     let settle = 0;
     let from = 0;
     let launch = 0;
-    let needsFirstFrameLead = false;
     /* Last offset written on screen, so a rapid re-strike continues smoothly from it. */
     let pose = 0;
 
     const tick = (now: number) => {
       frame = 0;
       wanted.current = false;
-      if (needsFirstFrameLead) {
-        needsFirstFrameLead = false;
-        if (now - struckAt < FIRST_FRAME_LEAD_MS) {
-          struckAt = now - FIRST_FRAME_LEAD_MS;
-        }
-      }
-      const seconds = Math.max(0, (now - struckAt) / (1000 * scale));
+      const seconds = clock.read(now) / 1000;
       if (seconds < settle) {
         pose = swingAt(STEP_SPRING, from, launch, seconds);
         node.setAttribute('transform', `translate(${pose.toFixed(3)} 0)`);
@@ -102,18 +89,11 @@ export const StepGlyph = forwardRef<StepGlyphHandle, IconProps & { d: string; di
         wanted.current = false;
         return;
       }
-      const nextScale = motionScale('feedback');
-      if (nextScale <= 0) {
-        wanted.current = false;
-        return;
-      }
-      scale = nextScale;
       from = frame ? pose : 0;
-      needsFirstFrameLead = from === 0;
       const headroom = Math.max(0, 1 - Math.max(0, from * direction) / MAX_NUDGE);
       launch = direction * BASE_LAUNCH * headroom;
       settle = impulseSettle(STEP_SPRING, from, launch, NUDGE * SETTLE_THRESHOLD);
-      struckAt = performance.now();
+      clock.start(Boolean(frame));
       if (!frame) frame = requestAnimationFrame(tick);
     };
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { MdClose, MdDeleteSweep, MdHistory, MdImageSearch, MdSearch, MdWarningAmber } from 'react-icons/md';
+import { MdClose, MdDeleteSweep, MdHistory, MdSearch, MdWarningAmber } from 'react-icons/md';
 import Button from '@/components/Button';
 import IconButton from '@/components/IconButton';
 import { SearchGlyph } from '@/components/icons/SearchGlyph';
@@ -275,7 +275,7 @@ export default function SearchField({
                 variant="standard"
                 onClick={onImageSearch}
                 aria-label="以图搜图"
-                icon={<MdImageSearch />}
+                icon={<SearchGlyph image />}
                 className={value ? 'max-sm:hidden' : undefined}
               />
               {/* The submit takes the app bar's own search glyph, so a press lifts the magnifier

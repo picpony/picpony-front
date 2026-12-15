@@ -1,10 +1,8 @@
 'use client';
 
 import { useEffect, useId, useRef } from 'react';
-import { glyphMotion, scaledMs } from '@/lib/appearance';
-import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
-import { shapeFor } from '@/lib/springTiming';
-import { clamp01 } from '@/lib/utils';
+import { SPRINGS, SPRING_MS, springEase } from '@/lib/spring';
+import { createGlyphClock } from './glyphClock';
 import { SvgIcon, type IconProps } from './SvgIcon';
 import { useGlyphTrigger } from './rowGlyph';
 import { useSolidStyle } from './useSolidStyle';
@@ -14,7 +12,7 @@ import { useSolidStyle } from './useSolidStyle';
  * interior left hollow; the door is the block that fills that hollow's middle, and the doorway is
  * the strip cut out of everything so the door reads as a frame with an opening.
  */
-const OUTLINE = 'M12 3 2 12h3v8h6v-6h2v6h6v-8h3zM12 5.69 17 10.19V18H7v-7.81z';
+const OUTLINE = 'M12 3 2 12h3v8h14v-8h3zM12 5.69 17 10.19V18H7v-7.81z';
 const DOOR = 'M9 12h6v6H9z';
 /** The whole house with no doorway at all — what the fill grows into; the doorway cut makes it
  *  the filled glyph. */
@@ -22,7 +20,7 @@ const SOLID = 'M12 3 2 12h3v8h14v-8h3z';
 
 /** The door's frame: where the fill starts, and the foot of its opening — the threshold the door
  *  stands on, and what its own pulse turns about. */
-const DOOR_RECT = { x: 9, y: 12, width: 6, height: 6 };
+const DOOR_RECT = { x: 9, width: 6, height: 6 };
 const DOOR_FOOT = { x: 12, y: 18 };
 
 /** The doorway's width in the outlined glyph and in the filled one, and how far down it reaches. */
@@ -37,6 +35,9 @@ const SHRUNK = 0.5;
 /** How far into the contraction the door's return begins, as a fraction of that move's duration.
  *  The door is down by a third of it, so the return does not have to wait out the spring's tail. */
 const FOLLOW_OVERLAP = 0.6;
+const followAt = SPRING_MS.fastSpatial * FOLLOW_OVERLAP;
+const move = springEase(SPRINGS.fastSpatial);
+const reveal = springEase(SPRINGS.defaultSpatial);
 
 /** The doorway cut out of the glyph, as an even-odd path: the whole box minus the doorway. The
  *  door only ever closes in height, so the doorway keeps its width and its top comes down with the
@@ -52,13 +53,14 @@ function gapPath(scale: number, spread: number) {
 }
 
 /** The fill's window: the door's frame grown out to the whole box. */
-function fillRect(spread: number) {
+function fillRect(spread: number, scale: number) {
   const mix = (from: number, to: number) => from + (to - from) * spread;
+  const height = DOOR_RECT.height * scale;
   return {
     x: mix(DOOR_RECT.x, BOX.x),
-    y: mix(DOOR_RECT.y, BOX.y),
+    y: mix(DOOR_FOOT.y - height, BOX.y),
     width: mix(DOOR_RECT.width, BOX.width),
-    height: mix(DOOR_RECT.height, BOX.height),
+    height: mix(height, BOX.height),
   };
 }
 
@@ -83,13 +85,13 @@ export function HomeGlyph({ filled = false, ...props }: IconProps & { filled?: b
   const door = useRef<SVGPathElement>(null);
   const gap = useRef<SVGPathElement>(null);
   const fill = useRef<SVGRectElement>(null);
-  const outlined = useRef<SVGGElement>(null);
-  const solidLayer = useRef<SVGGElement>(null);
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  const filling = useRef(false);
   const strikeRef = useRef<() => void>(() => {});
-  const { solid, wanted, begin, markSolid, settle } = useSolidStyle(filled, outlined, solidLayer, undefined, (amount) =>
-    gap.current?.setAttribute('d', gapPath(1, amount)),
+  const { outlined, solidLayer, solid, solidNow, begin, markSolid, settle } = useSolidStyle(
+    filled,
+    () => fill.current?.setAttribute('width', '0'),
+    undefined,
+    (amount) => gap.current?.setAttribute('d', gapPath(1, amount)),
   );
   useGlyphTrigger(strikeRef, door);
 
@@ -100,20 +102,13 @@ export function HomeGlyph({ filled = false, ...props }: IconProps & { filled?: b
     if (!doorNode || !gapNode || !fillNode) return;
 
     let frame = 0;
-    let struckAt = 0;
-    let contractMs = 0;
-    let followAt = 0;
-    let openMs = 0;
-    let contract: (progress: number) => number = (progress) => progress;
-    let open: (progress: number) => number = (progress) => progress;
+    const gesture = createGlyphClock();
+
     /* The door's scale and the fill's spread, and where each started this gesture from. */
     let scale = 1;
     let from = 1;
-    let spread = Number(fillNode.getAttribute('width')) > 0 ? 1 : 0;
+    let spread = 0;
     let spreadFrom = 0;
-    let fillAt = 0;
-    let fillMs = 0;
-    let fillEase: (progress: number) => number = (progress) => progress;
 
     const write = () => {
       doorNode.setAttribute(
@@ -121,7 +116,7 @@ export function HomeGlyph({ filled = false, ...props }: IconProps & { filled?: b
         `translate(${DOOR_FOOT.x} ${DOOR_FOOT.y}) scale(1 ${scale.toFixed(4)}) translate(${-DOOR_FOOT.x} ${-DOOR_FOOT.y})`,
       );
       gapNode.setAttribute('d', gapPath(scale, spread));
-      const rect = spread > 0 ? fillRect(spread) : NO_FILL;
+      const rect = spread > 0 ? fillRect(spread, scale) : NO_FILL;
       fillNode.setAttribute('x', rect.x.toFixed(3));
       fillNode.setAttribute('y', rect.y.toFixed(3));
       fillNode.setAttribute('width', rect.width.toFixed(3));
@@ -130,75 +125,33 @@ export function HomeGlyph({ filled = false, ...props }: IconProps & { filled?: b
 
     const tick = (now: number) => {
       frame = 0;
-      const elapsed = now - struckAt;
-      let running = false;
-      if (elapsed < followAt + openMs) {
-        const lead = contract(clamp01(elapsed / contractMs));
-        const follow = open(clamp01((elapsed - followAt) / openMs));
-        scale = from + (SHRUNK - from) * lead + (1 - SHRUNK) * follow;
-        running = true;
-      } else {
-        scale = 1;
-      }
-      if (filling.current) {
-        const progress = clamp01((now - fillAt) / fillMs);
-        spread = spreadFrom + (1 - spreadFrom) * fillEase(progress);
-        if (progress < 1) {
-          running = true;
-        } else {
-          filling.current = false;
-          markSolid();
-        }
-      }
-      if (running) {
-        write();
+      const elapsed = gesture.read(now);
+      const lead = move(elapsed / SPRING_MS.fastSpatial);
+      const follow = move((elapsed - followAt) / SPRING_MS.fastSpatial);
+      scale = from + (SHRUNK - from) * lead + (1 - SHRUNK) * follow;
+      spread = spreadFrom + (1 - spreadFrom) * reveal((elapsed - followAt) / SPRING_MS.defaultSpatial);
+      write();
+      if (elapsed < followAt + SPRING_MS.defaultSpatial) {
         frame = requestAnimationFrame(tick);
         return;
       }
-      /* Everything is over: the glyph goes back to the pose its markup draws — the filled one where
-         the fill arrived — and the row's state, which may have changed while the gesture ran,
-         decides whether it stays: a solid the row has left fades out rather than cutting. */
-      scale = 1;
-      spread = wanted.current || spread >= 1 ? 1 : 0;
       doorNode.removeAttribute('transform');
-      write();
+      markSolid();
       settle();
     };
 
-    const strike = () => {
-      // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (!glyphMotion()) return;
-      begin();
-      contract = springEase(SHAPE_SPEC[shapeFor('fastSpatial', 'feedback')]);
-      open = springEase(SHAPE_SPEC[shapeFor('fastSpatial', 'feedback')]);
-      contractMs = scaledMs(SPRING_MS.fastSpatial, 'feedback');
-      followAt = contractMs * FOLLOW_OVERLAP;
-      openMs = scaledMs(SPRING_MS.fastSpatial, 'feedback');
-      /* An idle glyph is whatever its markup shows — the row may have changed style since the last
-         gesture — so the cached pose is only trusted while a gesture is still running. */
-      if (!frame) {
-        scale = 1;
-        spread = Number(fillNode.getAttribute('width')) > 0 ? 1 : 0;
-      }
+    strikeRef.current = () => {
+      if (!begin()) return;
       from = scale;
-      struckAt = performance.now();
-      /* The fill starts as the door starts back, on `defaultSpatial`: quick enough to keep the
-         gesture short, slow enough to read as a spread. */
-      if (spread < 1) {
-        spreadFrom = spread;
-        fillEase = springEase(SHAPE_SPEC[shapeFor('defaultSpatial', 'feedback')]);
-        fillMs = scaledMs(SPRING_MS.defaultSpatial, 'feedback');
-        fillAt = struckAt + followAt;
-        filling.current = true;
-      }
+      // An overshooting reveal already covers the whole house. Never restart it from zero.
+      spreadFrom = frame ? Math.min(1, spread) : Number(solidNow.current);
+      gesture.start(Boolean(frame));
       if (!frame) frame = requestAnimationFrame(tick);
     };
-
-    strikeRef.current = strike;
     return () => {
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [begin, markSolid, settle, wanted]);
+  }, [begin, markSolid, settle, solidNow]);
 
   const rest = solid ? BOX : NO_FILL;
 

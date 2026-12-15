@@ -1,13 +1,8 @@
 'use client';
 
-import { useEffect, useId, useRef } from 'react';
-import { glyphMotion, scaledMs } from '@/lib/appearance';
-import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
-import { shapeFor } from '@/lib/springTiming';
-import { clamp01 } from '@/lib/utils';
+import { useId } from 'react';
 import { SvgIcon, type IconProps } from './SvgIcon';
-import { useGlyphTrigger } from './rowGlyph';
-import { useSolidStyle } from './useSolidStyle';
+import { useRadialGlyph } from './useRadialGlyph';
 
 /**
  * Material's `emoji_events`, as the two styles the row asks for: the outlined trophy, which leaves
@@ -36,71 +31,8 @@ const FILL = { x: 12, y: 14, radius: 14 };
  * takes its row's style as it is.
  */
 export function TasksGlyph({ filled = false, ...props }: IconProps & { filled?: boolean }) {
-  const outlined = useRef<SVGGElement>(null);
-  const solidLayer = useRef<SVGGElement>(null);
-  const spread = useRef<SVGCircleElement>(null);
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  const filling = useRef(false);
-  const strikeRef = useRef<() => void>(() => {});
-  const { solid, solidNow, wanted, begin, markSolid, settle } = useSolidStyle(filled, outlined, solidLayer);
-  useGlyphTrigger(strikeRef, spread);
-
-  useEffect(() => {
-    const spreadNode = spread.current;
-    if (!spreadNode) return;
-
-    let frame = 0;
-    let struckAt = 0;
-    let fillMs = 0;
-    let fill: (progress: number) => number = (progress) => progress;
-    /* How far the fill has spread, and where this gesture started. */
-    let spreadNow = 0;
-    let spreadFrom = 0;
-
-    const write = () => {
-      spreadNode.setAttribute('r', (FILL.radius * spreadNow).toFixed(3));
-    };
-
-    const tick = (now: number) => {
-      frame = 0;
-      const elapsed = now - struckAt;
-      if (elapsed < fillMs) {
-        spreadNow = spreadFrom + (1 - spreadFrom) * fill(clamp01(elapsed / fillMs));
-        write();
-        frame = requestAnimationFrame(tick);
-        return;
-      }
-      /* The circle has covered the glyph: the row's state — which may have changed while it spread
-         — decides whether the solid stays, and a solid the row has left fades out. */
-      filling.current = false;
-      spreadNow = wanted.current || spreadNow >= 1 ? 1 : 0;
-      write();
-      markSolid();
-      settle();
-    };
-
-    const strike = () => {
-      // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (!glyphMotion()) return;
-      begin();
-      fill = springEase(SHAPE_SPEC[shapeFor('defaultSpatial', 'feedback')]);
-      fillMs = scaledMs(SPRING_MS.defaultSpatial, 'feedback');
-      /* An idle glyph is whatever its markup shows — the row may have changed style since the last
-         gesture — so the cached spread is only trusted while a gesture is still running. */
-      if (!frame) spreadNow = solidNow.current ? 1 : 0;
-      spreadFrom = spreadNow;
-      if (spreadNow < 1) filling.current = true;
-      struckAt = performance.now();
-      if (!frame) frame = requestAnimationFrame(tick);
-    };
-
-    strikeRef.current = strike;
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-    };
-  }, [begin, markSolid, settle, solidNow, wanted]);
-
-  const radius = solid ? FILL.radius : 0;
+  const { outlined, solidLayer, spread, radius } = useRadialGlyph(filled, FILL, 'defaultSpatial');
 
   return (
     <SvgIcon {...props}>

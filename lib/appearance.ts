@@ -399,11 +399,11 @@ export function entranceMotion(): boolean {
 }
 
 /**
- * Whether a navigation glyph may play its gesture. A drawer row drums its glyph on arrival and the
+ * Whether a navigation or action glyph may play its gesture. A drawer row drums its glyph on arrival and the
  * app bar's on a press — decoration on top of the state the glyph is already in, so 减弱 and 关闭
  * drop it whole and the glyph simply *is* its row's style. `自定义` plays it only where `feedback`
- * itself says 标准. `useGlyphTrigger` is the gate every icon goes through; a glyph that wires its
- * own listener (the sidebar toggle) asks this instead.
+ * itself says 标准. `useGlyphTrigger` gates clicks and arrivals; a successful action
+ * such as downloading, adding to cart or stepping can trigger its own glyph directly.
  */
 export function glyphMotion(): boolean {
   return motionTier('feedback') === 'standard';

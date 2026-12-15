@@ -12,6 +12,9 @@ requireTypeStripping('stepGlyph');
 const hostRequire = createRequire(import.meta.url);
 const load = (file, overrides = {}, globals = {}) => loadTsModule(file, { overrides, globals, resolveImports: false });
 
+const loadClock = (appearance, impulse, raf) =>
+  load('components/icons/glyphClock.ts', { '@/lib/appearance': appearance, './impulseSpring': impulse }, raf);
+
 function parseTranslateX(transform) {
   if (!transform) return 0;
   const match = /^translate\((-?\d+(?:\.\d+)?) 0\)$/.exec(transform);
@@ -91,6 +94,147 @@ test('impulseSpring crests at target peak and settles within threshold for under
   assert.equal(impulse.impulseSettle(spring.SPRINGS.layout, 0, tinyLaunch, spring.SETTLE_THRESHOLD), 0);
 });
 
+test('Row fades reverse from painted opacity and close the clip on a same-frame cancellation', async () => {
+  const spring = load('lib/spring.ts');
+  const impulse = load('components/icons/impulseSpring.ts', { '@/lib/spring': spring });
+  const hooks = createReactHarness();
+  const raf = createClockedRaf();
+  let standard = true;
+  const appearance = { glyphMotion: () => standard, motionScale: () => 1 };
+  const { useSolidStyle } = load(
+    'components/icons/useSolidStyle.ts',
+    {
+      react: hooks.react,
+      '@/lib/appearance': appearance,
+      '@/lib/spring': spring,
+      './glyphClock': loadClock(appearance, impulse, raf),
+    },
+    raf,
+  );
+  let radius = 1;
+  const render = async (on) => {
+    const style = hooks.render(() =>
+      useSolidStyle(on, () => {
+        radius = 0;
+      }),
+    );
+    await hooks.effects();
+    return style;
+  };
+  const state = await render(true);
+  state.outlined.current = { ...createFakeSvgNode(), closest: () => null };
+  const solid = state.solidLayer;
+  solid.current = createFakeSvgNode();
+  await render(false);
+  raf.stepTo(1100);
+  const amount = () => Number(solid.current.getAttribute('opacity'));
+  const halfway = amount();
+  assert.ok(halfway > 0 && halfway < 1);
+  assert.equal(state.begin(), false, 'a fading arrival must not launch another full fill');
+  await render(true);
+  assert.equal(amount(), halfway);
+  raf.stepTo(1120);
+  assert.ok(amount() > halfway && amount() < 1);
+  raf.stepTo(1600);
+  assert.equal(radius, 1);
+  assert.equal(solid.current.getAttribute('opacity'), null);
+  assert.ok(state.begin());
+  await render(false);
+  standard = false;
+  state.markSolid();
+  state.settle();
+  assert.equal(radius, 0);
+  assert.equal(raf.pendingCount(), 0);
+  hooks.dispose();
+});
+
+test('Symmetric turns never accelerate by a full revolution at the overshoot boundary', () => {
+  const spring = load('lib/spring.ts');
+  const { glyphTurn } = load('components/icons/launchedSpring.ts', { '@/lib/spring': spring });
+  for (const degrees of [90, 120, 360, -360]) {
+    for (const fraction of [0, 0.25, 0.495, 0.505, 0.995, 1, 1.005, 1.025]) {
+      const from = fraction * degrees;
+      const turn = glyphTurn(from, degrees);
+      assert.equal(turn(0), from);
+      assert.ok(Math.abs(turn(1) / degrees - Math.round(turn(1) / degrees)) < 1e-6);
+      assert.ok((turn(1) - from) / degrees <= 1.5);
+      const speed = (turn(0.001) - from) / degrees;
+      assert.ok(Math.abs(speed / (glyphTurn(0, degrees)(0.001) / degrees) - 1) < 0.01);
+    }
+  }
+});
+
+test('Action glyphs share one clock, stagger their parts, retarget and stop with feedback', async () => {
+  const spring = load('lib/spring.ts');
+  const impulse = load('components/icons/impulseSpring.ts', { '@/lib/spring': spring });
+  const hooks = createReactHarness();
+  const raf = createClockedRaf();
+  let enabled = true;
+  let speed = 1;
+  const appearance = { glyphMotion: () => enabled, motionScale: () => speed };
+  const trigger = load('components/icons/rowGlyph.ts', { react: hooks.react, '@/lib/appearance': appearance });
+  const { useGlyphImpulse } = load(
+    'components/icons/useGlyphImpulse.ts',
+    {
+      react: hooks.react,
+      '@/lib/appearance': appearance,
+      './glyphClock': loadClock(appearance, impulse, raf),
+      '@/lib/spring': spring,
+      '@/lib/motionTokens': { HANDOFF_MS: 70 },
+      './impulseSpring': impulse,
+      './rowGlyph': trigger,
+    },
+    raf,
+  );
+  const button = Object.assign(new EventTarget(), { matches: () => false, closest: () => null });
+  const click = () => button.dispatchEvent(new Event('click'));
+  const parts = [createFakeSvgNode(), createFakeSvgNode()];
+  const pose = (i) => parts[i].getAttribute('transform');
+  const group = hooks.render(() => useGlyphImpulse((amount) => String(amount), true));
+  group.current = { children: parts, closest: () => button };
+  await hooks.effects();
+  assert.equal(raf.pendingCount(), 0);
+  click();
+  raf.stepTo(1200);
+  assert.ok(Number(pose(0)) > 0 && Number(pose(0)) < 0.5, 'a slow picker mount cannot skip the launch');
+  raf.stepTo(1232);
+  const peak = Number(pose(0));
+  assert.ok(peak > 0.99 && peak <= 1);
+  assert.equal(pose(1), null);
+  click();
+  raf.stepTo(1232);
+  assert.equal(Number(pose(0)), peak, 're-strike keeps the current pose');
+  assert.equal(raf.pendingCount(), 1);
+  speed = 1.4;
+  raf.stepTo(1260);
+  assert.equal(pose(1), null, '60 ms on the shared clock is still before handoff');
+  raf.stepTo(1330);
+  const followerPeak = Number(pose(1));
+  assert.ok(followerPeak > 0.99, 'a second click cannot postpone a pending follower');
+  click();
+  raf.stepTo(1372);
+  assert.ok(Number(pose(1)) < followerPeak - 0.1, 'a moving follower is not held during the next handoff');
+  raf.stepTo(2200);
+  assert.equal(raf.pendingCount(), 0);
+  assert.deepEqual([pose(0), pose(1)], [null, null]);
+
+  click();
+  raf.stepTo(2230);
+  enabled = false;
+  raf.stepTo(2240);
+  assert.equal(pose(0), null);
+  click();
+  assert.equal(raf.pendingCount(), 0);
+  enabled = true;
+  click();
+  raf.stepTo(2280);
+  assert.ok(Number(pose(0)) > 0);
+  hooks.dispose();
+  click();
+  assert.equal(raf.pendingCount(), 0, 'disposal cancels the pending frame and detaches the button');
+  assert.equal(pose(0), null);
+});
+
 test('StepGlyph launches smoothly on fastSpatial, stays bounded on rapid strikes, and respects tier/speed gates', async () => {
   const spring = load('lib/spring.ts');
   const impulse = load('components/icons/impulseSpring.ts', { '@/lib/spring': spring });
@@ -108,6 +252,7 @@ test('StepGlyph launches smoothly on fastSpatial, stays bounded on rapid strikes
     {
       react: hooks.react,
       'react/jsx-runtime': hooks.jsxRuntime,
+      './glyphClock': loadClock({ glyphMotion: () => motionAllowed, motionScale: () => scale }, impulse, raf),
       '@/lib/appearance': {
         glyphMotion: () => motionAllowed,
         motionScale: () => scale,
@@ -179,8 +324,9 @@ test('StepGlyph launches smoothly on fastSpatial, stays bounded on rapid strikes
   // 3. Respects feedback speed scaling (1.4x slow takes longer to reach the same phase).
   scale = 1.4;
   handleRef.current.strike();
-  raf.stepTo(2500);
+  raf.stepTo(2680);
   const slowF0 = parseTranslateX(fakeG.getAttribute('transform'));
+  assert.ok(slowF0 > 0.8, 'a slow first paint still shows direction');
   assert.ok(slowF0 < f0, `slow speed (${slowF0}) advances less on Frame 0 than default (${f0})`);
   raf.stepTo(4000);
   assert.equal(fakeG.getAttribute('transform'), null);
@@ -209,6 +355,7 @@ test('StepGlyph honours a strike requested before effect mount and survives Stri
     {
       react: hooks.react,
       'react/jsx-runtime': hooks.jsxRuntime,
+      './glyphClock': loadClock({ glyphMotion: () => true, motionScale: () => 1 }, impulse, raf),
       '@/lib/appearance': { glyphMotion: () => true, motionScale: () => 1 },
       '@/lib/spring': spring,
       './impulseSpring': impulse,
@@ -239,8 +386,11 @@ test('StepGlyph honours a strike requested before effect mount and survives Stri
   await hooks.effects();
   assert.equal(raf.pendingCount(), 1, 'pending strike survives pre-tick cleanup and re-schedules');
 
-  raf.stepTo(2016);
-  assert.ok(parseTranslateX(fakeG.getAttribute('transform')) > 1.5);
+  raf.stepTo(2180);
+  assert.ok(
+    parseTranslateX(fakeG.getAttribute('transform')) > 0.9,
+    'even a late first paint shows the pointing direction',
+  );
   hooks.dispose();
 });
 
@@ -465,12 +615,27 @@ test('PicDetail strikes step arrows immediately on accepted clicks and on spinne
   hooks.dispose();
 });
 
-test('React Compiler compiles StepGlyph and BellGlyph with zero CompileErrors', () => {
+test('React Compiler compiles the shared glyphs and impulse hook with zero CompileErrors', () => {
   const { transformSync } = hostRequire('@babel/core');
   const rawCompiler = hostRequire('babel-plugin-react-compiler');
   const compiler = rawCompiler.default ?? rawCompiler;
 
-  for (const file of ['components/icons/StepGlyph.tsx', 'components/icons/BellGlyph.tsx']) {
+  for (const file of [
+    'components/icons/StepGlyph.tsx',
+    'components/icons/MenuGlyph.tsx',
+    'components/icons/StackGlyph.tsx',
+    'components/icons/DownloadGlyph.tsx',
+    'components/icons/SchemeGlyph.tsx',
+    'components/icons/useRadialGlyph.ts',
+    'components/icons/useSolidStyle.ts',
+    'components/icons/BellGlyph.tsx',
+    'components/icons/SearchGlyph.tsx',
+    'components/icons/useGlyphImpulse.ts',
+    'components/icons/actionGlyphs.tsx',
+    'components/icons/adjustGlyphs.tsx',
+    'components/icons/composerGlyphs.tsx',
+    'components/icons/AddToCartGlyph.tsx',
+  ]) {
     const errors = [];
     const source = readRepoFile(file);
     transformSync(source, {

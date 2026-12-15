@@ -1,9 +1,11 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef } from 'react';
-import { motionTier, scaledMs, useMotionTier, type ColorScheme } from '@/lib/appearance';
-import { SPRINGS, springDurationMs, springEase } from '@/lib/spring';
+import { useId, useLayoutEffect, useRef } from 'react';
+import { motionScale, useMotionTier, type ColorScheme } from '@/lib/appearance';
+import { HANDOFF_MS } from '@/lib/motionTokens';
+import { SPRING_MS, SPRINGS, springEase } from '@/lib/spring';
 import { MdDarkMode, MdLightMode } from '@/components/icons/shell';
+import { createGlyphClock } from './glyphClock';
 
 /** Material's `light_mode` rays, kept whole: the relative `m` commands only hold in one path. */
 const RAYS =
@@ -21,6 +23,7 @@ const MOON_RADIUS = 9;
 /** The moon's hollow as an offset from the body centre, and where the star sits inside it. */
 const HOLLOW = { dx: 4.5, dy: -4.5, radius: 5.4 };
 const STAR_AT = { dx: 5.3, dy: -5.7 };
+const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
 
 interface Pose {
   bodyRadius: number;
@@ -35,31 +38,29 @@ interface Pose {
 }
 
 /**
- * The glyph between its two states. `cut` is how far the hollow has been cut into the disc and
- * `grow` how far the body has enlarged: both are 0 for the sun and 1 for the moon. Everything in
- * between is a crescent that keeps its proportions — the hollow and the star scale with the body
- * about the body centre — so the notch that opens on the sun is the moon's hollow already.
+ * The cut starts on the upper-right rim, never as a pinhole in the disc. Grow the hollow and
+ * its star about that same point: even the tips of the Christmas glint stay inside the opening.
  */
 function pose(cut: number, grow: number): Pose {
   const bodyRadius = SUN_RADIUS + (MOON_RADIUS - SUN_RADIUS) * grow;
-  const scale = bodyRadius / MOON_RADIUS;
+  const rim = ((1 - cut) * bodyRadius) / Math.SQRT2;
+  const aperture = (cut * bodyRadius) / MOON_RADIUS;
   return {
     bodyRadius,
-    hollowX: CENTRE + HOLLOW.dx * scale,
-    hollowY: CENTRE + HOLLOW.dy * scale,
-    hollowRadius: cut * HOLLOW.radius * scale,
-    // Each part belongs to the step that makes room for it: the rays go as the body grows over
-    // them, and the star arrives with the hollow it sits in.
-    rays: 1 - grow,
-    starX: CENTRE + STAR_AT.dx * scale,
-    starY: CENTRE + STAR_AT.dy * scale,
-    starScale: scale,
+    hollowX: CENTRE + rim + HOLLOW.dx * aperture,
+    hollowY: CENTRE - rim + HOLLOW.dy * aperture,
+    hollowRadius: HOLLOW.radius * aperture,
+    // The last diagonal ray gives way to the star as the two moves overlap.
+    rays: clamp01(1 - grow - cut),
+    starX: CENTRE + rim + STAR_AT.dx * aperture,
+    starY: CENTRE - rim + STAR_AT.dy * aperture,
+    starScale: aperture || 1,
     star: cut,
   };
 }
 
-const settled = (scheme: ColorScheme) => (scheme === 'dark' ? pose(1, 1) : pose(0, 0));
-const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
+const morphEase = springEase(SPRINGS.defaultSpatial);
+const returnEase = springEase(SPRINGS.fastSpatial);
 
 /** `--motion-base-sweep`, the clock every ambient loop in the app is a multiple of. */
 const SWEEP_MS = 1600;
@@ -72,9 +73,6 @@ const STAR_SHRINK = 0.3;
 /** The rays are eight-fold, so a turn of 45° is the same picture — but only the four quarter turns
  *  read as upright: a return goes to the nearest of those, never to a diagonal. */
 const UPRIGHT_STEP = 90;
-/** How far into the first of the morph's two steps the second one begins, as a fraction of that
- *  step's duration. Below 1 the two overlap slightly; the steps stay distinct. */
-const FOLLOW_OVERLAP = 0.85;
 
 interface SchemeGlyphProps {
   scheme: ColorScheme;
@@ -84,12 +82,6 @@ interface SchemeGlyphProps {
 /**
  * The theme control's glyph. It morphs between the sun and the moon: the disc grows and then opens
  * a hollow to become the crescent, and the way back closes the hollow before the body shrinks.
- *
- * The two halves are two eased moves run one after the other, the second starting just before the
- * first settles — and the way back undoes them in the opposite order, so each direction reads as
- * two clear steps rather than one blended move. The rays fade as the body grows over them and the
- * star arrives with the hollow, so neither part is left stranded on a shape that has no room for
- * it.
  *
  * The geometry is written as SVG attributes rather than CSS: the scheme change rides the theme
  * wipe's view transition, which freezes every CSS transition on the page (`html[data-theme-vt] *`)
@@ -116,34 +108,28 @@ function SchemeMorph({ scheme, size }: { scheme: ColorScheme; size: number }) {
   const rays = useRef<SVGPathElement>(null);
   const star = useRef<SVGGElement>(null);
   const starPath = useRef<SVGGElement>(null);
-  const previous = useRef(scheme);
-
-  // The settled pose is what the markup carries, so a first paint and a server render show the
-  // scheme's own glyph. The morph below takes the geometry over from the layout effect — before
-  // the browser paints — and writes the attributes itself; React leaves them alone while this
-  // component's markup keeps the same values, which is what lets the morph finish.
-  const drawn = settled(scheme);
+  const mask = `scheme-glyph-hollow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const ambient = useMotionTier('ambient') === 'standard';
+  const hovering = useRef(false);
+  const target = scheme === 'dark' ? 1 : 0;
+  const painted = useRef({ cut: target, grow: target });
+  const drawn = pose(target, target);
 
   useLayoutEffect(() => {
-    const from = previous.current;
-    previous.current = scheme;
-    if (from === scheme) return;
-    // Both steps ride `defaultSpatial`, the clock the body grew on before either step was tuned:
-    // the morph is two clear moves, not a snap. The second step waits for the first.
-    const ease = springEase(SPRINGS.defaultSpatial);
-    const stepMs = scaledMs(springDurationMs(SPRINGS.defaultSpatial), 'feedback');
-    const toMoon = scheme === 'dark';
-    // Two steps, one after the other, so the morph reads as "grow, then open" rather than as one
-    // blended move. Back to the sun the same two steps are undone in the opposite order. The
-    // second starts a little before the first has fully settled: a spring's tail is almost
-    // invisible, and waiting it out in full left a dead beat between the two moves.
-    const followAt = stepMs * FOLLOW_OVERLAP;
-    const totalMs = followAt + stepMs;
+    const { cut: fromCut, grow: fromGrow } = painted.current;
+    if (fromCut === target && fromGrow === target) return;
+
+    // Grow before cutting; fill in before shrinking. On reversal a barely started (or idle)
+    // lead has almost no work to undo, so its follower needn't wait a full hand-off.
+    const toMoon = target === 1;
+    const travel = toMoon ? 1 - fromGrow : fromCut;
+    const followAt = HANDOFF_MS * travel;
+    const clock = createGlyphClock();
+    clock.start(travel < 1);
 
     const apply = (cut: number, grow: number) => {
-      // The spring overshoots a little, and a hollow past fully open would ask for a negative
-      // radius, so both ends of the pose stop at their own limits.
-      const next = pose(clamp01(cut), clamp01(grow));
+      painted.current = { cut, grow };
+      const next = pose(cut, grow);
       body.current?.setAttribute('r', next.bodyRadius.toFixed(3));
       hollow.current?.setAttribute('cx', next.hollowX.toFixed(3));
       hollow.current?.setAttribute('cy', next.hollowY.toFixed(3));
@@ -156,122 +142,119 @@ function SchemeMorph({ scheme, size }: { scheme: ColorScheme; size: number }) {
       );
     };
 
-    const start = performance.now();
     let frame = 0;
     const tick = (now: number) => {
-      const elapsed = now - start;
-      const lead = ease(clamp01(elapsed / stepMs));
-      const follow = ease(clamp01((elapsed - followAt) / stepMs));
-      apply(toMoon ? follow : 1 - lead, toMoon ? lead : 1 - follow);
-      if (elapsed < totalMs) {
-        frame = requestAnimationFrame(tick);
-        return;
-      }
-      apply(toMoon ? 1 : 0, toMoon ? 1 : 0);
+      const elapsed = clock.read(now);
+      // Clamp the spring, not the radius: the star and its hollow must share the same bounds.
+      const lead = clamp01(morphEase(elapsed / SPRING_MS.defaultSpatial));
+      const follow = clamp01(morphEase((elapsed - followAt) / SPRING_MS.defaultSpatial));
+      const cut = fromCut + (target - fromCut) * (toMoon ? follow : lead);
+      const grow = fromGrow + (target - fromGrow) * (toMoon ? lead : follow);
+      if (cut !== painted.current.cut || grow !== painted.current.grow) apply(cut, grow);
+      if (elapsed < followAt + SPRING_MS.defaultSpatial) frame = requestAnimationFrame(tick);
     };
 
-    apply(toMoon ? 0 : 1, toMoon ? 0 : 1);
+    // SSR carries the settled glyph. A scheme commit writes that target into the DOM too;
+    // restore the last painted pose before the browser can show it, even on rapid reversals.
+    apply(fromCut, fromGrow);
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [scheme]);
+  }, [target]);
 
-  // The pointer's own loops, owned by the control the glyph sits in: the rays turn and the star
-  // twinkles while it is hovered, and both travel home on a spring when the pointer leaves, rather
-  // than dropping the animation and snapping back. They are decorative, so the ambient preference
-  // decides whether they exist at all — reduced and off keep the glyph at rest under the pointer.
-  useEffect(() => {
+  // Keep pointer intent even with ambient motion off, so enabling it under a stationary mouse
+  // needs neither a fresh pointerenter nor a :hover query (which can stick after a tap).
+  useLayoutEffect(() => {
     const raysElement = rays.current;
     const starElement = starPath.current;
     const control = root.current?.closest('button');
     if (!raysElement || !starElement || !control) return;
-    if (motionTier('ambient') !== 'standard') return;
-
-    const ease = springEase(SPRINGS.fastSpatial);
-    const returnMs = scaledMs(springDurationMs(SPRINGS.fastSpatial), 'feedback');
-    const turnMs = scaledMs(TURN_MS, 'ambient');
-    const twinkleMs = scaledMs(TWINKLE_MS, 'ambient');
 
     let frame = 0;
     let last = 0;
     let angle = 0;
     let phase = 0;
     let twinkle = 0;
-    let home: { angle: number; twinkle: number; target: number; start: number } | null = null;
+    let home: { angle: number; twinkle: number; target: number; elapsed: number } | null = null;
 
-    const write = () => {
-      raysElement.setAttribute('transform', `rotate(${angle.toFixed(2)} ${CENTRE} ${CENTRE})`);
-      starElement.setAttribute('opacity', (1 - STAR_DIM * twinkle).toFixed(3));
-      starElement.setAttribute('transform', `scale(${(1 - STAR_SHRINK * twinkle).toFixed(3)})`);
+    const rest = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      angle = phase = twinkle = 0;
+      home = null;
+      raysElement.removeAttribute('transform');
+      starElement.removeAttribute('opacity');
+      starElement.removeAttribute('transform');
     };
 
     const tick = (now: number) => {
       frame = 0;
-      if (home) {
-        const progress = ease(clamp01((now - home.start) / returnMs));
-        angle = home.angle + (home.target - home.angle) * progress;
-        twinkle = home.twinkle * (1 - progress);
-        write();
-        if (progress < 1) {
-          frame = requestAnimationFrame(tick);
-          return;
-        }
-        angle = home.target;
-        twinkle = 0;
-        home = null;
-        write();
-        return;
-      }
-      const elapsed = now - last;
+      const scale = motionScale('ambient');
+      if (!scale || control.disabled) return rest();
+      const elapsed = Math.max(0, now - last) / scale;
       last = now;
-      angle = (angle + (360 / turnMs) * elapsed) % 360;
-      phase = (phase + elapsed) % twinkleMs;
-      twinkle = (1 - Math.cos((2 * Math.PI * phase) / twinkleMs)) / 2;
-      write();
+      if (home) {
+        home.elapsed += elapsed;
+        if (home.elapsed >= SPRING_MS.fastSpatial) return rest();
+        const progress = returnEase(home.elapsed / SPRING_MS.fastSpatial);
+        angle = home.angle + (home.target - home.angle) * progress;
+        twinkle = home.twinkle * (1 - clamp01(progress));
+      } else {
+        angle = (angle + (360 / TURN_MS) * elapsed) % 360;
+        phase = (phase + elapsed) % TWINKLE_MS;
+        twinkle = (1 - Math.cos((2 * Math.PI * phase) / TWINKLE_MS)) / 2;
+      }
+      raysElement.setAttribute('transform', `rotate(${angle.toFixed(2)} ${CENTRE} ${CENTRE})`);
+      starElement.setAttribute('opacity', (1 - STAR_DIM * twinkle).toFixed(3));
+      starElement.setAttribute('transform', `scale(${(1 - STAR_SHRINK * twinkle).toFixed(3)})`);
       frame = requestAnimationFrame(tick);
     };
 
     const run = () => {
-      if (frame) return;
+      if (!ambient) return;
       last = performance.now();
-      frame = requestAnimationFrame(tick);
+      if (!frame) frame = requestAnimationFrame(tick);
     };
 
-    const onEnter = () => {
-      // Re-entering mid-return keeps both values where they are: the rays carry on from their
-      // angle, and the twinkle resumes at the phase that produces the brightness it has now.
+    const onEnter = (event: PointerEvent) => {
+      if (event.pointerType === 'touch' || hovering.current || control.disabled) return;
+      hovering.current = true;
+      // Rejoin the twinkle at its painted brightness if the pointer caught the return spring.
       if (home) {
-        phase = (Math.acos(1 - 2 * clamp01(twinkle)) / (2 * Math.PI)) * twinkleMs;
+        phase = (Math.acos(1 - 2 * twinkle) / (2 * Math.PI)) * TWINKLE_MS;
         home = null;
-      } else {
-        phase = 0;
-        twinkle = 0;
       }
       run();
     };
 
-    const onLeave = () => {
-      // The nearest upright pose, kept unwrapped: 360° is the same picture as 0°, and wrapping the
-      // target would send the rays the long way round.
-      home = { angle, twinkle, target: Math.round(angle / UPRIGHT_STEP) * UPRIGHT_STEP, start: performance.now() };
+    const onLeave = (event: PointerEvent) => {
+      if (event.pointerType === 'touch' || !hovering.current) return;
+      hovering.current = false;
+      if (!frame) return;
+      if (!angle && !twinkle) return rest();
+      // Keep the nearest upright angle unwrapped so 359° returns to 360°, not to 0°.
+      home = { angle, twinkle, target: Math.round(angle / UPRIGHT_STEP) * UPRIGHT_STEP, elapsed: 0 };
       run();
     };
 
+    if (hovering.current) run();
     control.addEventListener('pointerenter', onEnter);
     control.addEventListener('pointerleave', onLeave);
+    control.addEventListener('pointercancel', onLeave);
     return () => {
       control.removeEventListener('pointerenter', onEnter);
       control.removeEventListener('pointerleave', onLeave);
-      if (frame) cancelAnimationFrame(frame);
+      control.removeEventListener('pointercancel', onLeave);
+      rest();
     };
-  }, []);
+  }, [ambient]);
 
   return (
     <svg ref={root} viewBox="0 0 24 24" width={size} height={size} fill="currentColor" aria-hidden focusable="false">
-      <mask id="scheme-glyph-hollow" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+      <mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
         <rect width="24" height="24" fill="#fff" />
         <circle ref={hollow} cx={drawn.hollowX} cy={drawn.hollowY} r={drawn.hollowRadius} fill="#000" />
       </mask>
-      <circle ref={body} cx={CENTRE} cy={CENTRE} r={drawn.bodyRadius} mask="url(#scheme-glyph-hollow)" />
+      <circle ref={body} cx={CENTRE} cy={CENTRE} r={drawn.bodyRadius} mask={`url(#${mask})`} />
       <path ref={rays} d={RAYS} opacity={drawn.rays} />
       <g
         ref={star}

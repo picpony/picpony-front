@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { MdPerson, MdShield } from '@/components/icons/shell';
-import { MdEdit, MdImage, MdLock } from '@/components/icons/common';
+import { MdImage, MdLock } from '@/components/icons/common';
+import { EditGlyph } from '@/components/icons/adjustGlyphs';
 import { MdLink, MdLinkOff, MdMarkEmailRead, MdPhotoCamera, MdVerifiedUser } from '@/components/icons/settings';
 import Avatar from '@/components/Avatar';
 import Badge from '@/components/Badge';
@@ -353,7 +354,7 @@ function AccountSections({ account }: { account: Account }) {
           action={
             <RowButton
               label="修改用户名"
-              icon={<MdEdit />}
+              icon={<EditGlyph />}
               onClick={() => show('username')}
               disabled={!username}
               collapse={false}
@@ -372,7 +373,7 @@ function AccountSections({ account }: { account: Account }) {
             )
           }
           action={
-            <RowButton label="编辑个人资料" icon={<MdEdit />} onClick={() => show('profile')} collapse={false}>
+            <RowButton label="编辑个人资料" icon={<EditGlyph />} onClick={() => show('profile')} collapse={false}>
               编辑
             </RowButton>
           }
@@ -384,7 +385,7 @@ function AccountSections({ account }: { account: Account }) {
           label="密码"
           supporting="修改后需要重新登录"
           action={
-            <RowButton label="修改密码" icon={<MdEdit />} onClick={() => show('password')} collapse={false}>
+            <RowButton label="修改密码" icon={<EditGlyph />} onClick={() => show('password')} collapse={false}>
               修改
             </RowButton>
           }
@@ -423,7 +424,7 @@ function AccountSections({ account }: { account: Account }) {
               <RowButton
                 ref={emailAction}
                 label={email ? '更换邮箱' : '绑定邮箱'}
-                icon={<MdEdit />}
+                icon={<EditGlyph />}
                 onClick={() => {
                   setEmailStep('change');
                   show('email');
@@ -492,7 +493,7 @@ function AccountSections({ account }: { account: Account }) {
                   key="change"
                   ref={keyAction}
                   label="更换 API Key"
-                  icon={<MdEdit />}
+                  icon={<EditGlyph />}
                   onClick={() => show('apikey')}
                   disabled={keyBusy !== null || !credential}
                 >

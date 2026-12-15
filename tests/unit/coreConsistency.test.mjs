@@ -1706,6 +1706,7 @@ test('passive Stage chrome (DetailBack, DetailHeader, DetailActions) allocates z
     '@/components/IconButton': { default: 'IconButton', iconButtonClasses: () => 'icon-btn' },
     '@/components/Tooltip': { useTooltip: forbidHook },
     '@/components/icons/DownloadGlyph': { DownloadGlyph: 'DownloadGlyph' },
+    '@/components/icons/actionGlyphs': { LibraryAddIcon: 'LibraryAddIcon', ShareIcon: 'ShareIcon' },
     '@/components/icons/SvgIcon': svgIconStub,
     '@/lib/hero/runtime': {
       getImageHeroRuntime: () => ({ phase: 'opening.flight' }),
@@ -1717,6 +1718,12 @@ test('passive Stage chrome (DetailBack, DetailHeader, DetailActions) allocates z
   const renderedActions = actionsTree.type(actionsTree.props);
   assert.equal(renderedActions.props['data-image-detail-actions'], true);
   assert.equal(renderedActions.props.inert, true);
+  for (const icon of ['ShareIcon', 'LibraryAddIcon']) {
+    assert.ok(
+      findElement(renderedActions, (el) => el.type === icon),
+      `passive Stage uses the static ${icon}`,
+    );
+  }
   assert.equal(hookCalls, 0, 'zero hooks called across passive Stage chrome');
 });
 

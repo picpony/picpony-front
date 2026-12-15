@@ -2,7 +2,8 @@
 
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { MdContentCopy, MdDeleteOutline, MdMoreVert, MdPublic, MdPublicOff, MdSend, MdStar } from 'react-icons/md';
+import { MdContentCopy, MdDeleteOutline, MdPublic, MdPublicOff, MdSend, MdStar } from 'react-icons/md';
+import { MoreGlyph } from '@/components/icons/actionGlyphs';
 import IconButton from '@/components/IconButton';
 import Menu, { type MenuAction } from '@/components/Menu';
 import { showToast } from '@/components/Toast';
@@ -215,7 +216,7 @@ export function FolderMenuButton({
     <>
       <IconButton
         ref={anchorRef}
-        icon={<MdMoreVert />}
+        icon={<MoreGlyph />}
         aria-label={`「${name}」的更多操作`}
         tooltip="更多操作"
         aria-haspopup="menu"

@@ -26,9 +26,12 @@
    an unguarded 180° turn would arrive in one frame). The specificity-keeping pseudo-class,
    not the specificity-flat one — this variant's whole purpose is to beat the utility beside
    it. Named so it cannot be mistyped into silence (a variant matching no utility emits
-   nothing). Matches the off tier only: reduced keeps its transforms, so its hovers should
-   simply run. */
+   nothing). Matches the off tier only: reduced keeps basic control movement. */
 @custom-variant no-motion (&:is(html:is([data-motion='off'], [data-motion='custom'][data-motion-feedback='off']) *));
+
+/* CSS counterpart of glyphMotion(): decorative turns need both the transition and the
+   hover pose gated, or disabling motion can still leave a rotated icon. */
+@custom-variant glyph-motion (&:is(html:is([data-motion='standard'], [data-motion='custom'][data-motion-feedback='standard']) *));
 
 /* 单色, at a call site — for the few marks that show 多色 itself rather than reading a token (a
    palette chip's lower quarters, the custom colour's 副色相 line). Keyed on the attribute rather
@@ -1803,9 +1806,18 @@ html[data-motion='custom'][data-motion-overlay='reduced'] [data-motion-spring='o
   }
 }
 
+/* The subscription bell hangs by its loop (12, 3). Keep the first tilt legible even
+   while the busy mark gives way to the bell. Reduced gets just the change of ink. */
+.animate-icon-swap {
+  @variant glyph-motion {
+    transform-origin: 50% 12.5%;
+    --icon-swap-from: rotate(-18deg);
+  }
+}
+
 @keyframes icon-swap-turn {
   from {
-    transform: rotate(-90deg) scale(0.6);
+    transform: var(--icon-swap-from, none);
   }
   to {
     transform: none;
@@ -1814,7 +1826,7 @@ html[data-motion='custom'][data-motion-overlay='reduced'] [data-motion-spring='o
 
 @keyframes icon-swap-fade {
   from {
-    opacity: 0;
+    opacity: 0.6;
   }
   to {
     opacity: 1;
@@ -1837,10 +1849,25 @@ html[data-motion='custom'][data-motion-overlay='reduced'] [data-motion-spring='o
 /* (The emoji picker's own keyframes are gone: it renders through the shared popover
    container transform now. Spelled in prose — Tailwind scans comment text.) */
 
-/* A reaction filling in: a quarter-ish turn and a grow, landing on the spring. */
+/* The star turns into place in its slot. The thumb is a direct IconButton child:
+   lift the tip from a lowered pose about the wrist (6, 15), not the centre of the palm.
+   Reduced keeps only a small, critically damped settle on the same reaction clock. */
+.animate-reaction-fill {
+  @variant glyph-motion {
+    --reaction-from: rotate(-20deg) scale(var(--motion-menu-scale));
+  }
+}
+
+button > .animate-reaction-fill {
+  @variant glyph-motion {
+    transform-origin: 25% 62.5%;
+    --reaction-from: rotate(16deg) scale(var(--motion-enter-scale));
+  }
+}
+
 @keyframes reaction-fill {
   from {
-    transform: scale(0.4) rotate(-40deg);
+    transform: var(--reaction-from, scale(var(--motion-enter-scale)));
   }
   to {
     transform: none;
@@ -1947,6 +1974,70 @@ html:is([data-motion='reduced'], [data-motion='custom'][data-motion-feedback='re
   to {
     background-position: 0% 0;
   }
+}
+
+/* Copy: keep the sheets visible for the first impulse. A clipboard receipt, not the
+   press itself, hands their place to the check. Reduced and off only swap the ink. */
+.copy-glyph > .copy-receipt,
+.copy-glyph[data-copied] > .copy-sheets {
+  opacity: 0;
+}
+
+.copy-glyph[data-copied] > .copy-receipt {
+  opacity: 1;
+}
+
+.copy-glyph {
+  @variant glyph-motion {
+    & > g {
+      transition: opacity var(--duration-spring-fast-effects) var(--ease-spring-effects);
+    }
+
+    &[data-copied] > .copy-sheets {
+      transition-delay: calc(var(--motion-base-handoff) * var(--motion-scale));
+    }
+
+    &[data-copied] > .copy-receipt path {
+      animation: copy-check var(--duration-spring-default-spatial) var(--ease-spring-default-spatial)
+        calc(var(--motion-base-handoff) * var(--motion-scale)) both;
+    }
+  }
+}
+
+@keyframes copy-check {
+  from {
+    stroke-dashoffset: 1.1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Develop the selected picture or speech bubble from the bottom up. The two Material
+   silhouettes have different cutouts, so they trade places across a single moving edge. */
+.home-tab-glyph {
+  display: grid;
+  --glyph-fill: 0%;
+}
+
+[aria-selected='true'] .home-tab-glyph {
+  --glyph-fill: 100%;
+}
+
+.home-tab-glyph > svg {
+  grid-area: 1 / 1;
+  clip-path: inset(0 0 var(--glyph-fill) 0);
+}
+
+.home-tab-glyph > svg + svg {
+  clip-path: inset(calc(100% - var(--glyph-fill)) 0 0 0);
+}
+
+html:is([data-motion='standard'], [data-motion='custom'][data-motion-feedback='standard'])
+  nav:not([data-chrome-hidden])
+  .home-tab-glyph
+  > svg {
+  transition: clip-path var(--duration-spring-default-spatial) var(--ease-spring-default-spatial);
 }
 
 /* The search glyph's lens glint — the same idea as the sweep above, on a click instead of a wait:

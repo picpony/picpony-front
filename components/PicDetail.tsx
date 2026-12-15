@@ -444,7 +444,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
 
   const mobilePullDismiss = useSyncedSetting('detailMobilePullDismiss');
   const mobileSwipeStep = useSyncedSetting('detailMobileSwipeStep');
-  const [downloadingId, setDownloadingId] = useState<number | null>(null);
+  const [downloadingIds, setDownloadingIds] = useState<number[]>([]);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const [actionsLayered, setActionsLayered] = useState(false);
   const [tailLayered, setTailLayered] = useState(false);
@@ -1026,26 +1026,33 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   };
 
   // ---- Download (shared by DetailActionsBar and PicLightbox) ----
-  const handleDownload = () => {
-    if (!image || downloadingId === image.id) return;
+  const handleDownload = (onSaved?: () => void) => {
+    if (!image || downloadingIds.includes(image.id)) return;
     const source = { id: image.id, url: facts?.fullSrc ?? '', format: image.format };
     if (!source.url) {
       showToast('原图地址缺失，无法下载', 'error');
       return;
     }
     const targetId = image.id;
-    const done = () => setDownloadingId((current) => (current === targetId ? null : current));
-    setDownloadingId(targetId);
-    void downloadOriginal(source).then(done, () => {
-      done();
-      showToast('原图下载失败', 'error', {
-        action: {
-          label: '在新标签页打开',
-          /* Open the canonical original URL directly in a new tab on a fresh gesture. */
-          onClick: () => window.open(source.url, '_blank', 'noopener,noreferrer'),
-        },
-      });
-    });
+    const done = () => setDownloadingIds((current) => current.filter((id) => id !== targetId));
+    setDownloadingIds((current) => [...current, targetId]);
+    void downloadOriginal(source).then(
+      () => {
+        done();
+        // The browser has received the save request, not a file-system completion signal.
+        onSaved?.();
+      },
+      () => {
+        done();
+        showToast('原图下载失败', 'error', {
+          action: {
+            label: '在新标签页打开',
+            /* Open the canonical original URL directly in a new tab on a fresh gesture. */
+            onClick: () => window.open(source.url, '_blank', 'noopener,noreferrer'),
+          },
+        });
+      },
+    );
   };
 
   // ---- Lightbox slides ----
@@ -1383,7 +1390,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                         record={record}
                         recordPending={recordPending}
                         deferredBodyReady={actionsBodyReady}
-                        downloading={downloadingId === image.id}
+                        downloading={downloadingIds.includes(image.id)}
                         canTranslate={canTranslate}
                         translationShown={imageTranslation.shown}
                         translationBusy={translationBusy}

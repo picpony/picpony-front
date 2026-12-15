@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { MdClose, MdMoreVert } from 'react-icons/md';
+import { MdClose } from 'react-icons/md';
+import { MoreGlyph } from '@/components/icons/actionGlyphs';
 import Button from '@/components/Button';
 import IconButton from '@/components/IconButton';
 import Menu from '@/components/Menu';
@@ -264,7 +265,7 @@ export default function SelectionBar({
                 <>
                   <IconButton
                     ref={moreRef}
-                    icon={<MdMoreVert />}
+                    icon={<MoreGlyph />}
                     aria-label="更多操作"
                     aria-haspopup="menu"
                     aria-expanded={menuOpen}

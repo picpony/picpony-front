@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { MdEdit } from '@/components/icons/common';
+import { EditGlyph } from '@/components/icons/adjustGlyphs';
 import { MdStar } from '@/components/icons/settings';
 import { SKIP, useResource } from '@/lib/resource';
 import { faveFolders } from '@/lib/resources';
@@ -53,7 +53,7 @@ export default function FavoritesSection() {
         label="默认收藏夹"
         supporting={`「${resolved.name}」`}
         action={
-          <RowButton label="选择默认收藏夹" icon={<MdEdit />} onClick={() => setChoosing(true)} collapse={false}>
+          <RowButton label="选择默认收藏夹" icon={<EditGlyph />} onClick={() => setChoosing(true)} collapse={false}>
             选择
           </RowButton>
         }

@@ -1,10 +1,9 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { glyphMotion, scaledMs } from '@/lib/appearance';
-import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
-import { shapeFor } from '@/lib/springTiming';
+import { SPRINGS, SPRING_MS, springEase } from '@/lib/spring';
 import { clamp01 } from '@/lib/utils';
+import { createGlyphClock } from './glyphClock';
 import { SvgIcon, type IconProps } from './SvgIcon';
 import { useGlyphTrigger } from './rowGlyph';
 import { useSolidStyle } from './useSolidStyle';
@@ -35,7 +34,10 @@ const BLOCKS = [
 ] as const;
 
 /** How far into the swap the blocks come back, as a fraction of that move's duration. */
-const FOLLOW_OVERLAP = 0.85;
+const FOLLOW_OVERLAP = 0.6;
+const followAt = SPRING_MS.fastSpatial * FOLLOW_OVERLAP;
+const move = springEase(SPRINGS.fastSpatial);
+const reveal = springEase(SPRINGS.defaultSpatial);
 
 const n = (value: number) => value.toFixed(3);
 
@@ -83,7 +85,7 @@ function planesPath(shift: number, fill: number) {
  * The drawer's 管理面板 glyph. The row's arrival trades the blocks' heights: the two short ones —
  * upper right and lower left — lengthen, the two long ones — upper left and lower right — shorten,
  * each column's seam sliding as one so the gaps and the glyph's own bounds keep still, and both come
- * back, two moves on `fastSpatial`, the second starting just before the first has settled. While
+ * back, two moves on `fastSpatial`, the second starting as the first settles. While
  * they trade, each block's inner plane extends the way its own edge moves, from the wall it stands
  * on across its window until the block is the solid one, a spread on `defaultSpatial`.
  *
@@ -96,10 +98,10 @@ function planesPath(shift: number, fill: number) {
 export function DashboardGlyph({ filled = false, ...props }: IconProps & { filled?: boolean }) {
   const frames = useRef<SVGPathElement>(null);
   const blocks = useRef<SVGPathElement>(null);
-  const outlined = useRef<SVGGElement>(null);
-  const solidLayer = useRef<SVGGElement>(null);
   const strikeRef = useRef<() => void>(() => {});
-  const { solid, solidNow, wanted, begin, markSolid, settle } = useSolidStyle(filled, outlined, solidLayer);
+  const { outlined, solidLayer, solid, solidNow, begin, markSolid, settle } = useSolidStyle(filled, () =>
+    blocks.current?.setAttribute('d', ''),
+  );
   useGlyphTrigger(strikeRef, frames);
 
   useEffect(() => {
@@ -108,11 +110,8 @@ export function DashboardGlyph({ filled = false, ...props }: IconProps & { fille
     if (!framesNode || !blocksNode) return;
 
     let frame = 0;
-    let struckAt = 0;
-    let swapMs = 0;
-    let fillMs = 0;
-    let swapEase: (progress: number) => number = (progress) => progress;
-    let fillEase: (progress: number) => number = (progress) => progress;
+    const gesture = createGlyphClock();
+
     /* How far the heights have traded, and where this gesture started. */
     let shift = 0;
     let shiftFrom = 0;
@@ -127,63 +126,31 @@ export function DashboardGlyph({ filled = false, ...props }: IconProps & { fille
 
     const tick = (now: number) => {
       frame = 0;
-      const elapsed = now - struckAt;
-      const followAt = swapMs * FOLLOW_OVERLAP;
-      let running = false;
-      if (elapsed < followAt + swapMs) {
-        const lead = swapEase(clamp01(elapsed / swapMs));
-        const follow = swapEase(clamp01((elapsed - followAt) / swapMs));
-        shift = shiftFrom + (1 - shiftFrom) * lead - follow;
-        running = true;
-      } else {
-        shift = 0;
-      }
-      if (elapsed < fillMs) {
-        fillNow = fillFrom + (1 - fillFrom) * fillEase(clamp01(elapsed / fillMs));
-        running = true;
-      } else {
-        fillNow = 1;
-      }
-      if (running) {
-        write();
+      const elapsed = gesture.read(now);
+      const lead = move(elapsed / SPRING_MS.fastSpatial);
+      const follow = move((elapsed - followAt) / SPRING_MS.fastSpatial);
+      shift = shiftFrom + (1 - shiftFrom) * lead - follow;
+      fillNow = fillFrom + (1 - fillFrom) * reveal(elapsed / SPRING_MS.defaultSpatial);
+      write();
+      if (elapsed < Math.max(followAt + SPRING_MS.fastSpatial, SPRING_MS.defaultSpatial)) {
         frame = requestAnimationFrame(tick);
         return;
       }
-      /* Everything is over: the blocks are back on the heights their markup draws and the planes
-         have covered them, and the row's state — which may have changed while the gesture ran —
-         decides whether the solid stays. A solid the row has left fades out rather than cutting. */
-      shift = 0;
-      fillNow = 1;
-      write();
       markSolid();
       settle();
     };
 
-    const strike = () => {
-      // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (!glyphMotion()) return;
-      begin();
-      swapEase = springEase(SHAPE_SPEC[shapeFor('fastSpatial', 'feedback')]);
-      fillEase = springEase(SHAPE_SPEC[shapeFor('defaultSpatial', 'feedback')]);
-      swapMs = scaledMs(SPRING_MS.fastSpatial, 'feedback');
-      fillMs = scaledMs(SPRING_MS.defaultSpatial, 'feedback');
-      /* An idle glyph is whatever its markup shows — the row may have changed style since the last
-         gesture — so the cached pose is only trusted while a gesture is still running. */
-      if (!frame) {
-        shift = 0;
-        fillNow = solidNow.current ? 1 : 0;
-      }
+    strikeRef.current = () => {
+      if (!begin()) return;
       shiftFrom = shift;
-      fillFrom = fillNow;
-      struckAt = performance.now();
+      fillFrom = frame ? Math.min(1, fillNow) : Number(solidNow.current);
+      gesture.start(Boolean(frame));
       if (!frame) frame = requestAnimationFrame(tick);
     };
-
-    strikeRef.current = strike;
     return () => {
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [begin, markSolid, settle, solidNow, wanted]);
+  }, [begin, markSolid, settle, solidNow]);
 
   return (
     <SvgIcon {...props}>

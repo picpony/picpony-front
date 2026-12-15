@@ -1,24 +1,31 @@
 'use client';
 
 import { useEffect, useId, useRef } from 'react';
-import { glyphMotion, scaledMs } from '@/lib/appearance';
-import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
-import { shapeFor } from '@/lib/springTiming';
+import { HANDOFF_MS } from '@/lib/motionTokens';
+import { SPRING_MS, SPRINGS, springEase } from '@/lib/spring';
+import { createGlyphClock } from './glyphClock';
 import { useGlyphTrigger } from './rowGlyph';
 import { SvgIcon, type IconProps } from './SvgIcon';
 import { SEARCH_PATH } from './shell';
 
-/** The lens centre, and the glass inside its rim — the only part a glint may cross. */
-const LENS = { x: 9.5, y: 9.5, radius: 4.5 };
+// Both magnifiers lift about the handle tip. The photograph stays put behind the smaller one.
+const SEARCH = { x: 9.5, y: 9.5, radius: 4.5, gripX: 19.75, gripY: 19.75, lift: 11, path: SEARCH_PATH };
+const IMAGE_SEARCH = {
+  x: 15.5,
+  y: 6.5,
+  radius: 2.5,
+  gripX: 21.71,
+  gripY: 12.71,
+  lift: 9,
+  path: 'M19.3 8.89c.44-.7.7-1.51.7-2.39C20 4.01 17.99 2 15.5 2S11 4.01 11 6.5s2.01 4.5 4.49 4.5c.88 0 1.7-.26 2.39-.7L21 13.42 22.42 12zM15.5 9a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5',
+};
+const PHOTO =
+  'M18 13v7H4V6h5.02c.05-.71.22-1.38.48-2H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-5zm-1.5 5h-11l2.75-3.53 1.96 2.36 2.75-3.54z';
 
-/** The end of the handle: where a hand holds the magnifier, and what the lift turns about. */
-const GRIP = { x: 19.75, y: 19.75 };
-
-/** How far the lens lifts, in degrees — a positive turn about the grip raises it. */
-const LIFT = 14;
-
-/** How far into the first leg the second one begins, as a fraction of that leg's duration. */
-const FOLLOW_OVERLAP = 0.85;
+// Let go at the crest, as the glint crosses the glass, rather than holding the lens
+// still for the spring’s entire settling tail. Both rims keep a unit of headroom.
+const RELEASE_AT = 2 * HANDOFF_MS;
+const lift = springEase(SPRINGS.fastSpatial);
 
 /** The glint's bar, drawn upright and turned about the lens so it crosses on the handle's own
  *  diagonal. Its travel lives in `app/globals.css`, where the pass is animated. */
@@ -29,19 +36,9 @@ const SHEEN = { width: 5, length: 22, angle: 35 };
  *  pass reads as a crisp glint and not as a blur. */
 const GLINT = 'var(--md-sys-color-logo-keyline)';
 
-const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
-
-/**
- * The search glyph, in the app bar, in the drawer's 搜索 row and on /search's submit button. A click lifts the magnifier: it
- * turns about the end of its handle, so the lens rises as if a hand raised it to look, and then
- * settles back — two moves on `fastSpatial`, the second starting just before the first has settled
- * so the gesture reads as one. A glint crosses the lens while it is up. In the drawer's row the
- * lift belongs to the row's arrival instead of to the press (`useGlyphTrigger`).
- *
- * A strike landing mid-gesture continues from the angle the glyph is at, so a second one never
- * snaps it back to rest. 减弱 and 关闭 play nothing: the glyph takes its row's style as it is.
- */
-export function SearchGlyph(props: IconProps) {
+/** The same lift on app-bar and search-page clicks, or on arrival in the drawer. */
+export function SearchGlyph({ image = false, ...props }: IconProps & { image?: boolean }) {
+  const lens = image ? IMAGE_SEARCH : SEARCH;
   const glyph = useRef<SVGGElement>(null);
   const sheen = useRef<SVGRectElement>(null);
   /* Two of these can be on the page at once — the app bar's and the drawer's — so the clip takes
@@ -55,75 +52,68 @@ export function SearchGlyph(props: IconProps) {
     const sheenNode = sheen.current;
     if (!node || !sheenNode) return;
 
+    const clock = createGlyphClock();
     let frame = 0;
-    let struckAt = 0;
-    let stepMs = 0;
-    let ease: (progress: number) => number = (progress) => progress;
     /* The angle the gesture started from, and the last one written. */
     let from = 0;
     let angle = 0;
 
-    const write = (next: number) => {
-      angle = next;
-      node.setAttribute('transform', `rotate(${next.toFixed(3)} ${GRIP.x} ${GRIP.y})`);
-    };
-
+    const clearSweep = () => sheenNode.removeAttribute('data-sweep');
     const tick = (now: number) => {
       frame = 0;
-      const elapsed = now - struckAt;
-      const followAt = stepMs * FOLLOW_OVERLAP;
-      if (elapsed < followAt + stepMs) {
-        const lead = ease(clamp01(elapsed / stepMs));
-        const follow = ease(clamp01((elapsed - followAt) / stepMs));
-        write(from + (LIFT - from) * lead - LIFT * follow);
-        frame = requestAnimationFrame(tick);
+      const elapsed = clock.read(now);
+      if (elapsed >= RELEASE_AT + SPRING_MS.fastSpatial) {
+        node.removeAttribute('transform');
+        clearSweep();
+        angle = 0;
         return;
       }
-      /* Both legs are over: hand the glyph back exactly as the markup draws it. */
-      node.removeAttribute('transform');
-      angle = 0;
+      const lead = lift(elapsed / SPRING_MS.fastSpatial);
+      const release = lift((elapsed - RELEASE_AT) / SPRING_MS.fastSpatial);
+      angle = from + (lens.lift - from) * lead - lens.lift * release;
+      node.setAttribute('transform', `rotate(${angle.toFixed(3)} ${lens.gripX} ${lens.gripY})`);
+      frame = requestAnimationFrame(tick);
     };
 
     const strike = () => {
-      // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (!glyphMotion()) return;
-      ease = springEase(SHAPE_SPEC[shapeFor('fastSpatial', 'feedback')]);
-      stepMs = scaledMs(SPRING_MS.fastSpatial, 'feedback');
       from = angle;
-      struckAt = performance.now();
+      clock.start(frame !== 0);
       if (!frame) frame = requestAnimationFrame(tick);
-      /* The glint is a sweep, not a spring, so CSS owns it (`--ease-sweep`, on the lift's own
-         clock). A pass can only be replayed by dropping the attribute, letting the style settle
-         and putting it back. */
-      sheenNode.removeAttribute('data-sweep');
-      void sheenNode.getBoundingClientRect();
+      // A second click can lift again without cutting a glint in half or forcing layout.
       sheenNode.setAttribute('data-sweep', '');
     };
 
+    sheenNode.addEventListener('animationend', clearSweep);
+    sheenNode.addEventListener('animationcancel', clearSweep);
     strikeRef.current = strike;
     return () => {
       if (frame) cancelAnimationFrame(frame);
+      sheenNode.removeEventListener('animationend', clearSweep);
+      sheenNode.removeEventListener('animationcancel', clearSweep);
+      clearSweep();
+      node.removeAttribute('transform');
     };
-  }, []);
+  }, [lens]);
 
   return (
     <SvgIcon {...props}>
       <defs>
         <clipPath id={clip}>
-          <circle cx={LENS.x} cy={LENS.y} r={LENS.radius} />
+          <circle cx={lens.x} cy={lens.y} r={lens.radius} />
         </clipPath>
       </defs>
+      {image && <path d={PHOTO} />}
       <g ref={glyph}>
-        <path d={SEARCH_PATH} />
+        <path d={lens.path} />
         {/* The clip sits on a group of its own so the window stays on the lens while the bar
             travels through it. */}
         <g clipPath={`url(#${clip})`}>
-          <g transform={`rotate(${SHEEN.angle} ${LENS.x} ${LENS.y})`}>
+          <g transform={`translate(${lens.x} ${lens.y}) rotate(${SHEEN.angle}) scale(${lens.radius / SEARCH.radius})`}>
             <rect
               ref={sheen}
               className="search-glyph-sheen"
-              x={LENS.x - SHEEN.width / 2}
-              y={LENS.y - SHEEN.length / 2}
+              x={-SHEEN.width / 2}
+              y={-SHEEN.length / 2}
               width={SHEEN.width}
               height={SHEEN.length}
               style={{ fill: GLINT }}

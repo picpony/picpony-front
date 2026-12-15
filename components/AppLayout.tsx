@@ -394,14 +394,22 @@ function TabNavBar({
           {
             value: 'gallery',
             label: '图库',
-            icon: <MdOutlinePhotoLibrary size={ICON.control} />,
-            activeIcon: <MdPhotoLibrary size={ICON.control} />,
+            icon: (
+              <span className="home-tab-glyph">
+                <MdOutlinePhotoLibrary size={ICON.control} />
+                <MdPhotoLibrary size={ICON.control} />
+              </span>
+            ),
           },
           {
             value: 'forum',
             label: '论坛',
-            icon: <MdOutlineForum size={ICON.control} />,
-            activeIcon: <MdForum size={ICON.control} />,
+            icon: (
+              <span className="home-tab-glyph">
+                <MdOutlineForum size={ICON.control} />
+                <MdForum size={ICON.control} />
+              </span>
+            ),
             badge: forumUnread,
           },
         ]}

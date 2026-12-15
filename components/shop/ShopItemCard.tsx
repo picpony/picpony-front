@@ -1,6 +1,8 @@
 'use client';
 
-import { MdAddShoppingCart, MdCardGiftcard, MdLogin, MdToll } from 'react-icons/md';
+import { useRef } from 'react';
+import { MdCardGiftcard, MdLogin, MdToll } from 'react-icons/md';
+import { AddToCartGlyph } from '@/components/icons/AddToCartGlyph';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import FadeInImage from '@/components/FadeInImage';
@@ -72,7 +74,7 @@ export function ItemThumb({ item }: { item: ShopItem }) {
 }
 
 export type ItemAction =
-  | { kind: 'add'; onAdd: () => void }
+  | { kind: 'add'; onAdd: () => boolean }
   | { kind: 'full' }
   | { kind: 'sold-out' }
   | { kind: 'sign-in'; onSignIn: () => void };
@@ -102,6 +104,7 @@ export default function ShopItemCard({
   inCart: number;
   action: ItemAction;
 }) {
+  const onAdded = useRef<(() => void) | null>(null);
   const soldOut = item.stock <= 0;
   return (
     <Card variant="filled" padding="none" className="flex flex-col overflow-hidden">
@@ -135,20 +138,31 @@ export default function ShopItemCard({
           </p>
         </div>
         <div className="mt-2">
-          {action.kind === 'add' && (
+          {/* Keep the same glyph for the last item as well. Only a successful local add
+              starts the gesture, never a restored cart, a refusal or another tab. */}
+          {(action.kind === 'add' || action.kind === 'full') && (
             <Button
               variant="tonal"
               fullWidth
-              icon={<MdAddShoppingCart />}
-              aria-label="加入购物车"
-              onClick={action.onAdd}
+              icon={<AddToCartGlyph onAdded={onAdded} />}
+              disabled={action.kind === 'full'}
+              aria-label={action.kind === 'full' ? '已达库存上限' : '加入购物车'}
+              onClick={() => {
+                if (action.kind === 'add' && action.onAdd()) onAdded.current?.();
+              }}
             >
-              加入<span className={NARROW_HIDDEN}>购物车</span>
-            </Button>
-          )}
-          {action.kind === 'full' && (
-            <Button variant="tonal" fullWidth disabled aria-label="已达库存上限">
-              已达<span className={NARROW_HIDDEN}>库存</span>上限
+              {action.kind === 'full' ? (
+                <>
+                  <span className="@[7.25rem]/card:hidden">已满</span>
+                  <span className="@max-[7.25rem]/card:hidden">
+                    已达<span className="@max-[9rem]/card:hidden">库存</span>上限
+                  </span>
+                </>
+              ) : (
+                <>
+                  加入<span className={NARROW_HIDDEN}>购物车</span>
+                </>
+              )}
             </Button>
           )}
           {action.kind === 'sold-out' && (

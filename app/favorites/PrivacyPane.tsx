@@ -10,13 +10,13 @@ import {
   MdFileCopy,
   MdLock,
   MdLockOutline,
-  MdMoreVert,
   MdPassword,
   MdRemoveCircleOutline,
   MdSelectAll,
   MdSend,
   MdSettings,
 } from 'react-icons/md';
+import { MoreGlyph } from '@/components/icons/actionGlyphs';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import {
   checkPrivacy,
@@ -323,7 +323,7 @@ function OpenPrivacy({
           </Button>
           <IconButton
             ref={menuRef}
-            icon={<MdMoreVert />}
+            icon={<MoreGlyph />}
             aria-label="隐私空间的更多操作"
             tooltip="更多操作"
             aria-haspopup="menu"

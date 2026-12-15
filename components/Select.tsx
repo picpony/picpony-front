@@ -267,11 +267,10 @@ export default function Select<T extends string = string>({
     </span>
   );
 
-  /* The arrow follows the panel's shared menu clocks: the app's 200ms
-     enter and 150ms exit, scaled by the preference. Vuetify supplies the
-     anchored arrangement, not those duration values. */
+  // Keep the arrow on the same overlay tier and speed as the anchored menu.
   const arrow = (
     <MdExpandMore
+      data-motion-spring="overlay"
       size={labelled ? ICON.standard : ICON.control}
       aria-hidden="true"
       className={`shrink-0 text-on-surface-variant transition-[rotate] ${open ? 'menu-enter rotate-180' : 'menu-exit rotate-0'}`}

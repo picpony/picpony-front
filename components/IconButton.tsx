@@ -497,7 +497,7 @@ const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconB
           <span
             aria-hidden="true"
             className={cn(
-              'grid place-items-center transition-[rotate] spring-fast-spatial group-hover/dismiss:rotate-90 no-motion:group-hover/dismiss:rotate-0 [&>svg]:block',
+              'grid place-items-center glyph-motion:transition-[rotate] glyph-motion:spring-fast-spatial glyph-motion:group-hover/dismiss:rotate-90 [&>svg]:block',
               ICON_SIZES[size],
             )}
           >

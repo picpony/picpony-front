@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef } from 'react';
-import { glyphMotion, scaledMs } from '@/lib/appearance';
+import { createGlyphClock } from './glyphClock';
 import { sweepEase } from '@/lib/motionTokens';
 import { SPRING_MS } from '@/lib/spring';
 import { clamp01 } from '@/lib/utils';
@@ -51,8 +51,6 @@ const leftAt = (progress: number) => SWEEP.start + (SWEEP.end - SWEEP.start) * p
  * 关闭 play nothing: the glyph takes its row's style as it is.
  */
 export function BlockGroupsGlyph({ filled = false, ...props }: IconProps & { filled?: boolean }) {
-  const outlined = useRef<SVGGElement>(null);
-  const solidLayer = useRef<SVGGElement>(null);
   const fill = useRef<SVGRectElement>(null);
   const rest = useRef<SVGRectElement>(null);
   const first = useRef<SVGRectElement>(null);
@@ -60,7 +58,9 @@ export function BlockGroupsGlyph({ filled = false, ...props }: IconProps & { fil
   const ink = useRef<SVGRectElement>(null);
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const strikeRef = useRef<() => void>(() => {});
-  const { solid, solidNow, wanted, begin, markSolid, settle } = useSolidStyle(filled, outlined, solidLayer);
+  const { outlined, solidLayer, solid, solidNow, begin, markSolid, settle } = useSolidStyle(filled, () =>
+    fill.current?.setAttribute('width', '0'),
+  );
   useGlyphTrigger(strikeRef, outlined);
 
   useEffect(() => {
@@ -72,8 +72,7 @@ export function BlockGroupsGlyph({ filled = false, ...props }: IconProps & { fil
     if (!fillNode || !restNode || !firstNode || !secondNode || !inkNode) return;
 
     let frame = 0;
-    let struckAt = 0;
-    let passMs = 0;
+    const gesture = createGlyphClock();
     let firstProgress = 0;
     let secondProgress = 0;
     /* Where the fill's edge stands in the turned frame, and where this gesture picked it up. */
@@ -81,13 +80,12 @@ export function BlockGroupsGlyph({ filled = false, ...props }: IconProps & { fil
     let edgeFrom = SWEEP.start;
 
     const write = () => {
-      const firstLeft = leftAt(firstProgress).toFixed(3);
+      const firstLeft = leftAt(firstProgress);
       const secondLeft = leftAt(secondProgress).toFixed(3);
-      firstNode.setAttribute('x', firstLeft);
-      inkNode.setAttribute('x', firstLeft);
+      firstNode.setAttribute('x', firstLeft.toFixed(3));
+      inkNode.setAttribute('x', (firstLeft + SWEEP.thin).toFixed(3));
       secondNode.setAttribute('x', secondLeft);
-      /* The fill ends at the first bar's trailing edge, and that bar's ink is hidden wherever the
-         fill has reached — the same window twice. */
+      // The fine cutout trails the ink by one stripe; both sides share a moving edge.
       const width = (edge - FILL_ORIGIN).toFixed(3);
       fillNode.setAttribute('width', width);
       restNode.setAttribute('width', width);
@@ -95,14 +93,14 @@ export function BlockGroupsGlyph({ filled = false, ...props }: IconProps & { fil
 
     const tick = (now: number) => {
       frame = 0;
-      const elapsed = now - struckAt;
-      if (elapsed < passMs) {
-        const clock = elapsed / passMs;
+      const elapsed = gesture.read(now);
+      if (elapsed < SPRING_MS.slowSpatial) {
+        const clock = elapsed / SPRING_MS.slowSpatial;
         firstProgress = sweepEase(clamp01((clock - PASS.firstAt) / PASS.firstMs));
         secondProgress = sweepEase(clamp01((clock - PASS.secondAt) / PASS.secondMs));
         /* The fill never retreats: a second arrival sends the bars again from the start, and the
            fill waits for the first one to catch up with where it already stands. */
-        edge = Math.max(edgeFrom, leftAt(firstProgress));
+        edge = Math.max(edgeFrom, leftAt(firstProgress) + SWEEP.thin);
         write();
         frame = requestAnimationFrame(tick);
         return;
@@ -118,15 +116,12 @@ export function BlockGroupsGlyph({ filled = false, ...props }: IconProps & { fil
     };
 
     const strike = () => {
-      // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (!glyphMotion()) return;
-      begin();
-      passMs = scaledMs(SPRING_MS.slowSpatial, 'feedback');
+      if (!begin()) return;
       /* An idle glyph is whatever its markup shows — the row may have changed style since the last
          gesture — so the cached edge is only trusted while a gesture is still running. */
       if (!frame) edge = solidNow.current ? SWEEP.end : SWEEP.start;
       edgeFrom = edge;
-      struckAt = performance.now();
+      gesture.start(Boolean(frame));
       if (!frame) frame = requestAnimationFrame(tick);
     };
 
@@ -134,7 +129,7 @@ export function BlockGroupsGlyph({ filled = false, ...props }: IconProps & { fil
     return () => {
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [begin, markSolid, settle, solidNow, wanted]);
+  }, [begin, markSolid, settle, solidNow]);
 
   /* A solid glyph is filled across; an outlined one has no fill, and both bars rest off the
      shield. */

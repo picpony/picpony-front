@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { MdArrowBack, MdRefresh } from '@/components/icons/common';
-import { MdOutlineEmojiEmotions, MdSend } from '@/components/icons/messages';
+import { EmojiGlyph, SendGlyph } from '@/components/icons/composerGlyphs';
 import Avatar from '@/components/Avatar';
 import IconButton from '@/components/IconButton';
 import Popover from '@/components/Popover';
@@ -340,7 +340,7 @@ export default function Conversation({
           shape="square"
           variant="tonal"
           className="touch-size rounded-l-lg rounded-r-xs"
-          icon={<MdOutlineEmojiEmotions />}
+          icon={<EmojiGlyph />}
         />
         {!docked && (
           <Popover
@@ -395,7 +395,7 @@ export default function Conversation({
           className="touch-size rounded-r-lg rounded-l-xs"
           disabled={blank}
           aria-label="发送"
-          icon={<MdSend />}
+          icon={<SendGlyph />}
         />
       </div>
 

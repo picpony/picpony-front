@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { MdForum } from '@/components/icons/shell';
-import { MdEdit, MdSearchOff } from '@/components/icons/common';
+import { MdSearchOff } from '@/components/icons/common';
+import { EditGlyph } from '@/components/icons/adjustGlyphs';
 import PageHeader from '@/components/PageHeader';
 import Button from '@/components/Button';
 import Chip from '@/components/Chip';
@@ -269,7 +270,7 @@ export default function ForumPane({ seed, active = true }: { seed?: ForumSeed | 
         icon={<MdForum size={ICON.display} />}
         title="暂无帖子"
         action={
-          <Button variant="tonal" icon={<MdEdit />} onClick={compose}>
+          <Button variant="tonal" icon={<EditGlyph />} onClick={compose}>
             发帖
           </Button>
         }
@@ -311,7 +312,7 @@ export default function ForumPane({ seed, active = true }: { seed?: ForumSeed | 
         level={2}
         title="论坛"
         actions={
-          <Button variant="filled" icon={<MdEdit />} onClick={compose}>
+          <Button variant="filled" icon={<EditGlyph />} onClick={compose}>
             发帖
           </Button>
         }

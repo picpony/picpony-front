@@ -1,11 +1,9 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { glyphMotion, scaledMs } from '@/lib/appearance';
-import { SHAPE_SPEC, SPRING_MS } from '@/lib/spring';
-import { shapeFor } from '@/lib/springTiming';
-import { clamp01 } from '@/lib/utils';
-import { launchedEase, launchFor } from './launchedSpring';
+import { SPRING_MS } from '@/lib/spring';
+import { createGlyphClock } from './glyphClock';
+import { glyphTurn } from './launchedSpring';
 import { useGlyphTrigger } from './rowGlyph';
 import { SvgIcon, type IconProps } from './SvgIcon';
 
@@ -47,12 +45,8 @@ export function HistoryGlyph(props: IconProps) {
     if (!node) return;
 
     let frame = 0;
-    let struckAt = 0;
-    let stepMs = 0;
-    let ease: (progress: number) => number = (progress) => progress;
-    /* The angle the gesture started from, the one it ends on, and the last one written. */
-    let from = 0;
-    let to = 0;
+    const clock = createGlyphClock();
+    let turnAt = glyphTurn(0, -TURN);
     let angle = 0;
 
     const write = (next: number) => {
@@ -62,9 +56,9 @@ export function HistoryGlyph(props: IconProps) {
 
     const tick = (now: number) => {
       frame = 0;
-      const elapsed = now - struckAt;
-      if (elapsed < stepMs) {
-        write(from + (to - from) * ease(clamp01(elapsed / stepMs)));
+      const elapsed = clock.read(now);
+      if (elapsed < SPRING_MS.slowSpatial) {
+        write(turnAt(elapsed / SPRING_MS.slowSpatial));
         frame = requestAnimationFrame(tick);
         return;
       }
@@ -74,16 +68,8 @@ export function HistoryGlyph(props: IconProps) {
     };
 
     const strike = () => {
-      // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (!glyphMotion()) return;
-      const shape = SHAPE_SPEC[shapeFor('slowSpatial', 'feedback')];
-      ease = launchedEase(shape, launchFor(shape));
-      stepMs = scaledMs(SPRING_MS.slowSpatial, 'feedback');
-      from = angle;
-      /* A full turn from wherever the ring is, ending on a pose it rests at — a press that lands
-         mid-turn carries on round instead of snapping back. */
-      to = -(Math.ceil(-from / TURN) * TURN + TURN);
-      struckAt = performance.now();
+      turnAt = glyphTurn(angle, -TURN);
+      clock.start(Boolean(frame));
       if (!frame) frame = requestAnimationFrame(tick);
     };
 

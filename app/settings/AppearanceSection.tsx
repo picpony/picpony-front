@@ -1,7 +1,8 @@
 'use client';
 
 import { useId, useRef, useState } from 'react';
-import { MdPalette, MdTune } from '@/components/icons/common';
+import { MdPalette } from '@/components/icons/common';
+import { TuneGlyph } from '@/components/icons/adjustGlyphs';
 import { MdBrightness6, MdOutlineViewSidebar } from '@/components/icons/settings';
 import CheckGlyph from '@/components/CheckGlyph';
 import Select from '@/components/Select';
@@ -469,7 +470,7 @@ export function ModeAndMotionSection() {
         action={
           <>
             {motionMode === 'custom' && (
-              <RowButton label="配置动画效果" icon={<MdTune />} onClick={() => setEffectsDialogOpen(true)}>
+              <RowButton label="配置动画效果" icon={<TuneGlyph />} onClick={() => setEffectsDialogOpen(true)}>
                 配置
               </RowButton>
             )}
@@ -493,7 +494,7 @@ export function ModeAndMotionSection() {
             {motionSpeed === 'custom' && (
               <RowButton
                 label="配置动画速度"
-                icon={<MdTune />}
+                icon={<TuneGlyph />}
                 disabled={!speedAvailable}
                 onClick={() => setSpeedDialogOpen(true)}
               >

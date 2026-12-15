@@ -1,26 +1,20 @@
 'use client';
 
 import { forwardRef, useEffect, useId, useImperativeHandle, useRef } from 'react';
-import { glyphMotion, scaledMs } from '@/lib/appearance';
-import { SHAPE_SPEC, SPRING_MS, springEase } from '@/lib/spring';
-import { shapeFor } from '@/lib/springTiming';
+import { glyphMotion } from '@/lib/appearance';
+import { SPRING_MS, SPRINGS, springEase } from '@/lib/spring';
+import { createGlyphClock } from './glyphClock';
 import { SvgIcon, type IconProps } from './SvgIcon';
 
 /** Material's `download`, as the arrow that sinks and the line it sinks past. */
 const ARROW = 'M19 9h-4V3H9v6H5l7 7z';
 const LINE = 'M5 20h14v-2H5z';
 
-/** Where the line's top edge sits: an arrow below it is gone. */
+// The tip rests at y=16. As it meets the line at y=18, the next tip enters at y=2.
+// One pitch of the reel therefore replaces the arrow without ever losing both.
 const LINE_TOP = 18;
-
-/** How far the arrow travels, in units of the 24 box: far enough that the whole arrow is under the
- *  line when the first leg ends, and wholly above the box when the second one begins. */
-const DROP = 16;
-
-/** How far into the first leg the second one begins, as a fraction of that leg's duration. */
-const FOLLOW_OVERLAP = 0.7;
-
-const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
+const PITCH = 16;
+const fall = springEase(SPRINGS.fastSpatial);
 
 /** What the button that owns the glyph asks of it. */
 export interface DownloadGlyphHandle {
@@ -29,110 +23,73 @@ export interface DownloadGlyphHandle {
   strike: () => void;
 }
 
-/**
- * The 下载原图 button's arrow. While the download is running the button wears its spinner and this
- * glyph is not on screen, so the gesture belongs to the end of that wait: the arrow sinks, and the
- * part of it that passes the line beneath disappears into it; then the arrow comes in from above
- * and flies down into place. Two moves on `fastSpatial`, the second starting 70% of the way
- * through the first, so the two read as one relay rather than two separate gestures.
- *
- * Both arrows are clipped at the line, so a spring's overshoot never shows beneath it, and the
- * arriving arrow starts above the box, where the box's own edge hides it until it comes down. A
- * strike landing mid-gesture continues from where each arrow is. 减弱 and 关闭 play nothing.
- */
+/** The spinner hands the button back on completion. Only that handoff starts the reel. */
 export const DownloadGlyph = forwardRef<DownloadGlyphHandle, IconProps>(function DownloadGlyph(props, ref) {
-  const sinking = useRef<SVGPathElement>(null);
-  const arriving = useRef<SVGPathElement>(null);
+  const reel = useRef<SVGGElement>(null);
   const clip = `download-line-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const strikeRef = useRef<() => void>(() => {});
-  /* A strike asked for while this glyph's effects were still being mounted. React's dev
-     double-invoke of a fresh mount cancels the frame such a strike scheduled, so the mount that
-     follows it starts the gesture instead. */
+  const strikeRef = useRef<(() => void) | null>(null);
+  // Keep a pre-mount strike pending until its first paint, including StrictMode's effect replay.
   const wanted = useRef(false);
 
-  useImperativeHandle(ref, () => ({ strike: () => strikeRef.current() }), []);
+  useImperativeHandle(
+    ref,
+    () => ({
+      strike: () => {
+        wanted.current = true;
+        strikeRef.current?.();
+      },
+    }),
+    [],
+  );
 
   useEffect(() => {
-    const out = sinking.current;
-    const into = arriving.current;
-    if (!out || !into) return;
+    const node = reel.current;
+    if (!node) return;
 
+    const clock = createGlyphClock();
     let frame = 0;
-    let struckAt = 0;
-    let stepMs = 0;
-    let ease: (progress: number) => number = (progress) => progress;
-    /* How far each arrow has travelled, 0..1, and where this gesture picked them up. */
-    let sunk = 0;
-    let arrived = 0;
-    let sunkFrom = 0;
-    let arrivedFrom = 0;
+    let offset = 0;
+    let from = 0;
+    let to = PITCH;
 
-    const write = () => {
-      out.setAttribute('transform', `translate(0 ${(DROP * sunk).toFixed(3)})`);
-      into.setAttribute('transform', `translate(0 ${(-DROP * (1 - arrived)).toFixed(3)})`);
+    const reset = () => {
+      offset = 0;
+      node.removeAttribute('transform');
     };
 
     const tick = (now: number) => {
       frame = 0;
-      const elapsed = now - struckAt;
-      const followAt = stepMs * FOLLOW_OVERLAP;
-      let running = false;
-      if (elapsed < stepMs) {
-        sunk = sunkFrom + (1 - sunkFrom) * ease(clamp01(elapsed / stepMs));
-        running = true;
-      } else {
-        sunk = 1;
-      }
-      if (elapsed >= followAt) {
-        if (elapsed < followAt + stepMs) {
-          arrived = arrivedFrom + (1 - arrivedFrom) * ease(clamp01((elapsed - followAt) / stepMs));
-          running = true;
-        } else {
-          arrived = 1;
-        }
-      }
-      if (running) {
-        write();
-        frame = requestAnimationFrame(tick);
+      wanted.current = false;
+      const elapsed = clock.read(now);
+      if (elapsed >= SPRING_MS.fastSpatial) {
+        reset();
         return;
       }
-      /* Both legs are over: the arrow that arrived stands exactly where the sunk one rests, so
-         handing the glyph back to the markup is not visible. */
-      sunk = 0;
-      arrived = 0;
-      write();
+      // The two paths line up exactly one pitch apart. Wrap only inside the fixed clip.
+      offset = (from + (to - from) * fall(elapsed / SPRING_MS.fastSpatial)) % PITCH;
+      node.setAttribute('transform', `translate(0 ${offset.toFixed(3)})`);
+      frame = requestAnimationFrame(tick);
     };
 
     const start = () => {
-      // Tier and speed are read here, at the moment the motion starts, not when the glyph mounts.
-      if (!glyphMotion()) return;
-      ease = springEase(SHAPE_SPEC[shapeFor('fastSpatial', 'feedback')]);
-      stepMs = scaledMs(SPRING_MS.fastSpatial, 'feedback');
-      if (!frame) {
-        sunk = 0;
-        arrived = 0;
+      if (!glyphMotion()) {
+        wanted.current = false;
+        return;
       }
-      sunkFrom = sunk;
-      arrivedFrom = arrived;
-      struckAt = performance.now();
+      from = offset;
+      // If the new tip is already past the centre, carry it through the next slot.
+      // At most 20 units of travel keeps the rebound inside the two-unit tip clearance.
+      to = from >= 12 ? 2 * PITCH : PITCH;
+      clock.start(frame !== 0);
       if (!frame) frame = requestAnimationFrame(tick);
     };
 
-    const strike = () => {
-      wanted.current = true;
-      start();
-    };
-
-    strikeRef.current = strike;
-    if (wanted.current) {
-      wanted.current = false;
-      start();
-    }
+    strikeRef.current = start;
+    if (wanted.current) start();
     return () => {
-      if (frame) {
-        cancelAnimationFrame(frame);
-        frame = 0;
-      }
+      strikeRef.current = null;
+      if (frame) cancelAnimationFrame(frame);
+      reset();
     };
   }, []);
 
@@ -140,12 +97,14 @@ export const DownloadGlyph = forwardRef<DownloadGlyphHandle, IconProps>(function
     <SvgIcon {...props}>
       <defs>
         <clipPath id={clip}>
-          <rect x={0} y={0} width={24} height={LINE_TOP} />
+          <rect y={LINE_TOP - PITCH} width={24} height={PITCH} />
         </clipPath>
       </defs>
       <g clipPath={`url(#${clip})`}>
-        <path ref={sinking} d={ARROW} />
-        <path ref={arriving} d={ARROW} transform={`translate(0 ${-DROP})`} />
+        <g ref={reel}>
+          <path d={ARROW} />
+          <path d={ARROW} transform={`translate(0 ${-PITCH})`} />
+        </g>
       </g>
       <path d={LINE} />
     </SvgIcon>

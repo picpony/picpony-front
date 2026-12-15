@@ -22,7 +22,7 @@ const HEIGHT = 844;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const TAB = '[role="tab"]';
-const PILL = 'nav[aria-label="首页导航"] [role="tab"]';
+const PILL = 'nav[aria-label="首页导航"]:not([inert]) [role="tab"]';
 const VIEWS = '[role="tablist"][aria-label="图库视图"] [role="tab"]';
 
 /* The state at rest, read in the page. */
@@ -399,6 +399,7 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
 
       const midRun = async (selector, label, name) => {
         const box = await boxOf(selector, label);
+        if (!box) throw new Error(`no visible tab ${label}`);
         await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
         await send('Input.dispatchMouseEvent', {
           type: 'mousePressed',
@@ -448,6 +449,11 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
         url: '/policy?tab=agreement',
       });
 
+      // On desktop the docked drawer replaces the pill. Exercise it with the drawer hidden,
+      // rather than sending a mouse click through an inert control to a gallery card.
+      await evaluate(
+        `localStorage.setItem('sidebar_collapsed', 'hidden'); document.cookie = 'sidebarCollapsed=hidden;path=/'`,
+      );
       await send('Page.navigate', { url: `${origin}/` });
       await sleep(9000);
       check('wide: home at rest', await evaluate(STATE), { selected: 'gallery' });

@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useRef, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
 import Button from '@/components/Button';
 import { buttonClasses } from '@/components/buttonStyles';
 import IconButton, { iconButtonClasses } from '@/components/IconButton';
 import { useTooltip } from '@/components/Tooltip';
 import { DownloadGlyph, type DownloadGlyphHandle } from '@/components/icons/DownloadGlyph';
+import { LibraryAddGlyph, LibraryAddIcon, ShareGlyph, ShareIcon } from '@/components/icons/actionGlyphs';
 import { pathIcon, SvgIcon } from '@/components/icons/SvgIcon';
 import { getImageHeroRuntime, subscribeImageHeroRuntime } from '@/lib/hero/runtime';
 import { cn } from '@/lib/utils';
@@ -21,12 +22,6 @@ const StarGlyph = /*#__PURE__*/ pathIcon(
 );
 const StarBorderGlyph = /*#__PURE__*/ pathIcon(
   'm22 9.24-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28z',
-);
-const LibraryAddGlyph = /*#__PURE__*/ pathIcon(
-  'M4 6H2v14c0 1.1.9 2 2 2h14v-2H4zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2m-1 9h-4v4h-2v-4H9V9h4V5h2v4h4z',
-);
-const ShareGlyph = /*#__PURE__*/ pathIcon(
-  'M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92',
 );
 const TranslateGlyph = /*#__PURE__*/ pathIcon(
   'm12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v1.99h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z',
@@ -93,10 +88,10 @@ function DetailActionsPassive({
         )}
         <div className={SECONDARY_CAPSULE_CLASS}>
           <span aria-hidden="true" className={PASSIVE_ACTION_ICON_CLASS}>
-            <LibraryAddGlyph />
+            <LibraryAddIcon />
           </span>
           <span aria-hidden="true" className={PASSIVE_ACTION_ICON_CLASS}>
-            <ShareGlyph />
+            <ShareIcon />
           </span>
           {canTranslate && (
             <span aria-hidden="true" className={PASSIVE_ACTION_ICON_CLASS}>
@@ -115,11 +110,50 @@ function DetailActionsPassive({
   );
 }
 
+type SaveAction = (onSaved: () => void) => void;
+
+/* The spinner unmounts the glyph. A successful press and its glyph can arrive in either
+   order, especially when the favourites index publishes on the next paint. Consume the
+   acknowledgement once, and discard it on a step even if we later return to this picture. */
+function useConfirmedGlyph<T>(imageId: number | undefined, action: SaveAction | undefined, play: (glyph: T) => void) {
+  const glyph = useRef<T>(null);
+  const pending = useRef<{ saved: boolean } | null>(null);
+  useLayoutEffect(
+    () => () => {
+      pending.current = null;
+    },
+    [imageId],
+  );
+
+  const attach = useCallback(
+    (node: T | null) => {
+      glyph.current = node;
+      if (!node || !pending.current?.saved) return;
+      pending.current = null;
+      play(node);
+    },
+    [play],
+  );
+
+  const press = () => {
+    const request = { saved: false };
+    pending.current = request;
+    action?.(() => {
+      if (pending.current !== request) return;
+      request.saved = true;
+      attach(glyph.current);
+    });
+  };
+  return { attach, press };
+}
+
+const strikeDownload = (glyph: DownloadGlyphHandle) => glyph.strike();
+const fillStar = (glyph: SVGSVGElement) => glyph.classList.add('animate-reaction-fill');
+
 interface DetailActionsProps {
   imageId?: number;
   passive?: boolean;
   isFaved?: boolean;
-  faveFill?: boolean;
   faveBusy?: boolean;
   downloading?: boolean;
   /** A video saves its file too, but the control says so. */
@@ -132,8 +166,8 @@ interface DetailActionsProps {
   translationBusy?: boolean;
   faveRef?: Ref<HTMLButtonElement>;
   shareRef?: Ref<HTMLButtonElement>;
-  onDownload?: () => void;
-  onFave?: () => void;
+  onDownload?: SaveAction;
+  onFave?: SaveAction;
   onPickFolder?: () => void;
   onShare?: () => void;
   onTranslate?: () => void;
@@ -146,7 +180,6 @@ interface DetailActionsProps {
 function DetailActionsLive({
   imageId,
   isFaved = false,
-  faveFill = false,
   faveBusy = false,
   downloading = false,
   isVideo = false,
@@ -169,16 +202,9 @@ function DetailActionsLive({
 }: DetailActionsProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLDivElement>(null);
-  const downloadGlyph = useRef<DownloadGlyphHandle>(null);
-  const wasDownloading = useRef(downloading);
+  const { attach: downloadRef, press: pressDownload } = useConfirmedGlyph(imageId, onDownload, strikeDownload);
+  const { attach: starRef, press: pressFave } = useConfirmedGlyph(imageId, onFave, fillStar);
   const { anchorRef: derpiRef, anchorProps: derpiProps, tooltip: derpiTooltip } = useTooltip(DERPI_LABEL);
-
-  /* The button wears its spinner for the whole download, so the arrow is only on screen once the
-     wait is over: its gesture belongs to that moment, not to the press that started it. */
-  useEffect(() => {
-    if (wasDownloading.current && !downloading) downloadGlyph.current?.strike();
-    wasDownloading.current = downloading;
-  }, [downloading]);
 
   /* Match the wide-row secondary capsule to the primary actions' total width (`@3xl`, >= 768px).
      Both favourite labels share one grid cell so toggling never shifts the row.
@@ -267,9 +293,9 @@ function DetailActionsLive({
         <div ref={primaryRef} className="grid grid-cols-2 gap-2 @3xl:flex @3xl:items-center @3xl:justify-self-start">
           <Button
             variant="filled"
-            icon={<DownloadGlyph ref={downloadGlyph} />}
+            icon={<DownloadGlyph key={imageId} ref={downloadRef} />}
             loading={downloading}
-            onClick={onDownload}
+            onClick={pressDownload}
             className="w-full @3xl:w-auto"
           >
             {isVideo ? '下载视频' : '下载原图'}
@@ -281,8 +307,8 @@ function DetailActionsLive({
             aria-pressed={isFaved}
             loading={faveBusy}
             className={cn('w-full @3xl:w-auto', isFaved && 'rounded-md data-pressed:rounded-sm forced-selected')}
-            icon={isFaved ? <StarGlyph className={cn(faveFill && 'animate-reaction-fill')} /> : <StarBorderGlyph />}
-            onClick={onFave}
+            icon={isFaved ? <StarGlyph key={imageId} ref={starRef} /> : <StarBorderGlyph />}
+            onClick={pressFave}
           >
             {faveLabel}
           </Button>

@@ -1,11 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { MdContentCopy, MdOpenInNew } from 'react-icons/md';
+import { MdOpenInNew } from 'react-icons/md';
 import ButtonLink from '@/components/ButtonLink';
 import Card from '@/components/Card';
 import IconButton from '@/components/IconButton';
-import { MdCheck } from '@/components/icons/common';
+import { CopyGlyph } from '@/components/icons/actionGlyphs';
 import { showToast } from '@/components/Toast';
 import { copyText } from '@/lib/utils';
 import { ABOUT_QR_ITEMS, type AboutQrTone } from './aboutQrData';
@@ -19,26 +19,29 @@ import AboutQrArtwork from './AboutQrArtwork';
  */
 export default function AboutQrSection() {
   const headingId = useId();
-  const [copiedId, setCopiedId] = useState<AboutQrTone | null>(null);
+  const [receipt, setReceipt] = useState<{ id: AboutQrTone; request: number } | null>(null);
   const timerRef = useRef<number | null>(null);
-  const mountedRef = useRef(true);
+  const latest = useRef(0);
 
   useEffect(() => {
-    mountedRef.current = true;
     return () => {
-      mountedRef.current = false;
+      latest.current = 0;
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     };
   }, []);
 
   const handleCopy = useCallback(async (id: AboutQrTone, url: string) => {
-    const ok = await copyText(url);
-    showToast(ok ? '已复制链接' : '复制失败，请手动复制', ok ? 'success' : 'error');
-    if (!ok || !mountedRef.current) return;
-    setCopiedId(id);
+    // Both cards share the acknowledgement. Ignore a late resolution from an earlier press.
+    const request = ++latest.current;
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    setReceipt(null);
+    const ok = await copyText(url);
+    if (request !== latest.current) return;
+    showToast(ok ? '已复制链接' : '复制失败，请手动复制', ok ? 'success' : 'error');
+    if (!ok) return;
+    setReceipt({ id, request });
     timerRef.current = window.setTimeout(() => {
-      setCopiedId(null);
+      setReceipt(null);
       timerRef.current = null;
     }, 1800);
   }, []);
@@ -52,7 +55,7 @@ export default function AboutQrSection() {
       <div className="grid grid-cols-1 gap-0.5 @[44rem]/about-qr:grid-cols-2">
         {ABOUT_QR_ITEMS.map((item) => {
           const isCommunity = item.id === 'community';
-          const copied = copiedId === item.id;
+          const copied = receipt?.id === item.id;
           return (
             <Card
               key={item.id}
@@ -94,9 +97,9 @@ export default function AboutQrSection() {
                     <IconButton
                       variant="tonal"
                       size="md"
-                      icon={copied ? <MdCheck className="text-success" /> : <MdContentCopy />}
+                      icon={<CopyGlyph receipt={copied ? receipt.request : undefined} />}
                       aria-label={item.copyAriaLabel}
-                      tooltip="复制链接"
+                      tooltip={copied ? '已复制链接' : '复制链接'}
                       onClick={() => void handleCopy(item.id, item.url)}
                     />
                   </div>

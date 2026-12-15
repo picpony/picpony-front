@@ -47,6 +47,7 @@ CAPTURE_START = """(ms) => {
         pseudo: (e && e.pseudoElement) || '',
         cls: el ? String(el.getAttribute('class') || '') : '',
         tag: el ? el.tagName : '',
+        homeGlyph: Boolean(el?.closest('.home-tab-glyph')),
         id: el ? el.id : '',
       });
     }
@@ -262,6 +263,40 @@ def main():
             )
             page.wait_for_timeout(300)
             check_detail_theme_reveal('image detail overlay')
+            if tier == 'standard/default':
+                # A direct /pic visit has no sequence. Press the actual gallery star, then
+                # step away and back without remounting the action bar.
+                # The index refresh after each write must reflect the same membership.
+                saved = True
+
+                def save_favourite(route):
+                    nonlocal saved
+                    saved = json.loads(route.request.post_data)['saved']
+                    route.fulfill(json={'image_id': 2000, 'folder_ids': [1] if saved else [], 'favorited': saved})
+
+                def favourites_index(route):
+                    if saved:
+                        route.fallback()
+                        return
+                    index = json.loads(proxy.lookup(route.request.url)['body'])
+                    index['items'] = [row for row in index['items'] if row['image_id'] != 2000]
+                    index['total'] = len(index['items'])
+                    route.fulfill(json=index)
+
+                page.route('**/me/favorites?*', favourites_index)
+                page.route('**/me/favorites/2000', save_favourite)
+                star = page.locator('[data-image-detail-overlay] button[aria-label="收藏"]').first
+                star.click()
+                page.locator('[data-image-detail-overlay] button[aria-label="收藏"][aria-pressed=false]').first.wait_for()
+                check(tier, 'unfavourite starts the original falling star', page.locator('[data-icon-toss]').count() == 1)
+                items = capture(page, star.click, 900)
+                check(tier, 'favourite draws the star once', sum(a['name'] == 'reaction-fill' for a in items) == 1)
+                for label, target in [('下一张', 2001), ('上一张', 2000)]:
+                    step = page.get_by_role('button', name=label, exact=True).first
+                    items = capture(page, step.click, 1400)
+                    check(tier, f'no repeated fill on {label}', page.url.endswith(f'/pic/{target}')
+                          and star.get_attribute('aria-pressed') == 'true'
+                          and not any(a['name'] == 'reaction-fill' for a in items), page.url)
             page.keyboard.press('Escape')
             page.wait_for_function(
                 '() => document.documentElement.dataset.imageHeroState === "gallery-idle" && !document.querySelector("[data-image-detail-overlay]")',
@@ -278,6 +313,47 @@ def main():
             page.wait_for_timeout(2000)
             lists = page.evaluate(TRANSITIONS, ['.m3-field > fieldset', '::after'])
             check(tier, 'field focus indicator on FastEffects', lists is None or near(lists.get('opacity'), fe), lists)
+            search = page.get_by_role('button', name='以图搜图', exact=True).first
+            items = capture(page, search.click, 950)
+            got = durations(items, lambda a: a['name'] == 'search-glyph-sheen')
+            check(tier, 'image search glints only with standard feedback', got == ([fs] if motion == 'standard' else []), got)
+
+            page.goto(base + '/about', wait_until='networkidle')
+            # Keep the system clipboard untouched. Resolve the second request first, then
+            # refuse a retry: only the current successful card should draw a check.
+            page.evaluate("""() => {
+              window.__copies = [];
+              Object.defineProperty(navigator, 'clipboard', {value: {
+                writeText: text => new Promise((ok, fail) => window.__copies.push({text, ok, fail})),
+              }});
+              document.execCommand = () => false;
+            }""")
+            community = page.locator('[data-qr-tone=community] button')
+            patron = page.locator('[data-qr-tone=patron] button')
+            community.click()
+            patron.click()
+            check(tier, 'copy press does not imply success', not page.locator('.copy-glyph[data-copied]').count())
+            items = capture(page, lambda: page.evaluate("() => { __copies[1].ok(); __copies[0].ok(); }"), 800)
+            got = durations(items, lambda a: a['name'] == 'copy-check')
+            check(tier, 'only the latest copy draws a check',
+                  got == ([ds] if motion == 'standard' else [])
+                  and patron.locator('[data-copied]').count() == 1 and not community.locator('[data-copied]').count(), got)
+            patron.click()
+            items = capture(page, lambda: page.evaluate("() => __copies[2].fail()"), 550)
+            check(tier, 'failed retry restores paper, not success',
+                  not page.locator('.copy-glyph[data-copied]').count() and not any(a['name'] == 'copy-check' for a in items))
+
+            # Both arrows are one cloud apart *after* the growth of the success cutout.
+            page.locator('#app-sidebar a[href="/upload"]').click()
+            page.wait_for_url(base + '/upload')
+            page.wait_for_timeout(850)
+            upload = page.locator('#app-sidebar a[href="/upload"] svg:has([id^=upload-path-])')
+            pitch = upload.evaluate("""svg => {
+              const [first, second] = svg.querySelectorAll(':scope > g use');
+              const dy = second.getBoundingClientRect().top - first.getBoundingClientRect().top;
+              return dy * svg.viewBox.baseVal.height / svg.getBoundingClientRect().height;
+            }""")
+            check(tier, 'upload arrows keep the same pitch at full size', abs(pitch - 16) < 0.01, pitch)
 
             page.goto(base + '/pic/1000')
             page.wait_for_timeout(3000)
@@ -315,15 +391,28 @@ def main():
             got = durations(items, lambda a: 'yarl__root' in a['cls'])
             check(tier, 'lightbox exits on DefaultEffects', got == ([de] if scale else []), got)
 
+            # Look inside the live SVG: a ripple or a menu animation is not glyph feedback.
+            share = page.locator('[data-image-detail-actions] button[aria-label="分享"]').first
+            share.evaluate("""button => {
+              const parts = button.querySelectorAll('svg > g > path');
+              window.__fold = [];
+              const observer = new MutationObserver(() => {
+                const pose = Array.from(parts, arm => arm.transform.baseVal[0]?.angle ?? 0);
+                if (Math.abs(pose[0]) > Math.abs(window.__fold[0] ?? 0)) window.__fold = pose;
+              });
+              for (const arm of parts) observer.observe(arm, {attributeFilter: ['transform']});
+            }""")
+            share.click()
+            page.wait_for_timeout(750)
+            fold = page.evaluate('window.__fold')
+            moved = len(fold) == 2 and 0 < fold[0] <= 11 and fold[0] == -fold[1]
+            reset = share.locator('svg [transform]').count() == 0
+            check(tier, 'share folds around its hub then resets', reset and (moved if motion == 'standard' else not fold), fold)
+
             page.goto(base + '/pic/2000')
             page.wait_for_timeout(3500)
             fills = page.evaluate("() => document.getAnimations().filter(a => a.animationName === 'reaction-fill').length")
             check(tier, 'no fill for a picture that loads favourited', fills == 0, fills)
-            next_button = page.get_by_role('button', name='下一张')
-            if next_button.count():
-                items = capture(page, lambda: next_button.first.click(), 1500)
-                got = [a for a in items if a['name'] == 'reaction-fill']
-                check(tier, 'no fill walking to a favourited neighbour', not got, got)
 
             def like_route(route):
                 want = json.loads(route.request.post_data or '{}').get('liked')
@@ -344,9 +433,63 @@ def main():
             got = durations(items, lambda a: a['name'] == 'reaction-fill')
             check(tier, 'like press plays the fill once', got == [fs], got)
             page.wait_for_timeout(300)
+            # A rejected write may retract the falling copy before the next frame.
+            # Observe the viewport layer at insertion, not the icon slot or the press ripple.
+            like.evaluate("""button => {
+              window.__dropPath = null;
+              const original = button.querySelector('svg').getBoundingClientRect();
+              const observer = new MutationObserver(() => {
+                const copy = document.querySelector('[data-icon-toss]');
+                if (!copy) return;
+                observer.disconnect();
+                const frames = copy.getAnimations()[0].effect.getKeyframes();
+                const ys = frames.map(frame => new DOMMatrix(frame.transform).m42);
+                window.__dropPath = {
+                  aligned: Math.abs(parseFloat(copy.style.left) - original.left) < 1 &&
+                    Math.abs(parseFloat(copy.style.top) - original.top) < 1,
+                  rises: Math.min(...ys) < 0,
+                  falls: ys[ys.length - 1] + original.top >= innerHeight,
+                };
+              });
+              observer.observe(document.body, {childList: true});
+              window.__stopDropProbe = () => observer.disconnect();
+            }""")
             items = capture(page, lambda: like.click(), 900)
             got = [a for a in items if a['name'] == 'reaction-fill']
             check(tier, 'no fill when a failed un-like restores the thumb', not got, got)
+            path = page.evaluate('() => { window.__stopDropProbe(); return window.__dropPath; }')
+            expected = {'aligned': True, 'rises': True, 'falls': True} if motion == 'standard' else None
+            check(tier, 'un-like drops the icon past the viewport and cancels on refusal',
+                  path == expected and not page.locator('[data-icon-toss]').count(), path)
+
+            if speed == 'default':
+                page.goto(base + '/shop', wait_until='networkidle')
+                cart = page.get_by_role('button', name='加入购物车', exact=True).first
+                cart.click()
+                cart.click()
+                # Do not mistake either earlier impulse for the final successful add.
+                page.wait_for_timeout(650)
+                cart.evaluate("""button => {
+                  window.__cart = button.querySelector('svg');
+                  window.__drop = false;
+                  const observer = new MutationObserver(() => {
+                    if (!window.__cart.querySelector('g > path[transform]')) return;
+                    window.__drop = true;
+                    observer.disconnect();
+                  });
+                  observer.observe(window.__cart.querySelector('g > path'), {attributeFilter: ['transform']});
+                }""")
+                cart.click()
+                full = page.get_by_role('button', name='已达库存上限', exact=True).first
+                full.wait_for()
+                page.wait_for_timeout(650)
+                result = full.evaluate("""b => ({
+                  same: b.querySelector('svg') === window.__cart, moved: window.__drop,
+                  clean: !b.querySelector('svg [transform]'), disabled: b.disabled
+                })""")
+                check(tier, 'last cart item retains its glyph and settles',
+                      result == {'same': True, 'moved': motion == 'standard', 'clean': True, 'disabled': True}, result)
+
             check(tier, 'no page errors', not errors, errors[:3])
         finally:
             context.close()
@@ -374,6 +517,13 @@ def main():
                 got == (sorted({fe, de}) if scale else []),
                 got,
             )
+            forum = page.locator('nav[aria-label="首页导航"] [data-tab=forum]')
+            items = capture(page, forum.tap, 800)
+            got = [a['dur'] for a in items if a['homeGlyph'] and a['name'] == 'clip-path']
+            shown = forum.locator('.home-tab-glyph > svg').evaluate_all("els => els.map(el => getComputedStyle(el).clipPath)")
+            check(tier, 'both home glyphs exchange their outline and fill',
+                  got == ([ds] * 4 if motion == 'standard' else []) and len(shown) == 2
+                  and '100%' in shown[0] and '100%' not in shown[1], [got, shown])
         finally:
             context.close()
 
