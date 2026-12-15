@@ -40,6 +40,54 @@ def open_color(page, editor, name='文字颜色'):
     return panel
 
 
+def edit_link_address(page, text, url):
+    menu = page.get_by_role('menu', name='链接操作', exact=True)
+    expect(menu).to_be_visible()
+    menu.get_by_role('menuitem', name='修改链接', exact=True).click()
+    edit = page.get_by_role('dialog', name='修改链接', exact=True)
+    expect(edit).to_be_visible()
+    edit.get_by_label('链接地址', exact=False).fill(url)
+    edit.get_by_role('button', name='保存', exact=True).click()
+    expect(text.locator('a')).to_have_attribute('href', url)
+
+
+def check_link_selection(page, text):
+    # Change only the selected words. A literal label is not HTML, and a single undo
+    # restores the original text rather than leaving an unlinked replacement behind.
+    text.fill('阅读小马故事。')
+    text.press('End')
+    text.press('ArrowLeft')
+    for _ in range(4):
+        text.press('Shift+ArrowLeft')
+    text.press('ControlOrMeta+k')
+    form = page.get_by_role('dialog', name='插入链接', exact=True)
+    label = form.get_by_label('链接文本', exact=False)
+    expect(label).to_have_value('小马故事')
+    label.fill('<b>社区</b>')
+    form.get_by_label('链接地址', exact=False).fill('https://example.test/read')
+    form.get_by_role('button', name='插入', exact=True).click()
+    expect(text).to_have_text('阅读<b>社区</b>。')
+    expect(text.locator('a')).to_have_text('<b>社区</b>')
+    text.press('ControlOrMeta+z')
+    expect(text).to_have_text('阅读小马故事。')
+    expect(text.locator('a')).to_have_count(0)
+
+    # An unchanged label must not flatten inline formatting.
+    text.press('ControlOrMeta+A')
+    text.press('ControlOrMeta+b')
+    expect(text.locator('strong')).to_have_text('阅读小马故事。')
+    text.press('ControlOrMeta+k')
+    expect(label).to_have_value('阅读小马故事。')
+    form.get_by_label('链接地址', exact=False).fill('https://example.test/read')
+    form.get_by_role('button', name='插入', exact=True).click()
+    expect(text.locator('a strong, strong a')).to_have_text('阅读小马故事。')
+
+    # The toolbar edits the same link from the keyboard without replacing its label.
+    text.press('ControlOrMeta+k')
+    edit_link_address(page, text, 'https://example.test/edit')
+    expect(text.locator('a strong, strong a')).to_have_text('阅读小马故事。')
+
+
 def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion, results, failures):
     context = create_context(
         browser,
@@ -72,7 +120,12 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         text.click()
         more = editor.get_by_role('button', name='更多格式', exact=True)
         if not editor.get_by_role('button', name='重做', exact=True).count():
-            more.click()
+            if width < 500:
+                more.tap()
+            else:
+                more.click()
+            expect(more).to_have_attribute('aria-expanded', 'true')
+            expect(text).to_be_focused()
         undo = editor.get_by_role('button', name='撤销', exact=True)
         redo = editor.get_by_role('button', name='重做', exact=True)
         for command in (undo, redo):
@@ -99,7 +152,8 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         settle(editor)
         focused_ink = editor.evaluate('el=>getComputedStyle(el).outlineColor')
         image = editor.get_by_role('button', name='插入图片', exact=True)
-        expect(image).to_have_attribute('aria-disabled', 'false')
+        expect(image).to_be_enabled()
+        expect(image).to_have_attribute('aria-haspopup', 'menu')
         menu = page.get_by_role('menu', name='插入图片', exact=True)
 
         if width >= 500:
@@ -111,7 +165,7 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
             expect(title).to_be_focused()
             text.click()
             text.press('End')
-            expect(image).to_have_attribute('aria-disabled', 'false')
+            expect(image).to_be_enabled()
             image.hover()
             page.wait_for_timeout(150)
             expect(menu).to_have_count(0)
@@ -135,12 +189,13 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
             image.focus()
             image.press('ArrowDown')
             expect(menu).to_be_visible()
+            expect(menu.get_by_role('menuitem', name='上传图片', exact=True)).to_be_focused()
             page.keyboard.press('Escape')
             expect(menu).not_to_be_visible()
             expect(image).to_be_focused()
             text.click()
             text.press('End')
-            expect(image).to_have_attribute('aria-disabled', 'false')
+            expect(image).to_be_enabled()
             image.click()
             expect(menu).to_be_visible()
             settle(menu)
@@ -202,14 +257,8 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         expect(text.locator('a')).to_have_attribute('href', 'https://example.test/pony')
 
         text.locator('a').click()
-        context_menu = page.get_by_role('menu', name='链接操作', exact=True)
-        expect(context_menu).to_be_visible()
-        context_menu.get_by_role('menuitem', name='修改链接', exact=True).click()
-        edit = page.get_by_role('dialog', name='修改链接', exact=True)
-        expect(edit).to_be_visible()
-        edit.get_by_label('链接地址', exact=False).fill('https://example.test/updated')
-        edit.get_by_role('button', name='保存', exact=True).click()
-        expect(text.locator('a')).to_have_attribute('href', 'https://example.test/updated')
+        edit_link_address(page, text, 'https://example.test/updated')
+        expect(text.locator('a')).to_have_text('小马社区')
 
         text.click()
         text.press('ControlOrMeta+A')
@@ -285,6 +334,9 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         settle(table_actions)
         editor.screenshot(path=str(output / (name + '-editor.png')))
 
+        if name == 'desktop':
+            check_link_selection(page, text)
+
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
         assert not writes, writes
         assert not errors, errors
@@ -333,7 +385,7 @@ def picture_commands(browser, base, fixtures_url, results, failures):
         text.fill('图片说明')
         text.press('End')
         trigger = editor.get_by_role('button', name='插入图片', exact=True)
-        expect(trigger).to_have_attribute('aria-disabled', 'false')
+        expect(trigger).to_be_enabled()
         trigger.click()
         menu = page.get_by_role('menu', name='插入图片', exact=True)
         with page.expect_file_chooser() as chosen:
@@ -356,6 +408,10 @@ def picture_commands(browser, base, fixtures_url, results, failures):
         )
         image.click()
         actions = page.get_by_role('menu', name='图片操作', exact=True)
+        expect(actions).to_be_visible()
+        page.keyboard.press('Escape')
+        expect(actions).not_to_be_visible()
+        image.click()
         expect(actions).to_be_visible()
         actions.get_by_role('menuitem', name='删除图片', exact=True).click()
         expect(image).to_have_count(0)

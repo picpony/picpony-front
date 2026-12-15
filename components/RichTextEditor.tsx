@@ -13,6 +13,7 @@ import {
   type Ref,
 } from 'react';
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react';
+import { closeHistory } from '@tiptap/pm/history';
 import { NodeSelection } from '@tiptap/pm/state';
 import {
   MdFormatAlignCenter,
@@ -48,7 +49,10 @@ import {
 } from '@/lib/mediaPreview';
 import { ICON } from '@/lib/icons';
 import { useTooltip } from '@/components/Tooltip';
-import RichTextEditorPanels, { type RichTextEditorPanelsHandle } from '@/components/RichTextEditorPanels';
+import RichTextEditorPanels, {
+  type EditorFormPanel,
+  type RichTextEditorPanelsHandle,
+} from '@/components/RichTextEditorPanels';
 import FollowHeight from '@/components/FollowHeight';
 import { richTextExtensions, markdownExtensions } from '@/components/richTextExtensions';
 import { uploadForumPicture } from '@/lib/forumImages';
@@ -367,6 +371,70 @@ function editorValue(editor: Editor, markdown: MarkdownConverter | null): string
   return storedMediaText(markdown ? markdown.docToMarkdown(editor.getJSON()) : htmlToBBCode(editor.getHTML()));
 }
 
+/** The toolbar uses a popover and the text link uses a dialog. Both edit the same selection. */
+function openLinkPanel(
+  current: Editor,
+  panels: RichTextEditorPanelsHandle,
+  href: string,
+  target: Pick<EditorFormPanel, 'anchor' | 'returnFocus' | 'restore' | 'popover'>,
+) {
+  const openForm = () => {
+    const { from, to, empty } = current.state.selection;
+    const selected = empty ? '' : current.state.doc.textBetween(from, to, ' ');
+    const key = href ? 'editLink' : 'insertLink';
+    const address = { label: '链接地址', value: href, required: true, url: true };
+    panels.open({
+      ...target,
+      kind: 'form',
+      key,
+      title: MENU_LABELS[key],
+      fields: href ? [address] : [{ label: '链接文本', value: selected }, address],
+      submit: (values) => {
+        const [label, url] = href ? ['', values[0]] : values;
+        const chain = current
+          .chain()
+          .focus()
+          .command(({ tr }) => {
+            // Undo the link without also undoing the text typed just before opening the form.
+            closeHistory(tr);
+            return true;
+          });
+        // Keep existing formatting unless the writer explicitly replaces the label.
+        if (href || (!empty && (!label || label === selected.trim()))) {
+          chain.extendMarkRange('link').setLink({ href: url }).run();
+          return;
+        }
+        chain
+          .insertContent({
+            type: 'text',
+            text: label || url,
+            marks: [{ type: 'link', attrs: { href: url } }],
+          })
+          .run();
+      },
+    });
+  };
+
+  if (!href) return openForm();
+  panels.context({
+    kind: 'context',
+    key: 'link',
+    title: '链接操作',
+    anchor: target.anchor,
+    items: [
+      { value: 'editLink', label: MENU_LABELS.editLink },
+      { value: 'viewLink', label: MENU_LABELS.viewLink },
+      { value: 'unLink', label: MENU_LABELS.unLink, destructive: true },
+    ],
+    select: (action) => {
+      if (action === 'viewLink') window.open(href, '_blank', 'noopener,noreferrer');
+      else if (action === 'unLink') current.chain().focus().extendMarkRange('link').unsetLink().run();
+      else openForm();
+    },
+    dismiss: () => {},
+  });
+}
+
 /**
  * Opens the panel a tool asks for. The editor and the panels handle come from the caller: every
  * panel's commands close over them, and the file picker is the shell's hidden input.
@@ -407,69 +475,9 @@ function openEditorPanel(
     return;
   }
 
-  /* A new link takes the selection (or a line of its own); an existing one only needs its
-     address, since its text is on the page already. */
-  const openLinkForm = (editing: string | null) => {
-    const { from, to, empty } = current.state.selection;
-    const selected = empty ? '' : current.state.doc.textBetween(from, to, ' ');
-    panels.open({
-      kind: 'form',
-      /* The key names the action, and the form's confirm button reads it: 保存 for the edit. */
-      key: editing ? 'editLink' : 'insertLink',
-      title: editing ? MENU_LABELS.editLink : MENU_LABELS.insertLink,
-      anchor,
-      returnFocus,
-      restore,
-      /* The toolbar's own tool: the form hangs off it, as the picture and table panels beside
-         it do. The same goes for 修改链接, which opens from the 链接操作 menu that shares this
-         anchor. (The picture form stays a dialog: it opens from the picture group's menu.) */
-      popover: true,
-      fields: editing
-        ? [{ label: '链接地址', value: editing, required: true, url: true }]
-        : [
-            { label: '链接文本', value: selected, required: false },
-            { label: '链接地址', value: '', required: true, url: true },
-          ],
-      submit: (values) => {
-        const url = editing ? values[0] : values[1];
-        if (editing || !empty) current.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
-        else
-          current
-            .chain()
-            .focus()
-            .insertContent({
-              type: 'text',
-              text: values[0].trim() || url,
-              marks: [{ type: 'link', attrs: { href: url } }],
-            })
-            .run();
-      },
-    });
-  };
-
   if (key === 'insertLink') {
     const href = String(current.getAttributes('link').href ?? '');
-    if (href) {
-      panels.context({
-        kind: 'context',
-        key,
-        title: '链接操作',
-        anchor,
-        items: [
-          { value: 'editLink', label: MENU_LABELS.editLink },
-          { value: 'viewLink', label: MENU_LABELS.viewLink },
-          { value: 'unLink', label: MENU_LABELS.unLink, destructive: true },
-        ],
-        select: (action) => {
-          if (action === 'viewLink') window.open(href, '_blank', 'noopener,noreferrer');
-          else if (action === 'unLink') current.chain().focus().extendMarkRange('link').unsetLink().run();
-          else openLinkForm(href);
-        },
-        dismiss: () => {},
-      });
-      return;
-    }
-    openLinkForm(null);
+    openLinkPanel(current, panels, href, { anchor, returnFocus, restore, popover: true });
     return;
   }
 
@@ -594,38 +602,12 @@ function syncEditorContext(current: Editor, panels: RichTextEditorPanelsHandle) 
   if (current.isActive('link')) {
     const anchor = anchorOf('a');
     const href = String(current.getAttributes('link').href ?? '');
-    if (!anchor || !href) {
-      panels.context(null);
-      return;
-    }
-    panels.context({
-      kind: 'context',
-      key: 'link',
-      title: '链接操作',
-      anchor,
-      items: [
-        { value: 'editLink', label: MENU_LABELS.editLink },
-        { value: 'viewLink', label: MENU_LABELS.viewLink },
-        { value: 'unLink', label: MENU_LABELS.unLink, destructive: true },
-      ],
-      select: (action) => {
-        if (action === 'viewLink') window.open(href, '_blank', 'noopener,noreferrer');
-        else if (action === 'unLink') current.chain().focus().extendMarkRange('link').unsetLink().run();
-        else
-          panels.open({
-            kind: 'form',
-            key: 'insertLink',
-            title: MENU_LABELS.editLink,
-            anchor,
-            returnFocus: () => (current.isEditable ? current.view.dom : null),
-            fields: [{ label: '链接地址', value: href, required: true, url: true }],
-            submit: (values) => {
-              current.chain().focus().extendMarkRange('link').setLink({ href: values[0] }).run();
-            },
-          });
-      },
-      dismiss: () => {},
-    });
+    if (!anchor || !href) panels.context(null);
+    else
+      openLinkPanel(current, panels, href, {
+        anchor,
+        returnFocus: () => (current.isEditable ? current.view.dom : null),
+      });
     return;
   }
 
@@ -707,6 +689,7 @@ function ToolButton({
   onActivate: (anchor: HTMLElement) => void;
 }) {
   const label = MENU_LABELS[toolKey] ?? '编辑器工具栏操作';
+  const imageMenu = toolKey === 'group-image';
   const { anchorRef, anchorProps, tooltip } = useTooltip(disabled ? undefined : label);
   return (
     <>
@@ -721,11 +704,13 @@ function ToolButton({
         className={TOOL_FEEDBACK}
         aria-label={label}
         aria-pressed={TOGGLES.has(toolKey) ? active : undefined}
-        aria-haspopup={PANEL_TOOLS.has(toolKey) ? 'dialog' : undefined}
+        aria-haspopup={imageMenu ? 'menu' : PANEL_TOOLS.has(toolKey) ? 'dialog' : undefined}
         disabled={disabled}
-        /* A press must not take the caret away from the text: the command applies to it. */
-        onPointerDown={(event) => {
-          if (event.button === 0) event.preventDefault();
+        onKeyDown={(event) => {
+          if (!imageMenu || event.key !== 'ArrowDown') return;
+          event.preventDefault();
+          if (!event.repeat && event.currentTarget.getAttribute('aria-expanded') !== 'true')
+            onActivate(event.currentTarget);
         }}
         onClick={(event) => onActivate(event.currentTarget)}
       >
@@ -952,6 +937,18 @@ export default function RichTextEditor({
         'aria-multiline': 'true',
         spellcheck: 'true',
       },
+      // Context menus leave focus in the editor. Skip ProseMirror’s Escape handling
+      // without preventing the key: the active overlay must receive it instead.
+      handleDOMEvents: {
+        keydown: (_view, event) => event.key === 'Escape' && shellRef.current?.hasAttribute('data-panel-open'),
+      },
+      // A quick second click after Escape is a double click to ProseMirror. Its default
+      // word selection would put the caret beside the image and lose the action target.
+      handleDoubleClickOn: (view, _pos, node, nodePos) => {
+        if (node.type.name !== 'image') return false;
+        view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, nodePos)));
+        return true;
+      },
       handleKeyDown: (_view, event) => {
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k')
           return shortcutRef.current?.() ?? false;
@@ -1057,10 +1054,17 @@ export default function RichTextEditor({
       if (event.relatedTarget instanceof Node && !shellRef.current?.contains(event.relatedTarget)) return;
       sync();
     };
+    // Clicking the current cell (notably the first cell after inserting a table) or
+    // a selected image reopens its actions without a Tiptap selectionUpdate.
+    const onClick = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('td, th, img, a')) sync();
+    };
     const editable = editor.view.dom;
+    editable.addEventListener('click', onClick);
     editable.addEventListener('focusout', onFocusOut);
     return () => {
       editor.off('selectionUpdate', sync);
+      editable.removeEventListener('click', onClick);
       editable.removeEventListener('focusout', onFocusOut);
     };
   }, [editor]);
@@ -1216,6 +1220,11 @@ export default function RichTextEditor({
           data-toolbar-row=""
           data-expanded={expanded ? '' : undefined}
           className={EDITOR_TOOLBAR_CLASS_NAME}
+          /* Keep the editing selection on pointer presses, including 更多格式. Keyboard users
+             can still tab to each button and operate it normally. */
+          onPointerDown={(event) => {
+            if (event.button === 0) event.preventDefault();
+          }}
         >
           <div id={toolbarId} role="toolbar" aria-label="格式" className="rich-text-toolbar min-w-0 flex-1">
             {plan.keys.map((key, index) =>

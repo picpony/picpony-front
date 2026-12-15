@@ -90,13 +90,20 @@ touch floor under a finger, with 4 dp insets around the bar.
 every editor panel, including contextual link, image and table actions. Shared components own
 motion, placement, scrolling, focus, Escape/outside dismissal and dialog history.
 
-The image menu opens on click, tap or keyboard activation, never on hover. It stays open
-when the pointer leaves; selection, trigger activation, Escape or outside dismissal closes it. Colour
-choices support arrow keys, Home and End. Link, image and table forms validate at their fields
-and apply their saved command after the dialog exits, preserving the editing selection.
-An open editor panel retains the editor's active boundary while its fields own keyboard focus.
-Toolbar pointer presses preserve the editing caret. Undo and redo are disabled when their
-history stack is empty; an external content replacement starts a new history baseline.
+The image menu opens on click, tap, Enter, Space or ArrowDown, never on hover. It stays open
+when the pointer leaves; selection, trigger activation, Escape or outside dismissal closes it.
+Clicking the same image, link or table cell can reopen its actions without changing the selection.
+Escape dismisses the active menu even when the editing area still has focus. Colour choices
+support arrow keys, Home and End.
+
+Link, image and table panels preserve the editing selection and the active field boundary.
+Forms report validation errors at each field. Modal commands run after the dialog exits.
+When inserting a link, a changed label replaces just the selected text. An unchanged or blank
+label keeps the selection and its formatting, or uses the URL if nothing is selected. Undoing
+the insertion leaves the preceding typing intact.
+
+Toolbar pointer presses, including `更多格式`, preserve the editing caret. Undo and redo are
+disabled when their history stack is empty; an external content replacement starts a new history baseline.
 The expanded toolbar follows `FollowHeight`'s layout spring rather than jumping between rows.
 
 ## Copy
