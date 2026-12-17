@@ -92,7 +92,8 @@ function holdFloor(panel: HTMLElement, scroller: HTMLElement, staying: HTMLEleme
     if (!panel.isConnected || !floor.style.minHeight) return stop();
     const rest = scroller.scrollHeight - floor.offsetHeight;
     const content = staying.offsetHeight + (follower?.offsetHeight ?? 0);
-    if (scroller.scrollTop + scroller.clientHeight <= rest + content + 1) {
+    // A short page cannot fill the window without the floor, even back at the top.
+    if (scroller.scrollTop <= 0 || scroller.scrollTop + scroller.clientHeight <= rest + content + 1) {
       floor.style.minHeight = '';
       stop();
     }
@@ -323,10 +324,12 @@ function prepareTabRun(
         })
       : null;
   const follower = instant ? null : followerOf(panel);
+  const outgoing = leaving.getBoundingClientRect();
+  const incoming = entering.getBoundingClientRect();
   let follow;
   if (follower) {
-    const out = leaving.getBoundingClientRect().bottom - column.bottom;
-    const into = entering.getBoundingClientRect().bottom - column.bottom;
+    const out = outgoing.bottom - column.bottom;
+    const into = incoming.bottom - column.bottom;
     const initial = beforeFollower ? beforeFollower.top - column.bottom : out;
     const opacity = beforeFollower?.opacity ?? 1;
     if (Math.abs(out - into) > 0.5 || Math.abs(initial - into) > 0.5 || opacity < 1) {
@@ -354,7 +357,7 @@ function prepareTabRun(
      * now, and `H_in` once the leaving pane is hidden, so `max(0, H_out − H_in)` less —
      * exact, not a bound, and only clamping when the destination is the shorter one. */
     const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    const shrink = Math.max(0, leaving.offsetHeight - entering.offsetHeight);
+    const shrink = Math.max(0, outgoing.height - incoming.height);
     const finalMax = Math.max(0, max - shrink);
     next = Math.min(recallTabScroll(panel, to) ?? 0, finalMax);
   }
@@ -404,15 +407,30 @@ function prepareTabRun(
     }
   }
   const offsetY = next - origin;
+  /* Two short panes can have different heights without moving the footer at all. Keep it
+     painted in that case, and never take it away for a press that may still be cancelled. */
+  const movesFooter =
+    !instant &&
+    scroller &&
+    (offsetY !== 0 ||
+      (Math.abs(outgoing.height - incoming.height) >= 1 && scroller.scrollHeight > scroller.clientHeight));
+  let endTransit: (() => void) | undefined;
+
+  /* Measure both panes at their natural sizes above, but do not let a taller off-screen
+     destination extend the scroll range while the finger is down. Cap the *group* when
+     controls follow it: their own translation already compensates for the taller grid.
+     Bounded consoles have a FollowHeight owner. See docs/transitions.md#height-and-footer. */
+  const primeBox = held && scroller && stripWindow === scroller ? (follower?.parentElement ?? panel) : null;
+  const primeHeight = outgoing.height + (primeBox && follower ? follower.getBoundingClientRect().height : 0);
+  const releasePrime = () => {
+    if (!primeBox) return;
+    primeBox.style.maxHeight = '';
+    primeBox.style.overflowY = '';
+  };
 
   /* The settle, for both ends a run can reach. `reversed` means it was played back and
    * `leaving` is the pane that stays. */
   let released = false;
-  /* The footer rides inside `[data-page-content]` and travels with every route
-   * change on its own; a tab switch is the exception — the sliding panes are
-   * *inside* the page — so this is the one caller that asks it to step aside. Held from the
-   * press, when the arriving pane first takes its place beside the leaving one. */
-  const endTransit = instant ? () => {} : beginPageTransit();
   /* A native touch pan sends pointercancel instead of pointerup. Wait for an uncancelled
      lift so scrolling leaves the strip running, but a tap lands it before the card's
      pointerup handler measures its launch position. Mouse and pen still land on press.
@@ -431,7 +449,7 @@ function prepareTabRun(
      * paint over the footer without it. */
     panel.style.overflowY = '';
     if (scroller && offsetY !== 0) scroller.style.overflowAnchor = '';
-    endTransit();
+    endTransit?.();
     panel.removeEventListener('pointerdown', onPress, true);
     panel.removeEventListener('pointerup', onLift, true);
   };
@@ -472,6 +490,7 @@ function prepareTabRun(
    * *every* way of changing tab: sidebar links, the back button and the `/forum` redirect
    * arrive through the reactive path and never record the tab they are leaving. */
   const commit = () => {
+    if (movesFooter) endTransit = beginPageTransit();
     if (!smoothTop) rememberTabScroll(panel, from, origin);
     if (scroller && offsetY !== 0) {
       // Scroll anchoring would "correct" a deliberate jump; same guard as runScroll.
@@ -545,6 +564,10 @@ function prepareTabRun(
     go();
     return null;
   }
+  if (primeBox) {
+    primeBox.style.maxHeight = `${primeHeight}px`;
+    primeBox.style.overflowY = 'clip';
+  }
   const primed: PrimedRun = {
     panel,
     from,
@@ -559,6 +582,7 @@ function prepareTabRun(
       }
       primedRun = null;
       primeWatch?.();
+      releasePrime();
       panel.removeAttribute('data-tab-primed');
       suspendFloor(panel);
       /* Release any enclosing `FollowHeight` prime hold synchronously before `commit()` writes
@@ -572,9 +596,9 @@ function prepareTabRun(
       return true;
     },
     release: (keepFlags = false) => {
+      releasePrime();
       handle.cancel();
       released = true;
-      endTransit();
       panel.removeAttribute('data-tab-primed');
       if (!keepFlags) clearPaneFlags(panel);
     },

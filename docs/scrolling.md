@@ -76,7 +76,7 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 - A panel-page tab with no remembered offset uses zero; it must not inherit the previous tab's bottom.
 - Record the outgoing offset before React commits, including reactive switches reached through navigation.
 - The off tier uses the same positioning rules. `applyInstantTabScroll` is only the pre-engine fallback.
-- During transit the panel keeps `max(H_out, H_in)`; clamp against the settled height and hide the footer until the run settles.
+- During playback the panel keeps `max(H_out, H_in)`; clamp against the settled height. A press alone must not change the scroll range. See [Height and footer](transitions.md#height-and-footer).
 
 ## Image delivery and SSR
 

@@ -497,8 +497,8 @@
    together. Toasts hang below it and the top loader rides it. These declarations are only the
    first-paint answer (the server knows which rows it rendered, so the attribute forms are right
    before any script runs); `AppLayout` then writes the measured value on `<html>` and keeps it
-   live. The dev banner row is 6px + a 32dp control + its top inset, which is at least 6px; the
-   maintenance notice under the bar is 6px + an 18px line + 6px.
+   live. Both notices use an 18dp line with 6dp above and below. Only the top row pays
+   the safe-area inset, in place of its top padding when larger.
 
    The home bar footprint is what the floating 图库/论坛 pill covers at the bottom of the
    content: 12px above it, the 48dp pill, and 12px or the bottom inset below it, whichever is
@@ -515,7 +515,7 @@
    traced at 708 elements / 121ms at 4x CPU in the single task that mounts a hero flight and
    its route — the frame the picture had to start moving in. */
 :root[data-chrome-dev-banner] {
-  --app-chrome-bottom: calc(6.375rem + max(0.375rem, env(safe-area-inset-top)));
+  --app-chrome-bottom: calc(5.5rem + max(0.375rem, env(safe-area-inset-top)));
 }
 
 :root[data-chrome-maintenance] {
@@ -523,7 +523,7 @@
 }
 
 :root[data-chrome-dev-banner][data-chrome-maintenance] {
-  --app-chrome-bottom: calc(8.25rem + max(0.375rem, env(safe-area-inset-top)));
+  --app-chrome-bottom: calc(7.375rem + max(0.375rem, env(safe-area-inset-top)));
 }
 
 /* No pull-to-refresh and no rubber-banding of the whole shell. The document never scrolls
@@ -2174,16 +2174,6 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-feedback='off'])
   opacity: var(--md-sys-state-pressed-opacity);
 }
 
-/* Belt and braces. Under the off tier, nothing arms this (a tab switch lands in one task and
-   never flags a transit; the snapshot declines further upstream); under reduced both run — the
-   axis becomes a cross-fade — and the footer's hold-out is part of that, so this must not
-   reach it. A placeholder's hold keeps the footer hidden here through its visibility. */
-html:is([data-motion='off'], [data-motion='custom'][data-motion-page='off']) .page-chrome {
-  opacity: 1;
-  translate: none;
-  transition: none;
-}
-
 /* Hover feedback over photography, as one value (three surfaces used to answer this three
  * ways, so a thumbnail responded differently depending on the page).
  *
@@ -2842,35 +2832,26 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
   overflow-x: clip;
 }
 
-/* The footer belongs to the whole page on a route change. Only a tab switch
- * holds it out, because its final position depends on which pane remains.
- * Return the ink on DefaultEffects without a second positional entrance.
- * The flag sits on the footer itself (`beginPageTransit`): keyed on the scroller, every flip
- * made the engine walk the whole page looking for the footer. */
+/* The footer keeps its natural box. Only its ink returns after a move or a first load;
+ * the page clock is independent of control feedback, including custom/off settings. */
 .page-chrome {
-  transition: opacity var(--duration-spring-default-effects) var(--ease-spring-effects);
+  overflow-anchor: none;
+  transition: opacity calc(var(--motion-base-spring-default-effects) * var(--motion-scale-page))
+    var(--ease-spring-effects);
+}
+
+/* A first load starts hidden in server markup. On a later read the page retains its
+ * previous height, so let a warm response cancel the exit before anything fades.
+ * A tab changing the actual position must conceal immediately, before layout moves. */
+.page-chrome[data-page-held] {
+  opacity: 0;
+  visibility: hidden;
+  transition-property: opacity, visibility;
+  transition-duration: calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-page));
+  transition-delay: calc(var(--motion-base-handoff) * var(--motion-scale-page));
 }
 
 .page-chrome[data-page-transit] {
-  opacity: 0;
-  transition: none;
-}
-
-/* **Held back while the page is still a placeholder.** The footer sits at the bottom of the
- * page column (`mt-auto`), so under a placeholder shorter than the window it was painted at
- * the bottom of the screen and thrown off it when the content landed — the most repeated
- * layout shift in the app (0.14 on a desktop, up to 0.24 on a phone, per cold load). A
- * placeholder that stands in for a page's first load carries `data-page-loading` (the route
- * fallback, the grid skeleton, any screen's first-load skeleton); while one is in the page,
- * the footer keeps its box but is not shown, and it returns on the same DefaultEffects fade
- * the tab hold uses. One element, restyled once per load. A placeholder in a tab pane that is
- * not the one on screen does not count.
- *
- * **Decided by script, not by a selector**: `lib/pageLoadingHold.ts` watches the page and sets
- * the attribute below. The same condition as a has-selector here made Blink restyle the whole
- * page on every pane flip and every insertion (see that module). The server paints the footer
- * held; without script it is shown. */
-.page-chrome[data-page-held] {
   opacity: 0;
   visibility: hidden;
   transition: none;
@@ -2883,10 +2864,28 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
   }
 }
 
-/* The page column is the query container the back affordance's room is measured against
- * (see the back-affordance block). Inline-size only: the column's height stays its content's. */
-[data-page-content] {
+/* Keep the geometry on the class: route snapshots drop the live page's query attribute.
+ * Share the remaining space between status/loading states, their heading and the footer,
+ * rather than sizing a placeholder against the whole device (including the app bar). */
+.page-column {
+  --page-gutter: 1rem;
+  --page-gap: 2.5rem;
+  --page-frame: 0rem;
+  --page-state-space: max(
+    0px,
+    calc(100dvh - var(--app-chrome-bottom) - 2 * var(--page-frame) - var(--page-gutter) - var(--page-gap))
+  );
+  padding: var(--page-gutter) var(--page-gutter) 0;
+  gap: var(--page-gap);
   container: page / inline-size;
+}
+
+@utility min-h-status-page {
+  min-height: calc(var(--page-state-space, 100dvh) * 0.5);
+}
+
+@utility min-h-status-pane {
+  min-height: calc(var(--page-state-space, 100dvh) * 0.32);
 }
 
 /* Full-bleed site footer plinth (`components/SiteFooter.tsx`): cancels `[data-page-content]`'s
@@ -2898,16 +2897,20 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
 .site-footer {
   --footer-pb: 1.5rem;
   --footer-home-air: 0.25rem;
-  width: calc(100% + 2rem);
-  margin-inline: -1rem;
+  width: calc(100% + 2 * var(--page-gutter));
+  margin-inline: calc(-1 * var(--page-gutter));
   padding-bottom: calc(var(--footer-pb) + env(safe-area-inset-bottom));
 }
 
 @media (width >= 40rem) {
+  .page-column {
+    --page-gutter: 1.5rem;
+    --page-gap: 3.5rem;
+    --page-frame: 0.75rem; /* sm:m-3 on the content host */
+  }
+
   .site-footer {
     --footer-home-air: 0.5rem;
-    width: calc(100% + 3rem);
-    margin-inline: -1.5rem;
   }
 }
 
@@ -2961,7 +2964,7 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
     scroll-padding-bottom: var(--home-bar-footprint);
   }
 
-  [data-home-bar] .site-footer {
+  .site-footer[data-footer-home] {
     padding-bottom: calc(var(--home-bar-footprint) + var(--footer-home-air));
   }
 }
@@ -2971,7 +2974,7 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
     scroll-padding-bottom: var(--home-bar-footprint);
   }
 
-  .app-sidebar[data-sidebar-mode='hidden'] + [data-home-bar] .site-footer {
+  .app-sidebar[data-sidebar-mode='hidden'] + [data-image-detail-host] .site-footer[data-footer-home] {
     padding-bottom: calc(var(--home-bar-footprint) + var(--footer-home-air));
   }
 }

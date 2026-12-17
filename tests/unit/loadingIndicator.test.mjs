@@ -570,7 +570,7 @@ test('LoadingIndicator, MediaLoadingPlaceholder and PageLoadingIndicator honour 
   );
   assert.match(pageHtml, /role="status"/);
   assert.match(pageHtml, /data-page-loading=""/);
-  assert.match(pageHtml, /min-h-\[50dvh\]/);
+  assert.match(pageHtml, /min-h-status-page/);
   assert.match(pageHtml, /size-16/);
   assert.match(pageHtml, /<p[^>]*text-body-m[^>]*>正在加载页面…<\/p>/);
 
@@ -584,12 +584,12 @@ test('LoadingIndicator, MediaLoadingPlaceholder and PageLoadingIndicator honour 
   );
   assert.match(compactRailHtml, /class="sr-only">正在加载联系人…<\/span>/);
 
-  // Caller `min-h-*` overrides default `min-h-[32dvh]` cleanly (no Tailwind v4 arbitrary-utility conflict).
+  // An explicit floor replaces the shared pane minimum.
   const overrideMinH = renderToStaticMarkup(
     React.createElement(PageLoadingIndicator, { size: 'pane', className: 'min-h-80' }),
   );
   assert.match(overrideMinH, /\bmin-h-80\b/);
-  assert.doesNotMatch(overrideMinH, /min-h-\[32dvh\]/);
+  assert.doesNotMatch(overrideMinH, /min-h-status-pane/);
 
   // Delayed PageLoadingIndicator holds layout box, remark line height and footer while withholding premature live-region speech and glyph flash.
   const delayedPageHtml = renderToStaticMarkup(
@@ -602,6 +602,7 @@ test('LoadingIndicator, MediaLoadingPlaceholder and PageLoadingIndicator honour 
   );
   assert.match(delayedPageHtml, /role="status"/);
   assert.match(delayedPageHtml, /data-page-loading=""/);
+  assert.match(delayedPageHtml, /min-h-status-pane/);
   assert.doesNotMatch(delayedPageHtml, /正在加载设置…/);
   assert.match(delayedPageHtml, /m3e-loading-reveal/);
   assert.match(delayedPageHtml, /scale-90/);

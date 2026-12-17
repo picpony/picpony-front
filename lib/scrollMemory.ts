@@ -23,6 +23,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { getImageHeroRuntime } from '@/lib/hero/runtime';
 import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
+import { hasPendingContent, PAGE_LOADING_ATTRIBUTES } from '@/lib/pageLoadingHold';
 import { findHashAnchor, scrollAppToElement } from '@/lib/scrollTo';
 import { clearTabScroll } from '@/lib/tabScroll';
 import { noteInAppNavigation } from '@/lib/backNavigation';
@@ -97,22 +98,6 @@ function mayOwn(pathname: string) {
   return !heroIsMoving() && !pathname.startsWith('/pic/');
 }
 
-/** True when `el` is not hidden inside an inactive `<TabPane>`. */
-function inShownPanes(el: Element): boolean {
-  for (let pane = el.closest('[data-tab-pane]'); pane; pane = pane.parentElement?.closest('[data-tab-pane]') ?? null) {
-    if (!pane.hasAttribute('data-tab-pane-active')) return false;
-  }
-  return true;
-}
-
-function hasPendingContent(content: Element | null): boolean {
-  if (!content) return false;
-  for (const node of content.querySelectorAll('[data-route-fallback], [data-page-loading]')) {
-    if (inShownPanes(node)) return true;
-  }
-  return false;
-}
-
 /**
  * Snapshot the outgoing route's live `scrollTop` right before React mutates the DOM (called from
  * `RouteCrossFade.getSnapshotBeforeUpdate`), so clicking a link while scroll momentum is still
@@ -175,7 +160,7 @@ function scheduleTraversalRestore(scroller: HTMLElement, content: Element, targe
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['data-route-fallback', 'data-page-loading'],
+    attributeFilter: PAGE_LOADING_ATTRIBUTES,
   });
   const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(tryApply) : null;
   resizeObserver?.observe(content);

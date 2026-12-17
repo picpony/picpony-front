@@ -32,7 +32,7 @@ interface StatusViewProps {
   /**
    * This status view **is** the whole route, so fill the scroller and centre in it.
    *
-   * `page`'s own floor is half the viewport, right for an empty list under a page
+   * `page`'s own floor is half the page space, right for an empty list under a page
    * header and wrong for a screen whose only content is this block — four screens
    * are that case: the 404, the route error boundary, `/derpi/user/[id]`'s
    * failure, and the image detail's failure in both presentations. A list's empty
@@ -62,7 +62,7 @@ interface StatusViewProps {
  * nothing or because the request failed.
  *
  * Sizes, because the same block has to work in three enclosures: `page` (half
- * the viewport, near the optical centre), `pane` (a tab pane or card with
+ * the available page space), `pane` (a tab pane or card with
  * chrome above it), `inline` (a small box — no minimum at all).
  *
  * The entrance is `Reveal`, the same staggered rise as every other
@@ -70,8 +70,8 @@ interface StatusViewProps {
  * screen at commit by definition.
  */
 const SIZES: Record<StatusViewSize, string> = {
-  page: 'min-h-[50dvh] px-4 py-8',
-  pane: 'min-h-[32dvh] px-4 py-8',
+  page: 'min-h-status-page px-4 py-8',
+  pane: 'min-h-status-pane px-4 py-8',
   /* No minimum and barely any padding: an inline status view is one sentence,
      and a heavier box is itself what makes a 120px well scroll. */
   inline: 'px-4 py-2',
@@ -92,8 +92,8 @@ export function statusViewBox(size: StatusViewSize): string {
  *
  * That is what kept the failure states reading as "stuck to the top" after `fill` was
  * added. `[data-page-content]` has two in-flow children, the content wrapper *and* the
- * footer (≈190–240px), so `flex-1` divides the space **above the footer**; once that space
- * drops under 50dvh the floor overflows the column and the block lands at the top of the
+ * footer, so `flex-1` divides the space **above the footer**; once that space
+ * drops under the status floor the block overflows the column and lands at the top of the
  * scroller instead of anywhere near the middle. Same padding, no floor.
  */
 const FILL_BOX = 'px-4 py-8';

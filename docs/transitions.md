@@ -96,7 +96,7 @@ Standard shared-axis movement uses `PAGER_SPRING`. On wide screens, `columnWindo
 
 ### Height and footer
 
-Do not animate panel height. Both panes naturally hold `max(H_out, H_in)` during the run.
+Do not animate panel height. A primed press measures both panes but caps the group at its outgoing height, including any following controls. Release the cap on cancellation or before playback restores scroll. Bounded consoles use `FollowHeight` instead. Both panes naturally hold `max(H_out, H_in)` during playback.
 
 Use `TabPanes following` for shared controls that belong below bounded panes of different heights, as on `/stats`. The controls translate between the panes' natural bottom edges on the shared tab clock; do not stretch the cards or animate height. A press holds the old position until playback starts. Standard motion retargets from the painted position on interruption, reduced motion changes position during a fade, and off cuts. Apply the scroll floor after the controls rather than between the controls and the selected pane. `TabPanes following` does not introduce a `data-tab-window` boundary; panes keep the surrounding window (`columnWindow` on wide screens, or the scroller) while the following controls extend their surface backdrop across that horizontal margin for the run. `/stats` uses `TabPane inertWhenInactive` so pressing Tab during a slide enters the selected chart, not a control that is still sliding out.
 
@@ -104,7 +104,9 @@ Shared-chrome screens retain `holdFloor` while needed to keep the current offset
 
 Clip the run vertically with `overflow-y: clip`, leaving horizontal movement to the scroller or marked window. Restore scroll anchoring at settle. Late content changes use normal reflow.
 
-The footer travels with its page during route changes. Tabs alone hold it with `data-page-transit` and release it on DefaultEffects. First-load placeholders use `data-page-loading`; `pageLoadingHold.ts` marks the footer with `data-page-held`. Do not replace that targeted marker with a page-wide `:has()` rule.
+The footer travels with its page during route changes. A press or a switch that fits the same space keeps the footer visible. When a playing switch changes the offset or the panes differ in height on an overflowing page, `data-page-transit` hides the footer without removing its box. It returns on the page category’s `defaultEffects` spring.
+
+`pageLoadingHold.ts` and scroll restoration share the pending-content check for `data-page-loading` and `data-route-fallback`. Ignore concealed panes and a destination that is only primed. The server starts with `data-page-held`; a later read in the same page retains the last measured height as a minimum until settlement, input or viewport resize. A warm response can cancel the `fastEffects` exit during the handoff. Do not replace the targeted marker with a page-wide `:has()` rule.
 
 ## Admin panes and inline editors
 

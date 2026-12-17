@@ -1461,7 +1461,7 @@ export default function AppLayout({
                   <div
                     key={`${backgroundPathname}:${sessionEpoch}`}
                     data-page-content
-                    className="animate-page-transition flex flex-1 flex-col gap-10 px-4 pt-4 sm:gap-14 sm:px-6 sm:pt-6"
+                    className="page-column animate-page-transition flex flex-1 flex-col"
                   >
                     {/* A flex column, and `[&>*]:w-full` is not optional with it. The column
                         exists so `StatusView`'s `fill` can be `flex-1` — a percentage

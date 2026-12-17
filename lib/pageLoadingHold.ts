@@ -16,8 +16,7 @@
  * restyled both panes' subtrees (2,092 elements, 50–90ms on a desktop, measured with the rule
  * alone stripped: 0.1ms), and every insertion or removal in the page — a grid chunk, a
  * placeholder leaving, an image remounting — was a full-page recalc (150–330ms on a throttled
- * phone). Every rewrite that kept `:has()` measured the same. One `querySelector` per batch of
- * mutations costs a fraction of a millisecond.
+ * phone). Check only loading markers once per mutation batch, without reading geometry.
  *
  * The server paints the footer held (the attribute is in the markup), so the first byte never
  * shows it under a placeholder; the ref below releases it as soon as the page is known to have
@@ -27,8 +26,27 @@
 import { registerPageFooter } from '@/lib/pageTransit';
 
 const HELD = 'data-page-held';
-/** A first-load placeholder that is not inside a concealed tab pane. */
-const PLACEHOLDER = '[data-page-loading]:not([data-tab-pane]:not([data-tab-pane-active]) [data-page-loading])';
+
+export const PAGE_LOADING_ATTRIBUTES = [
+  'data-page-loading',
+  'data-route-fallback',
+  'data-tab-pane-active',
+  'data-tab-pane-entering',
+  'data-tab-pane-done',
+  'data-tab-primed',
+];
+
+/* A pressed tab is not selected yet. Conversely a switch can land before React has
+ * committed its active flag. Check every enclosing pane without forcing layout in any. */
+const CONCEALED =
+  '[data-tab-pane-done], [data-tab-pane]:not([data-tab-pane-active], [data-tab-pane-entering]), [data-tab-primed] > [data-tab-pane-entering]';
+
+export function hasPendingContent(page: Element): boolean {
+  for (const node of page.querySelectorAll('[data-page-loading], [data-route-fallback]')) {
+    if (!node.closest(CONCEALED)) return true;
+  }
+  return false;
+}
 
 /**
  * A ref callback for the page footer: watches the page it sits in for as long as it is mounted,
@@ -43,8 +61,37 @@ export function holdFooterWhileLoading(footer: HTMLElement | null): (() => void)
     footer.removeAttribute(HELD);
     return unregister;
   }
+
+  /* On a same-page reload a short placeholder must not collapse the scroll range before
+     the replacement arrives. Remember only this keyed page’s last laid-out size. A floor,
+     not a height: longer results are never clipped. Input or a new viewport discards it. */
+  let loading: boolean | undefined;
+  let height = 0;
+  let hold: AbortController | undefined;
+  const release = () => {
+    if (!hold) return;
+    hold.abort();
+    hold = undefined;
+    page.style.minHeight = '';
+  };
+  const size = new ResizeObserver(([entry]) => {
+    if (!hold) height = entry.borderBoxSize[0].blockSize;
+  });
+  size.observe(page, { box: 'border-box' });
+
   const update = () => {
-    footer.toggleAttribute(HELD, page.querySelector(PLACEHOLDER) !== null);
+    const pending = hasPendingContent(page);
+    if (pending === loading) return;
+    loading = pending;
+    footer.toggleAttribute(HELD, pending);
+    footer.inert = pending;
+    if (!pending) return release();
+    if (height <= 0) return;
+    page.style.minHeight = `${height}px`;
+    hold = new AbortController();
+    for (const event of ['wheel', 'pointerdown', 'touchstart', 'keydown', 'resize']) {
+      window.addEventListener(event, release, { passive: true, capture: true, signal: hold.signal });
+    }
   };
   update();
   const observer = new MutationObserver(update);
@@ -52,10 +99,12 @@ export function holdFooterWhileLoading(footer: HTMLElement | null): (() => void)
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ['data-page-loading', 'data-tab-pane-active'],
+    attributeFilter: PAGE_LOADING_ATTRIBUTES,
   });
   return () => {
     observer.disconnect();
+    size.disconnect();
+    release();
     unregister();
   };
 }

@@ -16,7 +16,9 @@ Use the 4 dp grid. Half-steps such as `gap-1.5` are allowed in dense chrome; arb
 
 A tab or block takes the width of its own role. Do not widen a list because the neighbouring pane is a grid, or invent a sixth intermediate width.
 
-The shell provides `px-4 pt-4 sm:px-6 sm:pt-6` and vertical `gap-10 sm:gap-14` on `data-page-content`. Do not duplicate that gutter on each page. Its inner flex-column wrapper retains `[&>*]:w-full` so `mx-auto max-w-*` children stretch correctly, while `SiteFooter` bleeds edge-to-edge across the scroller's bottom and owns bottom safe-area and floating home-bar clearance.
+The shell’s `.page-column` provides 16 dp top and inline gutters and a 40 dp gap before the footer (24 dp and 56 dp from `sm`). Do not duplicate those insets on each page. The inner flex column retains `[&>*]:w-full` so `mx-auto max-w-*` children stretch correctly. Loading and status wells share the same page and pane minimums: 50% and 32% of the viewport after subtracting the top chrome, frame margins, top gutter and footer gap. Whole-route `fill` states use flex space instead.
+
+`SiteFooter` cancels the inline gutters and owns the bottom safe area. At a page content width of 20 rem the mark and navigation share a row; from 40 rem the source link joins it. `data-footer-home` keeps the floating home-bar clearance on the originating footer even in a [route snapshot](../transitions.md#height-and-footer).
 
 ## Rows and responsive regions
 
