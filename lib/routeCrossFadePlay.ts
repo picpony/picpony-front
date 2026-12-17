@@ -133,9 +133,7 @@ export function playRouteCrossFade(layer: HTMLElement, snapshot: RouteSnapshot, 
      the picture pasted on top. A detail is a layer above the plane, not a cell in it. */
   const fadeOnly = snapshot.node.dataset.routeFadeOnly !== undefined;
   const move = from === to || fadeOnly ? null : routeMove(from, to);
-  /* The footer is already inside `page`, so it travels and fades on this same
-     clock. Only a tab switch needs to hide it separately: there the moving
-     panes sit above the footer, and their final height changes at settlement. */
+  // The persistent site footer is outside both the snapshot and the masked route plane.
   if (move && page) {
     /* The entry keyframe has to go: it is an opacity fade under a `both` fill, and left in place
        it would fade the page in on a clock of its own while the strip slides it. Never restore

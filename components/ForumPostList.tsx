@@ -225,8 +225,8 @@ export default function ForumPostList({
 
 /**
  * Placeholder while a forum list's row count and item heights are unknown.
- * `holdFooter` (`data-page-loading`) holds the footer back and lets tab transitions treat the
- * loading pane as one calm plane until the real rows arrive.
+ * `data-page-loading` lets tab transitions treat the loading pane as one calm plane
+ * until the real rows arrive.
  */
 export function ForumListSkeleton() {
   return <PageLoadingIndicator size="pane" indicatorSize="lg" holdFooter label="正在加载帖子…" />;

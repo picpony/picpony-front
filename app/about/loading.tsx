@@ -9,8 +9,7 @@ import AboutFrame, { TeamCard, TeamSkeleton } from './AboutFrame';
  * page's own frame, so its back affordance is there from the first frame and nothing moves when
  * the roster lands.
  *
- * `data-page-loading` on the roster's placeholder holds the footer back until the real list's
- * length is known.
+ * `data-page-loading` marks the roster as pending for scroll restoration.
  */
 export default function AboutLoading() {
   return (

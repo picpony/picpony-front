@@ -9,8 +9,8 @@ import { PageFallback } from '@/components/ImageDetailSlot';
  * A centred Material 3 Expressive contained loading indicator reports progress cleanly without
  * fabricating a misleading silhouette.
  *
- * **`data-page-loading`**: the footer is held back while this is up (see the page-chrome rules
- * in globals.css).
+ * **`data-page-loading`**: scroll restoration waits for the real content. The site footer
+ * follows the fallback immediately (docs/transitions.md#height-and-footer).
  *
  * **`PageFallback`: the page column's, never the picture slot's.** Next hands this file to every
  * parallel slot of the root layout, and the `@imageDetail` slot is not in the page column

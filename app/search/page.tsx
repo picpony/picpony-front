@@ -20,8 +20,8 @@ export async function generateMetadata({ searchParams }: { searchParams: SearchP
 
 /**
  * The screen's own shape while it has nothing — the search bar's pill and a grid — so the page
- * does not rearrange when it arrives. `data-page-loading` holds the footer back while it is up,
- * with or without the grid under it.
+ * does not rearrange when it arrives. `data-page-loading` marks the search as pending for
+ * scroll restoration, with or without the grid under it.
  */
 function SearchFallback({ hasQuery, hasImage, hasFrom }: { hasQuery: boolean; hasImage: boolean; hasFrom: boolean }) {
   return (

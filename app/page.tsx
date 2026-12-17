@@ -35,11 +35,11 @@ export async function generateMetadata({ searchParams }: { searchParams: HomeSea
  * the client fetch.
  *
  * **The page it seeds is the page in the URL** (`?page=`, C1), and the view (`?view=discussed`,
- * 本站讨论) reads its list client-side. Only page one of either view reads the anonymous
+ * 本站讨论) reads its list client-side. Only the first page of 全部 reads the anonymous
  * featured picture (`readFeatured`); a signed-in visitor's keyed read stays in the browser.
  *
  * **Synchronous, with its own boundary in the gallery's shape.** The seed reads are awaited
- * inside the boundary, so the first byte carries the masonry skeleton and, on page one,
+ * inside the boundary, so the first byte carries the masonry skeleton and, on the first feed page,
  * the banner slot while the reads run (up to their 2.5s bound).
  *
  * `/?tab=forum` waits for neither: the gallery is the pane not being shown, and it reads for
@@ -80,7 +80,7 @@ async function SeededHome({ searchParams }: { searchParams: HomeSearchParams }) 
   const page = searchPage(first(params.page) ?? null);
   const [feed, featured] = await Promise.all([
     discussed ? null : readHomeFeed(fp, sort, page),
-    page === 1 ? readFeatured(fp) : null,
+    !discussed && page === 1 ? readFeatured(fp) : null,
   ]);
   return <HomeContent seed={feed} featured={featured} />;
 }

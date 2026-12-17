@@ -3,7 +3,6 @@
 import { Component, type RefObject } from 'react';
 import { motionTier } from '@/lib/appearance';
 import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
-import { beginPageTransit } from '@/lib/pageTransit';
 import { scrollAppToTop } from '@/lib/scrollTo';
 import { tabIntent } from '@/lib/tabIntent';
 import {
@@ -284,8 +283,8 @@ function prepareTabRun(
   const instant = motionTier('tabs') === 'off';
   const scroller = getAppScroller();
 
-  /* The one write before the reads: both panes get a box. They share one grid cell, so
-   * the panel is as tall as the taller of the two for the run. `-entering` survives until
+  /* The one write before the reads: both panes get a box. Measure them in a shared cell
+   * before switching to destination sizing. `-entering` survives until
    * the route commit lands. Mark a held prime on the panel before unhiding the entering pane
    * so an enclosing `FollowHeight track` holds the outgoing height silently until playback. */
   if (held) panel.setAttribute('data-tab-primed', '');
@@ -407,14 +406,13 @@ function prepareTabRun(
     }
   }
   const offsetY = next - origin;
-  /* Two short panes can have different heights without moving the footer at all. Keep it
-     painted in that case, and never take it away for a press that may still be cancelled. */
-  const movesFooter =
-    !instant &&
-    scroller &&
-    (offsetY !== 0 ||
-      (Math.abs(outgoing.height - incoming.height) >= 1 && scroller.scrollHeight > scroller.clientHeight));
-  let endTransit: (() => void) | undefined;
+  // Start moving the page end with the strip, not after the outgoing list disappears.
+  // Only shared-header lists need to keep the pre-switch reading offset reachable.
+  const sizeToDestination = !instant && scroller && stripWindow === scroller && !follower;
+  const minimum =
+    sizeToDestination && !mayRestore && origin > 0
+      ? Math.max(0, Math.ceil(origin + scroller.clientHeight - (scroller.scrollHeight - panel.offsetHeight)))
+      : 0;
 
   /* Measure both panes at their natural sizes above, but do not let a taller off-screen
      destination extend the scroll range while the finger is down. Cap the *group* when
@@ -449,7 +447,7 @@ function prepareTabRun(
      * paint over the footer without it. */
     panel.style.overflowY = '';
     if (scroller && offsetY !== 0) scroller.style.overflowAnchor = '';
-    endTransit?.();
+    panel.removeAttribute('data-tab-sizing');
     panel.removeEventListener('pointerdown', onPress, true);
     panel.removeEventListener('pointerup', onLift, true);
   };
@@ -490,7 +488,6 @@ function prepareTabRun(
    * *every* way of changing tab: sidebar links, the back button and the `/forum` redirect
    * arrive through the reactive path and never record the tab they are leaving. */
   const commit = () => {
-    if (movesFooter) endTransit = beginPageTransit();
     if (!smoothTop) rememberTabScroll(panel, from, origin);
     if (scroller && offsetY !== 0) {
       // Scroll anchoring would "correct" a deliberate jump; same guard as runScroll.
@@ -554,6 +551,10 @@ function prepareTabRun(
     },
   };
   const go = () => {
+    if (sizeToDestination) {
+      panel.style.minHeight = minimum ? `${minimum}px` : '';
+      panel.setAttribute('data-tab-sizing', '');
+    }
     if (offsetY !== 0) panel.style.overflowY = 'clip';
     panel.addEventListener('pointerdown', onPress, true);
     panel.addEventListener('pointerup', onLift, true);

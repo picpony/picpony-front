@@ -134,8 +134,8 @@ export interface SharedAxisHandle {
 
 /**
  * Slides `leaving` out and `entering` in along one axis as a single plane. Both elements
- * must already have a box — see the grid rules for `[data-tab-panel]` in globals.css, which
- * stack the panes in one cell so the row height is `max(outgoing, incoming)` for the run.
+ * must already have a box. The panel owns which pane sizes the scroll range during
+ * playback (docs/transitions.md#height-and-footer).
  *
  * Reads nothing when the caller passes `distance`: the caller has already laid the panes out
  * (the one forced layout of a switch). The animations are created in this task and start

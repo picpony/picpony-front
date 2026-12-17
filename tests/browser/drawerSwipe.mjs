@@ -11,7 +11,7 @@ const virtual = {
     exports.motionScale=()=>1;exports.motionRatio=()=>1;exports.scaledMs=x=>x;exports.setMotionScaleListener=()=>{};exports.useEntranceMotion=()=>true;
     exports.MOTION_SPEED_SCALE={fast:0.7,default:1,slow:1.4};exports.CUSTOM_PALETTE='custom';`,
   '@/lib/appScroller': `exports.getAppScroller=()=>null;exports.heroOwnsScreen=()=>false;exports.setHeroBusyCheck=()=>{};`,
-  '@/lib/pageTransit': `exports.beginPageTransit=()=>()=>{};exports.notifyThemeWipeStart=()=>{};exports.routeTransitActive=()=>false;exports.setThemeWipeGuard=()=>{};`,
+  '@/lib/pageTransit': `exports.notifyThemeWipeStart=()=>{};exports.routeTransitActive=()=>false;exports.setThemeWipeGuard=()=>{};`,
   '@/lib/tabIntent': `exports.setTabIntent=()=>{};exports.tabIntent=()=>null;`,
   '@/lib/masonry': `exports.replacedSkeleton=()=>false;`,
   '@/lib/utils': `exports.runWhenIdle=f=>{const t=setTimeout(f,0);return()=>clearTimeout(t)};exports.clamp01=v=>Math.min(1,Math.max(0,v));`,

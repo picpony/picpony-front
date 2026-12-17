@@ -121,7 +121,7 @@ test('inline masks select the supported property family and stay safe without CS
 test('inline boot scripts (prePaint, motionCustomBootScript, inlineRoutePolicyScript) are browser-floor safe', async () => {
   const { scripts, hasNoscriptPageHeld } = await extractInlineBootScripts();
   assert.equal(scripts.length, 3);
-  assert.equal(hasNoscriptPageHeld, true, 'app/layout.tsx <noscript> must mirror .page-chrome[data-page-held]');
+  assert.equal(hasNoscriptPageHeld, false, 'the flow footer must not require a scripting fallback');
 
   for (const { file, code } of scripts) {
     const { violations } = auditJsText(code, { file });

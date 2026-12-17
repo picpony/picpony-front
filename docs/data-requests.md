@@ -38,7 +38,7 @@ PicPony reads default to a 15-second deadline, overridable by `timeoutMs`. Write
 
 | Route | Server data |
 | --- | --- |
-| `/` | Addressed gallery page up to page 20 and, on page 1 of either gallery view only, the anonymous featured image; layout startup reads `GET /api/v1/bootstrap` once and shares policy, maintenance, filter definitions, blacklist and `seasonal_themes` across the request (when bootstrap fails, `SettingsSync` falls back once to `GET /api/v1/seasonal-themes` on mount; admin writes under `/admin/seasonal-themes*` expire `SITE_STATUS_CACHE_TAG`) |
+| `/` | Addressed `全部` page up to page 20 and, only on page 1 of `全部`, the anonymous featured image; layout startup reads `GET /api/v1/bootstrap` once and shares policy, maintenance, filter definitions, blacklist and `seasonal_themes` across the request (when bootstrap fails, `SettingsSync` falls back once to `GET /api/v1/seasonal-themes` on mount; admin writes under `/admin/seasonal-themes*` expire `SITE_STATUS_CACHE_TAG`) |
 | `/?tab=forum` | Initial default forum list (`summary=1`) |
 | `/about` | Team roster |
 | `/stats` | Default seven-day statistics; other date windows read on the client |
@@ -75,7 +75,7 @@ Do not seed random sorting, `本站讨论` or an unmirrorable browsing fingerpri
 
 The public blacklist applies to every Derpibooru image search, including `developer` mode. `buildSearchQuery` excludes the newest hundred IDs and `searchImagesByIds` filters them. The anonymous five-minute server cache is invalidated after accepted admin changes and included in the browsing fingerprint.
 
-The featured banner and a directly opened picture are not searches. The banner still applies the device's content settings and spoiler cover. Picture comment reads (`derpiComments`) pass Derpibooru's Everything filter (`filter_id=56027`) for `image_id:<id>` so restricted pictures keep their comments under every browsing mode and cache key.
+`本站讨论` and later `全部` pages neither request the featured image nor reserve a placeholder. The banner and a directly opened picture are not searches. The banner still applies the device's content settings and spoiler cover. Picture comment reads (`derpiComments`) pass Derpibooru's Everything filter (`filter_id=56027`) for `image_id:<id>` so restricted pictures keep their comments under every browsing mode and cache key.
 
 ## Search queries
 

@@ -19,47 +19,6 @@ export function routeTransitActive(element: HTMLElement): boolean {
 }
 
 /**
- * Page-transition bookkeeping without an animation engine. The route marker,
- * tab-footer hold and theme-wipe guard live here so their callers do not need a
- * static import of `lib/motion.ts` and its module-scope GSAP registration.
- */
-
-/**
- * Holds the footer aside only when a playing switch can change its position.
- * At settle it returns on the page category’s DefaultEffects opacity
- * response in globals.css. Route changes carry the footer inside the whole page
- * instead, so they do not use this hold. Reference-counted: two tab moves can be
- * armed in the same tick, and the first to settle must not un-flag the other.
- *
- * **The flag goes on the footer itself**, registered by its own ref. On the scroller,
- * under a `[data-page-transit] .page-chrome` rule, each flip sent the engine through
- * every element of the page looking for the footer — at both ends of every switch.
- */
-let transitDepth = 0;
-const footers = new Set<HTMLElement>();
-
-/** The page footer, on mount; returns the unregister. See `lib/pageLoadingHold.ts`. */
-export function registerPageFooter(footer: HTMLElement): () => void {
-  footers.add(footer);
-  footer.toggleAttribute('data-page-transit', transitDepth > 0);
-  return () => {
-    footers.delete(footer);
-  };
-}
-
-export function beginPageTransit(): () => void {
-  transitDepth += 1;
-  if (transitDepth === 1) for (const footer of footers) footer.setAttribute('data-page-transit', '');
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    transitDepth = Math.max(0, transitDepth - 1);
-    if (transitDepth === 0) for (const footer of footers) footer.removeAttribute('data-page-transit');
-  };
-}
-
-/**
  * **A container transform will ride the route change to `to`** (a pathname): a press on a forum
  * row or a folder card has recorded what the page grows out of, or the page is being left for the
  * list it shrinks back into. The route's fade then runs on the container's clock rather than its

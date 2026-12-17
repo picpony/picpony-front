@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { MdNorthEast, PicPonyMark } from '@/components/icons/shell';
 import { ICON } from '@/lib/icons';
-import { holdFooterWhileLoading } from '@/lib/pageLoadingHold';
+import { bindPageEnd } from '@/lib/pageLoadingHold';
 import { cn } from '@/lib/utils';
 
 const FOOTER_LINKS = [
@@ -16,26 +16,16 @@ const FOOTER_LINK_BASE =
   'state-layer touch-target transition-ui relative inline-flex h-8 shrink-0 select-none items-center rounded-full px-2.5 touch-manipulation focus-visible:outline-hidden focus-visible:ring-2 focus-ring';
 
 /**
- * Full-bleed M3 Expressive site footer rendered at the foot of `[data-page-content]`.
- *
- * Separates from the page surface purely through its unified neutral `surface-container` fill
- * (zero resting top stroke; forced colours receive a system boundary). Lives inside
- * `[data-page-content]` so route cross-fades carry it with the outgoing page, while `.site-footer`
- * cancels the page column's inline gutters to span `<section>` edge-to-edge and owns bottom
- * safe-area / floating home-bar clearance (`app/globals.css`). `page-chrome` and
- * `data-page-held` keep first-load placeholder and tab-switch holds working without a page-wide
- * `:has()` selector (`lib/pageLoadingHold.ts`), and `data-sidebar-clip` lets docked sidebar
- * resizing interpolate the block's width cleanly without scaling the brand seal or prose
- * (`docs/design/layout.md#navigation-geometry`).
+ * One footer per shell, in normal flow after the route plane. The body owns the gap; the
+ * footer owns the safe area and floating home bar. See docs/transitions.md#height-and-footer.
  */
 export default function SiteFooter({ pathname }: { pathname: string }) {
   return (
     <footer
-      ref={holdFooterWhileLoading}
-      data-page-held=""
+      ref={bindPageEnd}
       data-footer-home={pathname === '/' ? '' : undefined}
       data-sidebar-clip=""
-      className="site-footer page-chrome forced-boundary mt-auto shrink-0 bg-surface-container px-5 pt-7 text-on-surface sm:px-9 sm:pt-8"
+      className="site-footer forced-boundary bg-surface-container px-5 pt-7 text-on-surface sm:px-9 sm:pt-8"
     >
       <div className="mx-auto w-full max-w-7xl">
         {/* Align the mark with the first 32dp link row as soon as both fit. The source

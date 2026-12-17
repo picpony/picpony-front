@@ -15,10 +15,13 @@ import { flushSync } from 'react-dom';
 import { MdTune } from '@/components/icons/common';
 import { usePathname } from 'next/navigation';
 import { getBrowsingSettings } from '@/lib/api/client';
+import { MOTION_SPEED_SCALE, useMotionTier } from '@/lib/appearance';
 import { SKIP, useResource } from '@/lib/resource';
 import { DEFAULT_BROWSING_FINGERPRINT } from '@/lib/searchQuery';
 import { searchPage } from '@/lib/searchState';
 import { writePageUrl } from '@/lib/pageHistory';
+import { SPRING_MS } from '@/lib/spring';
+import { springTiming } from '@/lib/springTiming';
 import {
   browsingFingerprint,
   discussedImages,
@@ -37,6 +40,7 @@ import { useMounted } from '@/lib/overlay';
 import { useDeferredLoading } from '@/lib/hooks';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import type { PonyImage } from '@/lib/types/image';
+import Collapse from '@/components/Collapse';
 import FeaturedBanner, { FeaturedBannerSkeleton } from '@/components/FeaturedBanner';
 import MasonryGrid from '@/components/MasonryGrid';
 import ImageGridSkeleton from '@/components/ImageGridSkeleton';
@@ -58,6 +62,10 @@ type HomeTab = 'gallery' | 'forum';
 
 /** 全部 (the feed) and 本站讨论 (pictures PicPony users have discussed, decision 15). */
 type GalleryView = 'home-feed' | 'home-discussed';
+
+function hasFeatured(view: GalleryView, page: number) {
+  return view === 'home-feed' && page === 1;
+}
 
 /** Derpibooru's page size for the feed (`lib/api/derpi.ts` asks for 50). */
 const FEED_PAGE_SIZE = 50;
@@ -158,7 +166,7 @@ function useGalleryNav() {
     // Save the outgoing offset before changing the banner. Next publishes the URL asynchronously,
     // but Pagination measures the grid immediately after this callback (docs/scrolling.md#paging).
     writePageUrl('/', next, 'push', { view: view === 'home-discussed' ? 'discussed' : null });
-    if (page === 1 || next === 1) {
+    if (hasFeatured(view, page) !== hasFeatured(view, next)) {
       flushSync(() => {
         setNav((current) => ({ ...current, pages: { ...current.pages, [view]: next }, url: `${view}:${next}` }));
       });
@@ -732,6 +740,55 @@ function GalleryPane({
      `FeaturedBanner`'s `reloadKey` prop. */
   const [bannerReloadKey, setBannerReloadKey] = useState(0);
   const reloadBanner = useCallback(() => setBannerReloadKey((key) => key + 1), []);
+
+  // Only an explicit view switch owns this anchor. Paging, Back and viewer reveals position themselves.
+  const showBanner = hasFeatured(view, pages[view]);
+  const row = useRef<HTMLDivElement>(null);
+  const beforeSwitch = useRef<number | null>(null);
+  const [bannerTarget, setBannerTarget] = useState<boolean | null>(null);
+  const listMotion = useMotionTier('list');
+  const tabMotion = useMotionTier('tabs');
+  const fadeOnly = listMotion === 'reduced' || tabMotion === 'reduced';
+  const motionEnabled = listMotion !== 'off' && tabMotion !== 'off';
+  const movingBanner = motionEnabled && bannerTarget === showBanner;
+  const selectView = (next: GalleryView) => {
+    if (next === view) return;
+    const showNext = hasFeatured(next, pages[next]);
+    beforeSwitch.current = showNext !== showBanner && row.current ? row.current.getBoundingClientRect().top : null;
+    setBannerTarget(motionEnabled && showNext !== showBanner ? showNext : null);
+    setView(next);
+  };
+
+  useLayoutEffect(() => {
+    const before = beforeSwitch.current;
+    beforeSwitch.current = null;
+    const tabs = row.current;
+    if (before === null || !tabs || heroOwnsScreen()) return;
+    const scroller = getAppScroller();
+    if (!scroller) return;
+
+    // The slot already has its final layout. Offset only the actual displacement (including
+    // its margin and any native anchoring) so the card opens *above* the stationary tab row.
+    const target = scroller.scrollTop + tabs.getBoundingClientRect().top - before;
+    scroller.scrollTop = Math.max(0, target);
+
+    // At the top there is no negative scroll range. Ease away just the visible remainder
+    // of the outgoing card instead of jumping the row up or leaving a hole above it.
+    if (target >= -1 || !movingBanner || fadeOnly) return;
+    const settle = tabs.parentElement?.animate(
+      [{ transform: `translateY(${-target}px)` }, { transform: 'translateY(0)' }],
+      springTiming('layout', 'list'),
+    );
+    return () => settle?.cancel();
+  }, [showBanner, movingBanner, fadeOnly]);
+
+  useEffect(() => {
+    if (bannerTarget === null) return;
+    // A hidden pane or an interrupted transition may never deliver transitionend.
+    const timer = window.setTimeout(() => setBannerTarget(null), SPRING_MS.layout * MOTION_SPEED_SCALE.slow + 50);
+    return () => window.clearTimeout(timer);
+  }, [bannerTarget]);
+
   /* 本站讨论 mounts on first selection and then stays, like every tab pane. */
   const [discussedMounted, setDiscussedMounted] = useState(view === 'home-discussed');
   if (view === 'home-discussed' && !discussedMounted) setDiscussedMounted(true);
@@ -749,11 +806,29 @@ function GalleryPane({
     node instanceof Element && node.closest('[role="tab"]')?.id === tabId('home-discussed');
 
   return (
-    <>
+    <div className="relative" style={{ overflowAnchor: movingBanner ? 'none' : undefined }}>
       <GalleryUrlSync view={view} page={pages[view]} desired={desired} syncedUrl={syncedUrl} onSynced={markUrlSynced} />
-      {pages[view] === 1 && <FeaturedBanner seed={featured} reloadKey={bannerReloadKey} enabled={enabled} />}
+      <Collapse
+        open={showBanner}
+        // Let the sidebar size the banner rather than scaling a clipped ancestor and its badge.
+        className={showBanner ? '[&>div]:overflow-visible' : 'absolute inset-x-0 bottom-full'}
+        style={{
+          gridTemplateRows: '1fr',
+          transitionProperty: movingBanner ? 'clip-path, opacity' : 'none',
+          clipPath: fadeOnly ? undefined : showBanner ? 'inset(0)' : 'inset(100% 0 0)',
+        }}
+        onTransitionEnd={(event) => {
+          const lastTrack = fadeOnly ? 'opacity' : 'clip-path';
+          if (event.target === event.currentTarget && event.propertyName === lastTrack) setBannerTarget(null);
+        }}
+      >
+        {(showBanner || movingBanner) && (
+          <FeaturedBanner seed={featured} reloadKey={bannerReloadKey} enabled={enabled} />
+        )}
+      </Collapse>
       <div
-        className="contents"
+        ref={row}
+        className="flow-root"
         onPointerOver={(event) => {
           if (onDiscussedTab(event.target) && !onDiscussedTab(event.relatedTarget)) discussedIntent.onPointerEnter();
         }}
@@ -774,7 +849,7 @@ function GalleryPane({
         }}
       >
         {/* M3 secondary tabs: two views of the same destination, under its header. */}
-        <Tabs tabs={VIEW_TABS} value={view} onChange={setView} label="图库视图" className="mb-4 sm:mb-6" />
+        <Tabs tabs={VIEW_TABS} value={view} onChange={selectView} label="图库视图" className="mb-4 sm:mb-6" />
       </div>
       <TabPanes value={view} lean>
         <TabPane value="home-feed">
@@ -798,7 +873,7 @@ function GalleryPane({
           </TabPane>
         )}
       </TabPanes>
-    </>
+    </div>
   );
 }
 
@@ -875,12 +950,13 @@ function HomeContent({
   );
 }
 
-/** Both home Suspense boundaries reserve the banner slot only on the first gallery page. */
+/** Both home Suspense boundaries reserve the banner slot only on the first feed page. */
 export function HomeGallerySkeleton() {
-  const page = searchPage(useBackgroundSearchParams().get('page'));
+  const params = useBackgroundSearchParams();
+  const view = params.get('view') === 'discussed' ? 'home-discussed' : 'home-feed';
   return (
     <div className="max-w-7xl mx-auto">
-      {page === 1 && <FeaturedBannerSkeleton />}
+      {hasFeatured(view, searchPage(params.get('page'))) && <FeaturedBannerSkeleton />}
       <div className="mb-4 flex h-12 items-center border-b border-outline-variant sm:mb-6" aria-hidden="true">
         {VIEW_TABS.map(({ value, label }) => (
           <span key={value} className="inline-flex h-full items-center px-4 text-title-s text-on-surface-variant">

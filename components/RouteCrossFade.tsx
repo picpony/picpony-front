@@ -50,8 +50,6 @@ export default class RouteCrossFade extends Component<Props> {
   render() {
     return (
       <div
-        ref={this.layerRef}
-        data-route-crossfade-layer
         aria-hidden="true"
         inert
         /* `pointer-events-none` is load-bearing: without it a wheel or touch
@@ -59,7 +57,11 @@ export default class RouteCrossFade extends Component<Props> {
            scroller underneath. Stacks above page content, below the tab pill,
            hero stage and flight layer — its step in the stacking scale. */
         className="pointer-events-none absolute inset-0 z-route-crossfade overflow-hidden"
-      />
+      >
+        {/* The outer window ends at the painted footer edge. Counter-translate this layer
+            to leave the snapshot in its original coordinates (lib/pageEndMotion.ts). */}
+        <div ref={this.layerRef} data-route-crossfade-layer className="absolute inset-0 overflow-hidden" />
+      </div>
     );
   }
 }

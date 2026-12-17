@@ -249,7 +249,9 @@ export default function MessagesScreen({ token }: { token: string | null }) {
       {tab === null ? (
         <ListRowsSkeleton />
       ) : (
-        <TabPanes value={shown} lean>
+        // Keep the loader’s minimum on the track, independent of the temporary panel
+        // scroll floor. A one-row inbox must not shorten the page on the next scroll.
+        <TabPanes value={shown} lean className="grid-rows-[minmax(11rem,auto)]">
           <TabPane value="announcement">
             {visited.has('announcement') && <AnnouncementsPane active={shown === 'announcement'} />}
           </TabPane>

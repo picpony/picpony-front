@@ -316,7 +316,9 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
     if (!active || !lift || !scroller) return;
 
     const visual = scroller.querySelector<HTMLElement>('[data-image-detail-background-visual]');
-    let footer: HTMLElement | null = null;
+    // Use the destination edge: the lift has its own spring and must not sample a slide mid-flight.
+    const plane = scroller.querySelector<HTMLElement>('[data-page-plane]');
+    if (!plane) return;
     let lastPx = -1;
     let trackingTimer = 0;
 
@@ -335,66 +337,29 @@ export default function Mascot({ onChat, active = true }: { onChat: () => void; 
       else lift.style.removeProperty('--mascot-footer-lift');
     };
 
-    const footerAttrObserver = new MutationObserver(() => sync(false));
     const resizeObserver = new ResizeObserver(() => sync(false));
     resizeObserver.observe(scroller);
     if (visual) resizeObserver.observe(visual);
-
-    const attachFooter = (next: HTMLElement | null) => {
-      if (next === footer) return;
-      if (footer) resizeObserver.unobserve(footer);
-      footerAttrObserver.disconnect();
-      footer = next;
-      if (footer) {
-        resizeObserver.observe(footer);
-        footerAttrObserver.observe(footer, {
-          attributes: true,
-          attributeFilter: ['data-page-held', 'data-page-transit'],
-        });
-      }
-    };
+    resizeObserver.observe(plane);
 
     const sync = (tracking: boolean) => {
-      if (!footer || !footer.isConnected) {
-        attachFooter(scroller.querySelector<HTMLElement>('[data-page-content] > footer.site-footer'));
-      }
-      if (!footer) {
-        write(0, tracking);
-        return;
-      }
-      if (footer.hasAttribute('data-page-transit')) return;
       const scrollerRect = scroller.getBoundingClientRect();
-      const footerRect = footer.getBoundingClientRect();
-      const px = computeFooterOverlap(
-        scrollerRect.bottom,
-        scrollerRect.height,
-        footerRect.top,
-        footer.hasAttribute('data-page-held'),
-      );
+      const top = plane.getBoundingClientRect().bottom;
+      const px = computeFooterOverlap(scrollerRect.bottom, scrollerRect.height, top);
       write(px, tracking);
     };
-
-    const bindFooter = () => {
-      attachFooter(scroller.querySelector<HTMLElement>('[data-page-content] > footer.site-footer'));
-      sync(false);
-    };
-
-    const pageObserver = visual ? new MutationObserver(bindFooter) : null;
-    if (visual && pageObserver) pageObserver.observe(visual, { childList: true });
 
     const onScroll = () => sync(true);
     const onResize = () => sync(false);
     scroller.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onResize);
-    bindFooter();
+    sync(false);
 
     return () => {
       clearTimeout(trackingTimer);
       lift.removeAttribute('data-footer-tracking');
       scroller.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onResize);
-      pageObserver?.disconnect();
-      footerAttrObserver.disconnect();
       resizeObserver.disconnect();
     };
   }, [active, src, failed]);

@@ -236,7 +236,7 @@ def overview(page, data, name='用户', added=False):
 
 
 def paths(page):
-    return pane(page).locator('figure svg[preserveAspectRatio="none"] path[stroke]').evaluate_all(
+    return pane(page).locator('figure [role="group"] > svg path[stroke]').evaluate_all(
         "nodes=>nodes.filter(e=>e.getClientRects().length&&!e.closest('[inert]')).map(e=>e.getAttribute('d'))")
 
 
@@ -574,7 +574,7 @@ def empty_charts(page, fixture, width):
           return false;
         }"""), 'An empty plot must use shared EmptyState/StatusView'
         expect(panel.get_by_text('请选择其他日期范围', exact=True)).to_be_visible()
-        expect(panel.locator('figure svg[preserveAspectRatio="none"], figure [role="status"], figure dl')).to_have_count(0)
+        expect(panel.locator('figure [role="group"] > svg, figure [role="status"], figure dl')).to_have_count(0)
         expect(panel.get_by_role('heading', name=SECTIONS[name][0], exact=True)).to_be_visible()
         if name != TRAFFIC:
             selected(page, '累计', name)
@@ -638,9 +638,9 @@ def initial_plot_geometry(page, fixture, width):
     fixture.mode = 'ok'
     fixture.release()
     overview(page, fixture.data)
-    svg = pane(page).locator('figure svg[preserveAspectRatio="none"]')
+    svg = pane(page).locator('figure [role="group"] > svg')
     page.wait_for_function("""()=>{
-      const svg=document.querySelector('[data-tab-pane-active] figure svg[preserveAspectRatio="none"]');
+      const svg=document.querySelector('[data-tab-pane-active] figure [role="group"] > svg');
       return svg&&Math.abs(svg.getBoundingClientRect().width-svg.viewBox.baseVal.width)<1;
     }""", timeout=6000)
     after = svg.bounding_box()
@@ -656,7 +656,7 @@ def initial_plot_geometry(page, fixture, width):
 
 
 def plot_snapshot(page):
-    return pane(page).locator('figure svg[preserveAspectRatio="none"]').evaluate("""svg=>({
+    return pane(page).locator('figure [role="group"] > svg').evaluate("""svg=>({
       paths:[...svg.querySelectorAll('path')].map(e=>({d:e.getAttribute('d'),fill:e.getAttribute('fill'),stroke:e.getAttribute('stroke')})),
       axes:[...svg.querySelectorAll('text')].map(e=>({text:e.textContent,x:e.getAttribute('x'),y:e.getAttribute('y')}))
     })""")
@@ -673,13 +673,16 @@ def plot_skeleton(page, fixture, width):
     expect(pane(page).locator('figure .skeleton').first).to_be_visible()
     expect(pane(page).locator('[aria-busy="true"]').first).to_be_visible()
     geometry = pane(page).evaluate("""panel=>{
-      const svg=panel.querySelector('figure svg[preserveAspectRatio="none"]');
+      const svg=panel.querySelector('figure [role="group"] > svg');
       const s=svg.getBoundingClientRect();
+      const grid=[...svg.querySelectorAll('line')].filter(l=>l.y1.baseVal.value===l.y2.baseVal.value);
+      const bounds=grid.map(l=>l.getBoundingClientRect());
+      const top=Math.min(...bounds.map(r=>r.top)),bottom=Math.max(...bounds.map(r=>r.bottom));
       const overlays=[...panel.querySelectorAll('figure .skeleton')].filter(e=>{
         const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden';
       });
       return {svg:{width:s.width,height:s.height,viewBoxWidth:svg.viewBox.baseVal.width},
-        expected:{left:48,top:12,width:s.width-60,height:200},
+        expected:{left:bounds[0].left-s.left,top:top-s.top,width:bounds[0].width,height:bottom-top},
         overlays:overlays.map(e=>{const r=e.getBoundingClientRect();
           return {left:r.left-s.left,top:r.top-s.top,width:r.width,height:r.height,
             background:getComputedStyle(e).backgroundColor};})};
@@ -1046,7 +1049,7 @@ def card_geometry(panel, name):
     layout = panel.evaluate("""pane=>{
       const card=pane.firstElementChild,heading=card.querySelector('h2'),figure=card.querySelector('figure');
       const controls=card.querySelector('[role="group"][aria-label="图表视图"]');
-      const status=figure.querySelector('[role="status"]'),svg=figure.querySelector('svg[preserveAspectRatio="none"]');
+      const status=figure.querySelector('[role="status"]'),svg=figure.querySelector('[role="group"] > svg');
       const rect=e=>e.getBoundingClientRect(),css=getComputedStyle(card);
       const title=rect(heading),note=figure.previousElementSibling.querySelector('p');
       const chips=[...(controls?.querySelectorAll('button')??[])].map(rect);
@@ -1135,7 +1138,8 @@ RECORD_SERIES = """()=>{
       const record={animation,target,frames:animation.effect.getKeyframes(),before:paths(),
         finished:false,cancelled:false,samples:[]};
       window.__statsSeriesRuns.push(record);
-      animation.finished.then(()=>{record.finished=true;},()=>{record.cancelled=true;});
+      // The next choice can reuse this SVG group. Compare paths within the run, not after a later data commit.
+      animation.finished.then(()=>{record.after=paths();record.finished=true;},()=>{record.cancelled=true;});
       const tick=()=>{
         const css=getComputedStyle(target);
         record.samples.push({clipPath:css.clipPath,opacity:+css.opacity,paths:paths(),
@@ -1175,7 +1179,7 @@ def series_observation(page, tier, phase, allow_resize=False):
       await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);
       const final=e=>{const css=getComputedStyle(e);return {clipPath:css.clipPath,opacity:+css.opacity};};
       return {runs:window.__statsSeriesRuns.map(r=>({frames:r.frames,before:r.before,
-        after:[...r.target.querySelectorAll('path')].map(p=>p.getAttribute('d')),
+        after:r.after,
         finished:r.finished,cancelled:r.cancelled,connected:r.target.isConnected,
         final:final(r.target),samples:r.samples})),
         resting:[...document.querySelectorAll('[data-tab-pane-active] g[data-stat-series]')]
@@ -1226,7 +1230,7 @@ def series_observation(page, tier, phase, allow_resize=False):
 
 def line_drawing(page, fixture, width, tier):
     ready(page, fixture)
-    groups = pane(page).locator('figure svg[preserveAspectRatio="none"] g[data-stat-series]')
+    groups = pane(page).locator('figure [role="group"] > svg g[data-stat-series]')
     assert groups.count() > 0, 'Line drawing must expose a data-stat-series SVG group (old build has none)'
     # Let first-load/resize effects settle, then sample natural playback without pausing it.
     page.wait_for_function("""()=>![...document.querySelectorAll('[data-tab-pane-active] g[data-stat-series]')]

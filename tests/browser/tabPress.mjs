@@ -35,7 +35,7 @@ const STATE = `(() => {
     const flagged = panes.filter((p) => ['leaving', 'entering', 'done'].some((f) => p.hasAttribute('data-tab-pane-' + f))).map((p) => p.dataset.tabPane);
     const moved = panes.filter((p) => getComputedStyle(p).transform !== 'none' || p.style.clipPath).map((p) => p.dataset.tabPane);
     const edged = !!(panel.style.maskImage || panel.style.marginLeft || panel.style.paddingLeft);
-    const capped = Boolean(panel.style.maxHeight || panel.parentElement.style.maxHeight);
+    const capped = Boolean(panel.style.maxHeight || panel.parentElement.style.maxHeight || panel.hasAttribute('data-tab-sizing'));
     const ids = new Set(panes.map((p) => p.id));
     const selected = [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].find((t) => ids.has(t.getAttribute('aria-controls')));
     return { shown, flagged, moved, edged, capped, selected: selected ? selected.dataset.tab : null, hidden: panel.closest('[data-tab-pane]') && !panel.closest('[data-tab-pane]').checkVisibility?.() };
@@ -71,11 +71,11 @@ const MID_RUN = `new Promise((resolve) => {
 /* Read both the layout range and the painted edge: opacity alone can hide a jump. */
 const PAGE_END = `(() => {
   const main = document.querySelector('main.app-scroller');
-  const footer = main.querySelector('[data-page-content] > footer.site-footer');
+  const footer = main.querySelector('footer.site-footer');
   const style = getComputedStyle(footer);
   return {
     height: main.scrollHeight, view: main.clientHeight,
-    scroll: main.scrollTop, held: footer.hasAttribute('data-page-held'),
+    scroll: main.scrollTop,
     top: footer.getBoundingClientRect().top,
     bottom: footer.getBoundingClientRect().bottom - main.getBoundingClientRect().bottom,
     shown: style.visibility === 'visible' && +style.opacity === 1,
@@ -160,7 +160,7 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
             if (panel.flagged.length) problems.push(`motion flags left on ${panel.flagged.join(', ')}`);
             if (panel.moved.length) problems.push(`transform or clip left on ${panel.moved.join(', ')}`);
             if (panel.edged) problems.push("the window's widened box or mask left on the panel");
-            if (panel.capped) problems.push('a primed height cap survived settlement');
+            if (panel.capped) problems.push('a temporary tab sizing rule survived settlement');
             if (panel.selected !== null && panel.shown[0] !== panel.selected)
               problems.push(`shows ${panel.shown[0]} under selected ${panel.selected}`);
           }
@@ -484,6 +484,8 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
         active.setAttribute('data-page-loading', '');
         active.style.display = 'none';
         await frame();
+        main.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true }));
+        await frame();
         const pending = ${PAGE_END};
         active.style.display = '';
         active.removeAttribute('data-page-loading');
@@ -494,8 +496,8 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
       })()`);
       if (
         reload.start.scroll <= 0 ||
-        !reload.pending.held ||
-        reload.end.held ||
+        !reload.pending.shown ||
+        !reload.end.shown ||
         reload.floor ||
         [reload.pending, reload.end].some((s) => s.scroll !== reload.start.scroll || s.height !== reload.start.height)
       ) {
@@ -523,18 +525,31 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
       await mouse(VIEWS, '全部');
       check('wide: the gallery views back to 全部', await settle(), { selected: 'home-feed', url: '/' });
 
-      // Warm both short inbox panes. A switch inside the spare space must not blink the footer.
+      // Check every frame on both the cold and warm switch, not just the settled state.
       await send('Page.navigate', { url: `${origin}/messages` });
       await sleep(2500);
+      const watchFooter = () =>
+        evaluate(`(() => {
+        const samples = window.__inboxEnd = [];
+        const sample = () => {
+          if (!window.__inboxEnd) return;
+          samples.push(${PAGE_END});
+          requestAnimationFrame(sample);
+        };
+        sample();
+      })()`);
+      await watchFooter();
       await mouse(TAB, '系统');
       check('short inbox pane', await settle(), { selected: 'notification' });
       const before = await evaluate(PAGE_END);
       const frames = await evaluate(`new Promise((resolve) => {
-        const frames = [];
+        const frames = window.__inboxEnd;
+        delete window.__inboxEnd;
+        const first = frames.length;
         document.querySelector('[role=tab][data-tab=announcement]').click();
         const sample = () => {
           frames.push(${PAGE_END});
-          if (frames.length < 120 && (document.querySelector('[data-tab-pane-leaving]') || frames.length < 3)) {
+          if (frames.length < first + 120 && (document.querySelector('[data-tab-pane-leaving]') || frames.length < first + 3)) {
             requestAnimationFrame(sample);
           } else resolve(frames);
         };

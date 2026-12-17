@@ -61,6 +61,7 @@ For controls, [useGlyphImpulse](../components/icons/useGlyphImpulse.ts) moves on
 | Docked drawer / content width | `layout` | `layout` | Project mapping |
 | Search suggestions | Height `slowSpatial`, fade `defaultEffects`; replacement height `layout` | Height `defaultSpatial`, fade `defaultEffects` | `rememberSearchBarState` |
 | Collapsible panel | Bounds `layout`, content `defaultEffects`, both in `list` | Bounds `layout`, content `fastEffects` | `animateContentSize`, `expandVertically` |
+| Home featured image | Reveal upward from the gallery tabs on `layout`, fade on `defaultEffects` | Remove from flow immediately, clip and fade the inert card on `layout` and `fastEffects` | Fade only on reduced motion. Preserve the [tab position](scrolling.md#tab-offsets) independently of motion. |
 | Banner announcement rows, `OfflineBanner` | `Collapse`: bounds `layout`, content `defaultEffects`, in `list`; a row marked `data-collapse-enter` arrives from the closed pose | `Collapse`: bounds `layout`, content `fastEffects` | [Collapse](design/primitives.md#lists-grids-and-presence) |
 | `FollowHeight`, `SizeSwap`, cart spacer | `layout` | `layout` | `animateContentSize`, `SizeTransform` |
 | List/grid/table placement | `layout`; new grid card `defaultSpatial` + `defaultEffects` | `fastEffects` | `Modifier.animateItem` |
@@ -75,6 +76,7 @@ For controls, [useGlyphImpulse](../components/icons/useGlyphImpulse.ts) moves on
 | Lightbox swipe / zoom | `PAGER_SPRING` / `layout` |
 | Fullscreen lightbox | Bottom arrival `slowSpatial`, opacity `slowEffects`; exit `defaultEffects`. Shell depth follows `slowSpatial` and returns on `defaultEffects`; see [Fullscreen image viewer](transitions.md#fullscreen-image-viewer) |
 | Route fade through | Exit `fastEffects`, rise `defaultEffects`; arrival `slowEffects` after `HANDOFF_MS` |
+| [Site footer](transitions.md#height-and-footer) | `layout` follows a changed visible edge in the route or tab category; no opacity track. Reduced and off use normal flow |
 | Hero, forum and folder container transform | `FLIGHT_SPRING` both ways; interruption retains the appropriate current pose/velocity |
 | Hero gallery depth | Full `FLIGHT_SPRING` progress, with the depth and pivot defined in [Hero engine](hero.md#window-content-and-interruption) |
 | Late detail content | `defaultEffects`, opacity only at its final position |

@@ -91,9 +91,9 @@ export function statusViewBox(size: StatusViewSize): string {
  * belt-and-braces, it is a competitor, and on a short viewport it wins.
  *
  * That is what kept the failure states reading as "stuck to the top" after `fill` was
- * added. `[data-page-content]` has two in-flow children, the content wrapper *and* the
- * footer, so `flex-1` divides the space **above the footer**; once that space
- * drops under the status floor the block overflows the column and lands at the top of the
+ * added. The route plane shares a flex column with the footer, so `flex-1` divides
+ * the space **above the footer**; once that space drops under the status floor the block
+ * overflows the column and lands at the top of the
  * scroller instead of anywhere near the middle. Same padding, no floor.
  */
 const FILL_BOX = 'px-4 py-8';

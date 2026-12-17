@@ -96,7 +96,7 @@ Standard shared-axis movement uses `PAGER_SPRING`. On wide screens, `columnWindo
 
 ### Height and footer
 
-Do not animate panel height. A primed press measures both panes but caps the group at its outgoing height, including any following controls. Release the cap on cancellation or before playback restores scroll. This also applies inside bounded consoles, independently of `FollowHeight` and the list motion setting. Both panes naturally hold `max(H_out, H_in)` during playback.
+Do not animate panel height. A primed press measures both panes but caps the group at its outgoing height, including any following controls. Release the cap on cancellation or before playback restores scroll. This also applies inside bounded consoles, independently of `FollowHeight` and the list motion setting. When a strip without a follower plays in the main scroller, `data-tab-sizing` takes the departing pane out of flow without changing its paint or hit-test geometry. The destination supplies the scroll range from the first frame, including on reversal. Bounded windows and panels with following controls keep both panes in flow.
 
 Use `TabPanes following` for shared controls that belong below bounded panes of different heights, as on `/stats`. The controls translate between the panes' natural bottom edges on the shared tab clock; do not stretch the cards or animate height. A press holds the old position until playback starts. Standard motion retargets from the painted position on interruption, reduced motion changes position during a fade, and off cuts. Apply the scroll floor after the controls rather than between the controls and the selected pane. `TabPanes following` does not introduce a `data-tab-window` boundary; panes keep the surrounding window (`columnWindow` on wide screens, or the scroller) while the following controls extend their surface backdrop across that horizontal margin for the run. `/stats` uses `TabPane inertWhenInactive` so pressing Tab during a slide enters the selected chart, not a control that is still sliding out.
 
@@ -104,9 +104,11 @@ Shared-chrome screens retain `holdFloor` while needed to keep the current offset
 
 Clip the run vertically with `overflow-y: clip`, leaving horizontal movement to the scroller or marked window. Restore scroll anchoring at settle. Late content changes use normal reflow.
 
-The footer travels with its page during route changes. A press or a switch that fits the same space keeps the footer visible. When a playing switch changes the offset or the panes differ in height on an overflowing page, `data-page-transit` hides the footer without removing its box. It returns on the page category’s `defaultEffects` spring.
+`SiteFooter` stays in flow after the route plane, including during a cold load. A placeholder owns its own page end. No response, hydration gate or tab settlement controls footer visibility. Never clone the footer, fade it or attach it to a moving pane.
 
-`pageLoadingHold.ts` and scroll restoration share the pending-content check for `data-page-loading` and `data-route-fallback`. Ignore concealed panes and a destination that is only primed. The server starts with `data-page-held`; a later read in the same page retains the last measured height as a minimum until settlement, input or viewport resize. A warm response can cancel the `fastEffects` exit during the handoff. Do not replace the targeted marker with a page-wide `:has()` rule.
+`pageEndMotion.ts` follows the visible edge immediately. Use the `layout` spring in the owning category (`tabs` or `page`) for standard motion. Start and end at the viewport edge for out-of-view positions. A new destination interrupts from the painted position; loading more content below the fold must not replay the exit. Equal positions, reduced motion and off require no travel. The route snapshot window and its contents counter-translate on the same clock, so old content cannot paint across the edge. The image overlay remains a full-window exit.
+
+`pageLoadingHold.ts` and scroll restoration share the pending markers `data-page-loading` and `data-route-fallback`. Ignore concealed panes and a destination that is only primed. Only a refresh of the same list can reserve its last measured height. Release that reservation on resolution, replacement or resize, not on wheel or touch. Avoid page-wide `:has()` selectors.
 
 ## Admin panes and inline editors
 
@@ -173,6 +175,8 @@ Reloaded orphan ladders collapse to their original list. A cold detail without a
 ## Verification
 
 Run the relevant `bun run test:hero`, `bun run test:overlays`, `bun run test:tab-press`, `bun run net:tabs` and `bun run net:tabnav`.
+
+`bun run test:motion` checks visibility before a cold response, scroll range through the first scroll back, intermediate edge positions in both directions and clipping across a route round trip.
 
 `bun run test:hero --case=lightbox-depth --case=lightbox-back` covers fullscreen arrival geometry, shell depth, motion tiers, rapid close and layered Back on desktop, mobile and wide viewports.
 

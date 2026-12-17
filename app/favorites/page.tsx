@@ -57,8 +57,8 @@ function FavoritesSession() {
 }
 
 /**
- * Session hydration gate while login state is unknown: keeps the page heading and footer hold
- * active without flashing a speculative logged-in folder skeleton to signed-out visitors.
+ * Keep the heading during session hydration without flashing a speculative logged-in
+ * folder skeleton to signed-out visitors.
  */
 function FavoritesSkeleton() {
   return (

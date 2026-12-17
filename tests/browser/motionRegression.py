@@ -10,7 +10,7 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-from fixtures import ADMIN_USER, FixtureProxy, create_context
+from fixtures import ADMIN_USER, STAMP, FixtureProxy, create_context
 from runtime import REPO_ROOT, launch_browser, output_dir, parse_runner_args
 
 TIERS = [
@@ -48,6 +48,7 @@ CAPTURE_START = """(ms) => {
         cls: el ? String(el.getAttribute('class') || '') : '',
         tag: el ? el.tagName : '',
         homeGlyph: Boolean(el?.closest('.home-tab-glyph')),
+        featured: Boolean(el?.matches('.m3-collapse') && el.querySelector('[data-sidebar-banner]')),
         id: el ? el.id : '',
       });
     }
@@ -125,6 +126,131 @@ def new_context(browser, base, proxy, motion, speed, width=1440):
         user=ADMIN_USER,
         cookies={'motion': motion, 'motionSpeed': speed, 'entranceMotion': 'off'},
     )
+
+
+def check_page_end(page, base, tier, check):
+    """Scroll during a real, delayed tab read, then navigate through the same live footer."""
+    pending = []
+    page.route('**/api/v1/notifications?*', lambda route: pending.append(route))
+    page.route('**/api/v1/announcements?*', lambda route: route.fulfill(json={
+        'announcements': [{'id': i + 1, 'version': '1.0', 'title': f'Release {i}',
+                           'content': 'Announcement text. ' * 12, 'created_at': STAMP} for i in range(10)],
+        'next_cursor': None,
+    }))
+    page.set_viewport_size({'width': 375, 'height': 568})
+    page.goto(base + '/messages?tab=announcement', wait_until='networkidle')
+    main = page.locator('main.app-scroller')
+    page.get_by_text('Release 0', exact=True).wait_for()
+    start = main.evaluate('s => s.scrollHeight')
+    main.evaluate("""s => {
+      const footer = s.querySelector('footer.site-footer');
+      const frames = [];
+      const sample = () => {
+        if (!window.endProbe) return;
+        const paint = getComputedStyle(footer);
+        const row = s.querySelector('[data-tab-pane=notification][data-tab-pane-active]');
+        const rect = footer.getBoundingClientRect(), view = s.getBoundingClientRect();
+        const snapshot = document.querySelector('[data-route-crossfade-layer] > *');
+        // In scroll coordinates, so a real wheel tick does not count as a layout jump.
+        const edge = Math.round(Math.min(view.height, rect.top - view.top + s.scrollTop));
+        frames.push({height: s.scrollHeight, scroll: s.scrollTop, active: !!row, edge,
+          moving: !!s.querySelector('[data-tab-pane-leaving]'), visible: rect.top < view.bottom - 1,
+          pending: !!row?.querySelector('[data-page-loading]'), shown: paint.visibility === 'visible',
+          solid: paint.opacity === '1' && getComputedStyle(footer.parentElement).opacity === '1',
+          clipped: !snapshot || snapshot.parentElement.parentElement.getBoundingClientRect().bottom <= rect.top + 1,
+          single: footer.isConnected && !footer.closest('[data-page-content]')
+            && document.querySelectorAll('footer.site-footer').length === 1});
+        requestAnimationFrame(sample);
+      };
+      window.endProbe = frames;
+      sample();
+    }""")
+    page.get_by_role('tab', name='系统', exact=True).tap()
+    main.locator('[data-tab-pane-active] [data-page-loading]').wait_for()
+    page.mouse.move(185, 295)
+    page.mouse.wheel(0, 380)
+    page.wait_for_function('window.endProbe.some(f => f.pending && f.scroll > 0)')
+    page.wait_for_function("!document.querySelector('[data-tab-pane-leaving]')")
+    check(tier, 'cold page exposes the footer before API completion',
+          page.evaluate('window.endProbe.at(-1).shown && window.endProbe.at(-1).visible'))
+    assert len(pending) == 1, 'the cold tab must start exactly one request'
+    pending.pop().fulfill(json={'notifications': [
+        {'id': 1, 'kind': 'system', 'title': 'Landed', 'content': 'Just one notice', 'important': False,
+         'broadcast': False, 'created_at': STAMP, 'read': True},
+    ], 'next_cursor': None})
+    page.get_by_text('Landed', exact=True).wait_for()
+    page.wait_for_function('window.endProbe.some(f => f.active && !f.pending && f.shown)')
+    page.mouse.wheel(0, -380)
+    page.wait_for_function('window.endProbe.at(-1).scroll === 0')
+    page.mouse.wheel(0, 380)
+    page.wait_for_function('window.endProbe.at(-1).scroll > 0')
+    frames = page.evaluate('window.endProbe.filter(f => f.active)')
+    heights = {f['height'] for f in frames}
+    check(tier, 'cold inbox scroll uses the destination range through first scroll back',
+          len(heights) == 1 and start > max(heights) and max(f['scroll'] for f in frames) < 160, sorted(heights))
+    check(tier, 'cold inbox footer is visible during the request, not just after it',
+          all(f['shown'] for f in frames) and any(f['pending'] and f['visible'] for f in frames))
+    page.mouse.wheel(0, -380)
+    page.wait_for_function('window.endProbe.at(-1).scroll === 0')
+
+    # Visit both warm directions. The footer must start with the strip, not when it lands.
+    for label, sign in [('公告', 1), ('系统', -1)]:
+        mark = page.evaluate('window.endProbe.length - 1')
+        page.get_by_role('tab', name=label, exact=True).tap()
+        page.wait_for_function("""() => !document.querySelector('[data-tab-pane-leaving]')
+          && !document.querySelector('.page-end').getAnimations().length""")
+        run = page.evaluate('i => window.endProbe.slice(i)', mark)
+        y = [f['edge'] for f in run]
+        between = [f for f in run if f['moving'] and min(y) < f['edge'] < max(y)]
+        check(tier, f'{label} footer travels with the strip without jumping or doubling back',
+              sign * (y[-1] - y[0]) > 10 and all(sign * (b - a) >= -1 for a, b in zip(y, y[1:]))
+              and (len(between) >= 2 if tier.startswith('standard/') else not between), y)
+
+    main.locator('footer a[href="/policy"]').click()
+    page.wait_for_url(base + '/policy')
+    idle = """() => !document.querySelector('[data-route-transit], [data-route-crossfade-layer] > *')
+      && !document.querySelector('.page-end').getAnimations().length"""
+    page.get_by_role('tab', name='服务协议', exact=True).wait_for()
+    page.wait_for_function(idle)
+    page.locator('header a[href="/messages"]').tap()
+    page.get_by_text('Landed', exact=True).wait_for()
+    page.wait_for_function(idle)
+
+    if tier == 'standard/default':
+        # Both edges remain visible on desktop: a cut still looks wrong even if neither
+        # endpoint is hidden. Turn the live strip back before it finishes.
+        page.set_viewport_size({'width': 1440, 'height': 900})
+        page.wait_for_function('window.endProbe.at(-1).edge > 500')
+        chat = page.get_by_role('tab', name='私信', exact=True)
+        system = page.get_by_role('tab', name='系统', exact=True)
+        for tab, sign in [(chat, 1), (system, -1)]:
+            mark = page.evaluate('window.endProbe.length - 1')
+            tab.tap()
+            page.wait_for_function(idle)
+            page.wait_for_function("!document.querySelector('[data-tab-pane-leaving]')")
+            run = page.evaluate('i => window.endProbe.slice(i)', mark)
+            edges = [f['edge'] for f in run]
+            check(tier, 'desktop footer follows both visible tab heights',
+                  all(f['visible'] for f in run) and sign * (edges[-1] - edges[0]) > 10
+                  and len(set(edges)) >= 4
+                  and all(sign * (b - a) >= -1 for a, b in zip(edges, edges[1:])), edges)
+        mark = page.evaluate('window.endProbe.length - 1')
+        chat.tap()
+        page.wait_for_function('i => window.endProbe.at(-1).edge > window.endProbe[i].edge + 10', arg=mark)
+        system.tap()
+        page.wait_for_function(idle)
+        page.wait_for_function("!document.querySelector('[data-tab-pane-leaving]')")
+        edges = page.evaluate('i => window.endProbe.slice(i).map(f => f.edge)', mark)
+        check(tier, 'reversing a live footer starts from its painted position',
+              abs(edges[0] - edges[-1]) <= 1 and max(edges) > edges[0] + 10
+              and max(abs(b - a) for a, b in zip(edges, edges[1:])) < 80, edges)
+
+    stable = page.evaluate('''() => {
+      const frames = window.endProbe;
+      delete window.endProbe;
+      return frames.every(f => f.solid && f.shown && f.single && f.clipped);
+    }''')
+    check(tier, 'one solid footer outside both route snapshots, with no overdraw', stable)
 
 
 def main():
@@ -524,6 +650,45 @@ def main():
             check(tier, 'both home glyphs exchange their outline and fill',
                   got == ([ds] * 4 if motion == 'standard' else []) and len(shown) == 2
                   and '100%' in shown[0] and '100%' not in shown[1], [got, shown])
+
+            # The gallery tab row is the anchor. Adding a card above it changes scrollTop,
+            # not the position of the target just tapped. Only the first feed page has one.
+            page.route('**/api/v1/images/discussed?*', lambda route: route.fulfill(json={
+                'images': [{'image_id': 2000 + i, 'comment_count': 1} for i in range(20)],
+                'total': 20, 'total_pages': 1,
+            }))
+            main = page.locator('main.app-scroller')
+            row = main.get_by_role('tablist', name='图库视图')
+            banner = main.locator('[data-sidebar-banner]')
+            feed = row.get_by_role('tab', name='全部', exact=True)
+            discussed = row.get_by_role('tab', name='本站讨论', exact=True)
+            page.goto(base + '/?page=2', wait_until='networkidle')
+            main.evaluate('el => el.scrollTop = 12')
+            for tab, url in [(discussed, '/?view=discussed'), (feed, '/?page=2')]:
+                items = capture(page, tab.tap, 1000)
+                check(tier, f'no featured card on {url}', page.url == base + url and not banner.count()
+                      and not any(a['featured'] for a in items) and abs(main.evaluate('el => el.scrollTop') - 12) < 2)
+
+            response = page.goto(base + '/?view=discussed', wait_until='networkidle')
+            check(tier, 'direct discussion has no featured card or placeholder',
+                  'data-sidebar-banner' not in response.text() and not banner.count())
+            main.evaluate('el => el.scrollTop = 12')
+            top = row.bounding_box()['y']
+            for tab, opening in [(feed, True), (discussed, False)]:
+                view = 'feed' if opening else 'discussion'
+                items = capture(page, tab.tap, 1000)
+                tracks = {a['name']: a['dur'] for a in items if a['featured']}
+                expected = {'opacity': de if opening else fe} if scale else {}
+                if motion == 'standard':
+                    expected['clip-path'] = ly
+                check(tier, f'{view} featured card motion', tracks == expected, tracks)
+                after = row.bounding_box()['y']
+                check(tier, f'{view} keeps the tab row in place',
+                      page.url == base + ('/' if opening else '/?view=discussed')
+                      and banner.count() == int(opening) and abs(after - top) < 2, [page.url, top, after])
+
+            if speed == 'default':
+                check_page_end(page, base, tier, check)
         finally:
             context.close()
 

@@ -33,7 +33,7 @@ const EARNED_BADGE_WAIT_MS = 1500;
 
 /**
  * The card while the session is read: a centred M3E loading indicator in `StatusView`'s
- * `pane` box, holding the footer until the offer or sign-in prompt lands.
+ * `pane` box until the offer or sign-in prompt lands.
  */
 function ClaimSkeleton() {
   return (

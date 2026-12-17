@@ -1458,21 +1458,27 @@ export default function AppLayout({
                 }}
               >
                 <div data-image-detail-background-visual className="flex min-h-full w-full flex-col">
-                  <div
-                    key={`${backgroundPathname}:${sessionEpoch}`}
-                    data-page-content
-                    className="page-column animate-page-transition flex flex-1 flex-col"
-                  >
-                    {/* A flex column, and `[&>*]:w-full` is not optional with it. The column
-                        exists so `StatusView`'s `fill` can be `flex-1` — a percentage
-                        min-height resolves only against a *definite* parent height, and this
-                        element's comes from flex distribution, which Chrome treats as
-                        indefinite. The `w-full` is load-bearing: a flex item in a column is
-                        stretched on the cross axis **unless it has an auto margin there**,
-                        and every page root here is `mx-auto max-w-*`, so without it they all
-                        fall back to shrink-to-fit. Safe because every route puts exactly one
-                        element in here. */}
-                    <div className="flex flex-1 flex-col [&>*]:w-full">{children}</div>
+                  {/* Only the keyed body moves. Its plane owns the wide-route mask; neither the
+                      snapshot nor that mask includes the persistent footer. */}
+                  <div data-page-plane="" className="flex flex-1 flex-col">
+                    <div
+                      key={`${backgroundPathname}:${sessionEpoch}`}
+                      data-page-content
+                      className="page-column animate-page-transition flex flex-1 flex-col"
+                    >
+                      {/* A flex column, and `[&>*]:w-full` is not optional with it. The column
+                          exists so `StatusView`'s `fill` can be `flex-1` — a percentage
+                          min-height resolves only against a *definite* parent height, and this
+                          element's comes from flex distribution, which Chrome treats as
+                          indefinite. The `w-full` is load-bearing: a flex item in a column is
+                          stretched on the cross axis **unless it has an auto margin there**,
+                          and every page root here is `mx-auto max-w-*`, so without it they all
+                          fall back to shrink-to-fit. Safe because every route puts exactly one
+                          element in here. */}
+                      <div className="flex flex-1 flex-col [&>*]:w-full">{children}</div>
+                    </div>
+                  </div>
+                  <div className="page-end shrink-0">
                     <SiteFooter pathname={backgroundPathname} />
                   </div>
                 </div>

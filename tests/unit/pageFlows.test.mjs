@@ -650,6 +650,48 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   toolbarHooks.dispose();
 });
 
+test('only the first feed page seeds and reserves the featured image', async () => {
+  const hooks = harness();
+  const reads = [];
+  const { testComponent: SeededHome } = load(
+    'app/page.tsx',
+    {
+      ...hooks.dependencies,
+      'next/headers': { cookies: async () => new Map() },
+      '@/lib/constants': { COOKIE_KEYS: {} },
+      '@/lib/searchState': load('lib/searchState.ts'),
+      '@/lib/searchQuery': { parseFingerprintCookie: () => 'safe', parseSortField: () => 'created_at' },
+      '@/lib/feed.server': {
+        readHomeFeed: (_fp, _sort, page) => reads.push(`feed:${page}`),
+        readFeatured: () => reads.push('featured'),
+      },
+    },
+    {},
+    'SeededHome',
+  );
+  let params;
+  const { HomeGallerySkeleton } = load('app/HomeContent.tsx', {
+    ...hooks.dependencies,
+    react: { ...hooks.react, Component: class Component {} },
+    '@/lib/searchState': load('lib/searchState.ts'),
+    '@/components/BackgroundLocation': { useBackgroundSearchParams: () => params },
+  });
+  for (const [query, expected] of [
+    ['', ['feed:1', 'featured']],
+    ['page=2', ['feed:2']],
+    ['view=discussed', []],
+    ['view=discussed&page=2', []],
+  ]) {
+    params = new URLSearchParams(query);
+    reads.length = 0;
+    await SeededHome({ searchParams: Promise.resolve(Object.fromEntries(params)) });
+    assert.deepEqual(reads, expected, query);
+    const banner = byType(HomeGallerySkeleton(), '@/components/FeaturedBanner:FeaturedBannerSkeleton');
+    assert.equal(Boolean(banner), expected.includes('featured'), query);
+  }
+  hooks.dispose();
+});
+
 test('HomeContent FeedList waits for fingerprint, resets page on filter change, and pauses behind forum', async () => {
   const { windowMock } = createWindowFixture('https://example.test/');
   let browsingFp = 'safe|-|d|-|';

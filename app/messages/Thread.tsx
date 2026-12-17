@@ -410,8 +410,7 @@ function deliveryStatus(
  *
  * No `data-page-loading` here, unlike the lists: the thread never sits in the page's flow — it
  * is a fixed-height frame beside the contacts, or the phone's full-height view outside the page
- * column — so its arrival cannot move the footer, and holding the footer back would only make
- * it blink when a conversation is opened.
+ * column — so its arrival cannot change the page scroll range.
  */
 /** Placeholder while conversation message count and bubble heights are unknown. */
 export function ThreadSkeleton() {

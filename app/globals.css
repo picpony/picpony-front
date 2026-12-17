@@ -2802,12 +2802,9 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
 
 /* M3 shared-axis tab panes.
  *
- * The two panes stack in ONE grid cell — during a switch both need a box at once, and
- * stacking makes the row as tall as the taller pane, so the scroller's scroll height can
- * only grow while the transition runs. Absolute positioning is the wrong alternative: the
- * container collapses to the incoming pane's height, the browser clamps the scroll offset,
- * and the page snaps to the top. A concealed pane (below) is a zero-height box in the same
- * cell, so the row measures the pane on screen.
+ * Stack both panes in one cell for measurement and priming. Once the main strip plays,
+ * size to the destination and keep only the scroll floor needed for the old offset.
+ * Bounded panes and followers keep their shared cell throughout the run.
  *
  * Align-items start, not the default stretch: stretching a short forum pane to the
  * gallery's height would change every full-height element inside it.
@@ -2821,6 +2818,19 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
 [data-tab-panel] > [data-tab-pane] {
   grid-area: 1 / 1;
   min-width: 0;
+}
+
+/* The departing list still needs its own height for the strip’s clip and hit testing,
+   but only the destination contributes to the grid track. Pin to the actual grid lines,
+   not the outer edges: the wide-strip mask adds padding on both sides. */
+[data-tab-sizing] {
+  position: relative;
+}
+
+[data-tab-sizing] > [data-tab-pane-leaving] {
+  position: absolute;
+  grid-area: 1 / 1 / 2 / 2;
+  inset: 0 0 auto;
 }
 
 /* While a shared-axis run is in flight, the scroller is the window the two pages slide
@@ -2843,52 +2853,31 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
   overflow-x: clip;
 }
 
-/* The footer keeps its natural box. Only its ink returns after a move or a first load;
- * the page clock is independent of control feedback, including custom/off settings. */
-.page-chrome {
+/* Stay in flow at the current route end, including while it is still loading.
+   Only the wrapper translates; the sidebar controls the footer’s width separately. */
+.page-end {
+  position: relative;
   overflow-anchor: none;
-  transition: opacity calc(var(--motion-base-spring-default-effects) * var(--motion-scale-page))
-    var(--ease-spring-effects);
-}
-
-/* A first load starts hidden in server markup. On a later read the page retains its
- * previous height, so let a warm response cancel the exit before anything fades.
- * A tab changing the actual position must conceal immediately, before layout moves. */
-.page-chrome[data-page-held] {
-  opacity: 0;
-  visibility: hidden;
-  transition-property: opacity, visibility;
-  transition-duration: calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-page));
-  transition-delay: calc(var(--motion-base-handoff) * var(--motion-scale-page));
-}
-
-.page-chrome[data-page-transit] {
-  opacity: 0;
-  visibility: hidden;
-  transition: none;
-}
-
-@media (scripting: none) {
-  .page-chrome[data-page-held] {
-    opacity: 1;
-    visibility: visible;
-  }
 }
 
 /* Keep the geometry on the class: route snapshots drop the live page's query attribute.
  * Share the remaining space between status/loading states, their heading and the footer,
  * rather than sizing a placeholder against the whole device (including the app bar). */
-.page-column {
+.page-column,
+.page-end {
   --page-gutter: 1rem;
+  padding-inline: var(--page-gutter);
+  container: page / inline-size;
+}
+
+.page-column {
   --page-gap: 2.5rem;
   --page-frame: 0rem;
   --page-state-space: max(
     0px,
     calc(100dvh - var(--app-chrome-bottom) - 2 * var(--page-frame) - var(--page-gutter) - var(--page-gap))
   );
-  padding: var(--page-gutter) var(--page-gutter) 0;
-  gap: var(--page-gap);
-  container: page / inline-size;
+  padding-block: var(--page-gutter) var(--page-gap);
 }
 
 @utility min-h-status-page {
@@ -2899,7 +2888,7 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
   min-height: calc(var(--page-state-space, 100dvh) * 0.32);
 }
 
-/* Full-bleed site footer plinth (`components/SiteFooter.tsx`): cancels `[data-page-content]`'s
+/* Full-bleed site footer plinth (`components/SiteFooter.tsx`): cancels `.page-end`'s
  * inline gutters so the flat-top `surface-container` block spans `<section>` edge-to-edge and sits
  * flush with its rounded bottom corners, while owning bottom safe-area and floating home-bar
  * clearance so the fill continues seamlessly behind `TabNavBar` without leaving an unstyled strip
@@ -2914,8 +2903,12 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
 }
 
 @media (width >= 40rem) {
-  .page-column {
+  .page-column,
+  .page-end {
     --page-gutter: 1.5rem;
+  }
+
+  .page-column {
     --page-gap: 3.5rem;
     --page-frame: 0.75rem; /* sm:m-3 on the content host */
   }

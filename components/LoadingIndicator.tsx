@@ -252,7 +252,7 @@ interface PageLoadingIndicatorProps extends Omit<HTMLAttributes<HTMLDivElement>,
   label?: string;
   /** Render `label` visibly beneath the indicator (defaults to `true`; set `false` in ultra-narrow icon rails). */
   showLabel?: boolean;
-  /** Hold the page footer back (`data-page-loading`) while a first-load screen waits. */
+  /** Mark pending page content for scroll restoration and same-list height retention. */
   holdFooter?: boolean;
   /** Visual variant; `contained` is M3E's default for page and modal loading states. */
   variant?: LoadingIndicatorVariant;
@@ -263,7 +263,7 @@ interface PageLoadingIndicatorProps extends Omit<HTMLAttributes<HTMLDivElement>,
   autoPause?: boolean;
   /**
    * Grace period (ms) before revealing the indicator and announcing `label`. Keeps layout box
-   * and footer hold (`data-page-loading`) active from frame 0 while avoiding 1-frame flashes
+   * and page marker (`data-page-loading`) active from frame 0 while avoiding 1-frame flashes
    * and stale screen-reader announcements on hydration or warm-cache transitions.
    */
   delay?: number;

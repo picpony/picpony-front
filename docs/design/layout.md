@@ -18,7 +18,9 @@ A tab or block takes the width of its own role. Do not widen a list because the 
 
 The shell’s `.page-column` provides 16 dp top and inline gutters and a 40 dp gap before the footer (24 dp and 56 dp from `sm`). Do not duplicate those insets on each page. The inner flex column retains `[&>*]:w-full` so `mx-auto max-w-*` children stretch correctly. Loading and status wells share the same page and pane minimums: 50% and 32% of the viewport after subtracting the top chrome, frame margins, top gutter and footer gap. Whole-route `fill` states use flex space instead.
 
-`SiteFooter` cancels the inline gutters and owns the bottom safe area. At a page content width of 20 rem the mark and navigation share a row; from 40 rem the source link joins it. `data-footer-home` keeps the floating home-bar clearance on the originating footer even in a [route snapshot](../transitions.md#height-and-footer).
+`SiteFooter` lives in `.page-end`, a separate query container with the same inline gutters as the route. The footer cancels those gutters and owns the bottom safe area. At a page content width of 20 rem the mark and navigation share a row; from 40 rem the source link joins it. `data-footer-home` reserves clearance for the floating home bar. Keep this [persistent footer](../transitions.md#height-and-footer) outside the route snapshot.
+
+The inbox track shares an 11 rem minimum with its loading indicator. The single-column contact list and its placeholder share 12 rem. These floors remain when a short result replaces the loader; the split contact rail scrolls independently.
 
 ## Rows and responsive regions
 

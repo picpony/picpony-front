@@ -36,7 +36,7 @@ export default function SidebarContentFilter({ visible }: SidebarContentFilterPr
   const handleValueChange = (nextIndex: number) => {
     const next = resolveFilterSelection(model, nextIndex);
     if (next && next !== model.currentStop.value) {
-      // A different filter drops the old grid. Keep the new loader in view while the footer holds its height.
+      // A different filter drops the old grid. Keep the new loader in view during the refresh.
       if (visible && window.location.pathname === '/' && !heroOwnsScreen()) scrollAppToTop({ smooth: false });
       changeSyncedSetting('contentFilter', next);
     }

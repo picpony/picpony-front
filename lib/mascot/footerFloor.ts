@@ -1,15 +1,9 @@
 /**
  * Visible height (px) of the live site footer inside `#app-main`'s scrollport, clamped to
- * `[0, scrollerHeight]`, or `0` while off-screen or held behind a first-load placeholder.
+ * `[0, scrollerHeight]`, or `0` while off-screen.
  */
-export function computeFooterOverlap(
-  scrollerBottom: number,
-  scrollerHeight: number,
-  footerTop: number,
-  held: boolean,
-): number {
+export function computeFooterOverlap(scrollerBottom: number, scrollerHeight: number, footerTop: number): number {
   if (
-    held ||
     !Number.isFinite(scrollerBottom) ||
     !Number.isFinite(scrollerHeight) ||
     !Number.isFinite(footerTop) ||

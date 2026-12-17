@@ -251,7 +251,7 @@ function CartFooter({
 
 /**
  * Placeholder while item prices and availability for the cart are unresolved.
- * No `data-page-loading`: the item list's own placeholder holds the footer.
+ * No `data-page-loading`: the item list's own placeholder marks the pending page.
  */
 function CartSkeleton() {
   return <PageLoadingIndicator size="inline" indicatorSize="md" label="正在加载购物车…" className="min-h-36" />;

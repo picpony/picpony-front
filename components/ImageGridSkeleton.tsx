@@ -18,8 +18,8 @@ import { PageLoadingIndicator } from '@/components/LoadingIndicator';
  *
  * Because the result count and each picture's aspect ratio are unknown until the list responds,
  * this never fabricates guessed masonry tiles that jump once data lands. It shows a single
- * centred large M3E loading indicator (`PageLoadingIndicator`) while holding the page footer back
- * (`data-page-loading`); once the API confirms the structure, `MasonryGrid` decomposes into the
+ * centred large M3E loading indicator (`PageLoadingIndicator`) marked `data-page-loading`
+ * for scroll restoration. Once the API confirms the structure, `MasonryGrid` decomposes into the
  * real cards in their exact final positions and sizes (inheriting the active shared morph clock).
  *
  * The one known-geometry exception is a cold folder open carrying `seedCover` from a pressed

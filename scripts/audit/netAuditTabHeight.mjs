@@ -4,7 +4,7 @@
  * Verifies three contracts against the production build:
  *   1. Whole-pane movement and lean: every visible element in either pane travels with its pane,
  *      and on a leaning panel the upper third leads the lower third in space and time.
- *   2. Shared-chrome offset hold: switching 全部 / 本站讨论 keeps `scrollTop` pinned.
+ *   2. Shared chrome: switching 全部 / 本站讨论 keeps the tab row at its screen position.
  *   3. Settled height and scroll memory: the inactive pane conceals cleanly, a first-visit tab
  *      starts at its top, returning to the gallery restores its remembered offset, and no residual
  *      inline height pins the panel.
@@ -186,15 +186,15 @@ const WHOLE_PANE_SAMPLER = `async (tabLabel) => {
 }`;
 
 const VIEW_SCROLL_SAMPLER = `async (tabLabel) => {
-  const scroller = document.querySelector('.app-scroller');
   const tab = [...document.querySelectorAll('[role="tablist"][aria-label="图库视图"] [role="tab"]')].find((t) => t.textContent.includes(tabLabel));
   if (!tab) return { error: 'no tab ' + tabLabel };
-  const offsets = [scroller.scrollTop];
+  const row = tab.closest('[role=tablist]');
+  const offsets = [row.getBoundingClientRect().top];
   tab.click();
   await new Promise((done) => {
     const until = performance.now() + 1600;
     const step = () => {
-      offsets.push(scroller.scrollTop);
+      offsets.push(row.getBoundingClientRect().top);
       if (performance.now() < until) requestAnimationFrame(step);
       else done();
     };
@@ -205,7 +205,8 @@ const VIEW_SCROLL_SAMPLER = `async (tabLabel) => {
     before: offsets[0],
     min: Math.min(...offsets),
     max: Math.max(...offsets),
-    after: scroller.scrollTop,
+    after: row.getBoundingClientRect().top,
+    banner: Boolean(document.querySelector('[data-sidebar-banner]')),
     frames: offsets.length,
     floor: panel ? panel.style.minHeight || '-' : '?',
   };
@@ -294,11 +295,12 @@ await withNextFixtureServer({ label: 'net:tabs', readyPath: '/policy' }, async (
     const viewHolds = async (label) => {
       const r = await cdp.evaluate(`(${VIEW_SCROLL_SAMPLER})(${JSON.stringify(label)})`);
       console.log(
-        `view row, tap ${label}: scrollTop ${r?.before} -> ${r?.after} (range ${r?.min}..${r?.max} over ${r?.frames} frames), floor ${r?.floor}${r?.error ? ` (${r.error})` : ''}`,
+        `view row, tap ${label}: top ${r?.before} -> ${r?.after} (range ${r?.min}..${r?.max} over ${r?.frames} frames), floor ${r?.floor}${r?.error ? ` (${r.error})` : ''}`,
       );
       if (
         !r ||
         r.error ||
+        r.banner !== (label === '全部') ||
         Math.abs(r.max - r.before) > 1 ||
         Math.abs(r.min - r.before) > 1 ||
         Math.abs(r.after - r.before) > 1
@@ -311,8 +313,8 @@ await withNextFixtureServer({ label: 'net:tabs', readyPath: '/policy' }, async (
 
     await cdp.evaluate(`(() => {
       const scroller = document.querySelector('.app-scroller');
-      const row = document.querySelector('[role="tablist"][aria-label="图库视图"]');
-      scroller.scrollTop = Math.max(0, Math.round(row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop) - 140);
+      const banner = document.querySelector('[data-sidebar-banner]');
+      scroller.scrollTop = Math.ceil(banner.getBoundingClientRect().height + parseFloat(getComputedStyle(banner).marginBottom)) + 12;
     })()`);
     await sleep(600);
     paneFailed = (await viewHolds('本站讨论')) || paneFailed;

@@ -135,7 +135,12 @@ function captureBlocks(root: HTMLElement, page: HTMLElement): Block[] {
     }
   };
   Array.from(root.children).forEach((child) => {
-    if (child instanceof HTMLElement) visit(child, 0);
+    if (!(child instanceof HTMLElement)) return;
+    // The persistent route and footer wrappers are not surfaces. Start the depth budget
+    // at their contents so nested masonry items still get their own transform.
+    if (child.hasAttribute('data-page-plane') || child.classList.contains('page-end')) {
+      for (const block of child.children) if (block instanceof HTMLElement) visit(block, 0);
+    } else visit(child, 0);
   });
   if (visible.length >= BLOCK_LIMIT) return visible;
   nearby.sort((a, b) => a.distance - b.distance);
