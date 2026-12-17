@@ -1,0 +1,16 @@
+/* Keep the fade full-width while the sidebar holds the inner text at its destination width. */
+.caption {
+  padding-top: 5.5rem;
+  background: linear-gradient(
+    transparent,
+    rgb(var(--md-sys-color-scrim-rgb) / 3%) 13%,
+    rgb(var(--md-sys-color-scrim-rgb) / 12%) 26%,
+    var(--md-sys-color-scrim-veil) 40%,
+    rgb(var(--md-sys-color-scrim-rgb) / 47%) 55%,
+    rgb(var(--md-sys-color-scrim-rgb) / 58%) 72%,
+    rgb(var(--md-sys-color-scrim-rgb) / 69%)
+  );
+  text-shadow:
+    0 0 1px var(--md-sys-color-scrim-veil),
+    0 1px 3px var(--md-sys-color-media-plate);
+}
