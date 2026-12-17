@@ -2,6 +2,7 @@
 
 import { useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import { currentPageRun } from '@/lib/pageHistory';
 
 /**
  * The in-page back affordance and Esc, for screens reached from somewhere else in the app.
@@ -35,14 +36,16 @@ export function noteInAppNavigation(): void {
  * same-origin run around the current entry, so a previous entry in it is by construction this
  * app's — including one from an earlier document load, which a module flag cannot see.
  */
-export function canGoBackInApp(): boolean {
+export function canGoBackInApp(skip = 0): boolean {
   if (typeof window === 'undefined') return false;
   const nav = (window as unknown as { navigation?: NavigationLike }).navigation;
+  // Never jump several entries based on a document-wide hint: the origin might be external.
+  if (skip > 0) return (nav?.currentEntry?.index ?? 0) > skip;
   if (nav && typeof nav.canGoBack === 'boolean') return nav.canGoBack;
   if (nav?.currentEntry && typeof nav.currentEntry.index === 'number') {
     return nav.currentEntry.index > 0;
   }
-  return sawInAppNavigation;
+  return sawInAppNavigation || currentPageRun().depth > 0;
 }
 
 /**
@@ -50,10 +53,12 @@ export function canGoBackInApp(): boolean {
  * entry behind is the app's, otherwise up to the parent in place of this entry. Stable across
  * renders for a given parent, so it can be handed to `useEscapeBack` and `PageBack` alike.
  */
-export function useBackOrParent(parentHref: string): () => void {
+export function useBackOrParent(parentHref: string, { skipPageTurns = false } = {}): () => void {
   const router = useRouter();
   return useCallback(() => {
-    if (canGoBackInApp()) router.back();
-    else router.replace(parentHref, { scroll: false });
-  }, [router, parentHref]);
+    const skip = skipPageTurns ? currentPageRun().depth : 0;
+    if (!canGoBackInApp(skip)) router.replace(parentHref, { scroll: false });
+    else if (skip) window.history.go(-1 - skip);
+    else router.back();
+  }, [router, parentHref, skipPageTurns]);
 }

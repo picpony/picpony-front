@@ -109,6 +109,13 @@ def select_page_two(page):
     page.mouse.move(0, 0)
     expect(scope.locator('[aria-current="page"]')).to_have_text('2')
     expect(scope.locator(THUMB + '[data-image-hero-id="3012"]')).to_be_visible()
+    # Same URL and tab; Back and Forward must restore the actual list, not only its number.
+    page.go_back()
+    expect(scope.locator('[aria-current="page"]')).to_have_text('1')
+    expect(scope.locator(THUMB + '[data-image-hero-id="3000"]')).to_be_visible()
+    page.go_forward()
+    expect(scope.locator('[aria-current="page"]')).to_have_text('2')
+    expect(scope.locator(THUMB + '[data-image-hero-id="3012"]')).to_be_visible()
     page.wait_for_load_state('networkidle')
     page.wait_for_timeout(600)
 

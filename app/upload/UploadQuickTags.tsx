@@ -7,6 +7,7 @@ import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import type { QuickTagGroup } from '@/lib/api/semantic';
 import { useResource } from '@/lib/resource';
 import { quickTags } from '@/lib/resources';
+import { tagChipColors } from '@/lib/tagCategories';
 
 /** The rating has a control of its own on this form, so its quick tags are not repeated here. */
 const GROUPS: { group: Exclude<QuickTagGroup, 'rating'>; label: string }[] = [
@@ -27,7 +28,7 @@ export default function UploadQuickTags({
   disabled = false,
 }: {
   chosen: ReadonlySet<string>;
-  onToggle: (tag: string) => void;
+  onToggle: (tag: string, category: QuickTagGroup) => void;
   disabled?: boolean;
 }) {
   const read = useResource(quickTags, {});
@@ -73,9 +74,10 @@ export default function UploadQuickTags({
                   <Chip
                     key={tag.en}
                     variant="filter"
+                    colors={tagChipColors(name, group)}
                     selected={chosen.has(name)}
                     disabled={disabled}
-                    onClick={() => onToggle(name)}
+                    onClick={() => onToggle(name, group)}
                     /* The Chinese name is the label; the tag it adds is the supplement. */
                     title={tag.cn ? tag.en : undefined}
                   >

@@ -16,69 +16,63 @@ export interface TagCategory {
   label: string;
   /** `null` renders as the neutral surface chip. */
   hue: AccentHue | null;
+  /** Stable position in the detail list. Individual ratings occupy the first seven buckets. */
+  order: number;
 }
 
 const CATEGORIES: Record<string, TagCategory> = {
-  artist: { label: '艺术家', hue: 'blue' },
-  oc: { label: 'OC', hue: 'indigo' },
-  character: { label: '角色', hue: 'purple' },
-  species: { label: '种族', hue: 'green' },
-  rating: { label: '分级', hue: 'red' },
-  origin: { label: '来源', hue: 'teal' },
-  'content-official': { label: '官方内容', hue: 'yellow' },
-  'content-fanmade': { label: '同人内容', hue: 'orange' },
-  general: { label: '常规', hue: null },
-  error: { label: '错误', hue: null },
+  rating: { label: '分级', hue: 'red', order: 7 },
+  artist: { label: '艺术家', hue: 'blue', order: 8 },
+  oc: { label: 'OC', hue: 'indigo', order: 9 },
+  character: { label: '角色', hue: 'purple', order: 10 },
+  species: { label: '种族', hue: 'green', order: 11 },
+  origin: { label: '来源', hue: 'teal', order: 12 },
+  'content-official': { label: '官方内容', hue: 'yellow', order: 13 },
+  'content-fanmade': { label: '同人内容', hue: 'orange', order: 14 },
+  error: { label: '错误', hue: 'red', order: 15 },
+  general: { label: '常规', hue: null, order: 16 },
 };
 
-const NEUTRAL: TagCategory = { label: '其他', hue: null };
+const NEUTRAL: TagCategory = { ...CATEGORIES.general, label: '其他' };
 
-/** Per-rating hues so safe/suggestive/questionable/explicit and dark-content tags read at a glance. */
-const RATING_TAG_HUES: Record<string, AccentHue> = {
-  safe: 'green',
-  suggestive: 'yellow',
-  questionable: 'orange',
-  explicit: 'red',
-  'semi-grimdark': 'indigo',
-  grimdark: 'purple',
-  grotesque: 'red',
+/** Ratings have their own progression within the category. */
+const RATINGS: Record<string, { rank: number; hue: AccentHue }> = {
+  safe: { rank: 0, hue: 'green' },
+  suggestive: { rank: 1, hue: 'yellow' },
+  questionable: { rank: 2, hue: 'orange' },
+  explicit: { rank: 3, hue: 'red' },
+  'semi-grimdark': { rank: 4, hue: 'indigo' },
+  grimdark: { rank: 5, hue: 'purple' },
+  grotesque: { rank: 6, hue: 'red' },
 };
 
-const RATING_TAG_RANK: Record<string, number> = {
-  safe: 0,
-  suggestive: 1,
-  questionable: 2,
-  explicit: 3,
-  'semi-grimdark': 4,
-  grimdark: 5,
-  grotesque: 6,
-};
-
-/** Sort rank for content-rating tags (0..6), or -1 for non-rating tags. */
-export function ratingTagRank(tag: string): number {
-  return RATING_TAG_RANK[tag.toLowerCase()] ?? -1;
+function categoryOf(name: string | undefined | null): TagCategory | undefined {
+  if (typeof name !== 'string') return undefined;
+  const key = name.trim().toLowerCase().replace(/_/g, '-');
+  return Object.hasOwn(CATEGORIES, key) ? CATEGORIES[key] : undefined;
 }
 
-/** Chip container/ink classes for a specific rating tag, or `undefined` if not a rating tag. */
-export function ratingTagChip(tag: string): string | undefined {
-  const hue = RATING_TAG_HUES[tag.toLowerCase()];
+/** The glossary looks up bare names, so an explicit namespace wins over a namesake’s category. */
+export function tagCategory(name: string | undefined | null, tag = ''): TagCategory {
+  const key = tag.toLowerCase();
+  if (Object.hasOwn(RATINGS, key)) {
+    const { hue, rank } = RATINGS[key];
+    return { label: CATEGORIES.rating.label, hue, order: rank };
+  }
+  const colon = tag.indexOf(':');
+  const namespace = colon > 0 ? categoryOf(tag.slice(0, colon)) : undefined;
+  return namespace ?? categoryOf(name) ?? NEUTRAL;
+}
+
+/** Leave neutral tags to the host chip or badge, including its selection and ripple treatments. */
+export function tagChipColors(tag: string, category?: string | null): string | undefined {
+  const { hue } = tagCategory(category, tag);
   return hue ? `bg-accent-${hue} text-on-accent-${hue}` : undefined;
 }
 
-/** Accepts either vocabulary's spelling, plus unknown values. */
-export function tagCategory(name: string | undefined | null): TagCategory {
-  if (!name) return NEUTRAL;
-  return CATEGORIES[name] ?? CATEGORIES[name.replace(/_/g, '-')] ?? NEUTRAL;
-}
-
-/**
- * Chip classes for a category: the accent container plus its ink, or the neutral
- * surface pair. Both halves come from the same token so a call site cannot pair
- * a fill with the wrong text colour.
- */
+/** A category mark, independent of any specific tag. */
 export function tagCategoryChip(name: string | undefined | null): string {
-  const { hue } = tagCategory(name);
-  return hue ? `bg-accent-${hue} text-on-accent-${hue}` : 'bg-surface-container-high text-on-surface-variant';
+  return tagChipColors('', name) ?? 'bg-surface-container-high text-on-surface-variant';
 }
 
 /**
@@ -86,8 +80,8 @@ export function tagCategoryChip(name: string | undefined | null): string {
  * autocomplete). Uses the ink tone rather than the container: at 8px a
  * container-weight fill is invisible against the surface it sits on.
  */
-export function tagCategoryDot(name: string | undefined | null): string {
-  const { hue } = tagCategory(name);
+export function tagCategoryDot(name: string | undefined | null, tag?: string): string {
+  const { hue } = tagCategory(name, tag);
   return hue ? `bg-on-accent-${hue}` : 'bg-outline';
 }
 

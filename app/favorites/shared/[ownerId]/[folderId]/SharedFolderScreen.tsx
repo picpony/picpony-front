@@ -60,7 +60,7 @@ export default function SharedFolderScreen({ ownerId, folderId }: { ownerId: num
   const username = read.data?.username ?? null;
   const own = Number(user?.id) === ownerId;
   const route = sharedFolderHref(ownerId, folderId);
-  const [page, setPage] = useAddressPage(route, false);
+  const { page, setPage, turnPage } = useAddressPage(route, false);
   const listed = folderId === 0 || !publicList.data || publicList.data.some((folder) => folder.id === folderId);
   const ids = listed ? read.data?.ids : undefined;
   const state = useFavePage({ ids, page, setPage, listKey: `fave-shared:${ownerId}:${folderId}` });
@@ -188,7 +188,7 @@ export default function SharedFolderScreen({ ownerId, folderId }: { ownerId: num
           <FaveGridView
             state={state}
             page={page}
-            setPage={setPage}
+            setPage={turnPage}
             listKey={`fave-shared:${ownerId}:${folderId}`}
             failureTitle="收藏夹加载失败"
             seedCover={entry ? readFolderSeedCover(route, entry.latestImageId) : undefined}

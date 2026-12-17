@@ -10,7 +10,7 @@ import { clearImageSequence } from '@/lib/imageSequence';
 import { favoritesHref, settled } from '@/lib/favorites';
 import { useBackOrParent } from '@/lib/backNavigation';
 import { readToken, useEscapeBack, useSession } from '@/lib/hooks';
-import { useScreenStateFor } from '@/lib/screenState';
+import { useScreenPage } from '@/lib/screenState';
 import { useSyncedSetting } from '@/lib/settingsSync';
 import { useFieldErrors } from '@/lib/useFieldErrors';
 import { validateRequired } from '@/lib/validation';
@@ -125,7 +125,7 @@ function SharedSpace({ token, ownerId, pageBack }: { token: string; ownerId: num
   const [concealedAnswer, setConcealedAnswer] = useState<SharedPrivacyAnswer | null>(null);
   const answer = read.error || read.data === concealedAnswer ? undefined : read.data;
   const images = answer?.state === 'open' ? answer.images : null;
-  const [page, setPage] = useScreenStateFor('favorites:shared-privacy', ownerId, 1);
+  const { page, setPage, turnPage } = useScreenPage('favorites:shared-privacy', ownerId);
   const listKey = `fave-shared-privacy:${token}:${ownerId}`;
   const rules = useDeviceRules();
   const allowed = useMemo(
@@ -260,7 +260,7 @@ function SharedSpace({ token, ownerId, pageBack }: { token: string; ownerId: num
           <FaveGridView
             state={state}
             page={page}
-            setPage={setPage}
+            setPage={turnPage}
             listKey={listKey}
             failureTitle="隐私空间加载失败"
             empty={<EmptyState size="pane" icon={<MdLock size={ICON.display} />} title="暂无图片" />}

@@ -21,6 +21,7 @@ import { apiErrorMessage } from '@/lib/api/errors';
 import { blockGroups, shareableGroups, tagGroups } from '@/lib/resources';
 import { readToken, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
+import { tagChipColors } from '@/lib/tagCategories';
 import type { ForumPost } from '@/lib/types/forum';
 
 /** How many of a group's tags a card names before 「+N」. */
@@ -66,7 +67,7 @@ function TagList({ label, tags }: { label?: string; tags: string[] }) {
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       {label && <span className="me-0.5 text-label-m text-on-surface-variant">{label}</span>}
       {shown.map((tag) => (
-        <Badge key={tag} title={tag}>
+        <Badge key={tag} title={tag} colors={tagChipColors(tag)}>
           {tag}
         </Badge>
       ))}

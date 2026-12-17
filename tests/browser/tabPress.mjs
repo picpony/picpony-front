@@ -35,9 +35,10 @@ const STATE = `(() => {
     const flagged = panes.filter((p) => ['leaving', 'entering', 'done'].some((f) => p.hasAttribute('data-tab-pane-' + f))).map((p) => p.dataset.tabPane);
     const moved = panes.filter((p) => getComputedStyle(p).transform !== 'none' || p.style.clipPath).map((p) => p.dataset.tabPane);
     const edged = !!(panel.style.maskImage || panel.style.marginLeft || panel.style.paddingLeft);
+    const capped = Boolean(panel.style.maxHeight || panel.parentElement.style.maxHeight);
     const ids = new Set(panes.map((p) => p.id));
     const selected = [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].find((t) => ids.has(t.getAttribute('aria-controls')));
-    return { shown, flagged, moved, edged, selected: selected ? selected.dataset.tab : null, hidden: panel.closest('[data-tab-pane]') && !panel.closest('[data-tab-pane]').checkVisibility?.() };
+    return { shown, flagged, moved, edged, capped, selected: selected ? selected.dataset.tab : null, hidden: panel.closest('[data-tab-pane]') && !panel.closest('[data-tab-pane]').checkVisibility?.() };
   });
   return {
     panels,
@@ -66,6 +67,21 @@ const MID_RUN = `new Promise((resolve) => {
   };
   look();
 })`;
+
+/* Read both the layout range and the painted edge: opacity alone can hide a jump. */
+const PAGE_END = `(() => {
+  const main = document.querySelector('main.app-scroller');
+  const footer = main.querySelector('[data-page-content] > footer.site-footer');
+  const style = getComputedStyle(footer);
+  return {
+    height: main.scrollHeight, view: main.clientHeight,
+    scroll: main.scrollTop, held: footer.hasAttribute('data-page-held'),
+    top: footer.getBoundingClientRect().top,
+    bottom: footer.getBoundingClientRect().bottom - main.getBoundingClientRect().bottom,
+    shown: style.visibility === 'visible' && +style.opacity === 1,
+    primed: !!main.querySelector('[data-tab-primed]'),
+  };
+})()`;
 
 const playingPanel = (button) => `new Promise((resolve) => {
   const until = performance.now() + 2000;
@@ -144,6 +160,7 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
             if (panel.flagged.length) problems.push(`motion flags left on ${panel.flagged.join(', ')}`);
             if (panel.moved.length) problems.push(`transform or clip left on ${panel.moved.join(', ')}`);
             if (panel.edged) problems.push("the window's widened box or mask left on the panel");
+            if (panel.capped) problems.push('a primed height cap survived settlement');
             if (panel.selected !== null && panel.shown[0] !== panel.selected)
               problems.push(`shows ${panel.shown[0]} under selected ${panel.selected}`);
           }
@@ -400,6 +417,7 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
       const midRun = async (selector, label, name) => {
         const box = await boxOf(selector, label);
         if (!box) throw new Error(`no visible tab ${label}`);
+        const before = await evaluate(PAGE_END);
         await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
         await send('Input.dispatchMouseEvent', {
           type: 'mousePressed',
@@ -409,6 +427,7 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
           clickCount: 1,
         });
         await sleep(90);
+        const held = await evaluate(PAGE_END);
         const running = evaluate(MID_RUN);
         await send('Input.dispatchMouseEvent', {
           type: 'mouseReleased',
@@ -419,6 +438,9 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
         });
         const run = await running;
         const problems = [];
+        if (!held.primed || held.height !== before.height || held.top !== before.top || !held.shown) {
+          problems.push(`press changed the page end: ${JSON.stringify({ before, held })}`);
+        }
         if (!run) problems.push('no run');
         else {
           if (!run.mask) problems.push('the panel is not masked');
@@ -449,6 +471,38 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
         url: '/policy?tab=agreement',
       });
 
+      // Model a late read on a scrolled page. A concealed pane must not prolong the hold.
+      const reload = await evaluate(`(async () => {
+        const main = document.querySelector('main.app-scroller');
+        const active = main.querySelector('[data-tab-pane-active]');
+        const inactive = main.querySelector('[data-tab-pane]:not([data-tab-pane-active])');
+        const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        main.scrollTop = 400;
+        await frame();
+        const start = ${PAGE_END};
+        inactive.setAttribute('data-page-loading', '');
+        active.setAttribute('data-page-loading', '');
+        active.style.display = 'none';
+        await frame();
+        const pending = ${PAGE_END};
+        active.style.display = '';
+        active.removeAttribute('data-page-loading');
+        await frame();
+        const end = ${PAGE_END};
+        inactive.removeAttribute('data-page-loading');
+        return { start, pending, end, floor: active.closest('[data-page-content]').style.minHeight };
+      })()`);
+      if (
+        reload.start.scroll <= 0 ||
+        !reload.pending.held ||
+        reload.end.held ||
+        reload.floor ||
+        [reload.pending, reload.end].some((s) => s.scroll !== reload.start.scroll || s.height !== reload.start.height)
+      ) {
+        failures.push('placeholder changed the scroll range or kept a stale hold');
+        console.error('FAIL  page reload', reload);
+      }
+
       // On desktop the docked drawer replaces the pill. Exercise it with the drawer hidden,
       // rather than sending a mouse click through an inert control to a gallery card.
       await evaluate(
@@ -468,6 +522,63 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
       });
       await mouse(VIEWS, '全部');
       check('wide: the gallery views back to 全部', await settle(), { selected: 'home-feed', url: '/' });
+
+      // Warm both short inbox panes. A switch inside the spare space must not blink the footer.
+      await send('Page.navigate', { url: `${origin}/messages` });
+      await sleep(2500);
+      await mouse(TAB, '系统');
+      check('short inbox pane', await settle(), { selected: 'notification' });
+      const before = await evaluate(PAGE_END);
+      const frames = await evaluate(`new Promise((resolve) => {
+        const frames = [];
+        document.querySelector('[role=tab][data-tab=announcement]').click();
+        const sample = () => {
+          frames.push(${PAGE_END});
+          if (frames.length < 120 && (document.querySelector('[data-tab-pane-leaving]') || frames.length < 3)) {
+            requestAnimationFrame(sample);
+          } else resolve(frames);
+        };
+        requestAnimationFrame(sample);
+      })`);
+      check('short inbox return', await settle(), { selected: 'announcement' });
+      if (
+        before.height !== before.view ||
+        Math.abs(before.bottom) > 1 ||
+        frames.some((f) => !f.shown || f.top !== before.top || f.height !== before.height)
+      ) {
+        failures.push('short pane switch displaced or hid the footer');
+        console.error('FAIL  short pane footer', before, frames);
+      }
+
+      // Model a bounded console whose list motion is off. A taller visited pane must stay
+      // out of the scroll range until release, even without a FollowHeight animation.
+      const bounded = await evaluate(`(async () => {
+        const pane = document.querySelector('[data-tab-pane=notification]');
+        pane.closest('[data-tab-panel]').parentElement.setAttribute('data-tab-window', '');
+        pane.appendChild(document.createElement('div')).style.height = '1600px';
+        const tab = document.querySelector('[role=tab][data-tab=notification]');
+        const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await frame();
+        const start = ${PAGE_END};
+        const press = { pointerId: 7, pointerType: 'touch', isPrimary: true, bubbles: true };
+        tab.dispatchEvent(new PointerEvent('pointerdown', press));
+        await frame();
+        const held = ${PAGE_END};
+        tab.dispatchEvent(new PointerEvent('pointercancel', press));
+        await frame();
+        return { start, held, end: ${PAGE_END} };
+      })()`);
+      if (
+        !bounded.held.primed ||
+        bounded.held.height !== bounded.start.height ||
+        bounded.held.top !== bounded.start.top ||
+        bounded.end.primed ||
+        bounded.end.height !== bounded.start.height
+      ) {
+        failures.push('bounded press moved the footer or left a height cap');
+        console.error('FAIL  bounded press', bounded);
+      }
+      check('cancelled bounded press', await evaluate(STATE), { selected: 'announcement' });
 
       if (failures.length) {
         console.error(`\n${failures.length} failure(s)`);

@@ -23,7 +23,7 @@ import { createPagedSequence } from '@/lib/imageSequence';
 import { useListReveal } from '@/lib/listReveal';
 import { SKIP, useResource } from '@/lib/resource';
 import { tagGallery, tagSubscriptions, useBrowsingFingerprint } from '@/lib/resources';
-import { useScreenStateFor } from '@/lib/screenState';
+import { useScreenPage, useScreenStateFor } from '@/lib/screenState';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import { cn } from '@/lib/utils';
 import { findSubscription, markSubscriptionSeen } from './actions';
@@ -74,7 +74,7 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
   }, [token, pending, setArrived]);
 
   const fp = useBrowsingFingerprint();
-  const [page, setPage] = useScreenStateFor('subscription:page', `${scope}\n${contentFilter}`, 1);
+  const { page, setPage, turnPage } = useScreenPage('subscription:page', `${scope}\n${contentFilter}`);
   const read = useResource(tagGallery, ready && tag ? { tag, page, perPage: PER_PAGE, contentFilter, fp } : SKIP, {
     keepPrevious: `${scope}\n${contentFilter}\n${fp}`,
   });
@@ -162,7 +162,7 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
           size="pane"
           title="此页暂无图片"
           action={
-            <Button variant="tonal" onClick={() => setPage(1)}>
+            <Button variant="tonal" onClick={() => turnPage(1)}>
               回到第一页
             </Button>
           }
@@ -204,7 +204,7 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
           <Pagination
             currentPage={page}
             totalPages={totalPages}
-            onPageChange={setPage}
+            onPageChange={turnPage}
             onPrefetchPage={(next) => tagGallery.prefetch({ tag, page: next, perPage: PER_PAGE, contentFilter, fp })}
             disabled={read.isLoading}
           />

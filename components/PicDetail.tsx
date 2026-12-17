@@ -88,7 +88,7 @@ import { isImeEvent } from '@/lib/ime';
 import { useMounted, useOverlayLayer } from '@/lib/overlay';
 import { translateSwitch } from '@/lib/resources';
 import { useSyncedSetting } from '@/lib/settingsSync';
-import { rememberTagTranslations } from '@/lib/tagTranslations';
+import { rememberTagGlossary } from '@/lib/tagTranslations';
 import { useImageTranslation } from '@/lib/translation';
 import type { DetailSeed } from '@/lib/types/image';
 import { cn, runWhenIdle } from '@/lib/utils';
@@ -576,12 +576,11 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     }).catch(() => {});
   }, [record, session.token]);
 
-  /* The server's glossary names go into the browser's cache, so the next picture that shares
-     tags with this one starts with them. */
-  const seedTranslations = pageSeed?.translations ?? null;
+  /* Reuse the direct page's glossary names and categories on the next picture. */
+  const seedGlossary = pageSeed?.glossary ?? null;
   useEffect(() => {
-    if (seedTranslations) rememberTagTranslations(seedTranslations);
-  }, [seedTranslations]);
+    if (seedGlossary) rememberTagGlossary(seedGlossary);
+  }, [seedGlossary]);
 
   // ---- The record, and the body under the picture ----
   /* The read starts (or joins the one a hover started) on the first render; a failure lands in
@@ -1427,7 +1426,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                     offline={offline}
                     deferredBodyReady={deferredBodyReady}
                     presentation={presentation}
-                    seedTranslations={seedTranslations}
+                    seedGlossary={seedGlossary}
                     scrollerRef={presentation === 'overlay' ? overlayScrollerRef : null}
                     targetCommentId={activeTargetCommentId}
                     isStepping={isStepping}

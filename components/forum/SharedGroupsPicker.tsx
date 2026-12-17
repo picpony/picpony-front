@@ -13,6 +13,7 @@ import type { SharedBlockGroup, SharedTagGroup, ShareableBlockGroup, ShareableTa
 import { useResource, SKIP } from '@/lib/resource';
 import { shareableGroups } from '@/lib/resources';
 import { ICON } from '@/lib/icons';
+import { tagChipColors } from '@/lib/tagCategories';
 
 /** How many of a group's tags its row names. */
 const TAG_PREVIEW = 4;
@@ -223,7 +224,7 @@ const SharedGroupsPicker = forwardRef<HTMLFieldSetElement, SharedGroupsPickerPro
                       </p>
                       <p className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
                         {option.tags.slice(0, TAG_PREVIEW).map((tag) => (
-                          <Badge key={tag} title={tag} className="max-w-40">
+                          <Badge key={tag} title={tag} colors={tagChipColors(tag)} className="max-w-40">
                             {tag}
                           </Badge>
                         ))}

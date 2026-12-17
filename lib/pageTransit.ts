@@ -25,8 +25,8 @@ export function routeTransitActive(element: HTMLElement): boolean {
  */
 
 /**
- * Holds the footer aside during a tab switch, while the panes above it change
- * their final height. At settle it returns on the 166ms DefaultEffects opacity
+ * Holds the footer aside only when a playing switch can change its position.
+ * At settle it returns on the page category’s DefaultEffects opacity
  * response in globals.css. Route changes carry the footer inside the whole page
  * instead, so they do not use this hold. Reference-counted: two tab moves can be
  * armed in the same tick, and the first to settle must not un-flag the other.

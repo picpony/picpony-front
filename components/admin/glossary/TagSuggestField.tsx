@@ -114,7 +114,7 @@ export default function TagSuggestField({
         {options.map((tag, index) => (
           <div key={tag.name} {...box.getOptionProps(index)} className={cn(ROW.className, box.optionClassName(index))}>
             <span className="grid size-6 shrink-0 place-items-center" aria-hidden="true">
-              <span className={cn('size-2.5 rounded-full', tagCategoryDot(tag.category))} />
+              <span className={cn('size-2.5 rounded-full', tagCategoryDot(tag.category, tag.name))} />
             </span>
             <span className="min-w-0 flex-1 truncate font-mono text-label-l text-on-surface">{tag.name}</span>
             <span className="shrink-0 text-label-m tabular-nums text-on-surface-variant">

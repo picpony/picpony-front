@@ -33,6 +33,10 @@ Use HCT for M3 tonal palettes. The categorical `accent-*` scale remains in OKLCH
 
 `bun run colors` checks derivation, contrast and generated output. `bun run colors:write` installs it. Do not maintain a second hex table in documentation or hand-edit generated files.
 
+## Tag categories
+
+Use [tagCategories](../../lib/tagCategories.ts) for the paired `accent-*` chip and badge colours and the matching suggestion dots. Resolve the original tag, never its translated label. Ratings and explicit namespaces take precedence over a dictionary match on the bare name. General and unknown tags keep the neutral surface. A selected filter chip uses the checked `chip-selected` pair instead of its resting category colour.
+
 ## Built-in themes and harmony
 
 The palette axis contains twelve static built-ins (ten permanent character themes plus the seasonal limited-edition `christmas` / `圣诞夜` and `newyear` / `新年` themes), the dynamic time-of-day `sky` (`天空`) palette, and `custom`. `data-palette-hues="mono"` selects monochrome harmony; its absence selects multi-hue harmony.
@@ -204,7 +208,7 @@ Arrow keys choose a palette, Home/End choose endpoints. Guard rapid changes agai
 
 Dialog rows step to `surface-container-highest`, and filled `DropZone` uses `surface="dialog"` to step to `surface-container-highest` inside dialogs. When a dialog row hosts filled `surface-container-highest` controls (such as `SettingsRow surface="dialog"`), the row steps down to `surface-container` instead so its controls keep a distinct edge. Quote surfaces follow their host; see [rich text](typography-and-copy.md#colour-media-and-links). Elevation levels are owned by [Surfaces](surfaces.md#elevation).
 
-On photographs use `on-media`, `on-media-variant`, `media-outline` and `media-plate`; surface roles do not guarantee contrast there.
+On photographs use `on-media`, `on-media-variant`, `media-outline` and `media-plate`; surface roles do not guarantee contrast there. The featured caption uses `--md-sys-featured-scrim` across the full image width.
 
 Use `ProgressBar` for a 4 dp determinate track and translated rounded fill. The omitted active-track gap and end stop are deliberate refinements; the Slider keeps its own stop. A low-contrast empty track is not fixed by adding a detached end dot.
 

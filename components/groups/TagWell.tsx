@@ -4,6 +4,7 @@ import { useId, type ReactNode } from 'react';
 import Chip from '@/components/Chip';
 import EmptyState from '@/components/EmptyState';
 import SectionHeading from '@/components/SectionHeading';
+import { tagChipColors } from '@/lib/tagCategories';
 import { cn } from '@/lib/utils';
 
 interface TagWellProps {
@@ -11,6 +12,7 @@ interface TagWellProps {
   /** A glyph before the title, at the dense size. */
   icon?: ReactNode;
   tags: readonly string[];
+  categories: Record<string, string>;
   /** The list's cap, shown as `n / max`; without one the heading shows the count alone. */
   max?: number;
   onRemove: (tag: string) => void;
@@ -41,6 +43,7 @@ export default function TagWell({
   title,
   icon,
   tags,
+  categories,
   max,
   onRemove,
   empty,
@@ -78,7 +81,13 @@ export default function TagWell({
         ) : (
           tags.map((tag) => (
             <span role="listitem" key={tag} className="flex max-w-full">
-              <Chip variant="input" onRemove={() => onRemove(tag)} disabled={disabled} title={tag}>
+              <Chip
+                variant="input"
+                colors={tagChipColors(tag, categories[tag])}
+                onRemove={() => onRemove(tag)}
+                disabled={disabled}
+                title={tag}
+              >
                 {tag}
               </Chip>
             </span>

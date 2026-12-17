@@ -273,8 +273,8 @@ interface PageLoadingIndicatorProps extends Omit<HTMLAttributes<HTMLDivElement>,
 const HAS_MIN_H = /(?:^|\s)min-h-\S+/;
 
 const PAGE_LOADING_SIZE: Record<'page' | 'pane' | 'inline', { pad: string; floor: string }> = {
-  page: { pad: 'py-8', floor: 'min-h-[50dvh]' },
-  pane: { pad: 'py-8', floor: 'min-h-[32dvh]' },
+  page: { pad: 'py-8', floor: 'min-h-status-page' },
+  pane: { pad: 'py-8', floor: 'min-h-status-pane' },
   inline: { pad: 'py-6', floor: '' },
 };
 

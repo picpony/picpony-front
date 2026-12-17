@@ -1,7 +1,7 @@
 import { DERPIBOORU_API_BASE } from '@/lib/constants';
 import type { DetailSeed, PonyImage } from '@/lib/types/image';
 import { createServerMemo } from '@/lib/serverMemo';
-import { tagTranslationKey } from '@/lib/tagTranslations';
+import { tagTranslationKey, type TagGlossary } from '@/lib/tagTranslations';
 import { upstreamOrigin } from '@/lib/upstream.server';
 
 /**
@@ -110,9 +110,9 @@ function trimRecord(image: PonyImage): PonyImage {
   return row as unknown as PonyImage;
 }
 
-async function readTranslations(tags: string[], deadline: number): Promise<Record<string, string | null> | null> {
+async function readGlossary(tags: string[], deadline: number): Promise<TagGlossary | null> {
   const keys = [...new Set(tags.map(tagTranslationKey).filter(Boolean))].slice(0, 500);
-  if (keys.length === 0) return {};
+  if (keys.length === 0) return { translations: {}, categories: {} };
   const budget = Math.min(TRANSLATION_BUDGET_MS, deadline - Date.now());
   if (budget <= 50) return null;
   try {
@@ -128,8 +128,13 @@ async function readTranslations(tags: string[], deadline: number): Promise<Recor
       return null;
     }
     /* An untranslated tag is absent from `translations` (`dictionary::translations`). */
-    const { translations } = (await res.json()) as { translations: Record<string, string> };
-    return Object.fromEntries(keys.map((key) => [key, translations[key] || null]));
+    const { translations, categories } = (await res.json()) as TagGlossary;
+    return {
+      translations: Object.fromEntries(
+        keys.map((key) => [key, typeof translations[key] === 'string' ? translations[key] : null]),
+      ),
+      categories: categories ?? {},
+    };
   } catch {
     return null;
   }
@@ -151,7 +156,7 @@ const read = createServerMemo<[number], DetailSeed>({
       });
       if (res.status === 404) {
         void res.body?.cancel().catch(() => {});
-        return { id, image: null, translations: null, generatedAt: Date.now() };
+        return { id, image: null, glossary: null, generatedAt: Date.now() };
       }
       if (!res.ok) {
         if (res.status === 429 || res.status >= 500) backoffUntil = Date.now() + backoffFrom(res);
@@ -162,8 +167,8 @@ const read = createServerMemo<[number], DetailSeed>({
       const image = body?.image as PonyImage | undefined;
       if (!image || typeof image !== 'object' || image.id !== id) return null;
       const tags = Array.isArray(image.tags) ? image.tags.filter((tag): tag is string => typeof tag === 'string') : [];
-      const translations = await readTranslations(tags, deadline);
-      return { id, image: trimRecord(image), translations, generatedAt: Date.now() };
+      const glossary = await readGlossary(tags, deadline);
+      return { id, image: trimRecord(image), glossary, generatedAt: Date.now() };
     } catch {
       /* A timeout, an offline upstream, an HTML error page: no seed, and the page reads the
          record in the browser as it always could. Not logged — it would log on every miss. */

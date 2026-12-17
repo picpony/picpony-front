@@ -8,7 +8,7 @@ import { Input } from '@/components/Input';
 import Modal from '@/components/Modal';
 import Radio from '@/components/Radio';
 import PendingTagsPicker from '@/components/groups/PendingTagsPicker';
-import TagComboField, { type TagComboFieldHandle } from '@/components/groups/TagComboField';
+import TagComboField, { type TagComboFieldHandle, usePickedTagCategories } from '@/components/groups/TagComboField';
 import TagWell from '@/components/groups/TagWell';
 import { MAX_GROUP_NAME, MAX_TAGS_PER_LIST, type BlockGroup, type BlockGroupInput } from '@/lib/api/blockGroups';
 import { ICON } from '@/lib/icons';
@@ -55,6 +55,7 @@ export default function BlockGroupEditor({ isOpen, initial, saving, onSave, onCl
   const [target, setTarget] = useState<ListKind>('hide');
   const [errors, setErrors] = useState<{ name?: string; tags?: string }>({});
   const tagField = useRef<TagComboFieldHandle>(null);
+  const picked = usePickedTagCategories();
 
   /* A new draft (another group, or a fresh one) resets the form — during render, the documented
      pattern for state that follows a prop. */
@@ -203,6 +204,7 @@ export default function BlockGroupEditor({ isOpen, initial, saving, onSave, onCl
         </fieldset>
         <TagComboField
           ref={tagField}
+          onPickCategory={picked.remember}
           label="添加标签"
           placeholder="搜索或输入标签，回车添加"
           chosen={chosen}
@@ -215,6 +217,7 @@ export default function BlockGroupEditor({ isOpen, initial, saving, onSave, onCl
           title="隐藏标签"
           icon={<MdBlock size={ICON.dense} />}
           tags={draft.hidden}
+          categories={picked.categories}
           max={MAX_TAGS_PER_LIST}
           onRemove={(tag) => remove('hide', tag)}
           empty="暂无隐藏标签"
@@ -224,6 +227,7 @@ export default function BlockGroupEditor({ isOpen, initial, saving, onSave, onCl
           title="遮挡标签"
           icon={<MdVisibilityOff size={ICON.dense} />}
           tags={draft.spoilered}
+          categories={picked.categories}
           max={MAX_TAGS_PER_LIST}
           onRemove={(tag) => remove('spoiler', tag)}
           empty="暂无遮挡标签"

@@ -24,11 +24,12 @@ await withNextFixtureServer({ label: 'net:scroll', readyPath: '/policy' }, async
 
     const cardCount = `document.querySelectorAll('[data-image-hero-role="thumbnail"]').length`;
     const scroller = `document.querySelector('.app-scroller')`;
+    const banner = `document.querySelector('[data-sidebar-banner]')`;
 
     const before = await cdp.evaluate(`(() => {
       const s = ${scroller};
       s.scrollTop = 1200;
-      return { cards: ${cardCount}, height: s.scrollHeight, top: s.scrollTop };
+      return { cards: ${cardCount}, height: s.scrollHeight, top: s.scrollTop, banner: !!${banner} };
     })()`);
     console.log(`before  cards ${before.cards}  scrollHeight ${before.height}  scrollTop ${before.top}`);
 
@@ -64,6 +65,40 @@ await withNextFixtureServer({ label: 'net:scroll', readyPath: '/policy' }, async
     if (after.cards === 0) {
       console.error('\nFAIL: no cards after the turn');
       failed = true;
+    }
+    const landing = () =>
+      cdp.evaluate(`(() => {
+      const s = ${scroller};
+      const grid = document.querySelector('[data-tab-pane-active] > [data-pagination-anchor]');
+      const inset = grid.getBoundingClientRect().top - s.getBoundingClientRect().top;
+      return {
+        page: new URLSearchParams(location.search).get('page') ?? '1',
+        banner: !!${banner},
+        inset: inset - (parseFloat(getComputedStyle(s).scrollPaddingTop) || 0),
+      };
+    })()`);
+    const second = await landing();
+    await cdp.evaluate(`(() => {
+      ${scroller}.scrollTop = 1200;
+      document.querySelector('[data-tab-pane=home-feed] button[aria-label="上一页"]').click();
+      return true;
+    })()`);
+    await sleep(2500);
+    const first = await landing();
+    for (const [page, result] of [
+      [2, second],
+      [1, first],
+    ]) {
+      console.log(`page ${page}: banner ${result.banner}, grid inset ${result.inset}px`);
+      if (
+        !before.banner ||
+        result.page !== String(page) ||
+        result.banner !== (page === 1) ||
+        Math.abs(result.inset - 8) > 1
+      ) {
+        console.error(`\nFAIL: expected the banner only on page 1 and an 8px grid inset on page ${page}`);
+        failed = true;
+      }
     }
     console.log(failed ? '' : '\nthe grid never emptied; the scroller kept its height');
   });

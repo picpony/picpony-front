@@ -176,6 +176,12 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
       '@/lib/hooks': { useEscapeBack: () => {} },
       '@/lib/backNavigation': { canGoBackInApp: () => false, useBackOrParent: () => () => {} },
       '@/lib/appScroller': { getAppScroller: () => null },
+      '@/lib/pageHistory': {
+        pageEntryKey: () => undefined,
+        pushListEntry: (href) => windowMock.history.pushState(null, '', href),
+        pushPageEntry: (href) => windowMock.history.pushState(null, '', href),
+        replaceListUrl: (href) => windowMock.history.replaceState(null, '', href),
+      },
       '@/lib/scrollTo': { scrollAppToElement: () => {} },
       '@/lib/hero/runtime': {
         isImageHeroTransitionRunning: () => false,
@@ -274,8 +280,16 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   assert.equal(lastWrite().mode, 'replace', 'a sort refines the search on screen (C1)');
   assert.equal(lastWrite().params.get('sort'), 'score');
   byType(renderSearch(), './SearchResults:default').props.onPageChange(3);
-  assert.equal(lastWrite().mode, 'replace', 'a page turn replaces (C1)');
+  assert.equal(lastWrite().mode, 'push', 'a page turn leaves the previous results in history');
+  assert.equal(lastWrite().params.get('q'), 'rarity');
+  assert.equal(lastWrite().params.get('sort'), 'score');
   assert.equal(lastWrite().params.get('page'), '3');
+  const turns = historyWrites.length;
+  byType(renderSearch(), './SearchResults:default').props.onPageChange(3);
+  assert.equal(historyWrites.length, turns, 'the current page is not another entry');
+  byType(renderSearch(), './SearchResults:default').props.onPageChange(1);
+  assert.equal(lastWrite().mode, 'push');
+  assert.equal(lastWrite().params.has('page'), false);
 
   url = new URL(
     'https://example.test/search?q=pony%2C%20upvotes.gte%3A100%2C%20animated%3Atrue&sort=created_at&dir=desc',
@@ -462,7 +476,9 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
     '@/lib/icons': { ICON: { control: 18 } },
     '@/lib/overlay': { useMounted: () => true },
     '@/lib/useScrollFade': { useScrollFade: () => {} },
-    '@/components/subscriptions/useTagNames': { useTagNames: () => () => '' },
+    '@/components/subscriptions/useTagNames': {
+      useTagLabels: () => ({ nameOf: () => '', categoryOf: () => undefined }),
+    },
   });
   const unchangedTree = lineHooks.render(() =>
     SemanticLine({
@@ -684,7 +700,8 @@ test('HomeContent FeedList waits for fingerprint, resets page on filter change, 
     FeedList({
       seed: null,
       page: homePage,
-      onPageChange: onHomePageChange,
+      setPage: onHomePageChange,
+      turnPage: assert.fail,
       enabled: true,
       onRetry() {},
     });
@@ -705,7 +722,7 @@ test('HomeContent FeedList waits for fingerprint, resets page on filter change, 
   assert.deepEqual(homePageChanges, [1], 'a live filter change turns the list back to its first page');
   assert.equal(homeArgs.at(-1).page, 1);
   homeHooks.render(() =>
-    FeedList({ seed: null, page: 1, onPageChange: onHomePageChange, enabled: false, onRetry() {} }),
+    FeedList({ seed: null, page: 1, setPage: onHomePageChange, turnPage: assert.fail, enabled: false, onRetry() {} }),
   );
   assert.equal(homeArgs.at(-1), 'SKIP', 'a gallery waiting behind the forum reads nothing (R12-006)');
   homeHooks.dispose();

@@ -17,6 +17,7 @@ import { useConfirm } from '@/components/ConfirmDialog';
 import { MOTION_SPEED_SCALE, motionTier } from '@/lib/appearance';
 import * as adminApi from '@/lib/api/admin';
 import { BLOCK_FILTER_KEYS, installBlockFilters, type BlockFilterKey, type BlockFilters } from '@/lib/blockFilters';
+import { tagChipColors } from '@/lib/tagCategories';
 import SectionHeader from './SectionHeader';
 import { AdminNote } from './AdminForm';
 import { defineAdminQuery, retryError, useAdminQuery } from './queries';
@@ -275,6 +276,7 @@ export default function BlockTagsTab({ token }: AdminPanelProps) {
                         {entries.map(({ item: tag, key: entryKey, leaving }) => (
                           <li key={entryKey} data-presence-key={entryKey}>
                             <Chip
+                              colors={tagChipColors(tag.tag_name)}
                               disabled={leaving || removeMutation.pendingKeys.has(tag.id)}
                               onRemove={() => remove(key, tag)}
                               removeLabel={`从「${RULES[key].name}」中移除 ${tag.tag_name}`}

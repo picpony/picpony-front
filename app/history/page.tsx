@@ -31,7 +31,7 @@ import { ICON } from '@/lib/icons';
 import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { SKIP, useResource } from '@/lib/resource';
 import { browsingHistory } from '@/lib/resources';
-import { useScreenState } from '@/lib/screenState';
+import { usePageState, useScreenPage } from '@/lib/screenState';
 import { todayOnBeijingCalendar } from '@/lib/settingsSync';
 import { clamp, cn } from '@/lib/utils';
 import { settle } from '@/lib/settle';
@@ -226,8 +226,8 @@ function DateFilter({
 export default function HistoryPage() {
   const { token, ready } = useSession();
   /* Both survive a remount: leaving page 3 of one day for a picture lands back on it. */
-  const [page, setPage] = useScreenState('history:page', 1);
-  const [date, setDate] = useScreenState<string>('history:date', '');
+  const { page, setPage, turnPage } = useScreenPage('history:page');
+  const [date, setDate] = usePageState('history:date', '');
   const { confirm, confirmDialog } = useConfirm();
   const [clearing, setClearing] = useState(false);
   const now = useNow();
@@ -505,7 +505,7 @@ export default function HistoryPage() {
           <Pagination
             currentPage={page}
             totalPages={totalPages}
-            onPageChange={setPage}
+            onPageChange={turnPage}
             onPrefetchPage={(next) => token && browsingHistory.prefetch({ token, page: next, date: date || null })}
             className="mt-8"
           />

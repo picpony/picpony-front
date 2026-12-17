@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { flush, plain } from '../helpers/env.mjs';
-import { createTsLoader, loadTsModule } from '../helpers/vmLoader.mjs';
+import { createReactHarness, createTsLoader, loadTsModule } from '../helpers/vmLoader.mjs';
 
 const load = (file, overrides = {}, globals = {}) => loadTsModule(file, { overrides, globals, resolveImports: false });
 
@@ -214,23 +214,32 @@ function fakeBrowser(entries, index) {
     get search() {
       return new URL(list[index].url, origin).search;
     },
+    get hash() {
+      return new URL(list[index].url, origin).hash;
+    },
   };
   const history = {
+    get state() {
+      return list[index].state;
+    },
     get length() {
       return list.length;
     },
-    pushState(_state, _title, url) {
+    pushState(state, _title, url = list[index].url) {
       calls.push(['push', url]);
-      list.splice(index + 1, Infinity, { url });
+      list.splice(index + 1, Infinity, { url, state });
       index += 1;
     },
-    replaceState(_state, _title, url) {
+    replaceState(state, _title, url = list[index].url) {
       calls.push(['replace', url]);
-      list[index] = { url };
+      list[index] = { url, state };
     },
     back() {
       calls.push(['back']);
-      index -= 1;
+      this.go(-1);
+    },
+    go(delta) {
+      index += delta;
       setImmediate(() => (listeners.get('popstate') ?? []).forEach((fn) => fn()));
     },
   };
@@ -239,7 +248,7 @@ function fakeBrowser(entries, index) {
     history,
     navigation: {
       get currentEntry() {
-        return { url: new URL(list[index].url, origin).href, index };
+        return { url: new URL(list[index].url, origin).href, index, key: `entry:${index}` };
       },
       entries: () => list.map((entry, i) => ({ url: new URL(entry.url, origin).href, index: i })),
     },
@@ -276,6 +285,102 @@ function loadHomeTabs(browser) {
     jsx: false,
   })('lib/homeTabs.ts');
 }
+
+test('session pagination restores the visited page and its filters without putting private state into history', async () => {
+  const browser = fakeBrowser(['/history'], 0);
+  const { window } = browser;
+  delete window.navigation;
+  const hooks = createReactHarness();
+  const loadPage = createTsLoader({ overrides: hooks.dependencies, globals: { window } });
+  const { usePageState, useScreenPage, clearScreenState } = loadPage('lib/screenState.ts');
+  const { currentPageRun } = loadPage('lib/pageHistory.ts');
+  const render = async () => {
+    const result = hooks.render(() => {
+      const [date, setDate] = usePageState('history:date', '');
+      return { ...useScreenPage('history:page', 'private-owner'), date, setDate };
+    });
+    await hooks.effects();
+    return result;
+  };
+  const visit = async (delta) => {
+    window.history.go(delta);
+    await flush();
+    return render();
+  };
+  const first = await render();
+  first.setDate('2026-01-01');
+  (await render()).turnPage(4);
+  const fourth = await render();
+  assert.equal(fourth.page, 4);
+  fourth.turnPage(4);
+  fourth.turnPage(0);
+  assert.equal(window.history.length, 2);
+  assert.equal(browser.url(), '/history');
+  assert.doesNotMatch(JSON.stringify(window.history.state), /private-owner|2026-01-01/);
+  fourth.turnPage(2);
+  const second = await render();
+  second.setDate('2026-02-02');
+  second.setPage(1);
+  await render();
+  assert.equal(window.history.length, 3, 'internal adjustments do not push');
+  const back = await visit(-1);
+  assert.equal(back.page, 4);
+  assert.equal(back.date, '2026-01-01');
+  assert.equal(currentPageRun().depth, 1);
+  const forward = await visit(1);
+  assert.equal(forward.page, 1);
+  assert.equal(forward.date, '2026-02-02');
+  assert.equal((await visit(-2)).page, 1);
+  assert.equal(currentPageRun().depth, 0);
+  hooks.dispose();
+  clearScreenState();
+  const signedOut = await visit(1);
+  assert.equal(signedOut.page, 1);
+  assert.equal(signedOut.date, '');
+  hooks.dispose();
+});
+
+test('leaving a deleted thread skips its reply turns but never jumps to an unverified origin', () => {
+  for (const origin of ['in-app', 'cold', 'unknown']) {
+    const urls = origin === 'cold' ? ['/forum/5'] : ['/?tab=forum', '/forum/5'];
+    const browser = fakeBrowser(urls, urls.length - 1);
+    if (origin === 'unknown') delete browser.window.navigation;
+    const replaced = [];
+    const router = { back: () => browser.window.history.back(), replace: (...args) => replaced.push(args) };
+    const loadPage = createTsLoader({
+      globals: { window: browser.window },
+      overrides: { react: { useCallback: (fn) => fn }, 'next/navigation': { useRouter: () => router } },
+    });
+    const { writePageUrl } = loadPage('lib/pageHistory.ts');
+    const { useBackOrParent } = loadPage('lib/backNavigation.ts');
+    writePageUrl('/forum/5', 4, 'push');
+    writePageUrl('/forum/5', 2, 'push');
+    useBackOrParent('/?tab=forum')();
+    assert.equal(browser.url(), '/forum/5?page=4', 'ordinary Back is one turn');
+    browser.window.history.go(1);
+    useBackOrParent('/?tab=forum', { skipPageTurns: true })();
+    if (origin === 'in-app') {
+      assert.equal(browser.url(), '/?tab=forum');
+      assert.equal(replaced.length, 0);
+    } else {
+      assert.deepEqual(plain(replaced), [['/?tab=forum', { scroll: false }]]);
+    }
+  }
+});
+
+test('page URLs keep unrelated parameters, ignore background writes and correct in place', () => {
+  const { window, calls, url } = fakeBrowser(['/?view=discussed&keep=yes'], 0);
+  const { writePageUrl } = createTsLoader({ globals: { window } })('lib/pageHistory.ts');
+  writePageUrl('/', 3, 'push', { view: 'discussed' });
+  writePageUrl('/', 3, 'push');
+  writePageUrl('/favorites/folder/1', 7, 'push');
+  writePageUrl('/', 1, 'replace', { view: null });
+  assert.deepEqual(calls, [
+    ['push', '/?view=discussed&keep=yes&page=3'],
+    ['replace', '/?keep=yes'],
+  ]);
+  assert.equal(url(), '/?keep=yes');
+});
 
 test('the home pill pushes 论坛 once and goes back to 图库, never accumulating entries', async () => {
   const browser = fakeBrowser(['/settings', '/'], 1);

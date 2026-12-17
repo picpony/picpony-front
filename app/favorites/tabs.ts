@@ -8,6 +8,7 @@
  * address corrected in place.
  */
 import { isHistoryLayerState } from '@/lib/historyLayers';
+import { replaceListUrl } from '@/lib/pageHistory';
 import { hasModalLayer, subscribeScreenQuiet } from '@/lib/overlay';
 import { favoritesHref, type FavoritesTab } from '@/lib/favorites';
 
@@ -53,7 +54,7 @@ function writeQueued() {
   queued = null;
   if (!here || !tab) return;
   const href = favoritesHref(tab);
-  if (href !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(null, '', href);
+  if (href !== `${window.location.pathname}${window.location.search}`) replaceListUrl(href);
 }
 
 /** A screen's waiting write goes with it. */

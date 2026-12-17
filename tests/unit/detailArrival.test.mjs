@@ -4,11 +4,12 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
-import { REPO_ROOT, plain, readRepoFile } from '../helpers/env.mjs';
+import { REPO_ROOT, deferred, flush, plain, readRepoFile } from '../helpers/env.mjs';
 import { createReactHarness, findAllElements, findElement, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('detailArrival');
 
+const tagCategories = await import('@/lib/tagCategories.ts');
 const hostRequire = createRequire(import.meta.url);
 const load = (file, overrides = {}, globals = {}) => loadTsModule(file, { overrides, globals, resolveImports: false });
 
@@ -100,17 +101,144 @@ function loadTagListWithHarness(jsxRuntime, hooks = createReactHarness()) {
       '@/components/Tooltip': { useTooltip: () => ({ anchorRef: { current: null }, anchorProps: {}, tooltip: null }) },
       '@/lib/format': { formatCount: (n) => String(n) },
       '@/lib/hero/runtime': { getImageHeroNavigation: () => null },
-      '@/lib/tagCategories': {
-        ratingTagChip: () => undefined,
-        ratingTagRank: () => -1,
-        tagCategoryChip: () => 'cat',
-      },
+      '@/lib/tagCategories': tagCategories,
       '@/lib/tagTranslations': { tagTranslationKey: (t) => t },
     },
     { window: { setTimeout: () => 1, clearTimeout() {} } },
   );
   return { ...mod, hooks };
 }
+
+test('tag order uses the entire picture, with stable groups and explicit namespaces before glossary matches', () => {
+  const { groupTags, visibleTagsOf } = loadTagListWithHarness(createReactHarness().jsxRuntime);
+  const general = Array.from({ length: 30 }, (_, i) => `ordinary ${i}`);
+  const tags = [
+    ...general,
+    'artist:rainbow',
+    'oc:safe',
+    'suggestion:skip',
+    'spoiler:skip',
+    'grimdark',
+    'content_fanmade:story',
+    'official',
+    'origin:show',
+    'pony',
+    'species:griffon',
+    'fluttershy',
+    'safe',
+    'character:rainbow',
+    'unknown',
+  ];
+  const groups = groupTags(Object.freeze(tags), {
+    rainbow: 'species',
+    pony: 'species',
+    fluttershy: 'character',
+    official: 'content_official',
+    unknown: 'undefined-category',
+  });
+  const first = ['safe', 'grimdark', 'fluttershy', 'character:rainbow', 'pony', 'species:griffon'];
+  assert.deepEqual(plain(groups), {
+    artists: ['rainbow'],
+    ocs: ['safe'],
+    regularTags: [...first, 'origin:show', 'official', 'content_fanmade:story', ...general, 'unknown'],
+  });
+  const limits = { imageId: 1, artists: 1, ocs: 1, regular: 24 };
+  const visible = visibleTagsOf(groups, limits);
+  assert.deepEqual(plain(visible.slice(0, 8)), ['artist:rainbow', 'oc:safe', ...first]);
+  assert.deepEqual(plain(visibleTagsOf(groups, { ...limits, regular: 104 }).slice(0, visible.length)), plain(visible));
+});
+
+test('counts wait for glossary ranking only when it can change the visible slice', async () => {
+  const tags = loadTagListWithHarness(createReactHarness().jsxRuntime);
+  const hooks = createReactHarness();
+  const counts = [];
+  const lookups = [];
+  const glossary = deferred();
+  const { default: DetailBodyTail } = loadTsModule('components/detail/DetailBodyTail.tsx', {
+    fallbackProxy: true,
+    overrides: {
+      ...hooks.dependencies,
+      '@/components/TagList': { ...tags, default: 'TagList' },
+      '@/lib/constants': { LS_KEYS: {} },
+      '@/lib/hooks': { useStoredBoolean: () => true },
+      '@/lib/imageSources': { sourceLinksOf: () => [] },
+      '@/lib/hero/publish': { publishWhenHeroSettled: () => () => {} },
+      '@/lib/tagCounts': { loadTagCounts: async (names) => counts.push([...names]) },
+      '@/lib/tagTranslations': {
+        tagTranslationKey: (tag) => tag.split(':').at(-1),
+        loadTagTranslations: async (names, collect) => {
+          lookups.push([...names]);
+          await glossary.promise;
+          collect({ pony: null }, { pony: 'species' });
+        },
+      },
+    },
+  });
+  const render = async (names, seedGlossary = null) => {
+    const tree = hooks.render(() =>
+      DetailBodyTail({
+        imageId: 1,
+        image: { id: 1, tags: names },
+        record: null,
+        bodyError: null,
+        offline: true,
+        deferredBodyReady: true,
+        presentation: 'page',
+        seedGlossary,
+        cancelReplyRef: { current: null },
+      }),
+    );
+    await hooks.effects();
+    return findElement(tree, (el) => el.type === 'TagList').props;
+  };
+  await render(['artist:one', 'safe', 'pony']);
+  assert.deepEqual(counts, [['safe', 'pony']], 'even cached counts would miss the layout window if serialized');
+  hooks.dispose();
+
+  const ordinary = Array.from({ length: 24 }, (_, i) => `tag ${i}`);
+  const long = [...ordinary, 'pony'];
+  await render(long);
+  assert.equal(counts.length, 1, 'no request for a provisional top 24');
+  glossary.resolve();
+  await flush();
+  assert.deepEqual(counts[1], ['pony', ...ordinary.slice(0, 23)]);
+  hooks.dispose();
+
+  const seeded = await render(long, {
+    translations: Object.fromEntries(long.map((tag) => [tag, null])),
+    categories: { pony: 'species' },
+  });
+  seeded.onShowMore('regular');
+  assert.deepEqual(counts.slice(2), [counts[1], ['tag 23']]);
+  assert.equal(lookups.length, 2, 'expanding a seeded list must not re-read or replace its glossary');
+  await flush();
+  hooks.dispose();
+});
+
+test('tag colours use the same hue for chip pairs and suggestion dots', () => {
+  const { tagCategory, tagCategoryDot, tagChipColors } = tagCategories;
+  for (const [tag, category, hue] of [
+    ['artist:safe', 'rating', 'blue'],
+    ['oc:rainbow', 'character', 'indigo'],
+    ['rainbow dash', 'character', 'purple'],
+    ['SPECIES:pony', 'general', 'green'],
+    ['g4', 'origin', 'teal'],
+    ['show', 'content_official', 'yellow'],
+    ['story', 'content-fanmade', 'orange'],
+    ['safe', 'rating', 'green'],
+    ['suggestive', 'rating', 'yellow'],
+    ['questionable', 'rating', 'orange'],
+    ['explicit', 'rating', 'red'],
+  ]) {
+    assert.equal(tagChipColors(tag, category), `bg-accent-${hue} text-on-accent-${hue}`);
+    assert.equal(tagCategoryDot(category, tag), `bg-on-accent-${hue}`);
+  }
+  for (const name of ['general', 'unknown', 'constructor', '__proto__']) {
+    assert.equal(tagChipColors(name, name), undefined);
+    assert.equal(tagCategoryDot(name, name), 'bg-outline');
+    assert.equal(tagCategory(name, name).order, tagCategory('general').order);
+  }
+});
 
 test('playDetailArrival animates opacity on defaultEffects, respects motion/hero gates, and cancels cleanly', () => {
   class FakeHTMLElement {
@@ -253,7 +381,11 @@ test('DetailBodyTail + TagList bootstrap overlay tags in 1 rAF, chain info in 2 
       '@/lib/imageSources': { sourceLinksOf: (img) => img.source_urls ?? [] },
       '@/lib/scrollTo': { scrollAppToElement() {} },
       '@/lib/tagCounts': { loadTagCounts: () => Promise.resolve() },
-      '@/lib/tagTranslations': { loadTagTranslations: () => Promise.resolve(), peekTagTranslations: () => ({}) },
+      '@/lib/tagTranslations': {
+        tagTranslationKey: (tag) => tag.toLowerCase(),
+        loadTagTranslations: async () => ({}),
+        peekTagGlossary: () => ({ translations: {}, categories: {} }),
+      },
     },
     {
       requestAnimationFrame: frames.requestAnimationFrame,
@@ -277,7 +409,7 @@ test('DetailBodyTail + TagList bootstrap overlay tags in 1 rAF, chain info in 2 
     offline: false,
     deferredBodyReady: true,
     presentation: 'overlay',
-    seedTranslations: null,
+    seedGlossary: null,
     scrollerRef: null,
     targetCommentId: null,
     isStepping: () => stepping,
@@ -446,7 +578,11 @@ test('DetailBodyTail page presentation renders tags and info immediately without
       '@/lib/imageSources': { sourceLinksOf: (img) => img.source_urls ?? [] },
       '@/lib/scrollTo': { scrollAppToElement() {} },
       '@/lib/tagCounts': { loadTagCounts: () => Promise.resolve() },
-      '@/lib/tagTranslations': { loadTagTranslations: () => Promise.resolve(), peekTagTranslations: () => ({}) },
+      '@/lib/tagTranslations': {
+        tagTranslationKey: (tag) => tag.toLowerCase(),
+        loadTagTranslations: async () => ({}),
+        peekTagGlossary: () => ({ translations: {}, categories: {} }),
+      },
     },
     {
       requestAnimationFrame: frames.requestAnimationFrame,
@@ -454,7 +590,12 @@ test('DetailBodyTail page presentation renders tags and info immediately without
     },
   );
 
-  const image = { id: 7, tags: ['artist:Direct', 'safe'], description: 'Direct SSR page.', source_urls: [] };
+  const image = {
+    id: 7,
+    tags: ['artist:Direct', 'solo', 'pony', 'safe'],
+    description: 'Direct SSR page.',
+    source_urls: [],
+  };
   const rawTree = hooks.render(() =>
     DetailBodyTail({
       imageId: 7,
@@ -465,7 +606,10 @@ test('DetailBodyTail page presentation renders tags and info immediately without
       offline: false,
       deferredBodyReady: true,
       presentation: 'page',
-      seedTranslations: null,
+      seedGlossary: {
+        translations: { solo: null, pony: '小马', safe: null, direct: null },
+        categories: { pony: 'species' },
+      },
       scrollerRef: null,
       targetCommentId: null,
       isStepping: () => false,
@@ -481,7 +625,15 @@ test('DetailBodyTail page presentation renders tags and info immediately without
 
   const tagList = findElement(rawTree, (el) => el.type === TagListAdapter);
   assert.equal(tagList.props.pending, false);
-  assert.deepEqual(tagList.props.tags, ['artist:Direct', 'safe']);
+  assert.deepEqual(tagList.props.tags, image.tags);
+  assert.equal(tagList.props.translations, undefined, 'English names do not disable category metadata');
+  const chips = findAllElements(expanded, (el) => el.type === 'Chip');
+  assert.deepEqual(
+    chips.map((chip) => chip.props.children.props.children[0].props.children),
+    ['Direct', 'safe', 'pony', 'solo'],
+  );
+  assert.equal(chips[2].props.colors, 'bg-accent-green text-on-accent-green');
+  assert.equal(chips[3].props.colors, undefined);
   assert.ok(findElement(expanded, (el) => el.type === 'DetailDescription'));
   assert.equal(frames.pendingCount(), 0);
   assert.equal(arrivalCalls.length, 0, 'direct SSR/page paint must not play detail arrival fade');
@@ -519,11 +671,7 @@ test('TagChip keeps one stable Chip tree across async translations and navigateT
       },
       '@/lib/format': { formatCount: (n) => String(n) },
       '@/lib/hero/runtime': { getImageHeroNavigation: () => undefined },
-      '@/lib/tagCategories': {
-        ratingTagChip: () => undefined,
-        ratingTagRank: () => -1,
-        tagCategoryChip: () => 'cat',
-      },
+      '@/lib/tagCategories': tagCategories,
       '@/lib/tagTranslations': { tagTranslationKey: (t) => t },
     },
     {
@@ -718,7 +866,7 @@ test('PicDetail clears stepPrunedId when step settled before subscribe, scales c
       '@/lib/overlay': { useMounted: () => true, useOverlayLayer() {} },
       '@/lib/resources': { translateSwitch: { peek: () => true, subscribe: () => () => {} } },
       '@/lib/settingsSync': { useSyncedSetting: () => true },
-      '@/lib/tagTranslations': { rememberTagTranslations() {} },
+      '@/lib/tagTranslations': { rememberTagGlossary() {} },
       '@/lib/translation': {
         useImageTranslation: () => ({ url: null, shown: false, reportBroken() {}, toggle() {} }),
       },

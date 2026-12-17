@@ -117,7 +117,7 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
     icon,
     onRemove,
     removeLabel,
-    colors,
+    colors: categoryColors,
     className = '',
     disabled,
     onClick,
@@ -131,6 +131,8 @@ const Chip = forwardRef<HTMLButtonElement, ChipProps>(function Chip(
   // control — render it as text so it is neither a tab stop nor a "button".
   const isInteractive = Boolean(onClick) || variant === 'filter';
   const isFilter = variant === 'filter';
+  // Selection always has the same checked surface, regardless of the resting category hue.
+  const colors = isFilter && selected ? undefined : categoryColors;
   const hasGlyph = isFilter || Boolean(icon);
   const crossLabel = removeLabel ?? (typeof children === 'string' ? `移除 ${children}` : '移除');
   /* Categorical chips keep `currentColor` (`on-accent-*`, already saturated in the category hue).

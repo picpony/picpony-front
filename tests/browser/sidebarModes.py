@@ -235,8 +235,11 @@ def verify_sidebar_content_filter(browser, base, fixtures_url):
         before_reads = len(feed_requests)
         slider = page.locator('#app-sidebar [data-sidebar-filter] input[type="range"]')
         slider.focus()
+        scroller = page.locator('main.app-scroller')
+        assert scroller.evaluate('el => { el.scrollTop = 1500; return el.scrollTop; }') > 900
         slider.press('ArrowRight')
         page.wait_for_function("() => localStorage.getItem('trixie_content_filter') === 'spoilers'")
+        assert scroller.evaluate('el => el.scrollTop') == 0, 'a new feed must not leave its loader above the viewport'
         page.wait_for_timeout(150)
         st_spoilers = page.evaluate(FILTER_STATE)
         assert st_spoilers['value'] == 1 and st_spoilers['valueText'] == '中等限制', st_spoilers

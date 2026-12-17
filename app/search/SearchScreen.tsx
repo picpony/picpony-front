@@ -21,6 +21,7 @@ import { ICON } from '@/lib/icons';
 import { isImageHeroTransitionRunning, waitForImageHeroTransition } from '@/lib/hero/runtime';
 import { createPagedSequence, type ImageSequenceSource } from '@/lib/imageSequence';
 import { loadSearchArtwork } from '@/lib/lottieAssets';
+import { pageEntryKey, pushListEntry, pushPageEntry, replaceListUrl } from '@/lib/pageHistory';
 import { SKIP, useResource } from '@/lib/resource';
 import { searchFeed, semanticQuery, syncBrowsingCookie, useBrowsingFingerprint } from '@/lib/resources';
 import {
@@ -91,19 +92,23 @@ const pagesFor = (total: number) => Math.max(1, Math.min(MAX_REACHABLE_PAGE, Mat
  * History. /search's URL is its whole state (`readSearchLocation`), and the screen writes its own
  * entries with the native history API — Next folds `pushState` / `replaceState` into its router
  * and syncs `useSearchParams`, and nothing is started that could race another navigation. A new
- * query pushes; everything that refines the search on screen replaces (C1): sort, direction,
- * conditions, the tags a Chinese search runs with, and the page.
+ * query or explicit page turn pushes; sort, direction, filters and automatic corrections replace.
  * ------------------------------------------------------------------------------------------- */
 
-function writeHistory(href: string, mode: 'push' | 'replace'): boolean {
+function writeHistory(href: string, mode: 'push' | 'page' | 'replace'): boolean {
   if (typeof window === 'undefined') return false;
   /* The screen can be the background of an open picture; its entry is not the current one then,
      and a write would replace the picture's. */
   if (window.location.pathname !== '/search') return false;
   const target = new URL(href, window.location.origin);
   if (target.search === window.location.search) return false;
-  if (mode === 'push') window.history.pushState(null, '', href);
-  else window.history.replaceState(null, '', href);
+  if (mode === 'page') {
+    // On engines without navigation.currentEntry the first turn also assigns the old entry a key.
+    const turn = pushPageEntry(href);
+    const scroller = getAppScroller();
+    if (turn && scroller) offsets.set(turn.before, scroller.scrollTop);
+  } else if (mode === 'push') pushListEntry(href);
+  else replaceListUrl(href);
   return true;
 }
 
@@ -120,10 +125,9 @@ function hrefOf(state: SearchLocation, fallbackSort: string): string {
   });
 }
 
-/** The Navigation API's entry key — stable for one history slot — or the URL where it is missing. */
+/** Repeated visits to page 1 have distinct slots even without the Navigation API. */
 function entryKey(): string {
-  const nav = (window as unknown as { navigation?: { currentEntry?: { key?: string } | null } }).navigation;
-  return nav?.currentEntry?.key ?? `url:${window.location.pathname}${window.location.search}`;
+  return pageEntryKey() ?? `url:${window.location.pathname}${window.location.search}`;
 }
 
 /**
@@ -731,7 +735,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
         title: '此页没有图片',
         description: `当前结果共 ${pagesFor(total)} 页`,
         action: (
-          <Button variant="tonal" onClick={() => refine({})}>
+          <Button variant="tonal" onClick={() => writeHistory(hrefFor({ page: 1 }), 'page')}>
             回到第一页
           </Button>
         ),
@@ -884,7 +888,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
             shownPage={shownPage}
             totalPages={totalPages}
             onPageChange={(next) => {
-              if (next >= 1) writeHistory(hrefFor({ page: next }), 'replace');
+              if (next >= 1 && next !== page) writeHistory(hrefFor({ page: next }), 'page');
             }}
             onPrefetchPage={(next) => {
               if (effectiveQuery)

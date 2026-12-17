@@ -230,8 +230,8 @@ const RETURN_WAIT_MS = LANDING_WAIT_MS * 2;
  * sliding indicator re-measure and jump back to x = 0 mid-flight.
  *
  * **Bottom navigation, not a tab row that writes history** — see `lib/homeTabs.ts`: 图库 → 论坛
- * pushes one entry, 论坛 → 图库 goes back to it, so Back from 论坛 returns to 图库 once and then
- * leaves. The pane transition starts on the tap; the URL follows once its first frame is out
+ * pushes one entry. Selecting 图库 returns directly; browser Back first walks the forum pages.
+ * The pane transition starts on the tap; the URL follows once its first frame is out
  * (at once if another input comes first — see `lib/homeTabs.ts`).
  */
 function TabNavBar({
@@ -1461,7 +1461,7 @@ export default function AppLayout({
                   <div
                     key={`${backgroundPathname}:${sessionEpoch}`}
                     data-page-content
-                    className="animate-page-transition flex flex-1 flex-col gap-10 px-4 pt-4 sm:gap-14 sm:px-6 sm:pt-6"
+                    className="page-column animate-page-transition flex flex-1 flex-col"
                   >
                     {/* A flex column, and `[&>*]:w-full` is not optional with it. The column
                         exists so `StatusView`'s `fill` can be `flex-1` — a percentage

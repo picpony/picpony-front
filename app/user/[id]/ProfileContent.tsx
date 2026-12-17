@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useResource } from '@/lib/resource';
-import { useScreenStateFor } from '@/lib/screenState';
+import { usePageState } from '@/lib/screenState';
 import type { ProfileSeed } from '@/lib/profile.server';
 import { userProfile } from '@/lib/resources';
 import { isNotFound, isRetryable } from '@/lib/api/errors';
@@ -51,10 +51,10 @@ export default function ProfileContent({ id, profileSeed }: { id: string; profil
   const profileRead = useResource(userProfile, { id }, { initial: profileSeed ?? undefined });
   const profile = profileRead.data ?? undefined;
 
-  /* Every page number and the chosen tab survive a remount, per profile (`useScreenStateFor`).
+  /* Every page number and the chosen tab survive a remount, per profile.
      `null` until somebody picks a tab: the profile's own default is then public data, the same
      on the server and the client whoever is looking (`defaultProfileTab`). */
-  const [pickedTab, setPickedTab] = useScreenStateFor<ProfileTab | null>('profile:tab', id, null);
+  const [pickedTab, setPickedTab] = usePageState<ProfileTab | null>(`profile:tab#${id}`, null);
   const [equipOpen, setEquipOpen] = useState(false);
 
   /* The owner's privacy choices as this device holds them (/settings writes them here first and

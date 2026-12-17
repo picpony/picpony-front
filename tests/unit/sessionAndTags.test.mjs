@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createStorage } from '../helpers/env.mjs';
-import { loadTsModule } from '../helpers/vmLoader.mjs';
+import { createReactHarness, loadTsModule } from '../helpers/vmLoader.mjs';
 
 function loadSession(storage, dispatchEvent) {
   return loadTsModule('lib/hooks.ts', {
@@ -116,6 +116,133 @@ test('P2-F10: clearing a session answers true once, even when storage refuses th
   session.writeUserInfo({ token: 'stuck', username: 'pony' });
   blockRemove = true;
   assert.equal(session.clearUserInfo('stuck'), true);
+});
+
+function loadTags(storage, getTagTranslations) {
+  return loadTsModule('lib/tagTranslations.ts', {
+    jsx: false,
+    globals: { window: {}, localStorage: storage },
+    overrides: { '@/lib/api/picpony': { getTagTranslations } },
+  });
+}
+
+test('tag categories travel with glossary hits, untranslated rows, concurrent reads and SSR seeds', async () => {
+  const { storage } = createStorage();
+  let calls = 0;
+  const open = () =>
+    loadTags(storage, async () => {
+      calls++;
+      return { translations: { pony: '小马' }, categories: { pony: 'species', trixie: 'character' } };
+    });
+  const tags = open();
+  const names = ['species:PONY', 'trixie'];
+  const check = (translations, categories) => {
+    assert.equal(translations.pony, '小马');
+    assert.equal(translations.trixie, null);
+    assert.deepEqual({ ...categories }, { pony: 'species', trixie: 'character' });
+  };
+  await Promise.all([tags.loadTagTranslations(names, check), tags.loadTagTranslations(names, check)]);
+  tags.rememberTagGlossary({ translations: { g4: null }, categories: { g4: 'origin' } });
+  const reloaded = open();
+  await reloaded.loadTagTranslations(names, check);
+  assert.equal(reloaded.peekTagGlossary(['g4']).categories.g4, 'origin');
+  assert.equal(calls, 1);
+});
+
+test('English labels keep semantic colours without fetching names for name-only surfaces', async () => {
+  const hooks = createReactHarness();
+  const { storage } = createStorage();
+  const reads = [];
+  const tags = loadTags(storage, async (keys) => {
+    reads.push([...keys]);
+    return { translations: { pony: '小马' }, categories: { pony: 'species' } };
+  });
+  const { useTagLabels, useTagNames } = loadTsModule('components/subscriptions/useTagNames.ts', {
+    globals: { window: { setTimeout, clearTimeout } },
+    overrides: {
+      react: hooks.react,
+      '@/lib/constants': { LS_KEYS: {} },
+      '@/lib/settingsSync': { useSyncedSetting: () => false },
+      '@/lib/tagTranslations': tags,
+    },
+  });
+  const render = () =>
+    hooks.render(() => {
+      const name = useTagNames(['trixie']);
+      return { name, ...useTagLabels(['pony']) };
+    });
+  render();
+  await hooks.effects();
+  const labels = render();
+  assert.deepEqual(reads, [['pony']]);
+  assert.equal(labels.name('trixie'), null);
+  assert.equal(labels.nameOf('pony'), null);
+  assert.equal(labels.categoryOf('pony'), 'species');
+  hooks.dispose();
+});
+
+test('legacy glossary names survive failed upgrades and are replaced together with their category', async () => {
+  const t = Date.now() - 1000;
+  const legacy = { pony: { c: '旧名', t }, trixie: { c: '特丽克西', t } };
+  const { storage } = createStorage({ picpony_tag_translations_v1: JSON.stringify(legacy) });
+  let calls = 0;
+  const tags = loadTags(storage, async () => {
+    if (++calls === 1) throw new TypeError('offline');
+    return { translations: { trixie: '崔克西' }, categories: { trixie: 'character' } };
+  });
+  tags.rememberTagGlossary({ translations: { pony: '小马' }, categories: { pony: 'species' } });
+  const saved = () => JSON.parse(storage.getItem('picpony_tag_translations_v1'));
+  assert.deepEqual(saved().pony, { c: '小马', category: 'species', t }, 'seed upgrades the pair without renewing it');
+  const names = await tags.loadTagTranslations(['trixie'], (part, categories) => {
+    assert.equal(part.trixie, '特丽克西');
+    assert.deepEqual({ ...categories }, {});
+  });
+  assert.equal(names.trixie, '特丽克西');
+  assert.deepEqual(saved().trixie, legacy.trixie, 'the failed upgrade is not a cached category miss');
+  await tags.loadTagTranslations(['trixie'], (part, categories) => {
+    assert.equal(part.trixie, '崔克西');
+    assert.equal(categories.trixie, 'character');
+  });
+  assert.equal(calls, 2);
+});
+
+test('FIFO eviction cannot separate a category from its cached, fetched or shared name', async () => {
+  const t = Date.now();
+  const full = { pony: { c: '小马', category: 'species', t }, trixie: { c: '旧名', t } };
+  for (let i = 0; i < 1998; i++) full[`tag${i}`] = { c: null, category: '', t };
+  let calls = 0;
+  const open = () => {
+    const { storage } = createStorage({ picpony_tag_translations_v1: JSON.stringify(full) });
+    return loadTags(storage, async () => {
+      calls++;
+      return { translations: { trixie: '崔克西' }, categories: { trixie: 'character', g4: 'origin' } };
+    });
+  };
+  const read = async (tags, names) => {
+    const parts = [];
+    const result = await tags.loadTagTranslations(names, (translations, categories) => {
+      parts.push([{ ...translations }, { ...categories }]);
+    });
+    assert.equal(parts.length, 1);
+    assert.deepEqual({ ...result }, parts[0][0]);
+    return parts[0];
+  };
+
+  const first = open();
+  const cached = read(first, ['pony']);
+  first.rememberTagGlossary({ translations: { g4: null }, categories: { g4: 'origin' } });
+  assert.equal(first.peekTagTranslations(['pony']).pony, undefined, 'evicted before the cache-hit callback');
+  assert.deepEqual(await cached, [{ pony: '小马' }, { pony: 'species' }]);
+
+  const second = open();
+  const owner = read(second, ['trixie', 'g4']);
+  const joined = read(second, ['character:TRIXIE']);
+  assert.deepEqual(await owner, [
+    { trixie: '崔克西', g4: null },
+    { trixie: 'character', g4: 'origin' },
+  ]);
+  assert.deepEqual(await joined, [{ trixie: '崔克西' }, { trixie: 'character' }]);
+  assert.equal(calls, 1, 'joining a subset never repeats the request');
 });
 
 test('tag translation cache persists negative misses with TTL without poisoning on network errors', async () => {

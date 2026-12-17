@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { LS_KEYS } from '@/lib/constants';
 import { useSyncedSetting } from '@/lib/settingsSync';
-import { loadTagTranslations, peekTagTranslations, tagTranslationKey } from '@/lib/tagTranslations';
+import { loadTagTranslations, peekTagGlossary, tagTranslationKey } from '@/lib/tagTranslations';
 
 /**
  * How long a name may be waited for before the tag shows as itself. The dictionary normally
@@ -83,17 +83,19 @@ const NOTHING_WAITED: ReadonlySet<string> = new Set();
  * geometry) rather than painting the tag and renaming it a moment later (M1-017). Asking ends at
  * `NAME_WAIT_MS`; a late answer still lands. Answers accumulate for as long as the screen is up.
  */
-export function useTagNames(tags: readonly string[]): (tag: string) => string | null | undefined {
+export function useTagLabels(tags: readonly string[], { categories: needCategories = true } = {}) {
   const enabled = useSyncedSetting('showChineseTags');
-  const key = tags.join('\n');
+  // Semantic chips still need their category in English. Name-only consumers skip the read.
+  const lookup = enabled || needCategories ? tags : [];
+  const key = lookup.join('\n');
   const [answers, setAnswers] = useState<Record<string, string | null>>({});
   const [waited, setWaited] = useState(NOTHING_WAITED);
   /* A lookup in memory once the cache has been parsed, so it is simply read on every render. A
      cached miss ("the dictionary has none") is an answer too, so it is never waited for. */
-  const peeked = enabled && tags.length > 0 ? peekTagTranslations(tags) : {};
+  const { translations: peeked, categories } = peekTagGlossary(lookup);
 
   useEffect(() => {
-    if (!enabled || key === '') return;
+    if (key === '') return;
     let live = true;
     const asked = key.split('\n');
     const timer = window.setTimeout(() => {
@@ -108,7 +110,14 @@ export function useTagNames(tags: readonly string[]): (tag: string) => string | 
       live = false;
       window.clearTimeout(timer);
     };
-  }, [enabled, key]);
+  }, [key]);
 
-  return (tag: string) => tagNameOf(tag, { enabled, peeked, answers, waited });
+  return {
+    nameOf: (tag: string) => tagNameOf(tag, { enabled, peeked, answers, waited }),
+    categoryOf: (tag: string) => categories[tagTranslationKey(tag)],
+  };
+}
+
+export function useTagNames(tags: readonly string[]): (tag: string) => string | null | undefined {
+  return useTagLabels(tags, { categories: false }).nameOf;
 }

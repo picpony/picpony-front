@@ -7,7 +7,7 @@ import { useConfirm } from '@/components/ConfirmDialog';
 import { Input } from '@/components/Input';
 import Modal from '@/components/Modal';
 import PendingTagsPicker from '@/components/groups/PendingTagsPicker';
-import TagComboField, { type TagComboFieldHandle } from '@/components/groups/TagComboField';
+import TagComboField, { type TagComboFieldHandle, usePickedTagCategories } from '@/components/groups/TagComboField';
 import TagWell from '@/components/groups/TagWell';
 import { MAX_TAG_GROUP_NAME, MAX_TAGS_PER_TAG_GROUP, type TagGroup } from '@/lib/api/tagGroups';
 import { ICON } from '@/lib/icons';
@@ -51,6 +51,7 @@ export default function TagGroupEditor({ isOpen, initial, saving, onSave, onClos
   const [seen, setSeen] = useState(initial);
   const [errors, setErrors] = useState<{ name?: string; tags?: string }>({});
   const tagField = useRef<TagComboFieldHandle>(null);
+  const picked = usePickedTagCategories();
 
   /* A new draft (another group, or a fresh one) resets the form — during render, the documented
      pattern for state that follows a prop. */
@@ -155,6 +156,7 @@ export default function TagGroupEditor({ isOpen, initial, saving, onSave, onClos
         />
         <TagComboField
           ref={tagField}
+          onPickCategory={picked.remember}
           label="添加标签"
           placeholder="搜索或输入标签，回车添加"
           chosen={chosen}
@@ -167,6 +169,7 @@ export default function TagGroupEditor({ isOpen, initial, saving, onSave, onClos
           title="已添加标签"
           icon={<MdSell size={ICON.dense} />}
           tags={draft.tags}
+          categories={picked.categories}
           max={MAX_TAGS_PER_TAG_GROUP}
           onRemove={remove}
           empty="暂无标签"

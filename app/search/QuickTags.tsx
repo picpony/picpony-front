@@ -3,6 +3,7 @@
 import { useRef } from 'react';
 import Chip from '@/components/Chip';
 import ErrorRetry from '@/components/ErrorRetry';
+import FollowHeight from '@/components/FollowHeight';
 import SectionHeading from '@/components/SectionHeading';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
@@ -10,6 +11,7 @@ import { QUICK_TAG_GROUPS, type QuickTag, type QuickTagGroup } from '@/lib/api/s
 import { useResource } from '@/lib/resource';
 import { quickTags } from '@/lib/resources';
 import { queryHasTerm } from '@/lib/searchQuery';
+import { tagChipColors } from '@/lib/tagCategories';
 import { useScrollFade } from '@/lib/useScrollFade';
 
 const GROUP_LABELS: Record<QuickTagGroup, string> = {
@@ -21,7 +23,9 @@ const GROUP_LABELS: Record<QuickTagGroup, string> = {
 
 /** Placeholder while quick-tag categories and dynamic chip widths load. */
 export function QuickTagsSkeleton() {
-  return <PageLoadingIndicator size="inline" indicatorSize="md" label="正在加载快捷标签…" className="min-h-28" />;
+  return (
+    <PageLoadingIndicator size="inline" indicatorSize="md" holdFooter label="正在加载快捷标签…" className="min-h-28" />
+  );
 }
 
 function QuickTagRow({
@@ -52,6 +56,7 @@ function QuickTagRow({
           <Chip
             key={tag.en}
             variant="filter"
+            colors={tagChipColors(tag.en, group)}
             selected={queryHasTerm(value, tag.en)}
             onClick={() => onToggle(tag.en)}
             /* The Chinese name is the label; the tag it adds is the supplement. */
@@ -73,8 +78,8 @@ function QuickTagRow({
  * one search. A tag this device's content settings exclude is not offered — it could only come
  * back empty.
  *
- * Each category is one line that scrolls when it overflows, so the placeholder rows are the rows'
- * exact geometry and the screen below them does not move when they arrive.
+ * Rows scroll horizontally, but the number of non-empty groups is unknown. Keep the footer
+ * held across the handoff from the route fallback to this read.
  */
 export default function QuickTags({
   value,
@@ -91,29 +96,35 @@ export default function QuickTags({
     tags: (read.data?.[group] ?? []).filter((tag) => !excluded.has(tag.en.toLowerCase())),
   })).filter((entry) => entry.tags.length > 0);
 
-  if (read.data !== undefined && groups.length === 0) return null;
-
-  return (
-    <section className="mb-8">
-      <SectionHeading className="mb-2">快捷标签</SectionHeading>
-      {read.data === undefined ? (
-        read.error ? (
-          <ErrorRetry
-            size="inline"
-            title="快捷标签加载失败"
-            message={apiErrorMessage(read.error)}
-            onRetry={isRetryable(read.error) ? read.refresh : undefined}
-          />
+  const rows = read.data === undefined ? (read.error ? 'error' : 'loading') : groups.length;
+  const section =
+    rows === 0 ? null : (
+      <section className="mb-8">
+        <SectionHeading className="mb-2">快捷标签</SectionHeading>
+        {read.data === undefined ? (
+          read.error ? (
+            <ErrorRetry
+              size="inline"
+              title="快捷标签加载失败"
+              message={apiErrorMessage(read.error)}
+              onRetry={isRetryable(read.error) ? read.refresh : undefined}
+            />
+          ) : (
+            <QuickTagsSkeleton />
+          )
         ) : (
-          <QuickTagsSkeleton />
-        )
-      ) : (
-        <div className="flex flex-col gap-2 pointer-coarse:gap-3">
-          {groups.map(({ group, tags }) => (
-            <QuickTagRow key={group} group={group} tags={tags} value={value} onToggle={onToggle} />
-          ))}
-        </div>
-      )}
-    </section>
+          <div className="flex flex-col gap-2 pointer-coarse:gap-3">
+            {groups.map(({ group, tags }) => (
+              <QuickTagRow key={group} group={group} tags={tags} value={value} onToggle={onToggle} />
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  // Include the section margin in the measured box; typing never changes its row count.
+  return (
+    <FollowHeight className="flow-root" watch={rows}>
+      {section}
+    </FollowHeight>
   );
 }

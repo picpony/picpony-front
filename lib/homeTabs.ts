@@ -6,14 +6,12 @@
  * **Tabs do not make history, with one deliberate exception.** Every other tab row in the app
  * is local state and Back leaves the screen. The home pill is navigation between the app's
  * two top-level destinations, and follows the platform's bottom-navigation model: the start
- * destination (图库) is always at the bottom of the stack, the other one (论坛) sits at most one
- * entry above it, and switching back and forth never accumulates entries. So from 论坛, Back
- * returns to 图库 exactly once, and from 图库 it leaves.
+ * destination (图库) sits below the forum and its explicit page turns. Browser Back walks
+ * those pages; choosing 图库 directly steps back over the whole forum visit.
  *
  * - 图库 → 论坛 **pushes** one entry.
- * - 论坛 → 图库 **goes back** to the entry below when that entry is this route's gallery —
- *   the common case, and it keeps the stack at one entry; when it is not (论坛 was reached
- *   through a link from another screen), it **replaces** instead, so Back still leaves.
+ * - 论坛 → 图库 traverses the forum visit when the entry below it is the gallery. A forum
+ *   reached by a link from another route uses a replace instead.
  * - A cold entry at `/?tab=forum` (a shared link, a new tab, the thread's "up" on a cold
  *   entry) has nothing below it, so the gallery entry is put there: the current entry
  *   becomes `/` and `/?tab=forum` is pushed over it — the synthetic back stack a platform
@@ -37,6 +35,7 @@
 
 import { afterFirstFrame } from '@/lib/afterFirstFrame';
 import { settleHistoryLayers } from '@/lib/historyLayers';
+import { currentPageRun, pushListEntry } from '@/lib/pageHistory';
 
 export type HomeTab = 'gallery' | 'forum';
 
@@ -75,25 +74,23 @@ function isGalleryEntry(url: string | null | undefined): boolean {
   }
 }
 
-/* The fallback where the Navigation API is missing: the forum entry this module pushed
-   directly above a gallery entry, identified by its URL and the history length at the time. A
-   traversal away and back does not disturb either, and anything else that moves the stack
-   (a push elsewhere) changes the length. */
-let pushedForum: { href: string; length: number } | null = null;
+// Without navigation.entries(), only go back over a forum visit we pushed above the
+// gallery ourselves. Matching the URL and history.length could skip into a different visit.
+const fromGallery = new Set<string>();
 
-/** Whether the entry directly behind the current one is this route's gallery. */
-function galleryIsBehind(): boolean {
+function pushForum(href: string) {
+  const key = pushListEntry(href);
+  if (key && !navigationApi()?.entries) fromGallery.add(key);
+}
+
+function galleryIsBehind(turns: number, root: string | undefined): boolean {
   const nav = navigationApi();
   if (nav?.currentEntry && typeof nav.currentEntry.index === 'number' && nav.entries) {
     const index = nav.currentEntry.index;
-    if (index <= 0) return false;
-    return isGalleryEntry(nav.entries()[index - 1]?.url);
+    if (index <= turns) return false;
+    return isGalleryEntry(nav.entries()[index - turns - 1]?.url);
   }
-  return (
-    pushedForum !== null &&
-    pushedForum.href === `${window.location.pathname}${window.location.search}` &&
-    pushedForum.length === window.history.length
-  );
+  return root !== undefined && fromGallery.has(root);
 }
 
 /* The tab the latest request asked for, and whether a write is waiting for history to be
@@ -109,12 +106,11 @@ function applyWanted(): void {
   wanted = null;
   if (!to || window.location.pathname !== '/' || homeTabOf(window.location.search) === to) return;
   if (to === 'forum') {
-    const href = homeTabHref('forum');
-    window.history.pushState(null, '', href);
-    pushedForum = { href, length: window.history.length };
+    pushForum(homeTabHref('forum'));
     return;
   }
-  if (galleryIsBehind()) {
+  const { depth: turns, root } = currentPageRun();
+  if (galleryIsBehind(turns, root)) {
     traversing = true;
     const landed = () => {
       window.removeEventListener('popstate', landed);
@@ -122,7 +118,8 @@ function applyWanted(): void {
       if (wanted) schedule();
     };
     window.addEventListener('popstate', landed);
-    window.history.back();
+    if (turns) window.history.go(-1 - turns);
+    else window.history.back();
     return;
   }
   window.history.replaceState(null, '', homeTabHref('gallery'));
@@ -178,8 +175,7 @@ export function ensureHomeBackStack(): void {
        forum pane never gives way to the gallery for a frame. */
     const forum = `${window.location.pathname}${window.location.search}`;
     window.history.replaceState(null, '', homeTabHref('gallery'));
-    window.history.pushState(null, '', forum);
-    pushedForum = { href: forum, length: window.history.length };
+    pushForum(forum);
   });
 }
 

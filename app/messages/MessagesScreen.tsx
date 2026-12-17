@@ -6,11 +6,12 @@ import PageHeader from '@/components/PageHeader';
 import TabPanes, { TabPane } from '@/components/TabPanes';
 import Tabs, { type TabItem } from '@/components/Tabs';
 import { isHistoryLayerState } from '@/lib/historyLayers';
+import { replaceListUrl } from '@/lib/pageHistory';
 import { useSession } from '@/lib/hooks';
 import { hasModalLayer, isScreenQuiet, subscribeScreenQuiet } from '@/lib/overlay';
 import { SKIP, useResource } from '@/lib/resource';
 import { unreadCounts, type UnreadBreakdown } from '@/lib/resources';
-import { useScreenState } from '@/lib/screenState';
+import { usePageSnapshot, useScreenState } from '@/lib/screenState';
 import AnnouncementsPane from './AnnouncementsPane';
 import ChatPane, { type Me } from './ChatPane';
 import NotificationsPane from './NotificationsPane';
@@ -86,7 +87,7 @@ function writeQueuedAddress() {
   for (const update of updates) update(params);
   const query = params.toString();
   const href = query ? `/messages?${query}` : '/messages';
-  if (href !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(null, '', href);
+  if (href !== `${window.location.pathname}${window.location.search}`) replaceListUrl(href);
 }
 
 /** A screen's waiting writes go with it: the next one decides its own address. */
@@ -139,7 +140,9 @@ export default function MessagesScreen({ token }: { token: string | null }) {
   const unread = useResource(unreadCounts, token ? { token } : SKIP);
   const counts = token && unread.data ? byTab(unread.data) : null;
 
-  const [tab, setTab] = useState<MessagesTab | null>(() => {
+  /* A bare /messages entry has no tab in the URL. Restore the pane that owned its page,
+     even if its unread count has since cleared. Only a fresh visit chooses from unread. */
+  const [tab, setTab] = usePageSnapshot<MessagesTab | null>('messages:shown-tab', () => {
     const requested = linkedUser !== null ? 'chat' : requestedTab;
     if (!token || requested) return chooseInitialTab({ requested, stored: storedTab, unread: null, signedIn });
     const known = unreadCounts.peek({ token }).data;
@@ -154,7 +157,7 @@ export default function MessagesScreen({ token }: { token: string | null }) {
     if (tab !== null) return;
     const timer = setTimeout(() => setTab(storedTab ?? 'announcement'), TAB_CHOICE_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [tab, storedTab]);
+  }, [tab, storedTab, setTab]);
 
   /* Signed out, what a link asked for that only an account can show. */
   const [pending, setPending] = useState<PersonalRequest | null>(() =>
@@ -200,12 +203,16 @@ export default function MessagesScreen({ token }: { token: string | null }) {
   const addressed = tabParam !== null || linkedUser !== null;
   useEffect(() => {
     if (tab === null || !addressed || (linkedUser === null && requestedTab === tab)) return;
+    /* On Back the snapshot can land before Next's search params. Do not correct the new
+       entry using the address of the one we just left. */
+    const live = new URLSearchParams(window.location.search);
+    if (live.get('tab') !== tabParam || userIdParam(live.get('to')) !== linkedUser) return;
     replaceMessagesUrl((params) => {
       params.delete('to');
       params.delete('user');
       params.set('tab', tab);
     });
-  }, [tab, addressed, linkedUser, requestedTab]);
+  }, [tab, addressed, linkedUser, requestedTab, tabParam]);
   useEffect(() => dropQueuedAddress, []);
 
   const [visited, setVisited] = useState<ReadonlySet<MessagesTab>>(() => new Set(tab ? [tab] : []));

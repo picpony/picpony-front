@@ -41,7 +41,7 @@ import { prefetchImageComments } from '@/lib/imageComments';
 import { sourceLinksOf } from '@/lib/imageSources';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import { loadTagCounts } from '@/lib/tagCounts';
-import { loadTagTranslations, peekTagTranslations } from '@/lib/tagTranslations';
+import { loadTagTranslations, peekTagGlossary, tagTranslationKey, type TagGlossary } from '@/lib/tagTranslations';
 import type { ImagePreview, PonyImage } from '@/lib/types/image';
 
 const TagInfoModal = dynamic(() => import('@/components/TagInfoModal'), {
@@ -88,10 +88,14 @@ const initialTagLimits = (imageId: number): VisibleTagLimits => ({
   regular: INITIAL_TAG_LIMIT,
 });
 
-interface TagData {
-  imageId: number;
-  translations: Record<string, string | null>;
+interface TagBatch extends TagGlossary {
   counts: Record<string, number | null>;
+}
+
+type TagData = TagBatch & { imageId: number };
+
+function emptyTagBatch(): TagBatch {
+  return { translations: {}, categories: {}, counts: {} };
 }
 
 const isRegularTag = (tag: string) => !tag.startsWith('artist:') && !tag.startsWith('oc:');
@@ -157,12 +161,19 @@ function scheduleAfterFrames(frames: number, run: () => void): () => void {
  */
 function prepareTagBatch(
   tags: string[],
-  { translations, counts }: { translations: boolean; counts: boolean },
-): Promise<Omit<TagData, 'imageId'>> {
-  const out: Omit<TagData, 'imageId'> = { translations: {}, counts: {} };
+  { translations, counts }: { translations?: TagGlossary['translations']; counts: boolean },
+): Promise<TagBatch> {
+  const out = emptyTagBatch();
   const work: Promise<unknown>[] = [];
-  if (translations && tags.length > 0) {
-    work.push(loadTagTranslations(tags, (part) => Object.assign(out.translations, part)));
+  // An expanded section must not replace a direct-page answer with an older browser cache entry.
+  const missing = translations ? tags.filter((tag) => !Object.hasOwn(translations, tagTranslationKey(tag))) : [];
+  if (missing.length) {
+    work.push(
+      loadTagTranslations(missing, (part, categories) => {
+        Object.assign(out.translations, part);
+        Object.assign(out.categories, categories);
+      }),
+    );
   }
   const regular = tags.filter(isRegularTag);
   if (counts && regular.length > 0) work.push(loadTagCounts(regular, (part) => Object.assign(out.counts, part)));
@@ -185,7 +196,7 @@ export interface DetailBodyTailProps {
   offline: boolean;
   deferredBodyReady: boolean;
   presentation: 'page' | 'overlay';
-  seedTranslations: Record<string, string | null> | null;
+  seedGlossary: TagGlossary | null;
   scrollerRef: RefObject<HTMLElement | null> | null;
   targetCommentId: number | null;
   isStepping: () => boolean;
@@ -211,7 +222,7 @@ const DetailBodyTail = memo(function DetailBodyTail({
   offline,
   deferredBodyReady,
   presentation,
-  seedTranslations,
+  seedGlossary,
   scrollerRef,
   targetCommentId,
   isStepping,
@@ -286,18 +297,13 @@ const DetailBodyTail = memo(function DetailBodyTail({
      so reading the cache here cannot disagree with server HTML). The rest arrive below. */
   const [tagData, setTagData] = useState<TagData>(() => ({
     imageId,
-    translations:
-      presentation === 'overlay'
-        ? deferredBodyReady
-          ? peekTagTranslations(tags ?? [])
-          : {}
-        : { ...(seedTranslations ?? {}) },
-    counts: {},
+    ...emptyTagBatch(),
+    ...(presentation === 'page' ? seedGlossary : deferredBodyReady && peekTagGlossary(tags ?? [])),
   }));
   const currentTagData =
     tagData.imageId === imageId
       ? tagData
-      : { imageId, translations: deferredBodyReady ? peekTagTranslations(tags ?? []) : {}, counts: {} };
+      : { imageId, ...emptyTagBatch(), ...(deferredBodyReady && peekTagGlossary(tags ?? [])) };
   if (deferredBodyReady && tagData.imageId !== imageId) setTagData(currentTagData);
   const [preparing, setPreparing] = useState<{ imageId: number; section: TagSection } | null>(null);
 
@@ -305,22 +311,24 @@ const DetailBodyTail = memo(function DetailBodyTail({
   const limitOcs = visibleTagLimits.ocs;
   const limitRegular = visibleTagLimits.regular;
   useEffect(() => {
-    if (!tags?.length || (!showChineseTags && !showTagCounts)) return;
-    const visible = visibleTagsOf(groupTags(tags), {
-      imageId,
-      artists: limitArtists,
-      ocs: limitOcs,
-      regular: limitRegular,
-    });
+    if (!tags?.length) return;
+    // The last tag can be the first character. Rank all regular tags, but keep artist/OC names
+    // and the separate, rate-limited count lookup scoped to the rows that will be shown.
+    const groups = groupTags(tags);
+    const lookup = showChineseTags
+      ? visibleTagsOf(groups, { imageId, artists: limitArtists, ocs: limitOcs, regular: tags.length })
+      : groups.regularTags;
     let cancelled = false;
-    let pending: Omit<TagData, 'imageId'> | null = null;
+    let pending: TagBatch | null = null;
     let cancelPublish: (() => void) | null = null;
     /* Requested as soon as the tags are known — the flight's window included — but written to
        state only once the flight has landed: this is the largest tree on screen. */
-    const collect = (kind: 'translations' | 'counts', part: Record<string, string | number | null>) => {
+    const collect = (part: Partial<TagBatch>) => {
       if (cancelled) return;
-      if (!pending) pending = { translations: {}, counts: {} };
-      Object.assign(pending[kind], part);
+      if (!pending) pending = emptyTagBatch();
+      Object.assign(pending.translations, part.translations);
+      Object.assign(pending.categories, part.categories);
+      Object.assign(pending.counts, part.counts);
       if (cancelPublish) return;
       cancelPublish = publishWhenHeroSettled(
         () => {
@@ -329,15 +337,15 @@ const DetailBodyTail = memo(function DetailBodyTail({
           pending = null;
           if (cancelled || !next) return;
           setTagData((state) => {
-            const base =
-              state.imageId === imageId
-                ? state
-                : { imageId, translations: peekTagTranslations(tags ?? []), counts: {} };
+            const base = state.imageId === imageId ? state : { ...peekTagGlossary(tags), counts: {} };
             return {
               imageId,
               translations: Object.keys(next.translations).length
                 ? { ...base.translations, ...next.translations }
                 : base.translations,
+              categories: Object.keys(next.categories).length
+                ? { ...base.categories, ...next.categories }
+                : base.categories,
               counts: Object.keys(next.counts).length ? { ...base.counts, ...next.counts } : base.counts,
             };
           });
@@ -348,26 +356,49 @@ const DetailBodyTail = memo(function DetailBodyTail({
         },
       );
     };
-    if (showChineseTags) void loadTagTranslations(visible, (part) => collect('translations', part));
-    const regular = visible.filter(isRegularTag);
-    if (showTagCounts && regular.length > 0) void loadTagCounts(regular, (part) => collect('counts', part));
+    const missing = seedGlossary
+      ? lookup.filter((tag) => !Object.hasOwn(seedGlossary.translations, tagTranslationKey(tag)))
+      : lookup;
+    const known = { ...seedGlossary?.categories };
+    const glossary = missing.length
+      ? loadTagTranslations(missing, (translations, categories) => {
+          Object.assign(known, categories);
+          collect({ translations, categories });
+        })
+      : null;
+    if (showTagCounts && groups.regularTags.length) {
+      // A slow glossary must not delay cached counts past the chip layout window. Only a
+      // truncated list needs to know the final ranking before spending a count request.
+      const readCounts = (visible: string[]) => {
+        if (!cancelled) void loadTagCounts(visible, (counts) => collect({ counts }));
+      };
+      if (groups.regularTags.length <= limitRegular) readCounts(groups.regularTags);
+      else {
+        const readRanked = () => readCounts(groupTags(tags, known).regularTags.slice(0, limitRegular));
+        if (glossary) void glossary.then(readRanked);
+        else readRanked();
+      }
+    }
     return () => {
       cancelled = true;
       cancelPublish?.();
     };
-  }, [imageId, limitArtists, limitOcs, limitRegular, showChineseTags, showTagCounts, tags]);
+  }, [imageId, limitArtists, limitOcs, limitRegular, seedGlossary, showChineseTags, showTagCounts, tags]);
 
   /* 显示更多: the batch's names first, then the batch — its chips appear once, as they stay. */
   const handleShowMore = (section: TagSection) => {
     if (!tags?.length || preparing?.imageId === imageId) return;
     const limits = visibleTagLimits;
     const next: VisibleTagLimits = { ...limits, [section]: limits[section] + BATCH_SIZES[section] };
-    const groups = groupTags(tags);
+    const groups = groupTags(tags, currentTagData.categories);
     const shown = new Set(visibleTagsOf(groups, limits));
     const added = visibleTagsOf(groups, next).filter((tag) => !shown.has(tag));
     const targetId = imageId;
     setPreparing({ imageId: targetId, section });
-    void prepareTagBatch(added, { translations: showChineseTags, counts: showTagCounts }).then((data) => {
+    void prepareTagBatch(added, {
+      translations: showChineseTags ? currentTagData.translations : undefined,
+      counts: showTagCounts,
+    }).then((data) => {
       setPreparing((current) => (current?.imageId === targetId ? null : current));
       setTagData((state) =>
         state.imageId !== targetId
@@ -375,6 +406,7 @@ const DetailBodyTail = memo(function DetailBodyTail({
           : {
               imageId: targetId,
               translations: { ...state.translations, ...data.translations },
+              categories: { ...state.categories, ...data.categories },
               counts: { ...state.counts, ...data.counts },
             },
       );
@@ -528,6 +560,7 @@ const DetailBodyTail = memo(function DetailBodyTail({
                 pending={tagsPending}
                 visibleTagLimits={visibleTagLimits}
                 translations={showChineseTags ? currentTagData.translations : undefined}
+                categories={currentTagData.categories}
                 counts={showTagCounts ? currentTagData.counts : undefined}
                 onTagClick={setSelectedTag}
                 onShowMore={handleShowMore}
