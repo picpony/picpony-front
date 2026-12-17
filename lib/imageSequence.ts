@@ -39,8 +39,8 @@ export interface ImageSequenceSource {
   hasNext?(): boolean;
   hasPrevious?(): boolean;
   /**
-   * Brings `id`'s card into the list and into view — turning the list's page with its own
-   * page-turn semantics (C1: never a new history entry) — and resolves `true` once the card is
+   * Brings `id`'s card into the list and into view without creating a pagination history
+   * entry (docs/scrolling.md#paging), and resolves `true` once the card is
    * in the DOM, `false` if it cannot be shown. May be called while the list is the background of
    * the detail overlay.
    */
@@ -189,7 +189,7 @@ export interface PagedSequenceOptions {
   /** Reads one page through the list's own resource, so it shares the list's cache and slots. */
   fetchPage(page: number): Promise<SequencePage>;
   /**
-   * Turns the list to `page` (its own page-turn semantics — C1, no new history entry) and brings
+   * Turns the list to `page` in place (no new history entry) and brings
    * `id`'s card into view; resolves `true` once the card is in the DOM.
    */
   reveal?(id: number, page: number): Promise<boolean>;

@@ -2,6 +2,7 @@
 
 import { useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import { currentPageRun } from '@/lib/pageHistory';
 
 /**
  * The in-page back affordance and Esc, for screens reached from somewhere else in the app.
@@ -42,7 +43,7 @@ export function canGoBackInApp(): boolean {
   if (nav?.currentEntry && typeof nav.currentEntry.index === 'number') {
     return nav.currentEntry.index > 0;
   }
-  return sawInAppNavigation;
+  return sawInAppNavigation || currentPageRun().depth > 0;
 }
 
 /**

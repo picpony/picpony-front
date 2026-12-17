@@ -71,6 +71,7 @@ function runScroll(scroller: HTMLElement, to: number, jump: boolean) {
     scroller.removeEventListener('pointerdown', stop);
     slot?.removeEventListener('pointerdown', onSlotPointerDown);
     document.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('popstate', stop);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (!SCROLL_KEYS.has(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -89,6 +90,7 @@ function runScroll(scroller: HTMLElement, to: number, jump: boolean) {
   scroller.addEventListener('pointerdown', stop, { passive: true });
   slot?.addEventListener('pointerdown', onSlotPointerDown, { passive: true });
   document.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('popstate', stop);
 
   const start = performance.now();
   const step = (now: number) => {

@@ -18,7 +18,7 @@ import { useAuthModal } from '@/components/AuthModal';
 import { SKIP, useResource } from '@/lib/resource';
 import { forumPosts, unreadCounts } from '@/lib/resources';
 import { markForumRead } from '@/lib/api/forum';
-import { useScreenState } from '@/lib/screenState';
+import { usePageState, useScreenPage } from '@/lib/screenState';
 import { useSession } from '@/lib/hooks';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import {
@@ -56,22 +56,23 @@ const SEARCH_DEBOUNCE_MS = 450;
  * The home route's 论坛 destination: its header, the search, category and order controls, and
  * the list they drive.
  *
- * **Every control here is local state, and none of it is in the address** (decision 18: in-page
- * controls never write history). The page, category, order and search live in screen state, so
- * they survive a visit to a thread and back but not a reload — the forum opens where a newcomer
- * expects it, the first page of everything by recent activity, which is also the one list the
- * server can render into a cold `/?tab=forum` (`seed`). A link to a filtered list is not a thing
- * the original front end had either.
+ * The forum has no query of its own. A turn records the page and its filters together for
+ * Back/Forward. A cold visit still starts on the first page of the default list (`seed`).
  */
 export default function ForumPane({ seed, active = true }: { seed?: ForumSeed | null; active?: boolean }) {
   const router = useRouter();
   const { openAuth } = useAuthModal();
   const { token, ready } = useSession();
-  const [page, setPage] = useScreenState('home:forum:page', 1);
-  const [category, setCategory] = useScreenState<ForumCategoryFilter>('home:forum:category', 'all');
-  const [sort, setSort] = useScreenState<ForumSort>('home:forum:sort', 'updated_at');
-  const [search, setSearch] = useScreenState('home:forum:search', '');
+  const { page, setPage, turnPage } = useScreenPage('home:forum:page');
+  const [category, setCategory] = usePageState<ForumCategoryFilter>('home:forum:category', 'all');
+  const [sort, setSort] = usePageState<ForumSort>('home:forum:sort', 'updated_at');
+  const [search, setSearch] = usePageState('home:forum:search', '');
   const [typed, setTyped] = useState(search);
+  const [seenSearch, setSeenSearch] = useState(search);
+  if (seenSearch !== search) {
+    setSeenSearch(search);
+    if (typed.trim() !== search) setTyped(search);
+  }
   const composing = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const categoryRowRef = useRef<HTMLDivElement>(null);
@@ -182,9 +183,9 @@ export default function ForumPane({ seed, active = true }: { seed?: ForumSeed | 
 
   const changePage = useCallback(
     (next: number) => {
-      if (next >= 1 && (!data || next <= data.totalPages)) setPage(next);
+      if (next >= 1 && (!data || next <= data.totalPages)) turnPage(next);
     },
-    [data, setPage],
+    [data, turnPage],
   );
 
   const compose = () => {
@@ -259,7 +260,7 @@ export default function ForumPane({ seed, active = true }: { seed?: ForumSeed | 
         size="pane"
         title="此页暂无帖子"
         action={
-          <Button variant="tonal" onClick={() => setPage(1)}>
+          <Button variant="tonal" onClick={() => turnPage(1)}>
             回到第一页
           </Button>
         }

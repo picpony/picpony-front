@@ -4,7 +4,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { MdCloudUpload, MdLinkOff, MdSearch, MdSettings, MdUpload } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
 import { useBrowsingFingerprint, userUploads } from '@/lib/resources';
-import { useScreenStateFor } from '@/lib/screenState';
+import { useScreenPage } from '@/lib/screenState';
 import { createPagedSequence } from '@/lib/imageSequence';
 import { useListReveal } from '@/lib/listReveal';
 import { hiddenFromVisitors, tabVisible, uploaderTerm } from '@/lib/profiles';
@@ -51,7 +51,7 @@ function UploadsSkeleton() {
 export default function UploadsPane({ profile, id, own, ready, active, token }: ProfilePaneProps) {
   const visited = useVisited(active);
   const fp = useBrowsingFingerprint();
-  const [page, setPage] = useScreenStateFor('profile:uploads', id, 1);
+  const { page, setPage, turnPage } = useScreenPage('profile:uploads', id);
   const visible = tabVisible(profile, 'uploads', own);
   /* Retention is scoped to the owner, the session and the viewer's exclusions: a page turn keeps
      its rows, a filter change never shows the rows it just asked to hide. */
@@ -149,7 +149,7 @@ export default function UploadsPane({ profile, id, own, ready, active, token }: 
           size="pane"
           title="此页暂无图片"
           action={
-            <Button variant="tonal" onClick={() => setPage(1)}>
+            <Button variant="tonal" onClick={() => turnPage(1)}>
               回到第一页
             </Button>
           }
@@ -213,7 +213,7 @@ export default function UploadsPane({ profile, id, own, ready, active, token }: 
         <Pagination
           currentPage={page}
           totalPages={data.totalPages}
-          onPageChange={setPage}
+          onPageChange={turnPage}
           onPrefetchPage={(next) => userUploads.prefetch({ id, page: next, perPage: UPLOADS_PER_PAGE, token, fp })}
           disabled={read.isLoading}
           className="mt-8"

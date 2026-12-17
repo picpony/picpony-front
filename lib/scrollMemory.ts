@@ -10,9 +10,9 @@
  * cross-fade, and it moves focus. So every `router.push`/`replace` and every `<Link>` passes
  * `scroll: false` — a suppression; the position is written explicitly here.
  *
- * A new pathname jumps to 0; back/forward restores the history entry's offset. Page turns
- * (`?page=`, owned by `Pagination`) and tab switches (`?tab=`, owned by `startTabTransition`)
- * never reach this hook: it depends on `pathname` alone — deliberately no `useSearchParams`.
+ * A new pathname jumps to 0; back/forward restores the history entry's offset. Pagination
+ * and tabs own the initial move. Only traversal between entries in the same paging run
+ * restores here without a pathname change. Search waits for its own results instead.
  *
  * The image detail stays owned by the hero subsystem, which captures and restores its own
  * `routeScroll` and keeps two scrollers in lockstep mid-flight. `heroIsMoving()` stands this
@@ -26,11 +26,9 @@ import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
 import { findHashAnchor, scrollAppToElement } from '@/lib/scrollTo';
 import { clearTabScroll } from '@/lib/tabScroll';
 import { noteInAppNavigation } from '@/lib/backNavigation';
+import { observePageTurns, pageEntryKey, samePageRun } from '@/lib/pageHistory';
 
-/** The Navigation API surface this needs, which TypeScript's DOM lib does not have yet. */
-type NavigationEntryLike = { key?: string };
 type NavigationLike = {
-  currentEntry?: NavigationEntryLike | null;
   addEventListener?: (type: 'currententrychange', listener: () => void) => void;
   removeEventListener?: (type: 'currententrychange', listener: () => void) => void;
 };
@@ -60,23 +58,10 @@ const SETTLE_RESTORE_MS = 400;
  */
 let traversedKey: string | null = null;
 
-/**
- * A key per history *entry* (Navigation API `currentEntry.key`), not per URL: stable for the
- * life of a history slot, distinct for two entries at one URL, untouched by Next.
- *
- * **Do not merge a key into `history.state` instead** — the App Router rebuilds that object
- * on *every* commit and drops anything it does not own, erasing a key written at push time.
- * `lib/hero/history.ts` already works around exactly this for its own state; one tenant there
- * is enough.
- *
- * Fallback (no Navigation API) is the URL, so two entries at one URL share a slot: a push
- * after scrolling `/` again lands at 0, but a *back* into either entry restores whichever
- * offset was written last — same collision class as the per-tab memory.
- */
+/** Use the browser's entry key (or an existing session pager slot), never a private scroll
+ * marker in App Router state. Otherwise identical URLs share an offset on older engines. */
 function entryKey(pathname: string) {
-  const nav = (window as unknown as { navigation?: NavigationLike }).navigation;
-  const key = nav?.currentEntry?.key;
-  return key ?? `url:${pathname}${window.location.search}`;
+  return pageEntryKey() ?? `url:${pathname}${window.location.search}`;
 }
 
 /**
@@ -204,19 +189,38 @@ function useRouteScrollMemory(search: string) {
   }, []);
 
   useEffect(() => {
+    let lastPageKey = pageEntryKey();
+    const stopObserving = observePageTurns((before, after) => {
+      const scroller = getAppScroller();
+      if (scroller) offsets.set(before, scroller.scrollTop);
+      lastPageKey = activeEntryKey = after;
+    });
     const syncSamePathKey = () => {
       if (seenRef.current !== null && window.location.pathname === seenRef.current) {
         activeEntryKey = entryKey(seenRef.current);
       }
     };
     const onPop = () => {
-      traversedKey = entryKey(window.location.pathname);
+      const path = window.location.pathname;
+      const from = lastPageKey;
+      const key = entryKey(path);
+      lastPageKey = traversedKey = key;
       syncSamePathKey();
+      if (!from || !samePageRun(from, key) || path !== seenRef.current || path === '/search') return;
+      cancelPendingRestore?.();
+      if (!mayOwn(path) || window.location.hash) return;
+      const scroller = getAppScroller();
+      const content = contentRef.current;
+      const target = offsets.get(key) ?? 0;
+      if (!scroller) return;
+      scroller.scrollTop = target;
+      if (content && scroller.scrollTop < target - 1) scheduleTraversalRestore(scroller, content, target);
     };
     const nav = (window as unknown as { navigation?: NavigationLike }).navigation;
     window.addEventListener('popstate', onPop);
     nav?.addEventListener?.('currententrychange', syncSamePathKey);
     return () => {
+      stopObserving();
       window.removeEventListener('popstate', onPop);
       nav?.removeEventListener?.('currententrychange', syncSamePathKey);
       cancelPendingRestore?.();

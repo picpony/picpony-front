@@ -14,7 +14,7 @@ import {
 } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
 import { derpiUserProfile, derpiUserUploads, useBrowsingFingerprint } from '@/lib/resources';
-import { useScreenStateFor } from '@/lib/screenState';
+import { useScreenPage } from '@/lib/screenState';
 import { createPagedSequence } from '@/lib/imageSequence';
 import { useListReveal } from '@/lib/listReveal';
 import { apiErrorMessage, isNotFound, isRetryable } from '@/lib/api/errors';
@@ -128,7 +128,7 @@ function DerpiUserContent({
   const router = useRouter();
   const pathname = usePathname();
   const descriptionId = useId();
-  const [uploadsPage, setUploadsPage] = useScreenStateFor('derpi-profile:uploads-page', scope, 1);
+  const { page: uploadsPage, setPage: setUploadsPage, turnPage } = useScreenPage('derpi-profile:uploads-page', scope);
   const profileRead = useResource(derpiUserProfile, { id: userId });
   const profile = profileRead.data;
   const numericId = /^[1-9]\d{0,15}$/.test(userId) ? Number(userId) : null;
@@ -383,7 +383,7 @@ function DerpiUserContent({
                   size="pane"
                   title="此页没有图片"
                   action={
-                    <Button variant="tonal" onClick={() => setUploadsPage(1)}>
+                    <Button variant="tonal" onClick={() => turnPage(1)}>
                       回到第一页
                     </Button>
                   }
@@ -424,7 +424,7 @@ function DerpiUserContent({
                   <Pagination
                     currentPage={uploadsPage}
                     totalPages={totalPages}
-                    onPageChange={setUploadsPage}
+                    onPageChange={turnPage}
                     onPrefetchPage={(next) =>
                       accountId !== null &&
                       derpiUserUploads.prefetch({

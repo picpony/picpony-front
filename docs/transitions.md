@@ -64,7 +64,7 @@ In-page tabs use local state. Addressable settings/admin tabs replace their quer
 The home gallery/forum pill is the exception:
 
 1. Gallery → forum pushes one native history entry.
-2. Forum → gallery goes back if the preceding entry is this route's gallery, otherwise replaces.
+2. Browser Back walks [manual page turns](scrolling.md#paging) first. Selecting gallery directly goes back over the forum visit if the entry below it is this route's gallery, otherwise it replaces.
 3. A cold forum entry establishes a gallery entry beneath it.
 4. Drawer entries on the home route use `requestHomeTab`.
 5. Call `startTabTransition` before `writeHomeTab`; do not use `router.push` or a delayed navigation queue.

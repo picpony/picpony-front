@@ -48,6 +48,97 @@ def only(method, handler):
     return lambda route: handler(route) if route.request.method == method else route.fallback()
 
 
+def paging_actions(context, base):
+    """One Back per explicit turn, including skipped numbers and same-address screen state."""
+    page = context.new_page()
+    page.set_default_timeout(10000)
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.set_viewport_size({'width': 600, 'height': 900})
+    pager = page.locator('main [data-pagination]:not([data-tab-pane]:not([data-tab-pane-active]) *)')
+    current = pager.locator('[aria-current=page]')
+
+    def turn(number):
+        pager.get_by_role('button', name=f'第 {number} 页', exact=True).click()
+        expect(current).to_have_text(str(number))
+
+    try:
+        page.goto(base + '/', wait_until='networkidle')
+        home = page.locator('[data-tab-pane=home-feed]')
+        first = home.locator('a[href="/pic/2000"]')
+        expect(first).to_be_visible()
+        # Playwright may scroll again to make the button clickable. Compare against the
+        # actual offset when the page turn starts, before Pagination moves the scroller.
+        pager.evaluate("""nav => nav.addEventListener('click', () => {
+            nav.dataset.departure = document.querySelector('main').scrollTop;
+        }, {capture: true, once: true})""")
+        turn(2)
+        start = float(pager.get_attribute('data-departure'))
+        assert start > 0
+        expect(page).to_have_url(base + '/?page=2')
+        expect(home.locator('a[href="/pic/3000"]')).to_be_visible()
+        page.go_back()
+        expect(page).to_have_url(base + '/')
+        expect(current).to_have_text('1')
+        expect(first).to_be_visible()
+        page.wait_for_function("y => Math.abs(document.querySelector('main').scrollTop - y) < 3", arg=start)
+        page.go_forward()
+        expect(current).to_have_text('2')
+
+        # The forum's page must not overwrite the gallery's ?page=2 underneath it.
+        page.locator('[data-tab=forum]').click()
+        expect(page.locator('[data-tab-pane=forum]')).to_have_attribute('data-tab-pane-active', '')
+        expect(page).to_have_url(base + '/?page=2&tab=forum')
+        forum = page.url
+        turn(3)
+        turn(2)
+        page.go_back()
+        expect(current).to_have_text('3')
+        expect(page).to_have_url(forum)
+        page.go_back()
+        expect(current).to_have_text('1')
+        page.go_forward()
+        expect(current).to_have_text('3')
+        page.locator('[data-tab=gallery]').click()
+        expect(page).to_have_url(base + '/?page=2')
+        expect(current).to_have_text('2')
+        page.go_back()
+        expect(page).to_have_url(base + '/')
+        expect(current).to_have_text('1')
+
+        search = base + '/search?q=pony&sort=score&dir=asc'
+        page.goto(search, wait_until='networkidle')
+        turn(3)
+        expect(page).to_have_url(search + '&page=3')
+        expect(page.locator('main a[href="/pic/4000"]')).to_be_visible()
+        page.go_back()
+        expect(page).to_have_url(search)
+        expect(current).to_have_text('1')
+        page.go_forward()
+        expect(current).to_have_text('3')
+
+        # A manual turn leaves the targeted reply behind but Back restores the original hash.
+        def comments(route):
+            n = int(urllib.parse.parse_qs(urllib.parse.urlparse(route.request.url).query)['page'][0])
+            row = {
+                'id': n, 'post_id': 1, 'user_id': 1, 'content': f'Reply {n}', 'created_at': STAMP,
+                'author': {**ADMIN_USER, 'equipped_badges': []},
+            }
+            fulfill_json(route, {'comments': [row], 'total': 21, 'total_pages': 2})
+
+        page.route(api_route('/forum/posts/1/comments'), comments)
+        page.goto(base + '/forum/1#reply-1', wait_until='networkidle')
+        turn(2)
+        expect(page).to_have_url(base + '/forum/1?page=2')
+        page.go_back()
+        expect(page).to_have_url(base + '/forum/1#reply-1')
+        expect(current).to_have_text('1')
+        expect(page.locator('#reply-1')).to_be_visible()
+        assert not errors, errors
+    finally:
+        page.close()
+
+
 def admin_actions(context, base):
     """Exercise real event handlers with delayed, denied and out-of-order local responses."""
 
@@ -414,6 +505,14 @@ def main():
                         finally:
                             page.close()
                     if name == 'desktop-admin':
+                        try:
+                            paging_actions(context, base)
+                            results.append({'profile': name, 'route': 'paging history', 'passed': True})
+                        except Exception as error:
+                            entry = {'profile': name, 'route': 'paging history', 'error': str(error)}
+                            failures.append(entry)
+                            results.append(entry)
+                            print(f'FAIL paging history: {error}', flush=True)
                         try:
                             admin_actions(context, base)
                             results.append({'profile': name, 'route': 'admin behaviors', 'passed': True})

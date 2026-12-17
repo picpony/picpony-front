@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { MdChatBubbleOutline, MdForum, MdImage } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
 import { forumThread, siteComments, userComments } from '@/lib/resources';
-import { useScreenStateFor } from '@/lib/screenState';
+import { useScreenPage } from '@/lib/screenState';
 import { hiddenFromVisitors, tabVisible } from '@/lib/profiles';
 import { rememberForumOrigin, useForumReturn, warmForumTransition } from '@/lib/forumTransition';
 import { decodeDetailStill, detailStillPreview, prefetchImageDetail } from '@/lib/detail';
@@ -170,7 +170,7 @@ const MemoCommentRow = memo(CommentRow);
  */
 export default function CommentsPane({ profile, id, own, ready, active, token, now }: ProfilePaneProps) {
   const visited = useVisited(active);
-  const [page, setPage] = useScreenStateFor('profile:comments', id, 1);
+  const { page, turnPage } = useScreenPage('profile:comments', id);
   const visible = tabVisible(profile, 'comments', own);
   const read = useResource(userComments, ready && visited && visible ? { id, page, token } : SKIP, {
     keepPrevious: id,
@@ -219,7 +219,7 @@ export default function CommentsPane({ profile, id, own, ready, active, token, n
         <Pagination
           currentPage={page}
           totalPages={data.totalPages}
-          onPageChange={setPage}
+          onPageChange={turnPage}
           onPrefetchPage={(next) => userComments.prefetch({ id, page: next, token })}
           disabled={read.isLoading}
           className="mt-8"

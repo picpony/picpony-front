@@ -128,7 +128,7 @@ function Folder({ folderId, token, back }: { folderId: number; token: string; ba
   const [pageOrder, setPageOrder] = useState<number[]>([]);
   const [known, setKnown] = useState<ReadonlyMap<number, PonyImage>>(() => new Map());
   const selection = useSelectionMode({ order: pageOrder, restoreFocus: () => selectRef.current });
-  const [page, setPage] = useAddressPage(route, selection.active);
+  const { page, setPage, turnPage } = useAddressPage(route, selection.active);
   const state = useFavePage({ ids, page, setPage, listKey });
   const shown = state.shown?.images;
   const [seenShown, setSeenShown] = useState<PonyImage[] | undefined>(undefined);
@@ -362,7 +362,7 @@ function Folder({ folderId, token, back }: { folderId: number; token: string; ba
             <FaveGridView
               state={state}
               page={page}
-              setPage={setPage}
+              setPage={turnPage}
               listKey={listKey}
               selection={gridSelection}
               failureTitle="收藏夹加载失败"

@@ -6,6 +6,7 @@ import PageHeader from '@/components/PageHeader';
 import TabPanes, { TabPane } from '@/components/TabPanes';
 import Tabs, { type TabItem } from '@/components/Tabs';
 import { isHistoryLayerState } from '@/lib/historyLayers';
+import { replaceListUrl } from '@/lib/pageHistory';
 import { useSession } from '@/lib/hooks';
 import { hasModalLayer, isScreenQuiet, subscribeScreenQuiet } from '@/lib/overlay';
 import { SKIP, useResource } from '@/lib/resource';
@@ -86,7 +87,7 @@ function writeQueuedAddress() {
   for (const update of updates) update(params);
   const query = params.toString();
   const href = query ? `/messages?${query}` : '/messages';
-  if (href !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(null, '', href);
+  if (href !== `${window.location.pathname}${window.location.search}`) replaceListUrl(href);
 }
 
 /** A screen's waiting writes go with it: the next one decides its own address. */

@@ -29,6 +29,7 @@ import { getAppScroller } from '@/lib/appScroller';
 import { firstImageOf } from '@/lib/bbcode';
 import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { useBackOrParent } from '@/lib/backNavigation';
+import { writePageUrl } from '@/lib/pageHistory';
 import { focusLanding } from '@/lib/focusLanding';
 import { containerHoldRemainingMs, hasRouteContainerExpectation, routeTransitActive } from '@/lib/pageTransit';
 import { springTiming } from '@/lib/springTiming';
@@ -52,24 +53,6 @@ import { scrollAppToElement } from '@/lib/scrollTo';
 import { searchPage } from '@/lib/searchState';
 import { cn, getAssetUrl } from '@/lib/utils';
 import type { ForumComment, ForumPost, ForumPostDetailResponse } from '@/lib/types/forum';
-
-/** Writes the page of replies into the address — a replace: a page turn is not a place Back
- *  steps through (coordinator call C1), and a reload or a shared link keeps it. */
-function replacePage(id: string, page: number, { keepHash = false }: { keepHash?: boolean } = {}) {
-  if (window.location.pathname !== `/forum/${id}`) return;
-  const params = new URLSearchParams(window.location.search);
-  if (page > 1) params.set('page', String(page));
-  else params.delete('page');
-  const query = params.toString();
-  const hash = keepHash ? window.location.hash : '';
-  const href = `/forum/${id}${query ? `?${query}` : ''}${hash}`;
-  const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  if (href !== current) {
-    const hashChanged = hash !== window.location.hash;
-    window.history.replaceState(null, '', href);
-    if (hashChanged) window.dispatchEvent(new Event('hashchange'));
-  }
-}
 
 /** Maximum extra wait for cold above-the-fold embedded post images to decode before measuring
  *  and launching the opening container transform, so images fly in at their true size and layout
@@ -450,7 +433,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
 
   const changePage = useCallback(
     (next: number) => {
-      replacePage(id, next);
+      writePageUrl(`/forum/${id}`, next, 'push');
     },
     [id],
   );
@@ -529,9 +512,9 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
       const viewer = Number(user?.id);
       const mine = [...last.comments].reverse().find((row) => row.user_id === viewer);
       pendingFocus.current = mine?.id ?? null;
-      changePage(last.page);
+      writePageUrl(`/forum/${id}`, last.page, 'replace');
     },
-    [changePage, id, read, user?.id],
+    [id, read, user?.id],
   );
 
   const landedReplyRef = useRef<string | null>(null);
@@ -591,7 +574,7 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
           },
           { fresh: true },
         );
-        replacePage(id, found.page, { keepHash: true });
+        writePageUrl(`/forum/${id}`, found.page, 'replace', { keepHash: true });
       })
       .catch(() => {});
     return () => controller.abort();

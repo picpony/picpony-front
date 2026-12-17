@@ -1838,7 +1838,7 @@ test('useHashEntityId keeps the active pathname hash across async popstate until
   assert.equal(storeNotifies, 0, 'cross-route popstate does not re-render outgoing thread before unmount');
   assert.equal(hooks.useHashEntityId('reply-', '/forum/42'), 301);
 
-  // Same-route hash clearing (e.g. pagination replacePage) still clears immediately.
+  // Same-route hash clearing on an explicit page turn still clears immediately.
   fakeWindow.location.pathname = '/forum/42';
   fakeWindow.location.hash = '';
   fakeWindow.dispatch('hashchange');

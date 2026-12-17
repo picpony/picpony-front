@@ -561,6 +561,7 @@ test('Derpi upload pagination restores separate user/filter pages on a live swit
   const react = {
     use: (value) => value,
     useState: (...args) => activeHarness.react.useState(...args),
+    useLayoutEffect: (...args) => activeHarness.react.useLayoutEffect(...args),
     useCallback: (...args) => activeHarness.react.useCallback(...args),
     useEffect: (...args) => activeHarness.react.useEffect(...args),
     useMemo: (...args) => activeHarness.react.useMemo(...args),
@@ -568,7 +569,10 @@ test('Derpi upload pagination restores separate user/filter pages on a live swit
     useId: () => 'derpi-profile',
   };
   // The store survives navigation, while each keyed component has fresh hook slots.
-  const screenState = load('lib/screenState.ts', { react });
+  const screenState = load('lib/screenState.ts', {
+    react,
+    '@/lib/pageHistory': { pageEntryKey() {}, pushPageEntry() {} },
+  });
   const queries = [];
   const { jsxRuntime } = createReactHarness();
   const { default: Page } = load('app/derpi/user/[id]/page.tsx', {

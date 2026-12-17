@@ -27,7 +27,7 @@ import {
   type PrivacyStatus,
 } from '@/lib/favoritesPrivacy';
 import { useSelectionMode } from '@/lib/favoritesSelection';
-import { useScreenStateFor } from '@/lib/screenState';
+import { useScreenPage } from '@/lib/screenState';
 import { useSession } from '@/lib/hooks';
 import { formatCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
@@ -176,7 +176,7 @@ function OpenPrivacy({
   const menuRef = useRef<HTMLButtonElement>(null);
   const selectRef = useRef<HTMLButtonElement>(null);
   const { share, shareDialog } = useShareToContact();
-  const [page, setPage] = useScreenStateFor('favorites:privacy', token, 1);
+  const { page, setPage, turnPage } = useScreenPage('favorites:privacy', token);
   const listKey = `fave-privacy:${token}`;
   const state = useLocalFavePage({ images, page, setPage, listKey });
   if (page > state.totalPages) setPage(state.totalPages);
@@ -352,7 +352,7 @@ function OpenPrivacy({
       <FaveGridView
         state={state}
         page={page}
-        setPage={setPage}
+        setPage={selection.active ? setPage : turnPage}
         listKey={listKey}
         selection={gridSelection}
         entrance={false}

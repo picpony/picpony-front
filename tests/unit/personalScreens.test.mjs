@@ -405,7 +405,7 @@ test('the coin ledger is paged by the backend: the remembered page is the page r
       },
       '@/lib/resources': { coinTransactions: {} },
       '@/lib/screenState': {
-        useScreenState: (key, initial) => [key === 'coins:page' ? 3 : initial, () => {}],
+        useScreenPage: (key) => ({ page: key === 'coins:page' ? 3 : 1, setPage() {}, turnPage() {} }),
       },
       '@/lib/utils': { cn: (...args) => args.filter(Boolean).join(' ') },
     },

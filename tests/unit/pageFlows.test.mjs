@@ -176,6 +176,10 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
       '@/lib/hooks': { useEscapeBack: () => {} },
       '@/lib/backNavigation': { canGoBackInApp: () => false, useBackOrParent: () => () => {} },
       '@/lib/appScroller': { getAppScroller: () => null },
+      '@/lib/pageHistory': {
+        pushPageEntry: (href) => windowMock.history.pushState(null, '', href),
+        replaceListUrl: (href) => windowMock.history.replaceState(null, '', href),
+      },
       '@/lib/scrollTo': { scrollAppToElement: () => {} },
       '@/lib/hero/runtime': {
         isImageHeroTransitionRunning: () => false,
@@ -274,8 +278,16 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   assert.equal(lastWrite().mode, 'replace', 'a sort refines the search on screen (C1)');
   assert.equal(lastWrite().params.get('sort'), 'score');
   byType(renderSearch(), './SearchResults:default').props.onPageChange(3);
-  assert.equal(lastWrite().mode, 'replace', 'a page turn replaces (C1)');
+  assert.equal(lastWrite().mode, 'push', 'a page turn leaves the previous results in history');
+  assert.equal(lastWrite().params.get('q'), 'rarity');
+  assert.equal(lastWrite().params.get('sort'), 'score');
   assert.equal(lastWrite().params.get('page'), '3');
+  const turns = historyWrites.length;
+  byType(renderSearch(), './SearchResults:default').props.onPageChange(3);
+  assert.equal(historyWrites.length, turns, 'the current page is not another entry');
+  byType(renderSearch(), './SearchResults:default').props.onPageChange(1);
+  assert.equal(lastWrite().mode, 'push');
+  assert.equal(lastWrite().params.has('page'), false);
 
   url = new URL(
     'https://example.test/search?q=pony%2C%20upvotes.gte%3A100%2C%20animated%3Atrue&sort=created_at&dir=desc',

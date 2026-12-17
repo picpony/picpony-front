@@ -13,7 +13,7 @@ import { useNow } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
 import { useResource } from '@/lib/resource';
 import { announcementHistory } from '@/lib/resources';
-import { useScreenState } from '@/lib/screenState';
+import { useScreenPage } from '@/lib/screenState';
 import { ListRowsSkeleton } from './Skeletons';
 
 /**
@@ -24,7 +24,7 @@ import { ListRowsSkeleton } from './Skeletons';
  * pop-up's are. A link looks like a link and a list has its markers, in the app's paragraph rhythm.
  */
 export default function AnnouncementsPane({ active }: { active: boolean }) {
-  const [page, setPage] = useScreenState('messages:announcement-page', 1);
+  const { page, turnPage } = useScreenPage('messages:announcement-page');
   const read = useResource(announcementHistory, { page }, { keepPrevious: true });
   const now = useNow();
 
@@ -95,7 +95,7 @@ export default function AnnouncementsPane({ active }: { active: boolean }) {
         <Pagination
           currentPage={page}
           totalPages={data.totalPages}
-          onPageChange={setPage}
+          onPageChange={turnPage}
           onPrefetchPage={(next) => announcementHistory.prefetch({ page: next })}
           className="mt-6"
         />

@@ -37,18 +37,25 @@ Thumb and hover-rail ink derive from the owned `--md-sys-color-on-surface-rgb` c
 | --- | --- |
 | New pathname | Route memory starts at zero |
 | Back / Forward | Restore that history entry's offset |
-| Page turn | Pagination scrolls to its anchor using the distance-based law |
+| Explicit page turn | Pagination scrolls to its anchor using the distance-based law |
+| Back / Forward within a paged list | Cancel the glide and restore the visited entry's offset |
 | Tab switch | `startTabTransition` / `TabPanesDriver` |
 | Back / Forward between search queries | Search restores after the matching results render |
 | Image detail | Hero owns the detail and its background handoff |
 
-The route owner depends on pathname, not query changes. Search traversal is detected from the rendered entry rather than a racing `popstate` listener.
+Query changes alone do not reset the scroller. The route owner recognizes traversal within a sequence of manual page turns. Search handles its own traversal from the rendered entry, after the matching results arrive.
 
 An overlay closes onto the background node's current offset, including deliberate sequence repositioning. A remounted page still restores its entry offset. When Back/Forward lands on a dynamic server route through `[data-route-fallback]` or `[data-page-loading]`, `RouteScrollMemory` suppresses saving the fallback's clamped zero offset and finishes restoring the saved offset as soon as the real content replaces the fallback (cancelling immediately on any user input). Direct comment/reply hash landings (`#reply-*`, `#comment-*`) align comfortably around the upper third of the viewport (`align: 'comfortable'`) rather than pinning to the top edge unless constrained by available scroll room.
 
 Offsets use `window.navigation.currentEntry.key`, with the documented URL fallback. Do not merge private scroll keys into App Router's `history.state`. Next may retain an earlier scroll target even after a later `scroll: false`; its handler is not the app's restoration owner.
 
 ## Paging
+
+One explicit page turn creates one native history entry, including jumps and turns to page 1. Back and Forward follow the pages actually visited, not consecutive page numbers. Selecting the current page does nothing.
+
+- Addressable lists use `lib/pageHistory.ts` to push the new URL, omitting `page` on page 1. Leave other parameters intact. A manual reply turn drops the fragment; Back restores the original reply link.
+- Session-only lists use `useScreenPage` from `lib/screenState.ts`. Pass `turnPage` to the pager and `setPage` to internal updates. Use `usePageState` for accompanying fields such as the date or forum filters. Same-URL entries keep these snapshots in memory, scoped to their owner and cleared on sign-out. Without the Navigation API, history holds only an opaque slot identifier.
+- Filter resets, bounds corrections, reply lookup and image-sequence reveals update in place. Do not push from an effect that follows a page number. Selection and modal layers keep their own Back priority; pagers inside dialogs and embedded tools remain local.
 
 - `Pagination` finds `[data-pagination-anchor]` through `closest()`; the marker must be an ancestor, not a sibling.
 - An overlay's scrolling body also carries `data-app-scroll-container`. Modal and Sheet already supply it.
@@ -116,6 +123,8 @@ The flight paints the card's decoded bitmap into a canvas. The underlying detail
 
 | Command | Checks |
 | --- | --- |
+| `bun run test:browser --actions-only` | Page history, query and reply restoration, and the home tab stack |
+| `bun run test:favorites`, `bun run test:profile-gallery` | Folder and profile pagination across Back, Forward and picture visits |
 | `bun run net:scroll` | No empty grid frame during paging |
 | `bun run net:tabs` | Tab height, remembered offsets and first-visit zero |
 | `bun run net:tabnav` | Tab → detail → Back |

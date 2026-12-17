@@ -17,6 +17,7 @@ import { getBrowsingSettings } from '@/lib/api/client';
 import { SKIP, useResource } from '@/lib/resource';
 import { DEFAULT_BROWSING_FINGERPRINT } from '@/lib/searchQuery';
 import { searchPage } from '@/lib/searchState';
+import { writePageUrl } from '@/lib/pageHistory';
 import {
   browsingFingerprint,
   discussedImages,
@@ -74,28 +75,13 @@ interface GalleryNav {
   seen: string;
 }
 
-/**
- * Replaces the current entry's address with this view and page, keeping every other parameter
- * (`?tab=`). A replace, never a push (C1, decision 18): a page turn or a view switch is not a
- * place Back should step through.
- *
- * The state object is the entry's own minus Next's two markers — passed through, those tell
- * Next's patched `replaceState` the write is its own and it skips updating `useSearchParams`;
- * dropped, Next copies its tree back in and the entry keeps any marker another layer put there.
- */
-function replaceHomeUrl(view: GalleryView, page: number) {
-  const params = new URLSearchParams(window.location.search);
-  if (view === 'home-discussed') params.set('view', 'discussed');
-  else params.delete('view');
-  if (page > 1) params.set('page', String(page));
-  else params.delete('page');
-  const own: Record<string, unknown> = {};
-  const state = window.history.state as Record<string, unknown> | null;
-  for (const [key, value] of Object.entries(state ?? {})) {
-    if (key !== '__NA' && key !== '_N' && key !== '__PRIVATE_NEXTJS_INTERNALS_TREE') own[key] = value;
-  }
-  const query = params.toString();
-  window.history.replaceState(own, '', query ? `/?${query}` : '/');
+/** Only an explicit turn pushes. View switches, filter resets and viewer reveals sync in place. */
+function turnFeedPage(page: number) {
+  writePageUrl('/', page, 'push', { view: null });
+}
+
+function turnDiscussedPage(page: number) {
+  writePageUrl('/', page, 'push', { view: 'discussed' });
 }
 
 /**
@@ -137,7 +123,7 @@ function GalleryUrlSync({
       timer = window.setTimeout(() => {
         if (window.location.pathname !== '/' || isImageHeroTransitionRunning()) return;
         onSynced(desired);
-        replaceHomeUrl(view, page);
+        writePageUrl('/', page, 'replace', { view: view === 'home-discussed' ? 'discussed' : null });
       }, 0);
     });
     return () => {
@@ -576,7 +562,7 @@ function FeedList({
       read={read}
       images={feedImages}
       page={page}
-      onPageChange={onPageChange}
+      onPageChange={turnFeedPage}
       /* `total`, not "a full page means more": a feed whose last page is exactly full offered a
          next page that was empty. */
       hasMore={(data) => (data.total > 0 ? page * FEED_PAGE_SIZE < data.total : data.images.length === FEED_PAGE_SIZE)}
@@ -593,7 +579,7 @@ function FeedList({
             size="pane"
             title="此页没有图片"
             action={
-              <Button variant="tonal" onClick={() => onPageChange(1)}>
+              <Button variant="tonal" onClick={() => turnFeedPage(1)}>
                 回到第一页
               </Button>
             }
@@ -687,7 +673,7 @@ function DiscussedList({
       read={read}
       images={discussedImagesOf}
       page={page}
-      onPageChange={onPageChange}
+      onPageChange={turnDiscussedPage}
       totalPages={(data) => data.totalPages}
       onPrefetchPage={(next) => discussedImages.prefetch({ page: next, fp })}
       sequenceFor={sequenceFor}
@@ -716,7 +702,7 @@ function DiscussedList({
             size="pane"
             title="此页没有图片"
             action={
-              <Button variant="tonal" onClick={() => onPageChange(1)}>
+              <Button variant="tonal" onClick={() => turnDiscussedPage(1)}>
                 回到第一页
               </Button>
             }

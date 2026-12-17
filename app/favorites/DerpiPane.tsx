@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MdCloudUpload, MdKey, MdStarBorder } from 'react-icons/md';
 import { SKIP, useResource } from '@/lib/resource';
 import { derpiFaves, faveFolders } from '@/lib/resources';
-import { useScreenStateFor } from '@/lib/screenState';
+import { useScreenPage } from '@/lib/screenState';
 import { createPagedSequence } from '@/lib/imageSequence';
 import { useListReveal } from '@/lib/listReveal';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
@@ -66,7 +66,7 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
       ? user.derpiApiKey
       : null
     : undefined;
-  const [page, setPage] = useScreenStateFor('favorites:derpi', token, 1);
+  const { page, setPage, turnPage } = useScreenPage('favorites:derpi', token);
   const read = useResource(derpiFaves, apiKey ? { apiKey, page } : SKIP, {
     keepPrevious: apiKey ?? '',
   });
@@ -280,7 +280,7 @@ export default function DerpiPane({ token, active }: { token: string; active: bo
         <Pagination
           currentPage={page}
           totalPages={totalPages}
-          onPageChange={setPage}
+          onPageChange={turnPage}
           onPrefetchPage={(next) => derpiFaves.prefetch({ apiKey, page: next })}
           disabled={turning}
           className="mt-8"

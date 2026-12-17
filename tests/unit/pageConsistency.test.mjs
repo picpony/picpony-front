@@ -32,7 +32,13 @@ function historyFixture() {
         readToken: () => account,
         useNow: () => null,
       },
-      '@/lib/screenState': { useScreenState: (_, initial) => hooks.react.useState(initial) },
+      '@/lib/screenState': {
+        usePageState: (_, initial) => hooks.react.useState(initial),
+        useScreenPage: () => {
+          const [page, setPage] = hooks.react.useState(1);
+          return { page, setPage, turnPage: setPage };
+        },
+      },
       '@/lib/resource': {
         SKIP: 'skip',
         useResource: () => ({
