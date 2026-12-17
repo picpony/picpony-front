@@ -1,3 +1,5 @@
+import type { TagGlossary } from '@/lib/tagTranslations';
+
 export interface ImageRepresentation {
   full: string;
   small: string;
@@ -48,11 +50,8 @@ export interface DetailSeed {
   id: number;
   /** `null` when Derpibooru has no such picture (it answered 404) — an answer, not a failure. */
   image: PonyImage | null;
-  /**
-   * The glossary's Chinese names for the picture's tags — keys as `tagTranslationKey` makes
-   * them, `null` for a tag the glossary lacks — or `null` when that read did not land in time.
-   */
-  translations: Record<string, string | null> | null;
+  /** Names and categories keyed by `tagTranslationKey`, or `null` if the read missed the deadline. */
+  glossary: TagGlossary | null;
   generatedAt: number;
 }
 

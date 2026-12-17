@@ -16,7 +16,7 @@ import ProgressBar from '@/components/ProgressBar';
 import Radio from '@/components/Radio';
 import SignInRequired from '@/components/SignInRequired';
 import { MediaLoadingPlaceholder, PageLoadingIndicator } from '@/components/LoadingIndicator';
-import TagComboField, { type TagComboFieldHandle } from '@/components/groups/TagComboField';
+import TagComboField, { type TagComboFieldHandle, usePickedTagCategories } from '@/components/groups/TagComboField';
 import TagWell from '@/components/groups/TagWell';
 import { settingsHref } from '@/app/settings/tabs';
 import {
@@ -371,6 +371,7 @@ export default function UploadPage() {
   const zoneRef = useRef<HTMLDivElement>(null);
   const ratingRef = useRef<HTMLFieldSetElement>(null);
   const tagField = useRef<TagComboFieldHandle>(null);
+  const picked = usePickedTagCategories();
   const sourceRef = useRef<HTMLInputElement>(null);
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
@@ -542,7 +543,8 @@ export default function UploadPage() {
     edit({ rating, tags: list }, rating !== draft.rating ? ['tags', 'rating'] : ['tags']);
   };
 
-  const toggleTag = (tag: string) => {
+  const toggleTag = (tag: string, category: string) => {
+    picked.remember(tag, category);
     if (draft.tags.includes(tag)) edit({ tags: draft.tags.filter((item) => item !== tag) }, ['tags']);
     else addTags([tag]);
   };
@@ -733,6 +735,7 @@ export default function UploadPage() {
           <div className="space-y-4">
             <TagComboField
               ref={tagField}
+              onPickCategory={picked.remember}
               label="添加标签"
               placeholder="搜索或输入标签，回车添加"
               chosen={chosen}
@@ -745,6 +748,7 @@ export default function UploadPage() {
               level={2}
               title="已添加的标签"
               tags={formDraft.tags}
+              categories={picked.categories}
               onRemove={(tag) => edit({ tags: draft.tags.filter((item) => item !== tag) }, ['tags'])}
               empty="暂无标签"
               disabled={showBusy}

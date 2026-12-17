@@ -180,7 +180,7 @@ export default function SubscribeField({
         estimatedHeight={estimateMenuHeight(options.length, ROW.height)}
       >
         {options.map((option, index) => {
-          const category = tagCategory(option.category);
+          const category = tagCategory(option.category, option.en);
           return (
             <div
               key={option.en}
@@ -188,7 +188,7 @@ export default function SubscribeField({
               className={cn(ROW.className, box.optionClassName(index))}
             >
               <span className="grid size-6 shrink-0 place-items-center" aria-hidden="true">
-                <span className={cn('size-2.5 rounded-full', tagCategoryDot(option.category))} />
+                <span className={cn('size-2.5 rounded-full', tagCategoryDot(option.category, option.en))} />
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-body-l text-on-surface">{option.cn || option.en}</span>

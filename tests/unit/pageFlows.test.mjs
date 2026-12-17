@@ -462,7 +462,9 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
     '@/lib/icons': { ICON: { control: 18 } },
     '@/lib/overlay': { useMounted: () => true },
     '@/lib/useScrollFade': { useScrollFade: () => {} },
-    '@/components/subscriptions/useTagNames': { useTagNames: () => () => '' },
+    '@/components/subscriptions/useTagNames': {
+      useTagLabels: () => ({ nameOf: () => '', categoryOf: () => undefined }),
+    },
   });
   const unchangedTree = lineHooks.render(() =>
     SemanticLine({

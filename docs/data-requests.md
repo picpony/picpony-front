@@ -43,7 +43,7 @@ PicPony reads default to a 15-second deadline, overridable by `timeoutMs`. Write
 | `/about` | Team roster |
 | `/stats` | Default seven-day statistics; other date windows read on the client |
 | `/user/[id]` | Profile header; missing users call `notFound()` |
-| Direct `/pic/[id]` | Picture record and glossary names available in time |
+| Direct `/pic/[id]` | Picture record and glossary names and categories available in time |
 
 The image overlay performs no server read. It starts from its list row. Personal data, search results and keyed featured-image reads remain client-side. A thread is never read on the server, including for metadata, because its read counts a view; it sets its title with `useDocumentTitle`.
 
@@ -60,6 +60,12 @@ Use `resource.seed(args, value, fetchedAt)` through `initial`; image detail uses
 - First entry insertion registers lifecycle cleanup; subscriber placeholders remain distinct from real queued reads.
 
 Keys are pure and identical on server and client. `lib/feedKeys.ts` supplies shared feed keys; `COOKIE_KEYS.browsing` mirrors the fingerprint. Hydration starts with the server fingerprint and adopts the device's after mount. A changed fingerprint shows a new placeholder instead of retaining differently filtered rows. An absent cookie means `DEFAULT_BROWSING_FINGERPRINT`.
+
+### Picture tags
+
+Keep the translation and category from the same `/dictionary/translations` batch and cache entry. A missing translation does not imply a missing category. The language preference controls labels, not classification. Skip keys already answered by the direct-page seed.
+
+Keep the artist and OC sections separate. Rank the full regular list by [tag category](design/colour.md#tag-categories) before applying the visible limit, preserving source order within each category. Fetch counts only for the visible slice. Late colours can paint immediately; a change of order follows the same layout gate as a label change.
 
 ### Home cache and filtering
 

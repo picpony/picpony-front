@@ -6,6 +6,7 @@ import Badge from '@/components/Badge';
 import IconButton from '@/components/IconButton';
 import Menu, { type MenuAction } from '@/components/Menu';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
+import { tagChipColors } from '@/lib/tagCategories';
 import { cn } from '@/lib/utils';
 
 /**
@@ -172,7 +173,9 @@ export function TagMarks({
       <ul className="flex min-w-0 flex-wrap items-center gap-1.5" aria-label={label}>
         {tags.slice(0, preview).map((tag) => (
           <li key={tag} className="flex max-w-full">
-            <Badge title={tag}>{tag}</Badge>
+            <Badge title={tag} colors={tagChipColors(tag)}>
+              {tag}
+            </Badge>
           </li>
         ))}
         {rest > 0 && (

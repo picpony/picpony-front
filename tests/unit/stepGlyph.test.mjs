@@ -520,7 +520,7 @@ test('PicDetail strikes step arrows immediately on accepted clicks and on spinne
       '@/lib/overlay': { useMounted: () => true, useOverlayLayer() {} },
       '@/lib/resources': { translateSwitch: { peek: () => true, subscribe: () => () => {} } },
       '@/lib/settingsSync': { useSyncedSetting: () => true },
-      '@/lib/tagTranslations': { rememberTagTranslations() {} },
+      '@/lib/tagTranslations': { rememberTagGlossary() {} },
       '@/lib/translation': {
         useImageTranslation: () => ({ url: null, shown: false, reportBroken() {}, toggle() {} }),
       },

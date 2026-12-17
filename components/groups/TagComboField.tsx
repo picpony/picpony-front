@@ -36,6 +36,15 @@ export interface TagComboFieldHandle {
   focus: () => void;
 }
 
+/** Keep suggestion colours in the form, not in the tag strings saved to the server. */
+export function usePickedTagCategories() {
+  const [categories, setCategories] = useState<Record<string, string>>({});
+  const remember = (tag: string, category: string) => {
+    if (category) setCategories((current) => ({ ...current, [tag]: category }));
+  };
+  return { categories, remember };
+}
+
 interface TagComboFieldProps {
   label: string;
   placeholder?: string;
@@ -43,6 +52,7 @@ interface TagComboFieldProps {
   chosen: ReadonlySet<string>;
   /** One or more tags to add — a pick, or the typed text (a comma separates tags). */
   onAdd: (tags: string[]) => void;
+  onPickCategory: (tag: string, category: string) => void;
   disabled?: boolean;
   /** The list's own complaint (full, a duplicate), shown under the field. */
   error?: ReactNode;
@@ -64,7 +74,7 @@ interface TagComboFieldProps {
  * a name nothing is tagged with.
  */
 const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(function TagComboField(
-  { label, placeholder = '输入标签，回车添加', chosen, onAdd, disabled = false, error, helper },
+  { label, placeholder = '输入标签，回车添加', chosen, onAdd, onPickCategory, disabled = false, error, helper },
   ref,
 ) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -126,7 +136,9 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
       const earlier = splitTags(text)
         .slice(0, -1)
         .filter((typed) => !HAN.test(typed));
-      onAdd([...earlier, tag.en.toLowerCase()]);
+      const name = tag.en.toLowerCase();
+      onPickCategory(name, tag.category);
+      onAdd([...earlier, name]);
       reset();
       setHint(null);
     },
@@ -191,12 +203,14 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
         {options.map((tag, index) => (
           <div key={tag.en} {...box.getOptionProps(index)} className={cn(ROW.className, box.optionClassName(index))}>
             <span className="grid size-6 shrink-0 place-items-center" aria-hidden="true">
-              <span className={cn('size-2.5 rounded-full', tagCategoryDot(tag.category))} />
+              <span className={cn('size-2.5 rounded-full', tagCategoryDot(tag.category, tag.en))} />
             </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-label-l text-on-surface">{tag.cn || tag.en}</span>
               <span className="block truncate text-body-s text-on-surface-variant">
-                {tag.cn ? `${tag.en} · ${tagCategory(tag.category).label}` : tagCategory(tag.category).label}
+                {tag.cn
+                  ? `${tag.en} · ${tagCategory(tag.category, tag.en).label}`
+                  : tagCategory(tag.category, tag.en).label}
               </span>
             </span>
             <span className="shrink-0 text-label-m tabular-nums text-on-surface-variant">

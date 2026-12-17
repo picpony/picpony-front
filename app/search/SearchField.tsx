@@ -338,13 +338,13 @@ function OptionRow({ option, safeMode }: { option: FieldOption; safeMode: boolea
     );
   }
   const { tag } = option;
-  const category = tagCategory(tag.category);
+  const category = tagCategory(tag.category, tag.en);
   const restricted = safeMode && tag.restricted;
   return (
     <>
       {/* The category's ink tone at 10px: a container-weight dot is invisible on the view. */}
       <span className="grid size-6 shrink-0 place-items-center" aria-hidden="true">
-        <span className={cn('size-2.5 rounded-full', tagCategoryDot(tag.category))} />
+        <span className={cn('size-2.5 rounded-full', tagCategoryDot(tag.category, tag.en))} />
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-body-l text-on-surface">{tag.cn || tag.en}</span>

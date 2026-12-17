@@ -10,6 +10,7 @@ import { QUICK_TAG_GROUPS, type QuickTag, type QuickTagGroup } from '@/lib/api/s
 import { useResource } from '@/lib/resource';
 import { quickTags } from '@/lib/resources';
 import { queryHasTerm } from '@/lib/searchQuery';
+import { tagChipColors } from '@/lib/tagCategories';
 import { useScrollFade } from '@/lib/useScrollFade';
 
 const GROUP_LABELS: Record<QuickTagGroup, string> = {
@@ -52,6 +53,7 @@ function QuickTagRow({
           <Chip
             key={tag.en}
             variant="filter"
+            colors={tagChipColors(tag.en, group)}
             selected={queryHasTerm(value, tag.en)}
             onClick={() => onToggle(tag.en)}
             /* The Chinese name is the label; the tag it adds is the supplement. */

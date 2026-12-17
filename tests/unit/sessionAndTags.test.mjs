@@ -118,6 +118,37 @@ test('P2-F10: clearing a session answers true once, even when storage refuses th
   assert.equal(session.clearUserInfo('stuck'), true);
 });
 
+test('tag categories travel with glossary hits, untranslated rows, concurrent reads and SSR seeds', async () => {
+  const { storage } = createStorage();
+  let calls = 0;
+  const open = () =>
+    loadTsModule('lib/tagTranslations.ts', {
+      jsx: false,
+      globals: { window: {}, localStorage: storage },
+      overrides: {
+        '@/lib/api/picpony': {
+          getTagTranslations: async () => {
+            calls++;
+            return { translations: { pony: '小马' }, categories: { pony: 'species', trixie: 'character' } };
+          },
+        },
+      },
+    });
+  const tags = open();
+  const names = ['species:PONY', 'trixie'];
+  const check = (translations, categories) => {
+    assert.equal(translations.pony, '小马');
+    assert.equal(translations.trixie, null);
+    assert.deepEqual({ ...categories }, { pony: 'species', trixie: 'character' });
+  };
+  await Promise.all([tags.loadTagTranslations(names, check), tags.loadTagTranslations(names, check)]);
+  tags.rememberTagGlossary({ translations: { g4: null }, categories: { g4: 'origin' } });
+  const reloaded = open();
+  await reloaded.loadTagTranslations(names, check);
+  assert.equal(reloaded.peekTagGlossary(['g4']).categories.g4, 'origin');
+  assert.equal(calls, 1);
+});
+
 test('tag translation cache persists negative misses with TTL without poisoning on network errors', async () => {
   const { storage } = createStorage();
   let calls = 0;

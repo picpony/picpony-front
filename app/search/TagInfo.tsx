@@ -6,7 +6,7 @@ import { SkeletonText } from '@/components/Skeleton';
 import { formatCount } from '@/lib/format';
 import { useResource } from '@/lib/resource';
 import { tagEntry } from '@/lib/resources';
-import { tagCategory } from '@/lib/tagCategories';
+import { tagCategory, tagChipColors } from '@/lib/tagCategories';
 
 /**
  * The dictionary's entry for a one-tag search: a definition grid between the field and the
@@ -50,7 +50,11 @@ export default function TagInfo({ tag }: { tag: string }) {
       {entry.category && (
         <div>
           <span className="text-body-s text-outline">分类</span>
-          <p className="text-on-surface">{tagCategory(entry.category).label}</p>
+          <div className="mt-0.5 flex">
+            <Badge colors={tagChipColors(entry.en, entry.category)}>
+              {tagCategory(entry.category, entry.en).label}
+            </Badge>
+          </div>
         </div>
       )}
       {entry.aliases.length > 0 && (

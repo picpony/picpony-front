@@ -21,9 +21,17 @@ const MISS_TTL_MS = 24 * 60 * 60 * 1000;
 /** 单次请求上限。 */
 const BATCH_SIZE = 500;
 
+/** Names and categories share one lookup key. A tag can have a category but no translation. */
+export interface TagGlossary {
+  translations: Record<string, string | null>;
+  categories: Record<string, string>;
+}
+
 interface CacheEntry {
   /** 中文翻译；null 表示词库未收录。 */
   c: string | null;
+  /** Empty means no category. Missing on entries saved before categories were cached. */
+  category?: string;
   /** 获取时间，用于上面的 TTL。 */
   t: number;
 }
@@ -85,31 +93,45 @@ function fresh(entry: CacheEntry | undefined, now = Date.now()): entry is CacheE
  * 缓存里已有的翻译，同步读出（不发请求）：标签列表首次渲染就用它，已见过的标签不必先显示英文
  * 再换成中文。只返回仍在有效期内的条目；缺席的标签不出现在结果里。服务端没有缓存，返回空对象。
  */
-export function peekTagTranslations(tags: readonly string[]): Record<string, string | null> {
-  if (typeof window === 'undefined') return {};
+export function peekTagGlossary(tags: readonly string[]): TagGlossary {
+  const translations: TagGlossary['translations'] = {};
+  const categories: TagGlossary['categories'] = {};
+  if (typeof window === 'undefined' || !tags.length) return { translations, categories };
   const entries = store();
   const now = Date.now();
-  const out: Record<string, string | null> = {};
   for (const tag of tags) {
     const key = tagTranslationKey(tag);
     const hit = entries.get(key);
-    if (fresh(hit, now)) out[key] = hit.c;
+    if (!fresh(hit, now)) continue;
+    translations[key] = hit.c;
+    if (typeof hit.category === 'string' && hit.category) categories[key] = hit.category;
   }
-  return out;
+  return { translations, categories };
+}
+
+export function peekTagTranslations(tags: readonly string[]): Record<string, string | null> {
+  return peekTagGlossary(tags).translations;
 }
 
 /**
  * 把别处读到的翻译（服务端随详情首屏带来的那份）记进缓存，下次打开同一批标签时直接命中。
  * 只写入字符串译名与"词库未收录"的确定答案；已有且仍新鲜的条目不覆盖。
  */
-export function rememberTagTranslations(translations: Record<string, string | null>) {
+export function rememberTagGlossary({ translations, categories }: TagGlossary) {
   if (typeof window === 'undefined') return;
   const entries = store();
   const now = Date.now();
   let changed = false;
   for (const [key, value] of Object.entries(translations)) {
-    if (fresh(entries.get(key), now)) continue;
-    entries.set(key, { c: typeof value === 'string' && value ? value : null, t: now });
+    const hit = entries.get(key);
+    const category = typeof categories[key] === 'string' ? categories[key] : '';
+    if (fresh(hit, now)) {
+      // Fill in the missing field of a pre-category cache entry without extending its TTL.
+      if (hit.category !== undefined) continue;
+      hit.category = category;
+    } else {
+      entries.set(key, { c: value, category, t: now });
+    }
     changed = true;
   }
   if (changed) persist();
@@ -126,7 +148,7 @@ const inFlight = new Map<string, Promise<string | null>>();
  */
 export async function loadTagTranslations(
   tags: string[],
-  onPartial?: (translations: Record<string, string | null>) => void,
+  onPartial?: (translations: Record<string, string | null>, categories: Record<string, string>) => void,
 ): Promise<Record<string, string | null>> {
   const entries = store();
   const cached: Record<string, string | null> = Object.create(null);
@@ -137,8 +159,7 @@ export async function loadTagTranslations(
   for (const tag of tags) {
     const key = tagTranslationKey(tag);
     const hit = entries.get(key);
-    const age = hit ? Date.now() - hit.t : Infinity;
-    if (hit && age >= 0 && age < (hit.c !== null ? HIT_TTL_MS : MISS_TTL_MS)) {
+    if (fresh(hit) && typeof hit.category === 'string') {
       cached[key] = hit.c;
       continue;
     }
@@ -176,7 +197,10 @@ export async function loadTagTranslations(
           batch.map((tag) => [tag, typeof data.translations[tag] === 'string' ? data.translations[tag] : null]),
         );
         const now = Date.now();
-        for (const tag of batch) entries.set(tag, { c: translations[tag], t: now });
+        for (const tag of batch) {
+          const category = data.categories?.[tag];
+          entries.set(tag, { c: translations[tag], category: typeof category === 'string' ? category : '', t: now });
+        }
         persist();
         return translations;
       })
@@ -200,7 +224,15 @@ export async function loadTagTranslations(
   const parts = await Promise.all(
     groups.map((group) =>
       group.then((part) => {
-        onPartial?.(part);
+        if (onPartial) {
+          // Cache hits, shared in-flight reads and new batches all publish the same category data.
+          const categories: Record<string, string> = Object.create(null);
+          for (const key of Object.keys(part)) {
+            const entry = entries.get(key);
+            if (fresh(entry) && typeof entry.category === 'string' && entry.category) categories[key] = entry.category;
+          }
+          onPartial(part, categories);
+        }
         return part;
       }),
     ),
