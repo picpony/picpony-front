@@ -51,7 +51,7 @@ test('in the page column the route fallback is the M3E loading indicator, announ
 
 test('inside the picture slot the route fallback renders nothing at all', () => {
   const html = renderToStaticMarkup(React.createElement(slot.ImageDetailSlot, null, React.createElement(Loading)));
-  assert.equal(html, '', 'no silhouette, no status, no footer hold');
+  assert.equal(html, '', 'no silhouette, no status, no pending page marker');
 });
 
 test('the slot boundary adds no element of its own and passes its content through', () => {

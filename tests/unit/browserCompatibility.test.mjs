@@ -119,9 +119,8 @@ test('inline masks select the supported property family and stay safe without CS
 });
 
 test('inline boot scripts (prePaint, motionCustomBootScript, inlineRoutePolicyScript) are browser-floor safe', async () => {
-  const { scripts, hasNoscriptPageHeld } = await extractInlineBootScripts();
+  const { scripts } = await extractInlineBootScripts();
   assert.equal(scripts.length, 3);
-  assert.equal(hasNoscriptPageHeld, false, 'the flow footer must not require a scripting fallback');
 
   for (const { file, code } of scripts) {
     const { violations } = auditJsText(code, { file });
@@ -512,9 +511,7 @@ test('compatAudit auditCssText rejects unguarded Chrome 109 / FF 115 / Safari 16
     assert.ok(miscRules.has(expected), `Expected violation ${expected}, got ${[...miscRules].join(', ')}`);
   }
 
-  const badScripting = auditCssText('@media (scripting: none) { .page-chrome[data-page-held] { opacity: 1; } }', {
-    hasNoscriptPageHeld: false,
-  });
+  const badScripting = auditCssText('@media (scripting: none) { .example { display: none; } }');
   assert.ok(badScripting.violations.some((v) => v.rule === 'css-media-scripting'));
 
   // Positive cases (guarded / lowered / allowlisted)
@@ -605,12 +602,10 @@ test('compatAudit auditCssText rejects unguarded Chrome 109 / FF 115 / Safari 16
     @starting-style { .m3-collapse[data-collapse-enter][data-open=true] { grid-template-rows: 0fr; opacity: 0; } }
     .\\[field-sizing\\:content\\] { field-sizing: content; }
     html[data-theme-vt]::view-transition-old(root) { animation: none; }
-    @media (scripting: none) { .page-chrome[data-page-held] { opacity: 1; } }
     `,
-    { hasNoscriptPageHeld: true },
   );
   assert.deepEqual(goodCss.violations, []);
-  assert.equal(goodCss.allowlisted.length, 5);
+  assert.equal(goodCss.allowlisted.length, 4);
 
   // Unconditional layer-0 reset in `@layer properties` also satisfies Chrome 109, FF 115, and Safari 16.4.
   const goodUnconditionalLayer0 = auditCssText(`

@@ -10,7 +10,7 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-from fixtures import ADMIN_USER, STAMP, FixtureProxy, create_context
+from fixtures import ADMIN_USER, STAMP, FixtureProxy, create_context, unwrap
 from runtime import REPO_ROOT, launch_browser, output_dir, parse_runner_args
 
 TIERS = [
@@ -157,7 +157,8 @@ def check_page_end(page, base, tier, check):
           moving: !!s.querySelector('[data-tab-pane-leaving]'), visible: rect.top < view.bottom - 1,
           pending: !!row?.querySelector('[data-page-loading]'), shown: paint.visibility === 'visible',
           solid: paint.opacity === '1' && getComputedStyle(footer.parentElement).opacity === '1',
-          clipped: !snapshot || snapshot.parentElement.parentElement.getBoundingClientRect().bottom <= rect.top + 1,
+          snapshot: snapshot ? location.pathname : null,
+          clipped: !snapshot || snapshot.closest('[data-route-crossfade-window]').getBoundingClientRect().bottom <= rect.top + 1,
           single: footer.isConnected && !footer.closest('[data-page-content]')
             && document.querySelectorAll('footer.site-footer').length === 1});
         requestAnimationFrame(sample);
@@ -190,6 +191,22 @@ def check_page_end(page, base, tier, check):
           len(heights) == 1 and start > max(heights) and max(f['scroll'] for f in frames) < 160, sorted(heights))
     check(tier, 'cold inbox footer is visible during the request, not just after it',
           all(f['shown'] for f in frames) and any(f['pending'] and f['visible'] for f in frames))
+    if tier == 'standard/default':
+        # Playwright hover scrolls a partially visible tab into view. Press its visible
+        # portion directly so any movement here is a change to the page’s own range.
+        pose = 's => [s.scrollTop, s.scrollHeight]'
+        resting = main.evaluate(pose)
+        box = page.get_by_role('tab', name='公告', exact=True).bounding_box()
+        page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] - 6)
+        page.mouse.down()
+        main.locator('[data-tab-primed]').wait_for()
+        primed = main.evaluate(pose)
+        page.mouse.move(150, 360)
+        page.mouse.up()
+        main.locator('[data-tab-primed]').wait_for(state='detached')
+        released = main.evaluate(pose)
+        check(tier, 'a cancelled press keeps the one-row inbox at its exact offset',
+              resting[0] > 0 and resting == primed == released, [resting, primed, released])
     page.mouse.wheel(0, -380)
     page.wait_for_function('window.endProbe.at(-1).scroll === 0')
 
@@ -245,6 +262,9 @@ def check_page_end(page, base, tier, check):
               abs(edges[0] - edges[-1]) <= 1 and max(edges) > edges[0] + 10
               and max(abs(b - a) for a, b in zip(edges, edges[1:])) < 80, edges)
 
+    routes = page.evaluate('Array.from(new Set(window.endProbe.map(f => f.snapshot).filter(Boolean)))')
+    check(tier, 'observed both route snapshots unless motion is off',
+          routes == ([] if tier.startswith('off/') else ['/policy', '/messages']), routes)
     stable = page.evaluate('''() => {
       const frames = window.endProbe;
       delete window.endProbe;
@@ -616,6 +636,27 @@ def main():
                 check(tier, 'last cart item retains its glyph and settles',
                       result == {'same': True, 'moved': motion == 'standard', 'clean': True, 'disabled': True}, result)
 
+            if tier == 'standard/default':
+                # A gallery reselect resumes page 2. Its fixed href must not warm page 1.
+                reads = []
+                page.on('request', lambda req: reads.append(unwrap(req.url, base).path))
+                page.goto(base + '/?page=2', wait_until='networkidle')
+                page.locator('#app-sidebar a[href="/"]').hover()
+                page.wait_for_timeout(250)  # Past the hover intent delay.
+                check(tier, 'gallery reselect does not fetch the first-page banner',
+                      not any(path.endswith('/images/featured') for path in reads))
+
+                # The flight origin is stable even when the crop below it moves.
+                page.goto(base + '/?tab=forum', wait_until='networkidle')
+                post = page.locator('[data-tab-pane=forum] a[href="/forum/1"]').first
+                post.hover()
+                post.click()
+                flight = page.locator('[data-forum-transform]').first
+                host = flight.evaluate("""el => el.parentElement ===
+                  document.querySelector('[data-route-crossfade-window]').parentElement""")
+                check(tier, 'forum flight is a sibling of the moving crop', host)
+                flight.wait_for(state='detached')
+
             check(tier, 'no page errors', not errors, errors[:3])
         finally:
             context.close()
@@ -623,6 +664,8 @@ def main():
         context = new_context(browser, base, proxy, motion, speed, width=390)
         try:
             page = context.new_page()
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
             page.goto(base + '/')
             page.wait_for_timeout(2500)
             items = capture(page, lambda: page.locator('header button').first.click(), 900)
@@ -653,10 +696,6 @@ def main():
 
             # The gallery tab row is the anchor. Adding a card above it changes scrollTop,
             # not the position of the target just tapped. Only the first feed page has one.
-            page.route('**/api/v1/images/discussed?*', lambda route: route.fulfill(json={
-                'images': [{'image_id': 2000 + i, 'comment_count': 1} for i in range(20)],
-                'total': 20, 'total_pages': 1,
-            }))
             main = page.locator('main.app-scroller')
             row = main.get_by_role('tablist', name='图库视图')
             banner = main.locator('[data-sidebar-banner]')
@@ -672,6 +711,7 @@ def main():
             response = page.goto(base + '/?view=discussed', wait_until='networkidle')
             check(tier, 'direct discussion has no featured card or placeholder',
                   'data-sidebar-banner' not in response.text() and not banner.count())
+            main.locator('[data-tab-pane=home-discussed] [data-masonry-id]').first.wait_for()
             main.evaluate('el => el.scrollTop = 12')
             top = row.bounding_box()['y']
             for tab, opening in [(feed, True), (discussed, False)]:
@@ -687,8 +727,29 @@ def main():
                       page.url == base + ('/' if opening else '/?view=discussed')
                       and banner.count() == int(opening) and abs(after - top) < 2, [page.url, top, after])
 
+            if tier == 'standard/default':
+                # Reopen without a seed. The heading must not follow the skeleton offscreen
+                # when an empty/filtered image removes the slot before the reveal ends.
+                def featured(url):
+                    return unwrap(url, base).path.endswith('/images/featured')
+
+                held = []
+                page.route(featured, lambda route: held.append(route))
+                page.goto(base + '/?view=discussed', wait_until='networkidle')
+                before = row.bounding_box()['y']
+                with page.expect_request(lambda request: featured(request.url)):
+                    feed.tap()
+                banner.wait_for()
+                held.pop().fulfill(json={'image': None, 'interactions': []})
+                banner.wait_for(state='detached')
+                page.wait_for_function("!document.querySelector('[data-tab-pane-leaving]')")
+                after = row.bounding_box()['y']
+                check(tier, 'empty recommendation preserves the gallery row', abs(after - before) < 2, [before, after])
+                page.unroute(featured)
+
             if speed == 'default':
                 check_page_end(page, base, tier, check)
+            check(tier, 'no page errors during touch and route checks', not errors, errors[:3])
         finally:
             context.close()
 

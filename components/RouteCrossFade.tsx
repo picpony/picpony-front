@@ -50,6 +50,7 @@ export default class RouteCrossFade extends Component<Props> {
   render() {
     return (
       <div
+        data-route-crossfade-window
         aria-hidden="true"
         inert
         /* `pointer-events-none` is load-bearing: without it a wheel or touch

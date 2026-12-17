@@ -207,6 +207,7 @@ const VIEW_SCROLL_SAMPLER = `async (tabLabel) => {
     max: Math.max(...offsets),
     after: row.getBoundingClientRect().top,
     banner: Boolean(document.querySelector('[data-sidebar-banner]')),
+    hasCards: Boolean(panel?.querySelector('[data-tab-pane-active] [data-masonry-id]')),
     frames: offsets.length,
     floor: panel ? panel.style.minHeight || '-' : '?',
   };
@@ -300,6 +301,7 @@ await withNextFixtureServer({ label: 'net:tabs', readyPath: '/policy' }, async (
       if (
         !r ||
         r.error ||
+        !r.hasCards ||
         r.banner !== (label === '全部') ||
         Math.abs(r.max - r.before) > 1 ||
         Math.abs(r.min - r.before) > 1 ||

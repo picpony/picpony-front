@@ -767,20 +767,36 @@ function GalleryPane({
     const scroller = getAppScroller();
     if (!scroller) return;
 
-    // The slot already has its final layout. Offset only the actual displacement (including
-    // its margin and any native anchoring) so the card opens *above* the stationary tab row.
+    // Offset the actual displacement, including the slot’s margin and any native anchoring.
     const target = scroller.scrollTop + tabs.getBoundingClientRect().top - before;
     scroller.scrollTop = Math.max(0, target);
 
+    if (showBanner) {
+      // A cold read may remove the placeholder entirely (empty or filtered result).
+      // Only correct this opening, and only while the reader is still at its anchor.
+      const placeholder = tabs.previousElementSibling?.querySelector('[data-sidebar-banner][aria-hidden]');
+      if (!placeholder?.parentElement) return;
+      const offset = scroller.scrollTop;
+      const observer = new MutationObserver(() => {
+        if (placeholder.isConnected) return;
+        observer.disconnect();
+        if (heroOwnsScreen() || !tabs.closest('[data-tab-pane-active]') || Math.abs(scroller.scrollTop - offset) > 1)
+          return;
+        scroller.scrollTop += tabs.getBoundingClientRect().top - before;
+      });
+      observer.observe(placeholder.parentElement, { childList: true });
+      return () => observer.disconnect();
+    }
+
     // At the top there is no negative scroll range. Ease away just the visible remainder
     // of the outgoing card instead of jumping the row up or leaving a hole above it.
-    if (target >= -1 || !movingBanner || fadeOnly) return;
+    if (target >= -1 || !motionEnabled || fadeOnly) return;
     const settle = tabs.parentElement?.animate(
       [{ transform: `translateY(${-target}px)` }, { transform: 'translateY(0)' }],
       springTiming('layout', 'list'),
     );
     return () => settle?.cancel();
-  }, [showBanner, movingBanner, fadeOnly]);
+  }, [showBanner, motionEnabled, fadeOnly]);
 
   useEffect(() => {
     if (bannerTarget === null) return;
@@ -815,7 +831,9 @@ function GalleryPane({
         style={{
           gridTemplateRows: '1fr',
           transitionProperty: movingBanner ? 'clip-path, opacity' : 'none',
-          clipPath: fadeOnly ? undefined : showBanner ? 'inset(0)' : 'inset(100% 0 0)',
+          // Clip only the vertical reveal. On a docked resize the banner can be wider
+          // than the slot until the sidebar lands. Keep focus-ring clearance too.
+          clipPath: fadeOnly ? undefined : showBanner ? 'inset(-4px -100vw)' : 'inset(100% -100vw 0)',
         }}
         onTransitionEnd={(event) => {
           const lastTrack = fadeOnly ? 'opacity' : 'clip-path';

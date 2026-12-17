@@ -340,6 +340,11 @@ const PICPONY = {
      answer for most. Without it the read failed, and a failed read is not kept, so every grid
      remount re-asked: the ledger charged a Back with a request the app does not make. */
   'POST /images/comment-counts': () => ({ counts: {} }),
+  'GET /images/discussed': () => ({
+    images: Array.from({ length: 20 }, (_, i) => ({ image_id: 2000 + i, comment_count: 1, last_commented_at: STAMP })),
+    total: 20,
+    total_pages: 1,
+  }),
   'GET /forum/posts': () => ({
     posts: Array.from({ length: 15 }, (_, i) => forumPost(i + 1)),
     total: 60,

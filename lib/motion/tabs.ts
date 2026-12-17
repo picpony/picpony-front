@@ -282,10 +282,14 @@ function prepareTabRun(
 ): PrimedRun | null {
   const instant = motionTier('tabs') === 'off';
   const scroller = getAppScroller();
+  // Read the resting track before the second pane contributes. A one-row inbox is
+  // shorter than its grid minimum, and a following control can have a gap above it.
+  const follower = instant ? null : followerOf(panel);
+  const primeBox = held ? (follower?.parentElement ?? panel) : null;
+  const primeHeight = primeBox?.getBoundingClientRect().height ?? 0;
 
-  /* The one write before the reads: both panes get a box. Measure them in a shared cell
-   * before switching to destination sizing. `-entering` survives until
-   * the route commit lands. Mark a held prime on the panel before unhiding the entering pane
+  /* Measure both panes in a shared cell before switching to destination sizing.
+   * `-entering` survives until the route commit lands. Mark a held prime on the panel
    * so an enclosing `FollowHeight track` holds the outgoing height silently until playback. */
   if (held) panel.setAttribute('data-tab-primed', '');
   else panel.removeAttribute('data-tab-primed');
@@ -322,7 +326,6 @@ function prepareTabRun(
           right: view.left + scroller.clientLeft + scroller.clientWidth,
         })
       : null;
-  const follower = instant ? null : followerOf(panel);
   const outgoing = leaving.getBoundingClientRect();
   const incoming = entering.getBoundingClientRect();
   let follow;
@@ -418,8 +421,6 @@ function prepareTabRun(
      destination extend the scroll range while the finger is down. Cap the *group* when
      controls follow it: their own translation already compensates for the taller grid.
      Bounded consoles need the same cap even when list motion is disabled. */
-  const primeBox = held ? (follower?.parentElement ?? panel) : null;
-  const primeHeight = outgoing.height + (primeBox && follower ? follower.getBoundingClientRect().height : 0);
   const releasePrime = () => {
     if (!primeBox) return;
     primeBox.style.maxHeight = '';
@@ -543,6 +544,10 @@ function prepareTabRun(
       [record.from, record.to] = [record.to, record.from];
       const ahead = record.to === to ? entering : leaving;
       const behind = ahead === entering ? leaving : entering;
+      // A positive compensation still paints the original pane at `next` until land()
+      // restores `origin`. On the return leg keep both boxes so the browser cannot
+      // clamp that offset before the compensation comes off.
+      if (sizeToDestination && offsetY > 0) panel.toggleAttribute('data-tab-sizing', ahead === entering);
       behind.removeAttribute('data-tab-pane-entering');
       behind.setAttribute('data-tab-pane-leaving', '');
       ahead.removeAttribute('data-tab-pane-leaving');

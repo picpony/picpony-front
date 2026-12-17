@@ -591,7 +591,7 @@ test('LoadingIndicator, MediaLoadingPlaceholder and PageLoadingIndicator honour 
   assert.match(overrideMinH, /\bmin-h-80\b/);
   assert.doesNotMatch(overrideMinH, /min-h-status-pane/);
 
-  // Delayed PageLoadingIndicator holds layout box, remark line height and footer while withholding premature live-region speech and glyph flash.
+  // Delay the glyph and live-region speech, not the layout box or pending marker.
   const delayedPageHtml = renderToStaticMarkup(
     React.createElement(PageLoadingIndicator, {
       size: 'pane',

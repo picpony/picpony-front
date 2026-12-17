@@ -206,7 +206,7 @@ export function leanPlan(
 /**
  * **A switch whose panes are still loading does not lean.** Checks whether a first-load
  * placeholder is on screen in this pane: a `data-page-loading` root, the mark every first-load
- * skeleton root already carries for the footer hold. Such a placeholder is about to be replaced,
+ * skeleton carries for scroll restoration. Such a placeholder is about to be replaced,
  * and a block React replaces mid-run stops leaning. It would jump by its lag, and at the seam
  * the two panes' lower blocks would overlap by the same amount. So that switch slides as one
  * plane. A pane that reads when its tab is first selected leans from its next visit on, once

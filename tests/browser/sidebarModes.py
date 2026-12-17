@@ -23,6 +23,8 @@ POSE = """() => {
   const score = scoreEl?.getBoundingClientRect();
   const bannerEl = page.querySelector('[data-sidebar-banner]');
   const bannerRect = bannerEl?.getBoundingClientRect();
+  const bannerEdge = bannerRect && document.elementFromPoint(
+    Math.min(host.right, bannerRect.right) - 8, bannerRect.top + bannerRect.height / 2);
   const bannerBadge = bannerEl?.querySelector('[data-featured-badge]')?.getBoundingClientRect();
   const tabBtn = page.querySelector('[data-sidebar-clip] [role="tab"]')?.getBoundingClientRect();
   const label = side.querySelector('.sidebar-row .sidebar-label');
@@ -33,6 +35,7 @@ POSE = """() => {
     layoutWidth: visual.getBoundingClientRect().width,
     visualContain: getComputedStyle(visual).contain,
     banner: bannerRect ? {left: bannerRect.left - host.left, width: bannerRect.width} : null,
+    bannerEdgeVisible: bannerEl?.contains(bannerEdge),
     bannerBadgeWidth: bannerBadge ? bannerBadge.width : null,
     tabWidth: tabBtn ? tabBtn.width : null,
     card: card ? {left: card.left - host.left, top: card.top, width: card.width, height: card.height} : null,
@@ -456,6 +459,8 @@ def cycle(page, target, animated=True):
             low, high = sorted([before['banner']['width'], after['banner']['width']])
             if high - low > 2:
                 assert any(low + 0.5 < f['banner']['width'] < high - 0.5 for f in moving), moving
+                if before['bannerEdgeVisible'] and after['bannerEdgeVisible']:
+                    assert all(f['bannerEdgeVisible'] for f in moving), 'A clipped wrapper cuts off the resizing banner'
                 assert all(
                     abs(
                         (f['banner']['width'] - before['banner']['width'])

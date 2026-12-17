@@ -22,7 +22,7 @@ Paths in the owner column are under `lib/`. Heavy playback code stays behind the
 Forum, folder and flightless detail share `containerTransformPlay.ts`; route containers use `routeContainerPlay.ts`.
 
 - Use `FLIGHT_SPRING` both ways. Copies remain unscaled, anchored to the container; translated clipping boxes keep circular corners.
-- Route container layers mirror `[data-page-content]`'s query container and content-box inline size so `@container page` rules such as `.page-back-room-*` match the live page inside clones.
+- Mount route container flights beside `[data-route-crossfade-window]`, never inside the moving crop. Mirror the live page’s query container and content-box inline size so `@container page` rules such as `.page-back-room-*` also match inside clones.
 - Use the shared content-fade windows sequentially, so outgoing and incoming text do not double.
 - Start the route's compositor fade with the container through `playUnderContainer`.
 - `expectRouteContainer` holds the old page past `data-route-fallback` while the destination arrives, within its existing bound.
@@ -96,7 +96,9 @@ Standard shared-axis movement uses `PAGER_SPRING`. On wide screens, `columnWindo
 
 ### Height and footer
 
-Do not animate panel height. A primed press measures both panes but caps the group at its outgoing height, including any following controls. Release the cap on cancellation or before playback restores scroll. This also applies inside bounded consoles, independently of `FollowHeight` and the list motion setting. When a strip without a follower plays in the main scroller, `data-tab-sizing` takes the departing pane out of flow without changing its paint or hit-test geometry. The destination supplies the scroll range from the first frame, including on reversal. Bounded windows and panels with following controls keep both panes in flow.
+Do not animate panel height. Cap a primed press at the resting group height, including grid minima, gaps and following controls. Release the cap on cancellation or before restoring scroll, including inside bounded consoles.
+
+In the main scroller `data-tab-sizing` takes the departing pane out of flow at playback. On reversal from a deeper remembered offset, keep both boxes until the original offset and the vertical compensation are restored together. Bounded windows and panels with following controls keep both boxes throughout.
 
 Use `TabPanes following` for shared controls that belong below bounded panes of different heights, as on `/stats`. The controls translate between the panes' natural bottom edges on the shared tab clock; do not stretch the cards or animate height. A press holds the old position until playback starts. Standard motion retargets from the painted position on interruption, reduced motion changes position during a fade, and off cuts. Apply the scroll floor after the controls rather than between the controls and the selected pane. `TabPanes following` does not introduce a `data-tab-window` boundary; panes keep the surrounding window (`columnWindow` on wide screens, or the scroller) while the following controls extend their surface backdrop across that horizontal margin for the run. `/stats` uses `TabPane inertWhenInactive` so pressing Tab during a slide enters the selected chart, not a control that is still sliding out.
 

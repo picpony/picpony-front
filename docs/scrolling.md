@@ -81,7 +81,7 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 - Move the scroller only when the panel is effectively the page.
 - Bounded `[data-tab-window-smooth-top]` consoles such as `/admin` do not snap or restore per-tab offsets; top-level section switches glide smoothly to `0` through `scrollAppToTop` (instant under the off tier and `applyInstantTabScroll`), while nested sub-tabs inside a pane keep the current offset.
 - If shared chrome above the panel exceeds `TAB_SHARED_CHROME_PX` (64 dp), keep the offset except for the settled-height clamp.
-- When switching between `全部` and `本站讨论`, preserve the tab row’s screen position, not the numeric offset. Compensate the actual displacement from adding or removing the featured image above it once before paint. At scroll zero, close only the remaining visible gap. Do not compensate pagination, history restoration or image reveals.
+- When switching between `全部` and `本站讨论`, preserve the tab row’s screen position, not the numeric offset. Compensate the featured slot before paint. If a cold read removes the slot, correct its displacement only while the reader remains at the original anchor. At scroll zero, close only the remaining visible gap. Do not compensate pagination, history restoration or image reveals.
 - A panel-page tab with no remembered offset uses zero; it must not inherit the previous tab's bottom.
 - Record the outgoing offset before React commits, including reactive switches reached through navigation.
 - The off tier uses the same positioning rules. `applyInstantTabScroll` is only the pre-engine fallback.

@@ -90,7 +90,7 @@ Timeout/unavailable results fall back to the typed query with an explanation. Mo
 Speculation may move a read earlier; it must not add unused reads.
 
 - `useIntentPrefetch`: hover at 70 ms, focus at 120 ms, mouse/pen press immediately, touch after the 100 ms tap timeout. Cancel on leave or scroll intent.
-- Keep route-to-read mapping in `prefetchRoute`.
+- Keep route-to-read mapping in `prefetchRoute`. On `/`, the drawer’s gallery control resumes the mounted view and page; do not prefetch the first feed page or its featured image for a local tab change.
 - Forum detail data warms on press only. Hover/focus and its pager must not count views.
 - Container-transform destinations may warm their complete route payload through `prefetchRoutePayload`; their server render does not read the record.
 - Next Link prefetch warms code/RSC, not a client component's domain reads.

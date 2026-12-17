@@ -249,7 +249,30 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
       const scrollTop = () => evaluate(`document.querySelector('.app-scroller')?.scrollTop ?? 0`);
 
       async function inputDuringSwitch(switchTab, kind) {
-        await send('Animation.setPlaybackRate', { playbackRate: 0.2 });
+        // Slow only the current transition. CDP’s global playback rate permanently skews
+        // document.timeline against performance.now(), so a later reversal can be scheduled
+        // in the future even after the rate goes back to 1. Leave both clocks untouched.
+        await evaluate(`(() => {
+          const slowed = new Set();
+          let frame;
+          const slow = () => {
+            for (const animation of document.getAnimations()) {
+              if (!['tab-strip', 'tab-lean', 'tab-follower'].includes(animation.id)) continue;
+              if (animation.playState !== 'running' || slowed.has(animation)) continue;
+              slowed.add(animation);
+              animation.updatePlaybackRate(0.2);
+            }
+            frame = requestAnimationFrame(slow);
+          };
+          window.__restoreTabRate = () => {
+            cancelAnimationFrame(frame);
+            for (const animation of slowed) {
+              if (animation.playState === 'running') animation.updatePlaybackRate(1);
+            }
+            delete window.__restoreTabRate;
+          };
+          slow();
+        })()`);
         let point;
         try {
           await switchTab();
@@ -260,7 +283,7 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
             else await mouseAt(point, { hold: 5 });
           }
         } finally {
-          await send('Animation.setPlaybackRate', { playbackRate: 1 });
+          await evaluate('window.__restoreTabRate()');
         }
         const result = point && (await evaluate('window.__tabInputResult()'));
         const ok =
@@ -375,7 +398,9 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
         await touch(PILL, '图库');
         check('the pill there and straight back', await settle(2000), { selected: 'gallery', url: '/' });
 
-        await evaluate(`(() => { document.querySelector('.app-scroller').scrollTop = 1500; return true; })()`);
+        await evaluate(
+          `(() => { const s = document.querySelector('.app-scroller'); s.scrollTop = s.scrollHeight - s.clientHeight - 120; return true; })()`,
+        );
         await sleep(400);
         const left = await scrollTop();
         await touch(PILL, '论坛');
@@ -387,6 +412,25 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
         if (atForum > 4) {
           console.log(`FAIL  the forum opened at ${atForum}, not its top`);
           failures.push(`forum offset ${atForum}`);
+        }
+        if (tier === 'standard' && cpu === CPUS[0]) {
+          // Reverse towards the shorter forum before the strip has removed the scroll compensation.
+          const forumPose = () =>
+            evaluate(`(() => {
+            const scroller = document.querySelector('.app-scroller');
+            const forum = scroller.querySelector('[data-tab-pane=forum]');
+            return { top: forum.getBoundingClientRect().top, max: scroller.scrollHeight - scroller.clientHeight,
+              returning: forum.hasAttribute('data-tab-pane-entering') };
+          })()`);
+          const start = await forumPose();
+          await touch(PILL, '图库');
+          await sleep(65);
+          await touch(PILL, '论坛', { hold: 25 });
+          const reverse = await forumPose();
+          if (left <= start.max || !reverse.returning || Math.abs(start.top - reverse.top) > 1) {
+            failures.push(`deep reversal moved the forum: ${JSON.stringify({ left, start, reverse })}`);
+          }
+          check('reversed a deep restore before landing', await settle(), { selected: 'forum', url: '/?tab=forum' });
         }
         await touch(PILL, '图库');
         check('the pill back to 图库, down the gallery', await settle(), {

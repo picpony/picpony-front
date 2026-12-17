@@ -334,13 +334,11 @@ export function collectContainerDeclarations(css) {
  * @param {string} css
  * @param {{
  *   file?: string,
- *   hasNoscriptPageHeld?: boolean,
  *   containerDeclarations?: Map<string, { total: number, guarded: number }>,
  * }} [options]
  */
 export function auditCssText(css, options = {}) {
   const file = options.file ?? '<css>';
-  const hasNoscriptPageHeld = options.hasNoscriptPageHeld ?? true;
   const violations = [];
   const allowlisted = [];
 
@@ -609,25 +607,11 @@ export function auditCssText(css, options = {}) {
       }
     }
     if (name === 'media' && /\bscripting\s*:\s*none\b/i.test(atRule.params)) {
-      const childSelectors = [];
-      atRule.walkRules((r) => childSelectors.push(...splitTopLevelCommas(r.selector)));
-      const targetsPageHeld =
-        childSelectors.length > 0 && childSelectors.every((s) => /\.page-chrome\[data-page-held\]/.test(s));
-      if (targetsPageHeld && hasNoscriptPageHeld) {
-        allowlisted.push({
-          file,
-          rule: 'css-media-scripting',
-          detail: '@media (scripting: none) on .page-chrome[data-page-held] (mirrored in <noscript> in app/layout.tsx)',
-        });
-      } else {
-        push(
-          'css-media-scripting',
-          targetsPageHeld
-            ? '@media (scripting: none) lacks matching .page-chrome[data-page-held] fallback in app/layout.tsx <noscript>'
-            : '@media (scripting: none) is unsupported in Chrome 109 / Safari 16.4',
-          atRule.toString(),
-        );
-      }
+      push(
+        'css-media-scripting',
+        '@media (scripting: none) is unsupported in Chrome 109 / Safari 16.4',
+        atRule.toString(),
+      );
     }
   });
 
@@ -1915,8 +1899,7 @@ function renderTemplateExpression(tpl, resolveExpr) {
 
 /**
  * Extracts the runtime inline `<script>` boot payloads from `app/layout.tsx`,
- * `lib/motionPreferences.ts`, and `lib/route.server.ts`, plus verifies whether
- * `app/layout.tsx`'s `<noscript>` block mirrors `.page-chrome[data-page-held]`.
+ * `lib/motionPreferences.ts`, and `lib/route.server.ts`.
  */
 export async function extractInlineBootScripts(rootDir = REPO_ROOT) {
   const motionPrefsPath = path.join(rootDir, 'lib/motionPreferences.ts');
@@ -1932,7 +1915,7 @@ export async function extractInlineBootScripts(rootDir = REPO_ROOT) {
   vm.runInNewContext(motionCjs, { exports: motionExports, module: { exports: motionExports } });
   const motionBoot = String(motionExports.motionCustomBootScript);
 
-  // 1. Extract `prePaint` template literal from `app/layout.tsx` and check `<noscript>` fallback.
+  // 1. Extract the `prePaint` template literal from `app/layout.tsx`.
   const layoutSrc = readFileSync(layoutPath, 'utf8');
   const layoutSf = ts.createSourceFile(layoutPath, layoutSrc, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TSX);
   let prePaintScript = null;
@@ -1959,9 +1942,6 @@ export async function extractInlineBootScripts(rootDir = REPO_ROOT) {
   if (prePaintScript === null) {
     throw new Error('Could not extract prePaint template from app/layout.tsx');
   }
-
-  const noscriptMatch = layoutSrc.match(/<noscript>[\s\S]*?<\/noscript>/i);
-  const hasNoscriptPageHeld = Boolean(noscriptMatch && /\.page-chrome\[data-page-held\]/.test(noscriptMatch[0]));
 
   // 2. Extract and run `inlineRoutePolicyScript` from `lib/route.server.ts` in an isolated VM.
   const routeServerSrc = readFileSync(routeServerPath, 'utf8');
@@ -1993,7 +1973,6 @@ export async function extractInlineBootScripts(rootDir = REPO_ROOT) {
   });
 
   return {
-    hasNoscriptPageHeld,
     scripts: [
       { file: 'app/layout.tsx#prePaint', code: prePaintScript },
       { file: 'lib/motionPreferences.ts#motionCustomBootScript', code: motionBoot },
@@ -2042,7 +2021,7 @@ export async function runCompatAudit(options = {}) {
     }
   }
 
-  const { hasNoscriptPageHeld, scripts: inlineScripts } = await extractInlineBootScripts(rootDir);
+  const { scripts: inlineScripts } = await extractInlineBootScripts(rootDir);
 
   // Merge container declarations across all emitted CSS chunks so container-gated subgrid checks stay accurate
   // even if Next ever splits globals and component CSS across chunks.
@@ -2067,7 +2046,6 @@ export async function runCompatAudit(options = {}) {
   for (const entry of cssContents) {
     const result = auditCssText(entry.css, {
       file: entry.rel,
-      hasNoscriptPageHeld,
       containerDeclarations: mergedContainers,
     });
     violations.push(...result.violations);

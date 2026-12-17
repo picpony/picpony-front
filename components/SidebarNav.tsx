@@ -161,8 +161,11 @@ function NavItem({
      null warmer rather than being called conditionally — a hook cannot be. */
   const intent = useIntentPrefetch(
     useCallback(() => {
+      // The home pill restores its own view and page. A local gallery activation
+      // never navigates to the fixed `/` URL or needs its first-page recommendation.
+      if (homeTab === 'gallery' && window.location.pathname === '/') return;
       if (href) prefetchRoute(href);
-    }, [href]),
+    }, [href, homeTab]),
   );
 
   const mark = active && activeIcon ? activeIcon : icon;
