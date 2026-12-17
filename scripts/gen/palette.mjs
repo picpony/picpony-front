@@ -119,6 +119,7 @@ function parseCliArgs(argv) {
 const { writing, exportDirectory } = parseCliArgs(process.argv.slice(2));
 
 const rule = await import('@/lib/paletteRule.ts');
+const { ACCENT_HUES } = await import('@/lib/tagCategories.ts');
 const { clearColorAt, clearChromaAt } = await import('@/lib/clearColor.ts');
 const {
   BRAND_RAMP_SEED,
@@ -614,9 +615,9 @@ const current = { light: {}, dark: {} };
 for (const m of css.matchAll(/--md-sys-color-([a-z-]+):\s*(#[0-9a-fA-F]{6})\s*;/g)) {
   current[m.index < darkAt ? 'light' : 'dark'][m[1]] = m[2].toLowerCase();
 }
-/** The categorical scale's containers, per scheme — the tag and role chips an accent must not pass for. */
+/** Both sides of the categorical scale: the ink also serves as a standalone suggestion dot. */
 const categorical = { light: {}, dark: {} };
-for (const m of css.matchAll(/--md-sys-color-(accent-[a-z]+):\s*oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)\s*;/g)) {
+for (const m of css.matchAll(/--md-sys-color-((?:on-)?accent-[a-z]+):\s*oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)\s*;/g)) {
   categorical[m.index < darkAt ? 'light' : 'dark'][m[1]] = oklchToHex(+m[2], +m[3], +m[4]);
 }
 
@@ -1883,9 +1884,39 @@ console.log('\nSKY PHASES (天空)');
   }
 }
 
-/* REPORT — asserted nowhere. How close a selection container comes to a tag or role chip: the
- * categorical scale owns the tone-90 plane, and what keeps a selected row from reading as a tag is
- * the chip rule (an accent never wears a chip), not distance — 单色 was as close for five themes. */
+/* A category needs a distinct container AND a distinct dot, in either scheme. */
+// A missing light declaration must not silently skip both schemes.
+const swatches = ACCENT_HUES.map((hue) => `accent-${hue}`);
+const candidates = `@source inline("{bg-accent,text-on-accent,bg-on-accent}-{${ACCENT_HUES.join(',')}}")`;
+if (!css.includes(candidates)) failures.push(`missing categorical utilities: ${candidates}`);
+for (const name of swatches) {
+  for (const role of [name, `on-${name}`]) {
+    if (!css.includes(`--color-${role}: var(--md-sys-color-${role});`))
+      failures.push(`missing theme alias for ${role}`);
+  }
+}
+for (const scheme of ['light', 'dark']) {
+  const tokens = categorical[scheme];
+  for (const [i, name] of swatches.entries()) {
+    const fill = tokens[name];
+    const ink = tokens[`on-${name}`];
+    if (!fill || !ink || contrast(fill, ink) < 4.5) {
+      failures.push(`${scheme} ${name} needs a container/ink pair with at least 4.5:1 contrast`);
+      continue;
+    }
+    for (const other of swatches.slice(0, i)) {
+      for (const prefix of ['', 'on-']) {
+        const a = prefix + name;
+        const b = prefix + other;
+        if (!tokens[b]) continue;
+        const gap = deltaE(tokens[a], tokens[b]);
+        if (gap < READS_AS_ONE) failures.push(`${scheme} ${a} vs ${b}: ΔE ${gap.toFixed(2)} < ${READS_AS_ONE}`);
+      }
+    }
+  }
+}
+
+/* Report selection-to-category distance separately. Checked chips use the selection pair. */
 console.log('\nREPORT — the nearest categorical container to each selection container (ΔE, both schemes)');
 for (const variant of VARIANTS) {
   const cells = [];
@@ -1893,11 +1924,11 @@ for (const variant of VARIANTS) {
     let best = { d: Infinity, name: '' };
     for (const scheme of ['light', 'dark']) {
       const container = rolesOf(theme.id, variant)[scheme]['secondary-container'];
-      for (const [name, hex] of Object.entries(categorical[scheme])) {
-        if (name.startsWith('accent-') && !name.startsWith('accent-on')) {
-          const d = deltaE(container, hex);
-          if (d < best.d) best = { d, name: `${name.slice(7)} ${scheme}` };
-        }
+      for (const name of swatches) {
+        const hex = categorical[scheme][name];
+        if (!hex) continue; // The missing pair was reported above.
+        const d = deltaE(container, hex);
+        if (d < best.d) best = { d, name: `${name.slice(7)} ${scheme}` };
       }
     }
     cells.push(`${theme.id.slice(0, 4)} ${best.d.toFixed(1)} ${best.name}`);

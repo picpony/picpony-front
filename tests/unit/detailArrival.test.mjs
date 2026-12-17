@@ -219,16 +219,20 @@ test('tag colours use the same hue for chip pairs and suggestion dots', () => {
   const { tagCategory, tagCategoryDot, tagChipColors } = tagCategories;
   for (const [tag, category, hue] of [
     ['artist:safe', 'rating', 'blue'],
-    ['oc:rainbow', 'character', 'indigo'],
-    ['rainbow dash', 'character', 'purple'],
-    ['SPECIES:pony', 'general', 'green'],
-    ['g4', 'origin', 'teal'],
-    ['show', 'content_official', 'yellow'],
-    ['story', 'content-fanmade', 'orange'],
+    ['oc:rainbow', 'character', 'iris'],
+    ['rainbow dash', 'character', 'rose'],
+    ['SPECIES:pony', 'general', 'lime'],
+    ['g4', 'origin', 'jade'],
+    ['show', 'content_official', 'glacier'],
+    ['story', 'content-fanmade', 'honey'],
+    ['bad tag', 'error', 'copper'],
     ['safe', 'rating', 'green'],
     ['suggestive', 'rating', 'yellow'],
     ['questionable', 'rating', 'orange'],
     ['explicit', 'rating', 'red'],
+    ['semi-grimdark', 'rating', 'indigo'],
+    ['grimdark', 'rating', 'purple'],
+    ['grotesque', 'rating', 'red'],
   ]) {
     assert.equal(tagChipColors(tag, category), `bg-accent-${hue} text-on-accent-${hue}`);
     assert.equal(tagCategoryDot(category, tag), `bg-on-accent-${hue}`);
@@ -632,7 +636,8 @@ test('DetailBodyTail page presentation renders tags and info immediately without
     chips.map((chip) => chip.props.children.props.children[0].props.children),
     ['Direct', 'safe', 'pony', 'solo'],
   );
-  assert.equal(chips[2].props.colors, 'bg-accent-green text-on-accent-green');
+  assert.equal(chips[1].props.colors, 'bg-accent-green text-on-accent-green');
+  assert.equal(chips[2].props.colors, 'bg-accent-lime text-on-accent-lime');
   assert.equal(chips[3].props.colors, undefined);
   assert.ok(findElement(expanded, (el) => el.type === 'DetailDescription'));
   assert.equal(frames.pendingCount(), 0);

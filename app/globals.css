@@ -41,9 +41,7 @@
 
 /* `lib/tagCategories.ts` composes these by interpolating a hue name, which the source
    scanner cannot see; safelisted here so the reason lives next to the tokens. */
-@source inline("bg-accent-{red,orange,yellow,green,teal,blue,indigo,purple}");
-@source inline("text-on-accent-{red,orange,yellow,green,teal,blue,indigo,purple}");
-@source inline("bg-on-accent-{red,orange,yellow,green,teal,blue,indigo,purple}");
+@source inline("{bg-accent,text-on-accent,bg-on-accent}-{red,orange,yellow,green,teal,blue,indigo,purple,iris,rose,lime,jade,glacier,honey,copper}");
 
 /* ===========================================================================
  * Material 3 colour system
@@ -290,12 +288,9 @@
   --md-sys-color-on-media-variant: rgb(var(--md-sys-color-on-media-rgb) / 78%);
   --md-sys-color-media-outline: rgb(var(--md-sys-color-on-media-rgb) / 28%);
 
-  /* — Categorical accents. Derpibooru tag categories and staff roles are a *categorical*
-     dimension: the eight only have to stay apart. `lib/tagCategories.ts` is the single map
-     from category to hue; nothing else should be picking one by hand.
-
-     OKLCH, unlike the rest of the file, because an even hue sweep is the entire point:
-     lightness and chroma are pinned to the container pairs above, only the hue moves. */
+  /* Categorical pairs for tags and staff roles. Keep the original rating and artist
+     swatches intact. The second set uses its own OKLCH lightness step as well as
+     hue to separate neighbouring colours on small chips and suggestion dots. */
   --md-sys-color-accent-red: oklch(0.92 0.055 25);
   --md-sys-color-on-accent-red: oklch(0.36 0.095 25);
   --md-sys-color-accent-orange: oklch(0.92 0.055 62);
@@ -312,6 +307,21 @@
   --md-sys-color-on-accent-indigo: oklch(0.36 0.095 275);
   --md-sys-color-accent-purple: oklch(0.92 0.055 315);
   --md-sys-color-on-accent-purple: oklch(0.36 0.095 315);
+
+  --md-sys-color-accent-iris: oklch(0.85 0.08 292);
+  --md-sys-color-on-accent-iris: oklch(0.285 0.11 292);
+  --md-sys-color-accent-rose: oklch(0.85 0.084 349);
+  --md-sys-color-on-accent-rose: oklch(0.285 0.105 349);
+  --md-sys-color-accent-lime: oklch(0.85 0.11 125);
+  --md-sys-color-on-accent-lime: oklch(0.285 0.07 125);
+  --md-sys-color-accent-jade: oklch(0.85 0.09 175);
+  --md-sys-color-on-accent-jade: oklch(0.285 0.052 175);
+  --md-sys-color-accent-glacier: oklch(0.85 0.089 213);
+  --md-sys-color-on-accent-glacier: oklch(0.285 0.049 213);
+  --md-sys-color-accent-honey: oklch(0.85 0.115 78);
+  --md-sys-color-on-accent-honey: oklch(0.285 0.058 78);
+  --md-sys-color-accent-copper: oklch(0.85 0.078 44);
+  --md-sys-color-on-accent-copper: oklch(0.285 0.082 44);
 }
 
 .dark {
@@ -399,7 +409,7 @@
   --md-sys-color-warning-container: #624000;
   --md-sys-color-on-warning-container: #ffddb2;
 
-  /* Same eight hues, lightness swapped for the dark scheme. */
+  /* Same categorical hues, with light ink on dark containers. */
   --md-sys-color-accent-red: oklch(0.37 0.075 25);
   --md-sys-color-on-accent-red: oklch(0.89 0.075 25);
   --md-sys-color-accent-orange: oklch(0.37 0.075 62);
@@ -416,6 +426,21 @@
   --md-sys-color-on-accent-indigo: oklch(0.89 0.075 275);
   --md-sys-color-accent-purple: oklch(0.37 0.075 315);
   --md-sys-color-on-accent-purple: oklch(0.89 0.075 315);
+
+  --md-sys-color-accent-iris: oklch(0.44 0.115 292);
+  --md-sys-color-on-accent-iris: oklch(0.945 0.028 292);
+  --md-sys-color-accent-rose: oklch(0.44 0.11 349);
+  --md-sys-color-on-accent-rose: oklch(0.945 0.032 349);
+  --md-sys-color-accent-lime: oklch(0.44 0.1 125);
+  --md-sys-color-on-accent-lime: oklch(0.945 0.085 125);
+  --md-sys-color-accent-jade: oklch(0.44 0.078 175);
+  --md-sys-color-on-accent-jade: oklch(0.945 0.07 175);
+  --md-sys-color-accent-glacier: oklch(0.44 0.076 213);
+  --md-sys-color-on-accent-glacier: oklch(0.945 0.04 213);
+  --md-sys-color-accent-honey: oklch(0.44 0.085 78);
+  --md-sys-color-on-accent-honey: oklch(0.945 0.046 78);
+  --md-sys-color-accent-copper: oklch(0.44 0.105 44);
+  --md-sys-color-on-accent-copper: oklch(0.945 0.029 44);
 }
 
 /* State-layer opacities — M3's own, from the state token set: hover .08, focus .10,
@@ -963,6 +988,20 @@ body {
   --color-on-accent-indigo: var(--md-sys-color-on-accent-indigo);
   --color-accent-purple: var(--md-sys-color-accent-purple);
   --color-on-accent-purple: var(--md-sys-color-on-accent-purple);
+  --color-accent-iris: var(--md-sys-color-accent-iris);
+  --color-on-accent-iris: var(--md-sys-color-on-accent-iris);
+  --color-accent-rose: var(--md-sys-color-accent-rose);
+  --color-on-accent-rose: var(--md-sys-color-on-accent-rose);
+  --color-accent-lime: var(--md-sys-color-accent-lime);
+  --color-on-accent-lime: var(--md-sys-color-on-accent-lime);
+  --color-accent-jade: var(--md-sys-color-accent-jade);
+  --color-on-accent-jade: var(--md-sys-color-on-accent-jade);
+  --color-accent-glacier: var(--md-sys-color-accent-glacier);
+  --color-on-accent-glacier: var(--md-sys-color-on-accent-glacier);
+  --color-accent-honey: var(--md-sys-color-accent-honey);
+  --color-on-accent-honey: var(--md-sys-color-on-accent-honey);
+  --color-accent-copper: var(--md-sys-color-accent-copper);
+  --color-on-accent-copper: var(--md-sys-color-on-accent-copper);
 
   /* — Type. Latin resolves in Geist; a Han glyph misses there and falls to `--font-han`, the
      one half of the stack that depends on the platform. It is a variable of its own, set

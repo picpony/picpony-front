@@ -10,7 +10,24 @@
  * largest, so colouring it would tint most of every tag cloud and leave the genuinely
  * distinct categories with nothing to stand out against.
  */
-export type AccentHue = 'red' | 'orange' | 'yellow' | 'green' | 'teal' | 'blue' | 'indigo' | 'purple';
+export const ACCENT_HUES = [
+  'red',
+  'orange',
+  'yellow',
+  'green',
+  'teal',
+  'blue',
+  'indigo',
+  'purple',
+  'iris',
+  'rose',
+  'lime',
+  'jade',
+  'glacier',
+  'honey',
+  'copper',
+] as const;
+export type AccentHue = (typeof ACCENT_HUES)[number];
 
 export interface TagCategory {
   label: string;
@@ -23,13 +40,13 @@ export interface TagCategory {
 const CATEGORIES: Record<string, TagCategory> = {
   rating: { label: '分级', hue: 'red', order: 7 },
   artist: { label: '艺术家', hue: 'blue', order: 8 },
-  oc: { label: 'OC', hue: 'indigo', order: 9 },
-  character: { label: '角色', hue: 'purple', order: 10 },
-  species: { label: '种族', hue: 'green', order: 11 },
-  origin: { label: '来源', hue: 'teal', order: 12 },
-  'content-official': { label: '官方内容', hue: 'yellow', order: 13 },
-  'content-fanmade': { label: '同人内容', hue: 'orange', order: 14 },
-  error: { label: '错误', hue: 'red', order: 15 },
+  oc: { label: 'OC', hue: 'iris', order: 9 },
+  character: { label: '角色', hue: 'rose', order: 10 },
+  species: { label: '种族', hue: 'lime', order: 11 },
+  origin: { label: '来源', hue: 'jade', order: 12 },
+  'content-official': { label: '官方内容', hue: 'glacier', order: 13 },
+  'content-fanmade': { label: '同人内容', hue: 'honey', order: 14 },
+  error: { label: '错误', hue: 'copper', order: 15 },
   general: { label: '常规', hue: null, order: 16 },
 };
 
