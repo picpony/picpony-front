@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { MdTune } from '@/components/icons/common';
 import { usePathname } from 'next/navigation';
 import { getBrowsingSettings } from '@/lib/api/client';
@@ -376,7 +377,11 @@ function PagedImages<T>({
         currentPage={page}
         hasMore={hasMore?.(data)}
         totalPages={totalPages?.(data)}
-        onPageChange={onPageChange}
+        onPageChange={(next) => {
+          // Pagination measures the grid anchor immediately after this callback. Commit the banner change first.
+          if (page === 1 || next === 1) flushSync(() => onPageChange(next));
+          else onPageChange(next);
+        }}
         /* Warmed when a pointer or the keyboard rests on a page control, so the commonest
            navigation in a gallery stops being the one with no head start. Never
            speculatively — see `Pagination`. */
@@ -766,7 +771,7 @@ function GalleryPane({
   return (
     <>
       <GalleryUrlSync view={view} page={pages[view]} desired={desired} syncedUrl={syncedUrl} onSynced={markUrlSynced} />
-      <FeaturedBanner seed={featured} reloadKey={bannerReloadKey} enabled={enabled} />
+      {pages[view] === 1 && <FeaturedBanner seed={featured} reloadKey={bannerReloadKey} enabled={enabled} />}
       <div
         className="contents"
         onPointerOver={(event) => {
@@ -884,6 +889,24 @@ function HomeContent({
   );
 }
 
+/** Both home Suspense boundaries reserve the banner slot only on the first gallery page. */
+export function HomeGallerySkeleton() {
+  const page = searchPage(useBackgroundSearchParams().get('page'));
+  return (
+    <div className="max-w-7xl mx-auto">
+      {page === 1 && <FeaturedBannerSkeleton />}
+      <div className="mb-4 flex h-12 items-center border-b border-outline-variant sm:mb-6" aria-hidden="true">
+        {VIEW_TABS.map(({ value, label }) => (
+          <span key={value} className="inline-flex h-full items-center px-4 text-title-s text-on-surface-variant">
+            {label}
+          </span>
+        ))}
+      </div>
+      <ImageGridSkeleton />
+    </div>
+  );
+}
+
 export default function HomeContentRoot({
   seed,
   featured,
@@ -895,23 +918,7 @@ export default function HomeContentRoot({
   forumSeed?: ForumSeed | null;
 }) {
   return (
-    /* The fallback mirrors `HomeContent`'s gallery pane — banner slot, category tabs, then grid,
-       inside the same page gutters — so first paint lands on the real layout without shifting. */
-    <Suspense
-      fallback={
-        <div className="max-w-7xl mx-auto">
-          <FeaturedBannerSkeleton />
-          <div className="mb-4 flex h-12 items-center border-b border-outline-variant sm:mb-6" aria-hidden="true">
-            {VIEW_TABS.map(({ value, label }) => (
-              <span key={value} className="inline-flex h-full items-center px-4 text-title-s text-on-surface-variant">
-                {label}
-              </span>
-            ))}
-          </div>
-          <ImageGridSkeleton />
-        </div>
-      }
-    >
+    <Suspense fallback={<HomeGallerySkeleton />}>
       <HomeContent seed={seed} featured={featured} forumSeed={forumSeed} />
     </Suspense>
   );

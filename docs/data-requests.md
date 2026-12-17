@@ -38,7 +38,7 @@ PicPony reads default to a 15-second deadline, overridable by `timeoutMs`. Write
 
 | Route | Server data |
 | --- | --- |
-| `/` | Addressed gallery page up to page 20 and anonymous featured image; layout startup reads `GET /api/v1/bootstrap` once and shares policy, maintenance, filter definitions, blacklist and `seasonal_themes` across the request (when bootstrap fails, `SettingsSync` falls back once to `GET /api/v1/seasonal-themes` on mount; admin writes under `/admin/seasonal-themes*` expire `SITE_STATUS_CACHE_TAG`) |
+| `/` | Addressed gallery page up to page 20 and, on page 1 of either gallery view only, the anonymous featured image; layout startup reads `GET /api/v1/bootstrap` once and shares policy, maintenance, filter definitions, blacklist and `seasonal_themes` across the request (when bootstrap fails, `SettingsSync` falls back once to `GET /api/v1/seasonal-themes` on mount; admin writes under `/admin/seasonal-themes*` expire `SITE_STATUS_CACHE_TAG`) |
 | `/?tab=forum` | Initial default forum list (`summary=1`) |
 | `/about` | Team roster |
 | `/stats` | Default seven-day statistics; other date windows read on the client |

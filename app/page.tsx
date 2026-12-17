@@ -1,13 +1,11 @@
 import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
-import HomeContent from './HomeContent';
+import HomeContent, { HomeGallerySkeleton } from './HomeContent';
 import { readFeatured, readHomeFeed } from '@/lib/feed.server';
 import { COOKIE_KEYS } from '@/lib/constants';
 import { parseFingerprintCookie, parseSortField } from '@/lib/searchQuery';
 import { searchPage } from '@/lib/searchState';
-import { FeaturedBannerSkeleton } from '@/components/FeaturedBanner';
-import ImageGridSkeleton from '@/components/ImageGridSkeleton';
 import HomeTabSkeleton from '@/components/forum/HomeTabSkeleton';
 import { readForumFirstPage } from '@/lib/forum.server';
 
@@ -37,14 +35,12 @@ export async function generateMetadata({ searchParams }: { searchParams: HomeSea
  * the client fetch.
  *
  * **The page it seeds is the page in the URL** (`?page=`, C1), and the view (`?view=discussed`,
- * 本站讨论) seeds nothing — its read is client-side. The featured picture is read anonymously,
- * beside the feed and in parallel with it (`readFeatured`: a signed-in visitor's keyed read stays
- * in the browser).
+ * 本站讨论) reads its list client-side. Only page one of either view reads the anonymous
+ * featured picture (`readFeatured`); a signed-in visitor's keyed read stays in the browser.
  *
  * **Synchronous, with its own boundary in the gallery's shape.** The seed reads are awaited
- * inside the boundary, so while they run (up to their 2.5s bound) the first byte carries the
- * banner slot and the masonry skeleton — the geometry the page is about to have — rather than
- * the route's generic fallback, a column of blocks that then swapped for a grid.
+ * inside the boundary, so the first byte carries the masonry skeleton and, on page one,
+ * the banner slot while the reads run (up to their 2.5s bound).
  *
  * `/?tab=forum` waits for neither: the gallery is the pane not being shown, and it reads for
  * itself once the forum is on screen and the browser is idle (R12-006). It reads the forum's first
@@ -58,20 +54,6 @@ export default function HomePage({ searchParams }: { searchParams: HomeSearchPar
     <Suspense fallback={<HomeTabSkeleton gallery={<HomeGallerySkeleton />} />}>
       <SeededHome searchParams={searchParams} />
     </Suspense>
-  );
-}
-
-/** The gallery pane's shape — the same one `HomeContent`'s own boundary uses. */
-function HomeGallerySkeleton() {
-  return (
-    <div className="max-w-7xl mx-auto">
-      <FeaturedBannerSkeleton />
-      <div className="mb-4 flex h-12 items-center border-b border-outline-variant sm:mb-6" aria-hidden="true">
-        <span className="inline-flex h-full items-center px-4 text-title-s text-on-surface-variant">全部</span>
-        <span className="inline-flex h-full items-center px-4 text-title-s text-on-surface-variant">本站讨论</span>
-      </div>
-      <ImageGridSkeleton />
-    </div>
   );
 }
 
@@ -97,8 +79,8 @@ async function SeededHome({ searchParams }: { searchParams: HomeSearchParams }) 
   const discussed = first(params.view) === 'discussed';
   const page = searchPage(first(params.page) ?? null);
   const [feed, featured] = await Promise.all([
-    discussed ? Promise.resolve(null) : readHomeFeed(fp, sort, page),
-    readFeatured(fp),
+    discussed ? null : readHomeFeed(fp, sort, page),
+    page === 1 ? readFeatured(fp) : null,
   ]);
   return <HomeContent seed={feed} featured={featured} />;
 }
