@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import PicLightbox from '@/components/PicLightbox';
 import { lightboxSlide } from '@/components/lightboxSlide';
+import { SLIDESHOW_LOOKAHEAD } from '@/components/LightboxSlideshow';
 import { showToast } from '@/components/Toast';
 import { apiErrorMessage, isNotFound } from '@/lib/api/errors';
 import { peekImageDetail, prefetchImageDetail } from '@/lib/detail';
@@ -132,7 +133,7 @@ function DetailSlideshow({ image, translated, close }: DetailLightboxProps) {
     if (!valid) close();
   }, [valid, close]);
   const last = slides.length - 1;
-  const nearEnd = index === last || (index === last - 1 && speculationAllowed());
+  const nearEnd = index === last || (last - index <= SLIDESHOW_LOOKAHEAD && speculationAllowed());
   const hasEarlierSlides = useWindowEdge(source, -1, rows[0].id, slides[0]?.imageId, valid && index === 0, setRows);
   const hasMoreSlides = useWindowEdge(
     source,

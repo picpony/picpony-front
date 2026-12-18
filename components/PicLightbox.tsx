@@ -7,18 +7,19 @@ import Counter from 'yet-another-react-lightbox/plugins/counter';
 import Fullscreen from 'yet-another-react-lightbox/plugins/fullscreen';
 import Download from 'yet-another-react-lightbox/plugins/download';
 import Video from 'yet-another-react-lightbox/plugins/video';
-import Slideshow from 'yet-another-react-lightbox/plugins/slideshow';
-import type { ControllerRef, Slide, SlideshowRef } from 'yet-another-react-lightbox';
+import type { ControllerRef, Slide } from 'yet-another-react-lightbox';
 /* The library's stylesheet travels with this module — it is only ever needed once the viewer is
    open, and this module is the lazily loaded one. */
 import 'yet-another-react-lightbox/styles.css';
 import 'yet-another-react-lightbox/plugins/counter.css';
 import LoadingIndicator from '@/components/LoadingIndicator';
+import { SLIDESHOW_LOOKAHEAD, SlideshowButton, SlideshowFrame } from '@/components/LightboxSlideshow';
 import Slider from '@/components/Slider';
 import Spinner from '@/components/Spinner';
 import { MOTION_SPEED_SCALE, useMotionScale } from '@/lib/appearance';
 import { COMPONENT_SPRING_MS, SPRING_MS, springLinear } from '@/lib/spring';
 import { useHistoryLayer } from '@/lib/historyLayers';
+import { speculationAllowed } from '@/lib/resource';
 
 /** Keep the viewer, plugins and CSS behind the same lazy boundary (docs/transitions.md#fullscreen-image-viewer). */
 export type PicLightboxSlide = Slide;
@@ -162,49 +163,12 @@ export default function PicLightbox({
   /* Back closes the viewer and nothing under it (docs/transitions.md#fullscreen-image-viewer).
      Release the history entry when departure starts, alongside the shell's return. */
   const controller = useRef<ControllerRef>(null);
-  const slideshowController = useRef<SlideshowRef>(null);
-  const resumePlayback = useRef(false);
   const [seconds, setSeconds] = useState(5);
   const [exiting, setExiting] = useState(false);
   useHistoryLayer(open && !exiting, () => {
     if (controller.current) controller.current.close();
     else close();
   });
-
-  const changeInterval = (value: number) => {
-    if (value === seconds) return;
-    // YARL reads delay when scheduling, not when it changes. Re-arm the current slide's
-    // timer after the new delay commits, without restarting a manually paused show.
-    const player = slideshowController.current;
-    if (player?.playing) {
-      resumePlayback.current = true;
-      player.pause();
-    }
-    setSeconds(value);
-  };
-
-  useEffect(() => {
-    if (!open || !slideshow || exiting) {
-      resumePlayback.current = false;
-      return;
-    }
-    const visibility = () => {
-      const player = slideshowController.current;
-      if (document.hidden) {
-        if (player?.playing) resumePlayback.current = true;
-        player?.pause();
-      } else if (resumePlayback.current && player) {
-        if (player.disabled && hasMoreSlides) return;
-        resumePlayback.current = false;
-        if (!player.disabled) player.play();
-      }
-    };
-    visibility();
-    document.addEventListener('visibilitychange', visibility);
-    // The plugin clears its scheduler on unmount. Pausing here would also pause autoplay
-    // during Strict Mode's effect replay, even though the viewer remains open.
-    return () => document.removeEventListener('visibilitychange', visibility);
-  }, [open, slideshow, exiting, seconds, slides, index, hasMoreSlides]);
 
   return (
     <Lightbox
@@ -226,35 +190,26 @@ export default function PicLightbox({
         },
         exiting: () => {
           releaseBackground.current?.releaseDepth();
-          resumePlayback.current = false;
-          slideshowController.current?.pause();
           setExiting(true);
         },
-        slideshowStart: () => {
-          if (document.hidden) {
-            resumePlayback.current = true;
-            slideshowController.current?.pause();
-          } else if (!slideshowController.current?.disabled) {
-            onSlideshowStart?.();
-          }
-        },
-        slideshowStop: () => {
-          // Only an automatic stop at a pending page edge should continue on arrival.
-          if (slideshowController.current?.disabled && hasMoreSlides) resumePlayback.current = true;
-          onSlideshowStop?.();
-        },
+        slideshowStart: onSlideshowStart,
+        slideshowStop: onSlideshowStop,
       }}
       /* A counter reading 1 / 1 says nothing, and neither does a download control with nothing
          behind it. */
-      plugins={[
-        Zoom,
-        ...(slides.length > 1 ? [Counter] : []),
-        Fullscreen,
-        ...(onDownload ? [Download] : []),
-        Video,
-        ...(slideshow ? [Slideshow] : []),
-      ]}
-      slideshow={{ autoplay: slideshow, delay: seconds * 1000, ref: slideshowController }}
+      plugins={[Zoom, ...(slides.length > 1 ? [Counter] : []), Fullscreen, ...(onDownload ? [Download] : []), Video]}
+      toolbar={
+        slideshow
+          ? {
+              buttons: [
+                <SlideshowButton key="slideshow" seconds={seconds} exiting={exiting} hasMore={hasMoreSlides} />,
+                'fullscreen',
+                'zoom',
+                'close',
+              ],
+            }
+          : undefined
+      }
       /* These numbers also drive the library's JS lifetime and zoom/swipe
          tracks. A CSS-only fade left slow exits cut off at 250ms and kept an
          invisible portal blocking input under the off tier. */
@@ -299,12 +254,20 @@ export default function PicLightbox({
       }}
       carousel={{
         finite: true,
-        ...(slideshow ? { preload: 1 } : null),
+        ...(slideshow ? { preload: speculationAllowed() ? SLIDESHOW_LOOKAHEAD : 1 } : null),
+        ...(slideshow && onView
+          ? {
+              imageProps: (slide: Slide) => ({
+                fetchPriority: slide === slides[index] ? 'high' : slide === slides[index + 1] ? 'auto' : 'low',
+              }),
+            }
+          : null),
       }}
       /* Replace the library's own loading ring with the M3E media loading indicator (`on-media`
          tone over the dark media stage) so fullscreen media loading matches detail and card wells. */
       render={{
-        controls: slideshow ? () => <SlideshowInterval seconds={seconds} onChange={changeInterval} /> : undefined,
+        controls: slideshow ? () => <SlideshowInterval seconds={seconds} onChange={setSeconds} /> : undefined,
+        slideContainer: slideshow ? (props) => <SlideshowFrame {...props} /> : undefined,
         iconPrev: hasEarlierSlides && index === 0 ? () => <Spinner tone="inherit" label="正在加载上一张" /> : undefined,
         iconNext:
           hasMoreSlides && index === slides.length - 1

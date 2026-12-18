@@ -1362,6 +1362,63 @@ def detail_slideshow(page, label):
                       [spoiler_key, original_spoilers])
 
 
+def slideshow_preload(page, fixtures, label):
+    """Hold the next original past the interval; autoplay must wait, but manual steps must not."""
+    tab = page.context.new_page()
+    reads = []
+    held = {}
+
+    def original(route):
+        image_id = int(route.request.url.split('/')[-2])
+        reads.append(image_id)
+        if image_id in (3005, 3007):
+            held[image_id] = route
+        else:
+            route.fallback()
+
+    try:
+        fresh_profile(tab)
+        tab.route('**/full.png', original)
+        _card_link(tab, 3004).click()
+        state(tab, 'detail-idle')
+        show = tab.get_by_role('button', name='播放幻灯片')
+        show.click()
+        viewer = tab.locator('.pic-lightbox')
+        current = viewer.locator('.yarl__slide_current img')
+        tab.wait_for_function("""() => document.querySelector('.pic-lightbox img[src$="/3006/full.png"]')?.naturalWidth > 0""")
+        expect(current).to_have_attribute('src', re.compile('/3004/full[.]png$'))
+        assert sorted(reads) == [3003, 3004, 3005, 3006], reads
+        viewer.get_by_role('slider', name='切换间隔').press('Home')
+        tab.wait_for_timeout(1300)
+        expect(current).to_have_attribute('src', re.compile('/3004/full[.]png$'))
+        fixtures(held.pop(3005))
+        tab.wait_for_function("""() => { const img = document.querySelector('.yarl__slide_current img');
+          return img?.src.endsWith('/3005/full.png') && img.naturalWidth > 0; }""", timeout=2000)
+        expect(current).to_have_attribute('src', re.compile('/3006/full[.]png$'))
+        tab.wait_for_timeout(1300)
+        expect(current).to_have_attribute('src', re.compile('/3006/full[.]png$'))
+        viewer.get_by_role('button', name='暂停放映').click()
+        viewer.get_by_role('button', name='下一张').click()
+        expect(current).to_have_attribute('src', re.compile('/3007/full[.]png$'))
+        fixtures(held.pop(3007))
+        tab.wait_for_function("() => document.querySelector('.yarl__slide_current img')?.naturalWidth > 0")
+        tab.wait_for_timeout(1100)
+        expect(current).to_have_attribute('src', re.compile('/3007/full[.]png$'))
+        assert len(reads) == len(set(reads)), reads
+        tab.keyboard.press('Escape')
+        expect(viewer).to_have_count(0)
+
+        tab.unroute('**/full.png', original)
+        tab.evaluate("Object.defineProperty(navigator, 'connection', {value: {saveData: true}})")
+        show.click()
+        expect(viewer.locator('img')).to_have_count(3)
+        expect(viewer.locator('img[src$="/3006/full.png"]')).to_have_count(0)
+        tab.wait_for_load_state('networkidle')
+        return {'lookahead': 2, 'saveData': 1, 'heldUntilReady': True}
+    finally:
+        tab.close()
+
+
 def history_slideshow(page, label):
     """A deleted history entry has no preview and must not end the show in either direction."""
     tab = page.context.new_page()
@@ -2973,6 +3030,7 @@ def run(browser, name, width, only=None):
                   ('forward-replay', lambda label: forward_replay(page,label)),
                   ('lightbox-back', lambda label: lightbox_back(page,label)),
                   ('detail-slideshow', lambda label: detail_slideshow(page,label)),
+                  ('slideshow-preload', lambda label: slideshow_preload(page,fixtures,label)),
                   ('history-slideshow', lambda label: history_slideshow(page,label)),
                   ('lightbox-depth', lambda label: lightbox_depth(page,label)),
                   ('dialog-back', lambda label: dialog_back(page,label)),
