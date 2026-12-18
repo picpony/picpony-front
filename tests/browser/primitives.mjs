@@ -21,7 +21,7 @@ const virtual = {
   'next/link': `const React=require('react');module.exports=({children,scroll,prefetch,onNavigate,...props})=>React.createElement('a',{...props,'data-scroll':String(scroll)},children);`,
   /* ColorSwatch's dialog (components/Input.tsx) loads on demand and carries the HCT tools; no fixture here opens it. */
   './ColorPicker': `module.exports=()=>null;`,
-  '@/lib/appearance': `exports.MOTION_SPEED_SCALE={fast:1,default:1,slow:1};exports.motionTier=()=> 'off';exports.scaledMs=x=>x;`,
+  '@/lib/appearance': `exports.MOTION_SPEED_SCALE={fast:1,default:1,slow:1};exports.motionTier=()=>window.tier??'off';exports.motionScale=()=>exports.motionTier()==='off'?0:1;exports.scaledMs=x=>x;`,
   '@/lib/motionLazy': `exports.TabPanesMotion=()=>null;`,
   '@/lib/hooks': `exports.useMediaQuery=()=>false;`,
   '@/lib/historyLayers': `const React=require('react');exports.useHistoryLayer=()=>React.useRef(null);`,
@@ -59,6 +59,7 @@ import SearchInput from '@/components/SearchInput';
 import {Input} from '@/components/Input';
 import Popover from '@/components/Popover';
 import {Tooltip} from '@/components/Tooltip';
+import {ToastContainer,showToast} from '@/components/Toast';
 import {useCombobox} from '@/lib/useCombobox';
 window.log=[];
 const WORDS=['apple','apricot','banana'];
@@ -96,8 +97,10 @@ function Fixture(){
   window.fx={setBusy:v=>flushSync(()=>setBusy(v)),setCount:v=>flushSync(()=>setCount(v)),setChecked:v=>flushSync(()=>setChecked(v)),setAvatar:v=>flushSync(()=>setAvatar(v)),code:()=>code,positioning:()=>flushSync(()=>setPositioning(true))};
   window.codeValue=code;
   window.fx.setFold=(open,locked=false)=>flushSync(()=>{setFoldOpen(open);setFoldLocked(locked);});
+  window.fx.toast=()=>showToast('已删除','success',{action:{label:'撤销',onClick:()=>{window.log.push('undo');window.fx.toast();}}});
   if(positioning)return <Positioning/>;
   return <main>
+    <ToastContainer/>
     <form onSubmit={e=>{e.preventDefault();window.log.push('submit');}}><input id="field" aria-label="字段"/>
       <Button id="busy" type="submit" loading={busy} onClick={()=>window.log.push('busy-click')}>保存</Button></form>
     <IconButton id="fave" aria-label="收藏" toggle selected={faved} onClick={()=>setFaved(!faved)} icon={<svg/>}/>

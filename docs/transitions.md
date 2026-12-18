@@ -72,7 +72,7 @@ The home gallery/forum pill is the exception:
 
 ### Priming and interruption
 
-`primeTabTransition` prepares the held first pose on press and marks the panel `data-tab-primed` until playback or cancellation so an enclosing `FollowHeight track` holds the outgoing height without bouncing on press. Release starts playback; cancelled scrolls and long presses release the prime. Mouse priming follows its ripple frame. Pointer focus on an edge tab does not scroll the tab list before click; keyboard focus reveals immediately and selection reveals once `value` commits.
+`primeTabTransition` prepares the held first pose on press and marks the panel `data-tab-primed` until playback or cancellation so an enclosing `FollowHeight track` holds the outgoing height without bouncing on press. Release starts playback; scroll cancellation, long presses and window blur release the prime. Mouse priming follows its ripple frame. Pointer focus on an edge tab does not scroll the tab list before click; keyboard focus reveals immediately and selection reveals once `value` commits.
 
 The selection commit follows the first presented frame through `afterFirstFrame`, or flushes on the next input. The indicator uses cached geometry from ResizeObserver.
 
@@ -138,7 +138,7 @@ Return origins use `data-return-focus` and take precedence over the heading. Wai
 
 `RouteCrossFade` captures in `getSnapshotBeforeUpdate` and sets `data-route-transit` before child layout effects. `Reveal` and gallery cascade stand down for that entrance. Finish finite entry animations without stopping progress indicators.
 
-Plain routes fade the outgoing clone on FastEffects and the incoming page on SlowEffects after `HANDOFF_MS`. Start playback after the commit's first frame; do not add incoming translation that corrupts Hero geometry. Keep query-container behaviour in visual clones.
+Plain routes fade the outgoing clone on FastEffects and the incoming page on SlowEffects after `HANDOFF_MS`. Start playback after the commit's first frame; do not add incoming translation that corrupts Hero geometry. Keep query-container behaviour in visual clones. Skip concealed and pruned subtrees when cloning. An interrupted entrance hands its painted visibility and opacity to the next exit.
 
 Other transitions stand down while Hero owns the pixels. Use the runtime gate and `setHeroBusyCheck` seam, without importing the engine into general motion.
 
@@ -150,7 +150,7 @@ A sequence records activation through `openFromSequence`; the viewer reads `useI
 - `useDetailStep` owns the shown image. Reset per-image state at the swap, not from a lagging URL.
 - The shared axis fades out, performs one swap, then arrives. Reset the overlay scroller at the swap.
 - Horizontal swipe follows the finger, rubber-bands at an end and uses release velocity (gated by `detailMobileSwipeStep`). A video accepts paging outside its controls band.
-- If the next page is pending, join that read and advance once when it arrives.
+- If the next page is pending, join that read and advance once when it arrives. Once accepted, the step takes over the current pose; the previous drag can no longer move or cancel it.
 - Arrow keys ignore modifiers, IME, fields and controls that own those keys.
 - A second press or flick takes over the current step. Teardown must never leave a pinned pose after the finger is gone.
 - Step buttons remain pinned as dialog chrome (hidden below `md` when `detailMobileStepButtons` is disabled), unavailable at a true end and busy while the next page loads.

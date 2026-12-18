@@ -17,13 +17,10 @@ import { rippleHostOf, spawnRipple, trackPress, type RippleHandle } from '@/lib/
  * clearly a press, plays it at once on a quick tap, and lets it go when the touch becomes
  * a scroll — a list no longer flashes a wave under every flick. Mouse and pen are immediate.
  * Every wave holds while its pointer is down and fades once it lifts (`spawnRipple`).
- *
- * The motion tier is `spawnRipple`'s to read, not this delegator's: the wave
- * has to be created for the tier that still paints one, which a guard here
- * would prevent.
  */
 export default function RippleLayer() {
   useEffect(() => {
+    const activePointers = new Set<() => void>();
     const pressTimers = new Map<HTMLElement, number>();
     const clearPressTimer = (target: HTMLElement) => {
       const pending = pressTimers.get(target);
@@ -32,8 +29,13 @@ export default function RippleLayer() {
         pressTimers.delete(target);
       }
     };
+    const startPressMorph = (target: HTMLElement) => {
+      clearPressTimer(target);
+      target.setAttribute('data-pressed', '');
+      return performance.now();
+    };
+    // Keep quick taps visible for a hand-off, even when the pointer has already lifted.
     const releasePressMorph = (target: HTMLElement, pressedAt: number) => {
-      if (!pressedAt) return;
       clearPressTimer(target);
       const left = Math.max(0, scaledMs(HANDOFF_MS) - (performance.now() - pressedAt));
       pressTimers.set(
@@ -56,6 +58,7 @@ export default function RippleLayer() {
       // Native fieldsets can disable a control without adding its own attribute; menu
       // options express the same state through ARIA. Neither should paint a press wave.
       if (target.matches(':disabled, [aria-disabled="true"]')) return;
+      if (motionTier() === 'off') return;
 
       /* The contact point, in host coordinates, taken now: the host may move (a list
          scrolling under a held finger) before a deferred wave starts. */
@@ -64,62 +67,30 @@ export default function RippleLayer() {
       const x = event.clientX - rect.left;
       const y = event.clientY - rect.top;
       let wave: RippleHandle | null = null;
-      let released = false;
       let pressedAt = 0;
       const start = () => {
         // A deferred press can outlive its control: re-check before painting.
         if (!host.isConnected || target.matches(':disabled, [aria-disabled="true"]')) return;
-        wave = spawnRipple(host, x, y);
-        /* `data-pressed` is the press as state, for the M3 Expressive press morph (a button's
-           corners drawing in under the finger, on the fast spatial spring). Pointer-driven rather
-           than `:active`, which a touch screen delays and holds (`ToggleSwitch`'s reasoning). */
-        if (motionTier() !== 'off') {
-          clearPressTimer(target);
-          target.setAttribute('data-pressed', '');
-          pressedAt = performance.now();
-        }
-        if (released) letGo(false);
+        wave = spawnRipple(host, x, y, rect);
+        if (wave) pressedAt = startPressMorph(target);
       };
-      /* A press too quick to see still shows its morph for a hand-off's worth, so a tap reads as
-         a press rather than nothing. */
-      const letGo = (cancelled: boolean) => {
-        if (cancelled) wave?.cancel();
-        else wave?.release();
+      const end = (cancelled: boolean) => {
+        activePointers.delete(cancel);
+        if (!wave) return;
+        if (cancelled) wave.cancel();
+        else wave.release();
         releasePressMorph(target, pressedAt);
-        pressedAt = 0;
       };
-      /* The wave holds for as long as the press does: it is let go when this pointer lifts, is
-         cancelled, or the window loses focus (e.g. Alt-Tab mid-press). A quick tap's wave starts
-         at the lift (`tap`) and is let go at once — it still completes its sweep before fading. */
-      const pointerId = event.pointerId;
-      const cleanup = () => {
-        window.removeEventListener('pointerup', end, true);
-        window.removeEventListener('pointercancel', end, true);
-        window.removeEventListener('blur', onBlur);
-      };
-      const end = (e: PointerEvent) => {
-        if (e.pointerId !== pointerId) return;
-        cleanup();
-        released = true;
-        letGo(e.type === 'pointercancel');
-      };
-      const onBlur = () => {
-        cleanup();
-        released = true;
-        letGo(true);
-      };
-      window.addEventListener('pointerup', end, { capture: true, passive: true });
-      window.addEventListener('pointercancel', end, { capture: true, passive: true });
-      window.addEventListener('blur', onBlur, { passive: true });
-      trackPress(event, {
+      const cancel = trackPress(event, {
         press: start,
-        tap: start,
-        cancel: () => {
-          cleanup();
-          released = true;
-          letGo(true);
+        tap() {
+          start();
+          end(false);
         },
+        release: () => end(false),
+        cancel: () => end(true),
       });
+      activePointers.add(cancel);
     };
 
     /* Keyboard activation (`Enter` / `Space` on a focused control) spawns a centred wave and
@@ -135,15 +106,9 @@ export default function RippleLayer() {
       if (event.key === ' ' && target.tagName === 'A') return;
       if (activeKeyReleases.has(target)) return;
 
-      const host = rippleHostOf(target);
-      const rect = host.getBoundingClientRect();
-      const wave = spawnRipple(host, rect.width / 2, rect.height / 2);
-      let pressedAt = 0;
-      if (motionTier() !== 'off') {
-        clearPressTimer(target);
-        target.setAttribute('data-pressed', '');
-        pressedAt = performance.now();
-      }
+      const wave = spawnRipple(rippleHostOf(target));
+      if (!wave) return;
+      const pressedAt = startPressMorph(target);
       const key = event.key;
       const release = (immediate = false) => {
         if (!activeKeyReleases.delete(target)) return;
@@ -151,14 +116,13 @@ export default function RippleLayer() {
         target.removeEventListener('blur', onBlur);
         window.removeEventListener('blur', onBlur);
         if (immediate) {
-          wave?.cancel();
+          wave.cancel();
           clearPressTimer(target);
           target.removeAttribute('data-pressed');
         } else {
-          wave?.release();
+          wave.release();
           releasePressMorph(target, pressedAt);
         }
-        pressedAt = 0;
       };
       const onBlur = () => release(false);
       const onKeyUp = (e: KeyboardEvent) => {
@@ -175,6 +139,7 @@ export default function RippleLayer() {
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
+      for (const cancel of activePointers) cancel();
       for (const release of activeKeyReleases.values()) release(true);
       activeKeyReleases.clear();
       for (const [target, timer] of pressTimers) {

@@ -108,6 +108,24 @@ def near(actual, expected):
     return actual is not None and abs(actual - expected) <= TOLERANCE_MS
 
 
+def gallery_loading_loops(page, motion):
+    # Exercise the shipped CSS even when every fixture image is already decoded.
+    return page.locator('main.app-scroller').evaluate("""(main, motion) => {
+      const probe = document.createElement('div');
+      probe.style.position = 'absolute';
+      main.append(probe);
+      const states = [];
+      const classes = motion === 'off' ? ['m3e-loading-shape'] : ['skeleton', 'text-shimmer', 'm3-progress-arc'];
+      for (const cls of [...classes, 'm3-progress-spin', 'm3-linear-bar', 'animate-dot-bounce']) {
+        probe.className = cls;
+        const style = getComputedStyle(probe, cls === 'skeleton' ? '::after' : null);
+        states.push(style.animationName === 'none' ? cls + ' missing' : style.animationPlayState);
+      }
+      probe.remove();
+      return states;
+    }""", motion)
+
+
 def durations(items, predicate):
     return sorted({a['dur'] for a in items if predicate(a)})
 
@@ -408,6 +426,8 @@ def main():
                 timeout=10000,
             )
             page.wait_for_timeout(300)
+            loops = gallery_loading_loops(page, motion)
+            check(tier, 'covered gallery pauses loading loops', set(loops) == {'paused'}, loops)
             check_detail_theme_reveal('image detail overlay')
             if tier == 'standard/default':
                 # A direct /pic visit has no sequence. Press the actual gallery star, then
@@ -449,6 +469,8 @@ def main():
                 timeout=10000,
             )
             page.wait_for_timeout(300)
+            loops = gallery_loading_loops(page, motion)
+            check(tier, 'visible gallery resumes loading loops', set(loops) == {'running'}, loops)
 
             items = capture(page, lambda: page.get_by_role('button', name='侧边栏仅显示图标').click(), 900)
             got = durations(items, lambda a: a['id'] == 'app-sidebar' and a['name'] in ('width', 'translate', 'margin-right'))

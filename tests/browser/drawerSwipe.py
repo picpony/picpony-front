@@ -73,6 +73,15 @@ def run(origin):
             end('touchend')
             assert check('release open', True)['changes'] == [True]
 
+            # Even beyond the commit threshold, a system cancellation never requests a close.
+            for tier in ('standard', 'reduced', 'off'):
+                start(tier)
+                drag(240, -160)
+                mid = page.evaluate(STATE)
+                assert mid['right'] == 128 and mid['scrim'] == 0.44, ('finger tracking', tier, mid)
+                end('touchcancel')
+                assert check('cancelled long drag: ' + tier, True)['changes'] == []
+
             # Back while the edge gesture's finger is on the open drawer, then the system cancels the touch.
             start()
             drag(4, 80)
@@ -149,7 +158,7 @@ def run(origin):
 
             assert not errors, errors
             print(
-                'PASS: drawer swipe - release shut and open, a close during the drag (cancelled, lifted late, '
+                'PASS: drawer swipe - release shut and open, cancelled long drag, external close (cancelled, lifted late, '
                 'never lifted), a close during a release, disabled mid-drag (closed and open), disabled during '
                 'a release, off tier, slider/guard drag non-interference'
             )

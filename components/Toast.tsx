@@ -19,7 +19,7 @@ export type { ToastAction, ToastOptions, ToastType } from '@/lib/toast';
 interface ToastMessage extends ToastNotice {
   /** Bumped when an identical toast is raised again: restarts its reading time. */
   version: number;
-  /** Pushed out by a newer toast before its time was up. */
+  /** Dismissed by timeout, action or overflow; kept only for the exit animation. */
   leaving: boolean;
 }
 
@@ -114,8 +114,14 @@ export function ToastContainer() {
     return subscribeToasts(listener);
   }, [mounted]);
 
-  const handleGone = useCallback((id: number) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+  // A repeat replaces the snapshot but keeps its key. Only the exact snapshot that
+  // scheduled a timeout or animation may start or finish its exit.
+  const advanceExit = useCallback((toast: ToastMessage) => {
+    setToasts((prev) =>
+      toast.leaving
+        ? prev.filter((item) => item !== toast)
+        : prev.map((item) => (item === toast ? { ...item, leaving: true } : item)),
+    );
   }, []);
 
   if (!mounted) return null;
@@ -143,7 +149,7 @@ export function ToastContainer() {
         style={{ top: 'calc(var(--app-chrome-bottom, 4rem) + 0.5rem)' }}
       >
         {toasts.map((toast) => (
-          <ToastItem key={toast.id} toast={toast} onGone={handleGone} />
+          <ToastItem key={toast.id} toast={toast} onExit={advanceExit} />
         ))}
       </div>
     </>,
@@ -156,11 +162,9 @@ export function ToastContainer() {
  *  between two parts of one gesture, not a duration, so it is not a step on the scale. */
 const COLLAPSE_LAG_MS = HANDOFF_MS;
 
-function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number) => void }) {
+function ToastItem({ toast, onExit }: { toast: ToastMessage; onExit: (toast: ToastMessage) => void }) {
   const wrapRef = useRef<HTMLDivElement>(null);
-  const running = useRef<Animation[]>([]);
-  const clipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const leaving = useRef(false);
+  const acted = useRef<ToastMessage | null>(null);
   /** The action is hovered or focused: the reading time waits. */
   const [held, setHeld] = useState(false);
 
@@ -187,30 +191,19 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
       ...arrival.effects,
       fill: 'backwards',
     });
-    running.current.push(fadeIn);
-    fadeIn.finished.then(
-      () => fadeIn.cancel(),
-      () => {},
-    );
-    running.current.push(enter);
-    // The ordinary styles are the resting pose; no layer stays promoted while it is read.
-    enter.finished.then(
-      () => enter.cancel(),
-      () => {},
-    );
-    const list = running.current;
+    // Backwards fill leaves the resting pose to CSS once the two tracks finish.
     return () => {
-      for (const animation of list) animation.cancel();
+      enter.cancel();
+      fadeIn.cancel();
     };
   }, []);
 
-  const leave = useCallback(() => {
+  useLayoutEffect(() => {
+    if (!toast.leaving) return;
     const wrap = wrapRef.current;
     const card = wrap?.firstElementChild as HTMLElement | null;
-    if (leaving.current) return;
-    leaving.current = true;
     if (!wrap || !card || motionTier('overlay') === 'off') {
-      onGone(toast.id);
+      onExit(toast);
       return;
     }
     /* Created when it starts, not at mount: the message can wrap to more lines, or
@@ -224,7 +217,7 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
        clipped above 1. Both start on the frame after the dismissal. */
     const leaveSpatial = springTiming('fastSpatial', 'overlay');
     const leaveFade = springTiming('fastEffects', 'overlay');
-    running.current.forEach((animation) => animation.cancel());
+    for (const animation of card.getAnimations()) animation.cancel();
     const exit = card.animate([{ transform: from.transform }, { transform: `translateY(${-TRAVEL_PX.small}px)` }], {
       ...leaveSpatial,
       fill: 'forwards',
@@ -238,50 +231,39 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
        the stack closes up behind it rather than under it. Clip only once collapse starts so
        resting elevation (`shadow-e3`) and arrival/departure travel are never sheared at the edges. */
     const collapseDelay = scaledMs(COLLAPSE_LAG_MS, 'overlay');
-    if (collapseDelay > 0) {
-      clipTimer.current = setTimeout(() => {
-        wrap.style.overflow = 'hidden';
-      }, collapseDelay);
-    } else {
+    const clipTimer = setTimeout(() => {
       wrap.style.overflow = 'hidden';
-    }
+    }, collapseDelay);
     const collapse = wrap.animate([{ height: `${wrapHeight}px` }, { height: '0px' }], {
       ...springTiming('layout', 'overlay'),
       delay: collapseDelay,
       fill: 'forwards',
     });
-    running.current = [exit, fadeOut, collapse];
     collapse.finished.then(
-      () => onGone(toast.id),
+      () => onExit(toast),
       () => {},
     );
-  }, [onGone, toast.id]);
+    return () => {
+      clearTimeout(clipTimer);
+      exit.cancel();
+      fadeOut.cancel();
+      collapse.cancel();
+    };
+  }, [onExit, toast]);
 
   /* Reading time is not motion, so only the entrance goes through `scaledMs`. Restarted
      by a repeat of the same message; suspended while the action is under the pointer
      or the keyboard. */
   useEffect(() => {
-    if (toast.leaving) {
-      leave();
-      return;
-    }
-    if (held) return;
-    const timer = setTimeout(leave, scaledMs(SPRING_MS.fastSpatial, 'overlay') + toast.duration);
+    if (toast.leaving || held) return;
+    const timer = setTimeout(() => onExit(toast), scaledMs(SPRING_MS.fastSpatial, 'overlay') + toast.duration);
     return () => clearTimeout(timer);
-  }, [held, leave, toast.duration, toast.leaving, toast.version]);
-
-  useEffect(
-    () => () => {
-      if (clipTimer.current !== null) clearTimeout(clipTimer.current);
-      for (const animation of running.current) animation.cancel();
-    },
-    [],
-  );
+  }, [held, onExit, toast]);
 
   const style = severityStyles[toast.type];
 
   return (
-    <div ref={wrapRef} className="max-w-full">
+    <div ref={wrapRef} inert={toast.leaving} className="max-w-full">
       <div
         /* M3's snackbar, by its own tokens: extra-small corner (4dp), `body-medium`
            for the message, elevation level 3, and a cap so a long sentence wraps.
@@ -312,8 +294,11 @@ function ToastItem({ toast, onGone }: { toast: ToastMessage; onGone: (id: number
             onFocus={() => setHeld(true)}
             onBlur={() => setHeld(false)}
             onClick={() => {
+              // Guard synchronous re-entry before React commits inert. The action may itself raise a repeat.
+              if (toast.leaving || acted.current === toast) return;
+              acted.current = toast;
+              onExit(toast);
               toast.action?.onClick();
-              leave();
             }}
           >
             {toast.action.label}

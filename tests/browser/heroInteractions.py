@@ -1817,6 +1817,7 @@ SYNTHETIC_SWIPE = """() => {
     cancelable: true, pointerId, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y }));
   window.__swipe = { start(x0) { id += 1; fire(media, 'pointerdown', x0, id); this.x0 = x0; this.id = id; },
     move(dx) { fire(media, 'pointermove', this.x0 + dx, this.id); },
+    cancel() { fire(media, 'pointercancel', this.x0, this.id); },
     end(dx) { fire(media, 'pointerup', this.x0 + dx, this.id); } };
 }"""
 
@@ -2100,9 +2101,20 @@ def swipe_page_end(page, cdp, label):
         page.keyboard.press('ArrowRight')
         page.wait_for_timeout(300)
         assert page.locator(DETAIL).get_attribute('data-image-hero-id') == '5049', 'It stepped before the page landed'
+        # Hold another swipe through the response, then cancel it during the outgoing animation.
+        # A return from that old finger must not cancel the exit before it swaps the picture.
+        page.evaluate(SYNTHETIC_SWIPE)
+        page.evaluate('dx => { const s = window.__swipe; s.start(-dx); s.move(dx); }', dx)
+        page.wait_for_function("selector => !!document.querySelector(selector).style.transform", arg=STEP_CONTENT, timeout=4000)
         page.evaluate('window.__releasePages()')
+        page.wait_for_function("""selector => {
+          const content = document.querySelector(selector);
+          if (!content.getAnimations().some(a => a.effect.getTiming().fill === 'forwards')) return false;
+          window.__swipe.cancel();
+          return true;
+        }""", arg=STEP_CONTENT, timeout=4000)
         wait_detail(page, 5050, timeout=8000)
-        page.wait_for_timeout(800)
+        expect(page.locator('[data-image-detail-stepping]')).to_have_count(0)
         assert dx < held < -2, f'A swipe during the page read was refused: the content moved {held}px'
         assert page.locator(DETAIL).get_attribute('data-image-hero-id') == '5050', \
             'Asked for three times while the page was on its way, the viewer stepped more than once'

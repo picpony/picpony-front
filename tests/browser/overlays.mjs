@@ -8,7 +8,7 @@ import { EDITOR_PACKAGES } from './lib/editorPackages.mjs';
 const virtual = {
   'next/dynamic': `module.exports=()=>()=>null;`,
   './ColorPicker': `module.exports=()=>null;`,
-  '@/lib/appearance': `exports.MOTION_SPEED_SCALE={slow:1};exports.motionTier=(category='feedback')=>category==='feedback'?(window.feedbackTier||'off'):'off';exports.scaledMs=x=>x;`,
+  '@/lib/appearance': `exports.MOTION_SPEED_SCALE={slow:1};exports.motionTier=(category='feedback')=>window[category+'Tier']||'off';exports.scaledMs=x=>x;`,
   '@/lib/motion': `exports.spring=()=>({});exports.gsap={to:(_,options)=>{const run={killed:false,complete:()=>options.onComplete?.()};window.resetRuns.push(run);return {kill(){run.killed=true;}};}};`,
   '@/lib/api/picpony': `exports.captchaGet=()=>window.captchaGet();exports.captchaVerify=(id,x,trace)=>window.captchaVerify(id,x,trace);`,
   'react-icons/md': `const React=require('react');module.exports=new Proxy({}, {get:()=>props=>React.createElement('svg',props)});`,
@@ -38,6 +38,7 @@ window.createRealEditor=(selector,content)=>new Editor({
   editorProps:{attributes:{role:'textbox','aria-multiline':'true'}},
 });
 window.calls=[]; window.getCalls=0; window.failGet=true; window.verifySuccess=true; window.resetRuns=[];
+window.outerExits=0;
 window.captchaGet=async()=>{
   window.getCalls++;
   if(window.failGet) throw new Error('offline');
@@ -59,6 +60,7 @@ function App(){
   useOverlayLayer(detail,detailRef,{onClose:()=>setDetail(false),additionalRefs:[backRef]});
   useOverlayLayer(loose,looseRef,{onClose:()=>setLoose(false),containFocus:false});
   window.rerender=()=>flushSync(()=>setRerenders(n=>n+1));
+  window.setMenu=open=>flushSync(()=>setMenu(open));
   window.setInnerEscape=value=>flushSync(()=>setAllowEscape(value));
   window.openBoth=()=>flushSync(()=>{setOuter(true);setInner(true)});
   return <>
@@ -75,7 +77,7 @@ function App(){
     <Modal isOpen={login} onClose={()=>setLogin(false)} title="Login" hideCloseButton><button>Login action</button></Modal>
     {drawer&&<aside ref={drawerRef} tabIndex={-1} role="dialog" aria-label="Drawer"><button>Drawer first</button><button onClick={()=>setDrawer(false)}>Drawer close</button></aside>}
     {detail&&<><section ref={detailRef} tabIndex={-1} role="dialog" aria-label="Detail"><button>Detail first</button></section><button ref={backRef} onClick={()=>setDetail(false)}>Detail back</button></>}
-    <Modal isOpen={outer} onClose={()=>setOuter(false)} title="Outer" hideCloseButton>
+    <Modal isOpen={outer} onClose={()=>setOuter(false)} onExited={()=>window.outerExits++} title="Outer" hideCloseButton>
       <button>First</button><button tabIndex={-1}>Not tabbable</button><button disabled>Disabled</button>
       <Select value={value} onChange={setValue} options={[{value:'a',label:'Alpha'},{value:'b',label:'Beta'}]} aria-label="Choice" />
       <button ref={menuAnchor} onClick={()=>setMenu(true)}>Menu</button>

@@ -47,9 +47,8 @@ function clippingAncestors(element: HTMLElement): HTMLElement[] {
   return found;
 }
 
-/** How much of `element`'s box is inside the viewport and every one of `clippers`. */
-function visibleFraction(element: HTMLElement, clippers: HTMLElement[]): number {
-  const rect = element.getBoundingClientRect();
+/** How much of the anchor is inside the viewport and every one of `clippers`. */
+function visibleFraction(rect: DOMRect, clippers: HTMLElement[]): number {
   const area = rect.width * rect.height;
   if (area <= 0) return 0;
   let left = Math.max(rect.left, 0);
@@ -227,9 +226,7 @@ export default function Popover({
   const heightBox = useRef<HTMLDivElement | null>(null);
   const heightSeen = useRef<number | null>(null);
   const heightRun = useRef<{ animation: Animation; to: number } | null>(null);
-  // measure() runs before placement's state update commits. The entrance needs
-  // that freshly chosen side even on the first upward opening.
-  const opensUp = useRef(false);
+  const measured = useRef<{ rect: DOMRect; up: boolean; left: number; available: number } | null>(null);
   const [placement, setPlacement] = useState({
     top: 0,
     left: 0,
@@ -254,74 +251,53 @@ export default function Popover({
     [],
   );
 
-  const measure = useCallback(() => {
-    const anchor = anchorRef.current;
-    if (!anchor) return;
-    const rect = anchor.getBoundingClientRect();
-    const estimate = Math.min(estimatedHeight ?? maxHeight, maxHeight);
-    const spaceBelow = window.innerHeight - rect.bottom - MENU_MARGIN - VIEWPORT_PADDING;
-    const spaceAbove = rect.top - MENU_MARGIN - VIEWPORT_PADDING;
-    /* Upwards only when it does not fit below AND there is more room above.
+  const measure = useCallback(
+    (rect: DOMRect) => {
+      const estimate = Math.min(estimatedHeight ?? maxHeight, maxHeight);
+      const spaceBelow = window.innerHeight - rect.bottom - MENU_MARGIN - VIEWPORT_PADDING;
+      const spaceAbove = rect.top - MENU_MARGIN - VIEWPORT_PADDING;
+      /* Upwards only when it does not fit below AND there is more room above.
        Testing the space below alone left a six-row panel clamped to two rows
        with a scrollbar over an empty upper half. */
-    const up = estimate > spaceBelow && spaceAbove > spaceBelow;
-    opensUp.current = up;
-    const panelWidth = panelRef.current?.offsetWidth;
-    const aligned = !matchAnchorWidth && panelWidth ? rect.left + (rect.width - panelWidth) / 2 : rect.left;
-    // Preserve the horizontal clamp while scrolling, rather than undoing it and
-    // asking the next layout effect for a second state update and geometry pass.
-    const left = panelWidth
-      ? clamp(aligned, VIEWPORT_PADDING, window.innerWidth - VIEWPORT_PADDING - panelWidth)
-      : aligned;
-    const next = {
-      top: up ? rect.top - MENU_MARGIN : rect.bottom + MENU_MARGIN,
-      left,
-      width: rect.width,
-      up,
-      available: clamp(up ? spaceAbove : spaceBelow, 0, maxHeight),
-      viewportHeight: window.innerHeight,
-    };
-    setPlacement((prev) =>
-      prev.top === next.top &&
-      prev.left === next.left &&
-      prev.width === next.width &&
-      prev.up === next.up &&
-      prev.available === next.available &&
-      prev.viewportHeight === next.viewportHeight
-        ? prev
-        : next,
-    );
-  }, [anchorRef, estimatedHeight, maxHeight, matchAnchorWidth]);
+      const up = estimate > spaceBelow && spaceAbove > spaceBelow;
+      // Intrinsic menus already exist in the opening commit. For a matched panel the DOM
+      // still has the previous width (or just its padding), so clamp against the new one.
+      const panelWidth = matchAnchorWidth
+        ? Math.min(rect.width, window.innerWidth - VIEWPORT_PADDING * 2)
+        : (panelRef.current?.offsetWidth ?? 0);
+      const aligned = matchAnchorWidth ? rect.left : rect.left + (rect.width - panelWidth) / 2;
+      const left = clamp(aligned, VIEWPORT_PADDING, window.innerWidth - VIEWPORT_PADDING - panelWidth);
+      const next = {
+        top: up ? rect.top - MENU_MARGIN : rect.bottom + MENU_MARGIN,
+        left,
+        width: rect.width,
+        up,
+        available: clamp(up ? spaceAbove : spaceBelow, 0, maxHeight),
+        viewportHeight: window.innerHeight,
+      };
+      measured.current = { rect, up, left, available: next.available };
+      setPlacement((prev) =>
+        prev.top === next.top &&
+        prev.left === next.left &&
+        prev.width === next.width &&
+        prev.up === next.up &&
+        prev.available === next.available &&
+        prev.viewportHeight === next.viewportHeight
+          ? prev
+          : next,
+      );
+    },
+    [estimatedHeight, maxHeight, matchAnchorWidth],
+  );
 
   /* Measure before the first paint of an opening panel, never after. Writing
      layout back as state from a layout effect is the documented React pattern
      for measure-then-position; after paint would show the panel at 0,0 for a
      frame. */
   useLayoutEffect(() => {
-    if (!open) return;
-    measure();
-  }, [open, measure]);
-
-  /* Then clamp horizontally, which `measure` cannot do on its own: it runs
-     before the panel exists and the panel's width is not the anchor's whenever
-     `matchAnchorWidth` is off (a menu is as wide as its longest label) — a menu
-     near the right edge ran past the viewport, unreachable because the panel is
-     fixed-positioned. Pre-paint, settles in one pass: once clamped the
-     condition is false, so there is no loop. */
-  useLayoutEffect(() => {
-    if (!open || !rendering) return;
-    const panel = panelRef.current;
     const anchor = anchorRef.current;
-    if (!panel || !anchor) return;
-    const width = panel.offsetWidth;
-    const rightLimit = window.innerWidth - VIEWPORT_PADDING - width;
-    const rect = anchor.getBoundingClientRect();
-    const aligned = matchAnchorWidth ? rect.left : rect.left + (rect.width - width) / 2;
-    const clamped = clamp(aligned, VIEWPORT_PADDING, rightLimit);
-    if (Math.abs(clamped - placement.left) > 0.5) {
-      setPlacement((prev) => ({ ...prev, left: clamped }));
-    }
-  }, [open, rendering, placement.left, placement.width, anchorRef, matchAnchorWidth]);
+    if (mounted && open && anchor) measure(anchor.getBoundingClientRect());
+  }, [mounted, open, measure, anchorRef]);
 
   /* One layout effect owns both directions. Cancelling the
      entrance in a layout cleanup and starting the exit in a passive effect
@@ -335,33 +311,37 @@ export default function Popover({
   useLayoutEffect(() => {
     if (!mounted || !rendering) {
       placedPanel.current = null;
+      heightRun.current?.animation.cancel();
+      heightRun.current = null;
+      heightBox.current = null;
+      heightSeen.current = null;
       return;
     }
     const panel = panelRef.current;
     const content = contentRef.current;
     const anchor = anchorRef.current;
-    if (!panel || !content || !anchor) return;
-    // Padding gives an unmeasured width: 0 panel a nonzero offsetWidth. Wait
-    // for the anchor width before seeding the first collapsed pose.
+    const geometry = measured.current;
+    if (!panel || !content || !anchor || !geometry) return;
+    // Wait for the measured width and side to commit before seeding either kind of
+    // menu. Starting with a previous placement would immediately restart the entrance.
+    if (placement.width !== geometry.rect.width || placement.up !== geometry.up) return;
     if (matchAnchorWidth && placement.width <= 0) return;
 
-    const width = panel.offsetWidth;
-    const height = panel.offsetHeight;
-    if (width === 0 || height === 0) return;
     const tier = motionTier('overlay');
     const morph = variant === 'menu' && tier === 'standard';
     let collapsed = 'none';
     if (morph) {
-      const target = anchor.getBoundingClientRect();
+      const width = panel.offsetWidth;
+      const height = panel.offsetHeight;
+      if (width === 0 || height === 0) return;
+      const target = open ? geometry.rect : anchor.getBoundingClientRect();
       const rawX = target.width / width;
       const rawY = target.height / height;
       const normalization = Math.max(1, rawX, rawY);
       const sx = rawX / normalization;
       const sy = rawY / normalization;
-      const aligned = matchAnchorWidth ? target.left : target.left + (target.width - width) / 2;
-      const left = clamp(aligned, VIEWPORT_PADDING, window.innerWidth - VIEWPORT_PADDING - width);
-      const x = target.left + target.width / 2 - left - (width * sx) / 2;
-      const y = opensUp.current ? height + MENU_MARGIN - height * sy : -MENU_MARGIN;
+      const x = target.left + target.width / 2 - geometry.left - (width * sx) / 2;
+      const y = placement.up ? height + MENU_MARGIN - height * sy : -MENU_MARGIN;
       collapsed = `translate(${x}px, ${y}px) scale(${sx}, ${sy})`;
     }
     const firstPlacement = placedPanel.current !== panel;
@@ -460,6 +440,8 @@ export default function Popover({
     const box = contentRef.current;
     const scroller = scrollRef.current;
     if (!mounted || !rendering || variant !== 'search' || !panel || !box || !scroller) return;
+    const geometry = measured.current;
+    if (!geometry || placement.width !== geometry.rect.width || placement.available !== geometry.available) return;
     /* Already out, or on its way: a parent that re-renders mid-exit must not restart the
        shrink, and one that re-renders after it must not let the box spring back to its
        content behind the fading panel — which would also cost the next opening its
@@ -519,7 +501,7 @@ export default function Popover({
       }
     };
     animation.finished.then(release, release);
-  }, [open, mounted, rendering, variant, children, placement.available]);
+  }, [open, mounted, rendering, variant, children, placement.width, placement.available]);
 
   /* The latest close handler, for listeners that must not re-subscribe on every
      render of a caller passing an inline function. */
@@ -544,13 +526,14 @@ export default function Popover({
     if (!anchor) return;
     const clippers = clippingAncestors(anchor);
     return observeAnchorReflow(anchor, () => {
-      if (visibleFraction(anchor, clippers) < DETACH_BELOW) {
+      const rect = anchor.getBoundingClientRect();
+      if (visibleFraction(rect, clippers) < DETACH_BELOW) {
         const panel = panelRef.current;
         if (panel && panel.contains(document.activeElement)) anchor.focus({ preventScroll: true });
         onCloseRef.current(false);
         return;
       }
-      measure();
+      measure(rect);
     });
   }, [open, measure, anchorRef]);
 

@@ -84,7 +84,9 @@ Use `motionTier(category)`, `motionScale(category)` and their hooks. Pass the sa
 
 Reduced motion keeps fades, short travel, state layers, ripple and indicators. It removes Hero/container flights, full-window travel, stagger, overshoot, decorative loops and all Lottie playback; a navigation glyph's own gesture — a drawer row's arrival drum or the app bar's strike — goes whole as well, so `glyphMotion()` is false at both 减弱 and 关闭 and the glyph takes its row's style without moving. On `/about` (`logoNonParallel.json`) and in `AuthModal` (`login.json`), the Lottie illustration renders statically on its last frame without playback when ambient motion is below `standard` (and on `/about` when entrance motion is off); other Lottie call sites keep their static fallbacks.
 
-Use `TRAVEL_PX.small` / `--motion-travel-small` for the shared 8 px reduced travel. Standard entrance travel uses `TRAVEL_PX.standard`. Reduced spatial springs retain their duration but use the critically damped shape. Skeleton shimmer slows calmly (1.5× cadence) under reduced motion and pauses inside concealed tab panes, `inert` overlays and `hidden` subtrees.
+Use `TRAVEL_PX.small` / `--motion-travel-small` for the shared 8 px reduced travel. Standard entrance travel uses `TRAVEL_PX.standard`. Reduced spatial springs retain their duration but use the critically damped shape. Skeleton shimmer slows to 1.5× its normal period under reduced motion.
+
+Pause loading loops in concealed tab panes, `inert` or `hidden` subtrees, galleries covered by image detail (`data-scroll-hidden`) and detail surfaces in flight. This includes the CSS-only indicators below. The shared morph clock paints only active indicators and stops when none remain.
 
 The off tier removes transitions but preserves:
 

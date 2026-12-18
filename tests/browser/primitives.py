@@ -156,6 +156,8 @@ def run(origin, avatar_url):
             # 11. switch: the label names it, the supporting line describes it
             sw = page.get_by_role('switch', name='开关', exact=True)
             expect(sw).to_have_accessible_description('说明文字')
+            sw.click()
+            expect(sw).to_be_checked()
             ok('switch-name-and-description')
 
             # 12. a fill status is the page heading
@@ -254,6 +256,19 @@ def run(origin, avatar_url):
             page.evaluate('window.fx.setFold(false)')
             assert fold.evaluate('e=>e.inert')
             ok('collapse-preserves-interaction-gates')
+
+            # A second press cannot replay the action or dismiss the identical notice it raises.
+            page.evaluate("window.tier='standard';window.fx.toast();window.fx.toast()")
+            undo = page.get_by_role('button', name='撤销', exact=True)
+            old = undo.get_attribute('aria-describedby')
+            assert undo.evaluate(
+                'async b=>{b.click();b.click();await new Promise(requestAnimationFrame);return !!b.closest("[inert]")}'
+            )
+            assert log().count('undo') == 1, log()
+            expect(page.locator(f'#{old}')).to_have_count(0)
+            expect(undo).to_have_accessible_description('已删除')
+            page.evaluate("window.tier='off'")
+            ok('toast-action-and-repeat-during-exit')
 
             # Floating panels follow only their anchor's scroll chain. Scrolling their own
             # options or an unrelated list must not measure the anchor or undo its edge clamp.

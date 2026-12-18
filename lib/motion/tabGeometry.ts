@@ -1,22 +1,7 @@
 'use client';
 
 import { leanDepth, LEAN_BAND_PX } from '@/lib/tabStrip';
-
-/**
- * Whether the stylesheet conceals this pane — attribute for attribute the rule in globals.css
- * ("React's own active flag decides normally…"). Read from attributes, never from layout:
- * geometry read inside a `content-visibility: hidden` subtree makes the engine lay that
- * subtree out just to answer.
- */
-export function isConcealedPane(el: Element): boolean {
-  if (!el.hasAttribute('data-tab-pane')) return false;
-  if (el.hasAttribute('data-tab-pane-done')) return true;
-  return (
-    !el.hasAttribute('data-tab-pane-active') &&
-    !el.hasAttribute('data-tab-pane-leaving') &&
-    !el.hasAttribute('data-tab-pane-entering')
-  );
-}
+import { insideConcealedPane, isConcealedPane } from '@/lib/tabPaneVisibility';
 
 /* --- the band a pane can show --------------------------------------------------------------- */
 
@@ -35,13 +20,12 @@ export type PaneClip = { top: number; bottom: number };
  * measured (a scroll restore moves the arriving pane). Reads only.
  */
 export function paneClip(
-  pane: HTMLElement,
+  rect: DOMRectReadOnly,
   viewTop: number,
   viewBottom: number,
   shiftY: number,
   margin: number,
 ): PaneClip | null {
-  const rect = pane.getBoundingClientRect();
   const top = Math.max(0, Math.floor(viewTop - margin - (rect.top + shiftY)));
   const bottom = Math.max(0, Math.floor(rect.bottom + shiftY - (viewBottom + margin)));
   return top > 0 || bottom > 0 ? { top, bottom } : null;
@@ -217,14 +201,7 @@ export function leanPlan(
  */
 export function loadingInView(pane: HTMLElement, viewTop: number, viewBottom: number, shiftY: number): boolean {
   for (const el of pane.querySelectorAll('[data-page-loading]')) {
-    let concealed = false;
-    for (let node: Element | null = el; node && node !== pane; node = node.parentElement) {
-      if (isConcealedPane(node)) {
-        concealed = true;
-        break;
-      }
-    }
-    if (concealed) continue;
+    if (insideConcealedPane(el, pane)) continue;
     const rect = el.getBoundingClientRect();
     if ((rect.width > 0 || rect.height > 0) && rect.bottom + shiftY > viewTop && rect.top + shiftY < viewBottom)
       return true;

@@ -47,7 +47,28 @@ def run(origin):
             expect(page.get_by_role('listbox')).not_to_be_visible()
             expect(outer).to_be_visible()
 
-            page.get_by_role('button', name='Menu', exact=True).click()
+            # No microtask between the opening commit, its first upward pose and a reversal.
+            result = page.get_by_role('button', name='Menu', exact=True).evaluate(
+                """anchor=>{
+                  anchor.style.cssText='position:fixed;bottom:0;right:0';
+                  const rect=anchor.getBoundingClientRect.bind(anchor);
+                  let reads=0;
+                  anchor.getBoundingClientRect=()=>{reads++;return rect()};
+                  window.overlayTier='standard';
+                  window.setMenu(true);
+                  const menu=document.querySelector('[role=menu]');
+                  delete anchor.getBoundingClientRect;
+                  anchor.removeAttribute('style');
+                  if(!menu) return null;
+                  const up=!!menu.style.bottom && new DOMMatrix(getComputedStyle(menu).transform).f>0;
+                  window.setMenu(false);
+                  const held=menu.isConnected && menu.inert;
+                  window.setMenu(true);
+                  window.overlayTier='off';
+                  return {reads,up,held,reopened:menu.isConnected && !menu.inert};
+                }"""
+            )
+            assert result == {'reads': 1, 'up': True, 'held': True, 'reopened': True}, result
             expect(page.get_by_role('menuitem', name='Menu action')).to_be_focused()
             page.keyboard.press('Tab')
             expect(page.get_by_role('menuitem', name='Menu action')).not_to_be_visible()
@@ -77,7 +98,9 @@ def run(origin):
             expect(outer).not_to_be_visible()
             expect(page.get_by_role('button', name='Open modal', exact=True)).to_be_focused()
 
-            page.evaluate('window.openBoth()')
+            expect(page.locator('[role=dialog]')).to_have_count(0)
+            assert page.evaluate('window.outerExits') == 1
+            assert page.evaluate("()=>{window.openBoth();return document.querySelectorAll('[role=dialog]').length}") == 2
             expect(inner).to_be_focused()
             assert inner.evaluate('(el)=>Number(getComputedStyle(el.parentElement).zIndex)') > outer.evaluate(
                 '(el)=>Number(getComputedStyle(el.parentElement).zIndex)'
@@ -246,7 +269,8 @@ def run(origin):
             assert not errors, errors
             print(
                 'PASS: modal Tab boundaries, portal focus, topmost Escape, simultaneous nesting and paint order, '
-                'real editor Tab, menu Tab exits, callback updates, disabled Escape, nested restoration, '
+                'same-task portal open/reopen, upward placement, reversal, real editor Tab, menu Tab exits, '
+                'callback updates, disabled Escape, nested restoration, '
                 'drawer/detail isolation, uncontained layer beside live chrome, captcha failure/retry/cancel, '
                 'reset completion/watchdog/closing, mouse and touch protocol, no keyboard/contact entry, '
                 'cancellation during exit'

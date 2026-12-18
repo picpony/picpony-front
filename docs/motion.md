@@ -88,13 +88,15 @@ For controls, [useGlyphImpulse](../components/icons/useGlyphImpulse.ts) moves on
 
 ## Progress
 
+All loading loops follow the [visibility and motion tier rules](motion-system.md#reduced-and-off-behaviour).
+
 | Component | Role |
 | --- | --- |
 | Determinate meter, vote ratio | `PROGRESS_SPRING`; tone `fastEffects`; waiters use `COMPONENT_SPRING_MS.progress` |
 | Top loading bar | `layout`, so completion does not wait for a slow progress settle |
 | Indeterminate spinner / loading dots | `--ease-loop`; the off tier keeps only the ring's turn, over a fade instead of a dash |
-| M3E morphing `LoadingIndicator` | 7-shape polygon morph (`650 ms` cadence, `ζ = 0.6, k = 200` spring + `50°` linear / `90°` spring dual rotation) on one shared rAF clock with frame-0 `autoPause` handoff sync and pause-preserving resume; delayed arrival splits `fastEffects` opacity + `fastSpatial` scale and settled dismissal retreats on `fastEffects`; reduced uses critically damped `ζ = 1.0`; off (and `custom` with `data-motion-feedback="off"`) freezes on `SoftBurst` with a slow `4 s` CSS turn and disables scale; concealed tab panes and `inert` overlays suspend both rAF and CSS rotation |
-| Skeleton shimmer | `--ease-skeleton-sweep` angled highlight sheen (`--md-sys-skeleton-sheen` / `--md-sys-skeleton-overlay-sheen`) with zero-lag negative phase stagger (`--skeleton-delay`); reduced slows to 1.5× cadence; concealed tab panes, `inert` overlays and `hidden` subtrees pause playback |
+| M3E morphing `LoadingIndicator` | 7-shape polygon morph (`650 ms` cadence, `ζ = 0.6, k = 200` spring + `50°` linear / `90°` spring dual rotation) on one shared rAF clock with frame-0 `autoPause` handoff sync and pause-preserving resume; delayed arrival splits `fastEffects` opacity + `fastSpatial` scale and settled dismissal retreats on `fastEffects`; reduced uses critically damped `ζ = 1.0`; off (and `custom` with `data-motion-feedback="off"`) freezes on `SoftBurst` with a slow `4 s` CSS turn and disables scale |
+| Skeleton shimmer | `--ease-skeleton-sweep` angled highlight sheen (`--md-sys-skeleton-sheen` / `--md-sys-skeleton-overlay-sheen`) with zero-lag negative phase stagger (`--skeleton-delay`); reduced slows to 1.5× cadence |
 | Statistics line revelation | `defaultEffects` clip reveal; reduced fades and off paints the final line |
 | Theme control glyph | Grow the disc and cut a crescent from its upper-right rim on `defaultSpatial`, separated by `HANDOFF_MS`. Reverse both from the painted pose. Standard `ambient` hover turns the rays and twinkles the star, returning on `fastSpatial`; touch never starts a loop. Christmas adds a cross-glint and holly on the bell. Reduced and off feedback show static Material glyphs. | `components/icons/SchemeGlyph.tsx` |
 

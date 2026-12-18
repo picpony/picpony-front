@@ -88,7 +88,7 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
       // 56dp on a narrow phone, so a rotation or a resize can change it between drags.
       let width = 0;
       let startOffset = 0;
-      let active = false;
+      let place: ((x: number) => void) | null = null;
       // Set at press when the start point qualifies, cleared once the axis is
       // known: `onDragStart` fires before `lockAxis` has decided, so a vertical
       // scroll that happens to begin at the screen edge must be able to back out.
@@ -149,18 +149,6 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
         gsap.to(d, { ...panel, overwrite: true, onComplete: finish });
       };
 
-      /** Places the panel at `x` ∈ [-width, 0] and fades the scrim to match.
-       *  `contextSafe` throughout: these writes happen from Observer callbacks,
-       *  after useGSAP's own callback returned — without it the inline transforms
-       *  are invisible to `revert()` and an interrupted drag strands the panel. */
-      const place = contextSafe!((x: number) => {
-        touched = true;
-        const d = drawer();
-        if (d) gsap.set(d, { x, xPercent: 0 });
-        const s = scrim();
-        if (s) gsap.set(s, { opacity: width > 0 ? (x + width) / width : 0 });
-      });
-
       const begin = () => {
         const d = drawer();
         if (!d) return false;
@@ -181,7 +169,6 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
         if (s) gsap.killTweensOf(s);
         // A release caught by this finger is over: its spring will not finish.
         settling = null;
-        active = true;
         touched = true;
         // Suppress the class-level transitions for the duration of the drag.
         d.style.transition = 'none';
@@ -191,12 +178,19 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
           // swallowing taps just because it became visible mid-drag.
           s.style.pointerEvents = 'none';
         }
-        place(startOffset);
+        // Normalize GSAP's transform cache once. Subsequent samples write without creating tweens.
+        gsap.set(d, { x: startOffset, xPercent: 0 });
+        const setX = gsap.quickSetter(d, 'x', 'px');
+        const setOpacity = s && gsap.quickSetter(s, 'opacity');
+        place = (x) => {
+          setX(x);
+          setOpacity?.((x + width) / width);
+        };
         return true;
       };
 
       const settle = contextSafe!((toOpen: boolean) => {
-        active = false;
+        place = null;
         pending = false;
         const d = drawer();
         const s = scrim();
@@ -242,9 +236,8 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
          never lands here: it clears `settling` before it tells React. */
       interrupt.current = contextSafe!((openNow: boolean) => {
         pending = false;
-        if (!active && settling === null) return;
-        if (!active && settling === openNow) return;
-        active = false;
+        if (!place && (settling === null || settling === openNow)) return;
+        place = null;
         const d = drawer();
         const s = scrim();
         if (!d || width <= 0 || motionTier('overlay') === 'off') {
@@ -293,7 +286,7 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
           // Opening is anchored to the screen edge; closing can start anywhere on
           // the panel, which is the only thing under the finger while it is open.
           // Only a drag that starts on the open panel counts.
-          pending = enabledRef.current && openRef.current && startX <= (drawer()?.offsetWidth ?? 0);
+          pending = self.isEnabled && enabledRef.current && openRef.current && startX <= (drawer()?.offsetWidth ?? 0);
         },
         onDrag: (self) => {
           if (pending) {
@@ -304,12 +297,15 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
             if (self.axis !== 'x' || !begin()) return;
             pending = false;
           }
-          if (!active) return;
-          place(gsap.utils.clamp(-width, 0, startOffset + (self.x ?? 0) - (self.startX ?? 0)));
+          place?.(gsap.utils.clamp(-width, 0, startOffset + (self.x ?? 0) - (self.startX ?? 0)));
         },
         onDragEnd: (self) => {
           pending = false;
-          if (!active) return;
+          if (!place) return;
+          if (!enabledRef.current || self.event.type === 'touchcancel' || self.event.type === 'pointercancel') {
+            interrupt.current?.(openRef.current);
+            return;
+          }
           const d = drawer();
           const x = d ? (gsap.getProperty(d, 'x') as number) : startOffset;
           const flick = Math.abs(self.velocityX) > DRAWER_FLICK_VELOCITY;
@@ -333,7 +329,7 @@ export function useDrawerSwipe({ drawerRef, scrimRef, open, onOpenChange, enable
         observer.kill();
         interrupt.current = null;
         const closing = settling === false;
-        active = false;
+        place = null;
         pending = false;
         settling = null;
         handBack();

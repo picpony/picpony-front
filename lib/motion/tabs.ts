@@ -5,17 +5,12 @@ import { motionTier } from '@/lib/appearance';
 import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
 import { scrollAppToTop } from '@/lib/scrollTo';
 import { tabIntent } from '@/lib/tabIntent';
-import {
-  recallTabScroll,
-  rememberTabScroll,
-  tabMayRestore,
-  tabPanelTop,
-  tabShouldSmoothScrollTop,
-} from '@/lib/tabScroll';
+import { isConcealedPane } from '@/lib/tabPaneVisibility';
+import { recallTabScroll, rememberTabScroll, tabMayRestore, tabShouldSmoothScrollTop } from '@/lib/tabScroll';
 import { columnWindow } from '@/lib/tabStrip';
 import { runWhenIdle } from '@/lib/utils';
 import { AXIS_GAP, playSharedAxis, supportsEdgeMask } from './sharedAxis';
-import { isConcealedPane, leanPlan, loadingInView, paneClip, type LeanPlan, type PaneClip } from './tabGeometry';
+import { leanPlan, loadingInView, paneClip, type LeanPlan, type PaneClip } from './tabGeometry';
 
 /* --- the height a switch leaves ------------------------------------------- */
 
@@ -280,7 +275,8 @@ function prepareTabRun(
   held: boolean,
   beforeFollower?: FollowerPose,
 ): PrimedRun | null {
-  const instant = motionTier('tabs') === 'off';
+  const tier = motionTier('tabs');
+  const instant = tier === 'off';
   const scroller = getAppScroller();
   // Read the resting track before the second pane contributes. A one-row inbox is
   // shorter than its grid minimum, and a following control can have a gap above it.
@@ -320,7 +316,7 @@ function prepareTabRun(
      (`columnWindow`) — where the scroller is the window and the strip slides (the reduced tier's
      short shift stays inside the column), and where the engine can mask the edges. */
   const edge =
-    view && scroller && stripWindow === scroller && motionTier('tabs') === 'standard' && supportsEdgeMask()
+    view && scroller && stripWindow === scroller && tier === 'standard' && supportsEdgeMask()
       ? columnWindow(column, {
           left: view.left + scroller.clientLeft,
           right: view.left + scroller.clientLeft + scroller.clientWidth,
@@ -370,39 +366,24 @@ function prepareTabRun(
   if (view) {
     /* Half a window either side: a page scrolled during the run widens the clip a frame later. */
     const margin = Math.max(200, view.height / 2);
-    if (smoothTop && origin > 0) {
-      /* Gliding smoothly from `origin` back to `0` moves both panes downward by `origin`, so
-         cover the union of `[origin, 0]` up front to avoid 1-frame clip lag as the page rises. */
-      const unionClip = (pane: HTMLElement): PaneClip | null => {
-        const atZero = paneClip(pane, view.top, view.bottom, origin, margin);
-        const atOrigin = paneClip(pane, view.top, view.bottom, 0, margin);
-        const top = atZero?.top ?? 0;
-        const bottom = atOrigin?.bottom ?? 0;
-        return top > 0 || bottom > 0 ? { top, bottom } : null;
-      };
-      clip = {
-        leaving: unionClip(leaving),
-        entering: unionClip(entering),
-        offset: origin,
-      };
-    } else {
-      clip = {
-        leaving: paneClip(leaving, view.top, view.bottom, 0, margin),
-        entering: paneClip(entering, view.top, view.bottom, origin - next, margin),
-        offset: next,
-      };
-    }
+    // A glide back to the top can expose another `origin` pixels above the current view.
+    const top = smoothTop ? view.top - Math.max(0, origin) : view.top;
+    clip = {
+      leaving: paneClip(outgoing, top, view.bottom, 0, margin),
+      entering: paneClip(incoming, top, view.bottom, origin - next, margin),
+      offset: next,
+    };
   }
   /* The lean is the panel's own statement (`TabPanes lean`), so the tap and the reactive path
      cannot disagree about it. */
   let lean: LeanPlan | undefined;
-  if (view && scroller && panel.hasAttribute('data-tab-lean') && motionTier('tabs') === 'standard') {
+  if (view && scroller && tier === 'standard' && panel.hasAttribute('data-tab-lean')) {
     if (
       !loadingInView(leaving, view.top, view.bottom, 0) &&
       !loadingInView(entering, view.top, view.bottom, origin - next)
     ) {
       /* The panel's top on screen now, and once the arriving pane's offset is written. */
-      const panelTop = view.top + tabPanelTop(panel, scroller);
+      const panelTop = column.top + scroller.scrollTop;
       const out = leanPlan(leaving, view.top, view.bottom, 0, Math.max(view.top, panelTop - origin));
       const into = leanPlan(entering, view.top, view.bottom, origin - next, Math.max(view.top, panelTop - next));
       lean = { blocks: [...out.blocks, ...into.blocks], lift: [...out.lift, ...into.lift] };
@@ -689,6 +670,7 @@ export function primeTabTransition(
     window.clearTimeout(timer);
     window.removeEventListener('pointerup', onUp, true);
     window.removeEventListener('pointercancel', onCancel, true);
+    window.removeEventListener('blur', letGo);
     if (primeWatch === stop) primeWatch = null;
   };
   /* The run is the watcher's from here: the release takes the watcher down with it. */
@@ -716,6 +698,7 @@ export function primeTabTransition(
   primeWatch = stop;
   window.addEventListener('pointerup', onUp, true);
   window.addEventListener('pointercancel', onCancel, true);
+  window.addEventListener('blur', letGo);
   if (press.deferred) {
     frame = window.requestAnimationFrame(() => {
       timer = window.setTimeout(prime, 0);

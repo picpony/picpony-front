@@ -7,6 +7,7 @@ import { STAGGER, TRAVEL_PX } from '@/lib/motionTokens';
 import { routeTransitActive } from '@/lib/pageTransit';
 import { replacedSkeleton } from '@/lib/masonry';
 import { surfaceArrival } from '@/lib/springTiming';
+import { insideConcealedPane } from '@/lib/tabPaneVisibility';
 
 /* ---------------------------------------------------------------------------
  * Entrance / list motion
@@ -76,10 +77,14 @@ export function useStaggerGridOn<T extends HTMLElement = HTMLElement>(
 
   useLayoutEffect(() => {
     const root = ref.current;
-    if (!root || !entrances || tier === 'off') return;
-    const items = Array.from(root.querySelectorAll<HTMLElement>(selector));
+    if (!root || played.current) return;
+    if (!entrances || tier === 'off' || insideConcealedPane(root)) {
+      /* Latch a skipped page, but leave an empty grid eligible when its first cards arrive. */
+      played.current = !!root.querySelector(selector);
+      return;
+    }
+    const items = root.querySelectorAll<HTMLElement>(selector);
     if (items.length === 0) return;
-    if (played.current) return;
     played.current = true;
     /* The route's pre-commit marker is already present when this grid mounts.
        Its page is entering as one surface; a child cascade here adds a second
@@ -102,11 +107,10 @@ export function useStaggerGridOn<T extends HTMLElement = HTMLElement>(
     const viewTop = view?.top ?? 0;
     const viewBottom = view?.bottom ?? window.innerHeight;
     const rootTop = root.getBoundingClientRect().top;
-    const ordered = items
-      .map((el) => {
-        const r = el.getBoundingClientRect();
-        return { el, r, band: Math.round((r.top - rootTop) / ROW_BAND_PX), x: r.left };
-      })
+    const ordered = Array.from(items, (el) => {
+      const r = el.getBoundingClientRect();
+      return { el, r, band: Math.round((r.top - rootTop) / ROW_BAND_PX), x: r.left };
+    })
       .filter(({ r }) => r.bottom > viewTop && r.top < viewBottom + STAGGER_NEAR_MARGIN)
       .sort((a, b) => a.band - b.band || a.x - b.x)
       .map((m) => m.el);

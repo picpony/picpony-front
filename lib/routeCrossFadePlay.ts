@@ -93,6 +93,11 @@ function whenPageArrives(page: HTMLElement, arrived: (timedOut: boolean) => void
   return stop;
 }
 
+/** An interrupted entrance may have reached only part of its target opacity. */
+function fadeOut(clone: HTMLElement, timing: KeyframeAnimationOptions) {
+  return clone.animate([{ opacity: clone.style.opacity || '1' }, { opacity: 0 }], { ...timing, fill: 'forwards' });
+}
+
 /**
  * The animated half of the route cross-fade, loaded on demand on Web Animations (zero GSAP). The
  * split is about *when*: the front half is mounted on every route, so keeping playback, shared-axis
@@ -164,15 +169,13 @@ export function playRouteCrossFade(layer: HTMLElement, snapshot: RouteSnapshot, 
     /* Nothing may leave a residual transform on an ancestor of a gallery card — the hero flight
        reads a plain `getBoundingClientRect` on press. This node is such an ancestor, and the
        strip starts it a full viewport off, so the pointerdown fast-finishes the move
-       rather than letting cards sit pressable-but-offset; `arm()` covers the rest. No removal:
-       `handle.finish` is idempotent and the node is discarded at the next navigation. */
-    page.addEventListener('pointerdown', () => handle.finish(), { capture: true });
+       rather than letting cards sit pressable-but-offset. `arm()` releases the handle and
+       its snapshot on both completion and interruption. */
+    page.addEventListener('pointerdown', handle.finish, { capture: true });
     const fast = springTiming('fastEffects', 'page');
     const slow = springTiming('slowEffects', 'page');
     const backAnimations: Animation[] = [];
-    if (backLeaves) {
-      backAnimations.push(backLeaves.animate([{ opacity: 1 }, { opacity: 0 }], { ...fast, fill: 'forwards' }));
-    }
+    if (backLeaves) backAnimations.push(fadeOut(backLeaves, fast));
     if (backArrives) {
       backAnimations.push(
         backArrives.animate([{ opacity: 0 }, { opacity: 1 }], {
@@ -183,6 +186,7 @@ export function playRouteCrossFade(layer: HTMLElement, snapshot: RouteSnapshot, 
       );
     }
     arm(layer, () => {
+      page.removeEventListener('pointerdown', handle.finish, { capture: true });
       for (const animation of backAnimations) animation.cancel();
       handle.finish();
     });
@@ -232,15 +236,13 @@ export function playRouteCrossFade(layer: HTMLElement, snapshot: RouteSnapshot, 
        never shows through the arriving one; rise on DefaultEffects underneath it. The back
        affordance's copy fades in place without rising. */
     animations.push(
-      snapshot.node.animate([{ opacity: 1 }, { opacity: 0 }], { ...fast, fill: 'forwards' }),
+      fadeOut(snapshot.node, fast),
       snapshot.node.animate([{ transform: 'translate3d(0, 0px, 0)' }, { transform: `translate3d(0, ${rise}px, 0)` }], {
         ...def,
         fill: 'forwards',
       }),
     );
-    if (backLeaves) {
-      animations.push(backLeaves.animate([{ opacity: 1 }, { opacity: 0 }], { ...fast, fill: 'forwards' }));
-    }
+    if (backLeaves) animations.push(fadeOut(backLeaves, fast));
     /* Incoming leg: `fill: 'forwards'` leaves the inline hidden state in effect during `delay`,
        then reveals and fades `0 -> 1` on SlowEffects after the handoff. */
     for (const el of incoming) {
@@ -346,14 +348,7 @@ function playUnderContainer(
       const fast = springTiming('fastEffects', 'page');
       const slow = springTiming('slowEffects', 'page');
       const handoff = scaledMs(HANDOFF_MS, 'page');
-      for (const el of leaving) {
-        animations.push(
-          el.animate([{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }], {
-            ...fast,
-            fill: 'forwards',
-          }),
-        );
-      }
+      for (const el of leaving) animations.push(fadeOut(el, fast));
       for (const el of arriving) {
         animations.push(
           el.animate([{ opacity: 0 }, { opacity: 1 }], {

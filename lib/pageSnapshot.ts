@@ -4,8 +4,8 @@
  * A still frame of a DOM subtree, for cross-fading a page out after React has already
  * deleted it. The alternative — keeping the outgoing React tree mounted in a second slot —
  * remounts it (a different tree position is a different component instance, so every page's
- * `useEffect` would re-run and re-fetch just to animate its exit); an inert clone costs one
- * `cloneNode` and has no React attached at all.
+ * `useEffect` would re-run and re-fetch just to animate its exit); an inert clone has no React
+ * attached at all.
  *
  * Four things make the clone safe to put on the page:
  *
@@ -44,7 +44,7 @@ const STRIP_ATTRS = [
 ];
 const STRIP_PREFIXES = ['data-image-hero-', 'data-image-detail-'];
 
-/** Cloned and then reloaded, blank, or autoplaying. Replaced by a sized box. */
+/** Never clone reloadable, autoplaying or blank media. Reserve its box instead. */
 const REPLACE_TAGS = new Set(['VIDEO', 'IFRAME', 'CANVAS', 'SCRIPT', 'AUDIO', 'OBJECT']);
 
 export interface RouteSnapshot {
@@ -166,14 +166,13 @@ function collapsedBlockMargin(el: Element, side: 'top' | 'bottom', style: CSSSty
  * (including collapsed block-edge margins), flex/grid placement and `.m3-row` run membership so
  * adjacent visible rows keep their 2px seams and corner radii.
  */
-function measureSpacer(el: Element | null): SpacerSpec {
-  if (!el) return { hidden: true };
+function measureSpacer(el: Element, measured?: DOMRect): SpacerSpec {
   const m3Row = el.classList.contains('m3-row');
   const style = getComputedStyle(el);
   if (style.display === 'none' || style.position === 'absolute' || style.position === 'fixed') {
     return { hidden: true, m3Row };
   }
-  const rect = el.getBoundingClientRect();
+  const rect = measured ?? el.getBoundingClientRect();
   const parentStyle = el.parentElement ? getComputedStyle(el.parentElement) : null;
   const parentDisplay = parentStyle?.display ?? '';
   const inFlexOrGrid = parentDisplay.includes('flex') || parentDisplay.includes('grid');
@@ -248,71 +247,64 @@ export function revealCloneImage(img: HTMLImageElement) {
   }
 }
 
-/** Index path from `root` to `node`, so the same node can be found in a clone. */
-function pathTo(root: Element, node: Element): number[] | null {
-  const path: number[] = [];
-  let current: Element | null = node;
-  while (current && current !== root) {
-    const parent: Element | null = current.parentElement;
-    if (!parent) return null;
-    path.unshift([...parent.children].indexOf(current));
-    current = parent;
+/** Only ancestors of spacers need a shallow copy. Leave intact branches to the browser. */
+function clonePruned(source: HTMLElement, spacers: ReadonlyMap<Node, SpacerSpec>): HTMLElement {
+  const shallow = new Set<Node>();
+  for (const node of spacers.keys()) {
+    for (let parent = node.parentElement; parent && !shallow.has(parent); parent = parent.parentElement) {
+      shallow.add(parent);
+      if (parent === source) break;
+    }
   }
-  return current === root ? path : null;
+
+  function copy(node: Node): Node {
+    const spec = spacers.get(node);
+    if (spec) return spacer(spec);
+    if (!shallow.has(node)) return node.cloneNode(true);
+    const clone = node.cloneNode(false) as Element;
+    for (const child of node.childNodes) clone.append(copy(child));
+    return clone;
+  }
+  return copy(source) as HTMLElement;
 }
 
-function nodeAt(root: Element, path: number[]): Element | null {
-  let current: Element = root;
-  for (const index of path) {
-    const next = current.children[index];
-    if (!next) return null;
-    current = next;
-  }
-  return current;
-}
-
-/**
- * Ancestors of any vertically scrolled or overflowing element inside `source` (excluding `skip`).
- * An element wholly inside the scrollport cannot house off-screen descendants unless it — or a
- * nested scroller inside it (such as `ScrollArea` around `.image-detail-overlay-scroll`) — overflows
- * vertically. Skipping descent into non-overflowing visible subtrees keeps `PRUNE_BUDGET` for the
- * off-screen siblings and deep comment rows that actually need pruning.
- */
-function overflowAncestorsOf(source: HTMLElement, skip: ReadonlySet<Element>): Set<Element> {
-  const ancestors = new Set<Element>();
-  const stack: Element[] = [...source.children];
-  while (stack.length > 0) {
+/** A visible wrapper may contain a nested scroller. Search only when needed and stop at the
+ * first overflow, before reading any of its potentially off-screen rows. */
+function hasVerticalOverflow(root: Element, skip: ReadonlySet<Element>, cache: Map<Element, boolean>): boolean {
+  const known = cache.get(root);
+  if (known !== undefined) return known;
+  const stack = [root];
+  while (stack.length) {
     const el = stack.pop()!;
     if (skip.has(el)) continue;
-    const hasMetrics = typeof el.scrollHeight === 'number' && typeof el.clientHeight === 'number';
-    if (el.scrollTop !== 0 || (hasMetrics && el.scrollHeight > el.clientHeight + 1)) {
-      for (let cur: Element | null = el; cur && cur !== source; cur = cur.parentElement) {
-        if (ancestors.has(cur)) break;
-        ancestors.add(cur);
+    if (el.scrollTop !== 0 || el.scrollHeight > el.clientHeight + 1) {
+      // In depth-first order only this path can still have unvisited children.
+      for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+        cache.set(cur, true);
+        if (cur === root) break;
       }
+      return true;
     }
-    for (let i = el.children.length - 1; i >= 0; i -= 1) {
-      stack.push(el.children[i]);
-    }
+    cache.set(el, false);
+    for (let i = el.children.length - 1; i >= 0; i -= 1) stack.push(el.children[i]);
   }
-  return ancestors;
+  return false;
 }
 
 /**
  * Finds subtrees entirely outside the scrollport so the clone can replace them with
  * same-size spacers. All reads happen before any write: one forced layout, not one per node.
  */
-function offscreenPaths(
+function offscreenSubtrees(
   source: HTMLElement,
   viewTop: number,
   viewBottom: number,
   /* Concealed tab panes, pruned whole by the caller. A rect read inside one would make the
      engine lay out the subtree it is keeping skipped. */
   skip: ReadonlySet<Element>,
-  overflowAncestors: ReadonlySet<Element>,
-): { nodes: Element[]; paths: number[][] } {
-  const nodes: Element[] = [];
-  const paths: number[][] = [];
+) {
+  const nodes: { element: Element; rect: DOMRect }[] = [];
+  const overflow = new Map<Element, boolean>();
   let budget = PRUNE_BUDGET;
   /* Breadth-first so shallow off-screen sections and deep comment/reply rows are pruned before
      spending rect reads inside visible cards' nested markup. */
@@ -326,23 +318,23 @@ function offscreenPaths(
       const rect = child.getBoundingClientRect();
       if (rect.height === 0 && rect.width === 0) continue;
       if (rect.bottom < viewTop || rect.top > viewBottom) {
-        const path = pathTo(source, child);
-        if (path) {
-          nodes.push(child);
-          paths.push(path);
-        }
+        nodes.push({ element: child, rect });
         continue;
       }
+      if (depth >= PRUNE_DEPTH || !child.children.length) continue;
       const hasMetrics = typeof child.scrollHeight === 'number' && typeof child.clientHeight === 'number';
-      if (hasMetrics && rect.top >= viewTop && rect.bottom <= viewBottom && !overflowAncestors.has(child)) {
+      if (
+        hasMetrics &&
+        rect.top >= viewTop &&
+        rect.bottom <= viewBottom &&
+        !hasVerticalOverflow(child, skip, overflow)
+      ) {
         continue;
       }
-      if (depth < PRUNE_DEPTH && child.children.length > 0) {
-        queue.push({ element: child, depth: depth + 1 });
-      }
+      queue.push({ element: child, depth: depth + 1 });
     }
   }
-  return { nodes, paths };
+  return nodes;
 }
 
 /**
@@ -360,7 +352,7 @@ function offscreenPaths(
  * route container (folder page grids and folder cards), whose live `<img loading="lazy">` starts
  * hidden inside `[data-page-content]` during the commit: surviving visible copies switch to eager
  * so cached pictures paint immediately instead of blank shimmer wells, and reveal themselves on
- * `load` without React handlers attached; pruned off-screen copies are still disarmed.
+ * `load` without React handlers attached; pruned off-screen copies are never created.
  */
 export function captureVisualClone(
   source: HTMLElement,
@@ -409,8 +401,8 @@ export function captureVisualClone(
       hiddenPanes.push(pane);
     }
   }
-  const sourceAll = source.getElementsByTagName('*');
-  let sourceNodes = sourceAll.length;
+  const sourceCount = source.getElementsByTagName('*').length;
+  let sourceNodes = sourceCount;
   /* Descendants only: the pane element itself survives the prune as a 0×0 spacer, so it is
      still a node in the clone and counting it as saved is the same under-report. */
   for (const pane of hiddenPanes) sourceNodes -= pane.getElementsByTagName('*').length;
@@ -425,52 +417,34 @@ export function captureVisualClone(
   // a detached clone has no layout, so rect reads on one return zeroes, and
   // sizing media spacers from it collapsed every video and canvas to 0×0.
   const hiddenPaneSet = new Set<Element>(hiddenPanes);
-  const overflowAncestors = overflowAncestorsOf(source, hiddenPaneSet);
-  const offscreen = offscreenPaths(
+  const offscreen = offscreenSubtrees(
     source,
     hostRect.top - PRUNE_MARGIN_PX,
     hostRect.bottom + PRUNE_MARGIN_PX,
     hiddenPaneSet,
-    overflowAncestors,
   );
-  const prune: number[][] = [...offscreen.paths];
-  /* Gate `MAX_CLONE_NODES` on the surviving (post-prune) tree rather than the raw source: a
-     comment-heavy image detail or long forum thread easily exceeds 2,000 live nodes while only a
-     few hundred survive on screen once off-screen rows become spacers. `offscreen.nodes` are
-     pairwise disjoint and never enter `hiddenPanes`, so skipping concealed panes already nested
-     under an off-screen ancestor keeps the subtraction exact without double-counting. */
-  let survivingNodes = sourceAll.length;
-  for (const node of offscreen.nodes) survivingNodes -= node.getElementsByTagName('*').length;
-  /* Appended to the same list, so both kinds of removal go through one pass. Concealed panes
-     are always replaced with a hidden placeholder without reading their rect, so the engine keeps
-     their layout skipped. */
-  const hiddenPanePaths = new Set<number[]>();
+  /* Each pruned root still counts as one spacer. Discount descendants once, even for a
+     concealed tab inside an off-screen section. Keep the cap ahead of media replacement. */
+  const spacers = new Map<Node, SpacerSpec>();
+  let survivingNodes = sourceCount;
+  for (const { element } of offscreen) survivingNodes -= element.getElementsByTagName('*').length;
   for (const pane of hiddenPanes) {
-    if (offscreen.nodes.some((ancestor) => ancestor.contains(pane))) continue;
+    if (offscreen.some(({ element }) => element.contains(pane))) continue;
     survivingNodes -= pane.getElementsByTagName('*').length;
-    const path = pathTo(source, pane);
-    if (path) {
-      prune.push(path);
-      hiddenPanePaths.add(path);
-    }
+    spacers.set(pane, { hidden: true });
   }
   if (survivingNodes > MAX_CLONE_NODES) return null;
-  const pruneSpecs = prune.map((path) =>
-    hiddenPanePaths.has(path) ? ({ hidden: true } as const) : measureSpacer(nodeAt(source, path)),
-  );
-  const sourceStyle = getComputedStyle(source);
-  const sourceOpacity = sourceStyle.opacity;
+  for (const { element, rect } of offscreen) spacers.set(element, measureSpacer(element, rect));
+
   /* The page column is a size container by an attribute the strip below removes, and what is
      inside it queries it (the back affordance's reserved room). Kept on the clone, which has the
      source's width, so those queries answer as they did — without it the room came back and the
      leaving page dropped by it in the frame its clone appeared. */
-  const containerType = sourceStyle.containerType;
-  const containerName = sourceStyle.containerName;
+  const { opacity, visibility, containerType, containerName } = getComputedStyle(source);
 
-  /* Indexed against `getElementsByTagName('*')` on the untouched source: the clone is an
-     exact copy at that moment, so the same index identifies the same node. The clone's side
-     is turned into references before anything is replaced, which is what keeps the pairing
-     good through the prune.
+  /* Walk the projected tree in document order. A spacer consumes exactly one element index
+     in the clone, but none of its descendants are measured or copied. Text nodes travel
+     with their parents and do not shift element indices.
 
      An image is recorded with the resource it is showing, or `null` when it is not showing
      one yet — `complete && naturalWidth > 0`, since `complete` alone is also true of a
@@ -478,20 +452,19 @@ export function captureVisualClone(
      copy left as it was cloned. */
   const imgSrcByIndex = new Map<number, string | null>();
   const loadingImgIndices: number[] = [];
-  const mediaSpecByIndex = new Map<number, SpacerSpec>();
   const scrolledByIndex = new Map<number, { top: number; left: number }>();
-  for (let i = 0; i < sourceAll.length; i += 1) {
-    const element = sourceAll[i];
-    const inHiddenPane = hiddenPanes.length > 0 && hiddenPanes.some((pane) => pane.contains(element));
-    /* Layout is already clean from the rect reads above, so these are plain reads — except inside
-       a concealed `content-visibility: hidden` tab pane, which is replaced by a 0×0 spacer anyway
-       and must not be forced into layout. */
-    if (!inHiddenPane && (element.scrollTop || element.scrollLeft)) {
-      scrolledByIndex.set(i, { top: element.scrollTop, left: element.scrollLeft });
-    }
+  const stack = [...source.children].reverse();
+  for (let i = 0; stack.length; i += 1) {
+    const element = stack.pop()!;
+    if (spacers.has(element)) continue;
     if (REPLACE_TAGS.has(element.tagName)) {
-      mediaSpecByIndex.set(i, inHiddenPane ? { hidden: true } : measureSpacer(element));
-    } else if (element.tagName === 'IMG') {
+      spacers.set(element, measureSpacer(element));
+      continue;
+    }
+    for (let j = element.children.length - 1; j >= 0; j -= 1) stack.push(element.children[j]);
+    const { scrollTop, scrollLeft } = element;
+    if (scrollTop || scrollLeft) scrolledByIndex.set(i, { top: scrollTop, left: scrollLeft });
+    if (element.tagName === 'IMG') {
       const img = element as HTMLImageElement;
       if (img.complete && img.naturalWidth > 0) imgSrcByIndex.set(i, img.currentSrc || img.src || null);
       else if (
@@ -512,32 +485,12 @@ export function captureVisualClone(
   }
 
   // --- writes --------------------------------------------------------------
-  const clone = source.cloneNode(true) as HTMLElement;
-  /* References, not indices: taken before anything is replaced, they stay good however the
-     tree changes below. */
+  const clone = clonePruned(source, spacers);
   const cloneAll = [...clone.getElementsByTagName('*')];
 
-  // Paths still align: nothing has been replaced yet.
-  prune.forEach((path, i) => {
-    const node = nodeAt(clone, path);
-    node?.replaceWith(spacer(pruneSpecs[i]));
-  });
-
-  /* A loading picture kept for the copy is kept only where the copy shows it: a pruned one is
-     disarmed below with the rest, since a detached copy still loads. */
-  for (const i of loadingImgIndices) {
-    if (!clone.contains(cloneAll[i])) imgSrcByIndex.set(i, null);
-  }
-
-  /* Disarm every copy of an image that was not showing anything, pruned or not, before this
-     task ends. `cloneNode` copies each `src`, and a copy outside the document is not gated on
-     being seen: an eager one queues its fetch for the next microtask, and the fix-up below
-     used to turn every lazy one eager as well — leaving the gallery for /search fetched 44
-     pictures the user had never scrolled to, 18 of them in the forum pane nobody had
-     opened. Removing the sources in the
-     same task replaces that queued load with one that has nothing to fetch; pruning alone
-     does not, since a detached copy still loads. The empty `alt` keeps a source-less image
-     from painting its text: the live one was showing a placeholder, and so does the clone. */
+  /* Disarm unloaded images before the next microtask: even a detached clone can queue a
+     fetch. The empty alt and hidden state suppress both fallback text and the broken-image
+     glyph while the original placeholder is showing. */
   for (const [i, src] of imgSrcByIndex) {
     if (src !== null) continue;
     const img = cloneAll[i] as HTMLElement;
@@ -552,21 +505,9 @@ export function captureVisualClone(
     img.style.visibility = 'hidden';
   }
 
-  for (const [i, spec] of mediaSpecByIndex) {
-    const media = cloneAll[i];
-    // A copied video with a source runs its own load; take the sources before discarding it.
-    media.removeAttribute('src');
-    media.removeAttribute('poster');
-    media.replaceChildren();
-    // Cloned and then reloaded / blank / autoplaying — a sized box instead.
-    if (clone.contains(media)) media.replaceWith(spacer(spec));
-  }
-
   for (const [i, src] of imgSrcByIndex) {
     if (!src) continue;
     const img = cloneAll[i] as HTMLImageElement;
-    // Inside a pruned subtree: nothing left to point.
-    if (!clone.contains(img)) continue;
     // Point at the exact resource the browser already decoded, stripping srcset/sizes first
     // so the clone paints from cache instead of re-running srcset selection.
     img.removeAttribute('srcset');
@@ -584,7 +525,6 @@ export function captureVisualClone(
   if (keepImages) {
     for (const i of loadingImgIndices) {
       const img = cloneAll[i] as HTMLImageElement;
-      if (!clone.contains(img)) continue;
       img.setAttribute('loading', 'eager');
       if (img.getAttribute('decoding') !== 'sync') img.setAttribute('decoding', 'async');
       if (img.complete && img.naturalWidth > 0) {
@@ -634,7 +574,9 @@ export function captureVisualClone(
   // detail's root has one too under the lower motion tiers (its arrive keyframe).
   clone.classList.remove('animate-page-transition');
   clone.style.animation = 'none';
-  clone.style.opacity = sourceOpacity;
+  // A second navigation may catch a WAAPI arrival overriding inline opacity: 0 / visibility: hidden.
+  clone.style.opacity = opacity;
+  clone.style.visibility = visibility;
   if (containerType && containerType !== 'normal') {
     clone.style.containerType = containerType;
     if (containerName && containerName !== 'none') clone.style.containerName = containerName;
@@ -676,8 +618,7 @@ export function captureVisualClone(
   const visibleBottom = Math.min(sourceRect.height, hostRect.bottom - sourceRect.top);
   clone.style.clipPath = `inset(${visibleTop}px 0px ${Math.max(0, sourceRect.height - visibleBottom)}px 0px)`;
 
-  /* A pruned subtree took its scrollers with it; a spacer keeps the height, so an offset on a
-     surviving scroller still lands on the same pixels. */
+  // Ripples and scrollbars were removed after the index was recorded.
   const scroll = [...scrolledByIndex]
     .map(([i, offset]) => ({ node: cloneAll[i], ...offset }))
     .filter(({ node }) => clone.contains(node));

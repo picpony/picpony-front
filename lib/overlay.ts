@@ -12,7 +12,7 @@ import {
   type RefObject,
 } from 'react';
 import { getAppScroller } from '@/lib/appScroller';
-import { MOTION_SPEED_SCALE } from '@/lib/appearance';
+import { MOTION_SPEED_SCALE, motionTier } from '@/lib/appearance';
 import { useHistoryLayer, type HistoryLayer } from '@/lib/historyLayers';
 import { focusLanding, focusPageLanding } from '@/lib/focusLanding';
 import { getImageHeroRuntime, subscribeImageHeroRuntime } from '@/lib/hero/runtime';
@@ -34,32 +34,23 @@ export function useMounted(): boolean {
 }
 
 /**
- * Keeps a surface in the tree for `durationMs` after `isOpen` goes false, so its
- * exit animation has something to play on; false until the first open, so a closed
- * overlay costs nothing on first paint.
- *
- * The hold is `durationMs * MOTION_SPEED_SCALE.slow` — the maximum tier, not the live
- * speed. A wall-clock timer that bounds an animation must take the maximum (the slow
- * tier): one written against the unscaled figure fires inside the motion it was meant
- * to outlast.
+ * Mount on the opening commit and retain the surface through its exit. Bound the
+ * animation at the slowest speed, since the speed can change while it plays.
  */
 export function useExitAnimation(isOpen: boolean, durationMs: number): boolean {
-  const [rendering, setRendering] = useState(isOpen);
-  const everOpened = useRef(isOpen);
-  // Add one frame of slack so a slow-speed WAAPI exit started on rAF never clips before its final frame.
-  const hold = Math.round(durationMs * MOTION_SPEED_SCALE.slow) + 24;
+  const [retained, setRetained] = useState(isOpen);
+  // Arm the next exit in the opening commit, even if the caller closes again in the same task.
+  if (isOpen && !retained) setRetained(true);
 
   useEffect(() => {
-    if (isOpen) {
-      everOpened.current = true;
-      queueMicrotask(() => setRendering(true));
-    } else if (everOpened.current) {
-      const timer = setTimeout(() => setRendering(false), hold);
-      return () => clearTimeout(timer);
-    }
-  }, [isOpen, hold]);
+    if (isOpen || !retained) return;
+    // Leave a frame for exits started on rAF. Off only needs the closing commit for onExited.
+    const hold = motionTier('overlay') === 'off' ? 0 : Math.round(durationMs * MOTION_SPEED_SCALE.slow) + 24;
+    const timer = setTimeout(() => setRetained(false), hold);
+    return () => clearTimeout(timer);
+  }, [isOpen, retained, durationMs]);
 
-  return rendering;
+  return isOpen || retained;
 }
 
 /**

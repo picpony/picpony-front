@@ -482,7 +482,9 @@ interface VisibilityPool {
 }
 
 const subscribers = new Set<LoadingSubscriber>();
-const paintedSubscribers = new WeakSet<LoadingSubscriber>();
+// IO and ancestor observers update only their own targets. Global pauses retain this membership.
+const activeSubscribers = new Set<LoadingSubscriber>();
+const paintedSubscribers = new Set<LoadingSubscriber>();
 const ancestorWatchers = new Map<Element, { observer: MutationObserver; subs: Set<LoadingSubscriber> }>();
 const subscriberAncestors = new WeakMap<LoadingSubscriber, Element[]>();
 const subscriberDomEligible = new WeakMap<LoadingSubscriber, boolean>();
@@ -492,10 +494,10 @@ const subscriberVisibility = new WeakMap<
   { root: Element | null; target: Element; inView: boolean }
 >();
 let rafId = 0;
-let originTime = 0;
-let lastActiveTime = 0;
+let liveFrame: ReturnType<typeof renderFrame> | null = null;
+let originTime: number | null = null;
+let pausedAt: number | null = null;
 let pausedElapsedMs = 0;
-let hadActive = false;
 let attrObserver: MutationObserver | null = null;
 let unsubHeroRuntime: (() => void) | null = null;
 let visibilityBound = false;
@@ -546,7 +548,6 @@ function isDomElement(node: unknown): node is Element {
 function computeDomEligible(sub: LoadingSubscriber): boolean {
   const el = sub.path;
   if (!isDomElement(el)) return true;
-  if (!el.isConnected) return false;
   if (insideConcealedPane(el)) return false;
   if (el.closest(INACTIVE_ANCESTOR_SELECTOR)) return false;
   return true;
@@ -561,12 +562,16 @@ function computeDomEligible(sub: LoadingSubscriber): boolean {
 function isSubscriberActive(sub: LoadingSubscriber): boolean {
   const vis = subscriberVisibility.get(sub);
   if (vis && !vis.inView) return false;
-  const el = sub.path;
-  if (!isDomElement(el)) return true;
-  if (!el.isConnected) return false;
-  const cached = subscriberDomEligible.get(sub);
-  if (cached !== undefined) return cached;
-  return computeDomEligible(sub);
+  return isDomEligible(sub);
+}
+
+function updateActivity(sub: LoadingSubscriber): boolean {
+  if (!isSubscriberActive(sub)) {
+    activeSubscribers.delete(sub);
+    return false;
+  }
+  activeSubscribers.add(sub);
+  return true;
 }
 
 /**
@@ -594,6 +599,7 @@ function watchAncestors(sub: LoadingSubscriber) {
       const observer = new MutationObserver(() => {
         for (const affected of subs) {
           subscriberDomEligible.set(affected, computeDomEligible(affected));
+          updateActivity(affected);
         }
         syncDriver();
       });
@@ -643,23 +649,11 @@ function watchVisibility(sub: LoadingSubscriber) {
             if (state && state.inView !== visible) {
               state.inView = visible;
               changed = true;
-              if (visible && isSubscriberActive(s)) justEntered.push(s);
+              if (updateActivity(s)) justEntered.push(s);
             }
           }
         }
-        if (changed) {
-          if (
-            rafId !== 0 &&
-            justEntered.length > 0 &&
-            typeof performance !== 'undefined' &&
-            !(typeof document !== 'undefined' && document.hidden) &&
-            !isHeroTransitionOrPullActive()
-          ) {
-            const tier = currentTier();
-            if (tier !== 'off') paintSubscribers(justEntered, performance.now(), tier);
-          }
-          syncDriver();
-        }
+        if (changed) syncDriver(justEntered);
       },
       { root, rootMargin: VISIBILITY_ROOT_MARGIN },
     );
@@ -698,147 +692,109 @@ function unwatchVisibility(sub: LoadingSubscriber) {
   }
 }
 
-function hasMountedPaintedSubscriber(): boolean {
-  for (const sub of subscribers) {
-    if (paintedSubscribers.has(sub)) return true;
+function hasActivePaintedSubscriber(): boolean {
+  for (const sub of activeSubscribers) {
+    if (paintedSubscribers.has(sub) && isDomEligible(sub)) return true;
   }
   return false;
 }
 
 function isDomEligible(sub: LoadingSubscriber): boolean {
-  const cached = subscriberDomEligible.get(sub);
-  if (cached !== undefined) return cached;
-  return computeDomEligible(sub);
+  if (isDomElement(sub.path) && !sub.path.isConnected) return false;
+  return subscriberDomEligible.get(sub) ?? computeDomEligible(sub);
 }
 
-function noteIdle(now: number) {
-  if (hadActive) {
-    hadActive = false;
-    lastActiveTime = now;
-    pausedElapsedMs = originTime && hasMountedPaintedSubscriber() ? Math.max(0, now - originTime) : 0;
-  } else if (!hasMountedPaintedSubscriber()) {
-    pausedElapsedMs = 0;
+function pauseDriver(now: number) {
+  if (rafId) cancelAnimationFrame(rafId);
+  rafId = 0;
+  if (originTime !== null && pausedAt === null) {
+    pausedAt = now;
+    pausedElapsedMs = paintedSubscribers.size ? Math.max(0, now - originTime) : 0;
   }
 }
 
-function ensureOrigin(now: number, targets: readonly LoadingSubscriber[]): number {
-  if (!originTime) {
+function ensureOrigin(now: number): number {
+  if (originTime === null) {
     originTime = now;
-  } else if (!hadActive) {
+  } else if (pausedAt !== null) {
     // Resuming an already-painted indicator after a temporary pause (inert overlay, background
     // tab, or off-screen scroll) continues from its paused morph phase instead of snapping to 0°.
-    const resumingPainted = pausedElapsedMs > 0 && targets.some((sub) => paintedSubscribers.has(sub));
-    if (resumingPainted) {
+    if (pausedElapsedMs > 0 && hasActivePaintedSubscriber()) {
       originTime = now - pausedElapsedMs;
-    } else if (lastActiveTime > 0 && now - lastActiveTime > CLOCK_RESET_IDLE_MS) {
+    } else if (now - pausedAt > CLOCK_RESET_IDLE_MS) {
       originTime = now;
     }
+    pausedAt = null;
+    pausedElapsedMs = 0;
   }
-  hadActive = true;
-  lastActiveTime = 0;
-  pausedElapsedMs = 0;
   return originTime;
 }
 
-function resetSubscribersToStatic() {
-  for (const sub of subscribers) {
-    sub.path.setAttribute('d', INITIAL_LOADING_PATH);
-    sub.group.removeAttribute('transform');
-    paintedSubscribers.delete(sub);
-  }
-  pausedElapsedMs = 0;
-}
-
-function stopLoop() {
-  if (rafId) {
-    cancelAnimationFrame(rafId);
-    rafId = 0;
-  }
-}
-
-function paintAtElapsed(targets: readonly LoadingSubscriber[], elapsedMs: number, tier: MotionTier) {
+function renderFrame(elapsedMs: number, tier: MotionTier) {
   const frame = sampleLoadingFrame(elapsedMs, tier === 'reduced');
-  const rotate = `rotate(${frame.rotationDeg.toFixed(1)} 50 50)`;
-  for (const sub of targets) {
-    sub.path.setAttribute('d', frame.path);
-    sub.group.setAttribute('transform', rotate);
-    paintedSubscribers.add(sub);
-  }
+  return { path: frame.path, rotate: `rotate(${frame.rotationDeg.toFixed(1)} 50 50)` };
 }
 
-function paintSubscribers(targets: readonly LoadingSubscriber[], now: number, tier: MotionTier) {
-  const origin = ensureOrigin(now, targets);
-  paintAtElapsed(targets, now - origin, tier);
-}
-
-function paintActiveSubscribers(now: number, tier: MotionTier): number {
-  const active: LoadingSubscriber[] = [];
-  for (const sub of subscribers) {
-    if (isSubscriberActive(sub)) active.push(sub);
-  }
-  if (active.length === 0) {
-    noteIdle(now);
-    return 0;
-  }
-  paintSubscribers(active, now, tier);
-  return active.length;
+function paint(sub: LoadingSubscriber, frame: ReturnType<typeof renderFrame>) {
+  sub.path.setAttribute('d', frame.path);
+  sub.group.setAttribute('transform', frame.rotate);
+  paintedSubscribers.add(sub);
 }
 
 function tick(now: number) {
   rafId = 0;
-  if (
-    subscribers.size === 0 ||
-    (typeof document !== 'undefined' && document.hidden) ||
-    isHeroTransitionOrPullActive()
-  ) {
-    noteIdle(now);
-    return;
-  }
-  const tier = currentTier();
-  if (tier === 'off') {
-    noteIdle(now);
-    resetSubscribersToStatic();
-    return;
-  }
-  if (paintActiveSubscribers(now, tier) === 0) return;
-  rafId = requestAnimationFrame(tick);
+  syncDriver(undefined, now);
 }
 
-function syncDriver() {
+function syncDriver(entered?: readonly LoadingSubscriber[], now = performance.now()) {
   if (typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') return;
-  const now = typeof performance !== 'undefined' ? performance.now() : 0;
-  if (
-    subscribers.size === 0 ||
-    (typeof document !== 'undefined' && document.hidden) ||
-    isHeroTransitionOrPullActive()
-  ) {
-    stopLoop();
-    noteIdle(now);
+  if ((typeof document !== 'undefined' && document.hidden) || isHeroTransitionOrPullActive()) {
+    pauseDriver(now);
     return;
   }
   const tier = currentTier();
   if (tier === 'off') {
-    stopLoop();
-    noteIdle(now);
-    resetSubscribersToStatic();
+    pauseDriver(now);
+    liveFrame = null;
+    // SSR already supplies SoftBurst. Only the SVGs changed by this clock need a reset.
+    if (paintedSubscribers.size) {
+      for (const sub of paintedSubscribers) {
+        sub.path.setAttribute('d', INITIAL_LOADING_PATH);
+        sub.group.removeAttribute('transform');
+      }
+      paintedSubscribers.clear();
+      pausedElapsedMs = 0;
+    }
     return;
   }
-  const active: LoadingSubscriber[] = [];
-  for (const sub of subscribers) {
-    if (isSubscriberActive(sub)) active.push(sub);
-  }
-  if (active.length === 0) {
-    stopLoop();
-    noteIdle(now);
+  if (rafId || !activeSubscribers.size) {
+    if (!activeSubscribers.size) pauseDriver(now);
+    // Reuse the displayed pose for visible siblings and observed handoffs awaiting their first IO.
+    if (entered && liveFrame && (pausedAt === null || now - pausedAt <= CLOCK_RESET_IDLE_MS)) {
+      for (const sub of entered) paint(sub, liveFrame);
+    }
     return;
   }
-  if (!rafId) {
-    if (typeof performance !== 'undefined') paintSubscribers(active, now, tier);
-    rafId = requestAnimationFrame(tick);
+
+  liveFrame = null;
+  for (const sub of activeSubscribers) {
+    // A detached SVG may not have received a visibility or ancestor notification.
+    if (!isDomEligible(sub)) {
+      activeSubscribers.delete(sub);
+      continue;
+    }
+    liveFrame ??= renderFrame(now - ensureOrigin(now), tier);
+    paint(sub, liveFrame);
   }
+  if (liveFrame) rafId = requestAnimationFrame(tick);
+  else pauseDriver(now);
 }
 
 function onVisibilityChange() {
+  // A path detached on a previous frame may have rejoined the document while hidden.
+  if (!document.hidden) {
+    for (const sub of subscribers) updateActivity(sub);
+  }
   syncDriver();
 }
 
@@ -852,7 +808,7 @@ function attachGlobalListeners() {
     document.addEventListener('visibilitychange', onVisibilityChange);
   }
   if (!attrObserver && typeof MutationObserver !== 'undefined') {
-    attrObserver = new MutationObserver(syncDriver);
+    attrObserver = new MutationObserver(() => syncDriver());
     attrObserver.observe(document.documentElement, {
       attributes: true,
       attributeFilter: [
@@ -906,39 +862,19 @@ export function subscribeLoadingIndicator(subscriber: LoadingSubscriber): () => 
   if (subscribers.size === 1) attachGlobalListeners();
   watchAncestors(subscriber);
   watchVisibility(subscriber);
-  const tier = currentTier();
-  const docHidden = typeof document !== 'undefined' && document.hidden;
-  if (!docHidden && !isHeroTransitionOrPullActive() && typeof performance !== 'undefined' && tier !== 'off') {
-    const now = performance.now();
-    if (rafId !== 0 && isSubscriberActive(subscriber)) {
-      // Loop already running: paint this new visible sibling immediately so it enters in phase.
-      paintSubscribers([subscriber], now, tier);
-    } else if (
-      originTime > 0 &&
-      subscriberVisibility.has(subscriber) &&
-      isDomEligible(subscriber) &&
-      (rafId !== 0 || (lastActiveTime > 0 && now - lastActiveTime <= CLOCK_RESET_IDLE_MS))
-    ) {
-      // Observed (`autoPause`) handoff (e.g. `ImageGridSkeleton` → `ImageCard`,
-      // `DetailSkeleton` → `DetailImage`, `FeaturedBannerSkeleton` → `FadeInImage`): pre-paint
-      // the live morph phase on frame 0 before IntersectionObserver's async callback lands,
-      // avoiding a 1-frame snap back to `SoftBurst` at 0° while keeping off-screen pause intact.
-      paintAtElapsed([subscriber], now - originTime, tier);
-    }
-  }
-  syncDriver();
+  // A paused component may re-subscribe with the same SVG still showing its last animated pose.
+  if (subscriber.group.hasAttribute?.('transform')) paintedSubscribers.add(subscriber);
+  // Observed targets join the clock only on IO entry, but pre-paint the handoff phase immediately.
+  const ready = updateActivity(subscriber) || (subscriberVisibility.has(subscriber) && isDomEligible(subscriber));
+  syncDriver(ready ? [subscriber] : undefined);
   return () => {
     subscribers.delete(subscriber);
+    activeSubscribers.delete(subscriber);
     paintedSubscribers.delete(subscriber);
     unwatchAncestors(subscriber);
     unwatchVisibility(subscriber);
-    if (subscribers.size === 0) {
-      stopLoop();
-      detachGlobalListeners();
-      noteIdle(typeof performance !== 'undefined' ? performance.now() : 0);
-      pausedElapsedMs = 0;
-    } else {
-      syncDriver();
-    }
+    if (!activeSubscribers.size && rafId) pauseDriver(performance.now());
+    if (!paintedSubscribers.size) pausedElapsedMs = 0;
+    if (!subscribers.size) detachGlobalListeners();
   };
 }

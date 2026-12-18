@@ -213,8 +213,8 @@ Use the overlay hooks for focus, scroll locks and dismissal. A normal modal make
 - Reverse from the current animated pose; a drag cancels settling before taking over.
 - Only one scrim is visible across a handoff between dialogs.
 - A question that destroys something tints the scrim red: `Modal danger`, or `tone: 'danger'` on `useConfirm` (`ConfirmDialog` syncs `danger={tone === 'danger'}`). The veil carries a slow diagonal hatch driven by `ambient`/`overlay` that the reduced tier stops and the off tier removes; the tint is opt-in, so a delete confirmation names the tone, and every other dialog keeps the neutral veil. An action the user can undo — logging out, unbinding a key — answers with `filled`, never `danger`.
-- Keep exiting surfaces mounted but excluded from interaction.
-- A gesture ends on release, cancellation, external state changes, disablement or unmount. Cleanup must restore React's state.
+- Mount an opening surface in the same commit. Keep exiting surfaces mounted but excluded from interaction.
+- Cancelling a drag restores the controlled state. Set `Sheet closeOnSwipe={false}` when a pending action must block dismissal; this also interrupts an active drag.
 - Use Modal's wrapping `footer`; `mr-auto` supplies a leading action. Do not duplicate a footer in the scrolling body.
 - Keep the header/body gap at 8 + 8 dp so a floating field label is not clipped.
 - Use `Modal returnFocus` for a stable focus destination when its opener may become disabled
@@ -308,7 +308,9 @@ IconButton derives its tooltip from its accessible label; other elements use `us
 
 The first portal appearance uses `@starting-style` (falling back to a pre-paint closed pose when `CSSStartingStyleRule` is absent; see [Browser compatibility](../motion-system.md#browser-compatibility)); later transitions reverse from the current pose. Native `title` is only a supplementary hint on text already shown, such as a truncated name.
 
-Press feedback is `data-ripple` plus `state-layer`. Touch waits for the tap timeout, quick taps flush it and scrolling cancels it. Use an inner ripple host where clipping would otherwise remove the hit region.
+Press feedback is `data-ripple` plus `state-layer`. Touch waits for the tap timeout, quick taps flush it and scrolling or window blur cancels it. Use an inner ripple host where clipping would otherwise remove the hit region.
+
+A toast action runs at most once. Dismissal makes the toast inert and removes it from deduplication immediately; a repeat during exit gets its own lifetime.
 
 The about-page developer-guide wordmark is the documented pointer-only hidden entry. Do not turn that exception into a pattern for ordinary controls.
 

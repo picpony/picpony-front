@@ -1,17 +1,14 @@
 'use client';
-/* `'use no memo'` for the same reason `Sheet` carries it: this component passes a hand-tuned
-   `useGSAP` dependency list and deliberately omits `revertOnUpdate`. */ 'use no memo';
+'use no memo';
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { MdClose } from 'react-icons/md';
-import { gsap, spring, useGSAP } from '@/lib/motion';
-import { motionTier } from '@/lib/appearance';
-import { SPRING_MS } from '@/lib/spring';
 import { cn } from '@/lib/utils';
 import IconButton from './IconButton';
 import ScrollArea from './ScrollArea';
-import { useExitAnimation, useOverlayLayer, useMounted, useScrollLock, OverlayLayerContext } from '@/lib/overlay';
+import { useEdgePanelMotion } from './useEdgePanelMotion';
+import { useOverlayLayer, useScrollLock, OverlayLayerContext } from '@/lib/overlay';
 import { useKeyboardViewport } from '@/lib/keyboardInset';
 
 interface SidePanelProps {
@@ -35,10 +32,6 @@ interface SidePanelProps {
   /** Fires once the panel has left — `Modal`'s and `Sheet`'s twin. */
   onExited?: () => void;
 }
-
-/** The longest exit clock — the scrim's DefaultEffects fade (the panel leaves sooner, on
- * FastEffects) — so the panel stays mounted until both have gone. */
-const EXIT_MS = SPRING_MS.defaultEffects;
 
 /**
  * M3 modal side sheet, docked to the right edge at full height.
@@ -79,97 +72,32 @@ export default function SidePanel({
   hideCloseButton = false,
   onExited,
 }: SidePanelProps) {
-  const mounted = useMounted();
-  const rendering = useExitAnimation(isOpen, EXIT_MS);
-  const exited = useRef(onExited);
-  useLayoutEffect(() => {
-    exited.current = onExited;
-  });
-  const wasRendering = useRef(rendering);
-  useEffect(() => {
-    if (wasRendering.current && !rendering) exited.current?.();
-    wasRendering.current = rendering;
-  }, [rendering]);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const placedPanel = useRef<HTMLDivElement | null>(null);
-  const enterFrame = useRef(0);
-  const scrimRef = useRef<HTMLDivElement>(null);
+  const { rendering, panelRef, scrimRef } = useEdgePanelMotion('x', isOpen, onExited);
   const headerRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const pressOnScrim = useRef(false);
   const titleId = useId();
 
   useScrollLock(isOpen);
-  const { inset: keyboardInset, offsetTop: keyboardOffsetTop } = useKeyboardViewport(isOpen && mounted && rendering);
-  const layer = useOverlayLayer(isOpen && mounted && rendering, panelRef, {
+  const { inset: keyboardInset, offsetTop: keyboardOffsetTop } = useKeyboardViewport(isOpen && rendering);
+  const layer = useOverlayLayer(isOpen && rendering, panelRef, {
     onClose,
     closeOnEscape,
     history: closeOnBack,
   });
-
   const handleClose = useCallback(() => onClose(), [onClose]);
 
-  /* Enter and exit on `default-effects` both ways, seeded only on a newly mounted
-     surface — the same shape as `Sheet`'s tweens, on the x axis instead of the y.
-     `overwrite: true` rather than `revertOnUpdate`: reverting would restore the
-     panel to its unanimated position — off-screen right — in the same frame the
-     exit tries to start from rest. Started from the next frame when opening, for
-     the same stall `Sheet` documents. */
-  useGSAP(
-    (_context, contextSafe) => {
-      cancelAnimationFrame(enterFrame.current);
-      enterFrame.current = 0;
-      const panel = panelRef.current;
-      const scrim = scrimRef.current;
-      if (!rendering) {
-        placedPanel.current = null;
-        return;
-      }
-      if (!panel) return;
-
-      if (placedPanel.current !== panel) {
-        placedPanel.current = panel;
-        gsap.set(panel, { x: '100%' });
-        if (scrim) gsap.set(scrim, { opacity: 0 });
-      }
-
-      if (motionTier('overlay') === 'off') {
-        gsap.killTweensOf(panel);
-        if (scrim) gsap.killTweensOf(scrim);
-        gsap.set(panel, { x: isOpen ? 0 : '100%' });
-        if (scrim) gsap.set(scrim, { opacity: isOpen ? 1 : 0 });
-        return;
-      }
-
-      const start = contextSafe!(() => {
-        enterFrame.current = 0;
-        /* Compose's pair (`BottomSheet.kt` / the side sheet): the panel arrives on DefaultSpatial
-           (`showMotion`) — its ~1.5% overshoot lands on the edge skirt, never a gap — and leaves
-           on FastEffects (`hideMotion`). The scrim fades on DefaultEffects both ways, as
-           `ModalBottomSheet`'s `ScrimAlphaAnimation`. */
-        const timing = isOpen ? spring('defaultSpatial', 'overlay') : spring('fastEffects', 'overlay');
-        const scrimTiming = spring('defaultEffects', 'overlay');
-        gsap.to(panel, { x: isOpen ? 0 : '100%', ...timing, overwrite: true });
-        if (scrim) gsap.to(scrim, { opacity: isOpen ? 1 : 0, ...scrimTiming, overwrite: true });
-      });
-      if (isOpen) enterFrame.current = requestAnimationFrame(start);
-      else start();
-    },
-    { dependencies: [isOpen, rendering] },
-  );
-  useEffect(() => () => cancelAnimationFrame(enterFrame.current), []);
-
   useEffect(() => {
-    if (!mounted || !rendering) return;
+    if (!rendering) return;
     const body = bodyRef.current;
     if (!body) return;
     const update = () => headerRef.current?.toggleAttribute('data-divided', body.scrollTop > 0);
     body.addEventListener('scroll', update, { passive: true });
     update();
     return () => body.removeEventListener('scroll', update);
-  }, [mounted, rendering, title, hideCloseButton]);
+  }, [rendering, title, hideCloseButton]);
 
-  if (!mounted || !rendering) return null;
+  if (!rendering) return null;
 
   const hasHeader = Boolean(title) || !hideCloseButton;
   const overlayStyle: CSSProperties | undefined =

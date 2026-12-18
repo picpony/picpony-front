@@ -2477,22 +2477,22 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-feedback='off'])
   }
 }
 
-.m3e-loading-paused .m3e-loading-shape,
-[data-m3e-offscreen] .m3e-loading-shape,
-[inert] .m3e-loading-shape,
-[hidden] .m3e-loading-shape,
-[data-tab-pane]:not([data-tab-pane-active]):not([data-tab-pane-leaving]):not([data-tab-pane-entering])
-  .m3e-loading-shape,
-[data-tab-pane][data-tab-pane-done] .m3e-loading-shape,
-[inert] .skeleton::after,
-[hidden] .skeleton::after,
-[data-tab-pane]:not([data-tab-pane-active]):not([data-tab-pane-leaving]):not([data-tab-pane-entering]) .skeleton::after,
-[data-tab-pane][data-tab-pane-done] .skeleton::after,
-[inert] .text-shimmer,
-[hidden] .text-shimmer,
-[data-tab-pane]:not([data-tab-pane-active]):not([data-tab-pane-leaving]):not([data-tab-pane-entering]) .text-shimmer,
-[data-tab-pane][data-tab-pane-done] .text-shimmer {
+:is(.m3e-loading-paused, [data-m3e-offscreen]) .m3e-loading-shape {
   animation-play-state: paused !important;
+}
+
+/* Match the shared morph clock: a covered gallery keeps its boxes (and can still
+   intersect the viewport), but none of its loading loops need to paint. */
+[inert],
+[hidden],
+[data-scroll-hidden],
+[data-tab-pane]:not([data-tab-pane-active]):not([data-tab-pane-leaving]):not([data-tab-pane-entering]),
+[data-tab-pane][data-tab-pane-done],
+[data-image-detail-overlay][data-image-hero-flight] {
+  & :is(.m3e-loading-shape, .m3-progress-spin, .m3-progress-arc, .m3-linear-bar, .animate-dot-bounce, .text-shimmer),
+  & .skeleton::after {
+    animation-play-state: paused !important;
+  }
 }
 
 /* Split-clock Material 3 Expressive reveal and dismissal for loading indicators:
@@ -3995,13 +3995,6 @@ a.image-hero-card-link:focus-visible::after {
 [data-image-detail-overlay][data-image-hero-opening] [data-image-detail-step-arrow] {
   opacity: 0 !important;
   transition: none !important;
-}
-
-/* Pause detail skeleton shimmer while a Hero flight runs so newly mounted skeletons do not
-   schedule per-frame animation invalidations and paints mid-flight. */
-[data-image-detail-overlay][data-image-hero-flight] .skeleton::after,
-[data-image-detail-overlay][data-image-hero-flight] .text-shimmer {
-  animation-play-state: paused !important;
 }
 
 /* There is no blur to stand down, and that is the fix rather than a workaround: the

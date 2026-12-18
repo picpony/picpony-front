@@ -322,6 +322,20 @@ await withNextFixtureServer({ label: 'test:tab-press', readyPath: '/policy' }, a
         await sleep(8000);
         check('policy at rest', await evaluate(STATE), { selected: 'cookie' });
 
+        if (tier !== 'off') {
+          const primed = await evaluate(`(() => {
+            const tab = document.querySelector('[role="tab"][data-tab="agreement"]');
+            tab.dispatchEvent(new PointerEvent('pointerdown', {
+              bubbles: true, pointerType: 'touch', pointerId: 60, isPrimary: true,
+            }));
+            const held = !!document.querySelector('[data-tab-primed]');
+            window.dispatchEvent(new Event('blur'));
+            return held;
+          })()`);
+          if (!primed) failures.push('blur test did not prime a tab');
+          check('window blur releases a held press immediately', await evaluate(STATE), { selected: 'cookie' });
+        }
+
         if (tier === 'off') await touch(TAB, '服务协议');
         else await inputDuringSwitch(() => touch(TAB, '服务协议'), 'pan');
         check('a tap', await settle(), { selected: 'agreement', url: '/policy?tab=agreement' });

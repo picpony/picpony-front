@@ -27,6 +27,7 @@ import {
   slotsInBand,
 } from '@/lib/masonry';
 import { getAppScroller } from '@/lib/appScroller';
+import { insideConcealedPane } from '@/lib/tabPaneVisibility';
 import { motionTier } from '@/lib/appearance';
 import { springTiming } from '@/lib/springTiming';
 import { ENTER_SCALE } from '@/lib/motionTokens';
@@ -87,20 +88,17 @@ const EMPTY_IDS: readonly number[] = [];
  * the React Compiler cannot prove is read only later, and it skipped the whole grid for it. */
 function revealCard(grid: string, id: number): boolean {
   const card = findCard(document.querySelector(`[data-masonry-grid="${CSS.escape(grid)}"]`), id);
-  if (!card) return false;
+  if (!card || insideConcealedPane(card)) return false;
   scrollCardIntoView(card);
   return true;
 }
 
-/**
- * Whether every tab pane around `el` is the shown one. Geometry read inside a concealed pane makes
- * the engine lay the hidden subtree out (docs/transitions.md#tab-state-and-history), so a grid there is not measured.
- */
-function inShownPanes(el: Element): boolean {
-  for (let pane = el.closest('[data-tab-pane]'); pane; pane = pane.parentElement?.closest('[data-tab-pane]') ?? null) {
-    if (!pane.hasAttribute('data-tab-pane-active')) return false;
-  }
-  return true;
+/** Both the first aim and later chunks must leave concealed subtrees unmeasured. */
+function visibleBand(grid: HTMLElement | null, items: readonly Record<string, string>[]) {
+  if (!grid || insideConcealedPane(grid)) return null;
+  const scroller = grid.closest<HTMLElement>('[data-app-scroll-container]') ?? getAppScroller();
+  const port = scroller?.getBoundingClientRect();
+  return port ? slotsInBand(items, grid, port.top, port.bottom) : null;
 }
 
 /** A picture that has just left the list on screen, held in the slot it had while it fades. */
@@ -237,6 +235,7 @@ function followersOf(from: HTMLElement): HTMLElement[] {
   ) {
     for (let sibling = node.nextElementSibling; sibling; sibling = sibling.nextElementSibling) {
       if (!(sibling instanceof HTMLElement)) continue;
+      if (sibling.hasAttribute('data-tab-pane') && insideConcealedPane(sibling)) continue;
       const position = getComputedStyle(sibling).position;
       if (position === 'sticky' || position === 'fixed' || position === 'absolute') continue;
       const rect = sibling.getBoundingClientRect();
@@ -281,6 +280,18 @@ function heldGrid(grid: Record<string, string>, before: Record<string, string>):
   return held;
 }
 
+/* A fade fills forwards until React removes the slot. Undo cancels just that fade, without
+   asking the browser for computed animations between writes to neighbouring slots. */
+const fades = new WeakMap<Element, Animation>();
+
+function cancelFade(el: Element) {
+  const fade = fades.get(el);
+  if (!fade) return false;
+  fades.delete(el);
+  fade.cancel();
+  return true;
+}
+
 /**
  * Plays one edit, from a commit whose render held the grid at its old height (`heldGrid`), so the
  * reads see the page as it was on screen. Scroll anchoring is off for the layouts this makes, or it
@@ -297,7 +308,7 @@ function playEdit({
   edit,
   items,
   heights,
-  ids,
+  images,
   moves,
   hold,
   setHold,
@@ -306,28 +317,33 @@ function playEdit({
 }: {
   grid: HTMLElement;
   edit: Edit;
-  /** The new placement, in list order, its grid heights, and the ids it is for. */
+  /** The new placement, in list order, its grid heights, and the images it is for. */
   items: readonly Record<string, string>[];
   heights: Record<string, string>;
-  ids: readonly number[];
+  images: readonly ImagePreview[];
   moves: Map<HTMLElement, Animation>;
   hold: Hold | null;
   setHold: (hold: Hold | null) => void;
   /** The placement on screen whenever a held floor is checked — the latest, not this edit's. */
   placement: () => readonly Record<string, string>[];
-  onLeft: (id: number) => void;
+  /** A completed fade, or null to settle the whole edit without playback. */
+  onLeft: (id: number | null) => void;
 }) {
-  const motion = motionTier('list') !== 'off';
-  const scroller = grid.closest<HTMLElement>('[data-app-scroll-container]') ?? getAppScroller();
+  const concealed = insideConcealedPane(grid);
+  const scroller = concealed ? null : (grid.closest<HTMLElement>('[data-app-scroll-container]') ?? getAppScroller());
   const anchoring = scroller?.style.overflowAnchor ?? '';
   if (scroller) scroller.style.overflowAnchor = 'none';
 
   /* Reads. */
-  const geometry = gridGeometry(grid);
-  const index = new Map(ids.map((id, at) => [id, at]));
-  const slots = [...grid.children].filter((el): el is HTMLElement => el instanceof HTMLElement);
+  const geometry = concealed ? null : gridGeometry(grid);
+  const motion = geometry && motionTier('list') !== 'off';
   const shifts = new Map<HTMLElement, { x: number; y: number }>();
-  for (const el of moves.keys()) if (el.isConnected) shifts.set(el, currentShift(el));
+  if (motion) {
+    for (const el of moves.keys()) {
+      if (!el.isConnected || (el.hasAttribute('data-tab-pane') && insideConcealedPane(el))) continue;
+      shifts.set(el, currentShift(el));
+    }
+  }
   let floor = 0;
   let followers: HTMLElement[] = [];
   let lift = 0;
@@ -350,12 +366,21 @@ function playEdit({
     if (heights[key]) grid.style.setProperty(key, heights[key]);
   }
   grid.style.minHeight = floor ? `${floor}px` : '';
-  void grid.offsetHeight;
+  if (geometry) void grid.offsetHeight;
   if (scroller) scroller.style.overflowAnchor = anchoring;
   setHold(floor && scroller ? watchFloor(grid, scroller, floor, placement) : null);
-  if (!geometry || !motion) return;
+  if (!geometry || !motion) {
+    for (const animation of moves.values()) animation.cancel();
+    moves.clear();
+    for (const el of grid.children) cancelFade(el);
+    onLeft(null);
+    return;
+  }
 
+  const index = new Map(images.map((image, at) => [image.id, at]));
   const move = springTiming('layout', 'list');
+  const enter = springTiming('defaultEffects', 'list');
+  const exit = { ...springTiming('fastEffects', 'list'), fill: 'forwards' as const };
   const track = (el: HTMLElement, animation: Animation) => {
     moves.get(el)?.cancel();
     moves.set(el, animation);
@@ -365,11 +390,11 @@ function playEdit({
     animation.finished.then(forget, forget);
   };
 
-  for (const el of slots) {
+  for (const el of grid.children) {
+    if (!(el instanceof HTMLElement)) continue;
     const id = Number(el.dataset.masonryId);
     if (el.hasAttribute('data-masonry-leaving')) {
-      if (el.dataset.masonryFade !== undefined) continue;
-      el.dataset.masonryFade = '';
+      if (fades.has(el)) continue;
       /* From wherever a move still in flight had it: the fade takes the transform over. */
       const shift = shifts.get(el);
       const at = shift ? `translate(${shift.x}px, ${shift.y}px)` : '';
@@ -379,25 +404,24 @@ function playEdit({
           { opacity: 1, transform: at || 'none' },
           { opacity: 0, transform: `${at} scale(${ENTER_SCALE.item})` },
         ],
-        { ...springTiming('fastEffects', 'list'), fill: 'forwards' },
+        exit,
       );
+      fades.set(el, fade);
       fade.finished.then(
-        () => onLeft(id),
+        () => {
+          if (el.isConnected && fades.get(el) === fade) onLeft(id);
+        },
         () => {},
       );
       continue;
     }
     /* Back from leaving (撤销): its fade is cancelled, and it comes in like an arrival. */
-    const returning = el.dataset.masonryFade !== undefined;
-    if (returning) {
-      delete el.dataset.masonryFade;
-      for (const animation of el.getAnimations()) animation.cancel();
-    }
+    const returning = cancelFade(el);
     const at = index.get(id);
     const was = edit.from.get(id);
     if (at === undefined) continue;
     if (!was || returning) {
-      el.animate([{ opacity: 0 }, { opacity: 1 }], springTiming('defaultEffects', 'list'));
+      el.animate([{ opacity: 0 }, { opacity: 1 }], enter);
       track(el, el.animate([{ transform: `scale(${ENTER_SCALE.item})` }, { transform: 'none' }], move));
       continue;
     }
@@ -433,17 +457,14 @@ function watchFloor(
   const hold: Hold = { floor, stop: () => {} };
   const check = () => {
     frame = 0;
-    const now = gridGeometry(grid);
-    if (!grid.isConnected || !now) {
-      hold.stop();
-      return;
+    const now = grid.isConnected && !insideConcealedPane(grid) ? gridGeometry(grid) : null;
+    if (now) {
+      const rest = scroller.scrollHeight - now.rect.height;
+      if (scroller.scrollTop + scroller.clientHeight > rest + placedHeight(placement(), now) + 1) return;
     }
-    const rest = scroller.scrollHeight - now.rect.height;
-    if (scroller.scrollTop + scroller.clientHeight <= rest + placedHeight(placement(), now) + 1) {
-      grid.style.minHeight = '';
-      hold.floor = 0;
-      hold.stop();
-    }
+    grid.style.minHeight = '';
+    hold.floor = 0;
+    hold.stop();
   };
   const onScroll = () => {
     if (!frame) frame = requestAnimationFrame(check);
@@ -565,10 +586,7 @@ export default memo(function MasonryGrid({
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
-      const grid = gridRef.current;
-      const scroller = grid?.closest<HTMLElement>('[data-app-scroll-container]') ?? getAppScroller();
-      const port = scroller?.getBoundingClientRect();
-      const band = grid && port ? slotsInBand(layout.items, grid, port.top, port.bottom) : null;
+      const band = visibleBand(gridRef.current, layout.items);
       if (!band || (band.from >= from && band.to <= to)) {
         startTransition(() =>
           setRendered((state) => (state.list === images && state.aim ? { ...state, aim: false } : state)),
@@ -602,10 +620,7 @@ export default memo(function MasonryGrid({
     let asked = false;
     const tick = () => {
       frame = 0;
-      const grid = gridRef.current;
-      const scroller = grid?.closest<HTMLElement>('[data-app-scroll-container]') ?? getAppScroller();
-      const port = grid && inShownPanes(grid) ? scroller?.getBoundingClientRect() : undefined;
-      const band = grid && port ? slotsInBand(layout.items, grid, port.top, port.bottom) : null;
+      const band = visibleBand(gridRef.current, layout.items);
       if (band && (band.from < from || band.to > to)) {
         flushSync(() =>
           setRendered((state) =>
@@ -657,7 +672,7 @@ export default memo(function MasonryGrid({
       edit,
       items: layout.items,
       heights: layout.grid,
-      ids: images.map((image) => image.id),
+      images,
       moves: moves.current,
       hold: hold.current,
       setHold: (next) => {
@@ -665,11 +680,12 @@ export default memo(function MasonryGrid({
       },
       placement: () => placement.current,
       onLeft: (id) =>
-        setRendered((state) =>
-          state.leaving.some((leaver) => leaver.image.id === id)
+        setRendered((state) => {
+          if (id === null) return state.edit === edit && state.leaving.length ? { ...state, leaving: [] } : state;
+          return state.leaving.some((leaver) => leaver.image.id === id)
             ? { ...state, leaving: state.leaving.filter((leaver) => leaver.image.id !== id) }
-            : state,
-        ),
+            : state;
+        }),
     });
   }, [edit, images, layout]);
 

@@ -64,6 +64,7 @@ export function ChoiceSurface({
         title={title}
         closeOnEscape={!busy}
         closeOnOverlayClick={!busy}
+        closeOnSwipe={!busy}
       >
         {children}
         <div className="sticky bottom-0 mt-2 flex flex-wrap justify-end gap-3 bg-surface-container-low pt-3 pb-1">

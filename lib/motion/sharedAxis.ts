@@ -412,8 +412,10 @@ export function playSharedAxis(opts: {
    * destination's remembered offset. */
   if (tier === 'reduced') {
     const shift = REDUCED_AXIS_SHIFT_PX * direction;
+    // A route snapshot can capture an interrupted fade; tab panes always start opaque.
+    const opacity = category === 'page' ? leaving.style.opacity || '1' : '1';
     leavingKeyframes = () => [
-      { transform: place(0, leavingOffsetY), opacity: 1 },
+      { transform: place(0, leavingOffsetY), opacity },
       { transform: place(-shift, leavingOffsetY), opacity: 0 },
     ];
     /* The leaving pane fades on FastEffects, as every exit does: on the emphasized accelerate

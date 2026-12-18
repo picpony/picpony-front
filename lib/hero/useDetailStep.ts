@@ -526,6 +526,8 @@ export function useDetailStep({
         flush: () => commitSwap(true),
       });
       if (synced === false) return imageHeroController.hasForeground() ? 'busy' : 'refused';
+      // A page read can land under a second drag. The exit takes its pose, not its later moves or release.
+      draggingRef.current = false;
       const generation = ++stepGenerationRef.current;
       viewRef.current = { ...viewRef.current, target: toId, stepping: true };
       readAhead(toId, direction);
@@ -788,6 +790,7 @@ export function useDetailStep({
           }
         },
         onRelease: ({ speed, direction }) => {
+          if (!draggingRef.current || !mountedRef.current) return;
           draggingRef.current = false;
           const element = contentRef.current;
           if (direction === null) {
@@ -795,9 +798,10 @@ export function useDetailStep({
             return;
           }
           void runStep(direction, speed, true).then((started) => {
-            if (!started && contentRef.current && phaseRef.current === 'idle') {
+            if (started || !mountedRef.current || draggingRef.current) return;
+            if (contentRef.current && phaseRef.current === 'idle') {
               startReturnMotion(contentRef.current, speed);
-            } else if (!started) {
+            } else {
               syncStepAnimating();
             }
           });

@@ -103,21 +103,29 @@ test('shared clock suspends and wakes cleanly across concealed panes, inert/hidd
   const prevRaf = globalThis.requestAnimationFrame;
   const prevCancelRaf = globalThis.cancelAnimationFrame;
   const prevPerformance = globalThis.performance;
+  let connectionReads = 0;
+  let svgWrites = 0;
 
   class FakeElement {
     constructor(attrs = {}, parent = null) {
       this.attrs = new Map(Object.entries(attrs));
       this.parentElement = parent;
-      this.isConnected = true;
+      this.connected = true;
       this.dataset = {};
+    }
+    get isConnected() {
+      connectionReads += 1;
+      return this.connected;
     }
     hasAttribute(name) {
       return this.attrs.has(name);
     }
     setAttribute(name, value) {
+      if (name === 'd' || name === 'transform') svgWrites += 1;
       this.attrs.set(name, String(value));
     }
     removeAttribute(name) {
+      if (name === 'transform') svgWrites += 1;
       this.attrs.delete(name);
     }
     getAttribute(name) {
@@ -159,6 +167,13 @@ test('shared clock suspends and wakes cleanly across concealed panes, inert/hidd
   let now = 1000;
   let nextRafId = 1;
   const rafCallbacks = new Map();
+  const advanceFrame = (ms) => {
+    assert.equal(rafCallbacks.size, 1, 'one shared frame is pending');
+    const [[id, callback]] = rafCallbacks;
+    rafCallbacks.delete(id);
+    now += ms;
+    callback(now);
+  };
   const docRoot = new FakeElement();
   const appRoot = new FakeElement({ 'data-app-root': '' }, docRoot);
   const listeners = new Map();
@@ -210,10 +225,7 @@ test('shared clock suspends and wakes cleanly across concealed panes, inert/hidd
     assert.equal(rafCallbacks.size, 1);
 
     // Advance 325 ms and run one frame: phase moves off 0°.
-    now = 1325;
-    const [[id1, cb1]] = [...rafCallbacks.entries()];
-    rafCallbacks.delete(id1);
-    cb1(now);
+    advanceFrame(325);
     const midTransform = groupEl.getAttribute('transform');
     assert.ok(midTransform && midTransform !== 'rotate(0.0 50 50)', `animated rotation advanced (${midTransform})`);
 
@@ -445,11 +457,7 @@ test('shared clock suspends and wakes cleanly across concealed panes, inert/hidd
 
       // Advance active clock so hostA moves off 0°, then mount an observed handoff sibling:
       // it must pre-paint the live morph phase on frame 0 before IntersectionObserver fires.
-      now = 15325;
-      for (const [id, cb] of [...rafCallbacks.entries()]) {
-        rafCallbacks.delete(id);
-        cb(now);
-      }
+      advanceFrame(325);
       const liveTransform = groupA.getAttribute('transform');
       assert.ok(liveTransform && liveTransform !== 'rotate(0.0 50 50)');
       const hostC = new FakeElement({}, scroller);
@@ -482,6 +490,96 @@ test('shared clock suspends and wakes cleanly across concealed panes, inert/hidd
       assert.equal(ioInstances[0].disconnected, false);
       unsubB();
       assert.equal(ioInstances[0].disconnected, true, 'last unsubscribe disconnects pooled observer');
+
+      // 9. Count work, not elapsed time: batch churn must not revisit all existing siblings.
+      const mount = (observed = false) => {
+        const host = new FakeElement({}, scroller);
+        const path = new FakeElement({ d: indicator.INITIAL_LOADING_PATH }, host);
+        const group = new FakeElement({}, host);
+        const unsubscribe = indicator.subscribeLoadingIndicator({ path, group, observe: observed ? host : null });
+        return { host, path, group, unsubscribe };
+      };
+      now = 16000;
+      docRoot.dataset.motion = 'off';
+      svgWrites = 0;
+      const count = 50;
+      const staticBatch = Array.from({ length: count }, () => mount());
+      for (const sub of staticBatch) sub.unsubscribe();
+      assert.equal(svgWrites, 0, 'mounting and dropping static SSR shapes never rewrites them');
+      assert.equal(rafCallbacks.size, 0);
+
+      docRoot.dataset.motion = 'standard';
+      const cold = Array.from({ length: count }, () => mount(true));
+      assert.equal(svgWrites, 0, 'off-screen mounts without a live handoff stay static');
+      assert.equal(rafCallbacks.size, 0);
+      const firstFrame = nextRafId;
+      connectionReads = 0;
+      const visible = Array.from({ length: count }, () => mount());
+      const observed = Array.from({ length: count }, () => mount(true));
+      assert.ok(connectionReads <= 4 * count, `mounts only probe new targets (${connectionReads} reads)`);
+      assert.equal(svgWrites, 4 * count, 'one synchronous paint each, including IO handoffs');
+      assert.equal(nextRafId, firstFrame + 1, 'all mounts share the original rAF');
+
+      svgWrites = 0;
+      advanceFrame(325);
+      assert.equal(svgWrites, 2 * count, 'only in-view targets paint on each tick');
+      assert.equal(rafCallbacks.size, 1);
+      const current = indicator.sampleLoadingFrame(325, false);
+      for (const sub of visible) assert.equal(sub.path.getAttribute('d'), current.path);
+      const io = ioInstances.at(-1);
+      io.emit([{ target: observed[0].host, isIntersecting: true }]);
+      assert.equal(observed[0].path.getAttribute('d'), current.path, 'IO entry paints the shared frame immediately');
+      io.emit([{ target: observed[0].host, isIntersecting: false }]);
+      assert.equal(svgWrites, 2 * count + 2, 'IO only paints the entering target');
+
+      svgWrites = 0;
+      connectionReads = 0;
+      for (const sub of observed.slice(1)) sub.unsubscribe();
+      for (const sub of visible.slice(1)) sub.unsubscribe();
+      assert.ok(connectionReads <= 2 * count, `unmounts avoid scanning siblings (${connectionReads} reads)`);
+      assert.equal(svgWrites, 0);
+      assert.equal(rafCallbacks.size, 1);
+
+      // 10. Reset only the two still-mounted painted targets, even with repeated off notifications.
+      docRoot.dataset.motion = 'off';
+      for (const obs of observers) obs.trigger(docRoot);
+      for (const obs of observers) obs.trigger(docRoot);
+      assert.equal(rafCallbacks.size, 0);
+      assert.equal(svgWrites, 4, 'active and pre-painted observed siblings each reset exactly once');
+      for (const sub of cold) sub.unsubscribe();
+      assert.equal(observed[0].path.getAttribute('d'), indicator.INITIAL_LOADING_PATH);
+      assert.equal(visible[0].group.getAttribute('transform'), null);
+
+      // Pausing detaches the subscription, not the DOM. Reusing the SVG in off mode still resets it.
+      const { path, group } = visible[1];
+      assert.equal(path.getAttribute('d'), current.path);
+      const release = indicator.subscribeLoadingIndicator({ path, group });
+      assert.equal(path.getAttribute('d'), indicator.INITIAL_LOADING_PATH);
+      assert.equal(group.getAttribute('transform'), null);
+      release();
+      assert.equal(svgWrites, 6, 'only the reused node needed a reset');
+
+      now += 1000;
+      docRoot.dataset.motion = 'reduced';
+      for (const obs of observers) obs.trigger(docRoot);
+      assert.equal(rafCallbacks.size, 1);
+      assert.equal(visible[0].group.getAttribute('transform'), 'rotate(0.0 50 50)');
+      advanceFrame(325);
+      assert.equal(visible[0].path.getAttribute('d'), indicator.sampleLoadingFrame(325, true).path);
+
+      visible[0].path.connected = false;
+      svgWrites = 0;
+      advanceFrame(16);
+      assert.equal(svgWrites, 0, 'a detached path never paints');
+      assert.equal(rafCallbacks.size, 0, 'a detached path and an off-screen sibling need no rAF');
+      now += 1000;
+      visible[0].path.connected = true;
+      listeners.get('visibilitychange')();
+      assert.equal(rafCallbacks.size, 1, 'a reconnected SVG rejoins on visibility change');
+      assert.equal(visible[0].path.getAttribute('d'), indicator.sampleLoadingFrame(341, true).path);
+      visible[0].unsubscribe();
+      assert.equal(rafCallbacks.size, 0, 'off-screen siblings cannot keep the shared clock running');
+      observed[0].unsubscribe();
     } finally {
       globalThis.IntersectionObserver = prevIO;
     }

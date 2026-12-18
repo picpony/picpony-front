@@ -1,17 +1,13 @@
 'use client';
-/* `'use no memo'` for the same reason `lib/motion.ts` carries it: this component passes a
-   hand-tuned `useGSAP` dependency list and deliberately omits `revertOnUpdate`, so it sits on the
-   one path where a change in memoised identity changes when the GSAP context is torn down. Lift
-   it with the tab and hero probes as guardrails. */ 'use no memo';
+'use no memo';
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
-import { Observer, gsap, spring, useGSAP } from '@/lib/motion';
-import { motionTier } from '@/lib/appearance';
-import { SPRING_MS } from '@/lib/spring';
+import { useEffect, useId, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { createPortal, flushSync } from 'react-dom';
+import { Observer, gsap } from '@/lib/motion';
 import { clamp, cn } from '@/lib/utils';
 import ScrollArea from './ScrollArea';
-import { useExitAnimation, useOverlayLayer, useMounted, useScrollLock, OverlayLayerContext } from '@/lib/overlay';
+import { useEdgePanelMotion } from './useEdgePanelMotion';
+import { useOverlayLayer, useScrollLock, OverlayLayerContext } from '@/lib/overlay';
 import { useKeyboardViewport } from '@/lib/keyboardInset';
 
 interface SheetProps {
@@ -24,6 +20,8 @@ interface SheetProps {
   /** Cap the panel's height. A sheet taller than this is a dialog. */
   maxHeight?: string;
   closeOnOverlayClick?: boolean;
+  /** Disable drag dismissal while an action must keep the sheet open. */
+  closeOnSwipe?: boolean;
   /** Esc — and the system Back, which follows the same rule. */
   closeOnEscape?: boolean;
   /** Whether the system/browser Back closes the sheet (`lib/historyLayers.ts`). On by default. */
@@ -46,9 +44,6 @@ interface SheetProps {
 const COMMIT_RATIO = 0.35;
 /** px/s past which a flick dismisses regardless of distance travelled. */
 const FLICK_VELOCITY = 500;
-/** The longest exit clock — the scrim's DefaultEffects fade (the panel leaves sooner, on
- * FastEffects) — so the sheet stays mounted until both have gone. */
-const EXIT_MS = SPRING_MS.defaultEffects;
 /** Matches GSAP Observer's `dragMinimum` when arbitrating horizontal vs downward sheet drags. */
 const SHEET_AXIS_LOCK_PX = 8;
 
@@ -100,6 +95,7 @@ export default function Sheet({
   children,
   maxHeight = 'max-h-[85dvh]',
   closeOnOverlayClick = true,
+  closeOnSwipe = true,
   closeOnEscape = true,
   closeOnBack = true,
   bodyClassName = '',
@@ -108,367 +104,208 @@ export default function Sheet({
   hideHandle = false,
   onExited,
 }: SheetProps) {
-  const mounted = useMounted();
-  const rendering = useExitAnimation(isOpen, EXIT_MS);
-  const exited = useRef(onExited);
-  useLayoutEffect(() => {
-    exited.current = onExited;
-  });
-  /* The exit hold is the wall-clock bound at the slowest speed (`useExitAnimation`), so the panel
-     is off screen by the time `rendering` falls. */
-  const wasRendering = useRef(rendering);
-  useEffect(() => {
-    if (wasRendering.current && !rendering) exited.current?.();
-    wasRendering.current = rendering;
-  }, [rendering]);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const placedPanel = useRef<HTMLDivElement | null>(null);
-  const enterFrame = useRef(0);
-  const scrimRef = useRef<HTMLDivElement>(null);
+  const { rendering, panelRef, scrimRef, cancel, settle } = useEdgePanelMotion('y', isOpen, onExited);
   const headerRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const pressOnScrim = useRef(false);
-  const swipedClosed = useRef(false);
   const titleId = useId();
 
   useScrollLock(isOpen);
-  const { inset: keyboardInset, viewportHeight } = useKeyboardViewport(isOpen && mounted && rendering);
-  const layer = useOverlayLayer(isOpen && mounted && rendering, panelRef, {
+  const { inset: keyboardInset, viewportHeight } = useKeyboardViewport(isOpen && rendering);
+  const layer = useOverlayLayer(isOpen && rendering, panelRef, {
     onClose,
     closeOnEscape,
     history: closeOnBack,
   });
 
-  const handleClose = useCallback(() => onClose(), [onClose]);
-  /* Read through a ref inside the Observer, for the reason `useDrawerSwipe`
-     documents: a dependency that flips on every toggle leaves a second Observer
-     alive holding a stale closure, because `useGSAP` defers cleanup to unmount
-     unless `revertOnUpdate` is set. Written in an effect rather than in the
-     render body — a render may be discarded, and a ref mutated during one that
-     never commits is a write the committed tree does not know about. */
   const onCloseRef = useRef(onClose);
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  });
-  /* `isOpen` for the drag, `useDrawerSwipe`'s shape: written in a layout effect, in the commit
-     that changes it, and a change made elsewhere while a finger holds the panel — Back, Esc, the
-     caller — handed to the gesture there (`interrupt`). The enter/exit tween already carries the
-     panel from where it is to React's state, so the gesture only has to end: it used to follow
-     the finger for the rest of the exit hold, the panel jumping back up under it with the scrim
-     returning, and its release then sprang the leaving sheet open or asked to close it again. */
-  const openRef = useRef(isOpen);
-  const interrupt = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
-    const changed = openRef.current !== isOpen;
-    openRef.current = isOpen;
-    if (changed) interrupt.current?.();
-  });
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
-  /* Enter on DefaultSpatial, exit on FastEffects — the pair `BottomSheet.kt` assigns.
-   *
-   * `overwrite: true` rather than `revertOnUpdate`: reverting would restore the
-   * panel to its unanimated position — which for the enter tween is off-screen —
-   * in the same frame the exit is trying to start from rest. */
-  useGSAP(
-    (_context, contextSafe) => {
-      /* This hook does not revert on update (see above), so a returned cleanup would only
-         run at unmount: the pending start is cancelled here, by the next run. */
-      cancelAnimationFrame(enterFrame.current);
-      enterFrame.current = 0;
-      const panel = panelRef.current;
-      const scrim = scrimRef.current;
-      if (!rendering) {
-        placedPanel.current = null;
+  // Direct manipulation stays available even with motion off. Only the release is animated.
+  const swiping = useRef(false);
+  useLayoutEffect(() => {
+    const restore = () => {
+      swiping.current = false;
+      settle(true);
+    };
+    if (!rendering || !isOpen || !closeOnSwipe) {
+      // A busy surface can revoke dismissal under the finger or during the release.
+      if (rendering && isOpen && swiping.current) restore();
+      swiping.current = false;
+      return;
+    }
+    const panel = panelRef.current;
+    const scrim = scrimRef.current;
+    if (!panel || !scrim) return;
+
+    let height = 0;
+    let originY = 0;
+    let y = 0;
+    let place: ((offset: number) => void) | null = null;
+    let pending = false;
+    let startedInBody = false;
+    let touchId: number | null = null;
+    let touchStartX = 0;
+    let touchStartY = 0;
+
+    const readRenderedY = () => {
+      const matrix = getComputedStyle(panel).transform;
+      if (!matrix || matrix === 'none') return 0;
+      return clamp(new DOMMatrixReadOnly(matrix).m42, 0, height);
+    };
+
+    /* Suppress native vertical rubber-band bounce / pull-to-refresh on iOS Safari and Firefox
+       Android once a downward pull begins or claims at `scrollTop <= 0.5`, while keeping upward
+       body scrolling, horizontal swipes, multi-touch pinch, and `[data-no-sheet-drag]` native. */
+    const onTouchStart = (event: TouchEvent) => {
+      touchId = null;
+      if (event.touches.length !== 1) return;
+      const target = event.target;
+      if (typeof Element !== 'undefined' && target instanceof Element && target.closest('[data-no-sheet-drag]')) {
         return;
       }
-      if (!panel) return;
+      if (hasScrolledAncestor(target, panel)) return;
+      const touch = event.touches[0];
+      touchId = touch.identifier;
+      touchStartX = touch.clientX;
+      touchStartY = touch.clientY;
+    };
 
-      if (isOpen) swipedClosed.current = false;
-      if (!isOpen && swipedClosed.current) return;
-
-      /* Seed only a newly mounted surface. Reopening during its exit keeps the
-         current pose; a fromTo here sent it back to the bottom edge first. */
-      if (placedPanel.current !== panel) {
-        placedPanel.current = panel;
-        gsap.set(panel, { y: '100%' });
-        if (scrim) gsap.set(scrim, { opacity: 0 });
-      }
-
-      if (motionTier('overlay') === 'off') {
-        gsap.killTweensOf(panel);
-        if (scrim) gsap.killTweensOf(scrim);
-        gsap.set(panel, { y: isOpen ? 0 : '100%' });
-        if (scrim) gsap.set(scrim, { opacity: isOpen ? 1 : 0 });
+    const onTouchMove = (event: TouchEvent) => {
+      if (event.touches.length !== 1) {
+        touchId = null;
         return;
       }
-
-      /* The reduced tier rises like the standard one (its spatial spring loses the overshoot,
-         `spring()`), and a panel that appears in
-         the middle of the screen without arriving from anywhere reads as a
-         dialog — the travel *is* what says which edge it belongs to.
-
-         Started from the next frame, not from this effect: the sheet mounts in the
-         same commit as whatever opened it, and a tween created here took its start
-         time before that commit's work — a 380ms stall was consumed as elapsed
-         motion, so the first frame drawn was the panel already docked. From the
-         first frame the browser can produce, a stall only delays the travel. */
-      const start = contextSafe!(() => {
-        enterFrame.current = 0;
-        /* Compose's pair (`BottomSheet.kt` / the side sheet): the panel arrives on DefaultSpatial
-           (`showMotion`) — its ~1.5% overshoot lands on the edge skirt, never a gap — and leaves
-           on FastEffects (`hideMotion`). The scrim fades on DefaultEffects both ways, as
-           `ModalBottomSheet`'s `ScrimAlphaAnimation`. */
-        const timing = isOpen ? spring('defaultSpatial', 'overlay') : spring('fastEffects', 'overlay');
-        const scrimTiming = spring('defaultEffects', 'overlay');
-        gsap.to(panel, { y: isOpen ? 0 : '100%', ...timing, overwrite: true });
-        /* The panel's clock: the scrim is the other half of this same movement. */
-        if (scrim) gsap.to(scrim, { opacity: isOpen ? 1 : 0, ...scrimTiming, overwrite: true });
-      });
-      if (isOpen) enterFrame.current = requestAnimationFrame(start);
-      else start();
-    },
-    { dependencies: [isOpen, rendering] },
-  );
-  useEffect(() => () => cancelAnimationFrame(enterFrame.current), []);
-
-  /* Drag to dismiss. Separate hook from the tweens above because this one has a
-     real teardown — an Observer on the panel — and therefore genuinely needs
-     `revertOnUpdate` to avoid stacking one per toggle.
-
-     **Not gated on the motion preference, and that is the fix**: gating it
-     removed drag-to-dismiss from every sheet on every phone, and a direct
-     manipulation is not an animation — the panel following a finger is the
-     finger's motion. What the preference owns is the *settle* after release, so
-     that is where it branches: `settle()` jumps to the target instead of
-     tweening to it. `useDrawerSwipe` has the same shape for the same reason. */
-  useGSAP(
-    (_context, contextSafe) => {
-      const panel = panelRef.current;
-      if (!panel || !rendering) return;
-
-      let height = 0;
-      let originY = 0;
-      let active = false;
-      let pending = false;
-      let startedInBody = false;
-      let touchId: number | null = null;
-      let touchStartX = 0;
-      let touchStartY = 0;
-
-      const place = contextSafe!((y: number) => {
-        gsap.set(panel, { y });
-        const scrim = scrimRef.current;
-        // The scrim thins as the sheet goes, so the page behind it comes back
-        // progressively rather than all at once on release.
-        if (scrim) gsap.set(scrim, { opacity: height > 0 ? 1 - y / height : 1 });
-      });
-
-      const readRenderedY = () => {
-        const matrix = getComputedStyle(panel).transform;
-        if (!matrix || matrix === 'none') return 0;
-        return clamp(new DOMMatrixReadOnly(matrix).m42, 0, height);
-      };
-
-      const settle = contextSafe!((dismiss: boolean) => {
-        active = false;
-        pending = false;
-        const target = dismiss ? height : 0;
-        const scrim = scrimRef.current;
-
-        /* Off keeps the gesture and drops the flight: land on the target in one
-           frame, `gsap.set` rather than a 1ms tween so no competing tween can be
-           created. Only `off` — under `reduced` a drag release still springs,
-           because the finger has already carried the panel most of the way and
-           cutting the remainder reads as the gesture being dropped. */
-        if (motionTier('overlay') === 'off') {
-          gsap.set(panel, { y: target });
-          if (scrim) gsap.set(scrim, { opacity: dismiss ? 0 : 1 });
-          if (dismiss) {
-            swipedClosed.current = true;
-            onCloseRef.current();
-          }
-          return;
-        }
-
-        const panelRelease = dismiss ? spring('fastEffects', 'overlay') : spring('defaultSpatial', 'overlay');
-        const scrimRelease = spring('defaultEffects', 'overlay');
-
-        if (scrim)
-          gsap.to(scrim, {
-            opacity: dismiss ? 0 : 1,
-            ...scrimRelease,
-            overwrite: true,
-          });
-
-        gsap.to(panel, {
-          y: target,
-          ...panelRelease,
-          overwrite: true,
-          onComplete: () => {
-            /* Only tell React once the panel has actually left. Calling it at
-               release would flip `isOpen`, and the exit tween above would then
-               start a second, competing animation from wherever the finger was. */
-            if (dismiss) {
-              swipedClosed.current = true;
-              onCloseRef.current();
-            }
-          },
-        });
-      });
-
-      /* Closed (or reopened) from elsewhere mid-gesture: the drag is over, and its release, when
-         the finger lifts, finds nothing to do. A release already springing is turned round by
-         the exit tween's `overwrite`. */
-      interrupt.current = () => {
-        active = false;
-        pending = false;
+      if (place) {
+        if (event.cancelable) event.preventDefault();
+        return;
+      }
+      if (touchId === null) return;
+      const touch = findTouchById(event.touches, touchId);
+      if (!touch || hasScrolledAncestor(event.target, panel)) {
         touchId = null;
-      };
-
-      /* Suppress native vertical rubber-band bounce / pull-to-refresh on iOS Safari and Firefox
-         Android once a downward pull begins or claims at `scrollTop <= 0.5`, while keeping upward
-         body scrolling, horizontal swipes, multi-touch pinch, and `[data-no-sheet-drag]` native. */
-      const onTouchStart = (event: TouchEvent) => {
+        return;
+      }
+      const deltaX = touch.clientX - touchStartX;
+      const deltaY = touch.clientY - touchStartY;
+      if (deltaY < 0) {
         touchId = null;
-        if (!openRef.current || event.touches.length !== 1) return;
+        return;
+      }
+      if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) >= SHEET_AXIS_LOCK_PX && Math.abs(deltaX) > deltaY) {
+        touchId = null;
+        return;
+      }
+      if (deltaY > 0 && deltaY >= Math.abs(deltaX) && event.cancelable) {
+        event.preventDefault();
+      }
+    };
+
+    const onTouchEnd = (event: TouchEvent) => {
+      if (touchId !== null && !findTouchById(event.touches, touchId)) touchId = null;
+    };
+
+    const onTouchCancel = () => {
+      touchId = null;
+    };
+
+    panel.addEventListener('touchstart', onTouchStart, { passive: true });
+    panel.addEventListener('touchmove', onTouchMove, { passive: false });
+    panel.addEventListener('touchend', onTouchEnd, { passive: true });
+    panel.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+    const observer = Observer.create({
+      // Observer caches scroll targets globally. Never put a short-lived portal in that cache.
+      target: document.body,
+      // Touch only, like the drawer. A pointer-drag on desktop would fight
+      // text selection inside the sheet, and those users have Esc and the scrim.
+      type: 'touch',
+      dragMinimum: SHEET_AXIS_LOCK_PX,
+      lockAxis: true,
+      tolerance: 4,
+      ignoreCheck: (event) => {
+        if (event.type !== 'touchstart' && event.type !== 'pointerdown' && event.type !== 'mousedown') return false;
         const target = event.target;
-        if (typeof Element !== 'undefined' && target instanceof Element && target.closest('[data-no-sheet-drag]')) {
-          return;
-        }
-        if (hasScrolledAncestor(target, panel)) return;
-        const touch = event.touches[0];
-        touchId = touch.identifier;
-        touchStartX = touch.clientX;
-        touchStartY = touch.clientY;
-      };
-
-      const onTouchMove = (event: TouchEvent) => {
-        if (!openRef.current || event.touches.length !== 1) {
-          touchId = null;
-          return;
-        }
-        if (active) {
-          if (event.cancelable) event.preventDefault();
-          return;
-        }
-        if (touchId === null) return;
-        const touch = findTouchById(event.touches, touchId);
-        if (!touch || hasScrolledAncestor(event.target, panel)) {
-          touchId = null;
-          return;
-        }
-        const deltaX = touch.clientX - touchStartX;
-        const deltaY = touch.clientY - touchStartY;
-        if (deltaY < 0) {
-          touchId = null;
-          return;
-        }
-        if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) >= SHEET_AXIS_LOCK_PX && Math.abs(deltaX) > deltaY) {
-          touchId = null;
-          return;
-        }
-        if (deltaY > 0 && deltaY >= Math.abs(deltaX) && event.cancelable) {
-          event.preventDefault();
-        }
-      };
-
-      const onTouchEnd = (event: TouchEvent) => {
-        if (touchId !== null && !findTouchById(event.touches, touchId)) touchId = null;
-      };
-
-      const onTouchCancel = () => {
-        touchId = null;
-      };
-
-      panel.addEventListener('touchstart', onTouchStart, { passive: true });
-      panel.addEventListener('touchmove', onTouchMove, { passive: false });
-      panel.addEventListener('touchend', onTouchEnd, { passive: true });
-      panel.addEventListener('touchcancel', onTouchCancel, { passive: true });
-
-      const observer = Observer.create({
-        target: panel,
-        // Touch only, like the drawer. A pointer-drag on desktop would fight
-        // text selection inside the sheet, and those users have Esc and the scrim.
-        type: 'touch',
-        dragMinimum: SHEET_AXIS_LOCK_PX,
-        lockAxis: true,
-        tolerance: 4,
-        ignore: '[data-no-sheet-drag]',
-        onDragStart: (self) => {
-          /* A sheet whose body (or an inner scroller, e.g. AssistantPanel's message log) is
-             scrolled is being read, not dragged. Only once it has nothing left to scroll does a
-             downward pull belong to the sheet. Anything outside the scroller — the handle, the
-             header — can always start a drag. A leaving sheet takes none. */
-          const body = bodyRef.current;
-          startedInBody = self.event.target instanceof Node && Boolean(body?.contains(self.event.target));
-          pending = openRef.current && (!startedInBody || !hasScrolledAncestor(self.event.target, panel));
-        },
-        onDrag: (self) => {
-          if (pending) {
-            // A horizontal drag is not a dismiss; let it go.
-            if (self.axis === 'y') {
-              const deltaY = (self.y ?? 0) - (self.startY ?? 0);
-              /* Inside a body at scrollTop <= 0, swiping upward scrolls content downward rather
-                 than pulling the sheet; release pending so native scroll owns the gesture. */
-              if (startedInBody && deltaY < 0) {
-                pending = false;
-                return;
-              }
-              height = panel.offsetHeight;
-              if (height <= 0) return;
-              /* Read the live rendered pixel offset via DOMMatrixReadOnly so grabbing a sheet
-                 mid-entrance (when GSAP holds a percentage y) never returns NaN and snaps to 0. */
-              originY = readRenderedY();
-              gsap.killTweensOf(panel);
-              if (scrimRef.current) gsap.killTweensOf(scrimRef.current);
-              gsap.set(panel, { yPercent: 0, y: originY });
-              active = true;
-              pending = false;
-            } else if (self.axis === 'x') {
-              pending = false;
-              return;
-            } else {
-              return;
-            }
-          }
-          if (!active) return;
-          // Downward only. Clamped at 0 so an upward drag does not lift the
-          // sheet off its dock and expose the page beneath it.
-          place(gsap.utils.clamp(0, height, originY + (self.y ?? 0) - (self.startY ?? 0)));
-        },
-        onDragEnd: (self) => {
+        return (
+          !(target instanceof Element && panel.contains(target)) || Boolean(target.closest('[data-no-sheet-drag]'))
+        );
+      },
+      onDragStart: (self) => {
+        /* A sheet whose body (or an inner scroller, e.g. AssistantPanel's message log) is
+           scrolled is being read, not dragged. Only once it has nothing left to scroll does a
+           downward pull belong to the sheet. Anything outside the scroller — the handle, the
+           header — can always start a drag. A leaving sheet takes none. */
+        const body = bodyRef.current;
+        startedInBody = self.event.target instanceof Node && Boolean(body?.contains(self.event.target));
+        pending = self.isEnabled && (!startedInBody || !hasScrolledAncestor(self.event.target, panel));
+      },
+      onDrag: (self) => {
+        const deltaY = (self.y ?? 0) - (self.startY ?? 0);
+        if (pending) {
+          if (!self.axis) return;
           pending = false;
-          touchId = null;
-          if (!active) return;
-          const y = readRenderedY();
-          const flick = self.velocityY > FLICK_VELOCITY;
-          settle(flick || y / height > COMMIT_RATIO);
-        },
-      });
+          // Leave horizontal swipes and upward scrolling inside the body to the browser.
+          if (self.axis !== 'y' || (startedInBody && deltaY < 0)) return;
+          height = panel.offsetHeight;
+          if (height <= 0) return;
+          // Convert a partially completed percentage entrance to its rendered pixel offset once.
+          originY = readRenderedY();
+          cancel();
+          gsap.set(panel, { yPercent: 0, y: originY });
+          const setY = gsap.quickSetter(panel, 'y', 'px');
+          const setOpacity = gsap.quickSetter(scrim, 'opacity');
+          place = (offset) => {
+            y = clamp(originY + offset, 0, height);
+            setY(y);
+            setOpacity(1 - y / height);
+          };
+          swiping.current = true;
+        }
+        place?.(deltaY);
+      },
+      onDragEnd: (self) => {
+        pending = false;
+        touchId = null;
+        if (!place) return;
+        place = null;
+        const cancelled = self.event.type === 'touchcancel' || self.event.type === 'pointercancel';
+        const dismiss = self.velocityY > FLICK_VELOCITY || y / height > COMMIT_RATIO;
+        if (cancelled || !dismiss) {
+          restore();
+          return;
+        }
+        settle(false, () => {
+          // A controlled parent can decline this close. Restore unless the commit disabled the gesture.
+          flushSync(() => onCloseRef.current());
+          if (observer.isEnabled) restore();
+        });
+      },
+    });
 
-      return () => {
-        panel.removeEventListener('touchstart', onTouchStart);
-        panel.removeEventListener('touchmove', onTouchMove);
-        panel.removeEventListener('touchend', onTouchEnd);
-        panel.removeEventListener('touchcancel', onTouchCancel);
-        observer.kill();
-        interrupt.current = null;
-      };
-    },
-    { dependencies: [rendering], revertOnUpdate: true },
-  );
+    return () => {
+      panel.removeEventListener('touchstart', onTouchStart);
+      panel.removeEventListener('touchmove', onTouchMove);
+      panel.removeEventListener('touchend', onTouchEnd);
+      panel.removeEventListener('touchcancel', onTouchCancel);
+      observer.kill();
+      pending = false;
+      place = null;
+    };
+  }, [cancel, closeOnSwipe, isOpen, panelRef, rendering, scrimRef, settle]);
 
   useEffect(() => {
-    if (!mounted || !rendering) return;
+    if (!rendering) return;
     const body = bodyRef.current;
     if (!body) return;
     const update = () => headerRef.current?.toggleAttribute('data-divided', body.scrollTop > 0);
     body.addEventListener('scroll', update, { passive: true });
     update();
     return () => body.removeEventListener('scroll', update);
-  }, [mounted, rendering, hideHandle, title]);
+  }, [rendering, hideHandle, title]);
 
-  if (!mounted || !rendering) return null;
+  if (!rendering) return null;
 
   const overlayStyle: CSSProperties | undefined =
     layer.depth || keyboardInset > 0
@@ -502,7 +339,7 @@ export default function Sheet({
               ? () => {
                   const started = pressOnScrim.current;
                   pressOnScrim.current = false;
-                  if (started) handleClose();
+                  if (started) onClose();
                 }
               : undefined
           }

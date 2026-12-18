@@ -23,6 +23,7 @@ const { describeImage } = await import('@/lib/imageDescription.ts');
 const { descriptionTeaser } = await import('@/lib/plainText.ts');
 const { isWithheldBy } = await import('@/lib/imageFilters.ts');
 const masonry = await import('@/lib/masonry.ts');
+const paneVisibility = await import('@/lib/tabPaneVisibility.ts');
 const { featuredKey, homeFeedKey } = await import('@/lib/feedKeys.ts');
 const gallery = await import('@/lib/api/gallery.ts');
 const { ApiError } = await import('@/lib/api/errors.ts');
@@ -256,6 +257,90 @@ test('a card’s width follows the container column thresholds beside the docked
   assert.match(masonry.GALLERY_BLOCK_SIZES, /\(max-width: 1639px\) calc\(100vw - 360px\), 1280px$/);
   assert.equal(masonry.clampedCardAspect(100, 1000), masonry.MASONRY_MAX_RATIO);
   assert.equal(masonry.clampedCardAspect(1000, 100), masonry.MASONRY_MIN_RATIO);
+});
+
+test('a concealed or boxless grid releases its height and drops every leaver without waiting for fades', async () => {
+  const harness = createReactHarness();
+  const { default: Grid } = loadTsModule('components/MasonryGrid.tsx', {
+    fallbackProxy: true,
+    globals: { window: env.window, document: env.document },
+    overrides: {
+      ...harness.dependencies,
+      react: { ...harness.react, useDeferredValue: (value) => value, startTransition: (run) => run() },
+      '@/lib/appearance': { motionTier: () => 'standard' },
+      '@/lib/appScroller': { getAppScroller: () => null },
+      '@/lib/imageSequence': { createPagedSequence: () => null },
+      '@/lib/masonry': masonry,
+      '@/lib/overlay': { useMounted: () => true },
+      '@/lib/resource': { useResource: () => ({}) },
+      '@/lib/tabPaneVisibility': paneVisibility,
+      '@/lib/utils': { cn: () => '' },
+    },
+  });
+  const flags = new Set(['data-tab-pane', 'data-tab-pane-active', 'data-tab-pane-done']);
+  const grid = {
+    parentElement: { hasAttribute: (name) => flags.has(name) },
+    hasAttribute: () => false,
+    closest: () => null,
+    children: [],
+    style: { minHeight: '600px', setProperty: (key, value) => (grid.style[key] = value) },
+    getBoundingClientRect() {
+      assert.equal(flags.has('data-tab-pane-done'), false, 'never lay out the concealed pane');
+      return { width: 0 };
+    },
+    get offsetHeight() {
+      assert.fail('no layout flush without geometry');
+    },
+  };
+  const render = async (images) => {
+    const tree = harness.render(() => Grid({ images }));
+    const list = findElement(tree, (node) => node.props?.['data-masonry-grid']);
+    grid.children = list.props.children;
+    list.props.ref.current = grid;
+    await harness.effects();
+    return list.props.children.length;
+  };
+  const all = [1, 2, 3, 4].map((id) => ({ id }));
+  await render(all);
+  for (const remaining of [all.slice(0, 2), all.slice(0, 1)]) {
+    assert.ok((await render(remaining)) > remaining.length);
+    assert.equal(await render(remaining), remaining.length);
+    assert.equal(grid.style.minHeight, '');
+    for (const [key, value] of Object.entries(masonry.masonryLayout(remaining).grid)) {
+      assert.equal(grid.style[key], value);
+    }
+    flags.delete('data-tab-pane-done');
+  }
+  harness.dispose();
+});
+
+test('a skipped cascade in a retained pane never measures or queries its next page', async () => {
+  const harness = createReactHarness();
+  const { useStaggerGridOn } = loadTsModule('lib/motion/grid.ts', {
+    fallbackProxy: true,
+    overrides: {
+      react: harness.react,
+      '@/lib/appearance': { useMotionTier: () => 'standard', useEntranceMotion: () => true },
+      '@/lib/tabPaneVisibility': paneVisibility,
+    },
+  });
+  let hidden = true;
+  const root = {
+    hasAttribute: (name) => hidden && name === 'data-tab-pane',
+    querySelector() {
+      assert.ok(hidden);
+      return {};
+    },
+    querySelectorAll() {
+      assert.fail('never scan a skipped or previously settled page');
+    },
+  };
+  for (const page of [1, 2]) {
+    harness.render(() => useStaggerGridOn({ current: root }, '.image-card', [page]));
+    await harness.effects();
+    hidden = false;
+  }
+  harness.dispose();
 });
 
 // --- keys ------------------------------------------------------------------------------------
