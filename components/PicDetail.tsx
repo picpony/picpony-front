@@ -17,7 +17,6 @@ import {
 import dynamic from 'next/dynamic';
 import { useParams, useRouter } from 'next/navigation';
 import { useOffline } from 'next/offline';
-import type { PicLightboxSlide } from '@/components/PicLightbox';
 import Button from '@/components/Button';
 import DetailBack from '@/components/DetailBack';
 import DetailHeader from '@/components/DetailHeader';
@@ -92,12 +91,12 @@ import { rememberTagGlossary } from '@/lib/tagTranslations';
 import { useImageTranslation } from '@/lib/translation';
 import type { DetailSeed } from '@/lib/types/image';
 import { cn, runWhenIdle } from '@/lib/utils';
-import { buildVideoSources, supportsWebmVideo } from '@/lib/videoFormat';
+import { supportsWebmVideo } from '@/lib/videoFormat';
 
 /* The whole lightbox — core, plugins and stylesheet — behind one boundary (see `PicLightbox`).
    `loading` keeps the first open from suspending to the route's boundary, which would replace
    the whole detail with the route skeleton while the chunk arrives. */
-const PicLightbox = dynamic(() => import('@/components/PicLightbox'), {
+const DetailLightbox = dynamic(() => import('@/components/detail/DetailLightbox'), {
   ssr: false,
   loading: () => null,
 });
@@ -117,7 +116,7 @@ let lightboxWarmed = false;
 function warmLightbox() {
   if (lightboxWarmed) return;
   lightboxWarmed = true;
-  void import('@/components/PicLightbox');
+  void import('@/components/detail/DetailLightbox');
 }
 
 const LIGHTBOX_HOVER_MOVE_PX = 4;
@@ -445,7 +444,8 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const mobilePullDismiss = useSyncedSetting('detailMobilePullDismiss');
   const mobileSwipeStep = useSyncedSetting('detailMobileSwipeStep');
   const [downloadingIds, setDownloadingIds] = useState<number[]>([]);
-  const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+  const [lightboxMode, setLightboxMode] = useState<'single' | 'slideshow' | null>(null);
+  const isLightboxOpen = lightboxMode !== null;
   const [actionsLayered, setActionsLayered] = useState(false);
   const [tailLayered, setTailLayered] = useState(false);
   const [replyActive, setReplyActive] = useState(false);
@@ -859,10 +859,16 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const handleOpenLightbox = useCallback(() => {
     if (!isImageHeroPublicationQuiet()) return;
     warmLightbox();
-    setIsLightboxOpen(true);
+    setLightboxMode('single');
   }, []);
 
-  const handleCloseLightbox = useCallback(() => setIsLightboxOpen(false), []);
+  const handleOpenSlideshow = useCallback(() => {
+    if (isStepping() || !isImageHeroPublicationQuiet()) return;
+    warmLightbox();
+    setLightboxMode('slideshow');
+  }, [isStepping]);
+
+  const handleCloseLightbox = useCallback(() => setLightboxMode(null), []);
 
   const handleFinalReady = useCallback(
     (ownerSurfaceId?: string) => {
@@ -1053,35 +1059,6 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       },
     );
   };
-
-  // ---- Lightbox slides ----
-  const lightboxSlides: PicLightboxSlide[] = [];
-  if (image && facts?.fullSrc) {
-    if (facts.isVideo) {
-      const sources = buildVideoSources(facts.fullSrc, facts.format, { preferWebm });
-      if (sources.length > 0) {
-        lightboxSlides.push({
-          type: 'video' as const,
-          sources,
-          poster: facts.videoPosterSrc ?? undefined,
-          autoPlay: true,
-          muted: true,
-          playsInline: true,
-          controls: true,
-          loop: true,
-        });
-      }
-    } else {
-      /* What is on screen: the translation while it is shown. */
-      const translated = imageTranslation.shown ? imageTranslation.url : null;
-      lightboxSlides.push({
-        src: translated ?? facts.fullSrc,
-        alt: translated ? `${describeImage(image)}（译图）` : describeImage(image),
-        width: image.width || undefined,
-        height: image.height || undefined,
-      });
-    }
-  }
 
   /* The overlay's own horizontal inset, and only where there is not one already: in the
      `page` presentation `[data-page-content]` already insets. Horizontal only — a geometry
@@ -1394,6 +1371,11 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                         translationShown={imageTranslation.shown}
                         translationBusy={translationBusy}
                         onDownload={handleDownload}
+                        onSlideshow={
+                          facts.fullSrc && stepNeighbours.inSequence && !(prevStepDisabled && nextStepDisabled)
+                            ? handleOpenSlideshow
+                            : undefined
+                        }
                         onTranslate={handleTranslate}
                         onLayeredChange={setActionsLayered}
                       />
@@ -1444,10 +1426,11 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
         </div>
       </div>
       {isLightboxOpen && (
-        <PicLightbox
-          open={isLightboxOpen}
+        <DetailLightbox
+          image={image}
+          translated={imageTranslation.shown ? imageTranslation.url : null}
+          slideshow={lightboxMode === 'slideshow'}
           close={handleCloseLightbox}
-          slides={lightboxSlides}
           onDownload={handleDownload}
         />
       )}

@@ -2753,6 +2753,13 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-feedback='off'])
   font-variant-numeric: tabular-nums;
 }
 
+/* The interval slider sits on a media plate even in the light scheme. */
+.pic-lightbox [data-slider] {
+  --md-sys-color-primary-ink: var(--md-sys-color-on-media);
+  --md-sys-color-secondary-container: var(--md-sys-color-media-outline);
+  --md-sys-color-focus: var(--md-sys-color-focus-on-media);
+}
+
 /* Narrow phone viewports: tighten toolbar inset and button box so 5-6 controls stay clear of
    the top-left counter without overlapping on 320-390px screens. */
 @media (max-width: 479px) {

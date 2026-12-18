@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import Lightbox from 'yet-another-react-lightbox';
+import Lightbox, { stopNavigationEventsPropagation, useLightboxState } from 'yet-another-react-lightbox';
 import Zoom from 'yet-another-react-lightbox/plugins/zoom';
 import Counter from 'yet-another-react-lightbox/plugins/counter';
 import Fullscreen from 'yet-another-react-lightbox/plugins/fullscreen';
@@ -12,34 +12,44 @@ import type { ControllerRef, Slide, SlideshowRef } from 'yet-another-react-light
 /* The library's stylesheet travels with this module — it is only ever needed once the viewer is
    open, and this module is the lazily loaded one. */
 import 'yet-another-react-lightbox/styles.css';
+import 'yet-another-react-lightbox/plugins/counter.css';
 import LoadingIndicator from '@/components/LoadingIndicator';
+import Slider from '@/components/Slider';
+import Spinner from '@/components/Spinner';
 import { MOTION_SPEED_SCALE, useMotionScale } from '@/lib/appearance';
 import { COMPONENT_SPRING_MS, SPRING_MS, springLinear } from '@/lib/spring';
 import { useHistoryLayer } from '@/lib/historyLayers';
 
-/**
- * The fullscreen lightbox, whole, in one lazily-loaded module.
- *
- * It was already `dynamic()` in `PicDetail` — but only the *core* was. The five plugins were
- * static imports that the component then aliased to five consts, so `yet-another-react-lightbox`
- * and its zoom, counter, fullscreen, download and video entry points all landed in the detail
- * route's first-load chunk while the thing they configure was code-split away. Splitting the
- * core and statically importing its plugins is the shape that looks like a fix and is not one.
- *
- * That matters here specifically rather than in general: the detail route's first render happens
- * *inside* the hero flight's window — `startRouteNavigation` pushes the URL during the opening
- * leg and the route is sealed with `visibility`, so React lays the whole page out while the
- * flyer is in the air. Anything not needed to paint that first frame is worth moving off it.
- *
- * The type is re-exported rather than redeclared. `PicDetail` takes `PicLightboxSlide` as a
- * type-only import, which SWC erases, so it gets the library's shape without pulling the module
- * back into its bundle.
- *
- * **Its download is the detail's** (`onDownload`, `lib/download.ts`): one path for one action.
- * The library's own saved whatever the URL answered — an error page included — without checking
- * the media content type or giving cross-origin originals a clean `<id>.<format>` file name.
- */
+/** Keep the viewer, plugins and CSS behind the same lazy boundary (docs/transitions.md#fullscreen-image-viewer). */
 export type PicLightboxSlide = Slide;
+
+function SlideshowInterval({ seconds, onChange }: { seconds: number; onChange: (seconds: number) => void }) {
+  const { currentSlide } = useLightboxState();
+  return (
+    <div
+      {...stopNavigationEventsPropagation()}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') event.stopPropagation();
+      }}
+      className={`absolute inset-x-4 mx-auto flex max-w-xs items-center gap-2 rounded-full bg-media-plate px-5 py-1 text-label-l text-on-media forced-boundary ${
+        currentSlide?.type === 'video' ? 'bottom-20' : 'bottom-[max(1rem,env(safe-area-inset-bottom))]'
+      }`}
+    >
+      <span className="shrink-0">切换间隔</span>
+      <Slider
+        size="compact"
+        aria-label="切换间隔"
+        min={1}
+        max={30}
+        step={1}
+        value={seconds}
+        valueText={(value) => `${value} 秒`}
+        onValueChange={onChange}
+      />
+      <span className="w-10 shrink-0 text-right tabular-nums">{seconds} 秒</span>
+    </div>
+  );
+}
 
 // One shell depth lease per viewer, including overlapping viewer departures.
 // See docs/transitions.md#fullscreen-image-viewer.
@@ -82,6 +92,9 @@ export default function PicLightbox({
   index = 0,
   onDownload,
   slideshow = false,
+  onView,
+  hasEarlierSlides = false,
+  hasMoreSlides = false,
   onSlideshowStart,
   onSlideshowStop,
 }: {
@@ -94,6 +107,10 @@ export default function PicLightbox({
   onDownload?: () => void;
   /** Explicitly requested playback; the normal image viewer never advances on its own. */
   slideshow?: boolean;
+  onView?: (index: number) => void;
+  /** A finite slideshow can reach the edge of its loaded window before the list ends. */
+  hasEarlierSlides?: boolean;
+  hasMoreSlides?: boolean;
   onSlideshowStart?: () => void;
   onSlideshowStop?: () => void;
 }) {
@@ -146,28 +163,40 @@ export default function PicLightbox({
      Release the history entry when departure starts, alongside the shell's return. */
   const controller = useRef<ControllerRef>(null);
   const slideshowController = useRef<SlideshowRef>(null);
-  const resumeOnVisible = useRef(false);
+  const resumePlayback = useRef(false);
+  const [seconds, setSeconds] = useState(5);
   const [exiting, setExiting] = useState(false);
   useHistoryLayer(open && !exiting, () => {
     if (controller.current) controller.current.close();
     else close();
   });
 
+  const changeInterval = (value: number) => {
+    if (value === seconds) return;
+    // YARL reads delay when scheduling, not when it changes. Re-arm the current slide's
+    // timer after the new delay commits, without restarting a manually paused show.
+    const player = slideshowController.current;
+    if (player?.playing) {
+      resumePlayback.current = true;
+      player.pause();
+    }
+    setSeconds(value);
+  };
+
   useEffect(() => {
     if (!open || !slideshow || exiting) {
-      resumeOnVisible.current = false;
+      resumePlayback.current = false;
       return;
     }
     const visibility = () => {
       const player = slideshowController.current;
       if (document.hidden) {
-        // Repeated hidden events must not forget playback paused by the first event. Spelled out:
-        // the React Compiler does not lower a logical assignment, and skipped the whole viewer.
-        if (!resumeOnVisible.current) resumeOnVisible.current = Boolean(player?.playing);
+        if (player?.playing) resumePlayback.current = true;
         player?.pause();
-      } else if (resumeOnVisible.current) {
-        resumeOnVisible.current = false;
-        player?.play();
+      } else if (resumePlayback.current && player) {
+        if (player.disabled && hasMoreSlides) return;
+        resumePlayback.current = false;
+        if (!player.disabled) player.play();
       }
     };
     visibility();
@@ -175,7 +204,7 @@ export default function PicLightbox({
     // The plugin clears its scheduler on unmount. Pausing here would also pause autoplay
     // during Strict Mode's effect replay, even though the viewer remains open.
     return () => document.removeEventListener('visibilitychange', visibility);
-  }, [open, slideshow, exiting]);
+  }, [open, slideshow, exiting, seconds, slides, index, hasMoreSlides]);
 
   return (
     <Lightbox
@@ -187,6 +216,7 @@ export default function PicLightbox({
       index={index}
       controller={{ ref: controller }}
       on={{
+        view: ({ index }) => onView?.(index),
         entering: () => {
           closeTurn.current += 1;
           if (exitTimer.current !== null) clearTimeout(exitTimer.current);
@@ -196,19 +226,23 @@ export default function PicLightbox({
         },
         exiting: () => {
           releaseBackground.current?.releaseDepth();
-          resumeOnVisible.current = false;
+          resumePlayback.current = false;
           slideshowController.current?.pause();
           setExiting(true);
         },
         slideshowStart: () => {
           if (document.hidden) {
-            resumeOnVisible.current = true;
+            resumePlayback.current = true;
             slideshowController.current?.pause();
           } else if (!slideshowController.current?.disabled) {
             onSlideshowStart?.();
           }
         },
-        slideshowStop: onSlideshowStop,
+        slideshowStop: () => {
+          // Only an automatic stop at a pending page edge should continue on arrival.
+          if (slideshowController.current?.disabled && hasMoreSlides) resumePlayback.current = true;
+          onSlideshowStop?.();
+        },
       }}
       /* A counter reading 1 / 1 says nothing, and neither does a download control with nothing
          behind it. */
@@ -220,7 +254,7 @@ export default function PicLightbox({
         Video,
         ...(slideshow ? [Slideshow] : []),
       ]}
-      slideshow={{ autoplay: slideshow, delay: 5000, ref: slideshowController }}
+      slideshow={{ autoplay: slideshow, delay: seconds * 1000, ref: slideshowController }}
       /* These numbers also drive the library's JS lifetime and zoom/swipe
          tracks. A CSS-only fade left slow exits cut off at 250ms and kept an
          invisible portal blocking input under the off tier. */
@@ -244,7 +278,7 @@ export default function PicLightbox({
         maxZoomPixelRatio: 3,
         scrollToZoom: true,
       }}
-      counter={{ separator: ' / ' }}
+      counter={{ separator: ' / ', container: { className: 'rounded-full bg-media-plate' } }}
       labels={{
         Lightbox: '图片查看器',
         'Photo gallery': '图片',
@@ -265,14 +299,23 @@ export default function PicLightbox({
       }}
       carousel={{
         finite: true,
+        ...(slideshow ? { preload: 1 } : null),
       }}
       /* Replace the library's own loading ring with the M3E media loading indicator (`on-media`
          tone over the dark media stage) so fullscreen media loading matches detail and card wells. */
       render={{
+        controls: slideshow ? () => <SlideshowInterval seconds={seconds} onChange={changeInterval} /> : undefined,
+        iconPrev: hasEarlierSlides && index === 0 ? () => <Spinner tone="inherit" label="正在加载上一张" /> : undefined,
+        iconNext:
+          hasMoreSlides && index === slides.length - 1
+            ? () => <Spinner tone="inherit" label="正在加载下一张" />
+            : undefined,
         iconLoading: () => <LoadingIndicator variant="contained" size="md" tone="on-media" label="正在加载图片" />,
         /* One picture has nowhere to go: the library would still draw both arrows,
            disabled, at the two edges (R4-034). */
-        ...(slides.length <= 1 ? { buttonPrev: () => null, buttonNext: () => null } : null),
+        ...(slides.length <= 1 && !hasEarlierSlides && !hasMoreSlides
+          ? { buttonPrev: () => null, buttonNext: () => null }
+          : null),
       }}
       download={{
         download: () => onDownload?.(),

@@ -269,6 +269,7 @@ export interface DetailActionsBarProps {
   translationShown: boolean;
   translationBusy: boolean;
   onDownload: (onSaved: () => void) => void;
+  onSlideshow?: () => void;
   onTranslate: () => void;
   onLayeredChange: (layered: boolean) => void;
 }
@@ -289,6 +290,7 @@ const DetailActionsBar = memo(function DetailActionsBar({
   translationShown,
   translationBusy,
   onDownload,
+  onSlideshow,
   onTranslate,
   onLayeredChange,
 }: DetailActionsBarProps) {
@@ -508,6 +510,7 @@ const DetailActionsBar = memo(function DetailActionsBar({
         onFave={handleToggleFave}
         onPickFolder={handleOpenFolderPicker}
         onShare={() => setShareMenu(shareOpen ? null : { imageId, native: typeof navigator.share === 'function' })}
+        onSlideshow={onSlideshow}
         onTranslate={onTranslate}
         onReport={handleReportPress}
         center={

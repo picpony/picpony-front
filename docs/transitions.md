@@ -174,6 +174,15 @@ Reloaded orphan ladders collapse to their original list. A cold detail without a
 - Shell depth is leased from portal entry until departure starts, with cleanup on external close or unmount. Overlapping viewers retain depth until the last lease leaves.
 - The portal remains mounted through its actual departure even when the library skips its timer for system reduced motion. Back releases its history layer when departure starts; zoom, paging and focus remain owned by the viewer library.
 
+### Slideshows
+
+Opening the detail media shows only that item. The secondary action `播放幻灯片` opens `DetailLightbox` on the displayed picture, including a visible translation. Disable it without a playable source or an adjacent picture or page. The slideshow follows the active [image sequence](#previous-and-next-picture) without changing the underlying detail, URL or return card.
+
+- Use the list’s previews, resolving ID-only history entries through the detail cache on demand. Keep the current image by ID as the loaded window grows. Omit unavailable media and skip other pictures covered by spoiler tags.
+- Allow manual navigation in either direction. Continue across page boundaries only if playback was running. Stop on the last picture without wrapping or dismissing the viewer.
+- Start at 5 seconds per picture. The `切换间隔` slider sets 1–30 seconds in 1-second steps and restarts the interval without unpausing a paused show. Its arrow keys adjust the interval, not the picture.
+- Pause while the document is hidden. Slideshow video slides offer native controls without autoplay or looping.
+
 ## Verification
 
 Run the relevant `bun run test:hero`, `bun run test:overlays`, `bun run test:tab-press`, `bun run net:tabs` and `bun run net:tabnav`.
@@ -181,5 +190,7 @@ Run the relevant `bun run test:hero`, `bun run test:overlays`, `bun run test:tab
 `bun run test:motion` checks visibility before a cold response, scroll range through the first scroll back, intermediate edge positions in both directions and clipping across a route round trip.
 
 `bun run test:hero --case=lightbox-depth --case=lightbox-back` covers fullscreen arrival geometry, shell depth, motion tiers, rapid close and layered Back on desktop, mobile and wide viewports.
+
+`bun run test:hero --case=detail-slideshow --case=history-slideshow --case=direct-back` covers playback, manual steps, interval changes, delayed pagination, missing history items, the final stop, dismissal and a standalone detail without a sequence.
 
 Measure presented frames and release-to-response latency using [Performance](performance.md#measurement-rules). Cover real input, rapid reversal, missing data, shared chrome, reload and focus.

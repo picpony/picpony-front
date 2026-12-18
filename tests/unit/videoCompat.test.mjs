@@ -21,6 +21,7 @@ const loader = await import('@/lib/imageLoader.ts');
 const mediaSize = await import('@/lib/mediaSize.ts');
 const videoFormat = await import('@/lib/videoFormat.ts');
 const detail = await import('@/lib/detail.ts');
+const { lightboxSlide } = await import('@/components/lightboxSlide.ts');
 
 const RAW_WEBM = 'https://derpicdn.net/img/2026/1/1/3940885/medium.webm';
 const RAW_MP4 = 'https://derpicdn.net/img/2026/1/1/3940885/medium.mp4';
@@ -398,6 +399,30 @@ test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video ste
   assert.equal(fullOnlyStep.previewSrc, '', 'never hands full.webm or full.gif to offscreen image preview');
 });
 
+test('detail and slideshow share originals and codec fallbacks, but only single videos loop', () => {
+  const image = { id: 42, width: 320, height: 240, representations: { full: RAW_WEBM, thumb: RAW_THUMB_WEBM } };
+  const single = lightboxSlide(image, false);
+  const slide = lightboxSlide(image, true);
+  assert.equal(slide.type, 'video');
+  assert.deepEqual(slide.sources, single.sources);
+  assert.deepEqual(new Set(slide.sources.map(({ src }) => src)), new Set([RAW_WEBM, RAW_MP4]));
+  assert.equal(slide.poster, RAW_THUMB_GIF);
+  assert.equal(slide.controls, true);
+  assert.equal(single.muted, true);
+  assert.equal(single.autoPlay, true);
+  assert.equal(single.loop, true);
+  assert.equal(slide.autoPlay, false);
+  assert.equal(slide.loop, false);
+  assert.notEqual(slide.muted, true, 'manually started videos retain their audio');
+  const still = { id: 43, view_url: RAW_PNG };
+  assert.equal(lightboxSlide(still, true).src, RAW_PNG);
+  const translated = lightboxSlide(still, true, 'blob:translation');
+  assert.equal(translated.src, 'blob:translation');
+  assert.match(translated.alt, /译图/);
+  assert.equal(lightboxSlide({ id: 44 }, true), null);
+  assert.equal(lightboxSlide({ id: 45, view_url: 'file:///missing.png' }, true), null);
+});
+
 test('component video & IME compatibility contracts are wired at all target call sites', () => {
   const picDetail = readRepoFile('components/PicDetail.tsx');
   assert.match(picDetail, /!isImeEvent\(event\)/, 'P0-3 IME Escape guard');
@@ -406,11 +431,9 @@ test('component video & IME compatibility contracts are wired at all target call
     /heroVideoPreviewSrc \?\? \(facts\.isVideo \? \(facts\.videoPosterSrc \?\? undefined\) : undefined\)/,
     'PicDetail falls back to facts.videoPosterSrc when Hero snapshot has no previewSrc',
   );
-  assert.match(picDetail, /buildVideoSources\(/, 'PicDetail lightbox emits mp4+webm sources');
-  assert.match(picDetail, /muted:\s*true/, 'P2-2 lightbox video autoplay is muted');
-
-  const slideshow = readRepoFile('components/assistant/FolderSlideshow.tsx');
-  assert.match(slideshow, /buildVideoSources\(/, 'FolderSlideshow emits mp4+webm sources');
+  for (const path of ['components/detail/DetailLightbox.tsx', 'components/assistant/FolderSlideshow.tsx']) {
+    assert.match(readRepoFile(path), /lightboxSlide[(]/, `${path} uses the shared media builder`);
+  }
 
   const uploadPage = readRepoFile('app/upload/page.tsx');
   assert.match(uploadPage, /playsInline/, 'P2-2 upload preview video has playsInline');

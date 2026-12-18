@@ -1258,6 +1258,145 @@ def lightbox_back(page, label):
     return {'layers': 'lightbox, then viewer'}
 
 
+def detail_slideshow(page, label):
+    """Start in the middle, change pace, cross a slow page boundary and stop without wrapping."""
+    spoiler_key = 'trixie_active_spoilered_tags'
+    original_spoilers = page.evaluate('key => localStorage.getItem(key)', spoiler_key)
+    tab = page.context.new_page()
+    errors = []
+    tab.on('pageerror', lambda error: errors.append(str(error)))
+
+    def uploads(route):
+        target = unwrap(route.request.url, BASE)
+        params = urllib.parse.parse_qs(target.query)
+        if not target.path.endswith('/search/images') or 'uploader_id:' not in params.get('q', [''])[0]:
+            route.fallback()
+            return
+        number = int(params.get('page', ['1'])[0])
+        first = 3000 + (number - 1) * 12
+        images = [image_record(i) for i in range(first, min(first + 12, 3015))]
+        if number == 2:
+            images[1]['tags'].append('fixture spoiler')
+        GalleryFixtures.json(route, {'total': 15, 'images': images})
+
+    try:
+        tab.route('**/*', uploads)
+        if tab.viewport_size['width'] < 500:
+            tab.set_viewport_size({'width': 320, 'height': 800})
+        fresh_profile(tab)
+        tab.evaluate("key => localStorage.setItem(key, JSON.stringify(['fixture spoiler']))", spoiler_key)
+        tab.evaluate(HELD_PAGES)
+        _card_link(tab, 3009).click()
+        state(tab, 'detail-idle')
+        tab.keyboard.press('ArrowRight')
+        wait_detail(tab, 3010)
+        expect(tab.locator('[data-image-detail-stepping]')).to_have_count(0)
+        play = tab.locator('[data-image-detail-actions]').get_by_role('button', name='播放幻灯片')
+        expect(play).to_be_enabled()
+        if tab.viewport_size['width'] == 320:
+            pitch = play.evaluate('n => n.getBoundingClientRect().left - n.previousElementSibling.getBoundingClientRect().left')
+            assert pitch >= 48, pitch
+        tab.screenshot(path=str(OUTPUT/(label+'-detail.png')))
+        play.click()
+        viewer = tab.locator('.pic-lightbox')
+        delay = viewer.get_by_role('slider', name='切换间隔')
+        current = viewer.locator('.yarl__slide_current img')
+        previous = viewer.get_by_role('button', name='上一张')
+        following = viewer.get_by_role('button', name='下一张')
+        pause = viewer.get_by_role('button', name='暂停放映')
+        resume = viewer.get_by_role('button', name='开始放映')
+
+        def showing(image_id, timeout=4000):
+            expect(current).to_have_attribute('src', re.compile(f'/{image_id}/full[.]png$'), timeout=timeout)
+
+        showing(3010)
+        expect(delay).to_have_value('5')
+        expect(pause).to_be_enabled()
+        pause.click()
+        delay.press('Home')
+        expect(delay).to_have_attribute('aria-valuetext', '1 秒')
+        delay.press('ArrowRight')
+        expect(delay).to_have_value('2')
+        showing(3010)
+        previous.click()
+        showing(3009)
+        following.click()
+        showing(3010)
+        delay.press('Home')
+        tab.wait_for_timeout(1200)
+        showing(3010)
+        expect(resume).to_be_enabled()
+        counter = viewer.locator('.yarl__counter').bounding_box()
+        toolbar = viewer.locator('.yarl__toolbar').bounding_box()
+        assert counter['x'] + counter['width'] < toolbar['x'], (counter, toolbar)
+        tab.screenshot(path=str(OUTPUT/(label+'-viewer.png')))
+        delay.press('End')
+        resume.click()
+        delay.press('Home')
+        showing(3011)
+        tab.wait_for_function('window.__pageReads.length === 1')
+        expect(following).to_be_disabled()
+        tab.evaluate('window.__releasePages()')
+        showing(3012)
+        showing(3014)  # 3013 is covered by a spoiler tag.
+        expect(following).to_be_disabled()
+        expect(resume).to_be_disabled()
+        assert tab.evaluate('window.__pageReads') == [2]
+        previous.click()
+        showing(3012)
+        expect(resume).to_be_enabled()
+        tab.go_back()
+        expect(viewer).to_have_count(0)
+        wait_detail(tab, 3010)
+        tab.locator(DETAIL).click()
+        showing(3010)
+        expect(delay).to_have_count(0)
+        expect(following).to_have_count(0)
+        tab.keyboard.press('Escape')
+        expect(viewer).to_have_count(0)
+        assert not errors, errors
+        return {'start': 3010, 'last': 3014, 'pages': 2}
+    finally:
+        tab.close()
+        page.evaluate('([key, value]) => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value)',
+                      [spoiler_key, original_spoilers])
+
+
+def history_slideshow(page, label):
+    """A deleted history entry has no preview and must not end the show in either direction."""
+    tab = page.context.new_page()
+
+    def missing_image(route):
+        if unwrap(route.request.url, BASE).path.endswith('/images/4007'):
+            GalleryFixtures.json(route, {'error': 'Not Found'}, status=404)
+        else:
+            route.fallback()
+
+    try:
+        tab.route('**/*', missing_image)
+        tab.goto(BASE + '/history', wait_until='networkidle')
+        tab.locator('[data-detail-origin="4005"] a').click()
+        tab.get_by_role('button', name='播放幻灯片').click()
+        viewer = tab.locator('.pic-lightbox')
+        current = viewer.locator('.yarl__slide_current img')
+        expect(current).to_have_attribute('src', re.compile('/4005/full[.]png$'))
+        viewer.get_by_role('slider', name='切换间隔').press('Home')
+        # Sample every frame: a backoff poll can leave too little of this one-second slide to press Pause.
+        tab.wait_for_function("() => document.querySelector('.yarl__slide_current img')?.src.endsWith('/4008/full.png')",
+                              timeout=5000)
+        viewer.get_by_role('button', name='暂停放映').click()
+        expect(viewer.get_by_role('button', name='开始放映')).to_be_enabled()
+        expect(current).to_have_attribute('src', re.compile('/4008/full[.]png$'))
+        viewer.get_by_role('button', name='上一张').click()
+        expect(current).to_have_attribute('src', re.compile('/4006/full[.]png$'))
+        tab.keyboard.press('Escape')
+        expect(viewer).to_have_count(0)
+        expect(tab).to_have_url(BASE + '/pic/4005')
+        return {'skipped': 4007}
+    finally:
+        tab.close()
+
+
 def lightbox_depth(page, label):
     """The complete shell recedes while the fullscreen surface rises, and every close restores it."""
     open_image(page)
@@ -2398,6 +2537,7 @@ def direct_back(page, label):
     try:
         tab.goto(BASE + '/pic/3000', wait_until='networkidle')
         expect(tab.locator('[data-image-hero-role="detail"]')).to_be_visible()
+        expect(tab.get_by_role('button', name='播放幻灯片')).to_be_disabled()
         assert len(tab.evaluate(NAV)['entries']) == 1
         tab.keyboard.press('Escape')
         expect(tab).to_have_url(BASE + '/', timeout=6000)
@@ -2832,6 +2972,8 @@ def run(browser, name, width, only=None):
                   ('step-back', lambda label: step_back(page,label)),
                   ('forward-replay', lambda label: forward_replay(page,label)),
                   ('lightbox-back', lambda label: lightbox_back(page,label)),
+                  ('detail-slideshow', lambda label: detail_slideshow(page,label)),
+                  ('history-slideshow', lambda label: history_slideshow(page,label)),
                   ('lightbox-depth', lambda label: lightbox_depth(page,label)),
                   ('dialog-back', lambda label: dialog_back(page,label)),
                   ('reopen-during-close', lambda label: reopen_during_close(page,label)),

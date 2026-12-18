@@ -10,10 +10,7 @@ import { FAVE_PAGE_SIZE } from '@/lib/favorites';
 import { clamp } from '@/lib/utils';
 import { readToken, useSession } from '@/lib/hooks';
 import { useDocumentVisible } from '@/lib/mascot/visibility';
-import { describeImage } from '@/lib/imageDescription';
-import { originalMediaSource } from '@/lib/mediaSize';
-import { buildVideoSources, derpiVideoPosterUrl } from '@/lib/videoFormat';
-import type { PicLightboxSlide } from '@/components/PicLightbox';
+import { lightboxSlide } from '@/components/lightboxSlide';
 import type { AssistantSlideshowReceipt, AssistantSlideshowRequest } from '@/lib/assistant/slideshow';
 
 const PicLightbox = dynamic(() => import('@/components/PicLightbox'), { ssr: false });
@@ -54,37 +51,8 @@ export default function FolderSlideshow({
     () => filtered?.images.filter((image) => !image.tags.some((tag) => spoilers.includes(tag))) ?? [],
     [filtered, spoilers],
   );
-  const slides = useMemo<PicLightboxSlide[]>(
-    () =>
-      images.flatMap<PicLightboxSlide>((image) => {
-        const src = originalMediaSource(image);
-        if (!src || !/^https?:\/\//.test(src)) return [];
-        const format = image.format?.toLowerCase();
-        if (format === 'webm' || format === 'mp4') {
-          const sources = buildVideoSources(src, format);
-          if (sources.length === 0) return [];
-          return [
-            {
-              type: 'video',
-              sources,
-              poster: derpiVideoPosterUrl(image) ?? undefined,
-              controls: true,
-              autoPlay: false,
-              playsInline: true,
-              width: image.width,
-              height: image.height,
-            } satisfies PicLightboxSlide,
-          ];
-        }
-        return [
-          {
-            src,
-            alt: describeImage(image),
-            width: image.width,
-            height: image.height,
-          } satisfies PicLightboxSlide,
-        ];
-      }),
+  const slides = useMemo(
+    () => images.map((image) => lightboxSlide(image, true)).filter((slide) => slide !== null),
     [images],
   );
   const [open, setOpen] = useState(false);

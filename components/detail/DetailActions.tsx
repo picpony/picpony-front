@@ -30,12 +30,18 @@ const OpenInNewGlyph = /*#__PURE__*/ pathIcon(
   'M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3z',
 );
 const FlagGlyph = /*#__PURE__*/ pathIcon('M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6z');
+const SlideshowGlyph = /*#__PURE__*/ pathIcon(
+  'M10 8v8l5-4-5-4zm9-5H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V5h14z',
+);
 
 const PASSIVE_ACTION_ICON_CLASS = iconButtonClasses({ variant: 'standard', size: 'sm' });
 const PASSIVE_FILLED_BTN_CLASS = buttonClasses({ variant: 'filled', className: 'w-full @3xl:w-auto' });
 const PASSIVE_TONAL_BTN_CLASS = buttonClasses({ variant: 'tonal', className: 'w-full @3xl:w-auto' });
+// Allow the score to yield room to six 48 dp touch targets at the wide breakpoint.
+const ACTION_ROW_CLASS =
+  'flex flex-col gap-3 @3xl:grid @3xl:grid-cols-[1fr_minmax(14rem,26rem)_1fr] @3xl:items-center @3xl:gap-x-4';
 const SECONDARY_CAPSULE_CLASS =
-  'flex h-10 w-full items-center justify-evenly rounded-full bg-surface-container-highest px-1 @3xl:col-start-3 @3xl:w-[var(--detail-primary-w,14.125rem)] @3xl:min-w-fit @3xl:justify-between @3xl:justify-self-end pointer-coarse:@3xl:gap-4';
+  'flex h-10 w-full min-w-fit items-center justify-evenly self-center rounded-full bg-surface-container-highest px-1 pointer-coarse:gap-4 @3xl:col-start-3 @3xl:w-[var(--detail-primary-w,14.125rem)] @3xl:justify-between @3xl:justify-self-end';
 
 /** Static rest silhouette matching `DownloadGlyph`, without `useId` / `useEffect` / `clipPath`. */
 function DownloadIconCopy() {
@@ -61,7 +67,7 @@ function DetailActionsPassive({
 }) {
   return (
     <div data-image-detail-actions inert aria-hidden="true" className="@container w-full">
-      <div className="flex flex-col gap-3 @3xl:grid @3xl:grid-cols-[1fr_minmax(16rem,26rem)_1fr] @3xl:items-center @3xl:gap-x-4">
+      <div className={ACTION_ROW_CLASS}>
         <div className="grid grid-cols-2 gap-2 @3xl:flex @3xl:items-center @3xl:justify-self-start">
           <span aria-hidden="true" className={PASSIVE_FILLED_BTN_CLASS}>
             <span aria-hidden="true" className="inline-flex shrink-0 items-center justify-center [&>svg]:block">
@@ -92,6 +98,9 @@ function DetailActionsPassive({
           </span>
           <span aria-hidden="true" className={PASSIVE_ACTION_ICON_CLASS}>
             <ShareIcon />
+          </span>
+          <span aria-hidden="true" className={PASSIVE_ACTION_ICON_CLASS}>
+            <SlideshowGlyph />
           </span>
           {canTranslate && (
             <span aria-hidden="true" className={PASSIVE_ACTION_ICON_CLASS}>
@@ -170,6 +179,7 @@ interface DetailActionsProps {
   onFave?: SaveAction;
   onPickFolder?: () => void;
   onShare?: () => void;
+  onSlideshow?: () => void;
   onTranslate?: () => void;
   onReport?: () => void;
   /** Compact read-only metadata centered between primary and secondary actions on wide rows. */
@@ -195,6 +205,7 @@ function DetailActionsLive({
   onFave,
   onPickFolder,
   onShare,
+  onSlideshow,
   onTranslate,
   onReport,
   center,
@@ -289,7 +300,7 @@ function DetailActionsLive({
 
   return (
     <div ref={rootRef} data-image-detail-actions className="@container w-full">
-      <div className="flex flex-col gap-3 @3xl:grid @3xl:grid-cols-[1fr_minmax(16rem,26rem)_1fr] @3xl:items-center @3xl:gap-x-4">
+      <div className={ACTION_ROW_CLASS}>
         <div ref={primaryRef} className="grid grid-cols-2 gap-2 @3xl:flex @3xl:items-center @3xl:justify-self-start">
           <Button
             variant="filled"
@@ -336,6 +347,14 @@ function DetailActionsLive({
             onClick={onShare}
           />
           {children}
+          <IconButton
+            size="sm"
+            aria-label="播放幻灯片"
+            aria-haspopup="dialog"
+            icon={<SlideshowGlyph />}
+            disabled={!onSlideshow}
+            onClick={onSlideshow}
+          />
           {canTranslate && (
             <IconButton
               size="sm"
