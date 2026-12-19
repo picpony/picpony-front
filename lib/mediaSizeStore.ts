@@ -21,6 +21,8 @@ import {
   type GalleryImageSize,
 } from '@/lib/mediaSize';
 import { useSsrMediaSizes } from '@/lib/mediaSizeContext';
+import { mediaUrlFor } from '@/lib/mediaRoute';
+import { isMediaForced, subscribeRouteState } from '@/lib/route';
 
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
 
@@ -32,6 +34,8 @@ let detailVideoFallback: DetailVideoSize = DEFAULT_DETAIL_VIDEO_SIZE;
 let galleryStorageFailed = false;
 let detailStorageFailed = false;
 let detailVideoStorageFailed = false;
+let mediaFallback = true;
+let mediaStorageFailed = false;
 
 function readStorage(key: string): string | null | undefined {
   if (typeof window === 'undefined') return null;
@@ -77,15 +81,18 @@ function onStorage(event: StorageEvent) {
     event.key === null ||
     event.key === LS_KEYS.galleryImageSize ||
     event.key === LS_KEYS.detailImageSize ||
-    event.key === LS_KEYS.detailVideoSize
+    event.key === LS_KEYS.detailVideoSize ||
+    event.key === LS_KEYS.mediaAcceleration
   ) {
     if (event.key === null || event.key === LS_KEYS.galleryImageSize) galleryStorageFailed = false;
     if (event.key === null || event.key === LS_KEYS.detailImageSize) detailStorageFailed = false;
     if (event.key === null || event.key === LS_KEYS.detailVideoSize) detailVideoStorageFailed = false;
+    if (event.key === null || event.key === LS_KEYS.mediaAcceleration) mediaStorageFailed = false;
     /* Keep the SSR cookies in step when another tab changes a preference. */
     readGalleryImageSize();
     readDetailImageSize();
     readDetailVideoSize();
+    readMediaAcceleration();
     notify();
   }
 }
@@ -102,6 +109,42 @@ export function subscribeMediaSize(listener: () => void): () => void {
       window.removeEventListener('storage', onStorage);
     }
   };
+}
+
+/** Only the personal opt-out belongs in storage. Never persist a site override. */
+function readMediaAcceleration(): boolean {
+  const raw = mediaStorageFailed ? undefined : readStorage(LS_KEYS.mediaAcceleration);
+  const enabled = raw === undefined ? mediaFallback : raw !== 'false';
+  mediaFallback = enabled;
+  mirrorCookie(COOKIE_KEYS.mediaAcceleration, enabled ? null : 'false');
+  return enabled;
+}
+
+export function changeMediaAcceleration(enabled: boolean): void {
+  if (isMediaForced()) return;
+  const stored = enabled ? null : 'false';
+  mediaFallback = enabled;
+  mediaStorageFailed = !writeStorage(LS_KEYS.mediaAcceleration, stored);
+  mirrorCookie(COOKIE_KEYS.mediaAcceleration, stored);
+  notify();
+}
+
+export function subscribeMediaRoute(listener: () => void) {
+  const stopDevice = subscribeMediaSize(listener);
+  const stopPolicy = subscribeRouteState(listener);
+  return () => {
+    stopDevice();
+    stopPolicy();
+  };
+}
+
+export function mediaAccelerationEnabled() {
+  return isMediaForced() || readMediaAcceleration();
+}
+
+/** For imperative download and warmup requests. Rendered media uses useMediaUrl(). */
+export function currentMediaUrl(src: string) {
+  return mediaUrlFor(mediaAccelerationEnabled())(src);
 }
 
 /** Live gallery image size on this device, mirroring into the SSR cookie if needed. */
@@ -191,4 +234,6 @@ export function resetMediaSizeStoreForTests(): void {
   galleryStorageFailed = false;
   detailStorageFailed = false;
   detailVideoStorageFailed = false;
+  mediaFallback = true;
+  mediaStorageFailed = false;
 }

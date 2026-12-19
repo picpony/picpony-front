@@ -12,11 +12,13 @@ import {
   changeDetailImageSize,
   changeDetailVideoSize,
   changeGalleryImageSize,
+  changeMediaAcceleration,
   useDetailImageSize,
   useDetailVideoSize,
   useGalleryImageSize,
 } from '@/lib/mediaSizeStore';
-import { currentLineLabels, refreshRoutePolicy, subscribeRouteState } from '@/lib/route';
+import { currentLineLabels, isMediaForced, refreshRoutePolicy, subscribeRouteState } from '@/lib/route';
+import { useMediaAcceleration } from '@/lib/mediaSizeContext';
 import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
 import { SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
 
@@ -65,7 +67,7 @@ const DETAIL_VIDEO_SIZE_DESCRIPTIONS: Record<Exclude<DetailVideoSize, 'follow'>,
 
 /* What the server renders: `resolveApiLine` answers `direct` there and no policy is ever loaded,
    so `ready` is what keeps the row from claiming a line before the client has read one. */
-const INITIAL = { ready: false, api: '直连', apiForced: false };
+const INITIAL = { ready: false, api: '直连', apiForced: false, mediaForced: false };
 
 /**
  * 性能与加速. The API line in force is not only this user's business: an administrator can pin
@@ -86,6 +88,7 @@ export default function LinesSection() {
         ready: true,
         api: labels.api,
         apiForced: labels.apiForced,
+        mediaForced: isMediaForced(),
       });
     };
     read();
@@ -94,6 +97,7 @@ export default function LinesSection() {
   const [refreshing, setRefreshing] = useState(false);
 
   const relay = useSyncedSetting('useHongKongRelay');
+  const accelerated = useMediaAcceleration();
   const gallerySize = useGalleryImageSize();
   const detailSize = useDetailImageSize();
   const detailVideoSize = useDetailVideoSize();
@@ -138,6 +142,24 @@ export default function LinesSection() {
           description="通过 PicPony 中转访问 Derpibooru，关闭则直连原站"
           checked={relay}
           onChange={(on) => changeSyncedSetting('useHongKongRelay', on)}
+        />
+      )}
+      {lines.mediaForced ? (
+        <SettingsRow
+          label="媒体加速"
+          badge={
+            <Badge tone="warning" size="sm">
+              全站强制
+            </Badge>
+          }
+          supporting="管理员已统一开启图片、视频和下载加速，解除后恢复本设备的选择"
+        />
+      ) : (
+        <SwitchRow
+          label="媒体加速"
+          description="加速图片浏览、视频播放和原图下载，关闭后直连原站（仅保存在本设备）"
+          checked={accelerated}
+          onChange={changeMediaAcceleration}
         />
       )}
       {/* Device-local image clarity presets: stay visible even when an admin pins request lines,

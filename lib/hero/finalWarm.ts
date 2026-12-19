@@ -1,13 +1,13 @@
 'use client';
 
 import { mediaFacts } from '@/lib/detail';
-import { readDetailImageSize } from '@/lib/mediaSizeStore';
+import { currentMediaUrl, readDetailImageSize } from '@/lib/mediaSizeStore';
 import type { ImagePreview } from '@/lib/types/image';
 
 /** The URL the detail's final `<img>` will request for this picture, or `''` for none. */
 function detailFinalRequestUrl(image: ImagePreview): string {
   const facts = mediaFacts(image, { detailSize: readDetailImageSize() });
-  return facts.isVideo ? '' : facts.imageSrc;
+  return facts.isVideo ? '' : currentMediaUrl(facts.imageSrc);
 }
 
 type WarmProbeEntry = {

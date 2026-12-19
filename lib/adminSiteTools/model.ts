@@ -194,12 +194,10 @@ export const cloudFields: FieldSpec[] = [
   },
   { key: 'semantic_cloud_clear_key', label: '清除已保存的密钥', kind: 'boolean' },
 ];
-/* The policy field is 线路规则 — the original console's own word for it — under the editor's API 线路
-   heading: as 全站 API 线路 the field repeated the heading directly above it (G2-016, as 搜索解析方式 did). */
 export const apiRouteFields: FieldSpec[] = [
   {
     key: 'policy',
-    label: '线路规则',
+    label: 'API 线路规则',
     options: [
       { value: 'auto', label: '按用户设置' },
       { value: 'direct', label: '直连' },
@@ -219,6 +217,12 @@ export const apiRouteFields: FieldSpec[] = [
     label: '向第三方线路传递用户的 API Key',
     kind: 'boolean',
     helper: '开启后，所选第三方服务可接收到用户绑定的密钥',
+  },
+  {
+    key: 'force_media_acceleration',
+    label: '强制使用媒体加速线路',
+    kind: 'boolean',
+    helper: '浏览器直连的 DerpiCDN 图片、视频和下载将统一改用加速线路。关闭后恢复个人偏好，不影响 API 线路。',
   },
 ];
 export const relayFields: FieldSpec[] = [
@@ -1114,7 +1118,7 @@ export function storagePayload(values: Values): StorageConfigDraft {
 }
 
 export function routePayload(values: Values): Row {
-  const body = fieldsPayload(apiRouteFields, values);
+  const body = fieldsPayload(apiRouteFields, { force_media_acceleration: false, ...values });
   const urls = text(body.third_party_urls)
     .split(/[\s,，]+/)
     .filter(Boolean);

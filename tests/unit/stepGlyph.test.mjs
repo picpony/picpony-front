@@ -469,6 +469,7 @@ test('PicDetail strikes step arrows immediately on accepted clicks and on spinne
       '@/lib/imageDescription': { describeImage: () => 'desc' },
       '@/lib/mediaSize': { microImageSource: () => '' },
       '@/lib/mediaSizeStore': { useDetailImageSize: () => 'large', useDetailVideoSize: () => 'follow' },
+      '@/lib/mediaSizeContext': { useMediaUrl: () => (src) => src },
       '@/lib/hero/constants': {
         HERO_DURATIONS: { forward: 268, back: 268 },
         HERO_RETURN_FADE: { start: 0, end: 0.3 },

@@ -3693,7 +3693,7 @@ test('watchDetailFinalProbe reuses in-flight probes, bounds warming, and watchIm
           imageSrc: image.finalUrl ?? `https://cdn.test/${image.id}/large.png`,
         }),
       },
-      '@/lib/mediaSizeStore': { readDetailImageSize: () => 'large' },
+      '@/lib/mediaSizeStore': { currentMediaUrl: (src) => src, readDetailImageSize: () => 'large' },
     },
     globals,
   );

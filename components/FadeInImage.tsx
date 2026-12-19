@@ -7,11 +7,13 @@ import {
   createInitialAttempt,
   isResilientImageUrl,
   LOAD_TIMEOUT_MS,
+  OPTIMIZER_ACTIVE,
   resolveNextAttempt,
   type LoadAttempt,
 } from '@/lib/imageLoader';
 import { forgetLoadedImageSrc, getLoadedImageSrc, loadedImageKey, rememberLoadedImageSrc } from '@/lib/loadedImages';
 import { IMAGE_QUALITY } from '@/lib/mediaSize';
+import { useMediaUrl } from '@/lib/mediaSizeContext';
 import {
   MediaLoadingPlaceholder,
   type LoadingIndicatorSize,
@@ -110,8 +112,15 @@ interface FadeInImageProps extends ImageProps {
 export default function FadeInImage(props: FadeInImageProps) {
   const src = typeof props.src === 'string' ? props.src : '';
   const useLayers = Boolean(src) && isResilientImageUrl(src);
+  const mediaUrl = useMediaUrl();
+  const directSrc = mediaUrl(src);
   return (
-    <FadeInImageInner key={`${src || 'static'}:${props.unoptimized ? 'd' : 'o'}`} useLayers={useLayers} {...props} />
+    <FadeInImageInner
+      key={`${directSrc || 'static'}:${props.unoptimized ? 'd' : 'o'}`}
+      useLayers={useLayers}
+      directSrc={directSrc}
+      {...props}
+    />
   );
 }
 
@@ -137,11 +146,12 @@ function FadeInImageInner({
   placeholderVariant = 'default',
   placeholderSize,
   useLayers,
+  directSrc,
   onGiveUp,
   unoptimized,
   quality = IMAGE_QUALITY,
   ...props
-}: FadeInImageProps & { useLayers: boolean }) {
+}: FadeInImageProps & { useLayers: boolean; directSrc: string }) {
   /* **A picture the server rendered is shown as it decodes, not after hydration.** The fade
      keys on `isLoaded`, which only JS can set, so every server-rendered `<img>` sat at zero
      opacity until the page had hydrated — seconds on a slow phone, with fifty blank cards
@@ -157,7 +167,7 @@ function FadeInImageInner({
   const isStatic = typeof props.src !== 'string';
   const cacheKey = isStatic
     ? ''
-    : loadedImageKey(src, !unoptimized, {
+    : loadedImageKey(directSrc, !unoptimized, {
         quality,
         sizes: props.sizes,
         width: props.width,
@@ -168,7 +178,9 @@ function FadeInImageInner({
   const [cachedSrc, setCachedSrc] = useState<string | undefined>(() =>
     mounted && cacheKey ? getLoadedImageSrc(cacheKey) : undefined,
   );
-  const [load, setLoad] = useState<LoadState>(() => initialState(src, !unoptimized));
+  // Only the optimizer takes the canonical URL. Every browser attempt uses one selected host.
+  const firstSrc = !unoptimized && OPTIMIZER_ACTIVE ? src : directSrc;
+  const [load, setLoad] = useState<LoadState>(() => initialState(firstSrc, !unoptimized));
   const timerRef = useRef(0);
   const { attempt, shown, generation } = load;
   const displaySrc = isStatic ? props.src : (cachedSrc ?? shown.url);
@@ -203,7 +215,7 @@ function FadeInImageInner({
       const next: LoadAttempt = isStatic
         ? { ...state.attempt, giveUp: true }
         : useLayers
-          ? resolveNextAttempt(src, state.attempt)
+          ? resolveNextAttempt(directSrc, state.attempt)
           : state.attempt.optimized
             ? { ...state.attempt, optimized: false }
             : { ...state.attempt, giveUp: true };
@@ -288,7 +300,7 @@ function FadeInImageInner({
       setLoad((state) =>
         state.attempt.giveUp
           ? {
-              ...initialState(src, !unoptimized),
+              ...initialState(firstSrc, !unoptimized),
               generation: state.generation + 1,
             }
           : { ...state, generation: state.generation + 1 },
@@ -296,7 +308,7 @@ function FadeInImageInner({
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
-  }, [heldOffline, givenUp, src, unoptimized]);
+  }, [heldOffline, givenUp, firstSrc, unoptimized]);
 
   const reportedRef = useRef(false);
   useEffect(() => {

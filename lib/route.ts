@@ -1,15 +1,8 @@
 /**
- * Request lines: which host answers a Derpibooru API request, and who decides.
- *
- * Applies only to Derpibooru `/api/` calls; PicPony's own API base, avatars, banners and
- * Derpibooru media (`derpicdn.net`, direct) are not part of it. A line is a server-pushed
- * policy, not a user preference: only when it says `auto` does the visitor's own PicPony API
- * toggle get a vote — and when it is forced, settings hide the API switch and report the forced
- * value. The line is applied per request over the canonical URL (the base constants stay immutable
- * string literals — a bundler folds an `export const` into every call site, so reassigning the
- * module binding changes nothing), and the policy is inlined into the document (read by
- * `lib/bootstrap.server.ts` and serialized by `lib/route.server.ts`) so `proxyFetch` never waits
- * on a client round trip for it.
+ * The API and media policies share a bootstrap snapshot but are resolved independently.
+ * Only an `auto` API policy consults the visitor’s API preference. Media acceleration has
+ * a separate override that never changes the stored preference or canonical image records.
+ * See docs/request-lines.md.
  */
 
 import { LS_KEYS, PICPONY_RELAY_PATH } from '@/lib/constants';
@@ -56,6 +49,7 @@ const policy = {
   api: 'auto' as ApiPolicy,
   thirdPartyUrl: '',
   thirdPartyPassApiKey: false,
+  forceMediaAcceleration: false,
 };
 
 // --- Subscription, for /settings' picker and status line --------------------
@@ -109,6 +103,7 @@ function applyRoutePolicy(status: SiteStatusResponse) {
   policy.api = usable ? (api as ApiPolicy) : 'auto';
   policy.thirdPartyUrl = thirdParty;
   policy.thirdPartyPassApiKey = status.global_api_third_party_pass_api_key === true;
+  policy.forceMediaAcceleration = status.global_force_media_acceleration === true;
 
   syncLinePrefs();
 }
@@ -143,6 +138,7 @@ declare global {
       api?: string;
       thirdPartyUrl?: string;
       thirdPartyPassApiKey?: boolean;
+      forceMediaAcceleration?: boolean;
       blockFilters?: BlockFilters;
       /** The public image blacklist, sorted ids (`lib/blockFilters.ts`). */
       blacklist?: number[];
@@ -184,6 +180,7 @@ function adoptInlinePolicy(): Promise<void> | null {
     global_api_route_policy: inline.api,
     global_api_third_party_url: inline.thirdPartyUrl,
     global_api_third_party_pass_api_key: inline.thirdPartyPassApiKey,
+    global_force_media_acceleration: inline.forceMediaAcceleration,
   });
   return Promise.resolve();
 }
@@ -207,12 +204,16 @@ export function applySavedRoutePolicy(patch: Partial<SiteStatusResponse>): void 
     global_api_route_policy: policy.api,
     global_api_third_party_url: policy.thirdPartyUrl,
     global_api_third_party_pass_api_key: policy.thirdPartyPassApiKey,
+    global_force_media_acceleration: policy.forceMediaAcceleration,
   };
   for (const key of ['global_api_route_policy', 'global_api_third_party_url'] as const) {
     if (typeof patch[key] === 'string') merged[key] = patch[key];
   }
   if (typeof patch.global_api_third_party_pass_api_key === 'boolean') {
     merged.global_api_third_party_pass_api_key = patch.global_api_third_party_pass_api_key;
+  }
+  if (typeof patch.global_force_media_acceleration === 'boolean') {
+    merged.global_force_media_acceleration = patch.global_force_media_acceleration;
   }
   applyRoutePolicy(merged);
   ready = Promise.resolve();
@@ -237,6 +238,7 @@ export function routePolicyFromWire(data: WebsiteRoutingPolicy): SiteStatusRespo
     global_api_route_policy: data.policy.api_policy,
     global_api_third_party_url: data.policy.third_party_url ?? '',
     global_api_third_party_pass_api_key: data.policy.third_party_pass_api_key,
+    global_force_media_acceleration: data.policy.force_media_acceleration === true,
   };
 }
 
@@ -293,6 +295,14 @@ async function loadRoutePolicy(): Promise<void> {
 
 export const apiPolicy = () => policy.api;
 export const isApiForced = () => policy.api !== 'auto';
+
+/** Hydration can read the effective line before the shell adopts the inline snapshot. */
+export function isMediaForced(): boolean {
+  if (!ready && typeof window !== 'undefined' && window.__picponyRoutePolicy?.api) {
+    return window.__picponyRoutePolicy.forceMediaAcceleration === true;
+  }
+  return policy.forceMediaAcceleration;
+}
 
 /** Notify subscribers (such as `/settings`) after the policy or stored preference changes. */
 export function syncLinePrefs() {

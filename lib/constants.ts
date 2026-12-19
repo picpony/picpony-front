@@ -84,6 +84,7 @@ export const LS_KEYS = {
   detailImageSize: 'picpony_detail_image_size',
   /** 详情页视频大小（仅本设备）: `follow`（默认，跟随图片规格） / `medium` / `large` / `full`. */
   detailVideoSize: 'picpony_detail_video_size',
+  mediaAcceleration: 'picpony_media_acceleration',
   showUploads: 'picpony_show_uploads',
   showFaves: 'picpony_show_faves',
   showPosts: 'picpony_show_posts',
@@ -223,6 +224,7 @@ export const COOKIE_KEYS = {
   detailImageSize: 'detailImageSize',
   /** 详情页视频大小（仅本设备，SSR 首屏镜像）: `follow` / `medium` / `large` / `full`. */
   detailVideoSize: 'detailVideoSize',
+  mediaAcceleration: 'mediaAcceleration',
   /**
    * `1` when the backend last said this device's session may use the site during
    * maintenance (`is_admin` on the status document, read with the session's token). The

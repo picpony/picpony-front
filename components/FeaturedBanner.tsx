@@ -31,6 +31,7 @@ import {
   stageVideoSource,
 } from '@/lib/mediaSize';
 import { derpiMp4Url, derpiVideoPosterUrl, isVideoCodecError, supportsWebmVideo } from '@/lib/videoFormat';
+import { useMediaUrl } from '@/lib/mediaSizeContext';
 import { clearImageSequence } from '@/lib/imageSequence';
 import { GALLERY_BLOCK_SIZES } from '@/lib/masonry';
 import { formatCount } from '@/lib/format';
@@ -152,6 +153,7 @@ export default function FeaturedBanner({
   const format = imageFormatOf(featured);
   const isVideo = isVideoImage(featured, format);
   const isAnimated = isAnimatedImage(featured, format);
+  const mediaUrl = useMediaUrl();
   const displayImageUrl = stageImageSource(featured);
   const displayVideoUrl = stageVideoSource(featured);
   const posterRawUrl = isVideo ? derpiVideoPosterUrl(featured) : null;
@@ -171,7 +173,7 @@ export default function FeaturedBanner({
     onActivate: () => clearImageSequence(),
   });
 
-  const videoSrc = isVideo ? (playAllowed ? resolvedVideoUrl : `${resolvedVideoUrl}#t=0.1`) : '';
+  const videoSrc = isVideo ? mediaUrl(playAllowed ? resolvedVideoUrl : `${resolvedVideoUrl}#t=0.1`) : '';
   const videoFrameReady = isVideo && !usePosterOnly && loadedVideoUrl === videoSrc;
   const posterReady = Boolean(posterRawUrl && loadedPosterUrl === posterRawUrl);
   const videoSettled = isVideo && settledVideoUrl === videoSrc;

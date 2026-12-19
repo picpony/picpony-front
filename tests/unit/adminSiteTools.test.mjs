@@ -663,7 +663,7 @@ test('the API route editor offers auto, and candidates are deduplicated in order
   assert.ok(model.apiRouteFields[0].options.some((o) => o.value === 'auto'));
   assert.deepEqual(
     plain(model.routePayload({ policy: 'auto', third_party_urls: '', third_party_pass_api_key: false })),
-    { policy: 'auto', third_party_urls: '', third_party_pass_api_key: false },
+    { policy: 'auto', third_party_urls: '', third_party_pass_api_key: false, force_media_acceleration: false },
   );
   assert.equal(
     model.routePayload({
@@ -673,6 +673,19 @@ test('the API route editor offers auto, and candidates are deduplicated in order
     }).third_party_urls,
     'https://two.test\nhttps://one.test',
   );
+});
+test('the media override is an independent boolean on every API line', () => {
+  const media = model.apiRouteFields.find((field) => field.key === 'force_media_acceleration');
+  assert.equal(media.kind, 'boolean');
+  assert.equal(media.label, '强制使用媒体加速线路');
+  for (const policy of ['auto', 'direct', 'picpony_api', 'third_party']) {
+    const api = { policy, third_party_urls: 'https://one.test', third_party_pass_api_key: false };
+    for (const force_media_acceleration of [true, false]) {
+      const values = { ...api, force_media_acceleration };
+      assert.deepEqual(plain(model.routePayload(values)), values);
+    }
+    assert.throws(() => model.routePayload({ ...api, force_media_acceleration: 'false' }), model.FormProblem);
+  }
 });
 test('accepted cloud timing shares the public rule, handles key clearing, and cannot overwrite a concurrent mode save', () => {
   const cache = new Map();
@@ -797,6 +810,7 @@ const mutations = [
         policy: 'third_party',
         third_party_urls: 'https://one.test\nhttps://two.test',
         third_party_pass_api_key: true,
+        force_media_acceleration: false,
       },
     ],
     'PUT',
@@ -805,14 +819,15 @@ const mutations = [
       policy: 'third_party',
       third_party_urls: ['https://one.test', 'https://two.test'],
       third_party_pass_api_key: true,
+      force_media_acceleration: false,
     },
   ],
   [
     'saveApiRoute',
-    [{ policy: 'auto', third_party_urls: '', third_party_pass_api_key: false }],
+    [{ policy: 'auto', third_party_urls: '', third_party_pass_api_key: false, force_media_acceleration: true }],
     'PUT',
     '/admin/api-route-policy',
-    { policy: 'auto', third_party_urls: [], third_party_pass_api_key: false },
+    { policy: 'auto', third_party_urls: [], third_party_pass_api_key: false, force_media_acceleration: true },
   ],
   [
     'saveRelayConfig',
@@ -1030,6 +1045,7 @@ test('the route panel reads the stored API line, with candidates, history and re
     global_api_third_party_url: 'https://one.test',
     global_api_third_party_urls: ['https://one.test', 'https://two.test'],
     global_api_third_party_pass_api_key: true,
+    global_force_media_acceleration: true,
     relay_origin_previous_policy: 'auto',
     global_api_third_party_history: [
       { time: '2026-10-18 10:00:00', url: 'https://one.test', reason: 'timeout' },
@@ -1050,6 +1066,7 @@ test('the route panel reads the stored API line, with candidates, history and re
     policy: 'third_party',
     third_party_urls: 'https://one.test\nhttps://two.test',
     third_party_pass_api_key: true,
+    force_media_acceleration: true,
   });
   assert.equal(routes.revision, 12);
   assert.equal(routes.currentUrl, 'https://one.test');
@@ -1058,6 +1075,25 @@ test('the route panel reads the stored API line, with candidates, history and re
     { time: '2026-10-18 10:00:00', url: 'https://one.test', reason: 'timeout' },
     { time: '', url: '', reason: '' },
   ]);
+});
+test('legacy route reads default to personal media preferences and saves return the stored override', async () => {
+  const legacy = {
+    global_api_route_policy: 'direct',
+    global_api_third_party_url: '',
+    global_api_third_party_urls: [],
+    global_api_third_party_pass_api_key: false,
+    relay_origin_previous_policy: null,
+    global_api_third_party_history: [],
+    revision: 2,
+  };
+  const saved = { ...legacy, global_force_media_acceleration: true, revision: 3 };
+  const f = fixture(({ method }) => (method === 'GET' ? legacy : saved));
+  const { api } = await f.api.readSiteRoutes('fixture-token');
+  assert.equal(api.force_media_acceleration, false);
+  const result = await f.api.saveApiRoute('fixture-token', { ...api, force_media_acceleration: true });
+  assert.deepEqual(plain(result), saved);
+  assert.equal(f.calls[1].options.json.policy, 'direct');
+  assert.equal(f.calls[1].options.json.force_media_acceleration, true);
 });
 test('the semantic panel reads the stored mode and cloud model; the key only as its mask', async () => {
   const f = fixture((call) =>

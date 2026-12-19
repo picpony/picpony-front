@@ -629,7 +629,11 @@ export function stubFor(rawUrl, method) {
     return { body: JSON.stringify(build(url)), contentType: 'application/json' };
   }
 
-  if (/(^|\.)derpicdn\.net$/.test(target.hostname) || url.pathname === '/_next/image') {
+  if (
+    /(^|\.)derpicdn\.net$/.test(target.hostname) ||
+    target.hostname === 'derpicdn.muyni.dpdns.org' ||
+    url.pathname === '/_next/image'
+  ) {
     return { body: PIXEL_PNG_BASE64, contentType: 'image/png', binary: true };
   }
 

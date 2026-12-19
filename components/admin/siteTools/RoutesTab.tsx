@@ -17,8 +17,8 @@ const POLICY_LABELS = Object.fromEntries((apiRouteFields[0].options ?? []).map((
 const HISTORY_SHOWN = 5;
 
 /**
- * 全站线路: the stored API line every browser applies (`GET /routing-policy`), which the relay's
- * origin alert also switches to a third-party candidate and back (`GET /admin/api-route-policy`).
+ * 全站线路: the stored API line and the independent media override. The relay's origin alert
+ * switches only the API line to a third-party candidate and back.
  * A save is applied to this browser at once from the answer (its `global_*` keys are the patch
  * `applySavedRoutePolicy` takes).
  */
@@ -34,7 +34,7 @@ function RoutesTab({ token }: AdminPanelProps) {
     <div className="space-y-6">
       <SectionHeader section="routes" onRefresh={routes.refresh} isLoading={routes.refreshing} />
       <AdminNote>
-        所有访客与用户按此线路访问图库 API；原站异常时将自动切换至可用的第三方候选地址，恢复后切回原线路。
+        图库 API 和媒体线路分别设置。原站异常时，只有图库 API 会自动切换至可用的第三方候选地址，恢复后切回原线路。
       </AdminNote>
       <ReadState
         title="全站线路加载失败"
@@ -45,7 +45,7 @@ function RoutesTab({ token }: AdminPanelProps) {
         {data && (
           <>
             <ConfigEditor
-              title="API 线路"
+              title="图库 API 与媒体线路"
               token={token}
               initial={data.api}
               fields={apiRouteFields}
@@ -53,7 +53,9 @@ function RoutesTab({ token }: AdminPanelProps) {
               save={(v) => api.saveApiRoute(token, v)}
               refresh={applied}
               confirmation={(v) =>
-                `确定要修改全站 API 线路吗？所有访客与用户都会受此规则影响。${v.third_party_pass_api_key ? '用户的 API Key 将会传给所配置的第三方服务。' : ''}`
+                `确定要保存全站线路设置吗？图库 API 线路：${POLICY_LABELS[String(v.policy)]}。` +
+                `DerpiCDN 图片、视频和下载：${v.force_media_acceleration ? '强制使用加速线路' : '按个人偏好选择线路'}。` +
+                (v.third_party_pass_api_key ? '用户的 API Key 将会传给所配置的第三方服务。' : '')
               }
             >
               {(data.currentUrl || data.previousPolicy) && (

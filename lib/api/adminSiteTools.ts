@@ -217,8 +217,8 @@ export function deleteFeedback(token: string, targets: number[]) {
  * The site-wide API line, one stored row (`website_routing_policy`) that every browser applies
  * (`GET /routing-policy`), the APP's follow-website mode reads, and the relay's origin alert
  * switches to a third-party candidate and back. `GET /admin/api-route-policy` reads the API line
- * with its candidates and failover history; `PUT` answers what it stored and the row's new
- * `revision`.
+ * with its candidates and failover history, plus the independent media acceleration override.
+ * `PUT` answers what it stored and the row's new `revision`.
  */
 export interface RouteHistory {
   time: string;
@@ -239,6 +239,7 @@ interface WireApiRoute {
   global_api_third_party_url: string;
   global_api_third_party_urls: string[];
   global_api_third_party_pass_api_key: boolean;
+  global_force_media_acceleration?: boolean;
   relay_origin_previous_policy: string | null;
   global_api_third_party_history: { time?: unknown; url?: unknown; reason?: unknown }[];
   revision: number;
@@ -250,6 +251,7 @@ export async function readSiteRoutes(token: string, signal?: AbortSignal): Promi
       policy: apiLine.global_api_route_policy,
       third_party_urls: apiLine.global_api_third_party_urls.join('\n'),
       third_party_pass_api_key: apiLine.global_api_third_party_pass_api_key,
+      force_media_acceleration: apiLine.global_force_media_acceleration === true,
     },
     revision: apiLine.revision,
     currentUrl: apiLine.global_api_third_party_url,
@@ -273,6 +275,7 @@ export const saveApiRoute = (token: string, values: Values) => {
     policy: body.policy,
     third_party_urls: text(body.third_party_urls).split('\n').filter(Boolean),
     third_party_pass_api_key: body.third_party_pass_api_key,
+    force_media_acceleration: body.force_media_acceleration,
   });
 };
 

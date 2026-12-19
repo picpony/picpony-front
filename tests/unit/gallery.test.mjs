@@ -768,6 +768,7 @@ test('FadeInImage keys FadeInImageInner on unoptimized so mode flips reset ladde
         'next/image': { default: 'Image' },
         '@/components/icons/shell': { MdBrokenImage: 'MdBrokenImage' },
         '@/lib/imageLoader': loader,
+        '@/lib/mediaSizeContext': { useMediaUrl: () => (src) => src },
         '@/lib/loadedImages': {
           forgetLoadedImageSrc() {},
           getLoadedImageSrc: (key) => cache.get(key),

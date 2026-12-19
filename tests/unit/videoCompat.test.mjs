@@ -345,6 +345,7 @@ test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video ste
         cancelOtherBackgroundImageDetailPrefetch() {},
         prefetchImageDetail() {},
       },
+      '@/lib/mediaSizeStore': { currentMediaUrl: (src) => src },
       './constants': { HERO_GALLERY_ANCHOR_SELECTOR: 'a' },
       '@/lib/appearance': { motionTier: () => 'standard' },
       '@/lib/mediaSize': mediaSize,

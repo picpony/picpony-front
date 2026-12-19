@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { bbcodeToSafeHtml, type RichImageAttributes } from '@/lib/bbcode';
 import { forgetLoadedImageSrc, getLoadedImage, loadedImageKey, rememberLoadedImageSrc } from '@/lib/loadedImages';
 import { IMAGE_QUALITY, MEDIA_SIZES } from '@/lib/mediaSize';
+import { useMediaUrl } from '@/lib/mediaSizeContext';
 import { useMounted } from '@/lib/overlay';
 import { useRichTextScrollbars } from '@/lib/overlayScrollbar';
 import { inAppHref, isInternalHref, isPlainActivation } from '@/lib/richTextLinks';
@@ -59,12 +60,12 @@ function richImageCacheKey(rawSrc: string): string {
  * reuses its winning URL and intrinsic dimensions (`lib/loadedImages.ts`), painting synchronously
  * without `data-loading` or a placeholder-to-natural size jump.
  */
-function richImage(src: string, mounted: boolean): RichImageAttributes {
+function richImage(src: string, mounted: boolean, mediaUrl: (url: string) => string): RichImageAttributes {
   if (mounted) {
     const cached = getLoadedImage(richImageCacheKey(src));
-    if (cached) return { src: cached.src, loaded: true, width: cached.width, height: cached.height };
+    if (cached) return { src: mediaUrl(cached.src), loaded: true, width: cached.width, height: cached.height };
   }
-  if (!isOptimizableDerpi(src)) return { src };
+  if (!isOptimizableDerpi(src)) return { src: mediaUrl(src) };
   const { props } = getImageProps({
     src,
     alt: '',
@@ -72,7 +73,7 @@ function richImage(src: string, mounted: boolean): RichImageAttributes {
     sizes: MEDIA_SIZES.content,
     quality: IMAGE_QUALITY,
   });
-  return { src: props.src, srcSet: props.srcSet, sizes: props.sizes };
+  return { src: mediaUrl(props.src), srcSet: props.srcSet, sizes: props.sizes };
 }
 
 /** The canonical raw URL matching what `richImage(src)` was called with. */
@@ -105,7 +106,7 @@ function originalOf(img: HTMLImageElement): string {
  * picture's own URL once, and a failed own URL says so in place — `complete` alone is true for a
  * failed picture too, so the test is `naturalWidth` (docs/design/primitives.md#loading-and-failure).
  */
-function settleImage(img: HTMLImageElement, failed: boolean) {
+function settleImage(img: HTMLImageElement, failed: boolean, mediaUrl: (url: string) => string) {
   const key = richImageCacheKey(canonicalImageSrc(img));
   if (!failed) {
     if (key && img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -119,7 +120,7 @@ function settleImage(img: HTMLImageElement, failed: boolean) {
     const original = originalOf(img);
     img.removeAttribute('srcset');
     img.removeAttribute('sizes');
-    img.src = original;
+    img.src = mediaUrl(original);
     return;
   }
   img.removeAttribute('data-loading');
@@ -137,15 +138,16 @@ function settleImage(img: HTMLImageElement, failed: boolean) {
  */
 export default function BBCodeRenderer({ content, className, eagerImages }: BBCodeRendererProps) {
   const mounted = useMounted();
+  const mediaUrl = useMediaUrl();
   const html = useMemo(
     () =>
       bbcodeToSafeHtml(content, {
-        image: (src) => richImage(src, mounted),
+        image: (src) => richImage(src, mounted, mediaUrl),
         zoomable: true,
         isInternal: isInternalHref,
         eagerImages,
       }),
-    [content, mounted, eagerImages],
+    [content, mounted, eagerImages, mediaUrl],
   );
   const ref = useRef<HTMLDivElement>(null);
   useRichTextScrollbars(ref, html);
@@ -160,10 +162,12 @@ export default function BBCodeRenderer({ content, className, eagerImages }: BBCo
     const root = ref.current;
     if (!root) return;
     const onLoad = (event: Event) => {
-      if (event.target instanceof HTMLImageElement && root.contains(event.target)) settleImage(event.target, false);
+      if (event.target instanceof HTMLImageElement && root.contains(event.target))
+        settleImage(event.target, false, mediaUrl);
     };
     const onError = (event: Event) => {
-      if (event.target instanceof HTMLImageElement && root.contains(event.target)) settleImage(event.target, true);
+      if (event.target instanceof HTMLImageElement && root.contains(event.target))
+        settleImage(event.target, true, mediaUrl);
     };
     root.addEventListener('load', onLoad, true);
     root.addEventListener('error', onError, true);
@@ -172,7 +176,7 @@ export default function BBCodeRenderer({ content, className, eagerImages }: BBCo
     for (const img of root.querySelectorAll<HTMLImageElement>('img')) {
       if (!img.complete) continue;
       if (img.hasAttribute('data-loading') || img.naturalWidth === 0) {
-        settleImage(img, img.naturalWidth === 0);
+        settleImage(img, img.naturalWidth === 0, mediaUrl);
       } else {
         const key = richImageCacheKey(canonicalImageSrc(img));
         if (key && img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -184,7 +188,7 @@ export default function BBCodeRenderer({ content, className, eagerImages }: BBCo
       root.removeEventListener('load', onLoad, true);
       root.removeEventListener('error', onError, true);
     };
-  }, [html]);
+  }, [html, mediaUrl]);
 
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target instanceof Element ? event.target : null;
