@@ -17,7 +17,6 @@ import {
   imageFormatOf,
   isAnimatedImage,
   isVideoImage,
-  shouldBypassGalleryOptimizer,
 } from '@/lib/mediaSize';
 import { useGalleryImageSize } from '@/lib/mediaSizeStore';
 import { useMounted } from '@/lib/overlay';
@@ -92,7 +91,6 @@ export const FolderCard = memo(function FolderCard({
   const format = imageFormatOf(cover);
   const isVideo = isVideoImage(cover, format);
   const animated = isAnimatedImage(cover, format);
-  const bypassOptimizer = shouldBypassGalleryOptimizer(animated, gallerySize);
   const animatedTargetWidth =
     animated && mounted
       ? estimateCardWidth(window.innerWidth) * Math.min(window.devicePixelRatio || 1, ANIMATED_MAX_DENSITY)
@@ -152,7 +150,6 @@ export const FolderCard = memo(function FolderCard({
             width: cover.width || 1,
             height: cover.height || 1,
             animated,
-            unoptimized: bypassOptimizer,
           }
         : undefined;
     if (card) rememberFolderOrigin(href, card, seed);
@@ -198,7 +195,7 @@ export const FolderCard = memo(function FolderCard({
               fill
               sizes={MASONRY_CARD_SIZES}
               quality={IMAGE_QUALITY}
-              unoptimized={bypassOptimizer}
+              unoptimized={animated}
               className="object-cover"
             />
           ) : coverPending || waitingForAnimatedRendition ? (

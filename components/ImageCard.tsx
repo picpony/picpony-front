@@ -25,7 +25,6 @@ import {
   imageFormatOf,
   isAnimatedImage,
   isVideoImage,
-  shouldBypassGalleryOptimizer,
 } from '@/lib/mediaSize';
 import { useGalleryImageSize } from '@/lib/mediaSizeStore';
 import { useMotionTier } from '@/lib/appearance';
@@ -62,11 +61,10 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
   const linkRef = useRef<HTMLAnchorElement>(null);
   const gallerySize = useGalleryImageSize();
   const thumbUrl = galleryStillSource(image, gallerySize);
-  const mediaUrl = galleryVideoSource(image, gallerySize);
+  const mediaUrl = galleryVideoSource(image);
   const format = imageFormatOf(image);
   const isVideo = isVideoImage(image, format);
   const animated = isAnimatedImage(image, format);
-  const bypassOptimizer = shouldBypassGalleryOptimizer(animated, gallerySize);
   const name = describeImage(image);
 
   /* **Covered from the very first render when the server knew to cover it** — the cookie
@@ -248,8 +246,9 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
               sizes={MASONRY_CARD_SIZES}
               /* Below the first row the picture is not what the page is waiting for. */
               fetchPriority={index < 4 ? undefined : 'low'}
-              /* Animated renditions and `large` (高清) cards bypass the optimizer directly. */
-              unoptimized={bypassOptimizer}
+              /* Animated renditions are already sized for the card; the optimizer would pass
+                 them through untouched anyway. */
+              unoptimized={animated}
               onGiveUp={markFailed}
             />
           ) : (

@@ -91,14 +91,13 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 
 `COOKIE_KEYS.galleryImageSize`, `COOKIE_KEYS.detailImageSize` and `COOKIE_KEYS.detailVideoSize` mirror the device-local media size preferences, and `MediaSizeProvider` (`components/SsrMediaProviders.tsx`) makes server markup and the client's first attempt agree. Browser requests use the selected [media line](request-lines.md#media-delivery); shared records always keep canonical URLs.
 
-`lib/mediaSize.ts` owns the Derpibooru rendition selection rules, `IMAGE_QUALITY` (`82`) and semantic `MEDIA_SIZES` presets. Philomena (`ImageView.thumb_urls/2`) populates all eight standard `representations` keys on every visible record (automatically pointing ungenerated smaller slots to `full.<ext>`), so selectors read their target standard slot directly without cross-slot fallback (`full` also accepts `view_url`). `lib/mediaSizeStore.ts` owns the device-local gallery (`small` / `medium` default / `large`), detail image (`medium` / `large` default / `full`) and detail video (`follow` default / `medium` / `large` / `full`) preferences exposed under `性能与加速`.
+`lib/mediaSize.ts` owns the Derpibooru rendition selection rules, `IMAGE_QUALITY` (`82`) and semantic `MEDIA_SIZES` presets. Philomena (`ImageView.thumb_urls/2`) populates all eight standard `representations` keys on every visible record (automatically pointing ungenerated smaller slots to `full.<ext>`), so selectors read their target standard slot directly without cross-slot fallback (`full` also accepts `view_url`). `lib/mediaSizeStore.ts` owns the device-local gallery (`small` / `medium` default), detail image (`medium` / `large` default) and detail video (`follow` default / `medium` / `large` / `full`) preferences exposed under `性能与加速`.
 
 | Image | Delivery |
 | --- | --- |
 | Still gallery card (`small` / `medium`) | Canonical `derpicdn.net` rendition through `/_next/image` once (`q=82`), then the selected media line with exponential backoff |
-| Still gallery card (`large`) | Bypass optimizer; `large` rendition on the selected media line with exponential backoff |
 | Animated gallery card | Bypass optimizer; `pickRendition` uses card width at up to 1.5× density, capped by `galleryImageSize`, on the selected media line |
-| Detail final (`medium` / `large` / `full`) | Selected media line for the rendition or original file (`DetailImage` renders `unoptimized`), never re-encoded through `/_next/image` |
+| Detail final (`medium` / `large`) | Selected media line for the rendition (`DetailImage` renders `unoptimized`), never re-encoded through `/_next/image` |
 
 Do not allow open `?url=` proxy hosts in Next's optimizer. `next.config.ts` restricts `localPatterns` to `/api/v1/media/**` (empty query) and `remotePatterns` to `derpicdn.net/img/**`, disables redirects (`maximumRedirects: 0`), caps `maximumResponseBody` at 15 MB, uses a single quality (`qualities: [82]`), and narrows widths to `imageSizes: [64, 128, 256, 384]` and `deviceSizes: [640, 960, 1280, 1920]`. `MASONRY_CARD_SIZES` comes from the actual drawer, gutters and column cap. Development bypasses optimization, so verify production too.
 

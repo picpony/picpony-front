@@ -245,7 +245,7 @@ test('mediaFacts exposes poster and MP4 resolution without SSR hydration drift',
   assert.equal(safari16Facts.videoPosterSrc, RAW_THUMB_GIF);
 
   /* Explicit detailVideoSize overrides detailSize independently; follow tracks detailSize. */
-  const mediumVideoFacts = detail.mediaFacts(sample, { detailSize: 'full', detailVideoSize: 'medium' });
+  const mediumVideoFacts = detail.mediaFacts(sample, { detailSize: 'large', detailVideoSize: 'medium' });
   assert.equal(mediumVideoFacts.videoSrc, RAW_WEBM);
   assert.equal(mediumVideoFacts.videoFallbackSrc, RAW_MP4);
 

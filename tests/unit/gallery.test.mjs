@@ -478,10 +478,10 @@ test('unified mediaSize selectors pick consistent renditions across gallery, det
   };
 
   assert.equal(mediaSize.parseGalleryImageSize('small'), 'small');
-  assert.equal(mediaSize.parseGalleryImageSize('large'), 'large');
+  assert.equal(mediaSize.parseGalleryImageSize('medium'), 'medium');
   assert.equal(mediaSize.parseGalleryImageSize('invalid'), 'medium');
   assert.equal(mediaSize.parseDetailImageSize('medium'), 'medium');
-  assert.equal(mediaSize.parseDetailImageSize('full'), 'full');
+  assert.equal(mediaSize.parseDetailImageSize('large'), 'large');
   assert.equal(mediaSize.parseDetailImageSize('invalid'), 'large');
   assert.equal(mediaSize.parseDetailVideoSize('follow'), 'follow');
   assert.equal(mediaSize.parseDetailVideoSize('medium'), 'medium');
@@ -490,18 +490,13 @@ test('unified mediaSize selectors pick consistent renditions across gallery, det
   assert.equal(mediaSize.parseDetailVideoSize('invalid'), 'follow');
   assert.equal(mediaSize.resolveDetailVideoSize('follow', 'medium'), 'medium');
   assert.equal(mediaSize.resolveDetailVideoSize('follow', 'large'), 'large');
-  assert.equal(mediaSize.resolveDetailVideoSize('follow', 'full'), 'full');
   assert.equal(mediaSize.resolveDetailVideoSize('full', 'medium'), 'full');
-  assert.equal(mediaSize.resolveDetailVideoSize('medium', 'full'), 'medium');
+  assert.equal(mediaSize.resolveDetailVideoSize('full', 'large'), 'full');
+  assert.equal(mediaSize.resolveDetailVideoSize('medium', 'large'), 'medium');
 
-  /* Gallery still & optimizer bypass */
+  /* Gallery still sources */
   assert.equal(mediaSize.galleryStillSource(pic, 'small'), reps.small);
   assert.equal(mediaSize.galleryStillSource(pic, 'medium'), reps.medium);
-  assert.equal(mediaSize.galleryStillSource(pic, 'large'), reps.large);
-  assert.equal(mediaSize.shouldBypassGalleryOptimizer(false, 'small'), false);
-  assert.equal(mediaSize.shouldBypassGalleryOptimizer(false, 'medium'), false);
-  assert.equal(mediaSize.shouldBypassGalleryOptimizer(false, 'large'), true);
-  assert.equal(mediaSize.shouldBypassGalleryOptimizer(true, 'medium'), true);
 
   /* Animated gallery cards respect the gallery size cap */
   const gif = { ...pic, format: 'gif', animated: true };
@@ -515,39 +510,28 @@ test('unified mediaSize selectors pick consistent renditions across gallery, det
     reps.medium,
     'medium caps animated renditions at medium',
   );
-  assert.equal(
-    mediaSize.galleryImageSource(gif, { animated: true, targetWidth: 1000, size: 'large' }),
-    reps.large,
-    'large allows animated renditions up to large',
-  );
 
   /* Video cards & stage / detail video */
-  assert.equal(mediaSize.galleryVideoSource(pic, 'small'), reps.small);
-  assert.equal(mediaSize.galleryVideoSource(pic, 'medium'), reps.small);
-  assert.equal(mediaSize.galleryVideoSource(pic, 'large'), reps.medium);
+  assert.equal(mediaSize.galleryVideoSource(pic), reps.small);
   assert.equal(mediaSize.stageImageSource(pic), reps.large);
   assert.equal(mediaSize.stageVideoSource(pic), reps.medium);
   assert.equal(mediaSize.microImageSource(pic), reps.thumb);
   assert.equal(mediaSize.shareImageSource(reps), reps.small);
   assert.equal(mediaSize.originalMediaSource(pic), reps.full);
+  assert.equal(mediaSize.detailVideoSource(pic, 'medium'), reps.medium);
+  assert.equal(mediaSize.detailVideoSource(pic, 'large'), reps.large);
+  assert.equal(mediaSize.detailVideoSource(pic, 'full'), reps.full);
 
-  /* Detail image sizes, including oversized protection in default large mode vs explicit full */
+  /* Detail image sizes, including oversized protection in default large mode */
   assert.equal(mediaSize.detailImageSource(pic, 'medium'), reps.medium);
   assert.equal(mediaSize.detailImageSource(pic, 'large'), reps.large);
-  assert.equal(mediaSize.detailImageSource(pic, 'full'), reps.full);
 
   const huge = { ...pic, size: 20 * 1024 * 1024, width: 9000, height: 6000 };
   assert.equal(mediaSize.detailImageSource(huge, 'large'), reps.medium, 'default large protects against >16MB/>40MP');
-  assert.equal(
-    mediaSize.detailImageSource(huge, 'full'),
-    reps.full,
-    'explicit full honors original even for huge files',
-  );
 
   /* mediaFacts forwards detailSize and independent detailVideoSize cleanly */
   assert.equal(detail.mediaFacts(pic, { detailSize: 'medium' }).imageSrc, reps.medium);
   assert.equal(detail.mediaFacts(pic, { detailSize: 'large' }).imageSrc, reps.large);
-  assert.equal(detail.mediaFacts(pic, { detailSize: 'full' }).imageSrc, reps.full);
   const webmPic = { ...pic, format: 'webm' };
   assert.equal(detail.mediaFacts(webmPic).videoSrc, reps.large, 'default follow + large plays large video');
   assert.equal(
@@ -556,19 +540,14 @@ test('unified mediaSize selectors pick consistent renditions across gallery, det
     'follow tracks detailSize=medium',
   );
   assert.equal(
-    detail.mediaFacts(webmPic, { detailSize: 'full', detailVideoSize: 'follow' }).videoSrc,
-    reps.full,
-    'follow tracks detailSize=full',
-  );
-  assert.equal(
     detail.mediaFacts(webmPic, { detailSize: 'large', detailVideoSize: 'full' }).videoSrc,
     reps.full,
     'independent video full overrides detailSize=large',
   );
   assert.equal(
-    detail.mediaFacts(webmPic, { detailSize: 'full', detailVideoSize: 'medium' }).videoSrc,
+    detail.mediaFacts(webmPic, { detailSize: 'large', detailVideoSize: 'medium' }).videoSrc,
     reps.medium,
-    'independent video medium overrides detailSize=full',
+    'independent video medium overrides detailSize=large',
   );
 
   /* Shared format, video and animation detection in lib/mediaSize.ts */
@@ -589,13 +568,10 @@ test('unified mediaSize selectors pick consistent renditions across gallery, det
   /* Direct standard-slot lookup: no cross-slot fallback; `full` also accepts `view_url`; hidden records return '' */
   const viewOnly = { id: 2, format: 'png', view_url: 'https://derpicdn.net/img/view/2026/1/1/2.png' };
   assert.equal(mediaSize.originalMediaSource(viewOnly), viewOnly.view_url);
-  assert.equal(mediaSize.detailImageSource(viewOnly, 'full'), viewOnly.view_url);
+  assert.equal(mediaSize.detailVideoSource(viewOnly, 'full'), viewOnly.view_url);
   assert.equal(mediaSize.detailImageSource(viewOnly, 'large'), '');
   assert.equal(mediaSize.galleryStillSource(viewOnly, 'medium'), '');
-  assert.equal(
-    mediaSize.galleryVideoSource({ id: 3, format: 'webm', representations: { large: reps.large } }, 'small'),
-    '',
-  );
+  assert.equal(mediaSize.galleryVideoSource({ id: 3, format: 'webm', representations: { large: reps.large } }), '');
   assert.equal(mediaSize.microImageSource({ id: 4, format: 'png' }), '');
   assert.equal(mediaSize.shareImageSource({ thumb: reps.thumb }), '');
 });
@@ -605,17 +581,17 @@ test('mediaSizeStore persists device-only gallery/detail/video sizes and mirrors
   assert.equal(mediaSizeStore.readDetailImageSize(), 'large');
   assert.equal(mediaSizeStore.readDetailVideoSize(), 'follow');
 
-  mediaSizeStore.changeGalleryImageSize('large');
-  mediaSizeStore.changeDetailImageSize('full');
+  mediaSizeStore.changeGalleryImageSize('small');
+  mediaSizeStore.changeDetailImageSize('medium');
   mediaSizeStore.changeDetailVideoSize('full');
-  assert.equal(env.localStorage.getItem(LS_KEYS.galleryImageSize), 'large');
-  assert.equal(env.localStorage.getItem(LS_KEYS.detailImageSize), 'full');
+  assert.equal(env.localStorage.getItem(LS_KEYS.galleryImageSize), 'small');
+  assert.equal(env.localStorage.getItem(LS_KEYS.detailImageSize), 'medium');
   assert.equal(env.localStorage.getItem(LS_KEYS.detailVideoSize), 'full');
-  assert.equal(mediaSizeStore.readGalleryImageSize(), 'large');
-  assert.equal(mediaSizeStore.readDetailImageSize(), 'full');
+  assert.equal(mediaSizeStore.readGalleryImageSize(), 'small');
+  assert.equal(mediaSizeStore.readDetailImageSize(), 'medium');
   assert.equal(mediaSizeStore.readDetailVideoSize(), 'full');
-  assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'large');
-  assert.equal(env.cookies.get(COOKIE_KEYS.detailImageSize), 'full');
+  assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'small');
+  assert.equal(env.cookies.get(COOKIE_KEYS.detailImageSize), 'medium');
   assert.equal(env.cookies.get(COOKIE_KEYS.detailVideoSize), 'full');
 
   /* Resetting back to defaults clears storage and expires the SSR mirror cookie */
@@ -639,11 +615,11 @@ test('mediaSizeStore syncs cross-tab storage events and mirrors SSR cookies with
     notifications += 1;
   });
   try {
-    env.localStorage.setItem(LS_KEYS.galleryImageSize, 'large');
+    env.localStorage.setItem(LS_KEYS.galleryImageSize, 'small');
     env.window.dispatchEvent({ type: 'storage', key: LS_KEYS.galleryImageSize });
     assert.equal(notifications, 1);
-    assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'large', 'storage event mirrors cookie immediately');
-    assert.equal(mediaSizeStore.readGalleryImageSize(), 'large');
+    assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'small', 'storage event mirrors cookie immediately');
+    assert.equal(mediaSizeStore.readGalleryImageSize(), 'small');
 
     env.localStorage.setItem(LS_KEYS.detailImageSize, 'medium');
     env.window.dispatchEvent({ type: 'storage', key: LS_KEYS.detailImageSize });
@@ -675,11 +651,11 @@ test('mediaSizeStore syncs cross-tab storage events and mirrors SSR cookies with
 });
 
 test('mediaSizeStore falls back cleanly on corrupt localStorage values and expires stale cookies', () => {
-  mediaSizeStore.changeGalleryImageSize('large');
-  mediaSizeStore.changeDetailImageSize('full');
+  mediaSizeStore.changeGalleryImageSize('small');
+  mediaSizeStore.changeDetailImageSize('medium');
   mediaSizeStore.changeDetailVideoSize('medium');
-  assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'large');
-  assert.equal(env.cookies.get(COOKIE_KEYS.detailImageSize), 'full');
+  assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'small');
+  assert.equal(env.cookies.get(COOKIE_KEYS.detailImageSize), 'medium');
   assert.equal(env.cookies.get(COOKIE_KEYS.detailVideoSize), 'medium');
 
   env.localStorage.setItem(LS_KEYS.galleryImageSize, 'ultra');
@@ -712,14 +688,14 @@ test('mediaSizeStore keeps in-memory fallback values when localStorage throws', 
     assert.equal(mediaSizeStore.readDetailImageSize(), 'large');
     assert.equal(mediaSizeStore.readDetailVideoSize(), 'follow');
 
-    mediaSizeStore.changeGalleryImageSize('large');
-    mediaSizeStore.changeDetailImageSize('full');
+    mediaSizeStore.changeGalleryImageSize('small');
+    mediaSizeStore.changeDetailImageSize('medium');
     mediaSizeStore.changeDetailVideoSize('medium');
-    assert.equal(mediaSizeStore.readGalleryImageSize(), 'large', 'gallery choice survives disabled storage');
-    assert.equal(mediaSizeStore.readDetailImageSize(), 'full', 'detail choice survives disabled storage');
+    assert.equal(mediaSizeStore.readGalleryImageSize(), 'small', 'gallery choice survives disabled storage');
+    assert.equal(mediaSizeStore.readDetailImageSize(), 'medium', 'detail choice survives disabled storage');
     assert.equal(mediaSizeStore.readDetailVideoSize(), 'medium', 'detail video choice survives disabled storage');
-    assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'large');
-    assert.equal(env.cookies.get(COOKIE_KEYS.detailImageSize), 'full');
+    assert.equal(env.cookies.get(COOKIE_KEYS.galleryImageSize), 'small');
+    assert.equal(env.cookies.get(COOKIE_KEYS.detailImageSize), 'medium');
     assert.equal(env.cookies.get(COOKIE_KEYS.detailVideoSize), 'medium');
 
     /* QuotaExceededError: getItem still returns null while setItem throws */
@@ -787,30 +763,30 @@ test('FadeInImage keys FadeInImageInner on unoptimized so mode flips reset ladde
     return { harness, FadeInImage };
   };
 
-  /* Seed an optimized cache entry for RAW under medium mode (`unoptimized: false`). */
+  /* Seed an optimized cache entry for RAW (`unoptimized: false`). */
   cache.set(`o:${RAW}`, '/_next/image?url=cached');
 
   const h1 = makeHarness();
-  const mediumEl = h1.FadeInImage({ src: RAW, alt: 'pony', unoptimized: false });
-  const largeEl = h1.FadeInImage({ src: RAW, alt: 'pony', unoptimized: true });
+  const optimizedEl = h1.FadeInImage({ src: RAW, alt: 'pony', unoptimized: false });
+  const directEl = h1.FadeInImage({ src: RAW, alt: 'pony', unoptimized: true });
   const staticEl = h1.FadeInImage({ src: { src: '/a.png', width: 10, height: 10 }, alt: 'static' });
 
-  assert.equal(mediumEl.key, `${RAW}:o`);
-  assert.equal(largeEl.key, `${RAW}:d`);
+  assert.equal(optimizedEl.key, `${RAW}:o`);
+  assert.equal(directEl.key, `${RAW}:d`);
   assert.equal(staticEl.key, 'static:o');
 
-  /* Rendering inner under medium hits the optimized cache; remounting under large drops it and goes direct. */
-  const mediumImg = findElement(
-    h1.harness.render(() => mediumEl.type(mediumEl.props)),
+  /* Rendering inner optimized hits the optimized cache; remounting unoptimized drops it and goes direct. */
+  const optimizedImg = findElement(
+    h1.harness.render(() => optimizedEl.type(optimizedEl.props)),
     (node) => node.type === 'Image',
   );
-  assert.equal(mediumImg.props.src, '/_next/image?url=cached');
+  assert.equal(optimizedImg.props.src, '/_next/image?url=cached');
 
   const h2 = makeHarness();
-  const largeImg = findElement(
-    h2.harness.render(() => largeEl.type(largeEl.props)),
+  const directImg = findElement(
+    h2.harness.render(() => directEl.type(directEl.props)),
     (node) => node.type === 'Image',
   );
-  assert.equal(largeImg.props.unoptimized, true);
-  assert.equal(largeImg.props.src, RAW);
+  assert.equal(directImg.props.unoptimized, true);
+  assert.equal(directImg.props.src, RAW);
 });

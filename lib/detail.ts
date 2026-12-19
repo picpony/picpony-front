@@ -479,7 +479,7 @@ export interface MediaFactsOptions {
    * mount so Safari 16.4–17.3 receives Derpicdn's pre-transcoded `.mp4`.
    */
   preferWebm?: boolean;
-  /** Device preference for the detail page's image rendition (`medium` / `large` / `full`). */
+  /** Device preference for the detail page's image rendition (`medium` / `large`). */
   detailSize?: DetailImageSize;
   /** Device preference for the detail page's video rendition (`follow` / `medium` / `large` / `full`). */
   detailVideoSize?: DetailVideoSize;

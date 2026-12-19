@@ -7,7 +7,7 @@
 //    so retrying the same URL is three identical failures (R4-026).
 // 2. **Browser fetch** (selected media host, unoptimized): the whole ladder in development (where
 //    `images.unoptimized` is on) and for media that bypass `/_next/image` (animated images,
-//    `large` gallery cards, detail views, videos), plus the fallback when the optimizer fails in
+//    detail views, videos), plus the fallback when the optimizer fails in
 //    production — an optimizer outage cannot take out thumbnails when each is one direct request
 //    away (R12-007).
 //
@@ -75,7 +75,7 @@ export function getRawImageUrl(url: string): string {
 }
 
 export interface InitialAttemptOptions {
-  /** Start at `/_next/image`. False for callers rendering `unoptimized` (animated, large, detail, video). */
+  /** Start at `/_next/image`. False for callers rendering `unoptimized` (animated, detail, video). */
   optimize?: boolean;
 }
 

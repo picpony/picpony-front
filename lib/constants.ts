@@ -78,9 +78,9 @@ export const LS_KEYS = {
   detailMobileSwipeStep: 'picpony_detail_mobile_swipe_step',
   /** 窄屏详情页顶部左右切换按钮: `false` hides narrow-screen step arrows and shifts the detail up; absent or `true` shows them. */
   detailMobileStepButtons: 'picpony_detail_mobile_step_buttons',
-  /** 瀑布流图片大小（仅本设备）: `small` / `medium`（默认） / `large`. */
+  /** 瀑布流图片大小（仅本设备）: `small` / `medium`（默认）. */
   galleryImageSize: 'picpony_gallery_image_size',
-  /** 详情页图片大小（仅本设备）: `medium` / `large`（默认） / `full`. */
+  /** 详情页图片大小（仅本设备）: `medium` / `large`（默认）. */
   detailImageSize: 'picpony_detail_image_size',
   /** 详情页视频大小（仅本设备）: `follow`（默认，跟随图片规格） / `medium` / `large` / `full`. */
   detailVideoSize: 'picpony_detail_video_size',
@@ -218,9 +218,9 @@ export const COOKIE_KEYS = {
    */
   browsing: 'browsing',
   homeSort: 'homeSort',
-  /** 瀑布流图片大小（仅本设备，SSR 首屏镜像）: `small` / `medium` / `large`. */
+  /** 瀑布流图片大小（仅本设备，SSR 首屏镜像）: `small` / `medium`. */
   galleryImageSize: 'galleryImageSize',
-  /** 详情页图片大小（仅本设备，SSR 首屏镜像）: `medium` / `large` / `full`. */
+  /** 详情页图片大小（仅本设备，SSR 首屏镜像）: `medium` / `large`. */
   detailImageSize: 'detailImageSize',
   /** 详情页视频大小（仅本设备，SSR 首屏镜像）: `follow` / `medium` / `large` / `full`. */
   detailVideoSize: 'detailVideoSize',

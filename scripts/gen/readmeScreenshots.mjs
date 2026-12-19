@@ -1138,7 +1138,7 @@ async function capturePageShot({
         { name: 'motion', value: 'off', url: serverOrigin },
         { name: 'palette', value: palette, url: serverOrigin },
         { name: 'darkMode', value: dark ? 'true' : 'false', url: serverOrigin },
-        { name: 'galleryImageSize', value: 'large', url: serverOrigin },
+        { name: 'galleryImageSize', value: 'medium', url: serverOrigin },
         { name: 'detailImageSize', value: 'large', url: serverOrigin },
         { name: 'detailLayout', value: detailLayout, url: serverOrigin },
       ],
@@ -1154,7 +1154,7 @@ async function capturePageShot({
           localStorage.setItem('picpony_palette', ${JSON.stringify(palette)});
           localStorage.setItem('darkMode', ${JSON.stringify(dark ? 'true' : 'false')});
           localStorage.setItem('followSystemPrefersColorScheme', 'false');
-          localStorage.setItem('picpony_gallery_image_size', 'large');
+          localStorage.setItem('picpony_gallery_image_size', 'medium');
           localStorage.setItem('picpony_detail_image_size', 'large');
           localStorage.setItem('picpony_detail_layout', ${JSON.stringify(detailLayout)});
           localStorage.setItem('picpony_hk_relay', 'false');

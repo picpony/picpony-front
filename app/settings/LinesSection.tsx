@@ -7,7 +7,7 @@ import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import Select from '@/components/Select';
 import { ICON } from '@/lib/icons';
-import type { DetailImageSize, DetailVideoSize, GalleryImageSize } from '@/lib/mediaSize';
+import type { DetailImageSize, DetailVideoSize, GalleryImageSize, ResolvedDetailVideoSize } from '@/lib/mediaSize';
 import {
   changeDetailImageSize,
   changeDetailVideoSize,
@@ -25,31 +25,26 @@ import { SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
 const GALLERY_SIZE_OPTIONS: { value: GalleryImageSize; label: string }[] = [
   { value: 'small', label: '流畅（320px）' },
   { value: 'medium', label: '标准（800px）' },
-  { value: 'large', label: '高清（1280px）' },
 ];
 
 const GALLERY_SIZE_DESCRIPTIONS: Record<GalleryImageSize, string> = {
   small: '画廊卡片优先加载小图，最省流量、速度最快（仅保存在本设备）',
   medium: '画廊卡片按屏幕像素自动优化，兼顾清晰度与流量（默认，仅保存在本设备）',
-  large: '画廊卡片直出高清图，减少压缩损失，流量消耗更高（仅保存在本设备）',
 };
 
 const DETAIL_SIZE_OPTIONS: { value: DetailImageSize; label: string }[] = [
   { value: 'medium', label: '标准（800px）' },
   { value: 'large', label: '高清（1280px）' },
-  { value: 'full', label: '原图（原始分辨率）' },
 ];
 
 const DETAIL_SIZE_DESCRIPTIONS: Record<DetailImageSize, string> = {
   medium: '详情页优先加载中图，加载更快、更省流量；点开大图仍可看原图（仅保存在本设备）',
-  large: '详情页优先加载高清衍生图，不经二次压缩（默认，仅保存在本设备）',
-  full: '详情页直接加载原始分辨率图片，大文件加载较慢（仅保存在本设备）',
+  large: '详情页优先加载高清衍生图，不经二次压缩；点开大图仍可看原图（默认，仅保存在本设备）',
 };
 
 const DETAIL_IMAGE_SHORT_LABELS: Record<DetailImageSize, string> = {
   medium: '标准 800px',
   large: '高清 1280px',
-  full: '原图',
 };
 
 const DETAIL_VIDEO_SIZE_OPTIONS: { value: DetailVideoSize; label: string }[] = [
@@ -59,7 +54,7 @@ const DETAIL_VIDEO_SIZE_OPTIONS: { value: DetailVideoSize; label: string }[] = [
   { value: 'full', label: '原画（原始分辨率）' },
 ];
 
-const DETAIL_VIDEO_SIZE_DESCRIPTIONS: Record<Exclude<DetailVideoSize, 'follow'>, string> = {
+const DETAIL_VIDEO_SIZE_DESCRIPTIONS: Record<ResolvedDetailVideoSize, string> = {
   medium: '详情页视频固定加载中清晰度，缓冲更快、更省流量（仅保存在本设备）',
   large: '详情页视频固定加载高清规格，画质与流畅度均衡（仅保存在本设备）',
   full: '详情页视频直接加载原始分辨率视频，大文件缓冲较慢（仅保存在本设备）',

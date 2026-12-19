@@ -68,7 +68,7 @@ export default function ImageGridSkeleton({
                   width={seedW}
                   height={seedH}
                   sizes={MASONRY_CARD_SIZES}
-                  unoptimized={Boolean(seedCover.unoptimized ?? seedCover.animated)}
+                  unoptimized={Boolean(seedCover.animated)}
                   eager
                   shimmer={false}
                   className={seedCroppedTall ? 'size-full object-cover object-top' : 'size-full object-cover'}
