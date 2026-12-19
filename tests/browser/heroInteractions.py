@@ -1266,6 +1266,15 @@ def detail_slideshow(page, label):
     errors = []
     tab.on('pageerror', lambda error: errors.append(str(error)))
 
+    def select_size(current, target):
+        tab.goto(BASE + '/settings', wait_until='networkidle')
+        tab.get_by_role('combobox', name='幻灯片图片大小').click()
+        choices = tab.get_by_role('listbox', name='幻灯片图片大小')
+        expect(choices.get_by_role('option')).to_have_count(2)
+        expect(choices.get_by_role('option', name=current)).to_have_attribute('aria-selected', 'true')
+        choices.get_by_role('option', name=target).click()
+        expect(choices).to_have_count(0)
+
     def uploads(route):
         target = unwrap(route.request.url, BASE)
         params = urllib.parse.parse_qs(target.query)
@@ -1283,6 +1292,7 @@ def detail_slideshow(page, label):
         tab.route('**/*', uploads)
         if tab.viewport_size['width'] < 500:
             tab.set_viewport_size({'width': 320, 'height': 800})
+        select_size('高清（1280px）', '标准（800px）')
         fresh_profile(tab)
         tab.evaluate("key => localStorage.setItem(key, JSON.stringify(['fixture spoiler']))", spoiler_key)
         tab.evaluate(HELD_PAGES)
@@ -1307,12 +1317,13 @@ def detail_slideshow(page, label):
         resume = viewer.get_by_role('button', name='开始放映')
 
         def showing(image_id, timeout=4000):
-            expect(current).to_have_attribute('src', re.compile(f'/{image_id}/full[.]png$'), timeout=timeout)
+            expect(current).to_have_attribute('src', re.compile(f'/{image_id}/medium[.]png$'), timeout=timeout)
 
         showing(3010)
         expect(delay).to_have_value('5')
         expect(pause).to_be_enabled()
         pause.click()
+        expect(viewer.locator('img[src$="/3011/medium.png"]')).to_have_count(1)
         delay.press('Home')
         expect(delay).to_have_attribute('aria-valuetext', '1 秒')
         delay.press('ArrowRight')
@@ -1349,26 +1360,32 @@ def detail_slideshow(page, label):
         expect(viewer).to_have_count(0)
         wait_detail(tab, 3010)
         tab.locator(DETAIL).click()
-        showing(3010)
+        expect(current).to_have_attribute('src', re.compile('/3010/full[.]png$'))
         expect(delay).to_have_count(0)
         expect(following).to_have_count(0)
         tab.keyboard.press('Escape')
         expect(viewer).to_have_count(0)
+        select_size('标准（800px）', '高清（1280px）')
         assert not errors, errors
         return {'start': 3010, 'last': 3014, 'pages': 2}
     finally:
         tab.close()
-        page.evaluate('([key, value]) => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value)',
-                      [spoiler_key, original_spoilers])
+        # The following HD cases share this context, even when a check above fails before the UI reset.
+        page.evaluate("""([key, value]) => {
+          if (value === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, value);
+          localStorage.removeItem('picpony_slideshow_image_size');
+          document.cookie = 'slideshowImageSize=;path=/;max-age=0';
+        }""", [spoiler_key, original_spoilers])
 
 
 def slideshow_preload(page, fixtures, label):
-    """Hold the next original past the interval; autoplay must wait, but manual steps must not."""
+    """Hold the next HD image past the interval; autoplay must wait, but manual steps must not."""
     tab = page.context.new_page()
     reads = []
     held = {}
 
-    def original(route):
+    def rendition(route):
         image_id = int(route.request.url.split('/')[-2])
         reads.append(image_id)
         if image_id in (3005, 3007):
@@ -1378,41 +1395,42 @@ def slideshow_preload(page, fixtures, label):
 
     try:
         fresh_profile(tab)
-        tab.route('**/full.png', original)
         _card_link(tab, 3004).click()
         state(tab, 'detail-idle')
+        tab.route('**/large.png', rendition)
         show = tab.get_by_role('button', name='播放幻灯片')
         show.click()
         viewer = tab.locator('.pic-lightbox')
         current = viewer.locator('.yarl__slide_current img')
-        tab.wait_for_function("""() => document.querySelector('.pic-lightbox img[src$="/3006/full.png"]')?.naturalWidth > 0""")
-        expect(current).to_have_attribute('src', re.compile('/3004/full[.]png$'))
-        assert sorted(reads) == [3003, 3004, 3005, 3006], reads
+        tab.wait_for_function("""() => document.querySelector('.pic-lightbox img[src$="/3006/large.png"]')?.naturalWidth > 0""")
+        expect(current).to_have_attribute('src', re.compile('/3004/large[.]png$'))
+        # The opening slide can reuse the HD image already displayed by the detail.
+        assert sorted(i for i in reads if i != 3004) == [3003, 3005, 3006], reads
         viewer.get_by_role('slider', name='切换间隔').press('Home')
         tab.wait_for_timeout(1300)
-        expect(current).to_have_attribute('src', re.compile('/3004/full[.]png$'))
+        expect(current).to_have_attribute('src', re.compile('/3004/large[.]png$'))
         fixtures(held.pop(3005))
         tab.wait_for_function("""() => { const img = document.querySelector('.yarl__slide_current img');
-          return img?.src.endsWith('/3005/full.png') && img.naturalWidth > 0; }""", timeout=2000)
-        expect(current).to_have_attribute('src', re.compile('/3006/full[.]png$'))
+          return img?.src.endsWith('/3005/large.png') && img.naturalWidth > 0; }""", timeout=2000)
+        expect(current).to_have_attribute('src', re.compile('/3006/large[.]png$'))
         tab.wait_for_timeout(1300)
-        expect(current).to_have_attribute('src', re.compile('/3006/full[.]png$'))
+        expect(current).to_have_attribute('src', re.compile('/3006/large[.]png$'))
         viewer.get_by_role('button', name='暂停放映').click()
         viewer.get_by_role('button', name='下一张').click()
-        expect(current).to_have_attribute('src', re.compile('/3007/full[.]png$'))
+        expect(current).to_have_attribute('src', re.compile('/3007/large[.]png$'))
         fixtures(held.pop(3007))
         tab.wait_for_function("() => document.querySelector('.yarl__slide_current img')?.naturalWidth > 0")
         tab.wait_for_timeout(1100)
-        expect(current).to_have_attribute('src', re.compile('/3007/full[.]png$'))
+        expect(current).to_have_attribute('src', re.compile('/3007/large[.]png$'))
         assert len(reads) == len(set(reads)), reads
         tab.keyboard.press('Escape')
         expect(viewer).to_have_count(0)
 
-        tab.unroute('**/full.png', original)
+        tab.unroute('**/large.png', rendition)
         tab.evaluate("Object.defineProperty(navigator, 'connection', {value: {saveData: true}})")
         show.click()
         expect(viewer.locator('img')).to_have_count(3)
-        expect(viewer.locator('img[src$="/3006/full.png"]')).to_have_count(0)
+        expect(viewer.locator('img[src$="/3006/large.png"]')).to_have_count(0)
         tab.wait_for_load_state('networkidle')
         return {'lookahead': 2, 'saveData': 1, 'heldUntilReady': True}
     finally:
@@ -1436,16 +1454,16 @@ def history_slideshow(page, label):
         tab.get_by_role('button', name='播放幻灯片').click()
         viewer = tab.locator('.pic-lightbox')
         current = viewer.locator('.yarl__slide_current img')
-        expect(current).to_have_attribute('src', re.compile('/4005/full[.]png$'))
+        expect(current).to_have_attribute('src', re.compile('/4005/large[.]png$'))
         viewer.get_by_role('slider', name='切换间隔').press('Home')
         # Sample every frame: a backoff poll can leave too little of this one-second slide to press Pause.
-        tab.wait_for_function("() => document.querySelector('.yarl__slide_current img')?.src.endsWith('/4008/full.png')",
+        tab.wait_for_function("() => document.querySelector('.yarl__slide_current img')?.src.endsWith('/4008/large.png')",
                               timeout=5000)
         viewer.get_by_role('button', name='暂停放映').click()
         expect(viewer.get_by_role('button', name='开始放映')).to_be_enabled()
-        expect(current).to_have_attribute('src', re.compile('/4008/full[.]png$'))
+        expect(current).to_have_attribute('src', re.compile('/4008/large[.]png$'))
         viewer.get_by_role('button', name='上一张').click()
-        expect(current).to_have_attribute('src', re.compile('/4006/full[.]png$'))
+        expect(current).to_have_attribute('src', re.compile('/4006/large[.]png$'))
         tab.keyboard.press('Escape')
         expect(viewer).to_have_count(0)
         expect(tab).to_have_url(BASE + '/pic/4005')
@@ -2594,6 +2612,8 @@ def direct_back(page, label):
     try:
         tab.goto(BASE + '/pic/3000', wait_until='networkidle')
         expect(tab.locator('[data-image-hero-role="detail"]')).to_be_visible()
+        # Server HTML can show the disabled button before hydration installs the Escape handler.
+        state(tab, 'detail-idle')
         expect(tab.get_by_role('button', name='播放幻灯片')).to_be_disabled()
         assert len(tab.evaluate(NAV)['entries']) == 1
         tab.keyboard.press('Escape')

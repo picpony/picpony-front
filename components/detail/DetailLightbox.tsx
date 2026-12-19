@@ -14,6 +14,7 @@ import {
   useImageNeighbours,
   type ImageSequenceSource,
 } from '@/lib/imageSequence';
+import { useSlideshowImageSize } from '@/lib/mediaSizeStore';
 import { speculationAllowed } from '@/lib/resource';
 import { useSpoilerMatch } from '@/lib/spoilers';
 import type { ImagePreview } from '@/lib/types/image';
@@ -108,6 +109,7 @@ function useWindowEdge(
 }
 
 function DetailSlideshow({ image, translated, close }: DetailLightboxProps) {
+  const slideshowSize = useSlideshowImageSize();
   const [source] = useState(activeImageSequence);
   const active = useSyncExternalStore(subscribeImageSequence, activeImageSequence);
   const [rows, setRows] = useState<SlideRow[]>(() =>
@@ -121,10 +123,10 @@ function DetailSlideshow({ image, translated, close }: DetailLightboxProps) {
       if ('missing' in row) return [];
       const origin = row.id === image.id;
       if (!origin && row.tags?.some((tag) => spoilers.includes(tag))) return [];
-      const slide = lightboxSlide(origin ? image : row, true, origin ? translated : null);
+      const slide = lightboxSlide(origin ? image : row, slideshowSize, origin ? translated : null);
       return slide ? [{ ...slide, imageId: row.id }] : [];
     });
-  }, [rows, spoilers, image, translated]);
+  }, [rows, spoilers, image, translated, slideshowSize]);
 
   // The id, not a slide offset, survives prepending a page on the left. Never step the detail underneath.
   const index = slides.findIndex((slide) => slide.imageId === currentId);

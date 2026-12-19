@@ -7,15 +7,23 @@ import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import Select from '@/components/Select';
 import { ICON } from '@/lib/icons';
-import type { DetailImageSize, DetailVideoSize, GalleryImageSize, ResolvedDetailVideoSize } from '@/lib/mediaSize';
+import type {
+  DetailImageSize,
+  DetailVideoSize,
+  GalleryImageSize,
+  ResolvedDetailVideoSize,
+  SlideshowImageSize,
+} from '@/lib/mediaSize';
 import {
   changeDetailImageSize,
   changeDetailVideoSize,
   changeGalleryImageSize,
   changeMediaAcceleration,
+  changeSlideshowImageSize,
   useDetailImageSize,
   useDetailVideoSize,
   useGalleryImageSize,
+  useSlideshowImageSize,
 } from '@/lib/mediaSizeStore';
 import { currentLineLabels, isMediaForced, refreshRoutePolicy, subscribeRouteState } from '@/lib/route';
 import { useMediaAcceleration } from '@/lib/mediaSizeContext';
@@ -32,7 +40,7 @@ const GALLERY_SIZE_DESCRIPTIONS: Record<GalleryImageSize, string> = {
   medium: '画廊卡片按屏幕像素自动优化，兼顾清晰度与流量（默认，仅保存在本设备）',
 };
 
-const DETAIL_SIZE_OPTIONS: { value: DetailImageSize; label: string }[] = [
+const IMAGE_SIZE_OPTIONS: { value: DetailImageSize; label: string }[] = [
   { value: 'medium', label: '标准（800px）' },
   { value: 'large', label: '高清（1280px）' },
 ];
@@ -40,6 +48,11 @@ const DETAIL_SIZE_OPTIONS: { value: DetailImageSize; label: string }[] = [
 const DETAIL_SIZE_DESCRIPTIONS: Record<DetailImageSize, string> = {
   medium: '详情页优先加载中图，加载更快、更省流量；点开大图仍可看原图（仅保存在本设备）',
   large: '详情页优先加载高清衍生图，不经二次压缩；点开大图仍可看原图（默认，仅保存在本设备）',
+};
+
+const SLIDESHOW_SIZE_DESCRIPTIONS: Record<SlideshowImageSize, string> = {
+  medium: '放映时加载标准图片，节省流量（仅保存在本设备）',
+  large: '放映时加载高清图片，细节更清晰（默认，仅保存在本设备）',
 };
 
 const DETAIL_IMAGE_SHORT_LABELS: Record<DetailImageSize, string> = {
@@ -95,6 +108,7 @@ export default function LinesSection() {
   const accelerated = useMediaAcceleration();
   const gallerySize = useGalleryImageSize();
   const detailSize = useDetailImageSize();
+  const slideshowSize = useSlideshowImageSize();
   const detailVideoSize = useDetailVideoSize();
 
   /* Re-read the site policy: the policy is fetched once per load, so without this the only way to
@@ -183,7 +197,7 @@ export default function LinesSection() {
             value={detailSize}
             onChange={changeDetailImageSize}
             aria-label="详情页图片大小"
-            options={DETAIL_SIZE_OPTIONS}
+            options={IMAGE_SIZE_OPTIONS}
           />
         }
       />
@@ -202,6 +216,20 @@ export default function LinesSection() {
             onChange={changeDetailVideoSize}
             aria-label="详情页视频大小"
             options={DETAIL_VIDEO_SIZE_OPTIONS}
+          />
+        }
+      />
+      <SettingsRow
+        label="幻灯片图片大小"
+        wrap="sm"
+        supporting={SLIDESHOW_SIZE_DESCRIPTIONS[slideshowSize]}
+        action={
+          <Select
+            size="sm"
+            value={slideshowSize}
+            onChange={changeSlideshowImageSize}
+            aria-label="幻灯片图片大小"
+            options={IMAGE_SIZE_OPTIONS}
           />
         }
       />

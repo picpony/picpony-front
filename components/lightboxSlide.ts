@@ -1,20 +1,27 @@
 import type { PicLightboxSlide } from '@/components/PicLightbox';
 import { describeImage } from '@/lib/imageDescription';
-import { imageFormatOf, isVideoImage, originalMediaSource } from '@/lib/mediaSize';
+import {
+  imageFormatOf,
+  isVideoImage,
+  originalMediaSource,
+  slideshowImageSource,
+  type SlideshowImageSize,
+} from '@/lib/mediaSize';
 import type { ImagePreview } from '@/lib/types/image';
 import { buildVideoSources, derpiVideoPosterUrl } from '@/lib/videoFormat';
 
 /** A looping video owns the playback clock indefinitely. In a slideshow, offer its poster and controls instead. */
 export function lightboxSlide(
   image: ImagePreview,
-  slideshow: boolean,
+  slideshowSize: SlideshowImageSize | false,
   translated?: string | null,
 ): PicLightboxSlide | null {
-  const src = originalMediaSource(image);
-  if (!src || (slideshow && !/^https?:\/\//.test(src))) return null;
-  const dimensions = { width: image.width || undefined, height: image.height || undefined };
   const format = imageFormatOf(image);
-  if (isVideoImage(image, format)) {
+  const video = isVideoImage(image, format);
+  const src = slideshowSize && !video ? slideshowImageSource(image, slideshowSize) : originalMediaSource(image);
+  if (!src || (slideshowSize && !/^https?:\/\//.test(src))) return null;
+  const dimensions = { width: image.width || undefined, height: image.height || undefined };
+  if (video) {
     const sources = buildVideoSources(src, format);
     if (!sources.length) return null;
     return {
@@ -23,7 +30,9 @@ export function lightboxSlide(
       poster: derpiVideoPosterUrl(image) ?? undefined,
       controls: true,
       playsInline: true,
-      ...(slideshow ? { ...dimensions, autoPlay: false, loop: false } : { autoPlay: true, loop: true, muted: true }),
+      ...(slideshowSize
+        ? { ...dimensions, autoPlay: false, loop: false }
+        : { autoPlay: true, loop: true, muted: true }),
     };
   }
   return {

@@ -400,10 +400,15 @@ test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video ste
   assert.equal(fullOnlyStep.previewSrc, '', 'never hands full.webm or full.gif to offscreen image preview');
 });
 
-test('detail and slideshow share originals and codec fallbacks, but only single videos loop', () => {
-  const image = { id: 42, width: 320, height: 240, representations: { full: RAW_WEBM, thumb: RAW_THUMB_WEBM } };
+test('detail and slideshow videos share originals and codec fallbacks, but only single videos loop', () => {
+  const image = {
+    id: 42,
+    width: 320,
+    height: 240,
+    representations: { full: RAW_WEBM, large: RAW_WEBM.replace('medium', 'large'), thumb: RAW_THUMB_WEBM },
+  };
   const single = lightboxSlide(image, false);
-  const slide = lightboxSlide(image, true);
+  const slide = lightboxSlide(image, 'large');
   assert.equal(slide.type, 'video');
   assert.deepEqual(slide.sources, single.sources);
   assert.deepEqual(new Set(slide.sources.map(({ src }) => src)), new Set([RAW_WEBM, RAW_MP4]));
@@ -415,13 +420,21 @@ test('detail and slideshow share originals and codec fallbacks, but only single 
   assert.equal(slide.autoPlay, false);
   assert.equal(slide.loop, false);
   assert.notEqual(slide.muted, true, 'manually started videos retain their audio');
-  const still = { id: 43, view_url: RAW_PNG };
-  assert.equal(lightboxSlide(still, true).src, RAW_PNG);
-  const translated = lightboxSlide(still, true, 'blob:translation');
+});
+
+test('slides select the requested image size without changing single pictures or replacing translations', () => {
+  const full = RAW_PNG.replace('medium', 'full');
+  const large = RAW_PNG.replace('medium', 'large');
+  const still = { id: 43, representations: { full, large, medium: RAW_PNG } };
+  assert.equal(lightboxSlide(still, false).src, full);
+  assert.equal(lightboxSlide(still, 'medium').src, RAW_PNG);
+  assert.equal(lightboxSlide(still, 'large').src, large);
+  const translated = lightboxSlide(still, 'medium', 'blob:translation');
   assert.equal(translated.src, 'blob:translation');
   assert.match(translated.alt, /译图/);
-  assert.equal(lightboxSlide({ id: 44 }, true), null);
-  assert.equal(lightboxSlide({ id: 45, view_url: 'file:///missing.png' }, true), null);
+  assert.equal(lightboxSlide({ id: 43, view_url: full }, 'medium').src, full);
+  assert.equal(lightboxSlide({ id: 44 }, 'large'), null);
+  assert.equal(lightboxSlide({ id: 45, representations: { full, medium: 'file:///missing.png' } }, 'medium'), null);
 });
 
 test('component video & IME compatibility contracts are wired at all target call sites', () => {

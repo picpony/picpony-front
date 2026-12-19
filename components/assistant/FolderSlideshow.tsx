@@ -10,6 +10,7 @@ import { FAVE_PAGE_SIZE } from '@/lib/favorites';
 import { clamp } from '@/lib/utils';
 import { readToken, useSession } from '@/lib/hooks';
 import { useDocumentVisible } from '@/lib/mascot/visibility';
+import { useSlideshowImageSize } from '@/lib/mediaSizeStore';
 import { lightboxSlide } from '@/components/lightboxSlide';
 import type { AssistantSlideshowReceipt, AssistantSlideshowRequest } from '@/lib/assistant/slideshow';
 
@@ -51,9 +52,10 @@ export default function FolderSlideshow({
     () => filtered?.images.filter((image) => !image.tags.some((tag) => spoilers.includes(tag))) ?? [],
     [filtered, spoilers],
   );
+  const slideshowSize = useSlideshowImageSize();
   const slides = useMemo(
-    () => images.map((image) => lightboxSlide(image, true)).filter((slide) => slide !== null),
-    [images],
+    () => images.map((image) => lightboxSlide(image, slideshowSize)).filter((slide) => slide !== null),
+    [images, slideshowSize],
   );
   const [open, setOpen] = useState(false);
   const started = useRef(false);

@@ -483,6 +483,9 @@ test('unified mediaSize selectors pick consistent renditions across gallery, det
   assert.equal(mediaSize.parseDetailImageSize('medium'), 'medium');
   assert.equal(mediaSize.parseDetailImageSize('large'), 'large');
   assert.equal(mediaSize.parseDetailImageSize('invalid'), 'large');
+  assert.equal(mediaSize.parseSlideshowImageSize('medium'), 'medium');
+  assert.equal(mediaSize.parseSlideshowImageSize('large'), 'large');
+  assert.equal(mediaSize.parseSlideshowImageSize('full'), 'large');
   assert.equal(mediaSize.parseDetailVideoSize('follow'), 'follow');
   assert.equal(mediaSize.parseDetailVideoSize('medium'), 'medium');
   assert.equal(mediaSize.parseDetailVideoSize('large'), 'large');
@@ -528,6 +531,12 @@ test('unified mediaSize selectors pick consistent renditions across gallery, det
 
   const huge = { ...pic, size: 20 * 1024 * 1024, width: 9000, height: 6000 };
   assert.equal(mediaSize.detailImageSource(huge, 'large'), reps.medium, 'default large protects against >16MB/>40MP');
+  assert.equal(
+    mediaSize.slideshowImageSource(huge),
+    reps.large,
+    'slides use the requested size even for large originals',
+  );
+  assert.equal(mediaSize.slideshowImageSource(gif, 'medium'), reps.medium);
 
   /* mediaFacts forwards detailSize and independent detailVideoSize cleanly */
   assert.equal(detail.mediaFacts(pic, { detailSize: 'medium' }).imageSrc, reps.medium);
@@ -576,7 +585,7 @@ test('unified mediaSize selectors pick consistent renditions across gallery, det
   assert.equal(mediaSize.shareImageSource({ thumb: reps.thumb }), '');
 });
 
-test('mediaSizeStore persists device-only gallery/detail/video sizes and mirrors cookies for SSR', () => {
+test('mediaSizeStore persists independent device-only media sizes and mirrors cookies for SSR', () => {
   assert.equal(mediaSizeStore.readGalleryImageSize(), 'medium');
   assert.equal(mediaSizeStore.readDetailImageSize(), 'large');
   assert.equal(mediaSizeStore.readDetailVideoSize(), 'follow');
@@ -584,6 +593,10 @@ test('mediaSizeStore persists device-only gallery/detail/video sizes and mirrors
   mediaSizeStore.changeGalleryImageSize('small');
   mediaSizeStore.changeDetailImageSize('medium');
   mediaSizeStore.changeDetailVideoSize('full');
+  assert.equal(mediaSizeStore.readSlideshowImageSize(), 'large');
+  mediaSizeStore.changeSlideshowImageSize('medium');
+  assert.equal(env.localStorage.getItem(LS_KEYS.slideshowImageSize), 'medium');
+  assert.equal(env.cookies.get(COOKIE_KEYS.slideshowImageSize), 'medium');
   assert.equal(env.localStorage.getItem(LS_KEYS.galleryImageSize), 'small');
   assert.equal(env.localStorage.getItem(LS_KEYS.detailImageSize), 'medium');
   assert.equal(env.localStorage.getItem(LS_KEYS.detailVideoSize), 'full');
@@ -598,6 +611,10 @@ test('mediaSizeStore persists device-only gallery/detail/video sizes and mirrors
   mediaSizeStore.changeGalleryImageSize('medium');
   mediaSizeStore.changeDetailImageSize('large');
   mediaSizeStore.changeDetailVideoSize('follow');
+  assert.equal(mediaSizeStore.readSlideshowImageSize(), 'medium');
+  mediaSizeStore.changeSlideshowImageSize('large');
+  assert.equal(env.localStorage.getItem(LS_KEYS.slideshowImageSize), null);
+  assert.equal(env.cookies.has(COOKIE_KEYS.slideshowImageSize), false);
   assert.equal(env.localStorage.getItem(LS_KEYS.galleryImageSize), null);
   assert.equal(env.localStorage.getItem(LS_KEYS.detailImageSize), null);
   assert.equal(env.localStorage.getItem(LS_KEYS.detailVideoSize), null);
@@ -633,12 +650,20 @@ test('mediaSizeStore syncs cross-tab storage events and mirrors SSR cookies with
     assert.equal(env.cookies.get(COOKIE_KEYS.detailVideoSize), 'full');
     assert.equal(mediaSizeStore.readDetailVideoSize(), 'full');
 
+    env.localStorage.setItem(LS_KEYS.slideshowImageSize, 'medium');
+    env.window.dispatchEvent({ type: 'storage', key: LS_KEYS.slideshowImageSize });
+    assert.equal(notifications, 4);
+    assert.equal(env.cookies.get(COOKIE_KEYS.slideshowImageSize), 'medium');
+    assert.equal(mediaSizeStore.readSlideshowImageSize(), 'medium');
+
     env.window.dispatchEvent({ type: 'storage', key: 'unrelated_key' });
-    assert.equal(notifications, 3, 'unrelated storage keys do not notify subscribers');
+    assert.equal(notifications, 4, 'unrelated storage keys do not notify subscribers');
 
     env.localStorage.clear();
     env.window.dispatchEvent({ type: 'storage', key: null });
-    assert.equal(notifications, 4);
+    assert.equal(notifications, 5);
+    assert.equal(env.cookies.has(COOKIE_KEYS.slideshowImageSize), false, 'clear expires slideshow cookie');
+    assert.equal(mediaSizeStore.readSlideshowImageSize(), 'large');
     assert.equal(env.cookies.has(COOKIE_KEYS.galleryImageSize), false, 'clear expires gallery cookie');
     assert.equal(env.cookies.has(COOKIE_KEYS.detailImageSize), false, 'clear expires detail cookie');
     assert.equal(env.cookies.has(COOKIE_KEYS.detailVideoSize), false, 'clear expires detail video cookie');
@@ -710,11 +735,14 @@ test('mediaSizeStore keeps in-memory fallback values when localStorage throws', 
     mediaSizeStore.changeGalleryImageSize('small');
     mediaSizeStore.changeDetailImageSize('medium');
     mediaSizeStore.changeDetailVideoSize('full');
+    mediaSizeStore.changeSlideshowImageSize('medium');
+    assert.equal(mediaSizeStore.readSlideshowImageSize(), 'medium', 'slideshow choice survives quota failure');
     assert.equal(mediaSizeStore.readGalleryImageSize(), 'small', 'gallery choice survives quota failure');
     assert.equal(mediaSizeStore.readDetailImageSize(), 'medium', 'detail choice survives quota failure');
     assert.equal(mediaSizeStore.readDetailVideoSize(), 'full', 'detail video choice survives quota failure');
 
     mediaSizeStore.resetMediaSizeStoreForTests();
+    assert.equal(mediaSizeStore.readSlideshowImageSize(), 'large');
     assert.equal(mediaSizeStore.readGalleryImageSize(), 'medium');
     assert.equal(mediaSizeStore.readDetailImageSize(), 'large');
     assert.equal(mediaSizeStore.readDetailVideoSize(), 'follow');

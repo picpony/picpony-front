@@ -82,6 +82,8 @@ export const LS_KEYS = {
   galleryImageSize: 'picpony_gallery_image_size',
   /** 详情页图片大小（仅本设备）: `medium` / `large`（默认）. */
   detailImageSize: 'picpony_detail_image_size',
+  /** 幻灯片图片大小（仅本设备）: `medium` / `large`（默认）. */
+  slideshowImageSize: 'picpony_slideshow_image_size',
   /** 详情页视频大小（仅本设备）: `follow`（默认，跟随图片规格） / `medium` / `large` / `full`. */
   detailVideoSize: 'picpony_detail_video_size',
   mediaAcceleration: 'picpony_media_acceleration',
@@ -222,6 +224,8 @@ export const COOKIE_KEYS = {
   galleryImageSize: 'galleryImageSize',
   /** 详情页图片大小（仅本设备，SSR 首屏镜像）: `medium` / `large`. */
   detailImageSize: 'detailImageSize',
+  /** 幻灯片图片大小（仅本设备，SSR 首屏镜像）: `medium` / `large`. */
+  slideshowImageSize: 'slideshowImageSize',
   /** 详情页视频大小（仅本设备，SSR 首屏镜像）: `follow` / `medium` / `large` / `full`. */
   detailVideoSize: 'detailVideoSize',
   mediaAcceleration: 'mediaAcceleration',

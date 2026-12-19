@@ -17,7 +17,7 @@ export function SpoilerTagsProvider({ value, children }: { value: readonly strin
 }
 
 /**
- * The device's gallery and detail media-size cookies as read on the server, so SSR and the
+ * The device's media-size cookies as read on the server, so SSR and the
  * hydrating render select the exact same rendition before `localStorage` takes over.
  */
 export function MediaSizeProvider({

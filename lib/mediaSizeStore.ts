@@ -1,9 +1,8 @@
 'use client';
 
 /**
- * Device-only preferences for gallery image, detail image and detail video sizes
- * (`LS_KEYS.galleryImageSize`, `LS_KEYS.detailImageSize`, `LS_KEYS.detailVideoSize`), mirrored
- * into cookies so SSR first paint matches the browser without hydration drift. Intentionally NOT
+ * Device-only gallery, detail and slideshow preferences, mirrored into cookies so SSR
+ * first paint matches the browser without hydration drift. Intentionally NOT
  * in `SYNCED_SETTINGS`: a phone and a desktop can keep independent clarity vs bandwidth choices.
  */
 
@@ -13,12 +12,15 @@ import {
   DEFAULT_DETAIL_IMAGE_SIZE,
   DEFAULT_DETAIL_VIDEO_SIZE,
   DEFAULT_GALLERY_IMAGE_SIZE,
+  DEFAULT_SLIDESHOW_IMAGE_SIZE,
   parseDetailImageSize,
   parseDetailVideoSize,
   parseGalleryImageSize,
+  parseSlideshowImageSize,
   type DetailImageSize,
   type DetailVideoSize,
   type GalleryImageSize,
+  type SlideshowImageSize,
 } from '@/lib/mediaSize';
 import { useSsrMediaSizes } from '@/lib/mediaSizeContext';
 import { mediaUrlFor } from '@/lib/mediaRoute';
@@ -30,9 +32,11 @@ const mirrored = new Map<string, string | null>();
 const listeners = new Set<() => void>();
 let galleryFallback: GalleryImageSize = DEFAULT_GALLERY_IMAGE_SIZE;
 let detailFallback: DetailImageSize = DEFAULT_DETAIL_IMAGE_SIZE;
+let slideshowFallback: SlideshowImageSize = DEFAULT_SLIDESHOW_IMAGE_SIZE;
 let detailVideoFallback: DetailVideoSize = DEFAULT_DETAIL_VIDEO_SIZE;
 let galleryStorageFailed = false;
 let detailStorageFailed = false;
+let slideshowStorageFailed = false;
 let detailVideoStorageFailed = false;
 let mediaFallback = true;
 let mediaStorageFailed = false;
@@ -81,16 +85,19 @@ function onStorage(event: StorageEvent) {
     event.key === null ||
     event.key === LS_KEYS.galleryImageSize ||
     event.key === LS_KEYS.detailImageSize ||
+    event.key === LS_KEYS.slideshowImageSize ||
     event.key === LS_KEYS.detailVideoSize ||
     event.key === LS_KEYS.mediaAcceleration
   ) {
     if (event.key === null || event.key === LS_KEYS.galleryImageSize) galleryStorageFailed = false;
     if (event.key === null || event.key === LS_KEYS.detailImageSize) detailStorageFailed = false;
+    if (event.key === null || event.key === LS_KEYS.slideshowImageSize) slideshowStorageFailed = false;
     if (event.key === null || event.key === LS_KEYS.detailVideoSize) detailVideoStorageFailed = false;
     if (event.key === null || event.key === LS_KEYS.mediaAcceleration) mediaStorageFailed = false;
     /* Keep the SSR cookies in step when another tab changes a preference. */
     readGalleryImageSize();
     readDetailImageSize();
+    readSlideshowImageSize();
     readDetailVideoSize();
     readMediaAcceleration();
     notify();
@@ -167,6 +174,15 @@ export function readDetailImageSize(): DetailImageSize {
   return value;
 }
 
+export function readSlideshowImageSize(): SlideshowImageSize {
+  if (typeof window === 'undefined') return DEFAULT_SLIDESHOW_IMAGE_SIZE;
+  const raw = slideshowStorageFailed ? undefined : readStorage(LS_KEYS.slideshowImageSize);
+  const value = raw === undefined ? slideshowFallback : parseSlideshowImageSize(raw);
+  slideshowFallback = value;
+  mirrorCookie(COOKIE_KEYS.slideshowImageSize, value === DEFAULT_SLIDESHOW_IMAGE_SIZE ? null : value);
+  return value;
+}
+
 /** Live detail video size on this device, mirroring into the SSR cookie if needed. */
 export function readDetailVideoSize(): DetailVideoSize {
   if (typeof window === 'undefined') return DEFAULT_DETAIL_VIDEO_SIZE;
@@ -197,6 +213,15 @@ export function changeDetailImageSize(next: DetailImageSize): void {
   notify();
 }
 
+export function changeSlideshowImageSize(next: SlideshowImageSize): void {
+  const value = parseSlideshowImageSize(next);
+  const stored = value === DEFAULT_SLIDESHOW_IMAGE_SIZE ? null : value;
+  slideshowFallback = value;
+  slideshowStorageFailed = !writeStorage(LS_KEYS.slideshowImageSize, stored);
+  mirrorCookie(COOKIE_KEYS.slideshowImageSize, stored);
+  notify();
+}
+
 /** Persist detail video size on this device, mirror to cookie, and notify subscribers. */
 export function changeDetailVideoSize(next: DetailVideoSize): void {
   const value = parseDetailVideoSize(next);
@@ -219,6 +244,11 @@ export function useDetailImageSize(): DetailImageSize {
   return useSyncExternalStore(subscribeMediaSize, readDetailImageSize, () => ssr);
 }
 
+export function useSlideshowImageSize(): SlideshowImageSize {
+  const ssr = useSsrMediaSizes().slideshow;
+  return useSyncExternalStore(subscribeMediaSize, readSlideshowImageSize, () => ssr);
+}
+
 /** Reactive detail video size — matches SSR cookie on hydration, live localStorage afterwards. */
 export function useDetailVideoSize(): DetailVideoSize {
   const ssr = useSsrMediaSizes().detailVideo;
@@ -230,9 +260,11 @@ export function resetMediaSizeStoreForTests(): void {
   mirrored.clear();
   galleryFallback = DEFAULT_GALLERY_IMAGE_SIZE;
   detailFallback = DEFAULT_DETAIL_IMAGE_SIZE;
+  slideshowFallback = DEFAULT_SLIDESHOW_IMAGE_SIZE;
   detailVideoFallback = DEFAULT_DETAIL_VIDEO_SIZE;
   galleryStorageFailed = false;
   detailStorageFailed = false;
+  slideshowStorageFailed = false;
   detailVideoStorageFailed = false;
   mediaFallback = true;
   mediaStorageFailed = false;

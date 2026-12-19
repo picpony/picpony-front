@@ -13,22 +13,26 @@
 
 export type GalleryImageSize = 'small' | 'medium';
 export type DetailImageSize = 'medium' | 'large';
+export type SlideshowImageSize = 'medium' | 'large';
 export type DetailVideoSize = 'follow' | 'medium' | 'large' | 'full';
 export type ResolvedDetailVideoSize = Exclude<DetailVideoSize, 'follow'>;
 
 export interface MediaSizePreferences {
   gallery: GalleryImageSize;
   detail: DetailImageSize;
+  slideshow: SlideshowImageSize;
   detailVideo: DetailVideoSize;
 }
 
 export const DEFAULT_GALLERY_IMAGE_SIZE: GalleryImageSize = 'medium';
 export const DEFAULT_DETAIL_IMAGE_SIZE: DetailImageSize = 'large';
+export const DEFAULT_SLIDESHOW_IMAGE_SIZE: SlideshowImageSize = 'large';
 export const DEFAULT_DETAIL_VIDEO_SIZE: DetailVideoSize = 'follow';
 
 export const DEFAULT_MEDIA_SIZE_PREFERENCES: MediaSizePreferences = {
   gallery: DEFAULT_GALLERY_IMAGE_SIZE,
   detail: DEFAULT_DETAIL_IMAGE_SIZE,
+  slideshow: DEFAULT_SLIDESHOW_IMAGE_SIZE,
   detailVideo: DEFAULT_DETAIL_VIDEO_SIZE,
 };
 
@@ -60,6 +64,10 @@ export function parseGalleryImageSize(raw: unknown): GalleryImageSize {
 
 export function parseDetailImageSize(raw: unknown): DetailImageSize {
   return raw === 'medium' || raw === 'large' ? raw : DEFAULT_DETAIL_IMAGE_SIZE;
+}
+
+export function parseSlideshowImageSize(raw: unknown): SlideshowImageSize {
+  return raw === 'medium' || raw === 'large' ? raw : DEFAULT_SLIDESHOW_IMAGE_SIZE;
 }
 
 export function parseDetailVideoSize(raw: unknown): DetailVideoSize {
@@ -239,7 +247,15 @@ export function detailVideoSource(
   return readSlot(image, size);
 }
 
-/** Unscaled original file (`full` or `view_url`) for the fullscreen lightbox, slideshows and downloads. */
+/** Slides request the selected rendition even for oversized originals. Some previews only have a view URL. */
+export function slideshowImageSource(
+  image: MediaImageCandidate | null | undefined,
+  size: SlideshowImageSize = DEFAULT_SLIDESHOW_IMAGE_SIZE,
+): string {
+  return readSlot(image, image?.representations ? size : 'full');
+}
+
+/** Unscaled original file (`full` or `view_url`) for single pictures, slideshow videos and downloads. */
 export function originalMediaSource(image: MediaImageCandidate | null | undefined): string {
   return readSlot(image, 'full');
 }

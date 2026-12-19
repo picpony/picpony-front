@@ -178,6 +178,7 @@ Reloaded orphan ladders collapse to their original list. A cold detail without a
 
 Opening the detail media shows only that item. The secondary action `播放幻灯片` opens `DetailLightbox` on the displayed picture, including a visible translation. Disable it without a playable source or an adjacent picture or page. The slideshow follows the active [image sequence](#previous-and-next-picture) without changing the underlying detail, URL or return card.
 
+- Detail and folder slideshows use the same [slideshow image size](scrolling.md#image-delivery-and-ssr). Keep visible translations, video sources, single-picture viewing and downloads independent of that choice.
 - Use the list’s previews, resolving ID-only history entries through the detail cache on demand. Keep the current image by ID as the loaded window grows. Omit unavailable media and skip other pictures covered by spoiler tags.
   The carousel keeps the preceding slide and prepares up to two upcoming images. On Save-Data or 2G connections, keep only the immediate neighbours. Never mount a video two slides ahead.
   Automatic steps wait for both the selected interval and the next image’s decode. Reuse the mounted image, and cancel the pending step on manual navigation, pause, interval changes, hiding or close. Manual steps never wait for decoding.
@@ -193,6 +194,6 @@ Run the relevant `bun run test:hero`, `bun run test:overlays`, `bun run test:tab
 
 `bun run test:hero --case=lightbox-depth --case=lightbox-back` covers fullscreen arrival geometry, shell depth, motion tiers, rapid close and layered Back on desktop, mobile and wide viewports.
 
-`bun run test:hero --case=detail-slideshow --case=slideshow-preload --case=history-slideshow --case=direct-back` covers playback, read-ahead, delayed images and pages, manual steps, interval changes, missing history items, the final stop, dismissal and a standalone detail without a sequence.
+`bun run test:hero --case=detail-slideshow --case=slideshow-preload --case=history-slideshow --case=direct-back` covers image size selection, playback, read-ahead, delayed images and pages, manual steps, interval changes, missing history items, the final stop, dismissal and a standalone detail without a sequence.
 
 Measure presented frames and release-to-response latency using [Performance](performance.md#measurement-rules). Cover real input, rapid reversal, missing data, shared chrome, reload and focus.

@@ -14,7 +14,12 @@ import SettingsSync from '@/components/SettingsSync';
 import TagSubscriptionSync from '@/components/subscriptions/TagSubscriptionSync';
 import VisitorTracker from '@/components/VisitorTracker';
 import { COOKIE_KEYS } from '@/lib/constants';
-import { parseDetailImageSize, parseDetailVideoSize, parseGalleryImageSize } from '@/lib/mediaSize';
+import {
+  parseDetailImageSize,
+  parseDetailVideoSize,
+  parseGalleryImageSize,
+  parseSlideshowImageSize,
+} from '@/lib/mediaSize';
 import { mediaOrigin } from '@/lib/mediaRoute';
 import { parseSidebarMode } from '@/lib/sidebarMode';
 import {
@@ -303,6 +308,7 @@ export default async function RootLayout({
   const mediaSizes = {
     gallery: parseGalleryImageSize(cookieStore.get(COOKIE_KEYS.galleryImageSize)?.value),
     detail: parseDetailImageSize(cookieStore.get(COOKIE_KEYS.detailImageSize)?.value),
+    slideshow: parseSlideshowImageSize(cookieStore.get(COOKIE_KEYS.slideshowImageSize)?.value),
     detailVideo: parseDetailVideoSize(cookieStore.get(COOKIE_KEYS.detailVideoSize)?.value),
   };
   const motion = MOTION_TIERS.includes(motionCookie ?? '') ? motionCookie! : 'standard';
