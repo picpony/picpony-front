@@ -1633,18 +1633,24 @@ html[data-motion='custom'][data-motion-overlay='reduced'] [data-motion-spring='o
  * sets the three `url()`s as properties on the element it filters; this rule only picks the
  * density's one.
  *
- * Two marks share it and differ only in the values the filter is built from. The app bar's is
- * three device pixels thick at 1x, 2x and 3x alike, and white in both schemes: it is an edge
- * between the colour mark and the pink bar, not ink (`--md-sys-color-logo-keyline`). The /about
- * plate's is three CSS px in the glass's own body (`--md-sys-color-glass-body`), because over a
- * whole card of texture a hairline vanishes — the halo has to clear a glyph's stroke. */
+ * The app bar normally uses three device pixels of white. At 1080p and below, step down
+ * one radius (3 → 1.5 → 1 CSS px) to keep the gaps between letters open. The /about plate
+ * always uses three CSS px in the glass's own body to clear the texture behind it. */
 .logo-keyline-smooth {
   filter: var(--logo-filter-2x, none);
+}
+
+.logo-keyline-smooth[data-thin-keyline] {
+  filter: var(--logo-filter-3x, none);
 }
 
 @media (max-resolution: 1.5dppx) {
   .logo-keyline-smooth {
     filter: var(--logo-filter-1x, none);
+  }
+
+  .logo-keyline-smooth[data-thin-keyline] {
+    filter: var(--logo-filter-2x, none);
   }
 }
 

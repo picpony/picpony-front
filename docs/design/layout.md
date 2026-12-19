@@ -158,7 +158,7 @@ During navigation, an icon-only row replaces its 24 dp glyph with a progress rin
 
 The account block is a separate 64 dp surface with 16 dp corners, a 40 dp avatar and `title-s` name. Its leading content aligns with navigation; it does not take the selected row's fill.
 
-The app bar uses `px-4 sm:px-26` independently of drawer columns. Its band remains 64 dp.
+The app bar uses `px-4 sm:px-26` independently of drawer columns. Its band remains 64 dp. On displays with a short edge of 1080 device pixels or less, the wordmark’s hover and focus keyline uses the next thinner radius (3 → 1.5 → 1 CSS px, with a 1 px minimum). Resizing the window alone does not change this choice.
 
 Do not add whole-control press scaling. Handle-specific press changes and the primitives' corner morphs remain defined by [Component motion](../motion.md).
 
