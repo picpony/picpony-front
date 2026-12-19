@@ -40,8 +40,7 @@ function whenNear(target: Element, root: Element | null, lookAhead: boolean, onN
   let watcher = watchers.get(root);
   if (!watcher) {
     const waiting = new Map<Element, () => void>();
-    // Promote only this page’s inexpensive previews, not animation files or the next API page.
-    const ahead = lookAhead ? Math.min(2600, Math.max(1500, 2 * (root?.clientHeight || window.innerHeight))) : 600;
+    const ahead = lookAhead ? root?.clientHeight || window.innerHeight : 600;
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -71,7 +70,7 @@ function whenNear(target: Element, root: Element | null, lookAhead: boolean, onN
 
 interface FadeInImageProps extends ImageProps {
   eager?: boolean;
-  /** Promote a nearby gallery thumbnail on the existing element, without a second request. */
+  /** Start gallery previews within one scroller height below the visible area. */
   lookAhead?: boolean;
   /** A missing optional video poster should never start an image retry ladder. */
   singleAttempt?: boolean;
@@ -178,6 +177,7 @@ function FadeInImageInner({
      replaced attempt goes back to the ordinary fade, so a broken image is never shown. */
   const mounted = useMounted();
   const [serverFrame, setServerFrame] = useState(!mounted);
+  const frameRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const src = typeof props.src === 'string' ? props.src : '';
   const isStatic = typeof props.src !== 'string';
@@ -267,19 +267,21 @@ function FadeInImageInner({
     advance();
   };
 
-  // Once near, arm the watchdog. Gallery previews also switch from browser lazy loading to eager.
+  // Native lazy loading may fetch several screens ahead. Observe the fixed-size frame instead,
+  // preserving the first images already included in the server HTML.
   const [armed, setArmed] = useState(() => Boolean(eager || cachedSrc || props.loading === 'eager'));
+  const showImage = !lookAhead || armed || serverFrame;
   useEffect(() => {
     if (armed || givenUp) return;
-    const img = imgRef.current;
-    if (!img || typeof IntersectionObserver === 'undefined') {
+    const frame = frameRef.current;
+    if (!frame || typeof IntersectionObserver === 'undefined') {
       queueMicrotask(() => setArmed(true));
       return;
     }
     const root =
-      img.closest<HTMLElement>('[data-app-scroll-container]') ??
+      frame.closest<HTMLElement>('[data-app-scroll-container]') ??
       document.querySelector<HTMLElement>('[data-image-hero-gallery-scroll]');
-    return whenNear(img, root?.contains(img) ? root : null, lookAhead, () => startTransition(() => setArmed(true)));
+    return whenNear(frame, root?.contains(frame) ? root : null, lookAhead, () => startTransition(() => setArmed(true)));
   }, [armed, givenUp, displayKey, lookAhead]);
 
   // 单次加载超时保护：超时未 onload 视同失败，走降级链
@@ -368,7 +370,7 @@ function FadeInImageInner({
     /* Mirror `loaded` directly: a cached picture skips mounting the placeholder altogether
        instead of holding a hidden one for a full fade, while a new attempt restores it. */
     setPlaceholderGone(loaded);
-  }, [displayKey, cacheKey, cachedSrc]);
+  }, [displayKey, cacheKey, cachedSrc, showImage]);
 
   /* **The cosmetic updates are transitions** — a picture's fade starting, its placeholder leaving,
      its timeout arming. They arrive from outside any user event (a `load`, a timer, an observer),
@@ -394,7 +396,10 @@ function FadeInImageInner({
   }
 
   return (
-    <div className="relative flex h-full w-full items-center justify-center overflow-hidden contain-paint">
+    <div
+      ref={frameRef}
+      className="relative flex h-full w-full items-center justify-center overflow-hidden contain-paint"
+    >
       {shimmer && !placeholderGone && (
         /* Quiet surface well with a centred M3E morphing indicator instead of a scanning
            shimmer beam. Kept as `img`'s immediate `aria-hidden="true"` sibling so route
@@ -413,21 +418,23 @@ function FadeInImageInner({
           className={`transition-opacity spring-default-effects ${isLoaded ? 'opacity-0' : 'opacity-100'}`}
         />
       )}
-      <Image
-        {...props}
-        quality={quality}
-        key={displayKey}
-        src={displaySrc}
-        unoptimized={displayUnoptimized}
-        alt={props.alt || ''}
-        ref={imgRef}
-        className={`${className || ''} ${isLoaded || paintAsServed || paintImmediate ? 'opacity-100' : 'opacity-0'} relative${cachedSrc ? '' : ' transition-opacity spring-default-effects'}`}
-        onLoad={handleLoad}
-        onError={singleAttempt ? undefined : fail}
-        onErrorCapture={singleAttempt ? fail : undefined}
-        loading={props.loading ?? (eager || cachedSrc || (lookAhead && armed) ? 'eager' : 'lazy')}
-        decoding={props.decoding ?? (cachedSrc ? 'sync' : 'async')}
-      />
+      {showImage && (
+        <Image
+          {...props}
+          quality={quality}
+          key={displayKey}
+          src={displaySrc}
+          unoptimized={displayUnoptimized}
+          alt={props.alt || ''}
+          ref={imgRef}
+          className={`${className || ''} ${isLoaded || paintAsServed || paintImmediate ? 'opacity-100' : 'opacity-0'} relative${cachedSrc ? '' : ' transition-opacity spring-default-effects'}`}
+          onLoad={handleLoad}
+          onError={singleAttempt ? undefined : fail}
+          onErrorCapture={singleAttempt ? fail : undefined}
+          loading={props.loading ?? (eager || cachedSrc || (lookAhead && armed) ? 'eager' : 'lazy')}
+          decoding={props.decoding ?? (cachedSrc ? 'sync' : 'async')}
+        />
+      )}
     </div>
   );
 }

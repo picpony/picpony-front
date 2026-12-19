@@ -236,8 +236,13 @@ def main():
             assert 0 < len(fixtures.posters) == len(set(fixtures.posters)) <= 50, fixtures.posters
             assert all(urllib.parse.urlparse(url).hostname == 'derpicdn.net' for url in fixtures.posters)
             assert ahead > 0, 'The next screen was not prepared'
+            last = page.locator(THUMB).last
+            last_id = last.get_attribute('data-image-hero-id')
+            assert all(f'/{last_id}/' not in url for url in fixtures.posters), 'A distant poster loaded early'
             page.mouse.move(0, 0)
-            page.locator(THUMB).last.scroll_into_view_if_needed()
+            last.scroll_into_view_if_needed()
+            expect(last.locator('img')).to_have_js_property('complete', True)
+            assert any(f'/{last_id}/' in url for url in fixtures.posters)
             page.wait_for_timeout(700)
             assert not fixtures.requests and not fixtures.details, 'Scrolling fetched video or detail'
         finally:

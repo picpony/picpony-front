@@ -101,7 +101,7 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 | Detail final (`medium` / `large`) | Selected media line for the rendition (`DetailImage` renders `unoptimized`), never re-encoded through `/_next/image` |
 | Slideshow images (`幻灯片图片大小`) | Request `medium` (`标准（800px）`) or `large` (`高清（1280px）`, default) for both displayed and preloaded slides, without the oversized detail downgrade. A preview with only `view_url` uses that URL. |
 
-`MasonryGrid` mounts the visible band first and fills in the current page in batches of 12. Native lazy loading can start earlier; on ordinary connections, a shared observer promotes still thumbnails and video posters on their existing elements up to two scroller heights ahead (1,500–2,600 px) and 600 px behind. Save-Data and 2G skip this promotion. Neither the observer nor scrolling requests another API page.
+`MasonryGrid` mounts the visible band first and fills in the current page in batches of 12. On ordinary connections, a shared observer starts new still thumbnails and video posters one scroller height ahead and 600 px behind. Keep the initial server-rendered images and decoded cache hits in place. Save-Data and 2G retain native lazy loading. Scrolling does not request another API page.
 
 A failed cached optimizer URL counts as the one optimizer attempt. `lib/imageLoader.ts` then allows at most three browser attempts per load. A Worker failure consumes one retry to switch immediately to the same file on `derpicdn.net`; retries never switch back. Direct failures use 500 ms and 1 s backoff (±25% jitter). Offline holds do not spend this budget.
 
