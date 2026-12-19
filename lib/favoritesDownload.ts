@@ -20,21 +20,15 @@
  *   made safe and de-duplicated, `pony_<id>.png` when nothing is left.
  */
 
+import { readDownload } from '@/lib/download';
 import { FAVE_PAGE_SIZE } from '@/lib/favorites';
 import { originalMediaSource } from '@/lib/mediaSize';
-import { currentMediaUrl } from '@/lib/mediaSizeStore';
 import type { PonyImage } from '@/lib/types/image';
 import { ZipWriter, uniqueEntryName } from '@/lib/zip';
 
-const STALL_MS = 20_000;
 const TRANSFER_MS = 45_000;
 /** The slowest average a transfer may keep once past `TRANSFER_MS`: each byte buys this much time. */
 const MIN_RATE_BYTES_PER_MS = (128 * 1024) / 1000;
-
-function isMedia(response: Response): boolean {
-  const type = (response.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
-  return type.startsWith('image/') || type.startsWith('video/') || type === 'application/octet-stream';
-}
 
 /**
  * How long a transfer that has received `bytes` may have taken in all: `TRANSFER_MS`, plus the time
@@ -44,52 +38,18 @@ export function transferBudgetMs(bytes: number): number {
   return TRANSFER_MS + bytes / MIN_RATE_BYTES_PER_MS;
 }
 
-/** The body as bytes, failing if no bytes arrive for `STALL_MS` or it falls behind `transferBudgetMs`. */
-async function readBytes(url: string, signal?: AbortSignal): Promise<Uint8Array> {
+/** Only a complete transfer is copied into the ZIP. */
+async function readBytes(raw: string, signal?: AbortSignal): Promise<Uint8Array> {
+  const { chunks, length } = await readDownload(raw, signal, transferBudgetMs);
   signal?.throwIfAborted();
-  const controller = new AbortController();
-  const forward = () => controller.abort(signal?.reason);
-  signal?.addEventListener('abort', forward, { once: true });
-  const started = Date.now();
-  const timeout = () => controller.abort(new DOMException('timeout', 'TimeoutError'));
-  let overall = setTimeout(timeout, transferBudgetMs(0));
-  let stall = setTimeout(() => controller.abort(new DOMException('stalled', 'TimeoutError')), STALL_MS);
-  try {
-    const response = await fetch(url, {
-      mode: 'cors',
-      credentials: 'omit',
-      signal: controller.signal,
-    });
-    if (!response.ok || !isMedia(response)) {
-      void response.body?.cancel().catch(() => {});
-      throw new Error(`HTTP ${response.status}`);
-    }
-    const reader = response.body?.getReader();
-    if (!reader) return new Uint8Array(await response.arrayBuffer());
-    const chunks: Uint8Array[] = [];
-    let length = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      clearTimeout(stall);
-      if (done) break;
-      chunks.push(value);
-      length += value.length;
-      clearTimeout(overall);
-      overall = setTimeout(timeout, Math.max(0, started + transferBudgetMs(length) - Date.now()));
-      stall = setTimeout(() => controller.abort(new DOMException('stalled', 'TimeoutError')), STALL_MS);
-    }
-    const bytes = new Uint8Array(length);
-    let at = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, at);
-      at += chunk.length;
-    }
-    return bytes;
-  } finally {
-    clearTimeout(overall);
-    clearTimeout(stall);
-    signal?.removeEventListener('abort', forward);
+  if (chunks.length === 1) return chunks[0];
+  const bytes = new Uint8Array(length);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.length;
   }
+  return bytes;
 }
 
 export interface ZipOutcome {
@@ -127,12 +87,12 @@ export async function packFavourites(
     let bytes: Uint8Array | null = null;
     if (raw) {
       try {
-        bytes = await readBytes(currentMediaUrl(raw), signal);
+        bytes = await readBytes(raw, signal);
       } catch {
         /* Counted as failed below unless cancelled. */
       }
     }
-    if (bytes && bytes.length > 0) zip.add(uniqueEntryName(raw, `pony_${image.id}.png`, taken), bytes);
+    if (bytes) zip.add(uniqueEntryName(raw, `pony_${image.id}.png`, taken), bytes);
     else if (!signal?.aborted) failed += 1;
     done += 1;
     onProgress?.(done, failed, images.length);

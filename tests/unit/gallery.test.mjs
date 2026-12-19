@@ -78,7 +78,7 @@ test('direct retries wait with exponential backoff and cache-bust, then give up'
     }
   }
   assert.ok(attempt.giveUp, 'the ladder ends');
-  assert.equal(waits.length, 4, 'four direct retries');
+  assert.equal(waits.length, 2, 'two direct retries');
   for (let i = 1; i < waits.length; i += 1) {
     assert.ok(waits[i] > waits[i - 1] * 1.1, `the backoff grows (${waits.join(', ')})`);
   }
@@ -116,6 +116,8 @@ test('getRawImageUrl strips only retry cache-busters and retired proxy hosts are
   assert.equal(loader.getRawImageUrl(`${RAW}?retry=123`), RAW);
   assert.equal(loader.getRawImageUrl(`${RAW}?a=1&retry=456`), `${RAW}?a=1`);
   assert.equal(loader.isResilientImageUrl(RAW), true);
+  assert.equal(loader.isResilientImageUrl(`https://example.org/?url=${RAW}`), false);
+  assert.equal(loader.isResilientImageUrl('https://derpicdn.net.example/img/1.jpg'), false);
   assert.equal(loader.isResilientImageUrl('https://147052.xyz/?url=x'), false);
   assert.equal(loader.isResilientImageUrl('https://wsrv.nl/?url=x'), false);
 });
@@ -766,6 +768,7 @@ test('FadeInImage keys FadeInImageInner on unoptimized so mode flips reset ladde
     };
     const { default: FadeInImage } = loadTsModule('components/FadeInImage.tsx', {
       resolveImports: false,
+      globals: { window: { clearTimeout, location: { origin: 'https://example.org' } } },
       overrides: {
         react,
         'react/jsx-runtime': harness.jsxRuntime,
@@ -802,6 +805,8 @@ test('FadeInImage keys FadeInImageInner on unoptimized so mode flips reset ladde
   assert.equal(optimizedEl.key, `${RAW}:o`);
   assert.equal(directEl.key, `${RAW}:d`);
   assert.equal(staticEl.key, 'static:o');
+  const poster = h1.FadeInImage({ src: RAW.replace('medium.png', 'thumb.gif'), alt: '' });
+  assert.equal(poster.props.unoptimized, true);
 
   /* Rendering inner optimized hits the optimized cache; remounting unoptimized drops it and goes direct. */
   const optimizedImg = findElement(
@@ -809,6 +814,13 @@ test('FadeInImage keys FadeInImageInner on unoptimized so mode flips reset ladde
     (node) => node.type === 'Image',
   );
   assert.equal(optimizedImg.props.src, '/_next/image?url=cached');
+  optimizedImg.props.onError();
+  const fallback = findElement(
+    h1.harness.render(() => optimizedEl.type(optimizedEl.props)),
+    (node) => node.type === 'Image',
+  );
+  assert.equal(fallback.props.unoptimized, true, 'a stale cached candidate must not restart the optimizer');
+  assert.equal(fallback.props.src, RAW);
 
   const h2 = makeHarness();
   const directImg = findElement(

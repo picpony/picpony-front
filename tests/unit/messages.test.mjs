@@ -343,6 +343,14 @@ test('a card’s thumbnail is the small rendition as an absolute URL', () => {
   assert.equal(messaging.shareThumbUrl(null), '');
 });
 
+test('a video share uses a canonical GIF poster and never asks an image element to decode video', () => {
+  const base = 'https://derpicdn.net/img/2025/1/1/123/';
+  const small = `${base}small.webm`;
+  assert.equal(messaging.shareThumbUrl({ small, thumb: `${base}thumb.webm` }), `${base}thumb.gif`);
+  assert.equal(messaging.shareThumbUrl({ small, thumb: `${base}full.webm` }), '');
+  assert.equal(messaging.parseShare(`[image_share:123:${encodeURIComponent(small)}]`).thumbUrl, '');
+});
+
 const READ_AT = '2026-09-24T12:00:00Z';
 const message = (id, sender, extra = {}) => ({
   id,

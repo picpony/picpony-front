@@ -20,6 +20,8 @@ import {
 } from './detail/useDetailMediaHeroBridge';
 import { SPRING_MS } from '@/lib/spring';
 import { MOTION_SPEED_SCALE } from '@/lib/appearance';
+import { directMediaUrl } from '@/lib/mediaRoute';
+import { isVideoCodecError } from '@/lib/videoFormat';
 import { cn } from '@/lib/utils';
 
 type DetailVideoProps = {
@@ -99,9 +101,9 @@ function afterVideoFrame(video: HTMLVideoElement, callback: () => void) {
 
 export default function DetailVideo({
   imageId,
-  previewSrc,
+  previewSrc: preview,
   previewKind = 'image',
-  posterSrc,
+  posterSrc: poster,
   finalSrc,
   fallbackSrc,
   alt,
@@ -117,10 +119,10 @@ export default function DetailVideo({
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewVideoRef = useRef<HTMLVideoElement>(null);
   const previewImgRef = useRef<HTMLImageElement>(null);
-  /* Runtime codec-error fallback (code 3/4) retries Derpicdn's `.mp4` twin once before failing. */
-  const [fallbackForFinal, setFallbackForFinal] = useState<string | null>(null);
-  const activeFinalSrc =
-    fallbackForFinal === finalSrc && fallbackSrc && fallbackSrc !== finalSrc ? fallbackSrc : finalSrc;
+  const previewSrc = previewKind === 'video' && preview ? directMediaUrl(preview) : preview;
+  const posterSrc = poster && directMediaUrl(poster);
+  const [fallback, setFallback] = useState<{ source: string; url: string } | null>(null);
+  const activeFinalSrc = fallback?.source === finalSrc ? fallback.url : finalSrc;
   const propFinalSrcRef = useRef(finalSrc);
   const finalFrameLeaseRef = useRef<VideoFrameLease | null>(null);
   const previewFrameLeaseRef = useRef<VideoFrameLease | null>(null);
@@ -242,17 +244,26 @@ export default function DetailVideo({
   );
 
   const handleFinalError = useCallback(
-    (event?: SyntheticEvent<HTMLVideoElement>) => {
-      const code = event?.currentTarget?.error?.code;
-      if ((code === 3 || code === 4) && fallbackSrc && fallbackSrc !== finalSrc && fallbackForFinal !== finalSrc) {
-        cancelFinalReady();
-        resetFinalReady();
-        setFallbackForFinal(finalSrc);
+    (event: SyntheticEvent<HTMLVideoElement>) => {
+      const video = event.currentTarget;
+      if (video !== videoRef.current) return;
+      // A Worker error can look like a codec failure. Try the same file directly first.
+      const direct = directMediaUrl(activeFinalSrc);
+      const next =
+        direct !== activeFinalSrc
+          ? direct
+          : isVideoCodecError(video.error?.code) && fallbackSrc
+            ? directMediaUrl(fallbackSrc)
+            : null;
+      if (!next || next === activeFinalSrc) {
+        markFinalFailed();
         return;
       }
-      markFinalFailed();
+      cancelFinalReady();
+      resetFinalReady();
+      setFallback({ source: finalSrc, url: next });
     },
-    [cancelFinalReady, fallbackForFinal, fallbackSrc, finalSrc, markFinalFailed, resetFinalReady],
+    [activeFinalSrc, cancelFinalReady, fallbackSrc, finalSrc, markFinalFailed, resetFinalReady],
   );
 
   const retryFinal = useCallback(() => {

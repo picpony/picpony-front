@@ -1,10 +1,10 @@
 # Request lines and maintenance
 
-Server-pushed Derpibooru API routing and maintenance state. [lib/route.ts](../lib/route.ts) owns policy; PicPony's own backend protocol is covered by [Backend API](backend-api.md).
+[lib/route.ts](../lib/route.ts) resolves the site's API and media policies independently. PicPony's backend protocol is covered by [Backend API](backend-api.md).
 
 ## Policy and maintenance
 
-API lines apply only to Derpibooru `/api/` calls. They do not change PicPony's `/api/v1`, avatars, banners, asset origin or [media delivery](#media-delivery).
+The API switch controls browser reads of the Derpibooru API. PicPony requests (`/api/v1`), reverse search (`/api/search/*`), publication (`/api/upload/submit`) and [media delivery](#media-delivery) have separate destinations.
 
 A forced server policy overrides the local switch. Settings show the named API line with a forced-policy badge and hide the API switch.
 
@@ -16,24 +16,30 @@ A forced server policy overrides the local switch. Settings show the named API l
 
 | API line | Destination |
 | --- | --- |
-| `direct` | Canonical `trixiebooru.org/api/v1/json/...` |
-| `picpony_api` | Same-origin `/api/relay?url=…&xp_user=…` (`cdn.picpony.top/relay`) |
-| `third_party` | Admin-supplied origin with the Derpibooru path and query |
+| `direct` | Original `trixiebooru.org/api/v1/json/...` URL |
+| `picpony_api` | Same-origin `/api/relay?url=…&xp_user=…` → `cdn.picpony.top/relay` with a `derpibooru.org` target |
+| `third_party` | One configured HTTPS origin with the original API path and query, subject to [key forwarding](#api-keys-and-rate-limits) |
 
-Apply policy per request over a canonical URL. Do not mutate exported base constants.
+`auto` uses the synced `useHongKongRelay` preference (on by default: `picpony_api`; off: `direct`). An unknown policy or invalid third-party origin resolves to `auto`. There is no per-request load balancing. [Anonymous SSR reads](data-requests.md#home-cache-and-filtering) go directly to the gallery upstream.
 
-`proxyFetch` awaits `ensureRoutePolicy()` on every call. The policy promise never rejects and waits at most two seconds when the document has no policy. A failure retains `auto`; a later answer governs subsequent requests.
+Use the inline policy when available. On a bootstrap miss the browser reads the policy and missing public rules concurrently and applies the line as soon as it arrives. `重新检测` only reloads `/api/v1/routing-policy`. Gallery requests wait at most 2 seconds, then use the last known policy or `auto`. Late results affect subsequent requests; an older response cannot undo a newer refresh or an acknowledged save.
 
 ## Media delivery
 
-The device switch `媒体加速` defaults to **on**. Only an explicit opt-out stores `false` in `LS_KEYS.mediaAcceleration` and its first-render mirror `COOKIE_KEYS.mediaAcceleration`. The admin control `强制使用媒体加速线路` takes precedence without writing that preference. Turning off the override restores the device choice. No route races, recovery timers or failover to another media host.
+`媒体加速` defaults to on. Only an opt-out stores `false` in `LS_KEYS.mediaAcceleration` and its SSR mirror `COOKIE_KEYS.mediaAcceleration`. `强制使用媒体加速线路` enables the same size-based routing without overwriting the device choice. Removing the override restores that choice.
 
 The public `policy.force_media_acceleration` boolean arrives with `/api/v1/routing-policy` and `routing_policy.policy` in `/api/v1/bootstrap`. Missing means not forced. The existing `/api/v1/admin/api-route-policy` editor sends `force_media_acceleration` and reads `global_force_media_acceleration`. A successful save updates this document and invalidates the bootstrap tag. Other documents see the change on reload or `重新检测`, not via push.
 
-The layout preconnects only to the effective media host. `MediaSizeProvider` uses the same SSR snapshot during hydration and subscribes once to local and policy changes. Apply [lib/mediaRoute.ts](../lib/mediaRoute.ts) **after** selecting renditions, GIF posters and MP4 alternatives:
+The layout preconnects to `derpicdn.net` and, when enabled, `derpicdn.muyni.dpdns.org`. `MediaSizeProvider` hydrates from the same SSR snapshot. Apply [media routing](../lib/mediaRoute.ts) after choosing a rendition or codec, without a HEAD probe or parallel race.
 
-- Use `useMediaUrl()` for rendered URLs and `currentMediaUrl()` for imperative warmups and downloads. The accelerated host is `https://derpicdn.muyni.dpdns.org`; direct mode uses `https://derpicdn.net`. Preserve paths, `?retry=` and video time fragments. A format change is not a host change.
-- Keep the data store, share links, translation inputs, history records and optimizer inputs canonical. The optimizer never uses the Worker. The decision applies to ordinary browser requests for public gallery images, videos, slides and downloads, not to private keys, site assets or arbitrary third-party URLs. The explicit open-original action is a link, not a background retry.
+| Request | First destination | On failure |
+| --- | --- | --- |
+| Production still thumbnail | `/_next/image` with canonical input | Direct CDN |
+| `thumb*`, `small`, `medium`, gallery previews and posters | Direct CDN | Stay direct; [optional card previews](scrolling.md#video-cards) do not retry automatically |
+| Public `large`, `tall`, `full` and `view` | Worker when enabled, otherwise direct CDN | Switch from Worker to direct CDN once |
+| Single and ZIP downloads | Same rule as the original file | Discard partial data and restart once on direct CDN; no replay after cancellation or while offline |
+
+Use `useMediaUrl()` for large rendered media and `currentMediaUrl()` for matching warmups and downloads. Keep source records, share links, history, translation and optimizer inputs canonical. Never route private paths, site assets, arbitrary hosts or query parameters through the Worker. Keep time fragments intact; `?retry=` requests always go direct. The explicit open-original link is independent. See [image delivery](scrolling.md#image-delivery-and-ssr) for the retry budget.
 
 ### Deploy the media Worker
 
@@ -53,8 +59,8 @@ The Worker accepts public dated `view` and rendition paths only. It validates me
 
 ## API keys and rate limits
 
-- `third_party` strips `key=` unless `global_api_third_party_pass_api_key` is enabled.
-- A write on a third-party line goes directly to Derpibooru through `applyApiLineToWrite`.
+- `third_party` strips `key=` unless `global_api_third_party_pass_api_key` is enabled. Optional-key reads such as the featured image can run anonymously. When forwarding is disabled, requests marked `requiresKey` (personal favourites and filter imports) go straight to `picpony_api`, without first contacting the third party.
+- `applyApiLineToWrite` bypasses the read relay and sends a keyed write to the original host if a third party cannot receive the key. Publication always stages the file at `/api/v1/me/uploads/works` and submits its URL through `/api/upload/submit` to the relay. Do not replay a write after an unknown outcome.
 - `xp_user` is an untrusted accounting label, never identity or authorization.
 - `/api/relay`, `/api/upload/submit` and `/api/search/*` are limited per client address (validated `X-Real-IP`, else the last validated `X-Forwarded-For` hop): 600 reads per minute, 30 submissions per ten minutes and 60 reverse-image searches per minute. Exceeding a limit returns 429 with `SANDBOX_HEADERS`.
 
@@ -64,7 +70,7 @@ The current caches and rate limits are process-local. Multi-instance deployment 
 
 ## Failure and recovery
 
-Under `auto`, `useHongKongRelay` defaults on (`picpony_api`); turning it off uses `direct`. Every API line retries in place up to three attempts and never silently changes origin on the client — server-side Relay origin alerts (`/relay/origin-alert` / `/relay/origin-recovered`) handle switching the whole site to a configured `third_party` fallback and back.
+A gallery read fixes its destination before the first attempt. Changing a preference cannot send a retry to another host. If the third-party destination or key permission no longer permits the original request, retries stop. Server-side relay alerts (`/relay/origin-alert` and `/relay/origin-recovered`) can switch the site policy to a configured third party and back; the browser sees it on the next policy read.
 
 | Rule | Value or behaviour |
 | --- | --- |
@@ -72,7 +78,7 @@ Under `auto`, `useHongKongRelay` defaults on (`picpony_api`); turning it off use
 | API attempt deadline | 12 seconds |
 | Whole retry ladder | 25 seconds, including pauses |
 
-Only network failures, timeouts and designated transient statuses (`500`/`501`/`502`/`503`/`504`/`403`) retry. Cancellation, 429 and keyed-request 403 must not retry. A GET resolves only with an OK response; exhausted failures retain their last status in `ApiError`. A user search's 400 is `kind: 'syntax'` and does not offer a retry action.
+Only GET/HEAD network failures, attempt timeouts and `500`/`502`/`503`/`504` retry. Cancellation, any 4xx (including anonymous `403` and `429`) and `501` stop immediately. Exhausted failures retain their last status in `ApiError`. A user search’s `400` is `kind: 'syntax'` and does not offer a retry action.
 
 Admin service-line checks probe direct `derpicdn.net` reachability with a decoded `Image()` (`probeImage`), not an opaque `no-cors` fetch.
 
@@ -105,4 +111,4 @@ Short links are created through `POST /api/v1/share-links`. Visiting `/s/<id>` r
 
 For media changes, run `node --test tests/unit/mediaRoute.test.mjs tests/unit/derpiMediaWorker.test.mjs` and, after a production build, `node tests/browser/run.mjs --script=tests/browser/mediaRoute.py` and `bun run test:card-video`.
 
-Run `bun run check`; routing and handler boundaries are covered by `tests/unit/dataBoundaries.test.mjs`, `tests/unit/routeFallback.test.mjs`, `tests/unit/siteStatus.test.mjs`, `tests/unit/apiTransport.test.mjs` and `tests/unit/proxyPacing.test.mjs`. Changes to screen reads also require `bun run net:audit`.
+Run `bun run check`; focused suites include `tests/unit/dataLayer.test.mjs`, `tests/unit/dataBoundaries.test.mjs`, `tests/unit/apiErrors.test.mjs`, `tests/unit/siteStatus.test.mjs`, `tests/unit/apiTransport.test.mjs` and `tests/unit/proxyPacing.test.mjs`. Changes to screen reads also require `bun run net:audit`.

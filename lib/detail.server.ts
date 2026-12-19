@@ -1,4 +1,4 @@
-import { DERPIBOORU_API_BASE } from '@/lib/constants';
+import { DERPI_SEED_TIMEOUT_MS, fetchDerpiSeed } from '@/lib/derpi.server';
 import type { DetailSeed, PonyImage } from '@/lib/types/image';
 import { createServerMemo } from '@/lib/serverMemo';
 import { tagTranslationKey, type TagGlossary } from '@/lib/tagTranslations';
@@ -29,9 +29,6 @@ import { upstreamOrigin } from '@/lib/upstream.server';
 /** Matches `lib/detail.ts`'s own TTL, so both sides of the handoff share a clock. */
 const TTL_MS = 2 * 60 * 1000;
 
-/** The content, not a hint: the home feed's bound. The document streams meanwhile. */
-const TIMEOUT_MS = 2500;
-
 /**
  * The glossary's names get what is left of the read's budget, up to this. Worth waiting for: a
  * name that misses the first paint cannot be swapped in while the tag list is on screen (it would
@@ -45,26 +42,6 @@ const MAX_SLOTS = 64;
 /** Derpibooru's ids are positive integers well inside this. */
 const MAX_ID = 2 ** 31 - 1;
 
-/**
- * After a rate limit or an outage the server leaves Derpibooru alone for a while: every SSR read
- * comes from one address, so a 429 is the whole site's (`lib/feed.server.ts` keeps its own pause
- * for the same reason). `Retry-After` is honoured up to the cap.
- */
-const BACKOFF_DEFAULT_MS = 15_000;
-const BACKOFF_MAX_MS = 60_000;
-let backoffUntil = 0;
-
-function backoffFrom(response: Response): number {
-  const header = response.headers.get('retry-after');
-  if (header) {
-    const seconds = Number(header);
-    const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
-    if (Number.isFinite(ms) && ms > 0) return Math.min(ms, BACKOFF_MAX_MS);
-  }
-  return BACKOFF_DEFAULT_MS;
-}
-
-const DERPI_UPSTREAM = process.env.PICPONY_DERPI_ORIGIN || DERPIBOORU_API_BASE;
 /** The absolute origin of PicPony's backend (`/api/v1`): Node's `fetch` rejects a relative URL. */
 const PICPONY_UPSTREAM = upstreamOrigin();
 
@@ -145,24 +122,11 @@ const read = createServerMemo<[number], DetailSeed>({
   max: MAX_SLOTS,
   keyOf: (id) => String(id),
   load: async (id: number): Promise<DetailSeed | null> => {
-    if (Date.now() < backoffUntil) return null;
-    const deadline = Date.now() + TIMEOUT_MS;
+    const deadline = Date.now() + DERPI_SEED_TIMEOUT_MS;
     try {
-      const res = await fetch(`${DERPI_UPSTREAM}/images/${id}`, {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-        /* A server may name itself (Derpibooru asks API clients to); only a browser must not. */
-        headers: { 'User-Agent': 'PicPony/1.0' },
-      });
-      if (res.status === 404) {
-        void res.body?.cancel().catch(() => {});
-        return { id, image: null, glossary: null, generatedAt: Date.now() };
-      }
-      if (!res.ok) {
-        if (res.status === 429 || res.status >= 500) backoffUntil = Date.now() + backoffFrom(res);
-        void res.body?.cancel().catch(() => {});
-        return null;
-      }
+      const res = await fetchDerpiSeed(`/images/${id}`);
+      if (res?.status === 404) return { id, image: null, glossary: null, generatedAt: Date.now() };
+      if (!res?.ok) return null;
       const body = (await res.json()) as { image?: unknown };
       const image = body?.image as PonyImage | undefined;
       if (!image || typeof image !== 'object' || image.id !== id) return null;

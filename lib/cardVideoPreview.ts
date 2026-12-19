@@ -21,8 +21,11 @@ function canPreview(video: HTMLVideoElement): boolean {
  * only for this hover, never for every card in a gallery. Hiding the page/pane or reducing
  * motion ends it; becoming visible again cannot restart a preview the pointer has left.
  */
-export function startCardVideoPreview(video: HTMLVideoElement): () => void {
-  if (!canPreview(video)) return () => {};
+export function startCardVideoPreview(video: HTMLVideoElement, onStop?: () => void): () => void {
+  if (!canPreview(video)) {
+    onStop?.();
+    return () => {};
+  }
 
   let stopped = false;
   const release: (() => void)[] = [];
@@ -32,7 +35,11 @@ export function startCardVideoPreview(video: HTMLVideoElement): () => void {
     for (const dispose of release) dispose();
     /* `pause` also cancels a pending play request, even before its promise has resolved. */
     video.pause();
-    if (video.readyState >= 2) video.currentTime = 0.1;
+    if (video.hasAttribute('src')) {
+      video.removeAttribute('src');
+      video.load();
+    }
+    onStop?.();
   };
   const check = () => {
     if (!canPreview(video)) stop();
@@ -63,8 +70,7 @@ export function startCardVideoPreview(video: HTMLVideoElement): () => void {
   }
   release.push(() => ancestors.disconnect());
 
-  /* Scrolling need not move the pointer, and need not dispatch pointerleave. Only the playing
-     card is watched here; its permanent near observer still owns loading the first frame. */
+  // A scroll does not necessarily dispatch pointerleave. Only watch the active preview.
   if (typeof IntersectionObserver !== 'undefined') {
     const intersection = new IntersectionObserver((entries) => {
       if (entries.some((entry) => !entry.isIntersecting)) stop();
@@ -81,5 +87,8 @@ export function startCardVideoPreview(video: HTMLVideoElement): () => void {
 
   video.loop = true;
   void video.play().catch(stop);
-  return stop;
+  return () => {
+    onStop = undefined;
+    stop();
+  };
 }

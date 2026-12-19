@@ -14,7 +14,8 @@
  * file in a new tab, from the tap on the toast (a fresh gesture, which a popup blocker allows).
  */
 
-import { ApiError, toApiError } from '@/lib/api/errors';
+import { ApiError, isAborted, toApiError } from '@/lib/api/errors';
+import { directMediaUrl } from '@/lib/mediaRoute';
 import { currentMediaUrl } from '@/lib/mediaSizeStore';
 
 /** No bytes for this long ends a transfer. Large originals are slow, but never silent. */
@@ -38,29 +39,68 @@ export function downloadName({ id, url, format }: DownloadSource): string {
   return extension ? `${id}.${extension}` : String(id);
 }
 
-function isMedia(response: Response): boolean {
-  const type = (response.headers.get('content-type') ?? '').toLowerCase();
-  return type.startsWith('image/') || type.startsWith('video/') || type === 'application/octet-stream';
-}
+type TransferBudget = (bytes: number) => number;
 
-/** Read the body, failing if it stalls; the caller's abort is kept. */
-async function readBlob(response: Response, controller: AbortController): Promise<Blob> {
-  const reader = response.body?.getReader();
-  if (!reader) return response.blob();
-  const parts: BlobPart[] = [];
-  let timer = setTimeout(() => controller.abort(new DOMException('stalled', 'TimeoutError')), STALL_MS);
+/** One attempt owns its timer and chunks. A fallback must never append to a partial file. */
+async function readMedia(url: string, signal?: AbortSignal, budget?: TransferBudget) {
+  signal?.throwIfAborted();
+  const controller = new AbortController();
+  const forward = () => controller.abort(signal?.reason);
+  signal?.addEventListener('abort', forward, { once: true });
+  const started = Date.now();
+  const arm = (bytes: number) => {
+    const remaining = budget ? started + budget(bytes) - Date.now() : STALL_MS;
+    return setTimeout(
+      () => controller.abort(new DOMException('stalled', 'TimeoutError')),
+      Math.min(STALL_MS, remaining),
+    );
+  };
+  let timer = arm(0);
   try {
+    const response = await fetch(url, { signal: controller.signal, credentials: 'omit' });
+    const type = (response.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+    const media = type.startsWith('image/') || type.startsWith('video/') || type === 'application/octet-stream';
+    if (!response.ok || !media || !response.body) {
+      void response.body?.cancel().catch(() => {});
+      throw new ApiError(response.ok ? 'invalid' : 'http', { status: response.status });
+    }
+    const reader = response.body.getReader();
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    let length = 0;
     for (;;) {
       const { done, value } = await reader.read();
-      clearTimeout(timer);
       if (done) break;
-      parts.push(value as Uint8Array<ArrayBuffer>);
-      timer = setTimeout(() => controller.abort(new DOMException('stalled', 'TimeoutError')), STALL_MS);
+      if (!value.length) continue;
+      chunks.push(value as Uint8Array<ArrayBuffer>);
+      length += value.length;
+      clearTimeout(timer);
+      timer = arm(length);
     }
+    controller.signal.throwIfAborted();
+    if (!length) throw new ApiError('invalid', { status: response.status });
+    return { chunks, length, type };
+  } catch (error) {
+    signal?.throwIfAborted();
+    // A stalled body may surface as AbortError even though our own timer expired.
+    throw toApiError(error, controller.signal.aborted);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', forward);
   }
-  return new Blob(parts, { type: response.headers.get('content-type') ?? '' });
+}
+
+/** Only an actual Worker request can fall back, once, before saving or packing anything. */
+export async function readDownload(raw: string, signal?: AbortSignal, budget?: TransferBudget) {
+  const url = currentMediaUrl(raw);
+  try {
+    return await readMedia(url, signal, budget);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (isAborted(error) || (typeof navigator !== 'undefined' && navigator.onLine === false)) throw error;
+    const direct = directMediaUrl(url);
+    if (direct === url) throw error;
+    return readMedia(direct, signal, budget);
+  }
 }
 
 /** Hand a blob to the browser's own download. */
@@ -83,30 +123,11 @@ function save(blob: Blob, name: string) {
  */
 export async function downloadOriginal(source: DownloadSource, signal?: AbortSignal): Promise<void> {
   if (!source.url) throw new ApiError('network');
+  const { chunks, type } = await readDownload(source.url, signal);
   signal?.throwIfAborted();
-  const controller = new AbortController();
-  const forward = () => controller.abort(signal?.reason);
-  signal?.addEventListener('abort', forward, { once: true });
-  const headersTimer = setTimeout(() => controller.abort(new DOMException('stalled', 'TimeoutError')), STALL_MS);
   try {
-    const response = await fetch(currentMediaUrl(source.url), { signal: controller.signal, credentials: 'omit' });
-    clearTimeout(headersTimer);
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      throw new ApiError('http', { status: response.status });
-    }
-    if (!isMedia(response)) {
-      void response.body?.cancel().catch(() => {});
-      throw new ApiError('invalid', { status: response.status });
-    }
-    save(await readBlob(response, controller), downloadName(source));
+    save(new Blob(chunks, { type }), downloadName(source));
   } catch (error) {
-    if (signal?.aborted) throw error;
-    if (error instanceof ApiError) throw error;
-    const timedOut = error instanceof DOMException && error.name === 'TimeoutError';
-    throw timedOut ? new ApiError('timeout', { cause: error }) : toApiError(error);
-  } finally {
-    clearTimeout(headersTimer);
-    signal?.removeEventListener('abort', forward);
+    throw toApiError(error);
   }
 }

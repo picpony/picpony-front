@@ -1256,6 +1256,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const heroVideoPreviewSrc = heroSeed?.previewSrc || undefined;
   const videoPreviewSrc = heroVideoPreviewSrc ?? (facts.isVideo ? (facts.videoPosterSrc ?? undefined) : undefined);
   const videoPreviewKind: 'image' | 'video' = heroVideoPreviewSrc ? heroSeed!.mediaType : 'image';
+  const routeFinal = (src: string) => (facts.smallSource ? src : mediaUrl(src));
   const canTranslate = Boolean(translationSource) && !translateOff;
   const activeTargetCommentId = imageId === routeImageId && steppedForRoute !== routeImageId ? targetCommentId : null;
 
@@ -1305,11 +1306,11 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
               <DetailVideo
                 key={`${image.id}:${heroSeed?.createdAt ?? 0}`}
                 imageId={image.id}
-                previewSrc={videoPreviewSrc && mediaUrl(videoPreviewSrc)}
+                previewSrc={videoPreviewSrc}
                 previewKind={videoPreviewKind}
-                posterSrc={facts.videoPosterSrc ? mediaUrl(facts.videoPosterSrc) : undefined}
-                finalSrc={mediaUrl(facts.videoSrc)}
-                fallbackSrc={facts.videoFallbackSrc ? mediaUrl(facts.videoFallbackSrc) : undefined}
+                posterSrc={facts.videoPosterSrc ?? undefined}
+                finalSrc={routeFinal(facts.videoSrc)}
+                fallbackSrc={facts.videoFallbackSrc ? routeFinal(facts.videoFallbackSrc) : undefined}
                 alt={describeImage(image)}
                 style={MEDIA_FILL}
                 heroActive={isHeroPreview}
@@ -1324,8 +1325,8 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
               <DetailImage
                 key={`${image.id}:${heroSeed?.createdAt ?? 0}`}
                 imageId={image.id}
-                previewSrc={previewSrc && mediaUrl(previewSrc)}
-                finalSrc={mediaUrl(facts.imageSrc)}
+                previewSrc={previewSrc}
+                finalSrc={routeFinal(facts.imageSrc)}
                 alt={describeImage(image)}
                 width={image.width}
                 height={image.height}

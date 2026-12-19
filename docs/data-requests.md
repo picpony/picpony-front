@@ -69,11 +69,11 @@ Keep the artist and OC sections separate. Rank the full regular list by [tag cat
 
 ### Home cache and filtering
 
-The home feed uses one 120-second process memo with an inner `no-store` fetch. Expired entries await a real upstream response. A 429 or 5xx pauses SSR Derpibooru reads across fingerprints for 15 seconds, honouring `Retry-After` up to 60 seconds.
+The home feed uses a 120-second process memo with an inner `no-store` fetch. [Anonymous gallery reads](../lib/derpi.server.ts) for the feed, featured image and direct picture page share a 2.5-second per-request deadline and one process-local backoff. A 429 or 5xx pauses new upstream reads for 15 seconds by default, honouring `Retry-After` up to 60 seconds. A concurrent response can extend but never shorten the pause.
 
 Do not seed random sorting, `本站讨论` or an unmirrorable browsing fingerprint. A forum deep link leaves the hidden gallery to its idle read. Seeded rows trim unused upstream fields before entering the memo and keep canonical `derpicdn.net` URLs.
 
-The public blacklist applies to every Derpibooru image search, including `developer` mode. `buildSearchQuery` excludes the newest hundred IDs and `searchImagesByIds` filters them. The anonymous five-minute server cache is invalidated after accepted admin changes and included in the browsing fingerprint.
+Public image searches, including `developer` mode, wait for the [bounded policy and rules read](request-lines.md#line-mapping) before building their queries. `buildSearchQuery` excludes the newest hundred blocked IDs; `searchImagesByIds` skips all blocked IDs. Recheck results against the full current list, including changes during the request. The list participates in the browsing fingerprint.
 
 `本站讨论` and later `全部` pages neither request the featured image nor reserve a placeholder. The banner and a directly opened picture are not searches. The banner still applies the device's content settings and spoiler cover. Picture comment reads (`derpiComments`) pass Derpibooru's Everything filter (`filter_id=56027`) for `image_id:<id>` so restricted pictures keep their comments under every browsing mode and cache key.
 
@@ -89,7 +89,8 @@ Timeout/unavailable results fall back to the typed query with an explanation. Mo
 
 Speculation may move a read earlier; it must not add unused reads.
 
-- `useIntentPrefetch`: hover at 70 ms, focus at 120 ms, mouse/pen press immediately, touch after the 100 ms tap timeout. Cancel on leave or scroll intent.
+- Gallery cards defer detail reads to [selection](hero.md#opening). An intentional [video preview](scrolling.md#video-cards) does not prefetch the detail. History and profile image-comment links fetch the record on activation, not on hover or focus.
+- Navigation and paging use `useIntentPrefetch`: hover or focus for 250 ms, mouse/pen press immediately, touch after the 100 ms tap timeout. Cancel on leave or scroll intent.
 - Keep route-to-read mapping in `prefetchRoute`. On `/`, the drawer’s gallery control resumes the mounted view and page; do not prefetch the first feed page or its featured image for a local tab change.
 - Forum detail data warms on press only. Hover/focus and its pager must not count views.
 - Container-transform destinations may warm their complete route payload through `prefetchRoutePayload`; their server render does not read the record.

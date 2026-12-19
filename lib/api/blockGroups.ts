@@ -141,6 +141,7 @@ export async function getDerpiUserFilters(apiKey: string, signal?: AbortSignal):
   const data = await readObject<{ filters?: unknown }>(
     await proxyFetch(`${DERPIBOORU_API_BASE}/filters/user?key=${encodeURIComponent(apiKey)}`, {
       signal,
+      requiresKey: true,
     }),
   );
   if (!Array.isArray(data.filters)) throw new ApiError('invalid');
@@ -211,7 +212,10 @@ export async function getDerpiFilterTags(
   signal?: AbortSignal,
 ): Promise<ImportedFilter> {
   const data = await readObject<{ filter?: unknown }>(
-    await proxyFetch(`${DERPIBOORU_API_BASE}/filters/${filterId}?key=${encodeURIComponent(apiKey)}`, { signal }),
+    await proxyFetch(`${DERPIBOORU_API_BASE}/filters/${filterId}?key=${encodeURIComponent(apiKey)}`, {
+      signal,
+      requiresKey: true,
+    }),
   );
   const filter = data.filter && typeof data.filter === 'object' ? (data.filter as Record<string, unknown>) : null;
   if (!filter) throw new ApiError('invalid');

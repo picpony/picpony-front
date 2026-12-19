@@ -1,32 +1,11 @@
 'use client';
 
-/**
- * Start fetching when someone looks like they are about to ask — an intent ladder (hover
- * ~70ms, focus ~120ms, a mouse or pen press immediately, a finger's press ~100ms later unless it
- * turns into a scroll, cancel on leave) gated by `isScrollLikelyActive`.
- *
- * The delays differ: a pointer that stops is intent, one sweeping past is not, so hover waits
- * 70ms; focus waits longer because arrowing passes through every item; touch has no hover, so
- * its press is the earliest signal — but the same press also starts every scroll, so it waits
- * one beat and is dropped by `pointercancel`. Guessing is safe: prefetches run at `background` priority and
- * `lib/resource.ts` caps background work at two of its four slots, so a guess cannot take the
- * slot a user is actually waiting on.
- */
-
 import { useCallback, useEffect, useRef } from 'react';
 import { isScrollLikelyActive } from '@/lib/hero/input';
 
-/** The same two numbers `useHeroLink` uses — one ladder, not two. */
-const HOVER_INTENT_DELAY_MS = 70;
-const FOCUS_INTENT_DELAY_MS = 120;
-/**
- * A finger's press is not yet a decision: the same `pointerdown` starts a scroll through a list
- * of drawer rows or pager buttons, and warming on it fetched the destination of whatever the
- * scroll happened to start on — speculation adding a request, which the data layer's rule
- * forbids. So under a finger the warm waits this long, is dropped by a `pointercancel` (what the
- * browser fires when the touch becomes a pan) and re-checks the scroll gate when it fires. A tap's
- * press-to-release is about this long, so a real tap still warms before its own click lands.
- */
+// Reserve speculative reads for a deliberate pause on navigation and paging controls.
+const DWELL_MS = 250;
+// A touch may become a pan; pointercancel drops the scheduled read.
 const TOUCH_INTENT_DELAY_MS = 100;
 
 export interface IntentPrefetchHandlers {
@@ -86,9 +65,9 @@ export function useIntentPrefetch(
   );
 
   return {
-    onPointerEnter: () => schedule(HOVER_INTENT_DELAY_MS),
+    onPointerEnter: () => schedule(DWELL_MS),
     onPointerLeave: cancel,
-    onFocus: () => schedule(FOCUS_INTENT_DELAY_MS),
+    onFocus: () => schedule(DWELL_MS),
     onBlur: cancel,
     onPointerDown: (event) => {
       if (event?.pointerType === 'touch') schedule(TOUCH_INTENT_DELAY_MS);

@@ -144,6 +144,7 @@ function SearchBar() {
   const router = useRouter();
   const pathname = usePathname();
   const intent = useIntentPrefetch(() => {
+    if (pathname === '/search') return;
     router.prefetch('/search');
     /* The artwork and the quick tags — what the empty screen shows first. */
     prefetchRoute('/search');
@@ -659,7 +660,6 @@ export default function AppLayout({
     initializeImageHeroHistory({
       push: (href) => router.push(href, { scroll: false }),
       replace: (href) => router.replace(href, { scroll: false }),
-      prefetch: (href) => router.prefetch(href),
     });
     setRoutePayloadPrefetch((href) => router.prefetch(href, { kind: FULL_PREFETCH }));
     return () => setRoutePayloadPrefetch(null);

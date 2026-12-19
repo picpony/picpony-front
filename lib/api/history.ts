@@ -1,4 +1,5 @@
 import { parseBackendTime } from '@/lib/format';
+import { stillThumbnail } from '@/lib/mediaSize';
 import { randomId } from '@/lib/utils';
 import { ApiError } from './errors';
 import { api, seg } from './http';
@@ -54,7 +55,7 @@ export interface HistoryRow {
 export function historyEntryOf(row: HistoryRow): HistoryEntry {
   return {
     id: row.image_id,
-    previewUrl: row.preview_url || null,
+    previewUrl: stillThumbnail(row.preview_url) || null,
     uploader: row.uploader || null,
     viewedAt: utcStamp(row.viewed_at),
   };

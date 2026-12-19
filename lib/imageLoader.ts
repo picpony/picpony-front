@@ -1,28 +1,13 @@
-// 图片分层加载的"梯子"：某张图失败后下一次试什么、隔多久再试。
-//
-// Two kinds of rung, in order:
-//
-// 1. **The optimizer** (`/_next/image`), handed the picture's *raw* `derpicdn.net` URL. One
-//    attempt only: an `<img>` cannot see a status, and a 4xx from the optimizer is deterministic,
-//    so retrying the same URL is three identical failures (R4-026).
-// 2. **Browser fetch** (selected media host, unoptimized): the whole ladder in development (where
-//    `images.unoptimized` is on) and for media that bypass `/_next/image` (animated images,
-//    detail views, videos), plus the fallback when the optimizer fails in
-//    production — an optimizer outage cannot take out thumbnails when each is one direct request
-//    away (R12-007).
-//
-// Every direct retry waits an exponential backoff with jitter (`0.5s·2ⁿ ±25%`, capped at 8s) and
-// adds a `?retry=` cache-buster so a brief CDN hiccup recovers cleanly instead of burning all
-// attempts in milliseconds.
-
+/** One optional optimizer attempt, then at most three browser attempts. See docs/request-lines.md#media-delivery. */
 import { MEDIA } from '@/lib/constants';
+import { directMediaUrl } from '@/lib/mediaRoute';
 
 export interface LoadAttempt {
   /** Canonical for the optimizer; the selected media host for browser requests and retries. */
   url: string;
   /** Whether this attempt goes through the server's `/_next/image` optimizer. */
   optimized: boolean;
-  /** Direct retries already spent. */
+  /** Browser retries spent, including an immediate Worker → CDN switch. */
   retries: number;
   /** Every rung failed: the caller shows its failure plate. */
   giveUp: boolean;
@@ -36,8 +21,7 @@ export interface LoadAttempt {
  */
 export const OPTIMIZER_ACTIVE = process.env.NODE_ENV !== 'development';
 
-/** Direct retries before giving up, and their backoff (0.5s·2ⁿ ±25%, capped). */
-const DIRECT_MAX_RETRIES = 4;
+const MAX_RETRIES = 2;
 const BACKOFF_BASE_MS = 500;
 const BACKOFF_CAP_MS = 8_000;
 export const LOAD_TIMEOUT_MS = 15_000; // 单次加载超时（ms），超时视同失败
@@ -63,15 +47,14 @@ export function saveDataRequested(): boolean {
   return typeof window !== 'undefined' && window.matchMedia?.(MEDIA.reducedData).matches === true;
 }
 
-/** Whether a URL belongs to Derpibooru media (`derpicdn.net` / `trixiebooru.org` / `derpibooru.org`). */
+/** Only Derpibooru media gets the retry ladder, never a URL that merely mentions its host. */
 export function isResilientImageUrl(url: string): boolean {
-  if (!url) return false;
-  return /derpicdn\.net|trixiebooru\.org|derpibooru\.org/i.test(url);
+  return /^https:\/\/(?:derpicdn\.net|(?:www\.)?(?:trixiebooru|derpibooru)\.org)\/img\//i.test(url);
 }
 
 /** Strip any `?retry=` cache-bust parameter added by the direct retry ladder. */
 export function getRawImageUrl(url: string): string {
-  return url ? url.replace(/[&?]retry=\d+/g, '') : '';
+  return url.replace(/([?&])retry=\d+(&|(?=#|$))/g, (_, prefix, next) => (next ? prefix : ''));
 }
 
 export interface InitialAttemptOptions {
@@ -84,31 +67,25 @@ export interface InitialAttemptOptions {
  * Deterministic on both server and client, so SSR and hydration never disagree.
  */
 export function createInitialAttempt(rawUrl: string, options: InitialAttemptOptions = {}): LoadAttempt {
-  const { optimize = true } = options;
-  const clean = getRawImageUrl(rawUrl);
-  if (optimize && OPTIMIZER_ACTIVE) {
-    return { url: clean, optimized: true, retries: 0, giveUp: false, delayMs: 0 };
-  }
-  return { url: clean, optimized: false, retries: 0, giveUp: false, delayMs: 0 };
+  const optimized = (options.optimize ?? true) && OPTIMIZER_ACTIVE;
+  return { url: getRawImageUrl(rawUrl), optimized, retries: 0, giveUp: false, delayMs: 0 };
 }
 
-/**
- * The attempt after a failure (an `error` event or the load timeout):
- * - Optimizer → browser fetch on the selected media host (no delay).
- * - Browser-direct → exponential backoff with `?retry=` cache-bust, then give up.
- */
+/** Only the first browser attempt may use the Worker. Never spend backoff waiting to change hosts. */
 export function resolveNextAttempt(rawUrl: string, attempt: LoadAttempt): LoadAttempt {
   if (attempt.giveUp) return attempt;
-  const clean = getRawImageUrl(rawUrl);
-
-  if (attempt.optimized) {
-    return { url: clean, optimized: false, retries: 0, giveUp: false, delayMs: 0 };
-  }
-
-  if (attempt.retries >= DIRECT_MAX_RETRIES) return { ...attempt, giveUp: true };
+  if (attempt.retries >= MAX_RETRIES || !rawUrl) return { ...attempt, giveUp: true };
+  const clean = getRawImageUrl(directMediaUrl(rawUrl));
+  if (attempt.optimized) return createInitialAttempt(clean, { optimize: false });
   const retries = attempt.retries + 1;
+  if (directMediaUrl(attempt.url) !== attempt.url) {
+    return { ...attempt, url: clean, retries, delayMs: 0 };
+  }
+  const fragment = clean.indexOf('#');
+  const path = fragment < 0 ? clean : clean.slice(0, fragment);
+  const hash = fragment < 0 ? '' : clean.slice(fragment);
   return {
-    url: clean ? `${clean}${clean.includes('?') ? '&' : '?'}retry=${Date.now()}` : '',
+    url: clean ? `${path}${path.includes('?') ? '&' : '?'}retry=${Date.now()}${hash}` : '',
     optimized: false,
     retries,
     giveUp: false,

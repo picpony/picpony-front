@@ -17,7 +17,6 @@ import {
 } from '@/lib/mediaSize';
 import type { ImagePreview, PonyImage } from '@/lib/types/image';
 import { derpiMp4Url, derpiVideoPosterUrl } from '@/lib/videoFormat';
-import { currentMediaUrl } from '@/lib/mediaSizeStore';
 import { promoteLaneJob, scheduleLaneJob, unscheduleLaneJob } from '@/lib/resource';
 import { isImageHeroDetailDataPublishable, subscribeImageHeroRuntime } from './hero/runtime';
 import { completeDetailRow } from './detailRow';
@@ -443,8 +442,7 @@ export function cancelOtherBackgroundImageDetailPrefetch(preserveId: number | st
     if (cancelQueuedEntry(imageId, entry) || cancelLoadingEntry(imageId, entry)) {
       cancelled += 1;
     } else if (entry.status === 'resolved' && entry.controller && !detailListeners.has(imageId)) {
-      /* A hover's background re-read of a record we can already show: the opened picture's
-         slot matters more. The record stays; the next request re-reads it. */
+      // Keep the record, but yield the background refresh slot to the chosen picture.
       unscheduleLaneJob(LANE, `${jobKey(imageId)}:refresh`);
       entry.controller.abort();
       entry.controller = undefined;
@@ -499,7 +497,18 @@ export function mediaFacts(image: ImagePreview, options: MediaFactsOptions = {})
   const videoSrc = isVideo && !preferWebm && videoFallbackSrc ? videoFallbackSrc : rawVideoSrc;
   const videoPosterSrc = isVideo ? derpiVideoPosterUrl(image) : null;
   const fullSrc = originalMediaSource(image);
-  return { imageSrc, format, isVideo, videoSrc, videoFallbackSrc, videoPosterSrc, fullSrc };
+  // A full file in the medium slot is already small. Keep the preview, warmup and final on one host.
+  const small = image.representations?.medium;
+  return {
+    imageSrc,
+    format,
+    isVideo,
+    videoSrc,
+    videoFallbackSrc,
+    videoPosterSrc,
+    fullSrc,
+    smallSource: Boolean(small && small === (isVideo ? rawVideoSrc : imageSrc)),
+  };
 }
 
 /**
@@ -510,8 +519,7 @@ export function mediaFacts(image: ImagePreview, options: MediaFactsOptions = {})
 const decodedStills: HTMLImageElement[] = [];
 const MAX_DECODED_STILLS = 6;
 
-export function decodeDetailStill(raw: string | undefined) {
-  const url = raw && currentMediaUrl(raw);
+export function decodeDetailStill(url: string | undefined) {
   if (!url || typeof Image === 'undefined' || decodedStills.some((still) => still.src === url)) return;
   const still = new Image();
   still.decoding = 'async';

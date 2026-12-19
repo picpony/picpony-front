@@ -216,13 +216,13 @@ export const apiRouteFields: FieldSpec[] = [
     key: 'third_party_pass_api_key',
     label: '向第三方线路传递用户的 API Key',
     kind: 'boolean',
-    helper: '开启后，所选第三方服务可接收到用户绑定的密钥',
+    helper: '开启后，第三方服务可接收用户的 API Key。关闭时，个人收藏和过滤器导入改走 PicPony 中转。',
   },
   {
     key: 'force_media_acceleration',
     label: '强制使用媒体加速线路',
     kind: 'boolean',
-    helper: '浏览器直连的 DerpiCDN 图片、视频和下载将统一改用加速线路。关闭后恢复个人偏好，不影响 API 线路。',
+    helper: '统一加速大图、高清视频和原图下载，失败时自动直连 DerpiCDN。缩略图不走加速线路，关闭后恢复个人偏好。',
   },
 ];
 export const relayFields: FieldSpec[] = [

@@ -81,28 +81,45 @@ test('only approved, public objects are mapped; private keys, API paths and nest
     assert.equal(acceleratedMediaUrl(value), value);
 });
 
-test('browser and deployable Worker agree on originals, video source pairs, posters and same-host retries', async (t) => {
+test('only large public files use the Worker; previews and cache-busted requests stay direct', () => {
+  for (const slot of ['thumb_tiny', 'thumb_small', 'thumb', 'small', 'medium']) {
+    for (const ext of ['png', 'gif', 'mp4', 'webm']) {
+      const file = `${path}/${slot}.${ext}#t=0.1`;
+      assert.equal(acceleratedMediaUrl(CDN + file), CDN + file);
+      assert.equal(acceleratedMediaUrl(EDGE + file), CDN + file);
+    }
+  }
+  assert.equal(acceleratedMediaUrl(`${raw}?retry=12`), `${raw}?retry=12`);
+  assert.equal(acceleratedMediaUrl(`${CDN}${path}/tall.png`), `${EDGE}${path}/tall.png`);
+});
+
+test('a failed Worker request immediately switches to direct and never goes back', () => {
+  const url = accelerated + '#t=0.1';
+  const initial = createInitialAttempt(url, { optimize: false });
+  const direct = resolveNextAttempt(url, initial);
+  assert.equal(direct.url, raw + '#t=0.1');
+  assert.equal(direct.delayMs, 0);
+  assert.equal(direct.retries, 1);
+  const retry = resolveNextAttempt(url, direct);
+  assert.ok(retry.url.startsWith(raw));
+  assert.match(retry.url, /\?retry=\d+#t=0\.1$/);
+  assert.ok(retry.delayMs > 0);
+  assert.equal(resolveNextAttempt(url, retry).giveUp, true);
+  const optimized = createInitialAttempt(raw);
+  assert.equal(resolveNextAttempt(accelerated, optimized).url, raw, 'optimizer failures go directly to the CDN');
+});
+
+test('the Worker accepts accelerated originals and high-resolution video source pairs', async (t) => {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url) => {
     requests.push(url);
     return new Response(null, { status: 304 });
   });
-  const video = `${CDN}${path}/thumb.webm`;
-  const poster = derpiVideoPosterUrl({ representations: { thumb: video } });
+  const video = `${CDN}${path}/full.webm`;
+  const poster = derpiVideoPosterUrl({ representations: { thumb: `${CDN}${path}/thumb.webm` } });
+  assert.equal(acceleratedMediaUrl(poster), `${CDN}${path}/thumb.gif`);
   const sources = buildVideoSources(video, 'webm', { preferWebm: false });
-  const optimized = createInitialAttempt(raw);
-  assert.equal(optimized.url, raw);
-  const first = resolveNextAttempt(accelerated, optimized);
-  assert.equal(first.url, accelerated);
-  const retry = resolveNextAttempt(accelerated, first);
-  assert.ok(retry.url.startsWith(accelerated + '?retry='));
-  for (const url of [
-    raw,
-    `${CDN}/img/view/2024/2/29/123__safe_tag+tag.gif`,
-    poster,
-    ...sources.map((s) => s.src),
-    directMediaUrl(retry.url),
-  ]) {
+  for (const url of [raw, `${CDN}/img/view/2024/2/29/123__safe_tag+tag.gif`, ...sources.map((s) => s.src)]) {
     const edge = acceleratedMediaUrl(url);
     assert.equal(edge, url.replace(CDN, EDGE));
     assert.equal(acceleratedMediaUrl(edge), edge);
@@ -111,5 +128,5 @@ test('browser and deployable Worker agree on originals, video source pairs, post
     assert.equal(response.status, 304);
     assert.equal(requests.at(-1), url);
   }
-  assert.equal(acceleratedMediaUrl(video + '#t=0.1'), `${EDGE}${path}/thumb.webm#t=0.1`);
+  assert.equal(acceleratedMediaUrl(video + '#t=0.1'), `${EDGE}${path}/full.webm#t=0.1`);
 });

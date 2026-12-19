@@ -621,6 +621,7 @@ export async function getDerpiFaves(
   const res = await proxyFetch(`${DERPIBOORU_API_BASE}/search/images?${params}`, {
     cache: 'no-store',
     signal,
+    requiresKey: true,
   });
   const data = await readObject<{ images?: unknown; total?: unknown }>(res);
   if (!Array.isArray(data.images)) throw new ApiError('invalid');

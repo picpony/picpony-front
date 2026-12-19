@@ -3,7 +3,7 @@
 import { memo, useCallback, useDeferredValue, useRef, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
 import { MdVisibilityOff, MdBrokenImage } from '@/components/icons/shell';
-import { MdArrowUpward, MdComment, MdPlayArrow, MdRefresh } from '@/components/icons/common';
+import { MdArrowUpward, MdComment, MdRefresh } from '@/components/icons/common';
 import FadeInImage from './FadeInImage';
 import ImageCardVideo from './ImageCardVideo';
 import Button from './Button';
@@ -16,6 +16,7 @@ import { useSpoilerMatch } from '@/lib/spoilers';
 import { describeImage } from '@/lib/imageDescription';
 import { openFromSequence, type ImageSequenceSource } from '@/lib/imageSequence';
 import { saveDataRequested } from '@/lib/imageLoader';
+import { speculationAllowed } from '@/lib/resource';
 import {
   ANIMATED_MAX_DENSITY,
   galleryImageSource,
@@ -81,24 +82,16 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
   const mounted = useMounted();
   const hydrated = useDeferredValue(mounted);
   const paintMedia = hydrated || (index < SERVER_PAINTED_CARDS && !animated);
-  /* Touch / coarse pointer, reduced motion, or Save-Data cards never hover-preview a video:
-     render Derpicdn's lightweight `.gif` poster in `FadeInImage` instead of mounting `<video
-     preload="metadata">`, avoiding iOS Safari's 15s `readyState < 2` timeout and cutting mobile
-     bandwidth while letting Hero capture the `<img>` bitmap natively. */
+  const lookAhead = mounted && speculationAllowed() && !saveDataRequested();
   const pointerCoarse = useMediaQuery(MEDIA.pointerCoarse, false);
   const pointerFine = useMediaQuery(MEDIA.pointerFine, true);
   const motionImageTier = useMotionTier('image');
   const videoPosterUrl = isVideo ? derpiVideoPosterUrl(image) : null;
-  const hoverVideoAllowed =
-    mounted && !pointerCoarse && pointerFine && motionImageTier === 'standard' && !saveDataRequested();
-  const usePosterCard = isVideo && mounted && !hoverVideoAllowed && Boolean(videoPosterUrl);
+  const hoverVideoAllowed = lookAhead && !pointerCoarse && pointerFine && motionImageTier === 'standard';
 
   /* A failed picture is re-tried from the top by remounting it. */
   const [attemptKey, setAttemptKey] = useState(0);
   const [failed, setFailed] = useState(false);
-  const [posterLoadedKey, setPosterLoadedKey] = useState<string | null>(null);
-  const posterCardKey = `${attemptKey}:${videoPosterUrl ?? ''}`;
-  const posterCardLoaded = posterLoadedKey === posterCardKey;
   const markFailed = useCallback(() => setFailed(true), []);
   const retry = () => {
     setFailed(false);
@@ -170,8 +163,6 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
         {...heroLinkProps}
         ref={linkRef}
         onClick={handleClick}
-        /* Named by what is in the picture (R11-001, R11-002): the video branch has no `<img>` to
-           lend it a name, and the image branch's `alt` was the upload's file name. */
         aria-label={isVideo ? `视频：${name}` : name}
         /* Covered, the link is out of reach entirely: the cover is the one control, and Enter
            on a link hidden under it opened the very picture it hides. */
@@ -188,51 +179,21 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
           className="relative w-full overflow-hidden rounded-lg"
           style={{ aspectRatio: `1 / ${cardRatio}` }}
         >
-          {covered ? null : isVideo ? (
-            !mounted ? (
-              /* Wait for mount to choose poster `FadeInImage` vs hover `<video>` without hydration drift. */
-              <MediaLoadingPlaceholder quiet />
-            ) : usePosterCard && videoPosterUrl ? (
-              <>
-                <FadeInImage
-                  key={posterCardKey}
-                  src={videoPosterUrl}
-                  alt={name}
-                  width={aspectW}
-                  height={aspectH}
-                  unoptimized
-                  className={croppedTall ? 'size-full object-cover object-top' : 'size-full object-cover'}
-                  draggable={false}
-                  sizes={MASONRY_CARD_SIZES}
-                  fetchPriority={index < 4 ? undefined : 'low'}
-                  onLoad={() => setPosterLoadedKey(posterCardKey)}
-                  onGiveUp={markFailed}
-                />
-                <span
-                  aria-hidden="true"
-                  className={`pointer-events-none absolute inset-0 flex [container-type:size] items-center justify-center transition-opacity spring-fast-effects ${
-                    posterCardLoaded && !failed ? 'opacity-100' : 'opacity-0'
-                  }`}
-                >
-                  <span
-                    data-card-badge="center"
-                    className="card-video-play flex size-10 items-center justify-center rounded-full bg-media-plate text-on-media"
-                  >
-                    <MdPlayArrow size={ICON.standard} />
-                  </span>
-                </span>
-              </>
-            ) : (
-              <ImageCardVideo
-                key={attemptKey}
-                src={mediaUrl}
-                poster={videoPosterUrl ?? undefined}
-                onGiveUp={markFailed}
-              />
-            )
-          ) : paintMedia ? (
+          {covered ? null : !paintMedia ? (
+            <MediaLoadingPlaceholder quiet />
+          ) : isVideo ? (
+            <ImageCardVideo
+              key={`${image.id}:${mediaUrl}:${videoPosterUrl}`}
+              src={mediaUrl}
+              poster={videoPosterUrl}
+              allowPreview={hoverVideoAllowed}
+              lookAhead={lookAhead}
+              alt={name}
+            />
+          ) : (
             <FadeInImage
               key={`${attemptKey}:${animatedSrc}`}
+              lookAhead={lookAhead && !animated}
               src={animatedSrc}
               alt={name}
               /* Fall back to the card's own aspect box rather than 0 — `0` is
@@ -251,9 +212,6 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
               unoptimized={animated}
               onGiveUp={markFailed}
             />
-          ) : (
-            /* The quiet frame the server paints for a picture it leaves to the client. */
-            <MediaLoadingPlaceholder quiet />
           )}
         </div>
 

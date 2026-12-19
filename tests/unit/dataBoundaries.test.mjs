@@ -6,7 +6,7 @@ import { blockFiltersFixture, publicBlacklistPage } from '../../scripts/lib/fixt
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { deferred, flush, installBrowserEnv, readRepoFile, tick } from '../helpers/env.mjs';
 import { installNextStubs } from '../helpers/nextStubs.mjs';
-import { loadTsModule } from '../helpers/vmLoader.mjs';
+import { createTsLoader, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('dataBoundaries.test');
 installNextStubs();
@@ -424,15 +424,33 @@ test('Derpi profile uploads never reuse developer results after returning to saf
   assert.equal(urls.length, 2, 'each content mode retains only its own cached answer');
 });
 
+test('image queries wait for the blacklist and recheck the results if a rule lands during the read', async () => {
+  const incoming = deferred();
+  const queries = [];
+  env.setFetch(async (url) => {
+    if (url === '/api/v1/routing-policy') return incoming.promise;
+    queries.push(new URL(url).searchParams.get('q'));
+    blockFilters.installPublicBlacklist([79, 80]);
+    return json({ total: 3, images: [{ id: 79 }, { id: 80 }, { id: 81 }] });
+  });
+  const policy = route.refreshRoutePolicy();
+  const profile = derpi.searchDerpiImages('uploader_id:42');
+  const onlyBlocked = derpi.searchImagesByIds([79]);
+  blockFilters.installPublicBlacklist([79]);
+  incoming.resolve(json({ policy: { api_policy: 'direct' } }));
+  await policy;
+  assert.deepEqual((await profile).images, [{ id: 81 }]);
+  assert.deepEqual(await onlyBlocked, { total: 0, images: [] });
+  assert.equal(queries.length, 1);
+  assert.match(queries[0], /-id:79/);
+});
+
 test('Derpi upload requests retain their filter snapshot while the shared route policy is pending', async () => {
   const policyResponse = deferred();
   const imageUrls = [];
   env.setFetch((url) => {
     const target = new URL(String(url), 'https://app.invalid');
     if (target.pathname === '/api/v1/routing-policy') return policyResponse.promise;
-    if (target.pathname === '/api/v1/filters/block-tags') return Promise.resolve(json(blockFiltersFixture()));
-    if (target.pathname === '/api/v1/image-blocklist')
-      return Promise.resolve(json({ revision: 1, blocks: [], has_more: false }));
     assert.ok(target.pathname.endsWith('/search/images'));
     imageUrls.push(target);
     return Promise.resolve(derpiUploadsResponse(target));
@@ -1093,13 +1111,10 @@ test('third-party key forwarding honors policy and an older policy refresh canno
 
 test('a cancelled caller stops waiting for the shared policy without cancelling that policy', async () => {
   const incoming = deferred();
-  let fetches = 0;
+  const requests = [];
   env.setFetch((url) => {
-    fetches += 1;
-    if (String(url).includes('/image-blocklist')) return Promise.resolve(json(publicBlacklistPage([])));
-    return String(url).includes('/filters/block-tags')
-      ? Promise.resolve(json(blockFiltersFixture()))
-      : incoming.promise;
+    requests.push(url);
+    return incoming.promise;
   });
   const policy = route.refreshRoutePolicy();
   const controller = new AbortController();
@@ -1108,7 +1123,7 @@ test('a cancelled caller stops waiting for the shared policy without cancelling 
   });
   controller.abort();
   await assert.rejects(read, { name: 'AbortError' });
-  assert.equal(fetches, 3, 'only the shared policy, public-filter and public-blacklist requests were sent');
+  assert.deepEqual(requests, ['/api/v1/routing-policy'], 'rechecking the line does not reload search rules');
   incoming.resolve(
     json({
       policy: {
@@ -1223,7 +1238,7 @@ test('SSR waits for public rules before querying pictures and produces the same 
   assert.equal(imageCalls, 1);
 });
 
-test('failed public rules preserve the known safe fallback and a failed maintenance read cannot discard valid rules', async () => {
+test('failed public rules retain safe defaults and a failed policy read cannot discard valid rules', async () => {
   clearBlockFiltersMemo();
   env.setFetch(async () => new Response('<html>offline</html>', { status: 503 }));
   assert.equal(await readBlockFilters(), blockFilters.DEFAULT_BLOCK_FILTERS);
@@ -1235,8 +1250,9 @@ test('failed public rules preserve the known safe fallback and a failed maintena
       ? json({ tags: [], filters })
       : new Response('<html>broken policy</html>'),
   );
-  await route.refreshRoutePolicy();
-  assert.ok(blockFilters.currentBlockFilters().safe.includes('still loaded'));
+  const load = createTsLoader({ globals: { window: env.window, Event, fetch: globalThis.fetch } });
+  await load('lib/route.ts').ensureRoutePolicy();
+  assert.ok(load('lib/blockFilters.ts').currentBlockFilters().safe.includes('still loaded'));
 });
 
 test('only accepted block-tag mutations expire both Next tags and the process memo', async () => {

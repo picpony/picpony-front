@@ -63,6 +63,13 @@ function videoPreviewHarness() {
     ...events(),
     isConnected: true,
     paused: true,
+    hasAttribute: (name) => name === 'src',
+    removeAttribute(name) {
+      if (name === 'src') this.detached = true;
+    },
+    load() {
+      this.reset = true;
+    },
     readyState: 2,
     currentTime: 0.1,
     plays: 0,
@@ -154,7 +161,7 @@ test('hover video stops on reduced motion, a hidden document/pane, a hero, data 
     h.video.currentTime = 3;
     hide(h);
     assert.equal(h.video.paused, true, reason);
-    assert.equal(h.video.currentTime, 0.1, `${reason}: back to the still`);
+    assert.ok(h.video.detached && h.video.reset, `${reason}: release the preview and reveal the poster`);
     assert.equal(h.activeSubscriptions(), 0, `${reason}: nothing listens after stopping`);
     assert.ok(
       h.observers.every((observer) => !observer.live),
@@ -836,6 +843,8 @@ for (const kind of ['Image', 'Video']) {
         './ErrorRetry': { default: 'ErrorRetry' },
         './detail/useDetailMediaHeroBridge': bridge,
         '@/lib/hero/constants': { HERO_PREVIEW_FALLBACK_MS: 1000 },
+        '@/lib/mediaRoute': load('lib/mediaRoute.ts'),
+        '@/lib/videoFormat': load('lib/videoFormat.ts'),
         '@/lib/imageLoader': {
           createInitialAttempt: (url) => ({ url, optimized: false, retries: 0, giveUp: false, delayMs: 0 }),
         },

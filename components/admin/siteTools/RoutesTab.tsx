@@ -54,7 +54,7 @@ function RoutesTab({ token }: AdminPanelProps) {
               refresh={applied}
               confirmation={(v) =>
                 `确定要保存全站线路设置吗？图库 API 线路：${POLICY_LABELS[String(v.policy)]}。` +
-                `DerpiCDN 图片、视频和下载：${v.force_media_acceleration ? '强制使用加速线路' : '按个人偏好选择线路'}。` +
+                `大图、高清视频和原图下载：${v.force_media_acceleration ? '强制开启加速' : '按个人偏好选择线路'}。` +
                 (v.third_party_pass_api_key ? '用户的 API Key 将会传给所配置的第三方服务。' : '')
               }
             >

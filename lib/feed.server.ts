@@ -1,11 +1,10 @@
-import { DERPIBOORU_API_BASE } from '@/lib/constants';
+import { fetchDerpiSeed } from '@/lib/derpi.server';
 import {
   buildSearchQueryFrom,
-  withoutOverflowBlacklisted,
+  withoutBlacklisted,
   parseBrowsingFingerprint,
   parseSortField,
   UNMIRRORABLE_FINGERPRINT,
-  withDerpiContentFilter,
 } from '@/lib/searchQuery';
 import type { ApiResponse, PonyImage } from '@/lib/types/image';
 import { featuredKey, homeFeedKey } from '@/lib/feedKeys';
@@ -27,11 +26,7 @@ import { isWithheldBy } from '@/lib/imageFilters';
  * string: a shared cache of it would leak one visitor's keyed results to another, so the banner
  * stays a client read.
  *
- * Not `proxyFetch`, for the same reasons `lib/bootstrap.server.ts` avoids it: it awaits the client-side
- * `ensureRoutePolicy()` and then runs a retry ladder across line switches, and a server read may
- * not slow the document down; it reads `localStorage` through `buildSearchQuery` (the pure half,
- * `lib/searchQuery.ts`, is what this uses); and the API lines route around the visitor's network,
- * which the server does not have — it goes direct.
+ * SSR uses the anonymous server connection. Browser route preferences only apply to client reads.
  *
  * Rows keep canonical `derpicdn.net` URLs and are trimmed to `ROW_FIELDS` before entering the
  * shared memo. Only the browser delivery layer selects a media host.
@@ -44,11 +39,6 @@ import { isWithheldBy } from '@/lib/imageFilters';
 
 /** Matches `homeFeed`'s own TTL in `lib/resources.ts`, so both sides of the handoff share a clock. */
 const REVALIDATE_S = 120;
-
-/** How long the document may wait: longer than the route policy's 1500ms — this is the content,
- *  not a hint — but bounded, so a wedged upstream cannot hold every visitor's document open.
- *  The feed and the featured picture are read in parallel, so this is the wait for both. */
-const TIMEOUT_MS = 2500;
 
 /** Matches `featuredImage`'s own TTL: the featured picture changes once a day. */
 const FEATURED_TTL_MS = 10 * 60 * 1000;
@@ -66,28 +56,6 @@ const PER_PAGE = 50;
  * request. A slot is one 50-picture page.
  */
 const MAX_SLOTS = 24;
-
-/**
- * After a rate limit or an outage, how long this server leaves the upstream alone. Every SSR read
- * comes from one IP, so a 429 is the whole site's, not one visitor's: without a pause, each new
- * document (of any fingerprint) re-hit the limit and extended it. `Retry-After` is honoured up to
- * the cap. The browser's own read is unaffected — it goes out on the visitor's line.
- */
-const BACKOFF_DEFAULT_MS = 15_000;
-const BACKOFF_MAX_MS = 60_000;
-let upstreamBackoffUntil = 0;
-
-function backoffFrom(response: Response): number {
-  const header = response.headers.get('retry-after');
-  if (header) {
-    const seconds = Number(header);
-    const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
-    if (Number.isFinite(ms) && ms > 0) return Math.min(ms, BACKOFF_MAX_MS);
-  }
-  return BACKOFF_DEFAULT_MS;
-}
-
-const UPSTREAM = process.env.PICPONY_DERPI_ORIGIN || DERPIBOORU_API_BASE;
 
 export interface FeedSeed {
   key: string;
@@ -118,37 +86,21 @@ const read = createServerMemo<[string, string, number, BlockFilters, PublicBlack
     filters: BlockFilters,
     blacklist: PublicBlacklist,
   ): Promise<FeedSeed | null> => {
-    if (Date.now() < upstreamBackoffUntil) return null;
     const key = homeFeedKey(page, sort, fp);
     const settings = parseBrowsingFingerprint(fp);
     const q = buildSearchQueryFrom(settings, undefined, filters, blacklist);
     /* Re-validated here, not just at the call site: this string goes into a server-side URL and
        into two cache keys, and one validator at one call site is one edit from being bypassed. */
     const field = parseSortField(sort);
-    const url = withDerpiContentFilter(
-      `${UPSTREAM}/search/images?q=${q}&page=${page}&per_page=${PER_PAGE}&sf=${field}&sd=desc`,
-      settings.contentFilter,
-    );
-
     try {
-      const res = await fetch(url, {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-        /* A server may name itself (Derpibooru asks API clients to); only a *browser* request
-           must not, where the header is dropped or costs a CORS preflight. */
-        headers: { 'User-Agent': 'PicPony/1.0' },
-      });
-      if (!res.ok) {
-        if (res.status === 429 || res.status >= 500) upstreamBackoffUntil = Date.now() + backoffFrom(res);
-        void res.body?.cancel().catch(() => {});
-        return null;
-      }
+      const res = await fetchDerpiSeed(
+        `/search/images?q=${q}&page=${page}&per_page=${PER_PAGE}&sf=${field}&sd=desc`,
+        settings.contentFilter,
+      );
+      if (!res?.ok) return null;
       const data = (await res.json()) as ApiResponse;
       if (!Array.isArray(data?.images)) return null;
-      /* The ids the query could not carry (review P3-O3), filtered the way the client does,
-         and trimmed once before entering the shared memo so unused upstream fields never ride
-         in the RSC payload. */
-      data.images = withoutOverflowBlacklisted(data.images, blacklist).map(trimRow);
+      data.images = withoutBlacklisted(data.images, blacklist).map(trimRow);
       return { key, data, generatedAt: Date.now(), fp, sort };
     } catch {
       /* Timeout, offline upstream, HTML error page — all mean "no seed", which the island already
@@ -197,19 +149,9 @@ const readFeaturedMemo = createServerMemo<[string], Omit<FeaturedSeed, 'hidden'>
   max: 3,
   keyOf: (contentFilter) => contentFilter,
   load: async (contentFilter: string) => {
-    if (Date.now() < upstreamBackoffUntil) return null;
-    const url = withDerpiContentFilter(`${UPSTREAM}/images/featured`, contentFilter);
     try {
-      const res = await fetch(url, {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: { 'User-Agent': 'PicPony/1.0' },
-      });
-      if (!res.ok) {
-        if (res.status === 429 || res.status >= 500) upstreamBackoffUntil = Date.now() + backoffFrom(res);
-        void res.body?.cancel().catch(() => {});
-        return null;
-      }
+      const res = await fetchDerpiSeed('/images/featured', contentFilter);
+      if (!res?.ok) return null;
       const body = (await res.json()) as { image?: unknown };
       const image = body?.image;
       const key = featuredKey(undefined, contentFilter);

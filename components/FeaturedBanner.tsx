@@ -31,7 +31,7 @@ import {
   stageVideoSource,
 } from '@/lib/mediaSize';
 import { derpiMp4Url, derpiVideoPosterUrl, isVideoCodecError, supportsWebmVideo } from '@/lib/videoFormat';
-import { useMediaUrl } from '@/lib/mediaSizeContext';
+import { directMediaUrl } from '@/lib/mediaRoute';
 import { clearImageSequence } from '@/lib/imageSequence';
 import { GALLERY_BLOCK_SIZES } from '@/lib/masonry';
 import { formatCount } from '@/lib/format';
@@ -153,9 +153,9 @@ export default function FeaturedBanner({
   const format = imageFormatOf(featured);
   const isVideo = isVideoImage(featured, format);
   const isAnimated = isAnimatedImage(featured, format);
-  const mediaUrl = useMediaUrl();
   const displayImageUrl = stageImageSource(featured);
-  const displayVideoUrl = stageVideoSource(featured);
+  // The medium preview slot can alias the full file. It still belongs on the direct CDN.
+  const displayVideoUrl = directMediaUrl(stageVideoSource(featured));
   const posterRawUrl = isVideo ? derpiVideoPosterUrl(featured) : null;
   const mp4VideoUrl = isVideo ? derpiMp4Url(displayVideoUrl) : null;
   const useMp4 = Boolean(mp4VideoUrl && ((mounted && !supportsWebmVideo()) || mp4FallbackFor === displayVideoUrl));
@@ -173,7 +173,7 @@ export default function FeaturedBanner({
     onActivate: () => clearImageSequence(),
   });
 
-  const videoSrc = isVideo ? mediaUrl(playAllowed ? resolvedVideoUrl : `${resolvedVideoUrl}#t=0.1`) : '';
+  const videoSrc = isVideo && resolvedVideoUrl ? (playAllowed ? resolvedVideoUrl : `${resolvedVideoUrl}#t=0.1`) : '';
   const videoFrameReady = isVideo && !usePosterOnly && loadedVideoUrl === videoSrc;
   const posterReady = Boolean(posterRawUrl && loadedPosterUrl === posterRawUrl);
   const videoSettled = isVideo && settledVideoUrl === videoSrc;
@@ -363,6 +363,7 @@ export default function FeaturedBanner({
             ) : (
               <FadeInImage
                 src={displayImageUrl}
+                accelerate
                 alt={name}
                 /* The page's LCP element: requested at once and ahead of the cards. `eager`
                    also paints it as it decodes rather than after a fade — a transparent image

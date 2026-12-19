@@ -50,6 +50,9 @@ test('history reads the backend’s rows and its UTC stamps, versions every writ
     uploader: '匿名',
     viewedAt: '2026-10-01T12:00:00Z',
   });
+  const base = 'https://derpicdn.net/img/2025/1/1/7/';
+  assert.equal(history.historyEntryOf({ ...row, preview_url: `${base}thumb.webm` }).previewUrl, `${base}thumb.gif`);
+  assert.equal(history.historyEntryOf({ ...row, preview_url: `${base}full.webm` }).previewUrl, null);
   env.setFetch(async () =>
     Response.json({ error: { code: 'DATABASE_UNAVAILABLE', message: '数据库暂时不可用' } }, { status: 503 }),
   );

@@ -65,10 +65,7 @@ interface FinalLadder {
   generation: number;
 }
 
-/**
- * The final layer's first attempt is the canonical URL it was handed (unoptimized), and a failure
- * walks the direct retry ladder in `lib/imageLoader.ts` with exponential backoff.
- */
+/** An unoptimized final can switch once from the Worker to the same file on the CDN. */
 function freshLadder(src: string, generation = 0): FinalLadder {
   const attempt = createInitialAttempt(src, { optimize: false });
   return { src, attempt, shown: attempt, generation };
@@ -251,13 +248,14 @@ export default function DetailImage({
     return () => window.removeEventListener('online', onOnline);
   }, [finalGivenUp, heldOffline, resetFinalFailed]);
 
+  const shown = current.shown;
   const handleFinalError = useCallback(() => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setHeldOfflineSrc(finalSrc);
       return;
     }
     setLadder((state) => {
-      if (state.src !== finalSrc || state.attempt !== state.shown || state.attempt.giveUp) return state;
+      if (state.src !== finalSrc || state.shown !== shown || state.attempt !== shown || shown.giveUp) return state;
       const next = resolveNextAttempt(state.src, state.attempt);
       return {
         ...state,
@@ -265,7 +263,13 @@ export default function DetailImage({
         shown: next.delayMs > 0 && !next.giveUp ? state.shown : next,
       };
     });
-  }, [finalSrc]);
+  }, [finalSrc, shown]);
+
+  // Next reassigns src when given onError. Inspect missed SSR errors without repeating the request.
+  useLayoutEffect(() => {
+    const img = finalImgRef.current;
+    if (img?.complete && !img.naturalWidth) handleFinalError();
+  }, [handleFinalError, current.generation]);
 
   const retryFinal = useCallback(() => {
     resetFinalFailed();
@@ -332,9 +336,6 @@ export default function DetailImage({
   );
 
   const failedWithNothing = finalGivenUp && !isPainted;
-  /* The shown attempt, keyed so a retry is a fresh element: `next/image` re-fires a lost error on
-     its own element, but a new URL on the same element keeps the old one's load state. */
-  const shown = current.shown;
 
   return (
     <div
@@ -379,9 +380,7 @@ export default function DetailImage({
           fetchPriority="high"
           unoptimized
           onLoad={markFinalDecoded}
-          /* `next/image` re-assigns `src` to itself so a lost error re-fires; this is what
-             walks the direct retry ladder with backoff. */
-          onError={handleFinalError}
+          onErrorCapture={handleFinalError}
           data-image-detail-layer={translationVisible ? 'original' : 'final'}
           style={originalCovered ? { opacity: 0 } : undefined}
           className={cn(

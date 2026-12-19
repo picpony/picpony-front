@@ -7,7 +7,8 @@ import type { ImagePreview } from '@/lib/types/image';
 /** The URL the detail's final `<img>` will request for this picture, or `''` for none. */
 function detailFinalRequestUrl(image: ImagePreview): string {
   const facts = mediaFacts(image, { detailSize: readDetailImageSize() });
-  return facts.isVideo ? '' : currentMediaUrl(facts.imageSrc);
+  if (facts.isVideo) return '';
+  return facts.smallSource ? facts.imageSrc : currentMediaUrl(facts.imageSrc);
 }
 
 type WarmProbeEntry = {
@@ -67,19 +68,8 @@ function startWarmProbe(url: string): WarmProbeEntry {
   return entry;
 }
 
-/**
- * **Start the detail's picture on the press, not on the route commit.** The final layer mounts
- * when the detail route commits — after the flight has landed and the route's payload has come
- * back, 300–550ms after the tap on a phone (measured on dev.picpony.top at 4× CPU) — and only
- * then asked for the full-size file, so the reader looked at the card's small bitmap, blown up,
- * for that long plus the download. A press is the user choosing this picture (the record and the
- * route are already fetched from here), so the file starts downloading in the same gesture; the
- * final `<img>` later finds it in the memory cache, and the flyer sharpens in the air directly
- * from this probe (`lib/hero/upgrade.ts`).
- *
- * Stills only (a video's `medium` is the video file); at most three in flight, so a run of
- * presses that each became a scroll cannot queue a gallery's worth of full-size files.
- */
+/** Start the final still on mouse press or confirmed touch activation. The detail and the
+ *  flight upgrade can reuse that request. A video file is never warmed here. */
 export function warmDetailFinal(image: ImagePreview | null | undefined) {
   const url = resolveDetailFinalUrl(image);
   if (!url || warming.has(url) || warmed.has(url)) return;

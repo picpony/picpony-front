@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useState, type SyntheticEvent } from 'react';
 import {
   createIcon,
   IconButton,
@@ -14,26 +14,60 @@ import {
 // Keep the standard labels and callbacks, but let image readiness gate automatic steps.
 import type {} from 'yet-another-react-lightbox/plugins/slideshow';
 import { useDocumentVisible } from '@/lib/mascot/visibility';
+import { directMediaUrl } from '@/lib/mediaRoute';
 
 export const SLIDESHOW_LOOKAHEAD = 2;
 
+// Zoom renders its selected srcSet candidate and its hidden preload as separate images.
+// Retry just the failed element: replacing the slides array would reset an uncontrolled index.
+function retryImage(image: HTMLImageElement) {
+  const failed = image.currentSrc || image.src;
+  const direct = directMediaUrl(failed);
+  if (direct === failed || (!image.srcset && image.src === direct)) return false;
+  image.removeAttribute('srcset');
+  image.src = direct;
+  return true;
+}
+
+function onSlideError(event: SyntheticEvent) {
+  const media = event.target;
+  if (media instanceof HTMLImageElement && retryImage(media)) event.stopPropagation();
+  // Initial <source> errors use native selection. Errors after metadata fire on the player itself.
+  if (!(media instanceof HTMLVideoElement) || media.src || !media.currentSrc) return;
+  const direct = directMediaUrl(media.currentSrc);
+  if (direct === media.currentSrc) return;
+  const playing = !media.paused;
+  media.src = direct;
+  if (playing) void media.play().catch(() => {});
+}
+
 // The carousel mounts a symmetric window. Keep only one slide behind and avoid fetching
 // a second video in advance. The mounted image nodes are reused on swipe, zoom and autoplay.
-export function SlideshowFrame({ slide, children }: RenderSlideContainerProps) {
+export function SlideFrame({ slide, children, slideshow }: RenderSlideContainerProps & { slideshow: boolean }) {
   const { currentIndex, slides } = useLightboxState();
-  const offset = slides.indexOf(slide) - currentIndex;
-  if (offset < -1 || (offset > 1 && slide.type === 'video')) return null;
-  return children;
+  if (slideshow) {
+    const offset = slides.indexOf(slide) - currentIndex;
+    if (offset < -1 || (offset > 1 && slide.type === 'video')) return null;
+  }
+  return (
+    <div className="contents" onErrorCapture={onSlideError}>
+      {children}
+    </div>
+  );
 }
 
 const PlayIcon = createIcon('Play', <path d="M8 5v14l11-7z" />);
 const PauseIcon = createIcon('Pause', <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />);
 
 async function decoded(image: HTMLImageElement | null | undefined) {
+  if (!image) return;
+  const initial = image.src;
   try {
-    await image?.decode();
+    await image.decode();
   } catch {
-    // A failed image still has a settled error state. Don't strand the show on its predecessor.
+    // decode() may reject before or after the error event. Wait for the same node’s fallback
+    // in either order; a failed direct image must not strand the show on its predecessor.
+    if (image.isConnected && (image.src !== initial || retryImage(image))) await image.decode().catch(() => {});
   }
 }
 

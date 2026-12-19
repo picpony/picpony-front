@@ -1,4 +1,4 @@
-"""Gallery video recovery: bun run build && bun run test:card-video.
+"""Gallery video requests: bun run build && bun run test:card-video.
 
 The browser decodes real VP8 bytes. All API and media requests use local fixtures.
 """
@@ -14,7 +14,6 @@ from fixtures import THUMB, GalleryFixtures, image_record, unwrap, vp8_fixture_c
 from runtime import launch_browser, output_dir, parse_runner_args
 
 VIDEO = THUMB + '[data-image-hero-id="3000"] video'
-CONTROL = THUMB + '[data-image-hero-id="3001"] video'
 CARD = '.image-card:has([data-image-hero-id="3000"])'
 
 
@@ -25,32 +24,46 @@ class VideoFixtures(GalleryFixtures):
         self.mode = mode
         self.requests = []
         self.pending = []
+        self.posters = []
+        self.details = []
 
     def __call__(self, route):
         target = unwrap(route.request.url, self.base)
+        if re.search(r'/(?:images|pic)/[0-9]+$', target.path):
+            self.details.append(route.request.url)
         if target.path.replace('/api/v1/json', '') == '/search/images':
-            records = [image_record(3000 + index) for index in range(12)]
-            for record in records[:2]:
+            count = 50 if self.mode == 'search' else 12
+            records = [image_record(3000 + index) for index in range(count)]
+            for record in records[:count if self.mode == 'search' else 2]:
                 record['format'] = 'webm'
                 record['width'], record['height'] = 320, 240
                 record['representations'] = {
                     key: value.replace('.png', '.webm') for key, value in record['representations'].items()
                 }
                 record['view_url'] = record['view_url'].replace('.png', '.webm')
+            # Small originals alias the full file but must still bypass the Worker in previews.
+            records[0]['representations']['small'] = records[0]['representations']['full']
+            if self.mode == 'missing':
+                reps = records[0]['representations']
+                for key in ('thumb', 'thumb_small', 'thumb_tiny'):
+                    reps[key] = reps['full']
             self.json(route, {'total': len(records), 'images': records})
             return
-        if target.path.endswith('.webm'):
+        if target.path.endswith('.gif'):
+            self.posters.append(route.request.url)
+            if self.mode == 'missing' and '/3001/' in target.path:
+                route.fulfill(status=404, body='No poster')
+            else:
+                route.fulfill(content_type='image/png', body=self.png(3000))
+            return
+        if target.path.endswith(('.webm', '.mp4')):
             image_id = int(re.search(r'/2024/1/1/(\d+)/', target.path).group(1))
             count = sum(row['id'] == image_id for row in self.requests)
             self.requests.append({'id': image_id, 'url': route.request.url, 'at': time.monotonic()})
             if image_id == 3000 and self.mode == 'hold' and count == 0:
                 self.pending.append(route)
                 return
-            failed = image_id == 3000 and (
-                (self.mode == 'transient' and count == 0)
-                or self.mode == 'permanent'
-            )
-            if failed:
+            if self.mode in ('search', 'permanent'):
                 route.fulfill(status=503, content_type='text/plain', body='Temporary media outage')
             else:
                 headers = {'access-control-allow-origin': '*', 'accept-ranges': 'bytes'}
@@ -71,129 +84,91 @@ class VideoFixtures(GalleryFixtures):
         super().__call__(route)
 
 
-def requests_for(fixtures, image_id=3000):
-    return [row for row in fixtures.requests if row['id'] == image_id]
-
-
-def ready(page, selector=VIDEO, timeout=8000):
+def wait_playing(page):
     page.wait_for_function(
-        """selector => {
+        '''selector => {
           const video = document.querySelector(selector);
-          return video && video.readyState >= 2 && !video.error && getComputedStyle(video).opacity === '1';
-        }""",
-        arg=selector,
-        timeout=timeout,
-    )
-    assert not page.locator(selector).evaluate(
-        '(video) => video.closest(".image-card").innerText.includes("图片加载失败")'
+          return video && video.readyState >= 2 && !video.paused && video.muted && video.currentTime > .1;
+        }''', arg=VIDEO, timeout=7000,
     )
 
 
-def transient_and_hover(page, context, fixtures, base):
+def hover_only(page, context, fixtures, base):
     del context, base
-    ready(page)
-    requests = requests_for(fixtures)
-    assert len(requests) == 2, requests
-    assert all(urllib.parse.urlparse(row['url']).hostname == 'derpicdn.muyni.dpdns.org' for row in requests), requests
-    assert not any('/_next/image' in row['url'] for row in fixtures.requests)
-    assert requests[1]['at'] - requests[0]['at'] >= 0.25, 'The media retry did not back off'
-    assert 'retry=' in requests[1]['url'], 'The retry reused the failed cache entry'
-    assert len(requests_for(fixtures, 3001)) == 1, 'A healthy video was requested again'
-    video = page.locator(VIDEO)
-    assert video.evaluate('(video) => video.paused && video.muted && video.preload === "metadata"')
-    video.hover()
-    page.wait_for_function(
-        """selector => {
-          const video = document.querySelector(selector);
-          return !video.paused && video.readyState >= 2 && video.currentTime > .2;
-        }""",
-        arg=VIDEO,
-        timeout=5000,
-    )
+    card = page.locator(CARD)
+    card.locator('a').first.focus()
+    page.wait_for_timeout(220)
+    card.hover()
+    page.wait_for_timeout(110)
     page.mouse.move(0, 0)
-    page.wait_for_function(
-        """selector => {
-          const video = document.querySelector(selector);
-          return video.paused && !video.seeking && Math.abs(video.currentTime - .1) < .05;
-        }""",
-        arg=VIDEO,
-        timeout=5000,
-    )
+    page.wait_for_timeout(500)
+    assert not fixtures.requests, 'A passing pointer started a video'
+    card.hover()
+    wait_playing(page)
+    assert page.locator(VIDEO).evaluate('(v) => v.preload === "none"')
+    assert len(fixtures.requests) == 1, fixtures.requests
+    assert fixtures.requests[0]['url'].endswith('/3000/full.webm')
+    page.mouse.move(0, 0)
+    expect(page.locator(VIDEO)).to_have_count(0)
+    expect(card.locator('img')).to_be_visible()
+    assert not fixtures.details, fixtures.details
 
 
-def suppressed_events(page, context, fixtures, base):
+def failed_preview(page, context, fixtures, base):
     del context, base
-    ready(page, timeout=18000)
-    assert len(requests_for(fixtures)) == 1, 'An already decoded frame triggered a retry'
+    card = page.locator(CARD)
+    card.hover()
+    page.wait_for_timeout(1800)
+    assert len(fixtures.requests) == 1, fixtures.requests
+    assert 'retry=' not in fixtures.requests[0]['url']
+    expect(page.locator(VIDEO)).to_have_count(0)
+    expect(card.locator('img')).to_be_visible()
+    assert '图片加载失败' not in card.inner_text()
+    page.mouse.move(0, 0)
+    fixtures.mode = 'healthy'
+    card.hover()
+    wait_playing(page)
+    assert len(fixtures.requests) == 2, fixtures.requests
 
 
-def timeout_and_stale_event(page, context, fixtures, base):
+def cancelled(page, context, fixtures, base):
     del context, base
-    old_video = page.locator(VIDEO).element_handle()
-    ready(page, timeout=20000)
-    assert len(requests_for(fixtures)) == 2, 'The stalled request was not retried'
-    assert page.locator(VIDEO).evaluate('(video, old) => video !== old', old_video)
-    old_video.evaluate('(video) => video.dispatchEvent(new Event("error"))')
+    page.locator(CARD).hover()
+    page.wait_for_function('selector => !!document.querySelector(selector)?.currentSrc', arg=VIDEO)
+    page.mouse.move(0, 0)
+    expect(page.locator(VIDEO)).to_have_count(0)
     page.wait_for_timeout(600)
-    ready(page)
-    assert len(requests_for(fixtures)) == 2, 'A stale media error advanced the new attempt'
+    assert len(fixtures.requests) == 1, fixtures.requests
 
 
 def offline(page, context, fixtures, base):
     del base
-    page.wait_for_function('selector => !!document.querySelector(selector)?.currentSrc', arg=VIDEO)
-    assert len(fixtures.pending) == 1
     context.set_offline(True)
-    fixtures.pending.pop().abort('internetdisconnected')
-    page.wait_for_function('selector => !!document.querySelector(selector).error', arg=VIDEO)
-    page.wait_for_timeout(1000)
-    assert len(requests_for(fixtures)) == 1, 'An offline failure consumed a retry'
-    assert '图片加载失败' not in page.locator(CARD).inner_text()
+    page.locator(CARD).hover()
+    page.wait_for_timeout(550)
     context.set_offline(False)
-    ready(page)
-    assert len(requests_for(fixtures)) == 2
+    page.wait_for_timeout(500)
+    assert not fixtures.requests, fixtures.requests
+    page.mouse.move(0, 0)
+    page.locator(CARD).hover()
+    wait_playing(page)
 
 
-def exhausted_and_manual_retry(page, context, fixtures, base):
+def no_preview(page, context, fixtures, base):
     del context, base
-    retry = page.locator(CARD).get_by_role('button', name='重新加载图片', exact=True)
-    expect(retry).to_be_visible(timeout=20000)
-    count = len(requests_for(fixtures))
-    assert count == 5, f'Direct retry ladder must be bounded to 5 attempts: {count}'
-    assert all(urllib.parse.urlparse(row['url']).hostname == 'derpicdn.muyni.dpdns.org' for row in requests_for(fixtures))
-    page.wait_for_timeout(1000)
-    assert len(requests_for(fixtures)) == count
-    fixtures.mode = 'healthy'
-    retry.click()
-    ready(page)
-    expect(retry).to_have_count(0)
+    page.locator(CARD).hover()
+    page.wait_for_timeout(700)
+    assert not fixtures.requests, fixtures.requests
+    expect(page.locator(VIDEO)).to_have_count(0)
 
 
-def rapid_online_recovery(page, context, fixtures, base):
+def missing_poster(page, context, fixtures, base):
     del context, base
-    ready(page)
-    old_video = page.locator(VIDEO).element_handle()
-    old_video.evaluate(
-        """video => {
-          Object.defineProperty(navigator, 'onLine', {configurable: true, value: false});
-          video.dispatchEvent(new Event('error'));
-          Object.defineProperty(navigator, 'onLine', {configurable: true, value: true});
-          window.dispatchEvent(new Event('online'));
-        }"""
-    )
-    page.wait_for_function('old => !old.isConnected', arg=old_video, timeout=5000)
-    ready(page)
-    assert page.evaluate('navigator.onLine')
-    assert len(requests_for(fixtures)) == 2, 'An early online event left the video waiting offline'
-
-
-def cancelled(page, context, fixtures, base):
-    del context
-    page.wait_for_function('selector => !!document.querySelector(selector)?.currentSrc', arg=VIDEO)
-    page.goto(base + '/settings', wait_until='networkidle')
-    count = len(requests_for(fixtures))
-    page.wait_for_timeout(16000)
-    assert len(requests_for(fixtures)) == count, 'An unmounted card continued its timeout/retry ladder'
+    page.wait_for_timeout(800)
+    assert not fixtures.requests, fixtures.requests
+    assert all('/3000/' not in src for src in fixtures.posters), fixtures.posters
+    assert sum('/3001/' in src for src in fixtures.posters) == 1, fixtures.posters
+    expect(page.locator(CARD).locator('[data-card-badge=center]')).to_be_visible()
 
 
 def main():
@@ -203,32 +178,27 @@ def main():
     matched = set()
     clip = vp8_fixture_clip()
 
-    def run_case(browser, name, mode, work, suppressed=()):
+    def run_case(browser, name, mode, work):
         if requested and name not in requested:
             return
         matched.add(name)
         context = browser.new_context(viewport={'width': 1440, 'height': 1000}, service_workers='block')
         fixtures = VideoFixtures(base, fixtures_url, clip, mode)
         context.route('**/*', fixtures)
-        if suppressed:
-            context.add_init_script(
-                """(() => {
-                  for (const type of %s) document.addEventListener(type, event => {
-                    if (event.target.closest?.('[data-image-hero-id="3000"]')) event.stopImmediatePropagation();
-                  }, true);
-                })();"""
-                % json.dumps(suppressed)
-            )
+        if mode == 'saver':
+            context.add_init_script("Object.defineProperty(navigator, 'connection', {value: {saveData: true}})")
         page = context.new_page()
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         try:
-            page.goto(base + '/user/1', wait_until='domcontentloaded')
+            page.goto(base + '/user/1', wait_until='networkidle')
             expect(page.locator(THUMB)).to_have_count(12)
-            ready(page, CONTROL)
+            assert not fixtures.requests, 'Idle video card fetched media'
             work(page, context, fixtures, base)
             assert not errors, errors
-            print(json.dumps({'case': name, 'result': 'passed', 'mediaRequests': len(requests_for(fixtures))}), flush=True)
+            assert not fixtures.details, fixtures.details
+            assert all(urllib.parse.urlparse(row['url']).hostname == 'derpicdn.net' for row in fixtures.requests)
+            print(json.dumps({'case': name, 'result': 'passed', 'mediaRequests': len(fixtures.requests)}), flush=True)
         except Exception:
             page.screenshot(path=str(output / (name + '.png')))
             media = page.locator('video').evaluate_all(
@@ -247,22 +217,44 @@ def main():
             context.unroute_all(behavior='wait')
             context.close()
 
+    def search_page(browser):
+        context = browser.new_context(viewport={'width': 1440, 'height': 1000}, service_workers='block')
+        fixtures = VideoFixtures(base, fixtures_url, clip, 'search')
+        context.route('**/*', fixtures)
+        page = context.new_page()
+        try:
+            page.goto(base + '/search?q=video&raw=1', wait_until='networkidle')
+            expect(page.locator(THUMB)).to_have_count(50)
+            page.wait_for_timeout(17000)  # Exceed the old 15s metadata watchdog.
+            ahead = page.locator(THUMB + ' img').evaluate_all("""imgs => imgs.filter(img => {
+              const y = img.getBoundingClientRect().top;
+              return y > innerHeight && y < 2 * innerHeight && img.complete && img.naturalWidth > 0;
+            }).length""")
+            print(json.dumps({'idle_videos': len(fixtures.requests), 'posters': len(fixtures.posters),
+                              'next_screen_ready': ahead, 'detail_reads': len(fixtures.details)}), flush=True)
+            assert not fixtures.requests and not fixtures.details, 'Idle gallery fetched video or detail'
+            assert 0 < len(fixtures.posters) == len(set(fixtures.posters)) <= 50, fixtures.posters
+            assert all(urllib.parse.urlparse(url).hostname == 'derpicdn.net' for url in fixtures.posters)
+            assert ahead > 0, 'The next screen was not prepared'
+            page.mouse.move(0, 0)
+            page.locator(THUMB).last.scroll_into_view_if_needed()
+            page.wait_for_timeout(700)
+            assert not fixtures.requests and not fixtures.details, 'Scrolling fetched video or detail'
+        finally:
+            context.unroute_all(behavior='wait')
+            context.close()
+
     with sync_playwright() as playwright:
         with launch_browser(playwright) as browser:
-            run_case(browser, 'transient-and-hover', 'transient', transient_and_hover)
-            run_case(browser, 'missing-loadeddata', 'healthy', suppressed_events, ('loadeddata',))
-            run_case(
-                browser,
-                'decoded-without-events',
-                'healthy',
-                suppressed_events,
-                ('loadeddata', 'canplay', 'seeked'),
-            )
-            run_case(browser, 'timeout-and-stale-event', 'hold', timeout_and_stale_event)
-            run_case(browser, 'offline-recovery', 'hold', offline)
-            run_case(browser, 'rapid-online-recovery', 'healthy', rapid_online_recovery)
-            run_case(browser, 'exhaustion-and-manual-retry', 'permanent', exhausted_and_manual_retry)
-            run_case(browser, 'unmount-cancels-loading', 'hold', cancelled)
+            if not requested or 'idle-search' in requested:
+                matched.add('idle-search')
+                search_page(browser)
+            run_case(browser, 'sweep-and-hover', 'healthy', hover_only)
+            run_case(browser, 'failure-and-reentry', 'permanent', failed_preview)
+            run_case(browser, 'leave-cancels-loading', 'hold', cancelled)
+            run_case(browser, 'offline', 'healthy', offline)
+            run_case(browser, 'save-data', 'saver', no_preview)
+            run_case(browser, 'missing-poster', 'missing', missing_poster)
             assert not requested - matched, f'Unknown cases: {requested - matched}'
     return 0
 

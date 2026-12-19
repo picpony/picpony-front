@@ -24,7 +24,6 @@ import { findDetailOriginLink, rememberDetailOrigin } from '@/lib/detailTransit'
 import { prefetchRoutePayload } from '@/lib/routePayload';
 import { focusLanding } from '@/lib/focusLanding';
 import { openFromSequence, type ImageSequenceSource } from '@/lib/imageSequence';
-import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import { formatClock, formatDate, formatDateTime, formatDayLabel } from '@/lib/format';
 import { readToken, useNow, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
@@ -60,25 +59,7 @@ function HistoryRow({
   sequence: ImageSequenceSource | undefined;
   onDelete: (entry: HistoryEntry) => void;
 }) {
-  /* The picture's route, its record and the still it shows first, warmed ahead of the open: the
-     overlay then mounts as soon as the press lands rather than a round trip later
-     (`lib/routePayload.ts`), complete rather than on its skeleton, and with its picture painted
-     in the frame it mounts, so the row's container carries the picture from its first frame
-     instead of an empty well that the picture popped into as the container landed
-     (`lib/detailTransitPlay.ts`). The record and the still on the intent ladder — the same ladder,
-     and the same background priority, as a gallery card's — and at the click, at the overlay's
-     own priority, beside the route's round trip rather than after it. */
   const href = `/pic/${entry.id}`;
-  const warmDetail = (priority: 'background' | 'immediate') => {
-    /* A warm that fails is the detail's own read to retry; nothing here waits on it. */
-    prefetchImageDetail(entry.id, { priority })
-      .then(({ image }) => decodeDetailStill(detailStillPreview(image)))
-      .catch(() => {});
-  };
-  const intent = useIntentPrefetch(() => {
-    prefetchRoutePayload(href);
-    warmDetail('background');
-  });
   return (
     /* `data-detail-origin`: the row is what the picture grows out of and shrinks back into — a
        history row has no shared picture to fly (its thumbnail is a 56px crop of a picture of
@@ -91,13 +72,9 @@ function HistoryRow({
       <Link
         scroll={false}
         href={href}
-        {...intent}
+        prefetch={false}
         onPointerDown={(event) => {
-          /* The route at the press itself, under a finger as well as a mouse — a finger has no
-             hover, and the ladder waits a tap's length under one. It is the server's render of a
-             client page, and reads nothing. */
-          if (event.button === 0) prefetchRoutePayload(href);
-          intent.onPointerDown(event);
+          if (event.pointerType === 'mouse' && event.button === 0) prefetchRoutePayload(href);
         }}
         onClick={(event) => {
           if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
@@ -106,7 +83,10 @@ function HistoryRow({
                A modified click opens a new tab and leaves this one's list alone. */
             if (sequence) openFromSequence(sequence);
             rememberDetailOrigin(entry.id);
-            warmDetail('immediate');
+            // Start the record alongside navigation, never for a row the pointer merely crossed.
+            void prefetchImageDetail(entry.id)
+              .then(({ image }) => decodeDetailStill(detailStillPreview(image)))
+              .catch(() => {});
           }
         }}
         data-ripple=""

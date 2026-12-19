@@ -8,6 +8,7 @@ import { bbcodeToSafeHtml, type RichImageAttributes } from '@/lib/bbcode';
 import { forgetLoadedImageSrc, getLoadedImage, loadedImageKey, rememberLoadedImageSrc } from '@/lib/loadedImages';
 import { IMAGE_QUALITY, MEDIA_SIZES } from '@/lib/mediaSize';
 import { useMediaUrl } from '@/lib/mediaSizeContext';
+import { directMediaUrl } from '@/lib/mediaRoute';
 import { useMounted } from '@/lib/overlay';
 import { useRichTextScrollbars } from '@/lib/overlayScrollbar';
 import { inAppHref, isInternalHref, isPlainActivation } from '@/lib/richTextLinks';
@@ -82,7 +83,7 @@ function canonicalImageSrc(img: HTMLImageElement): string {
   if (attr.startsWith('/_next/image')) {
     return new URLSearchParams(attr.split('?')[1] ?? '').get('url') ?? attr;
   }
-  return attr;
+  return directMediaUrl(attr);
 }
 
 /** Normalised `currentSrc` for session storage (keeps same-origin URLs path-relative). */
@@ -106,7 +107,7 @@ function originalOf(img: HTMLImageElement): string {
  * picture's own URL once, and a failed own URL says so in place — `complete` alone is true for a
  * failed picture too, so the test is `naturalWidth` (docs/design/primitives.md#loading-and-failure).
  */
-function settleImage(img: HTMLImageElement, failed: boolean, mediaUrl: (url: string) => string) {
+function settleImage(img: HTMLImageElement, failed: boolean) {
   const key = richImageCacheKey(canonicalImageSrc(img));
   if (!failed) {
     if (key && img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -120,7 +121,12 @@ function settleImage(img: HTMLImageElement, failed: boolean, mediaUrl: (url: str
     const original = originalOf(img);
     img.removeAttribute('srcset');
     img.removeAttribute('sizes');
-    img.src = mediaUrl(original);
+    img.src = directMediaUrl(original);
+    return;
+  }
+  const direct = directMediaUrl(img.src);
+  if (direct !== img.src) {
+    img.src = direct;
     return;
   }
   img.removeAttribute('data-loading');
@@ -162,12 +168,10 @@ export default function BBCodeRenderer({ content, className, eagerImages }: BBCo
     const root = ref.current;
     if (!root) return;
     const onLoad = (event: Event) => {
-      if (event.target instanceof HTMLImageElement && root.contains(event.target))
-        settleImage(event.target, false, mediaUrl);
+      if (event.target instanceof HTMLImageElement && root.contains(event.target)) settleImage(event.target, false);
     };
     const onError = (event: Event) => {
-      if (event.target instanceof HTMLImageElement && root.contains(event.target))
-        settleImage(event.target, true, mediaUrl);
+      if (event.target instanceof HTMLImageElement && root.contains(event.target)) settleImage(event.target, true);
     };
     root.addEventListener('load', onLoad, true);
     root.addEventListener('error', onError, true);
@@ -176,7 +180,7 @@ export default function BBCodeRenderer({ content, className, eagerImages }: BBCo
     for (const img of root.querySelectorAll<HTMLImageElement>('img')) {
       if (!img.complete) continue;
       if (img.hasAttribute('data-loading') || img.naturalWidth === 0) {
-        settleImage(img, img.naturalWidth === 0, mediaUrl);
+        settleImage(img, img.naturalWidth === 0);
       } else {
         const key = richImageCacheKey(canonicalImageSrc(img));
         if (key && img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -188,7 +192,7 @@ export default function BBCodeRenderer({ content, className, eagerImages }: BBCo
       root.removeEventListener('load', onLoad, true);
       root.removeEventListener('error', onError, true);
     };
-  }, [html, mediaUrl]);
+  }, [html]);
 
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target instanceof Element ? event.target : null;

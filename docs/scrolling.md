@@ -95,20 +95,25 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 
 | Image | Delivery |
 | --- | --- |
-| Still gallery card (`small` / `medium`) | Canonical `derpicdn.net` rendition through `/_next/image` once (`q=82`), then the selected media line with exponential backoff |
-| Animated gallery card | Bypass optimizer; `pickRendition` uses card width at up to 1.5× density, capped by `galleryImageSize`, on the selected media line |
+| Still gallery card (`small` / `medium`) | Canonical `derpicdn.net` rendition through `/_next/image` once (`q=82`), then direct CDN |
+| Animated gallery card | Direct CDN; `pickRendition` uses card width at up to 1.5× density, capped by `galleryImageSize` |
+| History and message previews | Use `thumb` and `small` respectively for stills. For video use a canonical `thumb*.gif` poster without optimization, or a placeholder if none exists. |
 | Detail final (`medium` / `large`) | Selected media line for the rendition (`DetailImage` renders `unoptimized`), never re-encoded through `/_next/image` |
 | Slideshow images (`幻灯片图片大小`) | Request `medium` (`标准（800px）`) or `large` (`高清（1280px）`, default) for both displayed and preloaded slides, without the oversized detail downgrade. A preview with only `view_url` uses that URL. |
+
+`MasonryGrid` mounts the visible band first and fills in the current page in batches of 12. Native lazy loading can start earlier; on ordinary connections, a shared observer promotes still thumbnails and video posters on their existing elements up to two scroller heights ahead (1,500–2,600 px) and 600 px behind. Save-Data and 2G skip this promotion. Neither the observer nor scrolling requests another API page.
+
+A failed cached optimizer URL counts as the one optimizer attempt. `lib/imageLoader.ts` then allows at most three browser attempts per load. A Worker failure consumes one retry to switch immediately to the same file on `derpicdn.net`; retries never switch back. Direct failures use 500 ms and 1 s backoff (±25% jitter). Offline holds do not spend this budget.
 
 Do not allow open `?url=` proxy hosts in Next's optimizer. `next.config.ts` restricts `localPatterns` to `/api/v1/media/**` (empty query) and `remotePatterns` to `derpicdn.net/img/**`, disables redirects (`maximumRedirects: 0`), caps `maximumResponseBody` at 15 MB, uses a single quality (`qualities: [82]`), and narrows widths to `imageSizes: [64, 128, 256, 384]` and `deviceSizes: [640, 960, 1280, 1920]`. `MASONRY_CARD_SIZES` comes from the actual drawer, gutters and column cap. Development bypasses optimization, so verify production too.
 
 ## Video cards
 
-`ImageCardVideo` attaches its source near the viewport and keeps `preload="metadata"` with a `#t=0.1` still frame and Derpicdn `.gif` poster (`derpiVideoPosterUrl`). On coarse pointers, reduced/off motion tiers or Save-Data, `ImageCard` renders that `.gif` poster through `FadeInImage` with a play badge (falling back to `ImageCardVideo` only when no `thumb*.gif` derivative exists); fine pointers keep hover playback through `startCardVideoPreview`.
+Idle cards show a single direct `thumb*.gif` poster and a play badge. A missing or failed poster leaves the badge; it must not trigger a video request, an image retry ladder or a metadata probe.
 
-Video media (`.webm` / `.mp4`) uses the selected media line for all attempts in `lib/imageLoader.ts` with exponential backoff. Browsers without full WebM codec support (`supportsWebmVideo()` in `lib/videoFormat.ts`) or encountering codec decode/source errors fall back to Derpicdn's `.mp4` twin. Video elements never enter Next's image optimizer. Each retry mounts a fresh video element to clear its media error. A source change starts a new ladder; an offline failure holds its attempt until connectivity returns. The online listener also checks current connectivity so a quick reconnect cannot be missed. Only an exhausted ladder shows the card's retry control.
+A fine pointer must move over a card and stay for 350 ms without scrolling before `ImageCardVideo` mounts a muted player. Use the supported direct format once per hover. Keep the poster until playback starts. Leaving, losing visibility, reduced motion, Save-Data or a failed preview stops playback and releases the source. A fresh hover may try again.
 
-Frame readiness requires `readyState >= 2` without a media error, or a decoded poster when playback loading is deferred (for example iOS Low Power Mode). Load, can-play and seek events can reveal the frame; the load watchdog also checks the element before declaring a timeout. Metadata alone is not a decoded frame. Retrying clears the previous frame's readiness and shimmer state.
+Card and banner previews bypass the Worker even when a small rendition aliases a full file. Detail playback has a separate budget: a Worker failure tries the same file directly before a codec fallback.
 
 ## Flight sharpness
 
@@ -132,7 +137,7 @@ The flight paints the card's decoded bitmap into a canvas. The underlying detail
 | `bun run net:tabnav` | Tab → detail → Back |
 | `bun run perf:pageturn` | No blank in-view card or late hiding of painted cards |
 | `bun run perf:sharpness:assert` | Controlled-CDN flyer upgrade before landing |
-| `bun run test:card-video` | Video frame readiness, media retries, offline recovery and hover playback |
+| `bun run test:card-video` | Idle video search, thumbnail lookahead, deliberate hover, failed previews, offline and Save-Data |
 
 Measure image work at DPR 2. The sharpness probe must sample `.image-hero-flyer-image`, not the underlying detail layer.
 

@@ -18,6 +18,7 @@ requireTypeStripping('videoCompat.test');
 const env = installBrowserEnv();
 
 const loader = await import('@/lib/imageLoader.ts');
+const mediaRoute = await import('@/lib/mediaRoute.ts');
 const mediaSize = await import('@/lib/mediaSize.ts');
 const videoFormat = await import('@/lib/videoFormat.ts');
 const detail = await import('@/lib/detail.ts');
@@ -264,7 +265,7 @@ test('mediaFacts exposes poster and MP4 resolution without SSR hydration drift',
   assert.equal(followMediumFacts.videoSrc, RAW_WEBM);
 });
 
-test('DetailVideo retries fallbackSrc once on codec error (code 3/4) and attaches posterSrc', () => {
+function renderDetailVideo(props) {
   const harness = createReactHarness();
   const globals = {
     window: { setTimeout: () => 1, clearTimeout() {} },
@@ -290,42 +291,52 @@ test('DetailVideo retries fallbackSrc once on codec error (code 3/4) and attache
       './detail/useDetailMediaHeroBridge': bridge,
       '@/lib/spring': { SPRING_MS: { defaultEffects: 200 } },
       '@/lib/appearance': { MOTION_SPEED_SCALE: { slow: 1.4 } },
+      '@/lib/mediaRoute': mediaRoute,
+      '@/lib/videoFormat': videoFormat,
       '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
     },
     globals,
   });
 
-  const props = {
-    imageId: 3940885,
-    finalSrc: RAW_WEBM,
-    fallbackSrc: RAW_MP4,
-    posterSrc: RAW_THUMB_GIF,
-    alt: 'video',
-    style: {},
-    heroActive: false,
+  const render = () =>
+    harness.render(() =>
+      DetailVideo({
+        imageId: 3940885,
+        alt: 'video',
+        style: {},
+        heroActive: false,
+        ...props,
+      }),
+    );
+  let tree = render();
+  return {
+    get tree() {
+      return tree;
+    },
+    get video() {
+      return tree.props.children.find((node) => node?.props?.['data-image-detail-layer'] === 'final');
+    },
+    fail(code) {
+      const { ref, onError } = this.video.props;
+      const currentTarget = { error: { code }, pause() {} };
+      ref(currentTarget);
+      const fire = () => onError({ currentTarget });
+      fire();
+      ref(null);
+      tree = render();
+      return fire;
+    },
   };
+}
 
-  let tree = harness.render(() => DetailVideo(props));
-  let video = tree.props.children.filter(Boolean).find((node) => node.type === 'video');
-  assert.equal(video.props.src, RAW_WEBM);
-  assert.equal(video.props.poster, RAW_THUMB_GIF);
-
-  /* MEDIA_ERR_SRC_NOT_SUPPORTED (4) switches once to the MP4 fallback without showing failure. */
-  video.props.onError({ currentTarget: { error: { code: 4 } } });
-  tree = harness.render(() => DetailVideo(props));
-  video = tree.props.children.filter(Boolean).find((node) => node.type === 'video');
-  assert.equal(video.props.src, RAW_MP4);
-  assert.equal(
-    tree.props.children
-      .filter(Boolean)
-      .some((node) => node.type === 'div' && node.props?.children?.type === 'ErrorRetry'),
-    false,
-  );
-
-  /* A second codec error after falling back to MP4 gives up and shows ErrorRetry. */
-  video.props.onError({ currentTarget: { error: { code: 4 } } });
-  tree = harness.render(() => DetailVideo(props));
-  const retryBox = tree.props.children
+test('DetailVideo retries fallbackSrc once on codec error (code 3/4) and attaches posterSrc', () => {
+  const player = renderDetailVideo({ finalSrc: RAW_WEBM, fallbackSrc: RAW_MP4, posterSrc: RAW_THUMB_GIF });
+  assert.equal(player.video.props.src, RAW_WEBM);
+  assert.equal(player.video.props.poster, RAW_THUMB_GIF);
+  player.fail(4);
+  assert.equal(player.video.props.src, RAW_MP4);
+  player.fail(4);
+  const retryBox = player.tree.props.children
     .filter(Boolean)
     .find((node) => node.type === 'div' && node.props?.children?.type === 'ErrorRetry');
   assert.ok(retryBox, 'second error after MP4 fallback renders ErrorRetry');
@@ -334,6 +345,31 @@ test('DetailVideo retries fallbackSrc once on codec error (code 3/4) and attache
     /\bbg-surface-container-low\b/,
     'failure overlay paints opaque surface over direct-load poster preview',
   );
+});
+
+test('Worker video errors retry the same file directly before a direct-only codec fallback', () => {
+  const large = RAW_WEBM.replace('medium', 'large');
+  const mp4 = RAW_MP4.replace('medium', 'large');
+  const finalSrc = mediaRoute.acceleratedMediaUrl(large);
+  assert.notEqual(finalSrc, large);
+  for (const code of [2, 3, 4]) {
+    const player = renderDetailVideo({ finalSrc, fallbackSrc: mediaRoute.acceleratedMediaUrl(mp4) });
+    assert.equal(player.video.props.src, finalSrc);
+    const stale = player.fail(code);
+    assert.equal(player.video.props.src, large);
+    stale();
+    player.fail(3);
+    assert.equal(player.video.props.src, mp4);
+    player.fail(4);
+    assert.equal(player.video, undefined);
+  }
+  const network = renderDetailVideo({ finalSrc, fallbackSrc: mediaRoute.acceleratedMediaUrl(mp4) });
+  network.fail(2);
+  network.fail(2);
+  assert.equal(network.video, undefined, 'direct connection failures do not change codec');
+  const local = renderDetailVideo({ finalSrc: 'blob:video' });
+  local.fail(2);
+  assert.equal(local.video, undefined, 'an unrelated host does not get an identical retry');
 });
 
 test('prepareImageHeroStep uses GIF poster (never .webm) for offscreen video steps', () => {

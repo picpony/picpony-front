@@ -4,7 +4,7 @@ Current contracts for `lib/hero/`. Read [Transitions](transitions.md) for route 
 
 ## Opening
 
-`useHero` keeps `@/lib/hero` and `HeroStageActive` out of initial gallery `<script>` tags and warms both immediately after the gallery's first painted frame (`afterFirstFrame`) and on card hover/focus/press intent. Once resident, arming through `armImageHeroOpen` on card pointerdown (except while scrolling) and activation execute synchronously; an ultra-early press before the engine arrives falls through cleanly to normal `<Link>` navigation.
+`useHero` keeps `@/lib/hero` and `HeroStageActive` out of initial gallery `<script>` tags and warms their shared code after the gallery’s first painted frame (`afterFirstFrame`). Hover and focus do not read a card’s detail route, data or final media. A mouse press can start these reads; touch waits for a confirmed tap. The Stage can still prepare a local frame on press. An ultra-early activation before the engine arrives falls through to normal `<Link>` navigation.
 
 1. `HeroController.armOpen` mounts `HeroStageActive` with the future session ID and `stage.phase === 'armed'`, and primes the background transform layer until launch, disarm, expiry or teardown.
 2. Keep the Stage, its back copy and its scroller pre-rasterized and non-interactive (`opacity: 0.001`, `pointer-events: none`) until `data-image-hero-stage-ready` is set. Arming or entering `opening` alone must not reveal them.
@@ -112,7 +112,7 @@ When a preview fails, switch the media's DOM layer flag before publishing a deco
 
 Keep published body content normally painted, without containment or skipped-content rules that can reveal blank space on the first scroll.
 
-`scheduleDetailCodeWarm` warms, in separate idle slices, the detail module, the first card's route payload, deferred detail code and needed font glyphs. Code warmup must not introduce a backend record read or view count.
+`scheduleDetailCodeWarm` warms the shared detail module, deferred detail code and font glyphs in separate idle slices. It must not request an arbitrary card’s route or backend record.
 
 ### Settled states and recovery
 

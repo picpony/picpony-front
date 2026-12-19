@@ -1,3 +1,5 @@
+import { derpiVideoPosterUrl } from '@/lib/videoFormat';
+
 /**
  * Unified media sizing rules, optimizer presets, and Derpibooru rendition selection.
  *
@@ -172,15 +174,21 @@ function readSlot(image: MediaImageCandidate | null | undefined, slot: Rendition
   return typeof url === 'string' && url ? url : '';
 }
 
-/** Compact thumbnail (`thumb`) for list rows, browsing history, moderation reports and direct detail previews. */
-export function microImageSource(image: MediaImageCandidate | null | undefined): string {
-  return readSlot(image, 'thumb');
+/** Old history rows and messages may contain a video URL instead of a still. */
+export function stillThumbnail(url: string, representations?: MediaRepresentations): string {
+  if (!/\.(?:webm|mp4)(?:[?#]|$)/i.test(url)) return url;
+  return derpiVideoPosterUrl({ representations: representations ?? { thumb: url } }) ?? '';
 }
 
-/** Thumbnail embedded into message share cards (`small`). */
-export function shareImageSource(representations: Partial<MediaRepresentations> | null | undefined): string {
+/** Compact thumbnail for list rows, history and previews. */
+export function microImageSource(image: MediaImageCandidate | null | undefined): string {
+  return stillThumbnail(readSlot(image, 'thumb'), image?.representations);
+}
+
+/** Use a small still or a generated video poster for message cards. */
+export function shareImageSource(representations: MediaRepresentations | null | undefined): string {
   const url = representations?.small;
-  return typeof url === 'string' && url ? url : '';
+  return typeof url === 'string' ? stillThumbnail(url, representations ?? undefined) : '';
 }
 
 /** Still source for a gallery card or folder cover at the requested gallery size. */

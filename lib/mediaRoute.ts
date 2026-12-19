@@ -11,18 +11,22 @@ const PUBLIC_IMAGE =
 const ORIGINAL = /^[1-9]\d{0,9}(?:__[a-z0-9_+-]{0,151})?$/;
 const RENDITION = /^[1-9]\d{0,9}\/(?:thumb(?:_tiny|_small)?|small|medium|large|tall|full)$/;
 
-function switchOrigin(src: string, from: string, to: string): string {
-  if (!src.startsWith(from)) return src;
-  const path = src.slice(from.length);
+function routedMediaUrl(src: string, accelerated: boolean): string {
+  const origin = src.startsWith(EDGE) ? EDGE : DIRECT;
+  if (origin === DIRECT && (!accelerated || !src.startsWith(DIRECT))) return src;
+  const path = src.slice(origin.length);
   const match = PUBLIC_IMAGE.exec(path);
   if (!match) return src;
   const [, view, year, month, day, file] = match;
   if (!(view ? ORIGINAL : RENDITION).test(file) || new Date(Date.UTC(+year, +month - 1, +day)).getUTCDate() !== +day)
     return src;
-  return to + path;
+  // Decide by rendition without a size probe. A retry always stays on the CDN.
+  const large = view || /\/(?:large|tall|full)$/.test(file);
+  const host = accelerated && large && !path.includes('?retry=') ? EDGE : DIRECT;
+  return host === origin ? src : host + path;
 }
 
 /** A previously decoded frame can still carry the other host after a preference change. */
-export const directMediaUrl = (src: string) => switchOrigin(src, EDGE, DIRECT);
-export const acceleratedMediaUrl = (src: string) => switchOrigin(src, DIRECT, EDGE);
+export const directMediaUrl = (src: string) => routedMediaUrl(src, false);
+export const acceleratedMediaUrl = (src: string) => routedMediaUrl(src, true);
 export const mediaUrlFor = (accelerated: boolean) => (accelerated ? acceleratedMediaUrl : directMediaUrl);

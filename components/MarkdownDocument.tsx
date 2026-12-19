@@ -9,6 +9,7 @@ import type { PluggableList } from 'unified';
 import { remarkHardBreaks } from '@/lib/markdownBreaks';
 import { inAppHref, isInternalHref } from '@/lib/richTextLinks';
 import { useMediaUrl } from '@/lib/mediaSizeContext';
+import { directMediaUrl } from '@/lib/mediaRoute';
 import ScrollArea from '@/components/ScrollArea';
 
 const BASE_REMARK_PLUGINS: PluggableList = [remarkGfm, remarkHardBreaks];
@@ -41,11 +42,19 @@ const MARKDOWN_COMPONENTS: Components = {
 /** A picture holds a placeholder's box until it has arrived (the same rule as BBCode's). */
 function MarkdownImage({ src, alt }: { src: string; alt: string }) {
   const mediaUrl = useMediaUrl();
+  const selected = mediaUrl(src);
   const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  const [failedHost, setFailedHost] = useState<string>();
+  const url = failedHost === selected ? directMediaUrl(selected) : selected;
+  const fail = () => {
+    if (directMediaUrl(url) !== url) setFailedHost(url);
+    else setState('failed');
+  };
   return (
     // eslint-disable-next-line @next/next/no-img-element -- remote/dynamic markdown images
     <img
-      src={mediaUrl(src)}
+      key={url}
+      src={url}
       alt={state === 'failed' ? '图片加载失败' : alt}
       loading="lazy"
       decoding="async"
@@ -53,10 +62,13 @@ function MarkdownImage({ src, alt }: { src: string; alt: string }) {
       data-failed={state === 'failed' ? '' : undefined}
       ref={(img) => {
         /* A picture already in the cache arrives before React attaches its handlers. */
-        if (img?.complete && state === 'loading') setState(img.naturalWidth > 0 ? 'loaded' : 'failed');
+        if (img?.complete && state === 'loading') {
+          if (img.naturalWidth > 0) setState('loaded');
+          else fail();
+        }
       }}
       onLoad={() => setState('loaded')}
-      onError={() => setState('failed')}
+      onError={fail}
     />
   );
 }

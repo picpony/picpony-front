@@ -161,12 +161,12 @@ export default function LinesSection() {
               全站强制
             </Badge>
           }
-          supporting="管理员已统一开启图片、视频和下载加速，解除后恢复本设备的选择"
+          supporting="管理员已统一开启大图、高清视频和原图下载加速，失败时自动直连原站"
         />
       ) : (
         <SwitchRow
           label="媒体加速"
-          description="加速图片浏览、视频播放和原图下载，关闭后直连原站（仅保存在本设备）"
+          description="加速大图、高清视频和原图下载，失败时自动直连原站。缩略图不走加速线路（仅保存在本设备）"
           checked={accelerated}
           onChange={changeMediaAcceleration}
         />

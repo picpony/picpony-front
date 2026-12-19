@@ -543,17 +543,11 @@ test('P6-F7: escapeTag escapes the comma, so a tag never splits into two terms',
   for (const tag of ['a,b', 'a, b', 'a，b']) assert.doesNotMatch(query.escapeTag(tag), /(^|[^\\]),/, tag);
 });
 
-test('P3-O3: blacklisted ids beyond the query are filtered from the results', () => {
+test('image results exclude both the overflow and ids added while a search was in flight', () => {
   const list = Array.from({ length: query.MAX_BLACKLIST_TERMS + 3 }, (_, i) => i + 1);
-  assert.deepEqual([...query.blacklistBeyondQuery(list)], [1, 2, 3], 'the oldest three the query could not carry');
-  assert.equal(query.blacklistBeyondQuery(list.slice(0, 15)).size, 0);
   const images = [{ id: 1 }, { id: 4 }, { id: 500 }];
-  assert.deepEqual(
-    query.withoutOverflowBlacklisted(images, list).map((image) => image.id),
-    [4, 500],
-  );
-  assert.match(readRepoFile('lib/api/derpi.ts'), /withoutOverflowBlacklisted/);
-  assert.match(readRepoFile('lib/feed.server.ts'), /withoutOverflowBlacklisted/);
+  assert.deepEqual(query.withoutBlacklisted(images, list), [{ id: 500 }]);
+  assert.equal(query.withoutBlacklisted(images, []), images);
 });
 
 test('P4-O9: image search results refilter dynamically and partition by session token', () => {

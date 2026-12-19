@@ -12,9 +12,9 @@ import {
 import type Link from 'next/link';
 import type { ImagePreview } from '@/lib/types/image';
 import { afterFirstFrame } from '@/lib/afterFirstFrame';
-import { cancelImageDetailPrefetch, primeImageDetailFromRow } from '@/lib/detail';
+import { primeImageDetailFromRow } from '@/lib/detail';
 import { warmDetailFinal } from '@/lib/hero/finalWarm';
-import { isScrollLikelyActive, isScrollMoving } from '@/lib/hero/input';
+import { isScrollMoving } from '@/lib/hero/input';
 import { getImageHeroNavigation, warmImageHeroStage } from '@/lib/hero/runtime';
 import type { HeroNavigation, ImageHeroSnapshot } from '@/lib/hero/types';
 import { prefetchRoutePayload } from '@/lib/routePayload';
@@ -63,8 +63,6 @@ function scheduleHeroEngineWarm() {
 type HeroLinkKind = 'card' | 'featured';
 type NavigateHandler = NonNullable<ComponentProps<typeof Link>['onNavigate']>;
 
-const HOVER_INTENT_DELAY_MS = 70;
-const FOCUS_INTENT_DELAY_MS = 120;
 const SNAPSHOT_REUSE_MS = 1500;
 /**
  * **A touch tap opens on its release, not on its click** — Flutter's `onTap` is the pointer-up
@@ -87,30 +85,10 @@ const TAP_SLOP_PX = 15;
 const TAP_MAX_HOLD_MS = 450;
 const TOUCH_CLICK_SWALLOW_MS = 1000;
 
-/**
- * **Everything a first open would otherwise fetch mid-flight, warmed once the gallery is idle.**
- *
- * Cold, the first open's flyer landed and then waited 130–330ms (a 4× CPU phone, measured on a
- * production build) for the detail route to commit, a good part of it the `PicDetail` chunk that
- * the press had only just asked for. That chunk alone was not the whole first-open bill: traced
- * on a production build, the first press still fetched, parsed and ran, inside the flight,
- *
- * - the detail *route's* own chunk group — the router loads the page's client references, not the
- *   `import()` above, and Turbopack splits the two into different files (~110KB);
- * - the Markdown renderer behind the description (`MarkdownDocument`, ~155KB, lazy — reached
- *   through `PicDetail`'s `warmDetailDeferredCode`, since a library does not import components);
- * - the Noto Sans SC subset holding the vote labels' glyphs (`DetailVotes`' screen-reader text),
- *   whose `font-display: swap` arrival relaid the header out a second time.
- *
- * Each step is its own idle slice, in that order, so none of them competes with the list's own
- * first render or with each other, and a press that comes first simply finds less warm. The route
- * payload is the server's render of a client page (`lib/routePayload.ts`): it reads nothing from
- * the backend and counts no view, and the router keeps it, so this card's own open commits from
- * cache too. Once per document.
- */
+/** Warm shared code once, never a particular card’s route, record or media on idle. */
 const DETAIL_GLYPHS = '赞踩';
 let detailCodeWarmScheduled = false;
-function scheduleDetailCodeWarm(href: string) {
+function scheduleDetailCodeWarm() {
   if (detailCodeWarmScheduled || typeof window === 'undefined') return;
   detailCodeWarmScheduled = true;
   const idle = (window as { requestIdleCallback?: Window['requestIdleCallback'] }).requestIdleCallback;
@@ -121,7 +99,6 @@ function scheduleDetailCodeWarm(href: string) {
   const steps: Array<() => unknown> = [
     () => warmHeroEngine().then((engine) => engine?.warmImageHero()),
     () => warmImageHeroStage(),
-    () => prefetchRoutePayload(href),
     () =>
       warmHeroEngine()
         .then((engine) => engine?.warmImageHero())
@@ -172,8 +149,7 @@ export function useHeroLink<T extends HTMLElement>({
      used (`getImageHeroNavigation`), and a card renders only when its own props change. */
   const preparedRef = useRef<ImageHeroSnapshot | null>(null);
   const expiryTimerRef = useRef(0);
-  const intentTimerRef = useRef(0);
-  const cancelFrameWarmRef = useRef<Disposer | null>(null);
+  const pressedRef = useRef(false);
   const capturedPointerRef = useRef<number | null>(null);
   const clickOwnedRef = useRef(false);
   /** The touch press that armed the Stage, so its release can open (see `TAP_SLOP_PX`). */
@@ -188,79 +164,22 @@ export function useHeroLink<T extends HTMLElement>({
     preparedRef.current = null;
   }, []);
 
-  const cancelIntent = useCallback(
-    (cancelDetail = false) => {
-      if (intentTimerRef.current) window.clearTimeout(intentTimerRef.current);
-      intentTimerRef.current = 0;
-      cancelFrameWarmRef.current?.();
-      cancelFrameWarmRef.current = null;
-      if (cancelDetail && image) cancelImageDetailPrefetch(image.id);
-    },
-    [image],
-  );
-
-  const warmRouteAndMedia = useCallback(
-    (priority: 'background' | 'immediate', { warmFrame = true }: { warmFrame?: boolean } = {}) => {
-      if (!image) return;
-      /* The row the card holds is the record's first paint (`primeImageDetailFromRow`): the
-         flight and the detail render it at once, and the read below only refreshes it. */
-      primeImageDetailFromRow(image);
-      /* On press or keyboard activation, prefetch the full client-page `/pic/[id]` RSC payload
-         purely off-DOM so it downloads during the press + flight window and commits with zero
-         network wait once `opening.flight` lands (`lib/hero/openingFlow.ts`), and start the
-         full-size file (`warmDetailFinal`). Hover/focus stays lightweight (`AUTO` prefetch). */
-      if (priority === 'immediate') {
-        prefetchRoutePayload(href);
-        warmDetailFinal(image);
-      } else {
-        getImageHeroNavigation()?.prefetch?.(href);
-      }
-      void warmImageHeroStage();
-      cancelFrameWarmRef.current?.();
-      cancelFrameWarmRef.current = null;
-      if (heroEngine) {
-        void heroEngine.warmImageHero(image.id, priority);
-        /* Skip `warmImageHeroFrame` when the caller runs synchronous `prepare()` in the same
-           handler — otherwise every press/click starts a frame warm and cancels it five lines
-           later. Hover/focus and scroll-time presses without immediate `prepare()` still warm. */
-        if (warmFrame) {
-          cancelFrameWarmRef.current = heroEngine.warmImageHeroFrame(sourceRef.current, {
-            immediate: priority === 'immediate',
-          });
-        }
-      } else {
-        let cancelled = false;
-        cancelFrameWarmRef.current = () => {
-          cancelled = true;
-        };
-        void warmHeroEngine().then((engine) => {
-          if (!cancelled && engine) void engine.warmImageHero(image.id, priority);
-        });
-      }
-    },
-    [href, image, sourceRef],
-  );
-
-  const scheduleIntent = useCallback(
-    (delay: number) => {
-      void warmHeroEngine();
-      void warmImageHeroStage();
-      if (!image || intentTimerRef.current || isScrollLikelyActive()) return;
-      intentTimerRef.current = window.setTimeout(() => {
-        intentTimerRef.current = 0;
-        if (!isScrollLikelyActive()) warmRouteAndMedia('background');
-      }, delay);
-    },
-    [image, warmRouteAndMedia],
-  );
+  // The row is already enough to paint. Only an actual selection needs fresh data and a route.
+  const warmSelection = useCallback(() => {
+    if (!image) return;
+    primeImageDetailFromRow(image);
+    prefetchRoutePayload(href);
+    warmDetailFinal(image);
+    void warmImageHeroStage();
+    if (heroEngine) void heroEngine.warmImageHero(image.id);
+    else void warmHeroEngine().then((engine) => engine?.warmImageHero(image.id));
+  }, [href, image]);
 
   const prepare = useCallback(() => {
     if (!image || !sourceRef.current || !heroEngine) return null;
     const cached = preparedRef.current;
     if (cached && Date.now() - cached.createdAt < SNAPSHOT_REUSE_MS) return cached;
     clearPrepared();
-    cancelFrameWarmRef.current?.();
-    cancelFrameWarmRef.current = null;
     const snapshot = heroEngine.prepareImageHero(image, sourceRef.current, canAnimate);
     preparedRef.current = snapshot;
     if (snapshot) {
@@ -297,6 +216,7 @@ export function useHeroLink<T extends HTMLElement>({
   }, [href, image, sourceRef, takePrepared]);
 
   const activateOnRelease = () => {
+    warmSelection();
     onActivate?.();
     return activateHero() === true;
   };
@@ -324,15 +244,8 @@ export function useHeroLink<T extends HTMLElement>({
         event.nativeEvent.stopImmediatePropagation();
         return;
       }
-      cancelIntent();
-      // The press already warmed and prepared (and armed the Stage); only a click with no press
-      // before it — the keyboard — pays for that here.
-      const cached = preparedRef.current;
-      if (!cached || Date.now() - cached.createdAt >= SNAPSHOT_REUSE_MS) {
-        const willPrepare = Boolean(sourceRef.current && heroEngine);
-        warmRouteAndMedia('immediate', { warmFrame: !willPrepare });
-        prepare();
-      }
+      if (!pressedRef.current || event.detail === 0) warmSelection();
+      pressedRef.current = false;
       if (!activateHero()) return;
       clickOwnedRef.current = true;
       event.preventDefault();
@@ -343,21 +256,15 @@ export function useHeroLink<T extends HTMLElement>({
         clickOwnedRef.current = false;
       });
     },
-    [activateHero, cancelIntent, prepare, sourceRef, warmRouteAndMedia],
+    [activateHero, warmSelection],
   );
 
-  useEffect(
-    () => () => {
-      clearPrepared();
-      cancelIntent(true);
-    },
-    [cancelIntent, clearPrepared],
-  );
+  useEffect(() => clearPrepared, [clearPrepared, image]);
 
   useEffect(() => {
     if (!image) return;
     scheduleHeroEngineWarm();
-    scheduleDetailCodeWarm(`/pic/${image.id}`);
+    scheduleDetailCodeWarm();
   }, [image]);
 
   return {
@@ -367,21 +274,15 @@ export function useHeroLink<T extends HTMLElement>({
     scroll: false as const,
     onNavigate: handleNavigate,
     onClick: handleClick,
-    onPointerEnter: () => scheduleIntent(HOVER_INTENT_DELAY_MS),
-    onPointerLeave: () => cancelIntent(true),
-    onFocus: () => scheduleIntent(FOCUS_INTENT_DELAY_MS),
-    onBlur: () => cancelIntent(true),
     onPointerDown: (event: PointerEvent<HTMLAnchorElement>) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;
       }
-      // Pressing is a firmer signal than hovering, and on touch there is no
-      // hover at all — the earliest honest moment to start fetching, typically
-      // 100ms or more before the click lands.
-      cancelIntent();
+      // A touch down can still become a scroll. Prepare its local frame now, fetch on a confirmed tap.
+      pressedRef.current = event.pointerType === 'mouse' && !isScrollMoving();
+      if (pressedRef.current) warmSelection();
       const source = sourceRef.current;
       const willPrepare = Boolean(source && heroEngine && !isScrollMoving());
-      warmRouteAndMedia('immediate', { warmFrame: !willPrepare });
       /* Lay the Stage out now, in the gap before the click (`armOpen`) — not while a fling is
          still running, where this press is far more likely to stop the scroll than to open. */
       tapRef.current = null;
@@ -423,7 +324,6 @@ export function useHeroLink<T extends HTMLElement>({
         activateOnRelease()
       ) {
         releaseOpenedAtRef.current = performance.now();
-        cancelIntent();
       }
       if (capturedPointerRef.current !== event.pointerId) return;
       capturedPointerRef.current = null;
@@ -437,6 +337,7 @@ export function useHeroLink<T extends HTMLElement>({
     },
     onPointerCancel: (event: PointerEvent<HTMLAnchorElement>) => {
       // The press became a scroll (or the system took it): the click is not coming.
+      pressedRef.current = false;
       tapRef.current = null;
       heroEngine?.disarmImageHeroOpen();
       if (capturedPointerRef.current !== event.pointerId) return;
@@ -444,5 +345,3 @@ export function useHeroLink<T extends HTMLElement>({
     },
   };
 }
-
-type Disposer = () => void;

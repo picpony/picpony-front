@@ -53,29 +53,10 @@ function CommentRow({ comment, token, now }: { comment: UserComment; token: stri
   const when = formatCompactDateTime(comment.created_at, now);
   const isPost = comment.kind === 'post';
 
-  const warmImage = (priority: 'background' | 'immediate') => {
-    prefetchImageDetail(comment.target_id, { priority })
-      .then(({ image }) => decodeDetailStill(detailStillPreview(image)))
-      .catch(() => {});
-  };
-
-  /* Post reads count a view, so only warm `forumThread` on press (`ForumPostList`); image records,
-     comments and route payloads warm on hover/focus/press intent (`app/history/page.tsx`). */
+  // Forum reads count a view. Image rows likewise wait for activation before reading data.
   const pressIntent = useIntentPrefetch(
     isPost ? () => forumThread.prefetch({ id: String(comment.target_id), page: 1, token }) : null,
   );
-  const hoverIntent = useIntentPrefetch(() => {
-    if (isPost) {
-      warmForumTransition();
-      prefetchRoutePayload(where.routeHref);
-    } else {
-      warmDetailTransit();
-      prefetchRoutePayload(where.routeHref);
-      warmImage('background');
-      siteComments.prefetch({ imageId: comment.target_id }, { priority: 'background' });
-    }
-  });
-
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!isPlainActivation(event)) return;
     const row = event.currentTarget.parentElement;
@@ -99,7 +80,9 @@ function CommentRow({ comment, token, now }: { comment: UserComment; token: stri
       rememberForumOrigin(comment.target_id, row, warmed?.post && !knownLaterPage ? warmed.post : undefined, options);
     } else {
       rememberDetailOrigin(comment.target_id, row);
-      warmImage('immediate');
+      void prefetchImageDetail(comment.target_id)
+        .then(({ image }) => decodeDetailStill(detailStillPreview(image)))
+        .catch(() => {});
       siteComments.prefetch({ imageId: comment.target_id }, { priority: 'immediate' });
     }
   };
@@ -116,23 +99,16 @@ function CommentRow({ comment, token, now }: { comment: UserComment; token: stri
         href={where.href}
         aria-label={`查看原${where.label}评论：${when}`}
         onClick={onClick}
-        onPointerEnter={hoverIntent.onPointerEnter}
-        onPointerLeave={hoverIntent.onPointerLeave}
-        onFocus={hoverIntent.onFocus}
-        onBlur={hoverIntent.onBlur}
+        prefetch={false}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
-          /* Touch has no hover and cancels `useIntentPrefetch`'s 100ms timer on a normal tap, so
-             warm the static playback chunk at pointerdown (zero API calls) ahead of `click`. */
-          if (isPost) warmForumTransition();
-          else warmDetailTransit();
-          hoverIntent.onPointerDown(event);
-          if (isPost) pressIntent.onPointerDown(event);
+          if (event.pointerType === 'mouse') prefetchRoutePayload(where.routeHref);
+          if (isPost) {
+            warmForumTransition();
+            pressIntent.onPointerDown(event);
+          } else warmDetailTransit();
         }}
-        onPointerCancel={() => {
-          pressIntent.onPointerCancel();
-          hoverIntent.onPointerCancel();
-        }}
+        onPointerCancel={pressIntent.onPointerCancel}
         data-ripple=""
         /* Under the content, the row's whole box: its corner is the row's own (the
            grouped list's), so the state layer and the ripple follow it. Inset ring: the

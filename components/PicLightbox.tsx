@@ -13,17 +13,29 @@ import type { ControllerRef, Slide } from 'yet-another-react-lightbox';
 import 'yet-another-react-lightbox/styles.css';
 import 'yet-another-react-lightbox/plugins/counter.css';
 import LoadingIndicator from '@/components/LoadingIndicator';
-import { SLIDESHOW_LOOKAHEAD, SlideshowButton, SlideshowFrame } from '@/components/LightboxSlideshow';
+import { SLIDESHOW_LOOKAHEAD, SlideshowButton, SlideFrame } from '@/components/LightboxSlideshow';
 import Slider from '@/components/Slider';
 import Spinner from '@/components/Spinner';
 import { MOTION_SPEED_SCALE, useMotionScale } from '@/lib/appearance';
 import { COMPONENT_SPRING_MS, SPRING_MS, springLinear } from '@/lib/spring';
 import { useHistoryLayer } from '@/lib/historyLayers';
+import { directMediaUrl } from '@/lib/mediaRoute';
 import { useMediaUrl } from '@/lib/mediaSizeContext';
 import { speculationAllowed } from '@/lib/resource';
 
 /** Keep the viewer, plugins and CSS behind the same lazy boundary (docs/transitions.md#fullscreen-image-viewer). */
 export type PicLightboxSlide = Slide;
+
+// Native selection only requests a fallback on failure. After the first candidate, stay on the CDN.
+function videoSources(slide: Extract<Slide, { type: 'video' }>, mediaUrl: (src: string) => string) {
+  const sources = slide.sources.map((source) => ({ ...source, src: directMediaUrl(source.src) }));
+  const first = sources[0];
+  if (first) {
+    const src = mediaUrl(first.src);
+    if (src !== first.src) sources.unshift({ ...first, src });
+  }
+  return sources;
+}
 
 function SlideshowInterval({ seconds, onChange }: { seconds: number; onChange: (seconds: number) => void }) {
   const { currentSlide } = useLightboxState();
@@ -124,8 +136,8 @@ export default function PicLightbox({
         if (slide.type === 'video') {
           return {
             ...slide,
-            poster: slide.poster && mediaUrl(slide.poster),
-            sources: slide.sources.map((source) => ({ ...source, src: mediaUrl(source.src) })),
+            poster: slide.poster && directMediaUrl(slide.poster),
+            sources: videoSources(slide, mediaUrl),
           };
         }
         return {
@@ -288,7 +300,7 @@ export default function PicLightbox({
          tone over the dark media stage) so fullscreen media loading matches detail and card wells. */
       render={{
         controls: slideshow ? () => <SlideshowInterval seconds={seconds} onChange={setSeconds} /> : undefined,
-        slideContainer: slideshow ? (props) => <SlideshowFrame {...props} /> : undefined,
+        slideContainer: (props) => <SlideFrame {...props} slideshow={slideshow} />,
         iconPrev: hasEarlierSlides && index === 0 ? () => <Spinner tone="inherit" label="正在加载上一张" /> : undefined,
         iconNext:
           hasMoreSlides && index === slides.length - 1

@@ -9,7 +9,7 @@ import { after, beforeEach, test } from 'node:test';
 import vm from 'node:vm';
 import { blockFiltersFixture, publicBlacklistPage } from '../../scripts/lib/fixtures.mjs';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
-import { flush, installBrowserEnv } from '../helpers/env.mjs';
+import { deferred, flush, installBrowserEnv } from '../helpers/env.mjs';
 import { installNextStubs } from '../helpers/nextStubs.mjs';
 import { createTsLoader } from '../helpers/vmLoader.mjs';
 
@@ -76,6 +76,42 @@ test('a request waits at most 2s for a policy the document did not carry', async
   assert.equal(route.apiPolicy(), 'auto');
 });
 
+test('a slow blocklist cannot mask a forced line and a slow refresh cannot hold gallery requests', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const policy = deferred();
+  let reads = 0;
+  const load = createTsLoader({
+    globals: {
+      window: env.window,
+      Event,
+      fetch: (url) => {
+        if (!url.endsWith('/routing-policy')) return new Promise(() => {});
+        return ++reads === 1
+          ? json({ policy: { api_policy: 'direct', force_media_acceleration: true } })
+          : policy.promise;
+      },
+    },
+  });
+  const lines = load('lib/route.ts');
+  const cold = lines.ensureRoutePolicy();
+  await flush();
+  t.mock.timers.tick(2_000);
+  await cold;
+  assert.equal(lines.resolveApiLine(), 'direct');
+  assert.equal(lines.isMediaForced(), true);
+  let updates = 0;
+  lines.subscribeRouteState(() => updates++);
+  const refresh = lines.refreshRoutePolicy();
+  const normal = lines.ensureRoutePolicy();
+  t.mock.timers.tick(2_000);
+  await normal;
+  assert.equal(lines.resolveApiLine(), 'direct');
+  policy.resolve(json({ policy: { api_policy: 'picpony_api' } }));
+  await refresh;
+  assert.equal(lines.resolveApiLine(), 'picpony_api');
+  assert.equal(updates, 1);
+});
+
 test('auto resolves between picpony_api and direct from useHongKongRelay, and retired api_accel degrades to auto', (t) => {
   t.after(() => route.applySavedRoutePolicy({ global_api_route_policy: 'auto' }));
   env.values.set(LS_KEYS.useHongKongRelay, 'true');
@@ -134,6 +170,29 @@ test('the SSR feed seeds nothing it must not share and backs off the upstream af
     [7],
   );
   assert.equal(reads.length, 2);
+});
+
+test('a late SSR failure cannot shorten another page’s Retry-After', async (t) => {
+  const { fetchDerpiSeed } = await import('@/lib/derpi.server');
+  const { readImageDetailSeed } = await import('@/lib/detail.server');
+  let now = 10_000_000;
+  t.mock.method(Date, 'now', () => now);
+  const pending = deferred();
+  let calls = 0;
+  env.setFetch(async () => {
+    if (++calls === 1) return pending.promise;
+    return new Response(null, { status: 429, headers: { 'retry-after': '60' } });
+  });
+  const feed = fetchDerpiSeed('/search/images');
+  await fetchDerpiSeed('/images/featured');
+  pending.resolve(new Response(null, { status: 503 }));
+  await feed;
+  now += 16_000;
+  assert.equal(await readImageDetailSeed(83), null);
+  assert.equal(calls, 2);
+  now += 44_000;
+  await readImageDetailSeed(83);
+  assert.equal(calls, 3);
 });
 
 test('a failed SSR bootstrap omits inline filters/blacklist so the browser fetches live policy and public rules', async () => {

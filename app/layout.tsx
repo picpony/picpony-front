@@ -403,8 +403,9 @@ export default async function RootLayout({
                 : builtIn[effectiveDarkMode ? 'dark' : 'light'].primary
           }
         />
-        {/* Plain <img> and <video> share a connection pool. Warm only the selected host. */}
-        <link rel="preconnect" href={mediaOrigin(accelerated)} />
+        {/* Previews and fallback share the direct connection. Only large media can use the Worker. */}
+        <link rel="preconnect" href={mediaOrigin(false)} />
+        {accelerated && <link rel="preconnect" href={mediaOrigin(true)} />}
         {/* The no-JS floor for the motion preference: with scripting off the OS query is all
             there is. Keys on `data-motion='standard'` (not the attribute's absence) — the
             layout renders the attribute unconditionally, defaulting to `standard`, so a

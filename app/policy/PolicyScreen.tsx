@@ -137,7 +137,7 @@ function CookiePolicy() {
             <strong>轨迹数据完成核验后即刻丢弃，不在服务端持久化保存。</strong>
           </li>
           <li>
-            <strong>PicPony API 中转服务：</strong>在设置中开启「启用 PicPony API」后，站点通过中转节点转发 Derpibooru
+            <strong>PicPony API 中转服务：</strong>使用中转线路时，站点通过中转节点转发 Derpibooru
             数据请求，不会写入追踪 Cookie。
           </li>
           <li>
@@ -330,7 +330,7 @@ function PrivacyPolicy() {
           <li>
             <strong>Derpibooru API Key：</strong>绑定 Derpibooru API Key
             后，本站将在服务端加密存储并在界面中脱敏显示（如 <Code>abc********rst</Code>
-            ），仅用于代表用户与原站同步设置及核验身份，不作其他用途。
+            ），用于核验身份、同步设置以及你主动使用的图库收藏、过滤器导入和图片发布等功能。
           </li>
           <li>
             <strong>安全验证滑动轨迹：</strong>
@@ -352,8 +352,8 @@ function PrivacyPolicy() {
             使用「以图搜图」上传本地图片时，图片仅用于即时相似度比对，服务器不保留所上传的图片。
           </li>
           <li>
-            <strong>本地偏好与缓存数据：</strong>内容分级、API 线路开关、屏蔽组、标签组、搜索历史及 API Key 历史等偏好以
-            localStorage 保存在浏览器中，不上传至服务器。登录后设置的会话绑定 Cookie <Code>auth_bind</Code>{' '}
+            <strong>本地偏好与缓存数据：</strong>浏览器在 localStorage 中保存本设备的媒体偏好、搜索历史等数据。
+            登录后，图库 API 线路开关等偏好可随账号同步。会话绑定 Cookie <Code>auth_bind</Code>
             仅用于校验请求来源，登出时清除。
           </li>
         </UL>
@@ -361,16 +361,19 @@ function PrivacyPolicy() {
         <P>运行过程中涉及与以下外部或第三方服务的数据交互：</P>
         <UL>
           <li>
-            <strong>Derpibooru / Trixiebooru：</strong>核心图片、标签库与基础评论数据来源于 trixiebooru.org；搜索、API
-            Key 核验及图片上传均直接与原站服务器交互。
+            <strong>Derpibooru / Trixiebooru：</strong>图库图片、标签和评论来自原站。根据线路设置，浏览器通过直连、
+            PicPony 中转或管理员指定的第三方服务获取图库数据。
           </li>
           <li>
-            <strong>PicPony API 中转服务：</strong>开启「启用 PicPony API」时，通过中转节点拉取图库列表与详情数据。
+            <strong>图库 API 中转：</strong>中转服务可接收请求携带的 Derpibooru API
+            Key。仅当管理员允许时，第三方线路才会收到该密钥。第三方线路禁传密钥时，个人收藏和过滤器导入通过 PicPony
+            中转。图片发布先将文件上传至本站，再通过 PicPony 中转提交给原站。
           </li>
           <li>
             <strong>媒体加速：</strong>开启时，通过 Cloudflare
-            Worker（derpicdn.muyni.dpdns.org）转发公开图库图片、视频和下载请求。该服务会接收 IP
-            地址、请求路径等必要的网络信息，不会向原站转发你的 PicPony 登录凭据。
+            Worker（derpicdn.muyni.dpdns.org）转发公开图库的大图、高清视频和原图下载请求。缩略图不经过该服务，
+            加速失败时改为直连 derpicdn.net。该服务会接收 IP 地址、请求路径等必要的网络信息，不会向原站转发你的 PicPony
+            登录凭据。
           </li>
           <li>
             <strong>大语言模型服务：</strong>彩彩 AI
@@ -444,7 +447,7 @@ function Faq() {
     },
     {
       q: '通过本站上传的作品会提交到哪里？',
-      a: '在绑定 API Key 后使用「发布图片」功能，图片与填写的标签、描述将通过 API 直接上传至 Derpibooru（Trixiebooru）。请遵守原站上传规范与版权要求，勿上传未经授权或与 MLP 无关的作品。',
+      a: '绑定 API Key 后，发布的图片会先上传至本站，再由 PicPony 中转将图片地址、标签和描述提交至 Derpibooru（Trixiebooru）。请遵守原站上传规范与版权要求，勿上传未经授权或与 MLP 无关的作品。',
     },
     {
       q: '图片加载很慢怎么办？',
