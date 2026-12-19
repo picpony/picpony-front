@@ -31,7 +31,11 @@ function retryImage(image: HTMLImageElement) {
 
 function onSlideError(event: SyntheticEvent) {
   const media = event.target;
-  if (media instanceof HTMLImageElement && retryImage(media)) event.stopPropagation();
+  if (media instanceof HTMLImageElement) {
+    if (retryImage(media)) event.stopPropagation();
+    else media.setAttribute('data-load-failed', '');
+    return;
+  }
   // Initial <source> errors use native selection. Errors after metadata fire on the player itself.
   if (!(media instanceof HTMLVideoElement) || media.src || !media.currentSrc) return;
   const direct = directMediaUrl(media.currentSrc);

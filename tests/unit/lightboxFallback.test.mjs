@@ -16,6 +16,9 @@ class ImageNode {
   src = edge + 'large.png';
   srcset = '';
   isConnected = true;
+  setAttribute(name, value) {
+    this[name] = value;
+  }
   removeAttribute(name) {
     this[name] = '';
   }
@@ -54,6 +57,7 @@ test('a failed srcSet candidate retries its own rendition, leaving the current s
   assert.equal(fail(image), false, 'a stale currentSrc must not start another retry');
   image.currentSrc = image.src;
   assert.equal(fail(image), false, 'final failure reaches the built-in error state');
+  assert.equal(image['data-load-failed'], '');
   assert.equal(slides[1].src, edge + 'large.png');
   assert.equal(frame(slides[3]), null, 'no video two slides ahead');
   assert.equal(frame(slides[3], false).props.children, 'slide');

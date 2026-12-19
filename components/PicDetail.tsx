@@ -416,10 +416,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const [mediaUnavailableId, setMediaUnavailableId] = useState<number | null>(null);
   const previewFailed = previewFailedId === imageId;
   const mediaUnavailable = mediaUnavailableId === imageId;
-  /* `!previewFailed` is what turns a dead preview into a visible final rather than a
-     stalled handoff: the preview layer is `z-10` and opaque while `heroActive`, so
-     dropping the flag is the CSS swap — the same one `revealedHeroSeedAt` performs on a
-     normal open. A seeded image with dead media is not a page that failed. */
+  /* A failed preview must not mask a paintable final during the opening handoff. */
   const isHeroPreview = Boolean(
     heroSeed?.image.id === imageId && heroSeed.createdAt !== revealedHeroSeedAt && !previewFailed,
   );
@@ -1331,7 +1328,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                 width={image.width}
                 height={image.height}
                 style={MEDIA_FILL}
-                heroActive={isHeroPreview}
+                heroActive={isHeroPreview && !deferredBodyReady}
                 surfaceId={presentation === 'overlay' ? surfaceId : undefined}
                 onTargetChange={handleDetailTargetChange}
                 onPreviewReady={handlePreviewPaintable}

@@ -34,7 +34,7 @@ type DetailImageProps = {
   width: number;
   height: number;
   style: CSSProperties;
-  /** Preview stays on top until swap (heroActive true). */
+  /** Keep the card bitmap authoritative while the opening transition owns the surface. */
   heroActive: boolean;
   surfaceId?: string;
   onTargetChange?: DetailMediaTargetCallback;
@@ -382,13 +382,8 @@ export default function DetailImage({
           onLoad={markFinalDecoded}
           onErrorCapture={handleFinalError}
           data-image-detail-layer={translationVisible ? 'original' : 'final'}
-          style={originalCovered ? { opacity: 0 } : undefined}
-          className={cn(
-            'image-detail-final pointer-events-none absolute inset-0 z-0 block h-full w-full object-contain',
-            /* With nothing under it but the placeholder, the final fades in; over a preview it
-               appears at once and the preview fades out above it, so no frame shows neither. */
-            !previewSrc && 'transition-opacity spring-default-effects',
-          )}
+          style={originalCovered || heldOffline || current.attempt !== shown ? { opacity: 0 } : undefined}
+          className="image-detail-final pointer-events-none absolute inset-0 z-10 block h-full w-full object-contain"
         />
       )}
       {previewSrc && (
@@ -406,8 +401,8 @@ export default function DetailImage({
           onError={markPreviewFailed}
           data-image-detail-layer="preview"
           style={originalCovered ? { opacity: 0 } : undefined}
-          // Absolute so preloading final never shifts the box.
-          className="image-detail-preview-native pointer-events-none absolute inset-0 z-10 block h-full w-full object-contain transition-opacity spring-fast-effects"
+          // Undecoded parts of a still can retain the lower-resolution preview underneath.
+          className="image-detail-preview-native pointer-events-none absolute inset-0 z-0 block h-full w-full object-contain"
         />
       )}
       {translationSrc && (

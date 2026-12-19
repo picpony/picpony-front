@@ -72,7 +72,7 @@ Programmatic scrolling follows the square root of travel over the shared 360–1
 
 A cold load must not hide already painted SSR cards when the motion engine arrives. Decide engine availability once at mount and skip cascade when the route already owns entrance.
 
-`FadeInImage` cross-fades its M3E loading placeholder (`MediaLoadingPlaceholder`) on the image's clock and removes it only after the slowest-speed watchdog, pausing its morph clock while off-screen or fading out. No visible card may become blank during a page turn.
+`FadeInImage` keeps its M3E loading placeholder (`MediaLoadingPlaceholder`) below the incoming pixels until the image has loaded. Its morph clock pauses off-screen or during dismissal. No visible card may become blank during a page turn.
 
 ## Tab offsets
 
@@ -102,6 +102,8 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 | Slideshow images (`幻灯片图片大小`) | Request `medium` (`标准（800px）`) or `large` (`高清（1280px）`, default) for both displayed and preloaded slides, without the oversized detail downgrade. A preview with only `view_url` uses that URL. |
 
 `MasonryGrid` mounts the visible band first and fills in the current page in batches of 12. On ordinary connections, a shared observer starts new still thumbnails and video posters one scroller height ahead and 600 px behind. Keep the initial server-rendered images and decoded cache hits in place. Save-Data and 2G retain native lazy loading. Scrolling does not request another API page.
+
+Let the browser paint incoming image data on gallery cards, in detail and in the lightbox. Do not issue a separate fetch or copy the response into a Blob. Partial painting depends on the encoded format, the browser and buffering along the route. Keep the preview underneath the detail image after the opening handoff. A partial frame is not a decoded cache hit or a signal to advance a slideshow.
 
 A failed cached optimizer URL counts as the one optimizer attempt. `lib/imageLoader.ts` then allows at most three browser attempts per load. A Worker failure consumes one retry to switch immediately to the same file on `derpicdn.net`; retries never switch back. Direct failures use 500 ms and 1 s backoff (±25% jitter). Offline holds do not spend this budget.
 
@@ -138,6 +140,7 @@ The flight paints the card's decoded bitmap into a canvas. The underlying detail
 | `bun run perf:pageturn` | No blank in-view card or late hiding of painted cards |
 | `bun run perf:sharpness:assert` | Controlled-CDN flyer upgrade before landing |
 | `bun run test:card-video` | Idle video search, thumbnail lookahead, deliberate hover, failed previews, offline and Save-Data |
+| `node tests/browser/run.mjs --script=tests/browser/partialImage.py` | A split JPEG visibly paints before the second half arrives, once per rendition |
 
 Measure image work at DPR 2. The sharpness probe must sample `.image-hero-flyer-image`, not the underlying detail layer.
 

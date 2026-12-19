@@ -108,7 +108,7 @@ Optional sections (artists, OCs, description and sources) render only with data,
 
 `FollowHeight` follows optional sections and tag-row height changes on the layout spring in the `list` category, ignoring sub-`1 px` rounding noise across initial overlay tag/info publication, late metadata, `显示更多` and `展开简介`. Empty section wrappers have zero height and no gap; section spacing belongs inside the expanding content. One-row chip placeholders include the coarse-pointer margins; vote placeholders use the real row's type-role line height. Filling values must not move the media or actions. Tag visibility observers and settling timers wait until values are publishable. Arriving tag blocks, optional description/sources and late comment blocks fade in via `playDetailArrival` on `defaultEffects` at their final position (skipped on direct-page initial paint and while stepping).
 
-When a preview fails, switch the media's DOM layer flag before publishing a decoded final as paintable. The parent React state may commit later; that must not expose a transparent target at handoff.
+When a preview fails, switch the media’s DOM layer flag before publishing a decoded final as paintable. After the opening handoff, still images can [paint partial scans](scrolling.md#image-delivery-and-ssr) above the preview. Only full decode can retire the preview or supply a final frame for the return flight.
 
 Keep published body content normally painted, without containment or skipped-content rules that can reveal blank space on the first scroll.
 

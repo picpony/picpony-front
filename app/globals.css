@@ -684,10 +684,7 @@ body {
   object-fit: contain;
 }
 
-/* A picture holds a placeholder's box until it has arrived, then fades in on the effects clock
-   (the renderer clears the mark on load): with no size before its bytes it was a zero-height
-   line that pushed the text under it down once per picture. The failed one keeps the box and
-   says so in its alt text. */
+/* Reserve a box before the intrinsic dimensions arrive. Do not hide partial image scans. */
 .bbcode-content img[data-loading],
 .rich-text-content img[data-loading],
 .bbcode-content img[data-failed],
@@ -697,16 +694,6 @@ body {
   width: 16rem;
   min-height: 10rem;
   background-color: var(--md-sys-color-surface-container-high);
-}
-
-.bbcode-content img[data-loading],
-.rich-text-content img[data-loading] {
-  opacity: 0;
-}
-
-.bbcode-content img,
-.rich-text-content img {
-  transition: opacity var(--duration-spring-default-effects) var(--ease-spring-effects);
 }
 
 .bbcode-content img[data-failed],
@@ -2812,6 +2799,14 @@ body[data-lightbox-backdrop] {
   transition-timing-function: var(--motion-shape-spatial), var(--ease-spring-effects), var(--ease-spring-effects);
 }
 
+/* The image can paint while the viewer still waits for a complete decode. Keep the loading
+   glyph behind its opaque pixels. The library uses the same image class for failed loads. */
+.pic-lightbox .yarl__slide_image_loading:not([data-load-failed]) {
+  position: relative;
+  z-index: 1;
+  opacity: 1;
+}
+
 /* The portal moves as one surface; slides retain the zoom/pager plugin's transforms.
    The media-coloured skirt covers spatial overshoot beyond the bottom dock. */
 .pic-lightbox.yarl__portal {
@@ -3968,9 +3963,8 @@ a.image-hero-card-link:focus-visible::after {
   contain: layout style;
 }
 
-/* The Canvas owns only the Hero flight. Once the native preview has decoded,
-   the routed image becomes an ordinary in-flow element before the next paint;
-   the full-resolution image then replaces it atomically after decode. */
+/* A still may paint above its preview once the flight releases it. Playback, pointer
+   ownership and removal of the preview still require full readiness. */
 .image-detail-preview-native {
   opacity: 1;
 }
@@ -3978,6 +3972,10 @@ a.image-hero-card-link:focus-visible::after {
 .image-detail-final {
   opacity: 0;
   pointer-events: none;
+}
+
+[data-image-detail-hero-active='false'] > img.image-detail-final {
+  opacity: 1;
 }
 
 [data-image-detail-hero-active='false'][data-image-detail-final-ready='true'] > .image-detail-final {

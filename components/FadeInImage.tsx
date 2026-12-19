@@ -98,16 +98,8 @@ interface FadeInImageProps extends ImageProps {
 }
 
 /**
- * The one image reveal.
- *
- * The shimmer continues *under* the real card until its own image is ready, so the
- * placeholder never stops mid-sentence. The `complete` check runs in
- * `useLayoutEffect` (before paint), so a cached image is simply there instead of
- * fading in over a frame it already had. The fade is the utility standard, 200ms.
- *
- * The card-level entrance cascade animates the tile, not the picture — the two
- * fading independently would multiply their opacities.
- *
+ * Gallery images paint as the browser decodes them. Completion dismisses the placeholder and
+ * records a cache hit; other surfaces keep their normal arrival transition.
  * **Every image has a way to fail.** A Derpibooru picture walks the ladder in
  * `lib/imageLoader.ts`; any other URL gets the optimizer and then one browser-direct try of the
  * same URL (so an optimizer outage cannot blank avatars and covers either). Each retry waits its
@@ -218,9 +210,8 @@ function FadeInImageInner({
   const [heldOffline, setHeldOffline] = useState(false);
   const isFirstAttempt = displayKey === serverKey && attempt === shown && !heldOffline;
   const paintAsServed = serverFrame && displayKey === serverKey;
-  /* An eager initial attempt (LCP banner, seeded folder cover) paints as it decodes rather than
-     starting transparent, dropping back to opacity-0 if the attempt fails. */
-  const paintImmediate = eager && isFirstAttempt;
+  // Never gate a partially decoded gallery image on the final load event. Hide failed attempts.
+  const paintImmediate = (useLayers && attempt === shown && !heldOffline) || (eager && isFirstAttempt);
   const givenUp = attempt.giveUp;
 
   /** Decide the next attempt after the shown one failed. */
@@ -401,13 +392,7 @@ function FadeInImageInner({
       className="relative flex h-full w-full items-center justify-center overflow-hidden contain-paint"
     >
       {shimmer && !placeholderGone && (
-        /* Quiet surface well with a centred M3E morphing indicator instead of a scanning
-           shimmer beam. Kept as `img`'s immediate `aria-hidden="true"` sibling so route
-           snapshots (`lib/pageSnapshot.ts`) hide it immediately on decoded clones.
-
-           It **cross-fades with the image rather than unmounting on `isLoaded`** — unmounting
-           it in the same commit that flips the image to full opacity left the fade starting
-           from 0 with nothing behind it, so the first frames of an arriving image were blank. */
+        /* Keep the placeholder beneath incoming pixels. Snapshots rely on this sibling order. */
         <MediaLoadingPlaceholder
           variant={placeholderVariant}
           size={placeholderSize}
