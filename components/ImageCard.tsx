@@ -149,7 +149,7 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
   const aspectW = image.width || 1;
   const aspectH = image.height || 1;
   const cardRatio = clampedCardAspect(aspectW, aspectH);
-  const croppedTall = aspectH / aspectW > MASONRY_MAX_RATIO;
+  const croppedTall = !isVideo && aspectH / aspectW > MASONRY_MAX_RATIO;
   const intrinsicH = Math.round(300 * cardRatio);
   const comments = typeof image.comment_count === 'number' ? image.comment_count : null;
   const onSite = siteComments && siteComments > 0 ? siteComments : 0;
@@ -176,6 +176,7 @@ export default memo(function ImageCard({ image, index, sequence, siteComments }:
           data-image-hero-role="thumbnail"
           data-image-hero-id={image.id}
           data-image-hero-source-key={heroSourceKey}
+          data-image-hero-crop={croppedTall ? 'top' : undefined}
           className="relative w-full overflow-hidden rounded-lg"
           style={{ aspectRatio: `1 / ${cardRatio}` }}
         >

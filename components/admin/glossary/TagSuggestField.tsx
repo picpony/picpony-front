@@ -1,18 +1,16 @@
 'use client';
 
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { Input } from '@/components/Input';
 import Popover, { estimateMenuHeight, suggestionRow } from '@/components/Popover';
 import { SKIP, useResource } from '@/lib/resource';
 import { tagCategoryDot } from '@/lib/tagCategories';
-import { useCombobox } from '@/lib/useCombobox';
+import { useCombobox, useSuggestionQuery } from '@/lib/useCombobox';
 import { formatCount } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { derpiTagSearch } from './resources';
 import type { DerpiTagRow } from './model';
 
-/** Long enough that a tag typed at speed asks Derpibooru once (R9-031). */
-export const SUGGEST_DEBOUNCE_MS = 300;
 const MIN_QUERY = 2;
 
 /** One line — the tag's own name — so the row keeps the dense density step. */
@@ -42,10 +40,8 @@ export default function TagSuggestField({
   label?: string;
 }) {
   const anchorRef = useRef<HTMLDivElement>(null);
-  const [query, setQuery] = useState('');
+  const { keyword: query, lookup, cancel } = useSuggestionQuery();
   const [open, setOpen] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
 
   const read = useResource(derpiTagSearch, query ? { query } : SKIP, {
     keepPrevious: 'glossary-suggest',
@@ -53,14 +49,9 @@ export default function TagSuggestField({
   const options = query ? (read.data ?? []) : [];
 
   const lookUp = (text: string) => {
-    clearTimeout(timer.current);
     const term = text.trim();
-    if (term.length < MIN_QUERY) {
-      setQuery('');
-      return;
-    }
-    setOpen(true);
-    timer.current = setTimeout(() => setQuery(term), SUGGEST_DEBOUNCE_MS);
+    lookup(term.length >= MIN_QUERY ? term : '');
+    if (term.length >= MIN_QUERY) setOpen(true);
   };
 
   const box = useCombobox({
@@ -68,10 +59,10 @@ export default function TagSuggestField({
     open,
     onOpenChange: setOpen,
     onSelect: (tag) => {
-      clearTimeout(timer.current);
-      setQuery('');
+      lookup('');
       onPick(tag);
     },
+    onCompositionStart: cancel,
     onCompositionEnd: (committed) => lookUp(committed),
     resetKey: query,
   });

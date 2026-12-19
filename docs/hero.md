@@ -40,6 +40,8 @@ The lease survives Stage removal and visual handoff, without holding detail data
 
 Scalar tracks use two keyframes plus `linear()` where supported, falling back to sampled keyframes on Chrome 109 and Safari 16.4; arc and container tracks keep their samples. Flight clip and window tracks animate `transform` and `opacity` only, keeping `.image-detail-clip` square during flight: forward flights hold `.image-hero-flyer-clip` at the detail's circular radius, while return flights run at most one mid-flight switch toward the card's scaled radius (circular when aspects match, elliptical via `formatHeroClipRadius` for cropped cards), cleared on interruption or teardown. Start shared tracks with the flyer; see [Motion system](motion-system.md#browser-compatibility).
 
+The canvas scales around the thumbnail’s crop anchor. Tall still cards mark `data-image-hero-crop="top"` to match `object-top`; other cards and the featured banner stay centred. Use the same scale for sampled tracks and directly applied poses so the pixels and the clip land together.
+
 Read initial offsets and dimensions before inserting flight DOM and pass `HeroMotionOptions.preread`. Later rebuilds read current geometry. Sample each rectangle arc once through `sampleHeroRectArc` and reuse it across bow solving.
 
 ## Closing and pull
@@ -162,6 +164,7 @@ Useful scenarios:
 - Rapid reopen/reversal, pull-follow, pull-retreat, pull-frame and pull-loading.
 - `detail-content`, `detail-content-reduced` and `detail-content-off` hold the record through handoff, verify fixed controls and the regular tag heading, then fill optional sections and multiple tag rows. Assert retained nodes, stationary media/actions and the correct layout interpolation for each tier. `detail-content-empty` verifies that absent optional sections never appear.
 - `landing-content-resize` repeatedly changes content below the media during flight. The final flyer must still match the resting media box within half a pixel.
+- `tall-landing` checks a synthetic 17:40 still on mobile and desktop. Match both the outer card rectangle and the top of the canvas to within 0.5 CSS px.
 - `repeat-open` covers prepared and unprepared launches of the same card; `return-surface` samples surface opacity, stationary content and header geometry through the return. `pull-reopen` verifies the resting landing slot after reversing a dismissal.
 - `return-scroll-surface`, `return-scroll-fallback` and `return-scroll-reopen` keep a return unfinished while scrolling. The window and flyer must move together, content must stay stationary, and reopening must preserve the scrolled pose with or without `ScrollTimeline`.
 - The `same-image-*` cases alternate eight or nine directions before either leg settles, using the Back button, Escape and browser Back from both opening and closing. Fast variants run sixteen turns near the first presented frame. Cover both final directions; assert one flyer and history token, then the exact original gallery history entry.

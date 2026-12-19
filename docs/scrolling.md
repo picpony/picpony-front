@@ -113,7 +113,7 @@ Do not allow open `?url=` proxy hosts in Next's optimizer. `next.config.ts` rest
 
 Idle cards show a single direct `thumb*.gif` poster and a play badge. A missing or failed poster leaves the badge; it must not trigger a video request, an image retry ladder or a metadata probe.
 
-A fine pointer must move over a card and stay for 350 ms without scrolling before `ImageCardVideo` mounts a muted player. Use the supported direct format once per hover. Keep the poster until playback starts. Leaving, losing visibility, reduced motion, Save-Data or a failed preview stops playback and releases the source. A fresh hover may try again.
+A fine pointer must move over a card and stay for 180 ms without scrolling before `ImageCardVideo` mounts a muted player. Use the supported direct format once per hover. Keep the poster until playback starts. Leaving, losing visibility, reduced motion, Save-Data or a failed preview stops playback and releases the source. A fresh hover may try again.
 
 Card and banner previews bypass the Worker even when a small rendition aliases a full file. Detail playback has a separate budget: a Worker failure tries the same file directly before a codec fallback.
 

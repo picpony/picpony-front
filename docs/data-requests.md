@@ -85,12 +85,14 @@ When site status enables semantic search and the user's `semanticSearch` prefere
 
 Timeout/unavailable results fall back to the typed query with an explanation. Model-result feedback is offered only when the model produced the tags and uses the sign-in captcha flow. The pending/result row's geometry belongs to [Primitives](design/primitives.md#search-toolbar).
 
+Tag suggestions wait for a 240 ms typing pause. Beginning an IME composition cancels any pending lookup; only committed text schedules a new one. Forum list searches wait 350 ms, while submit and clear are immediate.
+
 ## Prefetch and scheduling
 
 Speculation may move a read earlier; it must not add unused reads.
 
 - Gallery cards defer detail reads to [selection](hero.md#opening). An intentional [video preview](scrolling.md#video-cards) does not prefetch the detail. History and profile image-comment links fetch the record on activation, not on hover or focus.
-- Navigation and paging use `useIntentPrefetch`: hover or focus for 250 ms, mouse/pen press immediately, touch after the 100 ms tap timeout. Cancel on leave or scroll intent.
+- Navigation and paging use `useIntentPrefetch`: hover for 200 ms, keyboard focus for 250 ms, mouse/pen press immediately, touch after 100 ms. Cancel on leave, pointer cancellation or scroll intent.
 - Keep route-to-read mapping in `prefetchRoute`. On `/`, the drawer’s gallery control resumes the mounted view and page; do not prefetch the first feed page or its featured image for a local tab change.
 - Forum detail data warms on press only. Hover/focus and its pager must not count views.
 - Container-transform destinations may warm their complete route payload through `prefetchRoutePayload`; their server render does not read the record.

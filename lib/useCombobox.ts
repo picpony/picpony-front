@@ -2,6 +2,7 @@
 
 import {
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -11,6 +12,22 @@ import {
   type MouseEvent,
 } from 'react';
 import { popoverScrollerOf, revealRow } from '@/lib/overlay';
+
+const SUGGESTION_PAUSE_MS = 240;
+
+/** Keep a single pending tag lookup. Clearing the field, picking or starting an IME cancels it. */
+export function useSuggestionQuery() {
+  const [keyword, setKeyword] = useState('');
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const cancel = useCallback(() => clearTimeout(timer.current), []);
+  useEffect(() => cancel, [cancel]);
+  const lookup = (next: string) => {
+    cancel();
+    if (!next) setKeyword('');
+    else timer.current = setTimeout(() => setKeyword(next), SUGGESTION_PAUSE_MS);
+  };
+  return { keyword, lookup, cancel };
+}
 
 /**
  * One combobox contract — WAI-ARIA 1.2's editable combobox with a listbox popup
@@ -84,6 +101,7 @@ export interface ComboboxConfig<T> {
   onSelect: (option: T, index: number) => void;
   /** Enter with no active option. Omit to let the key reach the form (a search submits). */
   onEnterWithoutActive?: () => void;
+  onCompositionStart?: () => void;
   /** The text an IME committed — run the lookup the composition skipped. */
   onCompositionEnd?: (value: string) => void;
   isOptionDisabled?: (option: T, index: number) => boolean;
@@ -136,6 +154,7 @@ export function useCombobox<T>({
   open,
   onOpenChange,
   onSelect,
+  onCompositionStart,
   onEnterWithoutActive,
   onCompositionEnd,
   isOptionDisabled,
@@ -272,6 +291,7 @@ export function useCombobox<T>({
       onKeyDown,
       onCompositionStart: () => {
         composing.current = true;
+        onCompositionStart?.();
       },
       onCompositionEnd: (event) => {
         composing.current = false;

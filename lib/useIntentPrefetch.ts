@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef } from 'react';
 import { isScrollLikelyActive } from '@/lib/hero/input';
 
 // Reserve speculative reads for a deliberate pause on navigation and paging controls.
-const DWELL_MS = 250;
+const HOVER_MS = 200;
+const FOCUS_MS = 250;
 // A touch may become a pan; pointercancel drops the scheduled read.
 const TOUCH_INTENT_DELAY_MS = 100;
 
@@ -65,13 +66,17 @@ export function useIntentPrefetch(
   );
 
   return {
-    onPointerEnter: () => schedule(DWELL_MS),
+    onPointerEnter: () => schedule(HOVER_MS),
     onPointerLeave: cancel,
-    onFocus: () => schedule(DWELL_MS),
+    onFocus: () => schedule(FOCUS_MS),
     onBlur: cancel,
     onPointerDown: (event) => {
-      if (event?.pointerType === 'touch') schedule(TOUCH_INTENT_DELAY_MS);
-      else now();
+      if (event?.pointerType === 'touch') {
+        // Touch may dispatch pointerenter before pointerdown. Replace its hover timer.
+        window.clearTimeout(timer.current);
+        timer.current = 0;
+        schedule(TOUCH_INTENT_DELAY_MS);
+      } else now();
     },
     onPointerCancel: cancel,
   };

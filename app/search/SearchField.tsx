@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { MdClose, MdDeleteSweep, MdHistory, MdSearch, MdWarningAmber } from 'react-icons/md';
 import Button from '@/components/Button';
 import IconButton from '@/components/IconButton';
@@ -14,7 +14,7 @@ import { SKIP, useResource } from '@/lib/resource';
 import { tagSuggestions } from '@/lib/resources';
 import { hasCjk } from '@/lib/searchQuery';
 import { tagCategory, tagCategoryDot } from '@/lib/tagCategories';
-import { useCombobox } from '@/lib/useCombobox';
+import { useCombobox, useSuggestionQuery } from '@/lib/useCombobox';
 import { cn } from '@/lib/utils';
 import { clearSearchHistory, readSearchHistory } from './searchHistory';
 
@@ -46,9 +46,6 @@ function keywordAt(value: string, caret: number): string {
     .trim();
   return tag.length >= 2 || hasCjk(tag) ? tag : '';
 }
-
-/** Long enough that a word typed at speed asks once, short enough to feel immediate. */
-const LOOKUP_DEBOUNCE_MS = 300;
 
 /**
  * The search bar's own suggestion row — 56dp, 8dp inside the 28dp view, a 20dp corner, and
@@ -95,10 +92,8 @@ export default function SearchField({
   const ownRef = useRef<HTMLInputElement>(null);
   const inputRef = externalRef ?? ownRef;
   const [listOpen, setListOpen] = useState(false);
-  const [keyword, setKeyword] = useState('');
+  const { keyword, lookup, cancel } = useSuggestionQuery();
   const [recents, setRecents] = useState<string[]>([]);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
 
   const read = useResource(tagSuggestions, keyword ? { keyword } : SKIP, {
     keepPrevious: 'search-field',
@@ -122,19 +117,10 @@ export default function SearchField({
 
   /** Schedule the lookup for the term at `caret`; a term too short to ask about closes the list. */
   const lookUp = (text: string, caret: number) => {
-    clearTimeout(timer.current);
-    if (text.trim() === '') {
-      setKeyword('');
-      openRecents();
-      return;
-    }
     const next = keywordAt(text, caret);
-    if (!next) {
-      setKeyword('');
-      return;
-    }
-    setListOpen(true);
-    timer.current = setTimeout(() => setKeyword(next), LOOKUP_DEBOUNCE_MS);
+    lookup(next);
+    if (text.trim() === '') openRecents();
+    else if (next) setListOpen(true);
   };
 
   const insertTag = (tag: TagSuggestion) => {
@@ -147,7 +133,7 @@ export default function SearchField({
     const inserted = `${term.prefix}${tag.en}${after.trim() === '' ? ', ' : ''}`;
     const next = `${before}${inserted}${after.trim() === '' ? '' : after}`;
     onValueChange(next);
-    setKeyword('');
+    lookup('');
     const position = before.length + inserted.length;
     requestAnimationFrame(() => {
       const field = inputRef.current;
@@ -158,9 +144,9 @@ export default function SearchField({
   };
 
   const pick = (option: FieldOption) => {
-    clearTimeout(timer.current);
+    cancel();
     if (option.kind === 'recent') {
-      setKeyword('');
+      lookup('');
       onRecentPick(option.query);
     } else if (option.kind === 'clear-recent') {
       clearSearchHistory();
@@ -178,6 +164,7 @@ export default function SearchField({
       setListOpen(open);
     },
     onSelect: pick,
+    onCompositionStart: cancel,
     onCompositionEnd: (committed) => lookUp(committed, inputRef.current?.selectionStart ?? committed.length),
     resetKey: empty ? '' : keyword,
   });
@@ -203,23 +190,20 @@ export default function SearchField({
       event.keyCode !== 229
     ) {
       event.preventDefault();
-      clearTimeout(timer.current);
-      setKeyword('');
+      lookup('');
       onValueChange('');
     }
   };
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    clearTimeout(timer.current);
-    setKeyword('');
+    lookup('');
     setListOpen(false);
     onSubmit(value);
   };
 
   const clear = () => {
-    clearTimeout(timer.current);
-    setKeyword('');
+    lookup('');
     onValueChange('');
     openRecents();
     inputRef.current?.focus();

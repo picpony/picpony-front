@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { MdClose, MdNotificationAdd, MdSearch } from 'react-icons/md';
 import Button from '@/components/Button';
 import IconButton from '@/components/IconButton';
@@ -15,7 +15,7 @@ import { SKIP, useResource } from '@/lib/resource';
 import { tagSuggestions } from '@/lib/resources';
 import { hasCjk } from '@/lib/searchQuery';
 import { tagCategory, tagCategoryDot } from '@/lib/tagCategories';
-import { useCombobox } from '@/lib/useCombobox';
+import { useCombobox, useSuggestionQuery } from '@/lib/useCombobox';
 import { cn } from '@/lib/utils';
 import { subscribeMessage, subscribeToTag } from './actions';
 
@@ -24,8 +24,6 @@ function keywordOf(text: string): string {
   const tag = text.replace(/["()[\]{}*]/g, '').trim();
   return tag.length >= 2 || hasCjk(tag) ? tag : '';
 }
-
-const LOOKUP_DEBOUNCE_MS = 300;
 
 /**
  * The field is a 56dp search bar (`Input size="lg"`), the app's other one beside /search's,
@@ -58,11 +56,9 @@ export default function SubscribeField({
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState('');
-  const [keyword, setKeyword] = useState('');
+  const { keyword, lookup, cancel } = useSuggestionQuery();
   const [listOpen, setListOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
 
   const read = useResource(tagSuggestions, keyword ? { keyword } : SKIP, {
     keepPrevious: 'subscribe-field',
@@ -70,21 +66,15 @@ export default function SubscribeField({
   const options = useMemo<TagSuggestion[]>(() => (keyword ? (read.data ?? []) : []), [keyword, read.data]);
 
   const lookUp = (text: string) => {
-    clearTimeout(timer.current);
     const next = keywordOf(text);
-    if (!next) {
-      setKeyword('');
-      return;
-    }
-    setListOpen(true);
-    timer.current = setTimeout(() => setKeyword(next), LOOKUP_DEBOUNCE_MS);
+    lookup(next);
+    if (next) setListOpen(true);
   };
 
   const submit = async (tag: string) => {
     const text = tag.trim();
     if (!text || busy) return;
-    clearTimeout(timer.current);
-    setKeyword('');
+    lookup('');
     setListOpen(false);
     setBusy(true);
     /* The list under this field shows the new row: it waits briefly for the tag's Chinese name,
@@ -110,6 +100,7 @@ export default function SubscribeField({
       setValue(option.en);
       void submit(option.en);
     },
+    onCompositionStart: cancel,
     onCompositionEnd: (committed) => lookUp(committed),
     resetKey: keyword,
   });
@@ -156,8 +147,7 @@ export default function SubscribeField({
                   icon={<MdClose />}
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => {
-                    clearTimeout(timer.current);
-                    setKeyword('');
+                    lookup('');
                     setValue('');
                     inputRef.current?.focus();
                   }}

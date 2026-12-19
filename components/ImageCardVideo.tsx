@@ -10,7 +10,7 @@ import { derpiMp4Url, supportsWebmVideo } from '@/lib/videoFormat';
 import FadeInImage from './FadeInImage';
 
 // A sweep across the grid or content scrolling beneath a stationary pointer isn't a preview.
-const PREVIEW_DWELL_MS = 350;
+const PREVIEW_DWELL_MS = 180;
 
 interface VideoCardProps {
   src: string;

@@ -967,6 +967,7 @@ LANDING = """() => { window.__landing = []; window.__landingOn = true; window.__
     window.__landing.push({ at:performance.now(), time:a?.currentTime, duration:a?.effect.getTiming().duration,
       state: document.documentElement.dataset.imageHeroState,
       flyer: rect(document.querySelector('.image-hero-flyer')),
+      canvas: rect(document.querySelector('.image-hero-flyer-image')),
       routed: rect(document.querySelector('[data-image-hero-surface-id] [data-image-hero-role="detail"]')),
       target: rect(document.querySelector('[data-image-hero-stage-target]')) }); };
   const tick = () => {
@@ -1226,7 +1227,47 @@ def landing(page, label, resize_tail=False):
     card = card_rect(page, 3000)
     assert closing, 'The close did not fly'
     assert within(closing[-1]['flyer'], card), f"Returned onto {closing[-1]['flyer']} vs card {card}"
-    return {'gutter': gutter, 'openFrames': len(opening), 'closeFrames': len(closing)}
+    canvas = closing[-1]['canvas']
+    assert canvas, 'The last flyer frame lost its image'
+    top = source.locator('img').evaluate('img => getComputedStyle(img).objectPosition') == '50% 0%'
+    expected = card[1] if top else card[1] + (card[3] - canvas[3]) / 2
+    shift = canvas[1] - expected
+    assert abs(shift) <= 0.5, f'Image vertical shift {shift:.2f}px inside a correctly landed card'
+    return {'gutter': gutter, 'openFrames': len(opening), 'closeFrames': len(closing), 'imageShift': round(shift, 3)}
+
+
+def tall_landing(page, label):
+    """Synthetic 17:40 still: a correct outer rectangle can hide a centred instead of top-aligned crop."""
+    from io import BytesIO
+    from PIL import Image, ImageDraw
+
+    row = image_record(3000)
+    row.update(width=1700, height=4000, aspect_ratio=0.425)
+    picture = Image.new('RGB', (340, 800), 'steelblue')
+    ImageDraw.Draw(picture).rectangle((0, 0, 340, 30), fill='gold')
+    data = BytesIO()
+    picture.save(data, 'PNG')
+
+    def serve(route):
+        path = unwrap(route.request.url, BASE).path
+        if path.endswith('/search/images'):
+            GalleryFixtures.json(route, {'total': 1, 'images': [row]})
+        elif path.endswith('/images/3000'):
+            GalleryFixtures.json(route, {'image': row})
+        elif '/3000/' in path and route.request.resource_type == 'image':
+            route.fulfill(content_type='image/png', body=data.getvalue())
+        else:
+            route.fallback()
+
+    tab = page.context.new_page()
+    try:
+        tab.route('**/*', serve)
+        tab.goto(BASE + '/user/1', wait_until='networkidle')
+        card = tab.locator('[data-tab-pane-active] ' + THUMB + '[data-image-hero-id="3000"]')
+        expect(card.locator('img')).to_have_css('object-position', '50% 0%')
+        return landing(tab, label)
+    finally:
+        tab.close()
 
 
 def reload_collapse(page, label):
@@ -3044,6 +3085,7 @@ def run(browser, name, width, only=None):
         cases += [(f'loading-escape-scroll-{delay}', lambda label,delay=delay:
                    loading_escape_scroll(page,fixtures,label,delay)) for delay in [40,170,260,450]]
         cases += [('landing', lambda label: landing(page,label)),
+                  ('tall-landing', lambda label: tall_landing(page,label)),
                   ('landing-content-resize', lambda label: landing(page,label,True)),
                   ('prev-next', lambda label: prev_next(page,label)),
                   ('step-back', lambda label: step_back(page,label)),
@@ -3133,7 +3175,7 @@ def main():
                     run(browser, *profile)
             # The wide desktop: four columns and a centred well, where both legs have the longest reach.
             if not REQUESTED_PROFILES or 'wide' in REQUESTED_PROFILES:
-                run(browser, 'wide', 1920, only={'landing', 'landing-content-resize', 'step-back', 'lightbox-back', 'lightbox-depth'})
+                run(browser, 'wide', 1920, only={'landing', 'tall-landing', 'landing-content-resize', 'step-back', 'lightbox-back', 'lightbox-depth'})
     for missing in sorted(REQUESTED_CASES - MATCHED_CASES):
         FAILURES.append({'case': missing, 'error': 'Unknown hero test case'})
     for missing in sorted(REQUESTED_PROFILES - {'desktop', 'mobile', 'wide'}):

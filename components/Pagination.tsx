@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, type FocusEvent, type PointerEvent } from 'react';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import { MdRefresh, CHEVRON_LEFT, CHEVRON_RIGHT, FIRST_PAGE, LAST_PAGE } from '@/components/icons/common';
 import { StepGlyph, type StepGlyphHandle } from '@/components/icons/StepGlyph';
@@ -74,40 +74,29 @@ export default function Pagination({
   const canPrev = currentPage > 1;
   const canNext = known ? currentPage < totalPages : Boolean(hasMore);
 
-  /**
-   * Whichever page the pointer or the keyboard is resting on, through the same
-   * intent ladder every link in the app uses — 70ms for a hover, 120ms for focus,
-   * immediate on press.
-   *
-   * **On intent only, never on idle**, and that is a decision: warming the next
-   * page on settle is a request for a page that may never be looked at, and the
-   * rule is that speculation may move a request *earlier*, never add one (asserted
-   * by `npm run net:audit`). The head start survives on hover and (on touch,
-   * 100ms+ before click) on `onPointerDown`; the unasked-for request does not.
-   */
-  const warmRef = useRef<((page: number) => void) | undefined>(undefined);
-  useEffect(() => {
-    warmRef.current = onPrefetchPage;
-  }, [onPrefetchPage]);
-  const [intentPage, setIntentPage] = useState<number | null>(null);
-  const intent = useIntentPrefetch(
-    useCallback(() => {
-      if (intentPage !== null) warmRef.current?.(intentPage);
-    }, [intentPage]),
-  );
-  const pageIntent = (page: number) => ({
-    onPointerEnter: () => {
-      setIntentPage(page);
+  // Keep the intended page synchronous: a press can arrive before a hover render commits.
+  const intentPage = useRef(currentPage);
+  const intent = useIntentPrefetch(() => {
+    const page = intentPage.current;
+    if (disabled || page === currentPage || page < 1 || (known && page > totalPages)) return;
+    onPrefetchPage?.(page);
+  });
+  const pageIntent = {
+    ...intent,
+    onPointerEnter: (event: PointerEvent<HTMLButtonElement>) => {
+      if (event.pointerType === 'touch') return;
+      intentPage.current = Number(event.currentTarget.value);
       intent.onPointerEnter();
     },
-    onPointerLeave: intent.onPointerLeave,
-    onFocus: () => {
-      setIntentPage(page);
+    onFocus: (event: FocusEvent<HTMLButtonElement>) => {
+      intentPage.current = Number(event.currentTarget.value);
       intent.onFocus();
     },
-    onBlur: intent.onBlur,
-    onPointerDown: intent.onPointerDown,
-  });
+    onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+      intentPage.current = Number(event.currentTarget.value);
+      intent.onPointerDown(event);
+    },
+  };
 
   const go = (page: number) => {
     if (disabled) return;
@@ -205,7 +194,8 @@ export default function Pagination({
           previousGlyph.current?.strike();
           go(currentPage - 1);
         }}
-        {...pageIntent(currentPage - 1)}
+        value={currentPage - 1}
+        {...pageIntent}
         disabled={!canPrev || disabled}
         aria-label="上一页"
         data-ripple
@@ -230,7 +220,8 @@ export default function Pagination({
               key={page}
               type="button"
               onClick={() => go(page)}
-              {...pageIntent(page)}
+              value={page}
+              {...pageIntent}
               disabled={disabled}
               aria-label={`第 ${page} 页`}
               aria-current={active ? 'page' : undefined}
@@ -275,7 +266,8 @@ export default function Pagination({
           nextGlyph.current?.strike();
           go(currentPage + 1);
         }}
-        {...pageIntent(currentPage + 1)}
+        value={currentPage + 1}
+        {...pageIntent}
         disabled={!canNext || disabled}
         aria-label="下一页"
         data-ripple

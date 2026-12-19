@@ -24,11 +24,11 @@ const OFFSET = 4;
 /** Keep the bubble this far from the viewport edge. */
 const VIEWPORT_PADDING = 8;
 /**
- * How long a pointer must rest before the bubble appears. Material's own figure.
+ * Let a deliberate hover reveal the label without waiting for a touch-length press.
  * Without a delay a tooltip fires on every pointer that crosses a toolbar, which
  * is how a helpful label becomes a flicker.
  */
-const HOVER_DELAY_MS = 500;
+const HOVER_DELAY_MS = 350;
 /**
  * How long the bubble waits after the pointer leaves the control before it goes — the
  * time to cross the 4dp gap onto the bubble itself, which WCAG 1.4.13 requires be

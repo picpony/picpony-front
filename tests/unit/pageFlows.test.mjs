@@ -52,6 +52,55 @@ test('searchState validates page numbers, sort fields, ranking queries, and sear
   assert.equal(encoded.searchParams.get('page'), '3');
 });
 
+test('paging distinguishes a passing pointer, focus, a cancelled touch and a deliberate press', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ui = harness();
+  const warmed = [];
+  let scrolling = false;
+  const intent = load(
+    'lib/useIntentPrefetch.ts',
+    { ...ui.dependencies, '@/lib/hero/input': { isScrollLikelyActive: () => scrolling } },
+    { window: { setTimeout, clearTimeout } },
+  );
+  const { default: Pagination } = load('components/Pagination.tsx', {
+    ...ui.dependencies,
+    '@/lib/useIntentPrefetch': intent,
+    '@/lib/utils': { clamp: (n, min, max) => Math.min(max, Math.max(min, n)), cn: () => '' },
+    '@/lib/icons': { ICON: {} },
+  });
+  const tree = ui.render(() => Pagination({ currentPage: 2, totalPages: 4, onPrefetchPage: (n) => warmed.push(n) }));
+  const button = (page) => find(tree, (node) => node.props?.['aria-label'] === `第 ${page} 页`).props;
+  const event = (page, pointerType = 'mouse') => ({
+    pointerType,
+    currentTarget: { value: String(button(page).value) },
+  });
+  button(1).onPointerEnter(event(1));
+  t.mock.timers.tick(199);
+  button(1).onPointerLeave();
+  button(3).onPointerDown(event(3, 'touch'));
+  t.mock.timers.tick(99);
+  button(3).onPointerCancel();
+  button(4).onFocus(event(4));
+  t.mock.timers.tick(249);
+  button(4).onBlur();
+  button(2).onPointerEnter(event(2));
+  t.mock.timers.tick(250);
+  button(3).onPointerEnter(event(3));
+  scrolling = true;
+  t.mock.timers.tick(250);
+  assert.deepEqual(warmed, []);
+  scrolling = false;
+  button(3).onPointerEnter(event(3));
+  t.mock.timers.tick(200);
+  button(3).onPointerLeave();
+  button(1).onFocus(event(1));
+  t.mock.timers.tick(250);
+  button(1).onBlur();
+  button(4).onPointerDown(event(4));
+  assert.deepEqual(warmed, [3, 1, 4]);
+  ui.dispose();
+});
+
 test('queueSettingsUpdate serializes writes per account and recovers after failure', async () => {
   const { queueSettingsUpdate } = load('lib/settingsUpdates.ts');
   const first = deferred();
@@ -570,6 +619,7 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   assert.equal(JSON.stringify(keyword()), JSON.stringify({ keyword: 'pony' }));
   const popover = () => byType(fieldHooks.render(Field), '@/components/Popover:default');
   assert.equal(popover().props.open, true, 'the list opens on the answer');
+  input().props.onChange({ target: { value: 'pony, blue', selectionStart: 10 } });
   input().props.onCompositionStart();
   input().props.onChange({ target: { value: 'pony, b', selectionStart: 7 } });
   input().props.onChange({ target: { value: 'pony, bi', selectionStart: 8 } });

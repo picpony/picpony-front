@@ -50,7 +50,7 @@ const CATEGORY_FILTERS: { value: ForumCategoryFilter; label: string }[] = [
 ];
 
 /** How long typing rests before the search runs. An IME's composition never searches. */
-const SEARCH_DEBOUNCE_MS = 450;
+const SEARCH_DEBOUNCE_MS = 350;
 
 /**
  * The home route's 论坛 destination: its header, the search, category and order controls, and

@@ -1,15 +1,6 @@
 'use client';
 
-import {
-  forwardRef,
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type ReactNode,
-} from 'react';
+import { forwardRef, useImperativeHandle, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { MdAdd, MdSearch } from 'react-icons/md';
 import IconButton from '@/components/IconButton';
 import { Input } from '@/components/Input';
@@ -21,11 +12,8 @@ import { SKIP, useResource } from '@/lib/resource';
 import { tagSuggestions } from '@/lib/resources';
 import { tagCategory, tagCategoryDot } from '@/lib/tagCategories';
 import { lookupTerm, splitTags } from '@/lib/tagInput';
-import { useCombobox } from '@/lib/useCombobox';
+import { useCombobox, useSuggestionQuery } from '@/lib/useCombobox';
 import { cn } from '@/lib/utils';
-
-/** Long enough that a word typed at speed asks once, short enough to feel immediate. */
-const LOOKUP_DEBOUNCE_MS = 300;
 
 /** The ordinary autocomplete row, at 56dp: each one is a name over its English tag. */
 const ROW = suggestionRow({ variant: 'menu', lines: 2 });
@@ -80,11 +68,9 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
-  const [keyword, setKeyword] = useState('');
+  const { keyword, lookup, cancel } = useSuggestionQuery();
   const [listOpen, setListOpen] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
 
   useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }), []);
 
@@ -97,20 +83,14 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
   );
 
   const lookUp = (value: string) => {
-    clearTimeout(timer.current);
     const term = lookupTerm(value);
-    if (!term) {
-      setKeyword('');
-      return;
-    }
-    setListOpen(true);
-    timer.current = setTimeout(() => setKeyword(term), LOOKUP_DEBOUNCE_MS);
+    lookup(term);
+    if (term) setListOpen(true);
   };
 
   const reset = () => {
-    clearTimeout(timer.current);
     setText('');
-    setKeyword('');
+    lookup('');
     setListOpen(false);
   };
 
@@ -143,6 +123,7 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
       setHint(null);
     },
     onEnterWithoutActive: addTyped,
+    onCompositionStart: cancel,
     onCompositionEnd: (committed) => lookUp(committed),
     resetKey: keyword,
   });

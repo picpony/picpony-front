@@ -304,7 +304,7 @@ DataTable owns its subgrid presence. It shares one column grid, switches to labe
 
 ## Tooltips and action feedback
 
-IconButton derives its tooltip from its accessible label; other elements use `useTooltip`. Keep one bubble, hoverable under a pointer, and preserve the touch long-press cancellation/click-suppression rules. Links retain their native long-press menu.
+IconButton derives its tooltip from its accessible label; other elements use `useTooltip`. Show on a 350 ms hover or a 500 ms touch hold. Keep one bubble, hoverable under a pointer, and preserve touch cancellation and click suppression. Links retain their native long-press menu.
 
 The first portal appearance uses `@starting-style` (falling back to a pre-paint closed pose when `CSSStartingStyleRule` is absent; see [Browser compatibility](../motion-system.md#browser-compatibility)); later transitions reverse from the current pose. Native `title` is only a supplementary hint on text already shown, such as a truncated name.
 
