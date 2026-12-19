@@ -110,6 +110,34 @@ test('concurrent calls, retry and a new runner after reload dispatch a confirmed
   assert.equal(f.counts.claim, 1);
 });
 
+test('a stop before dispatch keeps a write retryable, while a completed dispatch still records its result', async () => {
+  const f = fixture();
+  let stopped = false;
+  f.deps.assertDispatchable = () => {
+    if (stopped) throw new DOMException('Stopped', 'AbortError');
+  };
+  const claim = f.deps.claim;
+  f.deps.claim = async () => {
+    stopped = true;
+    return claim();
+  };
+  await assert.rejects(f.runner.run(action(), T(10), true), { name: 'AbortError' });
+  assert.equal(f.counts.dispatch, 0);
+  assert.ok(!f.journal.get(T(10), 'call-1'), 'no started intent before dispatch');
+  f.deps.claim = claim;
+  const dispatch = f.deps.dispatch;
+  f.deps.dispatch = async () => {
+    stopped = true;
+    return dispatch();
+  };
+  stopped = false;
+  const result = await f.runner.run(action(), T(10), true);
+  assert.equal(result.ok, true);
+  assert.equal(f.journal.get(T(10), 'call-1').receipt.ok, true);
+  await f.runner.run(action(), T(10), true);
+  assert.equal(f.counts.dispatch, 1);
+});
+
 test('ambiguous write leaves a durable intent and a pending claim never replays it after reload', async () => {
   const f = fixture();
   f.deps.dispatch = async () => {
@@ -1415,6 +1443,7 @@ test('session handles native turns, confirmed interact_page, confirmed server wr
   try {
     session2.setActive(true);
     await session2.restore();
+    assert.equal(session2.getSnapshot().task?.pending_id, pendingId2, 'restore hydrates the card directly');
     await session2.resume();
     assert.equal(session2.getSnapshot().task?.pending_id, pendingId2);
     await session2.decide('confirm');
@@ -1595,6 +1624,7 @@ test('session handles native turns, confirmed interact_page, confirmed server wr
   const callId5 = T(502);
   const claimStarted = deferred();
   const claimGate = deferred();
+  let receiptAttempts = 0;
   let sseOpens = 0;
 
   env.setFetch(async (input, init = {}) => {
@@ -1671,6 +1701,7 @@ test('session handles native turns, confirmed interact_page, confirmed server wr
       return Response.json({ success: true, request: { observe: true } });
     }
     if (pathname === '/api/v1/me/assistant/receipts') {
+      receiptAttempts += 1;
       return Response.json(
         { error: { code: 'TURN_NOT_RUNNING', message: '该对话轮次已结束或已取消，不再接收回执' } },
         { status: 409 },
@@ -1706,6 +1737,7 @@ test('session handles native turns, confirmed interact_page, confirmed server wr
     claimGate.resolve();
     await Promise.all([cancelPromise, sendPromise]);
     const final = session5.getSnapshot();
+    assert.equal(receiptAttempts, 0, 'a late claim cannot dispatch or submit a receipt after stop');
     assert.equal(sseOpens, opensBeforeCancel, 'cancel during runActions must not reopen SSE');
     assert.equal(final.streamingActive, false);
     assert.equal(final.task, null);
@@ -1886,6 +1918,176 @@ test('SSE parser handles compacting events and optional sync.compacting snapshot
     { type: 'sync', compacting: null },
     { type: 'sync' },
   ]);
+});
+
+/** Follow a real restored session with controllable SSE frames and turn projections. */
+async function restoredTurn(t, readTurn, calls = [], state = 'running') {
+  const { writeUserInfo } = await import('@/lib/hooks.ts');
+  const { createAssistantSession } = await import('@/lib/assistant/session.ts');
+  writeUserInfo({ token: 'tok-restore', csrfToken: 'csrf-restore' });
+  const cid = T(810);
+  const task = T(811);
+  const streams = [];
+  const writes = [];
+  let polls = 0;
+  const quota = { enabled: true, user_enabled: true };
+  env.setFetch(async (input, init = {}) => {
+    const path = new URL(typeof input === 'string' ? input : input.url, 'http://localhost').pathname;
+    if ((init.method ?? 'GET') !== 'GET') writes.push(path);
+    if (path.endsWith('/runtime')) return Response.json({ model_configured: true, quota });
+    if (path.endsWith('/quota')) return Response.json(quota);
+    if (path.endsWith('/conversations')) {
+      return Response.json({ conversations: [{ id: cid, client_key: 'account-cloud-v1', revision: 1 }] });
+    }
+    if (path.endsWith(`/${cid}/messages`)) {
+      return Response.json({
+        conversation: { id: cid, revision: 1 },
+        active_turns: [{ id: task, state }],
+        client_calls: calls,
+      });
+    }
+    if (path.endsWith(`/${task}/events`)) {
+      const stream = new ReadableStream({
+        start(controller) {
+          streams.push({
+            signal: init.signal,
+            emit(...events) {
+              const data = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
+              controller.enqueue(new TextEncoder().encode(data));
+            },
+            close: () => controller.close(),
+          });
+        },
+      });
+      return new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (path.endsWith(`/turns/${task}`)) {
+      const projection = await readTurn(++polls);
+      return Response.json({ id: task, conversation_revision: 2, ...projection });
+    }
+    throw new Error(`Unexpected restored task request: ${path}`);
+  });
+  const session = createAssistantSession('tok-restore', '811', { active: () => true, navigate: async () => {} });
+  t.after(() => session.dispose());
+  session.setActive(true);
+  await session.restore();
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  await tick();
+  return { session, streams, writes, tick, polls: () => polls };
+}
+
+test('restored turn catches a pause during a stale poll, presents one card and ignores late events', async (t) => {
+  const first = deferred();
+  const pending = { id: T(812), operation: 'claim_task_reward', arguments: { task: 'login' } };
+  const { session, streams, writes, tick, polls } = await restoredTurn(t, (n) =>
+    n === 1 ? first.promise : { state: 'waiting_confirmation', pending_confirmation: pending },
+  );
+  assert.equal(polls(), 1);
+  streams[0].emit({ type: 'paused' }, { type: 'delta', text: '过期内容' });
+  await tick();
+  assert.equal(polls(), 1, 'no parallel GET while the old projection is pending');
+  first.resolve({ state: 'running' });
+  await tick();
+  const snap = session.getSnapshot();
+  assert.equal(snap.task?.pending_id, pending.id);
+  assert.equal(snap.busy, false);
+  assert.equal(snap.streamingActive, false);
+  assert.deepEqual(snap.live, []);
+  assert.equal(polls(), 2);
+  assert.equal(streams.length, 1, 'a pause should not reopen SSE from the stale running projection');
+  assert.deepEqual(writes, []);
+});
+
+test(
+  'a confirmation resolved in another tab releases restore while generation continues',
+  { timeout: 3000 },
+  async (t) => {
+    const { session, streams, polls, writes } = await restoredTurn(
+      t,
+      () => ({ state: 'running' }),
+      [],
+      'waiting_confirmation',
+    );
+    const snap = session.getSnapshot();
+    assert.equal(snap.loading, false);
+    assert.equal(snap.task?.status, 'running');
+    assert.equal(snap.streamingActive, true);
+    assert.equal(streams.length, 1);
+    assert.equal(polls(), 1);
+    assert.deepEqual(writes, []);
+  },
+);
+
+test('restored turn parks issued browser calls for explicit review and never dispatches on refresh', async (t) => {
+  const calls = [{ task_id: T(811), id: T(812), operation: 'get_page_controls', risk: 'read' }];
+  const { session, streams, writes } = await restoredTurn(t, () => ({ state: 'running', client_calls: calls }), calls);
+  assert.equal(session.getSnapshot().task?.id, T(811));
+  assert.equal(session.getSnapshot().busy, false);
+  assert.equal(streams.length, 0);
+  assert.deepEqual(writes, []);
+});
+
+test('restored turn releases SSE once its read retry budget is spent and allows manual review', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { session, streams, polls, tick, writes } = await restoredTurn(t, (n) => {
+    if (n <= 3) throw new TypeError('offline');
+    return { state: 'done', messages: [{ id: T(814), content: '恢复成功' }] };
+  });
+  for (const ms of [900, 1800, 5000]) {
+    t.mock.timers.tick(ms);
+    await tick();
+  }
+  assert.equal(polls(), 3);
+  assert.equal(streams[0].signal.aborted, true);
+  assert.equal(session.getSnapshot().streamingActive, false);
+  assert.equal(session.getSnapshot().busy, false);
+  assert.ok(session.getSnapshot().error);
+  await session.resume();
+  assert.equal(session.getSnapshot().messages.at(-1)?.id, T(814));
+  assert.equal(session.getSnapshot().error, '');
+  assert.deepEqual(writes, []);
+});
+
+test('restored turn reconnects after EOF, replaces stale replay and settles only the persisted answer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let done = false;
+  const { session, streams, tick } = await restoredTurn(t, (n) => {
+    if (n === 1) throw new TypeError('offline');
+    return done ? { state: 'done', messages: [{ id: T(813), content: '已保存' }] } : { state: 'running' };
+  });
+  const tool = { type: 'tool', id: 'c1', name: 'get_page_controls', arguments: {} };
+  streams[0].emit({ type: 'delta', text: '旧内容' }, tool);
+  streams[0].close();
+  await tick();
+  t.mock.timers.tick(1000);
+  await tick();
+  assert.equal(streams.length, 2);
+  streams[1].emit(
+    { type: 'sync' },
+    { type: 'delta', text: '保留' },
+    tool,
+    { ...tool, type: 'tool_result', ok: true },
+    { type: 'thinking', text: '丢弃' },
+    { type: 'delta', text: '丢弃' },
+    { type: 'reset' },
+  );
+  await tick();
+  const snap = session.getSnapshot();
+  assert.equal(snap.streaming, '保留');
+  assert.deepEqual(
+    snap.live.map((block) => block.type),
+    ['text', 'tool'],
+  );
+  assert.equal(snap.tools[0]?.ok, true);
+  done = true;
+  streams[1].emit({ type: 'done', reply: '临时内容' });
+  await tick();
+  const final = session.getSnapshot();
+  assert.equal(final.task, null);
+  assert.equal(final.messages.length, 1);
+  assert.equal(final.messages[0].content, '已保存');
+  assert.deepEqual(final.messages[0].tools, snap.tools);
+  assert.equal(final.error, '');
 });
 
 test('session tracks live compacting attempts, sync reconnect hydration, and clears cleanly on finish/delta', async () => {
@@ -2465,7 +2667,7 @@ test('WYSIWYG context parity: failed, cancelled, rejected, and expired turns set
     sExp.dispose();
   }
 
-  // 4. Racing cancel() + SSE failed -> settleRestoredTurn() deduplicates persisted cancelled message UUID to a single bubble.
+  // 4. A late cancellation response must not settle the same turn again or clear a newer turn.
   const cidRace = T(730);
   const taskRace = T(731);
   const raceMsgId = T(732);
@@ -2503,6 +2705,17 @@ test('WYSIWYG context parity: failed, cancelled, rejected, and expired turns set
         },
       });
       return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (pathname === `/api/v1/me/assistant/conversations/${cidRace}/turns` && method === 'POST') {
+      return Response.json({ id: T(733), state: 'queued', conversation_revision: 3 });
+    }
+    if (pathname.endsWith(`/turns/${T(733)}`)) {
+      return Response.json({
+        id: T(733),
+        state: 'waiting_confirmation',
+        conversation_revision: 4,
+        pending_confirmation: { id: T(734), operation: 'claim_task_reward', arguments: { task: 'login' } },
+      });
     }
     if (pathname === `/api/v1/me/assistant/conversations/${cidRace}/turns/${taskRace}` && method === 'GET') {
       return Response.json({
@@ -2544,24 +2757,27 @@ test('WYSIWYG context parity: failed, cancelled, rejected, and expired turns set
     await raceSseReady.promise;
     const cancelPromise = sRace.cancel();
     await raceCancelStarted.promise;
-    // Server emits SSE `failed` before HTTP cancel response returns, triggering `settleRestoredTurn()`.
+    // The poll can settle the cancelled turn before the POST returns.
     raceSseController.enqueue(new TextEncoder().encode('data: {"type":"failed"}\n\n'));
     raceSseController.close();
     for (let i = 0; i < 30; i += 1) {
       if (sRace.getSnapshot().messages.some((m) => m.id === raceMsgId)) break;
       await new Promise((r) => setTimeout(r, 10));
     }
+    sRace.setDraft('领取奖励');
+    await sRace.send();
+    assert.equal(sRace.getSnapshot().task?.pending_id, T(734));
     raceCancelGate.resolve();
     await cancelPromise;
 
     const raceSnap = sRace.getSnapshot();
-    assert.equal(raceSnap.task, null);
+    assert.equal(raceSnap.task?.pending_id, T(734), 'the stale response does not clear the next card');
     assert.equal(raceSnap.error, '');
     assert.equal(raceSnap.status, '', 'persisted cancelled message does not duplicate status text above composer');
     assert.equal(
       raceSnap.messages.filter((m) => m.id === raceMsgId).length,
       1,
-      'concurrent settleRestoredTurn + cancel response never duplicate the persisted message UUID',
+      'the cancellation response never duplicates the message already returned by polling',
     );
   } finally {
     sRace.dispose();

@@ -28,6 +28,15 @@ A `CSRF_MISMATCH` refusal happens before the handler runs. Transport refreshes v
 
 Adapters map Rust's actual field names to domain types. Validate real inputs and nullable fields; do not add speculative aliases or coercions for fields whose types are guaranteed. `readObject` and `listOf` remain appropriate for third-party Derpibooru and image-search responses.
 
+## Assistant turns
+
+The [session](../lib/assistant/session.ts) follows one active turn through the [turn monitor](../lib/assistant/turnMonitor.ts). `GET /me/assistant/conversations/{cid}/turns/{tid}` owns the state, confirmation and persisted messages. `GET /me/assistant/tasks/{tid}/events` provides a live preview.
+
+- `sync` replaces the preview before replay. `reset` drops the failed attempt, preserving completed tool rounds. Both discard queued characters.
+- `paused`, `done` and `failed` close the stream and request a fresh projection. A signal during a read queues one check after it. Unexpected disconnects use bounded reconnects while polling continues.
+- Reload restores a confirmation card from the projection. Issued browser calls wait for explicit review (`核对任务`); loading history must never dispatch them. The last receipt starts a new streaming round.
+- A stop request can race with a terminal projection. Only the current turn can settle, and only persisted message IDs enter the conversation from server replies.
+
 ## Browser and server paths
 
 All same-origin BFF handlers live under `/api/` (`/api/v1/*`, `/api/relay`, `/api/upload/submit`, `/api/search/*`). Together with `/s/*` short links, they share `SANDBOX_HEADERS` (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`, `X-Robots-Tag: noindex, nofollow`) from [lib/routeResponse.server.ts](../lib/routeResponse.server.ts) so API answers, local errors and rate-limit responses are never framed, sniffed or indexed. See [Relay and response boundaries](request-lines.md#relay-and-response-boundaries) for the anonymous hops and `next.config.ts` exclusion rules.

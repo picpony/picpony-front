@@ -27,6 +27,8 @@ export class UncertainAction extends Error {
 }
 export interface ActionDependencies {
   assertCurrent(): void;
+  /** Check turn ownership immediately before recording a new intent, never after dispatch. */
+  assertDispatchable?(taskId: string): void;
   permission(): Promise<PermissionMode>;
   claim(taskId: string, callId: string): Promise<JsonObject>;
   save(receipt: AssistantReceipt): Promise<JsonObject>;
@@ -119,6 +121,7 @@ export function createActionRunner(deps: ActionDependencies) {
       }
     } else if (write && previous?.state === 'started') throw new UncertainAction();
     deps.assertCurrent();
+    deps.assertDispatchable?.(taskId);
     deps.journal.start(taskId, action.call_id);
     let result: AssistantReceipt;
     try {
