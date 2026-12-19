@@ -5,7 +5,7 @@
 // 1. **The optimizer** (`/_next/image`), handed the picture's *raw* `derpicdn.net` URL. One
 //    attempt only: an `<img>` cannot see a status, and a 4xx from the optimizer is deterministic,
 //    so retrying the same URL is three identical failures (R4-026).
-// 2. **Browser-direct** (`derpicdn.net`, unoptimized): the whole ladder in development (where
+// 2. **Browser fetch** (selected media host, unoptimized): the whole ladder in development (where
 //    `images.unoptimized` is on) and for media that bypass `/_next/image` (animated images,
 //    `large` gallery cards, detail views, videos), plus the fallback when the optimizer fails in
 //    production — an optimizer outage cannot take out thumbnails when each is one direct request
@@ -18,7 +18,7 @@
 import { MEDIA } from '@/lib/constants';
 
 export interface LoadAttempt {
-  /** The URL `next/image` or `<video>` loads: canonical `derpicdn.net` URL (with `?retry=` on direct retries). */
+  /** Canonical for the optimizer; the selected media host for browser requests and retries. */
   url: string;
   /** Whether this attempt goes through the server's `/_next/image` optimizer. */
   optimized: boolean;
@@ -94,7 +94,7 @@ export function createInitialAttempt(rawUrl: string, options: InitialAttemptOpti
 
 /**
  * The attempt after a failure (an `error` event or the load timeout):
- * - Optimizer → browser-direct on the canonical `derpicdn.net` URL (no delay).
+ * - Optimizer → browser fetch on the selected media host (no delay).
  * - Browser-direct → exponential backoff with `?retry=` cache-bust, then give up.
  */
 export function resolveNextAttempt(rawUrl: string, attempt: LoadAttempt): LoadAttempt {

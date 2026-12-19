@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import Lightbox, { stopNavigationEventsPropagation, useLightboxState } from 'yet-another-react-lightbox';
 import Zoom from 'yet-another-react-lightbox/plugins/zoom';
 import Counter from 'yet-another-react-lightbox/plugins/counter';
@@ -19,6 +19,7 @@ import Spinner from '@/components/Spinner';
 import { MOTION_SPEED_SCALE, useMotionScale } from '@/lib/appearance';
 import { COMPONENT_SPRING_MS, SPRING_MS, springLinear } from '@/lib/spring';
 import { useHistoryLayer } from '@/lib/historyLayers';
+import { useMediaUrl } from '@/lib/mediaSizeContext';
 import { speculationAllowed } from '@/lib/resource';
 
 /** Keep the viewer, plugins and CSS behind the same lazy boundary (docs/transitions.md#fullscreen-image-viewer). */
@@ -89,7 +90,7 @@ function sinkBackground() {
 export default function PicLightbox({
   open,
   close,
-  slides,
+  slides: canonicalSlides,
   index = 0,
   onDownload,
   slideshow = false,
@@ -115,6 +116,26 @@ export default function PicLightbox({
   onSlideshowStart?: () => void;
   onSlideshowStop?: () => void;
 }) {
+  const mediaUrl = useMediaUrl();
+  // Derive codec alternatives from canonical URLs first, then route every viewer at one boundary.
+  const slides = useMemo(
+    () =>
+      canonicalSlides.map((slide) => {
+        if (slide.type === 'video') {
+          return {
+            ...slide,
+            poster: slide.poster && mediaUrl(slide.poster),
+            sources: slide.sources.map((source) => ({ ...source, src: mediaUrl(source.src) })),
+          };
+        }
+        return {
+          ...slide,
+          src: mediaUrl(slide.src),
+          srcSet: slide.srcSet?.map((source) => ({ ...source, src: mediaUrl(source.src) })),
+        };
+      }),
+    [canonicalSlides, mediaUrl],
+  );
   const scale = useMotionScale('image');
   const portalId = useId();
   const releaseBackground = useRef<{

@@ -17,6 +17,7 @@ import {
 } from '@/lib/mediaSize';
 import type { ImagePreview, PonyImage } from '@/lib/types/image';
 import { derpiMp4Url, derpiVideoPosterUrl } from '@/lib/videoFormat';
+import { currentMediaUrl } from '@/lib/mediaSizeStore';
 import { promoteLaneJob, scheduleLaneJob, unscheduleLaneJob } from '@/lib/resource';
 import { isImageHeroDetailDataPublishable, subscribeImageHeroRuntime } from './hero/runtime';
 import { completeDetailRow } from './detailRow';
@@ -509,7 +510,8 @@ export function mediaFacts(image: ImagePreview, options: MediaFactsOptions = {})
 const decodedStills: HTMLImageElement[] = [];
 const MAX_DECODED_STILLS = 6;
 
-export function decodeDetailStill(url: string | undefined) {
+export function decodeDetailStill(raw: string | undefined) {
+  const url = raw && currentMediaUrl(raw);
   if (!url || typeof Image === 'undefined' || decodedStills.some((still) => still.src === url)) return;
   const still = new Image();
   still.decoding = 'async';

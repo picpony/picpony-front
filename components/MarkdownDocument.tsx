@@ -8,6 +8,7 @@ import rehypeSanitize from 'rehype-sanitize';
 import type { PluggableList } from 'unified';
 import { remarkHardBreaks } from '@/lib/markdownBreaks';
 import { inAppHref, isInternalHref } from '@/lib/richTextLinks';
+import { useMediaUrl } from '@/lib/mediaSizeContext';
 import ScrollArea from '@/components/ScrollArea';
 
 const BASE_REMARK_PLUGINS: PluggableList = [remarkGfm, remarkHardBreaks];
@@ -39,11 +40,12 @@ const MARKDOWN_COMPONENTS: Components = {
 
 /** A picture holds a placeholder's box until it has arrived (the same rule as BBCode's). */
 function MarkdownImage({ src, alt }: { src: string; alt: string }) {
+  const mediaUrl = useMediaUrl();
   const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading');
   return (
     // eslint-disable-next-line @next/next/no-img-element -- remote/dynamic markdown images
     <img
-      src={src}
+      src={mediaUrl(src)}
       alt={state === 'failed' ? '图片加载失败' : alt}
       loading="lazy"
       decoding="async"

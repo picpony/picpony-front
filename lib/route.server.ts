@@ -20,6 +20,7 @@ export interface InlineRoutePolicy {
   api: string;
   thirdPartyUrl: string;
   thirdPartyPassApiKey: boolean;
+  forceMediaAcceleration: boolean;
   blockFilters?: BlockFilters;
   blacklist?: number[];
   seasonalThemes?: SeasonalThemePublic[];
@@ -27,7 +28,7 @@ export interface InlineRoutePolicy {
 
 /**
  * The inline script, with `<` escaped: `JSON.stringify` does not touch `<`, so a value
- * containing `</script>` would end the element — and all three policy fields come straight off
+ * containing `</script>` would end the element — and the policy fields come straight off
  * the wire (the third-party URL is admin-typed), a real path from an editable field into the
  * document. `<` is valid in a JS string literal and inert to the HTML parser. Centralised here
  * so the escape cannot be forgotten.

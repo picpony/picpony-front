@@ -5,7 +5,7 @@
  * JSZip: the pictures are already compressed, so a store-only archive (`lib/zip.ts`) holds them as
  * they are.
  *
- * - **Direct from `derpicdn.net`**: canonical original URLs.
+ * - Route each transfer like the viewer; keep canonical URLs for archive names.
  * - **One picture at a time**, so a slow transfer holds one connection, and the caller can stop between
  *   any two. A transfer that stalls fails (no bytes for 20 s), and so does one that crawls: past
  *   45 s, one averaging under 128 KiB/s (review P4-F6 — a flat 45 s failed every original over
@@ -22,6 +22,7 @@
 
 import { FAVE_PAGE_SIZE } from '@/lib/favorites';
 import { originalMediaSource } from '@/lib/mediaSize';
+import { currentMediaUrl } from '@/lib/mediaSizeStore';
 import type { PonyImage } from '@/lib/types/image';
 import { ZipWriter, uniqueEntryName } from '@/lib/zip';
 
@@ -126,7 +127,7 @@ export async function packFavourites(
     let bytes: Uint8Array | null = null;
     if (raw) {
       try {
-        bytes = await readBytes(raw, signal);
+        bytes = await readBytes(currentMediaUrl(raw), signal);
       } catch {
         /* Counted as failed below unless cancelled. */
       }

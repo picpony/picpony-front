@@ -94,7 +94,7 @@ def transient_and_hover(page, context, fixtures, base):
     ready(page)
     requests = requests_for(fixtures)
     assert len(requests) == 2, requests
-    assert all(urllib.parse.urlparse(row['url']).hostname == 'derpicdn.net' for row in requests), requests
+    assert all(urllib.parse.urlparse(row['url']).hostname == 'derpicdn.muyni.dpdns.org' for row in requests), requests
     assert not any('/_next/image' in row['url'] for row in fixtures.requests)
     assert requests[1]['at'] - requests[0]['at'] >= 0.25, 'The media retry did not back off'
     assert 'retry=' in requests[1]['url'], 'The retry reused the failed cache entry'
@@ -160,7 +160,7 @@ def exhausted_and_manual_retry(page, context, fixtures, base):
     expect(retry).to_be_visible(timeout=20000)
     count = len(requests_for(fixtures))
     assert count == 5, f'Direct retry ladder must be bounded to 5 attempts: {count}'
-    assert all(urllib.parse.urlparse(row['url']).hostname == 'derpicdn.net' for row in requests_for(fixtures))
+    assert all(urllib.parse.urlparse(row['url']).hostname == 'derpicdn.muyni.dpdns.org' for row in requests_for(fixtures))
     page.wait_for_timeout(1000)
     assert len(requests_for(fixtures)) == count
     fixtures.mode = 'healthy'

@@ -1,8 +1,9 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import type { MediaSizePreferences } from '@/lib/mediaSize';
-import { MediaSizeContext } from '@/lib/mediaSizeContext';
+import { MediaRouteContext, MediaSizeContext } from '@/lib/mediaSizeContext';
+import { mediaAccelerationEnabled, subscribeMediaRoute } from '@/lib/mediaSizeStore';
 import { SpoilerTagsContext } from '@/lib/spoilerContext';
 
 /**
@@ -19,6 +20,19 @@ export function SpoilerTagsProvider({ value, children }: { value: readonly strin
  * The device's gallery and detail media-size cookies as read on the server, so SSR and the
  * hydrating render select the exact same rendition before `localStorage` takes over.
  */
-export function MediaSizeProvider({ value, children }: { value: MediaSizePreferences; children: ReactNode }) {
-  return <MediaSizeContext.Provider value={value}>{children}</MediaSizeContext.Provider>;
+export function MediaSizeProvider({
+  value,
+  accelerated,
+  children,
+}: {
+  value: MediaSizePreferences;
+  accelerated: boolean;
+  children: ReactNode;
+}) {
+  const enabled = useSyncExternalStore(subscribeMediaRoute, mediaAccelerationEnabled, () => accelerated);
+  return (
+    <MediaRouteContext.Provider value={enabled}>
+      <MediaSizeContext.Provider value={value}>{children}</MediaSizeContext.Provider>
+    </MediaRouteContext.Provider>
+  );
 }

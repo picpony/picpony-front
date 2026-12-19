@@ -15,6 +15,7 @@ import TagSubscriptionSync from '@/components/subscriptions/TagSubscriptionSync'
 import VisitorTracker from '@/components/VisitorTracker';
 import { COOKIE_KEYS } from '@/lib/constants';
 import { parseDetailImageSize, parseDetailVideoSize, parseGalleryImageSize } from '@/lib/mediaSize';
+import { mediaOrigin } from '@/lib/mediaRoute';
 import { parseSidebarMode } from '@/lib/sidebarMode';
 import {
   MOTION_SPEEDS,
@@ -297,6 +298,8 @@ export default async function RootLayout({
           .filter((tag) => tag.length > 0 && tag.length <= 64)
           .slice(0, 64);
 
+  const accelerated =
+    routePolicy.forceMediaAcceleration || cookieStore.get(COOKIE_KEYS.mediaAcceleration)?.value !== 'false';
   const mediaSizes = {
     gallery: parseGalleryImageSize(cookieStore.get(COOKIE_KEYS.galleryImageSize)?.value),
     detail: parseDetailImageSize(cookieStore.get(COOKIE_KEYS.detailImageSize)?.value),
@@ -394,16 +397,8 @@ export default async function RootLayout({
                 : builtIn[effectiveDarkMode ? 'dark' : 'light'].primary
           }
         />
-        {/* Warm the Derpibooru CDN host while the HTML parses. **No `crossOrigin`**: every
-            picture here is a plain no-cors `<img>`, a credentialed request, and a connection
-            opened in anonymous mode is a different pool that such a request cannot reuse — the
-            attribute made the preconnect a socket nothing used. (The optimizer's own fetches are
-            the server's, which no browser hint can warm.)
-
-            No font host — `next/font/google` downloads faces at build time and serves them
-            from this origin, so neither `fonts.googleapis.com` nor `fonts.gstatic.com` is
-            ever contacted; a preconnect to either would open a socket to an unused host. */}
-        <link rel="preconnect" href="https://derpicdn.net" />
+        {/* Plain <img> and <video> share a connection pool. Warm only the selected host. */}
+        <link rel="preconnect" href={mediaOrigin(accelerated)} />
         {/* The no-JS floor for the motion preference: with scripting off the OS query is all
             there is. Keys on `data-motion='standard'` (not the attribute's absence) — the
             layout renders the attribute unconditionally, defaulting to `standard`, so a
@@ -437,7 +432,7 @@ export default async function RootLayout({
           it to enter. */}
       <body className="h-full flex flex-col overflow-hidden">
         {entrance !== 'off' && entranceTier === 'standard' && !maintenanceLocked && <SplashScreen />}
-        <MediaSizeProvider value={mediaSizes}>
+        <MediaSizeProvider value={mediaSizes} accelerated={accelerated}>
           <SpoilerTagsProvider value={spoilerTags}>
             <AuthProvider>
               {maintenanceLocked ? (

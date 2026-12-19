@@ -50,6 +50,7 @@ const FALLBACK_ROUTE_POLICY: InlineRoutePolicy = {
   api: '',
   thirdPartyUrl: '',
   thirdPartyPassApiKey: false,
+  forceMediaAcceleration: false,
 };
 
 export interface SiteBootstrap {
@@ -66,6 +67,7 @@ interface RawBootstrap {
       api_policy?: unknown;
       third_party_url?: unknown;
       third_party_pass_api_key?: unknown;
+      force_media_acceleration?: unknown;
     };
   };
   maintenance?: {
@@ -190,6 +192,7 @@ async function fetchSiteBootstrapRaw(): Promise<SiteBootstrap | null> {
       api: policy.api_policy,
       thirdPartyUrl: typeof policy.third_party_url === 'string' ? policy.third_party_url : '',
       thirdPartyPassApiKey: policy.third_party_pass_api_key === true,
+      forceMediaAcceleration: policy.force_media_acceleration === true,
       blockFilters,
       blacklist,
       seasonalThemes: seasonalThemes.map(seasonalThemeStateToPublic),

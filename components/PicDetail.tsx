@@ -57,6 +57,7 @@ import { downloadOriginal } from '@/lib/download';
 import { describeImage } from '@/lib/imageDescription';
 import { microImageSource } from '@/lib/mediaSize';
 import { useDetailImageSize, useDetailVideoSize } from '@/lib/mediaSizeStore';
+import { useMediaUrl } from '@/lib/mediaSizeContext';
 import { HERO_DURATIONS, HERO_RETURN_FADE, HIDE_CONTENT_DURATION_MS } from '@/lib/hero/constants';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
 import { useDetailStep, type StepDirection } from '@/lib/hero/useDetailStep';
@@ -985,6 +986,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
 
   // ---- The one-click image translation (decision 15) ----
   const mounted = useMounted();
+  const mediaUrl = useMediaUrl();
   const detailSize = useDetailImageSize();
   const detailVideoSize = useDetailVideoSize();
   const preferWebm = !mounted || supportsWebmVideo();
@@ -1303,11 +1305,11 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
               <DetailVideo
                 key={`${image.id}:${heroSeed?.createdAt ?? 0}`}
                 imageId={image.id}
-                previewSrc={videoPreviewSrc}
+                previewSrc={videoPreviewSrc && mediaUrl(videoPreviewSrc)}
                 previewKind={videoPreviewKind}
-                posterSrc={facts.videoPosterSrc ?? undefined}
-                finalSrc={facts.videoSrc}
-                fallbackSrc={facts.videoFallbackSrc ?? undefined}
+                posterSrc={facts.videoPosterSrc ? mediaUrl(facts.videoPosterSrc) : undefined}
+                finalSrc={mediaUrl(facts.videoSrc)}
+                fallbackSrc={facts.videoFallbackSrc ? mediaUrl(facts.videoFallbackSrc) : undefined}
                 alt={describeImage(image)}
                 style={MEDIA_FILL}
                 heroActive={isHeroPreview}
@@ -1322,8 +1324,8 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
               <DetailImage
                 key={`${image.id}:${heroSeed?.createdAt ?? 0}`}
                 imageId={image.id}
-                previewSrc={previewSrc}
-                finalSrc={facts.imageSrc}
+                previewSrc={previewSrc && mediaUrl(previewSrc)}
+                finalSrc={mediaUrl(facts.imageSrc)}
                 alt={describeImage(image)}
                 width={image.width}
                 height={image.height}

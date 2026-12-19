@@ -29,6 +29,8 @@ export interface WebsiteRoutingPolicy {
     third_party_url: string | null;
     /** Whether the visitor's own Derpibooru key is forwarded to the third-party line. */
     third_party_pass_api_key: boolean;
+    /** Independent of API routing; older backends omit it. */
+    force_media_acceleration?: boolean;
   };
   revision: number;
 }
@@ -50,6 +52,7 @@ export interface SiteStatusResponse {
   global_api_third_party_url?: string;
   /** When false the user's Derpibooru key is stripped from the forwarded query. */
   global_api_third_party_pass_api_key?: boolean;
+  global_force_media_acceleration?: boolean;
 }
 
 /** A row of /about's roster: `GET /api/v1/team-members` → `members[]` (`team::list`). */

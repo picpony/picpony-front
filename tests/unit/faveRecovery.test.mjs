@@ -545,7 +545,7 @@ test('zero successes never produce a ZIP, empty selection does not fetch, and ca
   );
 });
 
-test('batch downloads resolve canonical originals directly from full or view_url', async () => {
+test('batch downloads apply the selected line to full and view_url without changing the original', async () => {
   const raw = 'https://derpicdn.net/img/view/2024/1/1/1.png';
   const fetched = [];
   answer = (_a, _b, u) => {
@@ -557,7 +557,11 @@ test('batch downloads resolve canonical originals directly from full or view_url
     { id: 2, view_url: '', representations: { full: raw } },
   ]);
   assert.equal(outcome.packed, 2);
-  assert.deepEqual(fetched, [raw, raw]);
+  const edge = raw.replace('derpicdn.net', 'derpicdn.muyni.dpdns.org');
+  assert.deepEqual(fetched, [edge, edge]);
+  env.values.set(LS_KEYS.mediaAcceleration, 'false');
+  await download.packFavourites([{ id: 1, view_url: raw, representations: {} }]);
+  assert.equal(fetched.at(-1), raw);
 });
 
 test('a folder link is the backend’s short link to the owner’s id, made signed in (the share counts there)', async () => {

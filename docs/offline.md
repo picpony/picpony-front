@@ -14,7 +14,7 @@ Non-GET requests return without `respondWith`, leaving writes to the browser's n
 | `/_next/static/*` | Cache first, with network fallback |
 | `/_next/image` | Cache first, FIFO 500, unversioned cache (no background revalidation) |
 | `/api/*`, `/s/*`, `/companions/ponies-frame`, RSC payloads | Do not intercept (bypassed ahead of navigation handling) |
-| `derpicdn.net` | Do not intercept |
+| `derpicdn.net` and the [media Worker](request-lines.md#media-delivery) | Do not intercept |
 
 The exclusions preserve request identity:
 

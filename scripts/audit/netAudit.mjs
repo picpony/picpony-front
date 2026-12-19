@@ -74,7 +74,10 @@ const API_PATTERNS = [
 ];
 
 const MEDIA_PATTERNS = [
-  { label: 'derpicdn', test: (u) => /(^|\.)derpicdn\.net$/.test(u.hostname) },
+  {
+    label: 'derpicdn',
+    test: (u) => u.hostname === 'derpicdn.muyni.dpdns.org' || /(^|\.)derpicdn\.net$/.test(u.hostname),
+  },
   { label: 'next-image', test: (u) => u.pathname === '/_next/image' },
   { label: 'asset', test: isPicponyMedia },
 ];

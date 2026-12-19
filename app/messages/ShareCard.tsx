@@ -20,7 +20,7 @@ import { shareThumbSrc } from './messageText';
  * on its own, with no list to step through. The folder's page is `/favorites/shared/<ownerId>/
  * <folderId>` and the privacy space's `/favorites/privacy/<ownerId>`, the favourites screens'.
  *
- * The thumbnail loads through `FadeInImage` (optimizer then browser-direct `derpicdn.net` with
+ * The thumbnail loads through `FadeInImage` (optimizer then the selected media line with
  * backoff, and the give-up plate if retries exhaust); the URL in the message is the canonical
  * one — drawn only from Derpibooru's hosts (`shareThumbSrc`), since the sender wrote it.
  */

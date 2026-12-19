@@ -141,6 +141,10 @@ function CookiePolicy() {
             数据请求，不会写入追踪 Cookie。
           </li>
           <li>
+            <strong>媒体加速：</strong>默认开启，可在「设置 →
+            性能与加速」中关闭。管理员可要求全站使用加速线路，解除后恢复本设备的选择。
+          </li>
+          <li>
             <strong>第三方翻译引擎：</strong>评论翻译通过第三方翻译接口（如 Lingva API 或 MyMemory API）完成，不使用追踪
             Cookie。
           </li>
@@ -361,8 +365,12 @@ function PrivacyPolicy() {
             Key 核验及图片上传均直接与原站服务器交互。
           </li>
           <li>
-            <strong>PicPony API 中转服务：</strong>开启「启用 PicPony
-            API」时，通过中转节点拉取图库列表与详情数据（图片与视频直连原站 CDN）。
+            <strong>PicPony API 中转服务：</strong>开启「启用 PicPony API」时，通过中转节点拉取图库列表与详情数据。
+          </li>
+          <li>
+            <strong>媒体加速：</strong>开启时，通过 Cloudflare
+            Worker（derpicdn.muyni.dpdns.org）转发公开图库图片、视频和下载请求。该服务会接收 IP
+            地址、请求路径等必要的网络信息，不会向原站转发你的 PicPony 登录凭据。
           </li>
           <li>
             <strong>大语言模型服务：</strong>彩彩 AI
@@ -440,7 +448,7 @@ function Faq() {
     },
     {
       q: '图片加载很慢怎么办？',
-      a: '由于原站媒体服务器位于海外，可在「设置 → 性能与加速」中将「瀑布流图片大小」「详情页图片大小」或「详情页视频大小」调低为「流畅」或「标准」以加快加载；若列表或详情数据加载缓慢，可开启「启用 PicPony API」。',
+      a: '可在「设置 → 性能与加速」中切换「媒体加速」或调低图片、视频大小。管理员强制使用加速线路时，不能自行切换。若列表或详情数据加载缓慢，可开启「启用 PicPony API」。',
     },
     {
       q: '如何举报违规内容？',

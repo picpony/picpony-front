@@ -33,9 +33,8 @@ import { isWithheldBy } from '@/lib/imageFilters';
  * `lib/searchQuery.ts`, is what this uses); and the API lines route around the visitor's network,
  * which the server does not have — it goes direct.
  *
- * **The rows keep canonical `derpicdn.net` URLs** — matching browser-direct delivery on every
- * visitor — and are trimmed to `ROW_FIELDS` once before entering the shared memo so unused
- * upstream fields never ride in the RSC payload.
+ * Rows keep canonical `derpicdn.net` URLs and are trimmed to `ROW_FIELDS` before entering the
+ * shared memo. Only the browser delivery layer selects a media host.
  *
  * Two feeds get no seed at all, and render the gallery skeleton instead: a fingerprint the
  * device could not mirror into its cookie (`UNMIRRORABLE_FINGERPRINT` — the *default* feed in its

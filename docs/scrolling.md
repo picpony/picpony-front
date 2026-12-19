@@ -89,16 +89,16 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 
 ## Image delivery and SSR
 
-`COOKIE_KEYS.galleryImageSize`, `COOKIE_KEYS.detailImageSize` and `COOKIE_KEYS.detailVideoSize` mirror the device-local media size preferences, and `MediaSizeProvider` (`components/SsrMediaProviders.tsx`) makes server markup and the client's first attempt agree. All browser-direct Derpibooru media goes directly to canonical `derpicdn.net`.
+`COOKIE_KEYS.galleryImageSize`, `COOKIE_KEYS.detailImageSize` and `COOKIE_KEYS.detailVideoSize` mirror the device-local media size preferences, and `MediaSizeProvider` (`components/SsrMediaProviders.tsx`) makes server markup and the client's first attempt agree. Browser requests use the selected [media line](request-lines.md#media-delivery); shared records always keep canonical URLs.
 
 `lib/mediaSize.ts` owns the Derpibooru rendition selection rules, `IMAGE_QUALITY` (`82`) and semantic `MEDIA_SIZES` presets. Philomena (`ImageView.thumb_urls/2`) populates all eight standard `representations` keys on every visible record (automatically pointing ungenerated smaller slots to `full.<ext>`), so selectors read their target standard slot directly without cross-slot fallback (`full` also accepts `view_url`). `lib/mediaSizeStore.ts` owns the device-local gallery (`small` / `medium` default / `large`), detail image (`medium` / `large` default / `full`) and detail video (`follow` default / `medium` / `large` / `full`) preferences exposed under `性能与加速`.
 
 | Image | Delivery |
 | --- | --- |
-| Still gallery card (`small` / `medium`) | Canonical `derpicdn.net` rendition through `/_next/image` once (`q=82`), then browser-direct `derpicdn.net` with exponential backoff |
-| Still gallery card (`large`) | Bypass optimizer; direct `large` `derpicdn.net` rendition with exponential backoff |
-| Animated gallery card | Bypass optimizer; `pickRendition` uses card width at up to 1.5× density, capped by `galleryImageSize`, direct `derpicdn.net` |
-| Detail final (`medium` / `large` / `full`) | Direct `derpicdn.net` rendition or original file (`DetailImage` renders `unoptimized`), never re-encoded through `/_next/image` |
+| Still gallery card (`small` / `medium`) | Canonical `derpicdn.net` rendition through `/_next/image` once (`q=82`), then the selected media line with exponential backoff |
+| Still gallery card (`large`) | Bypass optimizer; `large` rendition on the selected media line with exponential backoff |
+| Animated gallery card | Bypass optimizer; `pickRendition` uses card width at up to 1.5× density, capped by `galleryImageSize`, on the selected media line |
+| Detail final (`medium` / `large` / `full`) | Selected media line for the rendition or original file (`DetailImage` renders `unoptimized`), never re-encoded through `/_next/image` |
 
 Do not allow open `?url=` proxy hosts in Next's optimizer. `next.config.ts` restricts `localPatterns` to `/api/v1/media/**` (empty query) and `remotePatterns` to `derpicdn.net/img/**`, disables redirects (`maximumRedirects: 0`), caps `maximumResponseBody` at 15 MB, uses a single quality (`qualities: [82]`), and narrows widths to `imageSizes: [64, 128, 256, 384]` and `deviceSizes: [640, 960, 1280, 1920]`. `MASONRY_CARD_SIZES` comes from the actual drawer, gutters and column cap. Development bypasses optimization, so verify production too.
 
@@ -106,7 +106,7 @@ Do not allow open `?url=` proxy hosts in Next's optimizer. `next.config.ts` rest
 
 `ImageCardVideo` attaches its source near the viewport and keeps `preload="metadata"` with a `#t=0.1` still frame and Derpicdn `.gif` poster (`derpiVideoPosterUrl`). On coarse pointers, reduced/off motion tiers or Save-Data, `ImageCard` renders that `.gif` poster through `FadeInImage` with a play badge (falling back to `ImageCardVideo` only when no `thumb*.gif` derivative exists); fine pointers keep hover playback through `startCardVideoPreview`.
 
-Video media (`.webm` / `.mp4`) uses browser-direct `derpicdn.net` attempts in `lib/imageLoader.ts` with exponential backoff. Browsers without full WebM codec support (`supportsWebmVideo()` in `lib/videoFormat.ts`) or encountering codec decode/source errors fall back to Derpicdn's `.mp4` twin. Video elements never enter Next's image optimizer. Each retry mounts a fresh video element to clear its media error. A source change starts a new ladder; an offline failure holds its attempt until connectivity returns. The online listener also checks current connectivity so a quick reconnect cannot be missed. Only an exhausted ladder shows the card's retry control.
+Video media (`.webm` / `.mp4`) uses the selected media line for all attempts in `lib/imageLoader.ts` with exponential backoff. Browsers without full WebM codec support (`supportsWebmVideo()` in `lib/videoFormat.ts`) or encountering codec decode/source errors fall back to Derpicdn's `.mp4` twin. Video elements never enter Next's image optimizer. Each retry mounts a fresh video element to clear its media error. A source change starts a new ladder; an offline failure holds its attempt until connectivity returns. The online listener also checks current connectivity so a quick reconnect cannot be missed. Only an exhausted ladder shows the card's retry control.
 
 Frame readiness requires `readyState >= 2` without a media error, or a decoded poster when playback loading is deferred (for example iOS Low Power Mode). Load, can-play and seek events can reveal the frame; the load watchdog also checks the element before declaring a timeout. Metadata alone is not a decoded frame. Retrying clears the previous frame's readiness and shimmer state.
 

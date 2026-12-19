@@ -3,7 +3,7 @@
  * lightbox's own download control, which used to disagree about the file's name and about what
  * counted as a success.
  *
- * - **Direct from `derpicdn.net`** — canonical original URL.
+ * - Use the same media line as the viewer, keeping the canonical URL for the file name.
  * - **Only a picture is saved.** A response that is not OK, or whose type is not an image or a
  *   video, is a failure — an error page saved as `123.png` was the old outcome.
  * - **A clean file name**: `<id>.<format>`.
@@ -15,6 +15,7 @@
  */
 
 import { ApiError, toApiError } from '@/lib/api/errors';
+import { currentMediaUrl } from '@/lib/mediaSizeStore';
 
 /** No bytes for this long ends a transfer. Large originals are slow, but never silent. */
 const STALL_MS = 20_000;
@@ -88,7 +89,7 @@ export async function downloadOriginal(source: DownloadSource, signal?: AbortSig
   signal?.addEventListener('abort', forward, { once: true });
   const headersTimer = setTimeout(() => controller.abort(new DOMException('stalled', 'TimeoutError')), STALL_MS);
   try {
-    const response = await fetch(source.url, { signal: controller.signal });
+    const response = await fetch(currentMediaUrl(source.url), { signal: controller.signal, credentials: 'omit' });
     clearTimeout(headersTimer);
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});

@@ -130,6 +130,7 @@ test('the server reads the Rust bootstrap resource: route policy and maintenance
             api_policy: 'third_party',
             third_party_url: 'https://relay.example.test',
             third_party_pass_api_key: true,
+            force_media_acceleration: true,
           },
           revision: 3,
         },
@@ -153,6 +154,7 @@ test('the server reads the Rust bootstrap resource: route policy and maintenance
   };
   const boot = await readSiteBootstrap();
   assert.equal(boot.routePolicy.api, 'third_party');
+  assert.equal(boot.routePolicy.forceMediaAcceleration, true);
   assert.equal(boot.routePolicy.thirdPartyUrl, 'https://relay.example.test');
   assert.equal(boot.routePolicy.thirdPartyPassApiKey, true, "the pass-key flag is the routing policy's own field");
   assert.deepEqual(boot.maintenance, { active: true, message: '暂停更新' });
@@ -204,6 +206,7 @@ test('`auto` is a policy of its own, not `direct`', async () => {
       global_api_route_policy: 'auto',
       global_api_third_party_url: '',
       global_api_third_party_pass_api_key: false,
+      global_force_media_acceleration: false,
     },
   );
 });
@@ -267,6 +270,7 @@ test('a route save preserves untouched API fields and defeats an old in-flight p
   for (let i = 0; i < 20 && !release; i++) await new Promise((resolve) => setImmediate(resolve));
   assert.ok(release);
   route.applySavedRoutePolicy({ global_api_route_policy: 'picpony_api' });
+  route.applySavedRoutePolicy({ global_force_media_acceleration: true });
   release(
     Response.json({
       policy: { api_policy: 'direct', third_party_url: null },
@@ -275,6 +279,8 @@ test('a route save preserves untouched API fields and defeats an old in-flight p
   );
   await older;
   assert.equal(route.apiPolicy(), 'picpony_api');
+  assert.equal(route.isMediaForced(), true, 'stale reads cannot undo a media override');
+  route.applySavedRoutePolicy({ global_force_media_acceleration: false });
 });
 
 test('proxy cache-control pass-through enforces all five security boundaries and 304 empty body', async () => {

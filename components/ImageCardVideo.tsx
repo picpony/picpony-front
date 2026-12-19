@@ -16,6 +16,7 @@ import { MOTION_SPEED_SCALE } from '@/lib/appearance';
 import { SPRING_MS } from '@/lib/spring';
 import { createInitialAttempt, LOAD_TIMEOUT_MS, resolveNextAttempt, type LoadAttempt } from '@/lib/imageLoader';
 import { derpiMp4Url, supportsWebmVideo } from '@/lib/videoFormat';
+import { useMediaUrl } from '@/lib/mediaSizeContext';
 import { startCardVideoPreview } from '@/lib/cardVideoPreview';
 
 type ImageCardVideoProps = {
@@ -53,10 +54,21 @@ interface VideoLoadState {
  * reports failure to the card; a transient media error keeps the shimmer while recovering.
  */
 export default function ImageCardVideo(props: ImageCardVideoProps) {
-  return <ImageCardVideoInner key={props.src} {...props} />;
+  const mediaUrl = useMediaUrl();
+  const src = mediaUrl(props.src);
+  const mp4 = derpiMp4Url(props.src);
+  return (
+    <ImageCardVideoInner
+      key={src}
+      {...props}
+      src={src}
+      poster={props.poster && mediaUrl(props.poster)}
+      rawMp4Url={mp4 && mediaUrl(mp4)}
+    />
+  );
 }
 
-function ImageCardVideoInner({ src, poster, onGiveUp }: ImageCardVideoProps) {
+function ImageCardVideoInner({ src, poster, onGiveUp, rawMp4Url }: ImageCardVideoProps & { rawMp4Url: string | null }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [near, setNear] = useState(false);
   const [frameReady, setFrameReady] = useState(false);
@@ -66,7 +78,6 @@ function ImageCardVideoInner({ src, poster, onGiveUp }: ImageCardVideoProps) {
   const [hoverPlaying, setHoverPlaying] = useState(false);
   const preview = useRef<(() => void) | null>(null);
   const rawWebmUrl = src.split('#', 1)[0];
-  const rawMp4Url = derpiMp4Url(rawWebmUrl);
   const [load, setLoad] = useState<VideoLoadState>(() => {
     /* `ImageCard` only mounts `ImageCardVideo` after client mount (`mounted === true`), so we
        can resolve WebM vs MP4 directly in initial state without a post-mount state transition. */
