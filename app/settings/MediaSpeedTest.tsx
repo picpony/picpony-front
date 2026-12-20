@@ -5,6 +5,8 @@ import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import ProgressBar from '@/components/ProgressBar';
 import {
+  compareMediaSpeed,
+  MEDIA_TEST_LINES,
   MEDIA_TEST_MB,
   MEDIA_TEST_ROUNDS,
   testMediaSpeed,
@@ -13,13 +15,15 @@ import {
 } from '@/lib/mediaSpeed';
 import { SettingsRow } from './SettingsRow';
 
-const LABELS = { direct: '直连', accelerated: '加速' };
+const LABELS = { direct: '原站直连', accelerated: '加速线路 A', alternate: '加速线路 B' };
 
-function summary({ direct, accelerated }: MediaSpeedResult) {
-  if ('error' in direct || 'error' in accelerated) return '未能完成对比';
-  const saved = 100 * (1 - Math.min(direct.ms, accelerated.ms) / Math.max(direct.ms, accelerated.ms));
-  if (saved < 5) return '本次两条线路用时接近';
-  return `本次${accelerated.ms < direct.ms ? '加速' : '直连'}用时少 ${Math.floor(saved)}%`;
+function summary(result: MediaSpeedResult) {
+  const comparison = compareMediaSpeed(result);
+  if (!comparison) return '完成测速的线路不足两条，无法对比';
+  const { best, saved, close } = comparison;
+  if (close.length === MEDIA_TEST_LINES.length) return '三条线路用时接近';
+  if (close.length > 1) return `${LABELS[close[0]]} 和 ${LABELS[close[1]]} 用时接近`;
+  return `本次最快：${LABELS[best]}，比第二名少用 ${saved}% 时间`;
 }
 
 function speed(bytes: number) {
@@ -27,6 +31,7 @@ function speed(bytes: number) {
 }
 
 export default function MediaSpeedTest({ accelerated }: { accelerated: boolean }) {
+  const current = accelerated ? 'accelerated' : 'direct';
   const active = useRef<AbortController | null>(null);
   const [progress, setProgress] = useState<MediaSpeedProgress | null>(null);
   const [result, setResult] = useState<MediaSpeedResult | null>(null);
@@ -55,8 +60,8 @@ export default function MediaSpeedTest({ accelerated }: { accelerated: boolean }
       supporting={
         <span role="status">
           {progress
-            ? `第 ${progress.round}/${MEDIA_TEST_ROUNDS} 轮，正在测试${LABELS[progress.line]}线路`
-            : `${result ? summary(result) : `直连和加速各测 ${MEDIA_TEST_ROUNDS} 轮`}，每次约用 ${MEDIA_TEST_MB} MB 流量`}
+            ? `第 ${progress.round}/${MEDIA_TEST_ROUNDS} 轮，正在测试${LABELS[progress.line]}`
+            : `${result ? summary(result) : `直连、加速线路 A 和 B 各测 ${MEDIA_TEST_ROUNDS} 轮`}，每次约用 ${MEDIA_TEST_MB} MB 流量`}
         </span>
       }
       action={
@@ -67,23 +72,26 @@ export default function MediaSpeedTest({ accelerated }: { accelerated: boolean }
     >
       {progress && <ProgressBar label="媒体测速进度" value={progress.percent} />}
       {result && (
-        <dl className="grid grid-cols-2 gap-4 tabular-nums">
-          {(['direct', 'accelerated'] as const).map((line) => {
+        <dl className="grid gap-4 tabular-nums @lg/row:grid-cols-3">
+          {MEDIA_TEST_LINES.map((line) => {
             const reading = result[line];
             return (
-              <div key={line} className="min-w-0">
+              <div key={line} className="flex min-w-0 items-center justify-between gap-2 @lg/row:block">
                 <dt className="text-label-m text-on-surface-variant flex min-h-5 flex-wrap items-center gap-2">
                   {LABELS[line]}
-                  {accelerated === (line === 'accelerated') && (
+                  {line === current && (
                     <Badge tone="primary" size="sm">
                       当前
                     </Badge>
                   )}
+                  {line === 'alternate' && <Badge size="sm">仅测速</Badge>}
                 </dt>
                 {'error' in reading ? (
-                  <dd className="text-body-s text-error mt-1">{reading.error}</dd>
+                  <dd className="text-body-s text-error min-w-0 text-right wrap-anywhere @lg/row:mt-1 @lg/row:text-left">
+                    {reading.error}
+                  </dd>
                 ) : (
-                  <dd className="text-title-m text-on-surface mt-1 wrap-anywhere">
+                  <dd className="text-title-m text-on-surface min-w-0 text-right wrap-anywhere @lg/row:mt-1 @lg/row:text-left">
                     {speed(reading.bytesPerSecond)}
                     <span className="text-body-s text-on-surface-variant block">
                       平均用时 {(reading.ms / 1000).toFixed(2)} 秒

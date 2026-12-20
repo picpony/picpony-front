@@ -43,9 +43,11 @@ Use `useMediaUrl()` for large rendered media and `currentMediaUrl()` for matchin
 
 ### Media speed test
 
-`媒体线路测速` in [settings](../app/settings/MediaSpeedTest.tsx) is a manual comparison, available even when the administrator pins acceleration. It never changes the active line or saves the results. [The probe](../lib/mediaSpeed.ts) downloads the same 5,375,507-byte public PNG once per line for three rounds (about 32.3 MB total). Direct goes first in rounds one and three; accelerated goes first in round two. Reads are sequential, omit credentials, bypass the browser cache and reject redirects. No probe runs on mount, policy refresh or toggle.
+`媒体线路测速` in [settings](../app/settings/MediaSpeedTest.tsx) is manual, even when the administrator pins acceleration. It never saves results or changes the active line. A is the existing acceleration Worker. B (`derpicdn.lumiuwu.dpdns.org`) is a test-only Worker: no preconnect, viewer, download or fallback uses B. No probe runs on mount, policy refresh or toggle.
 
-Each sample measures time from request start through the last byte, including connection setup. The display uses mean time per image and total bytes divided by total time for each line. Time savings are relative to the slower line; differences below 5% are shown as similar. A failed, incomplete or timed-out sample (60 seconds per transfer) disqualifies only its line, without fallback. Cancelling or leaving the page aborts the run.
+[The probe](../lib/mediaSpeed.ts) downloads the same 5,375,507-byte public PNG nine times (about 48.4 MB total). The three rounds run direct → A → B, A → B → direct, then B → direct → A. Reads are sequential, omit credentials, bypass the browser cache and reject redirects.
+
+Each sample includes connection setup through the last byte. Show the mean time per image and total bytes divided by total time per line. Compare only lines that finish all three rounds. Report time saved relative to the runner-up; lines within 5% of the fastest are shown as similar. A failed, incomplete or timed-out sample (60 seconds per transfer) skips the rest of that line without fallback. Cancelling or leaving the page aborts the run.
 
 ### Deploy the media Worker
 

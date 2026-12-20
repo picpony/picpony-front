@@ -7,8 +7,10 @@ from fixtures import GalleryFixtures, create_context
 from runtime import launch_browser, parse_runner_args
 
 EDGE = 'derpicdn.muyni.dpdns.org'
+ALTERNATE = 'derpicdn.lumiuwu.dpdns.org'
 CDN = 'derpicdn.net'
 SAMPLE = '/img/view/2014/8/18/702641.png'
+ORDER = [CDN, EDGE, ALTERNATE, EDGE, ALTERNATE, CDN, ALTERNATE, CDN, EDGE]
 
 
 with sync_playwright() as playwright, launch_browser(playwright) as browser:
@@ -18,6 +20,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     media = []
     probes = []
     fail_edge = False
+    fail_alternate = False
 
     def route(request_route):
         request = request_route.request
@@ -25,9 +28,12 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         if url.path == '/api/v1/routing-policy':
             fixtures.json(request_route, {'policy': {'api_policy': 'auto', 'force_media_acceleration': forced}})
             return
-        if url.hostname in (EDGE, CDN):
+        if url.hostname in (EDGE, CDN, ALTERNATE):
             if url.path == SAMPLE:
                 probes.append(url.hostname)
+                if fail_alternate and url.hostname == ALTERNATE:
+                    request_route.fulfill(status=503, body='Unavailable', headers={'Access-Control-Allow-Origin': '*'})
+                    return
                 request_route.fulfill(content_type='image/png', body=fixtures.png(3000).ljust(5_375_507, b'\0'),
                                       headers={'Access-Control-Allow-Origin': '*'})
                 return
@@ -52,7 +58,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
             '(links) => links.map(l => new URL(l.href).hostname)'
         )
         expected = [CDN, EDGE] if host == EDGE else [CDN]
-        assert sorted(h for h in hints if h in (CDN, EDGE)) == sorted(expected), hints
+        assert sorted(h for h in hints if h in (CDN, EDGE, ALTERNATE)) == sorted(expected), hints
         delivered = CDN if fail_edge else host
         expected_attempts = [EDGE, CDN] if fail_edge else [host]
         def hosts(name, kind='image'):
@@ -88,6 +94,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         assert download.value.failure() is None
         assert hosts('full.png') == expected_attempts, media
         assert hosts('full.png', 'fetch') == expected_attempts, media
+        assert all(origin != ALTERNATE for origin, _, _ in media), media
         assert all(origin != EDGE or path.endswith(('/large.png', '/full.png')) for origin, path, _ in media), media
 
     detail(EDGE, cold_open=True)
@@ -108,8 +115,8 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     assert not probes, probes
     row = page.locator('.m3-row').filter(has_text='媒体线路测速')
     start = row.get_by_role('button', name='开始测速')
-    expect(row).to_contain_text('直连和加速各测 3 轮')
-    expect(row).to_contain_text('32.3 MB')
+    expect(row).to_contain_text('直连、加速线路 A 和 B 各测 3 轮')
+    expect(row).to_contain_text('48.4 MB')
     held = []
     page.route('**' + SAMPLE, lambda route: held.append(route))
     with page.expect_request('**' + SAMPLE):
@@ -123,18 +130,32 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         request.abort()
     start.click()
     expect(row.get_by_role('button', name='重新测速')).to_be_visible(timeout=15000)
-    assert probes == [CDN, EDGE, EDGE, CDN, CDN, EDGE], probes
-    expect(row.get_by_text('平均用时', exact=False)).to_have_count(2)
-    expect(row.locator('dt').filter(has_text='当前')).to_contain_text('加速')
+    assert probes == ORDER, probes
+    expect(row.get_by_text('平均用时', exact=False)).to_have_count(3)
+    expect(row.locator('dt').filter(has_text='当前')).to_contain_text('加速线路 A')
+    expect(row.locator('dt').filter(has_text='仅测速')).to_contain_text('加速线路 B')
+    viewport = page.viewport_size
+    page.set_viewport_size({'width': 360, 'height': 800})
+    assert row.evaluate("el => el.scrollWidth <= el.clientWidth"), 'Media test must fit a phone'
+    page.set_viewport_size(viewport)
     assert page.evaluate("localStorage.getItem('picpony_media_acceleration')") == 'false'
     forced = False
     refresh.click()
     expect(switch).to_be_visible()
     expect(switch).not_to_be_checked()
-    expect(row.locator('dt').filter(has_text='当前')).to_contain_text('直连')
+    expect(row.locator('dt').filter(has_text='当前')).to_contain_text('原站直连')
     switch.click()
     expect(switch).to_be_checked()
-    assert len(probes) == 6, probes
+    assert probes == ORDER, probes
+
+    # A failed probe must neither fall back to a different origin nor change the selected line.
+    probes.clear()
+    fail_alternate = True
+    row.get_by_role('button', name='重新测速').click()
+    expect(row.get_by_text('平均用时', exact=False)).to_have_count(2, timeout=15000)
+    assert probes == [CDN, EDGE, ALTERNATE, EDGE, CDN, CDN, EDGE], probes
+    expect(row.locator('dt').filter(has_text='当前')).to_contain_text('加速线路 A')
+    expect(switch).to_be_checked()
     detail(EDGE)
     fail_edge = True
     detail(EDGE)

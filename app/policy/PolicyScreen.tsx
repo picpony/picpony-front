@@ -376,6 +376,10 @@ function PrivacyPolicy() {
             登录凭据。
           </li>
           <li>
+            <strong>媒体线路测速：</strong>仅在你点击测速后，浏览器才会通过原站直连、上述加速线路 A 和测试线路
+            B（derpicdn.lumiuwu.dpdns.org）分别下载同一张公开样图。各线路会接收 IP 地址和请求路径，不会收到登录凭据。
+          </li>
+          <li>
             <strong>大语言模型服务：</strong>彩彩 AI
             的回复由后台配置的大语言模型服务生成，对话内容及前文所述的站内上下文会经本站后台发送至该服务。
           </li>
