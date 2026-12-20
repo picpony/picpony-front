@@ -153,6 +153,41 @@ test('the public Host and protocol survive a reverse proxy; HEAD and 304 retain 
   sandbox(fresh);
 });
 
+test('TLS-terminated same-origin requests require an exact trusted public site and consistent provenance', async () => {
+  const { request, calls } = fixture(() => new Response(null, { headers: MEDIA }));
+  const edge = 'https://dev.picpony.top';
+  const listener = 'http://127.0.0.1:3100';
+  const proxy = {
+    Host: '127.0.0.1:3100',
+    'X-Forwarded-Proto': 'http',
+    'Sec-Fetch-Site': 'same-origin',
+    'Sec-Fetch-Dest': 'empty',
+  };
+  for (const extra of [
+    { Referer: edge + '/settings' },
+    { Origin: edge },
+    { Origin: edge, Referer: edge + '/settings' },
+    { 'Sec-Fetch-Dest': 'image', Referer: edge + '/pic/10' },
+  ]) {
+    assert.equal((await request(VIEW, { ...proxy, ...extra }, 'HEAD', undefined, listener)).status, 200);
+  }
+  for (const extra of [
+    { Referer: 'https://dev.picpony.top.evil.test/' },
+    { Referer: 'http://dev.picpony.top/' },
+    { Referer: edge + ':4433/' },
+    { Origin: 'https://picpony.top', Referer: edge + '/settings' },
+    { Referer: 'https://user@dev.picpony.top/' },
+    { Referer: edge + '/settings', 'Sec-Fetch-Site': 'same-site' },
+    { Origin: edge, 'Sec-Fetch-Site': 'cross-site' },
+    { Referer: 'https://example.org/', 'X-Forwarded-Host': 'example.org' },
+    { Origin: edge + '/path' },
+  ]) {
+    assert.equal((await request(VIEW, { ...proxy, ...extra }, 'HEAD', undefined, listener)).status, 403);
+  }
+  assert.equal((await request(VIEW, { Origin: edge }, 'HEAD', undefined, listener)).status, 403);
+  assert.equal(calls.length, 4);
+});
+
 test('private, malformed, small, query, third-party, unsupported method and multi-range requests never spend quota', async () => {
   const { request, calls, debits } = fixture();
   for (const path of [

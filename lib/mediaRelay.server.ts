@@ -1,3 +1,4 @@
+import { SITE_HOSTS } from '@/lib/constants';
 import { mediaMonthEnd, reserveMediaBytes } from '@/lib/mediaQuota.server';
 import { isRelayMediaPath } from '@/lib/mediaRoute';
 import { connectionTokens } from '@/lib/proxyHeaders';
@@ -31,8 +32,8 @@ function empty(status: number, extra?: Record<string, string>) {
   return new Response(null, { status, headers: { ...HEADERS, ...extra } });
 }
 
-// Same-origin browser traffic only. Host is the public authority behind the reverse
-// proxy; Next may construct request.url with the internal listener instead.
+// TLS can terminate before Next. Without reliable public forwarding headers,
+// trust only an exact, preconfigured HTTPS site + same-origin browser metadata.
 function allowedCaller(headers: Headers, url: URL): boolean {
   const site = headers.get('Sec-Fetch-Site');
   const dest = headers.get('Sec-Fetch-Dest');
@@ -45,11 +46,11 @@ function allowedCaller(headers: Headers, url: URL): boolean {
   const protocol = headers.get('X-Forwarded-Proto') ?? url.protocol.slice(0, -1);
   if (protocol !== 'http' && protocol !== 'https') return false;
   const expected = `${protocol}://${headers.get('Host') ?? url.host}`;
-  if (origin !== null && origin !== expected) return false;
-  if (referer === null) return true;
   try {
-    const ref = new URL(referer);
-    return ref.protocol === `${protocol}:` && !ref.username && !ref.password && ref.origin === expected;
+    const ref = new URL(referer ?? origin!);
+    if (ref.username || ref.password || (origin !== null && origin !== ref.origin)) return false;
+    if (ref.origin === expected) return true;
+    return site === 'same-origin' && ref.protocol === 'https:' && !ref.port && SITE_HOSTS.has(ref.hostname);
   } catch {
     return false;
   }
