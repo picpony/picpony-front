@@ -8,9 +8,9 @@ const env = installBrowserEnv();
 after(() => env.restore());
 const { testMediaSpeed, MEDIA_TEST_MB } = await import('@/lib/mediaSpeed');
 const { FAILURE_MESSAGES } = await import('@/lib/api/errors');
-const direct = 'https://derpicdn.net/img/view/2019/3/1/1974132.png';
+const direct = 'https://derpicdn.net/img/view/2014/8/18/702641.png';
 const edge = direct.replace('derpicdn.net', 'derpicdn.muyni.dpdns.org');
-const bytes = 1_793_803;
+const bytes = 5_375_507;
 const png = (body = new Uint8Array(bytes)) => new Response(body, { headers: { 'Content-Type': 'image/png' } });
 
 test('paired transfers time the full body, reverse order and never use delivery credentials or the HTTP cache', async (t) => {
@@ -18,7 +18,7 @@ test('paired transfers time the full body, reverse order and never use delivery 
   t.mock.method(performance, 'now', () => now);
   const calls = [];
   const progress = [];
-  const times = [400, 200, 600, 1200];
+  const times = [400, 200, 600, 1200, 1400, 700];
   env.setFetch((url, init) => {
     const duration = times[calls.length];
     calls.push({ url, init });
@@ -34,10 +34,10 @@ test('paired transfers time the full body, reverse order and never use delivery 
     );
   });
   const result = await testMediaSpeed(new AbortController().signal, (p) => progress.push(p));
-  assert.equal(MEDIA_TEST_MB, '7.2');
+  assert.equal(MEDIA_TEST_MB, '32.3');
   assert.deepEqual(
     calls.map((call) => call.url),
-    [direct, edge, edge, direct],
+    [direct, edge, edge, direct, direct, edge],
   );
   for (const { init } of calls) {
     assert.equal(init.cache, 'no-store');
@@ -45,10 +45,11 @@ test('paired transfers time the full body, reverse order and never use delivery 
     assert.equal(init.redirect, 'error');
   }
   assert.deepEqual(result, {
-    direct: { ms: 800, bytesPerSecond: bytes / 0.8 },
-    accelerated: { ms: 400, bytesPerSecond: bytes / 0.4 },
+    direct: { ms: 1000, bytesPerSecond: bytes },
+    accelerated: { ms: 500, bytesPerSecond: bytes * 2 },
   });
-  assert.deepEqual([...new Set(progress.map((p) => p.step))], [1, 2, 3, 4]);
+  assert.deepEqual([...new Set(progress.map((p) => p.round))], [1, 2, 3]);
+  assert.equal(progress.at(-1).percent, 100);
   assert.ok(progress.every((p, i) => p.percent >= (progress[i - 1]?.percent ?? 0) && p.percent <= 100));
 });
 
@@ -68,7 +69,7 @@ test('an outage or invalid sample cannot become a fast result, switch lines or d
       return url === edge ? fail() : png();
     });
     const result = await testMediaSpeed(new AbortController().signal, () => {});
-    assert.deepEqual(calls, [direct, edge, direct]);
+    assert.deepEqual(calls, [direct, edge, direct, direct]);
     assert.ok(result.direct.bytesPerSecond > 0);
     assert.ok(result.accelerated.error);
   }
@@ -94,13 +95,13 @@ test('cancelling a stalled body stops the whole run; a deadline stops only that 
     await flush();
     assert.deepEqual(calls, [direct]);
     if (cancel) controller.abort();
-    else t.mock.timers.tick(20_000);
+    else t.mock.timers.tick(60_000);
     const result = await pending;
     if (cancel) {
       assert.equal(result, null);
       assert.deepEqual(calls, [direct]);
     } else {
-      assert.deepEqual(calls, [direct, edge, edge]);
+      assert.deepEqual(calls, [direct, edge, edge, edge]);
       assert.equal(result.direct.error, FAILURE_MESSAGES.timeout);
       assert.ok(result.accelerated.ms > 0);
     }

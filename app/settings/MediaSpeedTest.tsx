@@ -4,7 +4,13 @@ import { useEffect, useRef, useState } from 'react';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import ProgressBar from '@/components/ProgressBar';
-import { MEDIA_TEST_MB, testMediaSpeed, type MediaSpeedProgress, type MediaSpeedResult } from '@/lib/mediaSpeed';
+import {
+  MEDIA_TEST_MB,
+  MEDIA_TEST_ROUNDS,
+  testMediaSpeed,
+  type MediaSpeedProgress,
+  type MediaSpeedResult,
+} from '@/lib/mediaSpeed';
 import { SettingsRow } from './SettingsRow';
 
 const LABELS = { direct: '直连', accelerated: '加速' };
@@ -49,8 +55,8 @@ export default function MediaSpeedTest({ accelerated }: { accelerated: boolean }
       supporting={
         <span role="status">
           {progress
-            ? `正在测试${LABELS[progress.line]}线路（${progress.step}/${progress.total}）`
-            : `${result ? summary(result) : '用同一张原图对比直连和加速'}，每次约用 ${MEDIA_TEST_MB} MB 流量`}
+            ? `第 ${progress.round}/${MEDIA_TEST_ROUNDS} 轮，正在测试${LABELS[progress.line]}线路`
+            : `${result ? summary(result) : `直连和加速各测 ${MEDIA_TEST_ROUNDS} 轮`}，每次约用 ${MEDIA_TEST_MB} MB 流量`}
         </span>
       }
       action={

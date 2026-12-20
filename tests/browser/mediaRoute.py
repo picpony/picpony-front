@@ -8,7 +8,7 @@ from runtime import launch_browser, parse_runner_args
 
 EDGE = 'derpicdn.muyni.dpdns.org'
 CDN = 'derpicdn.net'
-SAMPLE = '/img/view/2019/3/1/1974132.png'
+SAMPLE = '/img/view/2014/8/18/702641.png'
 
 
 with sync_playwright() as playwright, launch_browser(playwright) as browser:
@@ -28,7 +28,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         if url.hostname in (EDGE, CDN):
             if url.path == SAMPLE:
                 probes.append(url.hostname)
-                request_route.fulfill(content_type='image/png', body=fixtures.png(3000).ljust(1_793_803, b'\0'),
+                request_route.fulfill(content_type='image/png', body=fixtures.png(3000).ljust(5_375_507, b'\0'),
                                       headers={'Access-Control-Allow-Origin': '*'})
                 return
             media.append((url.hostname, url.path, request.resource_type))
@@ -108,20 +108,22 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     assert not probes, probes
     row = page.locator('.m3-row').filter(has_text='媒体线路测速')
     start = row.get_by_role('button', name='开始测速')
-    expect(row).to_contain_text('7.2 MB')
+    expect(row).to_contain_text('直连和加速各测 3 轮')
+    expect(row).to_contain_text('32.3 MB')
     held = []
     page.route('**' + SAMPLE, lambda route: held.append(route))
     with page.expect_request('**' + SAMPLE):
         start.click()
     expect(row.get_by_role('progressbar')).to_be_visible()
+    expect(row).to_contain_text('第 1/3 轮')
     row.get_by_role('button', name='取消测速').click()
     expect(start).to_be_visible()
     page.unroute('**' + SAMPLE)
     for request in held:
         request.abort()
     start.click()
-    expect(row.get_by_role('button', name='重新测速')).to_be_visible()
-    assert probes == [CDN, EDGE, EDGE, CDN], probes
+    expect(row.get_by_role('button', name='重新测速')).to_be_visible(timeout=15000)
+    assert probes == [CDN, EDGE, EDGE, CDN, CDN, EDGE], probes
     expect(row.get_by_text('平均用时', exact=False)).to_have_count(2)
     expect(row.locator('dt').filter(has_text='当前')).to_contain_text('加速')
     assert page.evaluate("localStorage.getItem('picpony_media_acceleration')") == 'false'
@@ -132,7 +134,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     expect(row.locator('dt').filter(has_text='当前')).to_contain_text('直连')
     switch.click()
     expect(switch).to_be_checked()
-    assert len(probes) == 4, probes
+    assert len(probes) == 6, probes
     detail(EDGE)
     fail_edge = True
     detail(EDGE)

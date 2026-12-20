@@ -2,16 +2,17 @@ import { ApiError, apiErrorMessage, toApiError } from '@/lib/api/errors';
 import { deadlineSignal } from '@/lib/api/http';
 import { mediaOrigin } from '@/lib/mediaRoute';
 
-// The smallest public original in scripts/probes/probeDerpiEdge.mjs. Reverse the second pair
-// so neither line always goes first. Never use a delivery fallback in a comparison.
-const SAMPLE = '/img/view/2019/3/1/1974132.png';
-const BYTES = 1_793_803;
-const ORDER = ['direct', 'accelerated', 'accelerated', 'direct'] as const;
-const DEADLINE_MS = 20_000;
+// Same public original as the 5 MB probe in scripts/probes/probeDerpiEdge.mjs. Alternate
+// the first line each round. Never use a delivery fallback in a comparison.
+const SAMPLE = '/img/view/2014/8/18/702641.png';
+const BYTES = 5_375_507;
+const ORDER = ['direct', 'accelerated', 'accelerated', 'direct', 'direct', 'accelerated'] as const;
+const DEADLINE_MS = 60_000;
 
+export const MEDIA_TEST_ROUNDS = ORDER.length / 2;
 export const MEDIA_TEST_MB = ((BYTES * ORDER.length) / 1e6).toFixed(1);
 type Line = (typeof ORDER)[number];
-export type MediaSpeedProgress = { line: Line; step: number; total: number; percent: number };
+export type MediaSpeedProgress = { line: Line; round: number; percent: number };
 export type MediaSpeedResult = Record<Line, { ms: number; bytesPerSecond: number } | { error: string }>;
 
 async function measure(line: Line, signal: AbortSignal, onBytes: (bytes: number) => void) {
@@ -47,7 +48,7 @@ async function measure(line: Line, signal: AbortSignal, onBytes: (bytes: number)
 
 function reading(total: number | string) {
   if (typeof total === 'string') return { error: total };
-  const ms = total / 2;
+  const ms = total / MEDIA_TEST_ROUNDS;
   return { ms, bytesPerSecond: (BYTES * 1000) / ms };
 }
 
@@ -63,7 +64,7 @@ export async function testMediaSpeed(
     const report = (bytes: number) => {
       if (signal.aborted) return;
       const percent = ((index + bytes / BYTES) / ORDER.length) * 100;
-      onProgress({ line, step: index + 1, total: ORDER.length, percent });
+      onProgress({ line, round: Math.floor(index / 2) + 1, percent });
     };
     report(0);
     const deadline = deadlineSignal(signal, DEADLINE_MS);
