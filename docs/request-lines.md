@@ -41,6 +41,12 @@ The layout preconnects to `derpicdn.net` and, when enabled, `derpicdn.muyni.dpdn
 
 Use `useMediaUrl()` for large rendered media and `currentMediaUrl()` for matching warmups and downloads. Keep source records, share links, history, translation and optimizer inputs canonical. Never route private paths, site assets, arbitrary hosts or query parameters through the Worker. Keep time fragments intact; `?retry=` requests always go direct. The explicit open-original link is independent. See [image delivery](scrolling.md#image-delivery-and-ssr) for the retry budget.
 
+### Media speed test
+
+`媒体线路测速` in [settings](../app/settings/MediaSpeedTest.tsx) is a manual comparison, available even when the administrator pins acceleration. It never changes the active line or saves the results. [The probe](../lib/mediaSpeed.ts) reads the same 1,793,803-byte public PNG in direct → accelerated → accelerated → direct order (about 7.2 MB). Reads are sequential, omit credentials, bypass the browser cache and reject redirects. No probe runs on mount, policy refresh or toggle.
+
+Each sample measures time from request start through the last byte, including connection setup. The display uses mean time per image and total bytes divided by total time for each line. Time savings are relative to the slower line; differences below 5% are shown as similar. A failed, incomplete or timed-out sample (20 seconds) disqualifies only its line, without fallback. Cancelling or leaving the page aborts the run.
+
 ### Deploy the media Worker
 
 1. Replace the trial on `derpicdn.muyni.dpdns.org` with [workers/derpi-media.mjs](../workers/derpi-media.mjs) as a Cloudflare module Worker. No bindings are needed. Serve only this exact HTTPS hostname. The former test page, the root and `workers.dev` are not production routes.
@@ -109,6 +115,6 @@ Short links are created through `POST /api/v1/share-links`. Visiting `/s/<id>` r
 
 ## Verification
 
-For media changes, run `node --test tests/unit/mediaRoute.test.mjs tests/unit/derpiMediaWorker.test.mjs` and, after a production build, `node tests/browser/run.mjs --script=tests/browser/mediaRoute.py` and `bun run test:card-video`.
+For media changes, run `node --test tests/unit/mediaRoute.test.mjs tests/unit/mediaSpeed.test.mjs tests/unit/derpiMediaWorker.test.mjs` and, after a production build, `node tests/browser/run.mjs --script=tests/browser/mediaRoute.py` and `bun run test:card-video`.
 
 Run `bun run check`; focused suites include `tests/unit/dataLayer.test.mjs`, `tests/unit/dataBoundaries.test.mjs`, `tests/unit/apiErrors.test.mjs`, `tests/unit/siteStatus.test.mjs`, `tests/unit/apiTransport.test.mjs` and `tests/unit/proxyPacing.test.mjs`. Changes to screen reads also require `bun run net:audit`.

@@ -28,6 +28,7 @@ import {
 import { currentLineLabels, isMediaForced, refreshRoutePolicy, subscribeRouteState } from '@/lib/route';
 import { useMediaAcceleration } from '@/lib/mediaSizeContext';
 import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
+import MediaSpeedTest from './MediaSpeedTest';
 import { SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
 
 const GALLERY_SIZE_OPTIONS: { value: GalleryImageSize; label: string }[] = [
@@ -171,6 +172,7 @@ export default function LinesSection() {
           onChange={changeMediaAcceleration}
         />
       )}
+      <MediaSpeedTest accelerated={accelerated} />
       {/* Device-local image clarity presets: stay visible even when an admin pins request lines,
           and stay off cloud sync so a phone and a desktop can hold independent choices. */}
       <SettingsRow
