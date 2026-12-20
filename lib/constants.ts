@@ -41,9 +41,6 @@ export const SEARCH_IMAGE_API = '/api/search/api/upload-search';
 /** Cache invalidation tag for `GET /api/v1/bootstrap` (routing policy, maintenance and seasonal themes) and `/semantic-searches/settings`. */
 export const SITE_STATUS_CACHE_TAG = 'site-status';
 
-/** Per-tab limits, not device preferences. No URLs or network measurements. */
-export const SESSION_KEYS = { originalAttempted: 'picpony_original_attempted' } as const;
-
 export const LS_KEYS = {
   userInfo: 'user_info',
   contentFilter: 'trixie_content_filter',
@@ -90,6 +87,9 @@ export const LS_KEYS = {
   /** 详情页视频大小（仅本设备）: `follow`（默认，跟随图片规格） / `medium` / `large` / `full`. */
   detailVideoSize: 'picpony_detail_video_size',
   mediaAcceleration: 'picpony_media_acceleration',
+  mediaMethod: 'picpony_media_method',
+  /** 并行加载（仅本设备，按需读取）: enabled only on an explicit `true`. */
+  parallelMedia: 'picpony_parallel_media',
   showUploads: 'picpony_show_uploads',
   showFaves: 'picpony_show_faves',
   showPosts: 'picpony_show_posts',
@@ -232,6 +232,7 @@ export const COOKIE_KEYS = {
   /** 详情页视频大小（仅本设备，SSR 首屏镜像）: `follow` / `medium` / `large` / `full`. */
   detailVideoSize: 'detailVideoSize',
   mediaAcceleration: 'mediaAcceleration',
+  mediaMethod: 'mediaMethod',
   /**
    * `1` when the backend last said this device's session may use the site during
    * maintenance (`is_admin` on the status document, read with the session's token). The

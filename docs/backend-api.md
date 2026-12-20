@@ -39,7 +39,7 @@ The [session](../lib/assistant/session.ts) follows one active turn through the [
 
 ## Browser and server paths
 
-All same-origin BFF handlers live under `/api/` (`/api/v1/*`, `/api/relay`, `/api/upload/submit`, `/api/search/*`). Together with `/s/*` short links, they share `SANDBOX_HEADERS` (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`, `X-Robots-Tag: noindex, nofollow`) from [lib/routeResponse.server.ts](../lib/routeResponse.server.ts) so API answers, local errors and rate-limit responses are never framed, sniffed or indexed. See [Relay and response boundaries](request-lines.md#relay-and-response-boundaries) for the anonymous hops and `next.config.ts` exclusion rules.
+All same-origin BFF handlers live under `/api/` (`/api/v1/*`, `/api/relay`, `/api/upload/submit`, `/api/search/*`, `/api/media/*`). Together with `/s/*` short links, they share `SANDBOX_HEADERS` (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`, `X-Robots-Tag: noindex, nofollow`) from [lib/routeResponse.server.ts](../lib/routeResponse.server.ts) so API answers, local errors and rate-limit responses are never framed, sniffed or indexed. See [Relay and response boundaries](request-lines.md#relay-and-response-boundaries) for the anonymous hops and `next.config.ts` exclusion rules.
 
 The browser reaches the Rust backend through the same-origin [API proxy](../app/api/v1/[...path]/route.ts). It:
 

@@ -7,8 +7,18 @@ import worker from '../../workers/derpi-media.mjs';
 requireTypeStripping('mediaRoute.test');
 const env = installBrowserEnv({ routePolicy: { api: 'auto', forceMediaAcceleration: true } });
 after(() => env.restore());
-const { acceleratedMediaUrl, directMediaUrl, mediaOrigin } = await import('@/lib/mediaRoute');
-const { changeMediaAcceleration, currentMediaUrl, subscribeMediaRoute } = await import('@/lib/mediaSizeStore');
+const { acceleratedMediaUrl, directMediaUrl, isRelayMediaPath, mediaOrigin, mediaUrlFor, relayMediaUrl } =
+  await import('@/lib/mediaRoute');
+const {
+  changeMediaAcceleration,
+  changeMediaMethod,
+  changeParallelMedia,
+  currentMediaUrl,
+  readMediaMethod,
+  readParallelMedia,
+  subscribeMediaRoute,
+  subscribeMediaSize,
+} = await import('@/lib/mediaSizeStore');
 const route = await import('@/lib/route');
 const { LS_KEYS, COOKIE_KEYS } = await import('@/lib/constants');
 const { resolveNextAttempt, createInitialAttempt } = await import('@/lib/imageLoader');
@@ -16,9 +26,12 @@ const { buildVideoSources, derpiVideoPosterUrl } = await import('@/lib/videoForm
 
 const CDN = 'https://derpicdn.net';
 const EDGE = 'https://derpicdn.muyni.dpdns.org';
+const RELAY = '/api/media';
+const absoluteRelay = env.window.location.origin + RELAY;
 const path = '/img/2024/2/29/123';
 const raw = `${CDN}${path}/large.png`;
 const accelerated = `${EDGE}${path}/large.png`;
+const relayed = `${RELAY}${path}/large.png`;
 
 test('default-on device preference survives the forced policy, even before hydration and across tabs', async () => {
   env.values.set(LS_KEYS.mediaAcceleration, 'false');
@@ -54,9 +67,110 @@ test('default-on device preference survives the forced policy, even before hydra
   }
 });
 
+test('the device keeps its method when disabled and can still choose one under a forced policy', () => {
+  route.applySavedRoutePolicy({ global_force_media_acceleration: false });
+  assert.equal(readMediaMethod(), 'worker');
+  changeMediaAcceleration(false);
+  route.applySavedRoutePolicy({ global_force_media_acceleration: true });
+  changeMediaMethod('relay');
+  assert.equal(currentMediaUrl(raw), relayed);
+  assert.equal(env.values.get(LS_KEYS.mediaAcceleration), 'false');
+  assert.equal(env.values.get(LS_KEYS.mediaMethod), 'relay');
+  assert.equal(env.cookies.get(COOKIE_KEYS.mediaMethod), 'relay');
+  route.applySavedRoutePolicy({ global_force_media_acceleration: false });
+  assert.equal(currentMediaUrl(relayed), raw);
+  assert.equal(readMediaMethod(), 'relay');
+  changeMediaAcceleration(true);
+  assert.equal(currentMediaUrl(raw), relayed);
+  changeMediaMethod('worker');
+  assert.equal(currentMediaUrl(relayed), accelerated);
+  assert.equal(env.values.has(LS_KEYS.mediaMethod), false);
+  assert.equal(env.cookies.has(COOKIE_KEYS.mediaMethod), false);
+});
+
+test('method changes from another tab reach subscribers and update the SSR cookie', () => {
+  const updates = [];
+  const unsubscribe = subscribeMediaRoute(() => updates.push(currentMediaUrl(raw)));
+  try {
+    env.values.set(LS_KEYS.mediaMethod, 'relay');
+    env.window.dispatchEvent({ type: 'storage', key: LS_KEYS.mediaMethod });
+    assert.deepEqual(updates, [relayed]);
+    assert.equal(env.cookies.get(COOKIE_KEYS.mediaMethod), 'relay');
+    env.values.set(LS_KEYS.mediaMethod, 'invalid');
+    env.window.dispatchEvent({ type: 'storage', key: LS_KEYS.mediaMethod });
+    assert.deepEqual(updates, [relayed, accelerated]);
+    assert.equal(env.cookies.has(COOKIE_KEYS.mediaMethod), false);
+    changeMediaMethod('relay');
+    env.values.clear();
+    env.window.dispatchEvent({ type: 'storage', key: null });
+    assert.deepEqual(updates, [relayed, accelerated, relayed, accelerated]);
+    assert.equal(env.cookies.has(COOKIE_KEYS.mediaMethod), false);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('parallel loading is opt-in and can change while acceleration is off or forced', () => {
+  route.applySavedRoutePolicy({ global_force_media_acceleration: false });
+  changeMediaAcceleration(false);
+  assert.equal(readParallelMedia(), false);
+  changeParallelMedia(true);
+  assert.equal(env.values.get(LS_KEYS.parallelMedia), 'true');
+  assert.equal(readParallelMedia(), true);
+  assert.equal(currentMediaUrl(raw), raw);
+  route.applySavedRoutePolicy({ global_force_media_acceleration: true });
+  assert.equal(readParallelMedia(), true);
+  changeParallelMedia(false);
+  assert.equal(env.values.has(LS_KEYS.parallelMedia), false);
+  assert.equal(readParallelMedia(), false);
+  assert.equal(currentMediaUrl(raw), accelerated);
+  assert.equal(env.values.get(LS_KEYS.mediaAcceleration), 'false');
+  route.applySavedRoutePolicy({ global_force_media_acceleration: false });
+  changeMediaAcceleration(true);
+});
+
+test('parallel loading reacts to same-tab writes, other tabs and storage clear', () => {
+  const updates = [];
+  const unsubscribe = subscribeMediaSize(() => updates.push(readParallelMedia()));
+  try {
+    changeParallelMedia(true);
+    env.values.set(LS_KEYS.parallelMedia, 'invalid');
+    env.window.dispatchEvent({ type: 'storage', key: LS_KEYS.parallelMedia });
+    env.values.set(LS_KEYS.parallelMedia, 'true');
+    env.window.dispatchEvent({ type: 'storage', key: LS_KEYS.parallelMedia });
+    env.values.clear();
+    env.window.dispatchEvent({ type: 'storage', key: null });
+    assert.deepEqual(updates, [true, false, true, false]);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('the current selection still works if the device cannot write localStorage', (t) => {
+  t.mock.method(env.localStorage, 'setItem', () => {
+    throw new Error('QuotaExceededError');
+  });
+  changeParallelMedia(true);
+  changeMediaMethod('relay');
+  assert.equal(readParallelMedia(), true);
+  assert.equal(env.values.has(LS_KEYS.mediaMethod), false);
+  assert.equal(currentMediaUrl(raw), relayed);
+  assert.equal(env.cookies.get(COOKIE_KEYS.mediaMethod), 'relay');
+  changeMediaMethod('worker');
+  changeParallelMedia(false);
+  assert.equal(readParallelMedia(), false);
+  assert.equal(currentMediaUrl(raw), accelerated);
+});
+
 test('only approved, public objects are mapped; private keys, API paths and nested URLs never cross the boundary', () => {
   assert.equal(mediaOrigin(true), EDGE);
   assert.equal(mediaOrigin(false), CDN);
+  assert.equal(mediaOrigin(true, 'worker'), EDGE);
+  assert.equal(mediaOrigin(true, 'relay'), RELAY);
+  assert.equal(mediaOrigin(false, 'relay'), CDN);
+  assert.equal(mediaUrlFor(true), acceleratedMediaUrl);
+  assert.equal(mediaUrlFor(true, 'relay'), relayMediaUrl);
+  assert.equal(mediaUrlFor(false, 'relay'), directMediaUrl);
   for (const value of [
     '',
     '/api/v1/media/asset',
@@ -66,6 +180,11 @@ test('only approved, public objects are mapped; private keys, API paths and nest
     'https://derpicdn.net.example/img/2024/2/29/123/large.png',
     'https://derpicdn.net@other.test/img/2024/2/29/123/large.png',
     'https://user@derpicdn.net/img/2024/2/29/123/large.png',
+    `https://other.test${RELAY}${path}/large.png`,
+    `https://app.invalid.example${RELAY}${path}/large.png`,
+    `https://user@app.invalid${RELAY}${path}/large.png`,
+    `${RELAY}${path}-key/full.png`,
+    `${absoluteRelay}${path}/large.png?private=1`,
     'https://derpicdn.net/img/view/2025/2/29/123.png',
     `${CDN}/img/view/2024/2/29/123-key.png`,
     `${CDN}${path}-key/medium.png`,
@@ -77,34 +196,82 @@ test('only approved, public objects are mapped; private keys, API paths and nest
     `${CDN}${path}/%2e%2e/full.png`,
     `${CDN}${path}/other.png`,
     `${CDN}/api/v1/json/images/123`,
-  ])
+  ]) {
     assert.equal(acceleratedMediaUrl(value), value);
+    assert.equal(relayMediaUrl(value), value);
+    assert.equal(directMediaUrl(value), value);
+  }
 });
 
-test('only large public files use the Worker; previews and cache-busted requests stay direct', () => {
+test('public originals and large renditions switch routes, retaining video time fragments', () => {
+  for (const file of [
+    '/img/view/2014/8/18/702641.png',
+    '/img/view/2024/02/29/123__safe_tag+tag.gif',
+    `${path}/large.jpg`,
+    `${path}/tall.apng`,
+    `${path}/full.webm`,
+  ]) {
+    assert.equal(isRelayMediaPath(file), true);
+    for (const suffix of ['', '#t=0.1,1.5']) {
+      for (const base of [CDN, EDGE, RELAY, absoluteRelay]) {
+        const src = base + file + suffix;
+        assert.equal(directMediaUrl(src), CDN + file + suffix);
+        assert.equal(acceleratedMediaUrl(src), EDGE + file + suffix);
+        assert.equal(relayMediaUrl(src), RELAY + file + suffix);
+      }
+    }
+  }
+});
+
+test('the server path check rejects noncanonical, private, query and fragment-bearing paths', () => {
+  for (const file of [
+    raw,
+    `${path}/large.png?retry=12`,
+    `${path}/large.png#t=1`,
+    `${path}/large.png?`,
+    `${path}/large.svg`,
+    `${path}/%2e%2e/full.png`,
+    `${path}-key/full.png`,
+    '/img/view/2025/2/29/123.png',
+    '/img/view/2024/2/29/123-key.png',
+    '/img/download/2024/2/29/123.png',
+  ]) {
+    assert.equal(isRelayMediaPath(file), false, file);
+  }
+});
+
+test('previews and cache-busted requests stay direct on both accelerated routes', () => {
   for (const slot of ['thumb_tiny', 'thumb_small', 'thumb', 'small', 'medium']) {
     for (const ext of ['png', 'gif', 'mp4', 'webm']) {
       const file = `${path}/${slot}.${ext}#t=0.1`;
+      assert.equal(isRelayMediaPath(`${path}/${slot}.${ext}`), false);
       assert.equal(acceleratedMediaUrl(CDN + file), CDN + file);
       assert.equal(acceleratedMediaUrl(EDGE + file), CDN + file);
+      assert.equal(relayMediaUrl(CDN + file), CDN + file);
+      assert.equal(relayMediaUrl(RELAY + file), CDN + file);
     }
   }
-  assert.equal(acceleratedMediaUrl(`${raw}?retry=12`), `${raw}?retry=12`);
-  assert.equal(acceleratedMediaUrl(`${CDN}${path}/tall.png`), `${EDGE}${path}/tall.png`);
+  for (const base of [CDN, EDGE, RELAY, absoluteRelay]) {
+    const file = `${path}/full.mp4?retry=12#t=0.1`;
+    assert.equal(acceleratedMediaUrl(base + file), CDN + file);
+    assert.equal(relayMediaUrl(base + file), CDN + file);
+  }
 });
 
-test('a failed Worker request immediately switches to direct and never goes back', () => {
-  const url = accelerated + '#t=0.1';
-  const initial = createInitialAttempt(url, { optimize: false });
-  const direct = resolveNextAttempt(url, initial);
-  assert.equal(direct.url, raw + '#t=0.1');
-  assert.equal(direct.delayMs, 0);
-  assert.equal(direct.retries, 1);
-  const retry = resolveNextAttempt(url, direct);
-  assert.ok(retry.url.startsWith(raw));
-  assert.match(retry.url, /\?retry=\d+#t=0\.1$/);
-  assert.ok(retry.delayMs > 0);
-  assert.equal(resolveNextAttempt(url, retry).giveUp, true);
+test('a failed accelerated request immediately switches to direct and never goes back', () => {
+  for (const base of [EDGE, RELAY, absoluteRelay]) {
+    const url = `${base}${path}/large.png#t=0.1`;
+    const initial = createInitialAttempt(url, { optimize: false });
+    const direct = resolveNextAttempt(url, initial);
+    assert.equal(direct.url, raw + '#t=0.1');
+    assert.equal(direct.delayMs, 0);
+    assert.equal(direct.retries, 1);
+    const retry = resolveNextAttempt(url, direct);
+    assert.ok(retry.url.startsWith(raw));
+    assert.match(retry.url, /\?retry=\d+#t=0\.1$/);
+    assert.ok(retry.delayMs > 0);
+    assert.equal(resolveNextAttempt(url, retry).giveUp, true);
+  }
   const optimized = createInitialAttempt(raw);
   assert.equal(resolveNextAttempt(accelerated, optimized).url, raw, 'optimizer failures go directly to the CDN');
 });

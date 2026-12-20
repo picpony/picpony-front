@@ -12,13 +12,13 @@ const PROTOCOLS = new Map([
   ['http/1.1', 'HTTP/1.1'],
 ]);
 
-export const MEDIA_TEST_LINES = ['direct', 'accelerated', 'alternate'] as const;
+export const MEDIA_TEST_LINES = ['direct', 'worker', 'relay'] as const;
 type Line = (typeof MEDIA_TEST_LINES)[number];
-// B is a probe target only. Never pass it to the viewer, preconnects or download fallback.
+// Probe fixed destinations even if the user changes their preference mid-run.
 const ORIGINS = {
   direct: mediaOrigin(false),
-  accelerated: mediaOrigin(true),
-  alternate: 'https://derpicdn.lumiuwu.dpdns.org',
+  worker: mediaOrigin(true, 'worker'),
+  relay: mediaOrigin(true, 'relay'),
 } satisfies Record<Line, string>;
 
 // Rotate each line through each position once, without racing transfers.
@@ -51,6 +51,13 @@ async function measure(line: Line, signal: AbortSignal, onBytes: (bytes: number)
   const res = await fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', signal });
   if (res.status !== 200 || !res.body || !/^image\/png(?:;|$)/i.test(res.headers.get('content-type') ?? '')) {
     void res.body?.cancel().catch(() => {});
+    if (line === 'relay' && res.status === 429 && res.headers.get('X-Media-Quota') === 'exhausted') {
+      throw new ApiError('http', {
+        status: res.status,
+        message: '本月中转流量已用完，可改用 Worker A 或下月再试',
+        retryable: false,
+      });
+    }
     throw new ApiError(res.ok ? 'invalid' : 'http', { status: res.status });
   }
 
@@ -74,7 +81,7 @@ async function measure(line: Line, signal: AbortSignal, onBytes: (bytes: number)
   }
   if (bytes !== BYTES) throw new ApiError('invalid');
   const ms = Math.max(1, performance.now() - start);
-  if (line === 'direct') return { ms };
+  if (line !== 'worker') return { ms };
 
   const family = res.headers.get('X-Media-Family');
   const colo = res.headers.get('X-Media-Colo');
@@ -106,7 +113,7 @@ export async function testMediaSpeed(
   signal: AbortSignal,
   onProgress: (progress: MediaSpeedProgress) => void,
 ): Promise<MediaSpeedResult | null> {
-  const byLine: Record<Line, Sample[] | string> = { direct: [], accelerated: [], alternate: [] };
+  const byLine: Record<Line, Sample[] | string> = { direct: [], worker: [], relay: [] };
   for (const [index, line] of ORDER.entries()) {
     if (signal.aborted) return null;
     const samples = byLine[line];
@@ -130,7 +137,7 @@ export async function testMediaSpeed(
   if (signal.aborted) return null;
   return {
     direct: reading(byLine.direct),
-    accelerated: reading(byLine.accelerated),
-    alternate: reading(byLine.alternate),
+    worker: reading(byLine.worker),
+    relay: reading(byLine.relay),
   };
 }

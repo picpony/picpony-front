@@ -121,7 +121,7 @@ test('CORS downloads allow only PicPony and loopback; no-cors embeds may suppres
   ]) {
     const response = await request(PNG, { Origin: origin, 'Sec-Fetch-Dest': 'empty' });
     assert.equal(response.status, 200);
-    assert.equal(response.headers.get('Timing-Allow-Origin'), origin);
+    assert.equal(response.headers.has('Timing-Allow-Origin'), false);
     assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
     assert.match(response.headers.get('Access-Control-Expose-Headers'), /Content-Range/);
     sandbox(response);
@@ -138,30 +138,31 @@ test('CORS downloads allow only PicPony and loopback; no-cors embeds may suppres
   assert.equal(calls.length, 8);
 });
 
-test('only verified images may share coarse family timing; HEAD and OPTIONS expose no diagnostics', async (t) => {
+test('normal images, video, HEAD and OPTIONS do not process or expose connection metadata', async (t) => {
   const calls = stub(
     t,
-    () => new Response(null, { headers: { 'Content-Type': 'image/png', 'Timing-Allow-Origin': '*' } }),
+    () =>
+      new Response(null, {
+        headers: { 'Content-Type': 'image/png', 'Timing-Allow-Origin': '*', 'Server-Timing': 'upstream' },
+      }),
   );
   const cf = { httpProtocol: 'HTTP/2', colo: 'HKG' };
-  const client = { 'CF-Connecting-IP': '192.0.2.1' };
-  const image = { ...client, 'Sec-Fetch-Dest': 'image', 'Sec-Fetch-Mode': 'no-cors' };
-  for (const [headers, method, timing] of [
-    [{ ...image, Referer: 'https://dev.picpony.top/pic/1?private=1' }, 'GET', 'https://dev.picpony.top'],
-    [image, 'GET', null],
-    [{ ...client, Origin: SITE }, 'HEAD', SITE],
-    [{ ...client, Origin: SITE, 'Access-Control-Request-Method': 'GET' }, 'OPTIONS', null],
+  const image = { 'Sec-Fetch-Dest': 'image', 'Sec-Fetch-Mode': 'no-cors' };
+  for (const [headers, method] of [
+    [{ ...image, Referer: 'https://dev.picpony.top/pic/1?private=1' }, 'GET'],
+    [image, 'GET'],
+    [{ Origin: SITE, 'Sec-Fetch-Dest': 'image' }, 'GET'],
+    [{ Origin: SITE, 'Sec-Fetch-Dest': 'video' }, 'GET'],
+    [{ Origin: SITE }, 'HEAD'],
+    [{ Origin: SITE, 'Access-Control-Request-Method': 'GET' }, 'OPTIONS'],
   ]) {
-    const response = await request(PNG, headers, method, cf);
+    const response = await request(PNG, { ...headers, 'CF-Connecting-IP': '2001:db8::42' }, method, cf);
     assert.ok(response.ok);
-    assert.equal(response.headers.get('Timing-Allow-Origin'), timing);
-    assert.equal(response.headers.get('Server-Timing'), timing && method === 'GET' ? 'ppaf;desc="IPv4"' : null);
+    assert.equal(response.headers.has('Timing-Allow-Origin'), false);
+    assert.equal(response.headers.has('Server-Timing'), false);
     connection(response);
   }
-  const hit = await request(PNG, { ...image, Referer: SITE + '/', 'CF-Connecting-IP': '2001:db8::42' }, 'GET', cf);
-  assert.equal(hit.headers.get('Server-Timing'), 'ppaf;desc="IPv6"');
-  assert.equal(hit.headers.get('Timing-Allow-Origin'), SITE);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 5);
 });
 
 test('CORS GET exposes only coarse edge metadata and sends none of it upstream', async (t) => {
@@ -179,7 +180,7 @@ test('CORS GET exposes only coarse edge metadata and sends none of it upstream',
     };
     const response = await request(PNG, headers, 'GET', { httpProtocol, colo: 'HKG' });
     assert.equal(response.status, 200);
-    assert.equal(response.headers.get('Timing-Allow-Origin'), SITE);
+    assert.equal(response.headers.has('Timing-Allow-Origin'), false);
     assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
     assert.equal(response.headers.get('Vary'), 'Accept-Encoding');
     assert.match(response.headers.get('Access-Control-Expose-Headers'), /Content-Range/);

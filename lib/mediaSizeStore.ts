@@ -1,8 +1,8 @@
 'use client';
 
 /**
- * Device-only gallery, detail and slideshow preferences, mirrored into cookies so SSR
- * first paint matches the browser without hydration drift. Intentionally NOT
+ * Device-only gallery, detail and slideshow preferences. Mirror first-paint choices
+ * into cookies so SSR matches the browser without hydration drift. Intentionally NOT
  * in `SYNCED_SETTINGS`: a phone and a desktop can keep independent clarity vs bandwidth choices.
  */
 
@@ -23,7 +23,7 @@ import {
   type SlideshowImageSize,
 } from '@/lib/mediaSize';
 import { useSsrMediaSizes } from '@/lib/mediaSizeContext';
-import { mediaUrlFor } from '@/lib/mediaRoute';
+import { DEFAULT_MEDIA_METHOD, mediaUrlFor, parseMediaMethod, type MediaMethod } from '@/lib/mediaRoute';
 import { isMediaForced, subscribeRouteState } from '@/lib/route';
 
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
@@ -40,6 +40,10 @@ let slideshowStorageFailed = false;
 let detailVideoStorageFailed = false;
 let mediaFallback = true;
 let mediaStorageFailed = false;
+let methodFallback: MediaMethod = DEFAULT_MEDIA_METHOD;
+let methodStorageFailed = false;
+let parallelFallback = false;
+let parallelStorageFailed = false;
 
 function readStorage(key: string): string | null | undefined {
   if (typeof window === 'undefined') return null;
@@ -87,24 +91,29 @@ function onStorage(event: StorageEvent) {
     event.key === LS_KEYS.detailImageSize ||
     event.key === LS_KEYS.slideshowImageSize ||
     event.key === LS_KEYS.detailVideoSize ||
-    event.key === LS_KEYS.mediaAcceleration
+    event.key === LS_KEYS.mediaAcceleration ||
+    event.key === LS_KEYS.mediaMethod ||
+    event.key === LS_KEYS.parallelMedia
   ) {
     if (event.key === null || event.key === LS_KEYS.galleryImageSize) galleryStorageFailed = false;
     if (event.key === null || event.key === LS_KEYS.detailImageSize) detailStorageFailed = false;
     if (event.key === null || event.key === LS_KEYS.slideshowImageSize) slideshowStorageFailed = false;
     if (event.key === null || event.key === LS_KEYS.detailVideoSize) detailVideoStorageFailed = false;
     if (event.key === null || event.key === LS_KEYS.mediaAcceleration) mediaStorageFailed = false;
+    if (event.key === null || event.key === LS_KEYS.mediaMethod) methodStorageFailed = false;
+    if (event.key === null || event.key === LS_KEYS.parallelMedia) parallelStorageFailed = false;
     /* Keep the SSR cookies in step when another tab changes a preference. */
     readGalleryImageSize();
     readDetailImageSize();
     readSlideshowImageSize();
     readDetailVideoSize();
     readMediaAcceleration();
+    readMediaMethod();
     notify();
   }
 }
 
-/** Subscribe to media size changes (same-tab writes and cross-tab storage events). */
+/** Subscribe to device media preferences (same-tab writes and cross-tab storage events). */
 export function subscribeMediaSize(listener: () => void): () => void {
   if (listeners.size === 0 && typeof window !== 'undefined') {
     window.addEventListener('storage', onStorage);
@@ -136,6 +145,43 @@ export function changeMediaAcceleration(enabled: boolean): void {
   notify();
 }
 
+export function readMediaMethod(): MediaMethod {
+  if (typeof window === 'undefined') return DEFAULT_MEDIA_METHOD;
+  const raw = methodStorageFailed ? undefined : readStorage(LS_KEYS.mediaMethod);
+  const value = raw === undefined ? methodFallback : parseMediaMethod(raw);
+  methodFallback = value;
+  mirrorCookie(COOKIE_KEYS.mediaMethod, value === DEFAULT_MEDIA_METHOD ? null : value);
+  return value;
+}
+
+/** A forced policy enables acceleration but never chooses the method for this device. */
+export function changeMediaMethod(next: MediaMethod): void {
+  const value = parseMediaMethod(next);
+  const stored = value === DEFAULT_MEDIA_METHOD ? null : value;
+  methodFallback = value;
+  methodStorageFailed = !writeStorage(LS_KEYS.mediaMethod, stored);
+  mirrorCookie(COOKIE_KEYS.mediaMethod, stored);
+  notify();
+}
+
+/** An independent opt-in for user-initiated original loads; no SSR cookie or policy override. */
+export function readParallelMedia(): boolean {
+  if (typeof window === 'undefined') return false;
+  const raw = parallelStorageFailed ? undefined : readStorage(LS_KEYS.parallelMedia);
+  if (raw !== undefined) parallelFallback = raw === 'true';
+  return parallelFallback;
+}
+
+export function changeParallelMedia(enabled: boolean): void {
+  parallelFallback = enabled;
+  parallelStorageFailed = !writeStorage(LS_KEYS.parallelMedia, enabled ? 'true' : null);
+  notify();
+}
+
+export function useParallelMedia(): boolean {
+  return useSyncExternalStore(subscribeMediaSize, readParallelMedia, () => false);
+}
+
 export function subscribeMediaRoute(listener: () => void) {
   const stopDevice = subscribeMediaSize(listener);
   const stopPolicy = subscribeRouteState(listener);
@@ -151,7 +197,7 @@ export function mediaAccelerationEnabled() {
 
 /** For imperative download and warmup requests. Rendered media uses useMediaUrl(). */
 export function currentMediaUrl(src: string) {
-  return mediaUrlFor(mediaAccelerationEnabled())(src);
+  return mediaUrlFor(mediaAccelerationEnabled(), readMediaMethod())(src);
 }
 
 /** Live gallery image size on this device, mirroring into the SSR cookie if needed. */
@@ -268,4 +314,8 @@ export function resetMediaSizeStoreForTests(): void {
   detailVideoStorageFailed = false;
   mediaFallback = true;
   mediaStorageFailed = false;
+  methodFallback = DEFAULT_MEDIA_METHOD;
+  methodStorageFailed = false;
+  parallelFallback = false;
+  parallelStorageFailed = false;
 }

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import ProgressBar from '@/components/ProgressBar';
+import type { MediaMethod } from '@/lib/mediaRoute';
 import {
   compareMediaSpeed,
   MEDIA_TEST_LINES,
@@ -15,7 +16,7 @@ import {
 } from '@/lib/mediaSpeed';
 import { SettingsRow } from './SettingsRow';
 
-const LABELS = { direct: '原站直连', accelerated: '加速线路 A', alternate: '加速线路 B' };
+const LABELS = { direct: '原站直连', worker: 'Worker A', relay: '香港服务器中转' };
 
 function summary(result: MediaSpeedResult) {
   const comparison = compareMediaSpeed(result);
@@ -30,8 +31,8 @@ function speed(bytes: number) {
   return bytes >= 1e6 ? `${(bytes / 1e6).toFixed(2)} MB/s` : `${Math.round(bytes / 1000)} KB/s`;
 }
 
-export default function MediaSpeedTest({ accelerated }: { accelerated: boolean }) {
-  const current = accelerated ? 'accelerated' : 'direct';
+export default function MediaSpeedTest({ accelerated, method }: { accelerated: boolean; method: MediaMethod }) {
+  const current = accelerated ? method : 'direct';
   const active = useRef<AbortController | null>(null);
   const [progress, setProgress] = useState<MediaSpeedProgress | null>(null);
   const [result, setResult] = useState<MediaSpeedResult | null>(null);
@@ -57,12 +58,24 @@ export default function MediaSpeedTest({ accelerated }: { accelerated: boolean }
   return (
     <SettingsRow
       label="媒体线路测速"
+      badge={
+        !result && (
+          <Badge tone="primary" size="sm">
+            当前：{LABELS[current]}
+          </Badge>
+        )
+      }
       supporting={
-        <span role="status">
-          {progress
-            ? `第 ${progress.round}/${MEDIA_TEST_ROUNDS} 轮，正在测试${LABELS[progress.line]}`
-            : `${result ? summary(result) : `直连、加速线路 A 和 B 各测 ${MEDIA_TEST_ROUNDS} 轮`}，每次约用 ${MEDIA_TEST_MB} MB 流量`}
-        </span>
+        <>
+          <span role="status">
+            {progress
+              ? `第 ${progress.round}/${MEDIA_TEST_ROUNDS} 轮，正在测试：${LABELS[progress.line]}`
+              : result
+                ? summary(result)
+                : `原站直连、Worker A 和香港服务器中转各测 ${MEDIA_TEST_ROUNDS} 轮`}
+          </span>
+          。完整测速共下载约 {MEDIA_TEST_MB} MB，中转流量计入本月额度。
+        </>
       }
       action={
         <Button variant="tonal" onClick={toggle}>
@@ -84,7 +97,6 @@ export default function MediaSpeedTest({ accelerated }: { accelerated: boolean }
                       当前
                     </Badge>
                   )}
-                  {line === 'alternate' && <Badge size="sm">仅测速</Badge>}
                 </dt>
                 {'error' in reading ? (
                   <dd className="text-body-s text-error min-w-0 text-right wrap-anywhere @lg/row:mt-1 @lg/row:text-left">

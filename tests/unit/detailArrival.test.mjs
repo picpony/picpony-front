@@ -813,7 +813,6 @@ test('PicDetail clears stepPrunedId when step settled before subscribe, scales c
       '@/lib/download': { downloadOriginal: () => Promise.resolve() },
       '@/lib/imageDescription': { describeImage: () => 'desc' },
       '@/lib/mediaSize': { microImageSource: () => '', isAnimatedImage: () => false },
-      '@/lib/originalTransport': { claimAnonymousOriginal: () => false },
       '@/lib/mediaSizeStore': { useDetailImageSize: () => 'large', useDetailVideoSize: () => 'follow' },
       '@/lib/mediaSizeContext': { useMediaUrl: () => (src) => src },
       '@/lib/hero/constants': {

@@ -20,7 +20,7 @@ import {
   parseGalleryImageSize,
   parseSlideshowImageSize,
 } from '@/lib/mediaSize';
-import { mediaOrigin } from '@/lib/mediaRoute';
+import { mediaOrigin, parseMediaMethod } from '@/lib/mediaRoute';
 import { parseSidebarMode } from '@/lib/sidebarMode';
 import {
   MOTION_SPEEDS,
@@ -305,6 +305,7 @@ export default async function RootLayout({
 
   const accelerated =
     routePolicy.forceMediaAcceleration || cookieStore.get(COOKIE_KEYS.mediaAcceleration)?.value !== 'false';
+  const mediaMethod = parseMediaMethod(cookieStore.get(COOKIE_KEYS.mediaMethod)?.value);
   const mediaSizes = {
     gallery: parseGalleryImageSize(cookieStore.get(COOKIE_KEYS.galleryImageSize)?.value),
     detail: parseDetailImageSize(cookieStore.get(COOKIE_KEYS.detailImageSize)?.value),
@@ -403,9 +404,9 @@ export default async function RootLayout({
                 : builtIn[effectiveDarkMode ? 'dark' : 'light'].primary
           }
         />
-        {/* Previews and fallback share the direct connection. Only large media can use the Worker. */}
+        {/* Previews and fallback share the direct connection. The relay is already same-origin. */}
         <link rel="preconnect" href={mediaOrigin(false)} />
-        {accelerated && <link rel="preconnect" href={mediaOrigin(true)} />}
+        {accelerated && mediaMethod === 'worker' && <link rel="preconnect" href={mediaOrigin(true)} />}
         {/* The no-JS floor for the motion preference: with scripting off the OS query is all
             there is. Keys on `data-motion='standard'` (not the attribute's absence) — the
             layout renders the attribute unconditionally, defaulting to `standard`, so a
@@ -439,7 +440,7 @@ export default async function RootLayout({
           it to enter. */}
       <body className="h-full flex flex-col overflow-hidden">
         {entrance !== 'off' && entranceTier === 'standard' && !maintenanceLocked && <SplashScreen />}
-        <MediaSizeProvider value={mediaSizes} accelerated={accelerated}>
+        <MediaSizeProvider value={mediaSizes} accelerated={accelerated} method={mediaMethod}>
           <SpoilerTagsProvider value={spoilerTags}>
             <AuthProvider>
               {maintenanceLocked ? (

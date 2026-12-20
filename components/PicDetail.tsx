@@ -53,12 +53,11 @@ import {
   seedImageDetail,
   subscribeImageDetail,
 } from '@/lib/detail';
-import { downloadOriginal } from '@/lib/download';
+import { downloadOriginal, startParallelOriginal, type ParallelOriginal } from '@/lib/download';
 import { describeImage } from '@/lib/imageDescription';
-import { isAnimatedImage, microImageSource } from '@/lib/mediaSize';
+import { microImageSource } from '@/lib/mediaSize';
 import { useDetailImageSize, useDetailVideoSize } from '@/lib/mediaSizeStore';
 import { useMediaUrl } from '@/lib/mediaSizeContext';
-import { claimAnonymousOriginal } from '@/lib/originalTransport';
 import { HERO_DURATIONS, HERO_RETURN_FADE, HIDE_CONTENT_DURATION_MS } from '@/lib/hero/constants';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
 import { useDetailStep, type StepDirection } from '@/lib/hero/useDetailStep';
@@ -443,7 +442,9 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const mobilePullDismiss = useSyncedSetting('detailMobilePullDismiss');
   const mobileSwipeStep = useSyncedSetting('detailMobileSwipeStep');
   const [downloadingIds, setDownloadingIds] = useState<number[]>([]);
-  const [lightbox, setLightbox] = useState<{ mode: 'single' | 'slideshow'; anonymousSrc?: string } | null>(null);
+  const [lightbox, setLightbox] = useState<'single' | 'slideshow' | ParallelOriginal | null>(null);
+  const transfer = typeof lightbox === 'object' ? lightbox : null;
+  useEffect(() => () => transfer?.release(), [transfer]);
   const isLightboxOpen = lightbox !== null;
   const [actionsLayered, setActionsLayered] = useState(false);
   const [tailLayered, setTailLayered] = useState(false);
@@ -858,7 +859,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const handleOpenSlideshow = useCallback(() => {
     if (isStepping() || !isImageHeroPublicationQuiet()) return;
     warmLightbox();
-    setLightbox({ mode: 'slideshow' });
+    setLightbox('slideshow');
   }, [isStepping]);
 
   const handleCloseLightbox = useCallback(() => setLightbox(null), []);
@@ -1027,7 +1028,13 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   // ---- Download (shared by DetailActionsBar and PicLightbox) ----
   const handleDownload = (onSaved?: () => void) => {
     if (!image || downloadingIds.includes(image.id)) return;
-    const source = { id: image.id, url: facts?.fullSrc ?? '', format: image.format };
+    const source = {
+      id: image.id,
+      url: facts?.fullSrc ?? '',
+      format: image.format,
+      size: image.size,
+      sha512_hash: image.sha512_hash,
+    };
     if (!source.url) {
       showToast('原图地址缺失，无法下载', 'error');
       return;
@@ -1035,7 +1042,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     const targetId = image.id;
     const done = () => setDownloadingIds((current) => current.filter((id) => id !== targetId));
     setDownloadingIds((current) => [...current, targetId]);
-    void downloadOriginal(source).then(
+    void downloadOriginal(source, undefined, transfer).then(
       () => {
         done();
         // The browser has received the save request, not a file-system completion signal.
@@ -1250,13 +1257,15 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const videoPreviewKind: 'image' | 'video' = heroVideoPreviewSrc ? heroSeed!.mediaType : 'image';
   const routeFinal = (src: string) => (facts.smallSource ? src : mediaUrl(src));
   const original = !facts.isVideo && !imageTranslation.shown && facts.fullSrc ? mediaUrl(facts.fullSrc) : '';
-  const originalCors = original && lightbox?.anonymousSrc === original ? 'anonymous' : undefined;
-  const handleOpenLightbox = (loadedSrc: string) => {
+  const handleOpenLightbox = () => {
     if (!isImageHeroPublicationQuiet()) return;
     warmLightbox();
-    // Pin the mode to this URL and this open, including while the viewer chunk loads.
-    const anonymous = original && !isAnimatedImage(image) && claimAnonymousOriginal(loadedSrc, original);
-    setLightbox({ mode: 'single', anonymousSrc: anonymous ? original : undefined });
+    // When the detail already used the full file, keep its decoded image.
+    const parallel =
+      original && original !== routeFinal(facts.imageSrc) && !image.animated
+        ? startParallelOriginal(facts.fullSrc, image)
+        : null;
+    setLightbox(parallel ?? 'single');
   };
   const canTranslate = Boolean(translationSource) && !translateOff;
   const activeTargetCommentId = imageId === routeImageId && steppedForRoute !== routeImageId ? targetCommentId : null;
@@ -1430,15 +1439,13 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
         </div>
       </div>
       {/* Start the exact <img> request in parallel with the lazy viewer, only after a confirmed open. */}
-      {lightbox?.mode === 'single' && original && (
-        <link rel="preload" as="image" href={original} crossOrigin={originalCors} fetchPriority="high" />
-      )}
+      {lightbox === 'single' && original && <link rel="preload" as="image" href={original} fetchPriority="high" />}
       {isLightboxOpen && (
         <DetailLightbox
           image={image}
+          transfer={transfer?.raw === facts.fullSrc ? transfer : null}
           translated={imageTranslation.shown ? imageTranslation.url : null}
-          slideshow={lightbox.mode === 'slideshow'}
-          originalCors={originalCors}
+          slideshow={lightbox === 'slideshow'}
           close={handleCloseLightbox}
           onDownload={handleDownload}
         />

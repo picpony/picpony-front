@@ -632,7 +632,7 @@ export function stubFor(rawUrl, method) {
   if (
     /(^|\.)derpicdn\.net$/.test(target.hostname) ||
     target.hostname === 'derpicdn.muyni.dpdns.org' ||
-    target.hostname === 'derpicdn.lumiuwu.dpdns.org' ||
+    url.pathname.startsWith('/api/media/img/') ||
     url.pathname === '/_next/image'
   ) {
     return { body: PIXEL_PNG_BASE64, contentType: 'image/png', binary: true };

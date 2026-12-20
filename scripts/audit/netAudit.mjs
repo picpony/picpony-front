@@ -78,7 +78,7 @@ const MEDIA_PATTERNS = [
     label: 'derpicdn',
     test: (u) =>
       u.hostname === 'derpicdn.muyni.dpdns.org' ||
-      u.hostname === 'derpicdn.lumiuwu.dpdns.org' ||
+      u.pathname.startsWith('/api/media/img/') ||
       /(^|\.)derpicdn\.net$/.test(u.hostname),
   },
   { label: 'next-image', test: (u) => u.pathname === '/_next/image' },

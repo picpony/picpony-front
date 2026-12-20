@@ -2,12 +2,14 @@
 
 import { createContext, useContext } from 'react';
 import { DEFAULT_MEDIA_SIZE_PREFERENCES, type MediaSizePreferences } from '@/lib/mediaSize';
-import { mediaUrlFor } from '@/lib/mediaRoute';
+import { DEFAULT_MEDIA_METHOD, mediaUrlFor, type MediaMethod } from '@/lib/mediaRoute';
 
-/** One subscription at the root. The active value includes any site override. */
+/** Subscribe at the root. A site override affects the switch, not the local method. */
 export const MediaRouteContext = createContext(true);
+export const MediaMethodContext = createContext<MediaMethod>(DEFAULT_MEDIA_METHOD);
 export const useMediaAcceleration = () => useContext(MediaRouteContext);
-export const useMediaUrl = () => mediaUrlFor(useMediaAcceleration());
+export const useMediaMethod = () => useContext(MediaMethodContext);
+export const useMediaUrl = () => mediaUrlFor(useMediaAcceleration(), useMediaMethod());
 
 /** Server seed shared by the provider and the media-size store's hydrating snapshot. */
 export const MediaSizeContext = createContext<MediaSizePreferences>(DEFAULT_MEDIA_SIZE_PREFERENCES);

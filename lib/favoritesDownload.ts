@@ -6,7 +6,7 @@
  * they are.
  *
  * - Route each transfer like the viewer; keep canonical URLs for archive names.
- * - **One picture at a time**, so a slow transfer holds one connection, and the caller can stop between
+ * - **One picture at a time**, at most two active ranges, and the caller can stop between
  *   any two. A transfer that stalls fails (no bytes for 20 s), and so does one that crawls: past
  *   45 s, one averaging under 128 KiB/s (review P4-F6 — a flat 45 s failed every original over
  *   ~30MB on a 5 Mbit/s line however steadily it arrived).
@@ -21,6 +21,7 @@
  */
 
 import { readDownload } from '@/lib/download';
+import type { OriginalProof } from '@/lib/mediaParts';
 import { FAVE_PAGE_SIZE } from '@/lib/favorites';
 import { originalMediaSource } from '@/lib/mediaSize';
 import type { PonyImage } from '@/lib/types/image';
@@ -39,8 +40,8 @@ export function transferBudgetMs(bytes: number): number {
 }
 
 /** Only a complete transfer is copied into the ZIP. */
-async function readBytes(raw: string, signal?: AbortSignal): Promise<Uint8Array> {
-  const { chunks, length } = await readDownload(raw, signal, transferBudgetMs);
+async function readBytes(raw: string, proof: OriginalProof, signal?: AbortSignal): Promise<Uint8Array> {
+  const { chunks, length } = await readDownload(raw, signal, transferBudgetMs, proof);
   signal?.throwIfAborted();
   if (chunks.length === 1) return chunks[0];
   const bytes = new Uint8Array(length);
@@ -66,7 +67,7 @@ export interface ZipOutcome {
  * with what was packed; a cancel keeps what had arrived (the caller decides whether to save it).
  */
 export async function packFavourites(
-  images: readonly Pick<PonyImage, 'id' | 'view_url' | 'representations'>[],
+  images: readonly Packable[],
   {
     signal,
     onProgress,
@@ -87,7 +88,7 @@ export async function packFavourites(
     let bytes: Uint8Array | null = null;
     if (raw) {
       try {
-        bytes = await readBytes(raw, signal);
+        bytes = await readBytes(raw, image, signal);
       } catch {
         /* Counted as failed below unless cancelled. */
       }
@@ -114,7 +115,7 @@ export const ARCHIVE_LIMIT = FAVE_PAGE_SIZE;
 export const ARCHIVE_BYTES = 300 * 1024 * 1024;
 const UNKNOWN_SIZE = 5 * 1024 * 1024;
 
-type Packable = Pick<PonyImage, 'id' | 'view_url' | 'representations'> & { size?: unknown };
+type Packable = Pick<PonyImage, 'id' | 'view_url' | 'representations'> & OriginalProof;
 
 /** `images` cut into archives: at most `ARCHIVE_LIMIT` pictures and `ARCHIVE_BYTES` each. */
 export function planArchives<T extends Packable>(images: readonly T[]): T[][] {

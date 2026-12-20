@@ -103,9 +103,9 @@ Tab memory is keyed by pathname, tab-group position and tab name. Traversal reta
 
 `MasonryGrid` mounts the visible band first and fills in the current page in batches of 12. On ordinary connections, a shared observer starts new still thumbnails and video posters one scroller height ahead and 600 px behind. Keep the initial server-rendered images and decoded cache hits in place. Save-Data and 2G retain native lazy loading. Scrolling does not request another API page.
 
-Let the browser paint incoming image data on gallery cards, in detail and in the lightbox. Do not issue a separate fetch or copy the response into a Blob. Partial painting depends on the encoded format, the browser and buffering along the route. Keep the preview underneath the detail image after the opening handoff. A partial frame is not a decoded cache hit or a signal to advance a slideshow.
+Let the browser paint incoming image data on gallery cards, in detail and in the lightbox. Do not start a second image fetch. The exception to native loading is an explicitly enabled [parallel original](request-lines.md#original-image-connection): replace the ordinary preload and viewer fetch with one verified, in-memory result. Keep this out of thumbnail and resized detail requests. Partial painting depends on the encoded format, the browser and buffering along the route. Keep the preview underneath the detail image after the opening handoff. A partial frame is not a decoded cache hit or a signal to advance a slideshow.
 
-A failed cached optimizer URL counts as the one optimizer attempt. `lib/imageLoader.ts` then allows at most three browser attempts per load. A Worker failure consumes one retry to switch immediately to the same file on `derpicdn.net`; retries never switch back. Direct failures use 500 ms and 1 s backoff (±25% jitter). Offline holds do not spend this budget.
+A failed cached optimizer URL counts as the one optimizer attempt. `lib/imageLoader.ts` then allows at most three browser attempts per load. An accelerator failure consumes one retry to switch immediately to the same file on `derpicdn.net`; retries never switch back. Direct failures use 500 ms and 1 s backoff (±25% jitter). Offline holds do not spend this budget.
 
 Do not allow open `?url=` proxy hosts in Next's optimizer. `next.config.ts` restricts `localPatterns` to `/api/v1/media/**` (empty query) and `remotePatterns` to `derpicdn.net/img/**`, disables redirects (`maximumRedirects: 0`), caps `maximumResponseBody` at 15 MB, uses a single quality (`qualities: [82]`), and narrows widths to `imageSizes: [64, 128, 256, 384]` and `deviceSizes: [640, 960, 1280, 1920]`. `MASONRY_CARD_SIZES` comes from the actual drawer, gutters and column cap. Development bypasses optimization, so verify production too.
 
@@ -115,7 +115,7 @@ Idle cards show a single direct `thumb*.gif` poster and a play badge. A missing 
 
 A fine pointer must move over a card and stay for 180 ms without scrolling before `ImageCardVideo` mounts a muted player. Use the supported direct format once per hover. Keep the poster until playback starts. Leaving, losing visibility, reduced motion, Save-Data or a failed preview stops playback and releases the source. A fresh hover may try again.
 
-Card and banner previews bypass the Worker even when a small rendition aliases a full file. Detail playback has a separate budget: a Worker failure tries the same file directly before a codec fallback.
+Card and banner previews bypass both accelerators even when a small rendition aliases a full file. Detail playback has a separate budget: an accelerator failure tries the same file directly before a codec fallback.
 
 ## Flight sharpness
 

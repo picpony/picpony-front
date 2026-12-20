@@ -7,6 +7,7 @@ import { SLIDESHOW_LOOKAHEAD } from '@/components/LightboxSlideshow';
 import { showToast } from '@/components/Toast';
 import { apiErrorMessage, isNotFound } from '@/lib/api/errors';
 import { peekImageDetail, prefetchImageDetail } from '@/lib/detail';
+import type { ParallelOriginal } from '@/lib/download';
 import {
   activeImageSequence,
   stepImageSequence,
@@ -21,8 +22,8 @@ import type { ImagePreview } from '@/lib/types/image';
 
 interface DetailLightboxProps {
   image: ImagePreview;
+  transfer?: ParallelOriginal | null;
   translated: string | null;
-  originalCors?: 'anonymous';
   close: () => void;
   slideshow: boolean;
   onDownload: () => void;
@@ -160,16 +161,41 @@ function DetailSlideshow({ image, translated, close }: DetailLightboxProps) {
   ) : null;
 }
 
-export default function DetailLightbox(props: DetailLightboxProps) {
-  if (props.slideshow) return <DetailSlideshow {...props} />;
+function SingleImage(props: DetailLightboxProps) {
+  const transfer = props.translated ? null : props.transfer;
+  const [loaded, setLoaded] = useState<{ transfer: ParallelOriginal; src: string | null } | null>(null);
+  useEffect(() => {
+    if (!transfer) return;
+    let live = true;
+    let src: string | null = null;
+    void transfer.result.then((blob) => {
+      if (!live) return;
+      try {
+        if (blob) src = URL.createObjectURL(blob);
+      } catch {
+        /* Fall back to the ordinary viewer. */
+      }
+      setLoaded({ transfer, src });
+    });
+    return () => {
+      live = false;
+      if (src) URL.revokeObjectURL(src);
+    };
+  }, [transfer]);
   const slide = lightboxSlide(props.image, false, props.translated);
+  if (transfer && loaded?.transfer === transfer && loaded.src && slide && slide.type !== 'video')
+    slide.src = loaded.src;
   return (
     <PicLightbox
       open
       close={props.close}
+      loadingOriginal={!!transfer && loaded?.transfer !== transfer}
       slides={slide ? [slide] : []}
-      originalCors={props.originalCors}
       onDownload={props.onDownload}
     />
   );
+}
+
+export default function DetailLightbox(props: DetailLightboxProps) {
+  return props.slideshow ? <DetailSlideshow {...props} /> : <SingleImage {...props} />;
 }

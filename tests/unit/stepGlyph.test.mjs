@@ -468,7 +468,6 @@ test('PicDetail strikes step arrows immediately on accepted clicks and on spinne
       '@/lib/download': { downloadOriginal: () => Promise.resolve() },
       '@/lib/imageDescription': { describeImage: () => 'desc' },
       '@/lib/mediaSize': { microImageSource: () => '', isAnimatedImage: () => false },
-      '@/lib/originalTransport': { claimAnonymousOriginal: () => false },
       '@/lib/mediaSizeStore': { useDetailImageSize: () => 'large', useDetailVideoSize: () => 'follow' },
       '@/lib/mediaSizeContext': { useMediaUrl: () => (src) => src },
       '@/lib/hero/constants': {

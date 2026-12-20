@@ -103,7 +103,7 @@ export default function PicLightbox({
   open,
   close,
   slides: canonicalSlides,
-  originalCors,
+  loadingOriginal = false,
   index = 0,
   onDownload,
   slideshow = false,
@@ -116,8 +116,8 @@ export default function PicLightbox({
   open: boolean;
   close: () => void;
   slides: PicLightboxSlide[];
-  /** Match the confirmed single-image preload; never change a slideshow or embedded gallery. */
-  originalCors?: 'anonymous';
+  /** A verified two-lane original is in flight. Do not start a second native image. */
+  loadingOriginal?: boolean;
   /** The slide it opens on — a post's third picture opens on the third, with the rest beside it. */
   index?: number;
   /** Save the original — the detail's own download. Without it the control is not drawn. */
@@ -290,7 +290,6 @@ export default function PicLightbox({
       }}
       carousel={{
         finite: true,
-        ...(originalCors ? { imageProps: { crossOrigin: originalCors } } : null),
         ...(slideshow ? { preload: speculationAllowed() ? SLIDESHOW_LOOKAHEAD : 1 } : null),
         ...(slideshow && onView
           ? {
@@ -304,7 +303,12 @@ export default function PicLightbox({
          tone over the dark media stage) so fullscreen media loading matches detail and card wells. */
       render={{
         controls: slideshow ? () => <SlideshowInterval seconds={seconds} onChange={setSeconds} /> : undefined,
-        slideContainer: (props) => <SlideFrame {...props} slideshow={slideshow} />,
+        slideContainer: (props) =>
+          loadingOriginal ? (
+            <LoadingIndicator variant="contained" size="md" tone="on-media" label="正在加载原图" />
+          ) : (
+            <SlideFrame {...props} slideshow={slideshow} />
+          ),
         iconPrev: hasEarlierSlides && index === 0 ? () => <Spinner tone="inherit" label="正在加载上一张" /> : undefined,
         iconNext:
           hasMoreSlides && index === slides.length - 1

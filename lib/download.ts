@@ -15,13 +15,14 @@
  */
 
 import { ApiError, isAborted, toApiError } from '@/lib/api/errors';
+import { canSplitOriginal, matchesOriginal, readImageParts, type OriginalProof } from '@/lib/mediaParts';
 import { directMediaUrl } from '@/lib/mediaRoute';
-import { currentMediaUrl } from '@/lib/mediaSizeStore';
+import { currentMediaUrl, readParallelMedia } from '@/lib/mediaSizeStore';
 
 /** No bytes for this long ends a transfer. Large originals are slow, but never silent. */
 const STALL_MS = 20_000;
 
-export interface DownloadSource {
+export interface DownloadSource extends OriginalProof {
   id: number;
   /** The original's URL — the record's `full` or `view_url`. */
   url: string;
@@ -60,7 +61,7 @@ async function readMedia(url: string, signal?: AbortSignal, budget?: TransferBud
     const response = await fetch(url, { signal: controller.signal, credentials: 'omit' });
     const type = (response.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
     const media = type.startsWith('image/') || type.startsWith('video/') || type === 'application/octet-stream';
-    if (!response.ok || !media || !response.body) {
+    if (response.status !== 200 || !media || !response.body) {
       void response.body?.cancel().catch(() => {});
       throw new ApiError(response.ok ? 'invalid' : 'http', { status: response.status });
     }
@@ -89,9 +90,27 @@ async function readMedia(url: string, signal?: AbortSignal, budget?: TransferBud
   }
 }
 
-/** Only an actual Worker request can fall back, once, before saving or packing anything. */
-export async function readDownload(raw: string, signal?: AbortSignal, budget?: TransferBudget) {
+/** Two lanes only when the published original is verifiable. A failed assembly
+ * gets one clean, verified direct read; never concatenate unverified pieces. */
+export async function readDownload(raw: string, signal?: AbortSignal, budget?: TransferBudget, proof?: OriginalProof) {
   const url = currentMediaUrl(raw);
+  if (readParallelMedia() && canSplitOriginal(url, proof)) {
+    const joined = await readImageParts(url, proof, signal, budget);
+    if (joined) return joined;
+    signal?.throwIfAborted();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new ApiError('network');
+    const single = await readMedia(directMediaUrl(url), signal, budget);
+    if (single.length !== proof.size) throw new ApiError('invalid');
+    const bytes = new Uint8Array(single.length);
+    let offset = 0;
+    for (const chunk of single.chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    if (!(await matchesOriginal(bytes, proof.sha512_hash))) throw new ApiError('invalid');
+    signal?.throwIfAborted();
+    return { chunks: [bytes], length: single.length, type: single.type };
+  }
   try {
     return await readMedia(url, signal, budget);
   } catch (error) {
@@ -102,6 +121,30 @@ export async function readDownload(raw: string, signal?: AbortSignal, budget?: T
     return readMedia(direct, signal, budget);
   }
 }
+
+/** A confirmed zoom and a save from its toolbar share one verified transfer.
+ * Do not hold a completed file after the viewer closes, or abort a requested save. */
+export function startParallelOriginal(raw: string, proof: OriginalProof) {
+  if (!readParallelMedia() || !canSplitOriginal(raw, proof)) return null;
+  const controller = new AbortController();
+  const result = readImageParts(currentMediaUrl(raw), proof, controller.signal)
+    .then((file) => (file ? new Blob(file.chunks, { type: file.type }) : null))
+    .catch(() => null);
+  let saving = false;
+  return {
+    raw,
+    result,
+    forSave() {
+      saving = true;
+      return result;
+    },
+    release() {
+      if (!saving) controller.abort();
+    },
+  };
+}
+
+export type ParallelOriginal = NonNullable<ReturnType<typeof startParallelOriginal>>;
 
 /** Hand a blob to the browser's own download. */
 function save(blob: Blob, name: string) {
@@ -121,12 +164,17 @@ function save(blob: Blob, name: string) {
  * Download the original. Resolves once the browser has the file; throws `ApiError` on failure,
  * or the caller's `AbortError` when it cancelled.
  */
-export async function downloadOriginal(source: DownloadSource, signal?: AbortSignal): Promise<void> {
+export async function downloadOriginal(
+  source: DownloadSource,
+  signal?: AbortSignal,
+  viewer?: ParallelOriginal | null,
+): Promise<void> {
   if (!source.url) throw new ApiError('network');
-  const { chunks, type } = await readDownload(source.url, signal);
+  const shared = viewer?.raw === source.url ? await viewer.forSave() : null;
+  const file = shared ? null : await readDownload(source.url, signal, undefined, source);
   signal?.throwIfAborted();
   try {
-    save(new Blob(chunks, { type }), downloadName(source));
+    save(shared ?? new Blob(file!.chunks, { type: file!.type }), downloadName(source));
   } catch (error) {
     throw toApiError(error);
   }

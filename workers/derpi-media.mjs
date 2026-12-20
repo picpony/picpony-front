@@ -69,7 +69,7 @@ function allowedCaller(headers) {
   if (origin !== null && !trustedOrigin(origin, true)) return null;
   const refererOrigin = referer && trustedOrigin(referer, false);
   if (referer !== null && !refererOrigin) return null;
-  return { origin, timingOrigin: origin ?? refererOrigin };
+  return { origin };
 }
 
 // Parse only a bare IP literal. URL validates IPv6 without a Node compatibility flag;
@@ -88,19 +88,15 @@ function addressFamily(ip) {
 }
 
 function exposeConnection(request, headers) {
-  const family = addressFamily(request.headers.get('CF-Connecting-IP'));
-  // Timing for an ordinary <img> is scoped to the verified site by Timing-Allow-Origin.
-  if (family && headers.has('Timing-Allow-Origin') && request.headers.get('Sec-Fetch-Dest') === 'image') {
-    headers.set('Server-Timing', `ppaf;desc="${family}"`);
-  }
-  if (!request.headers.has('Origin')) return;
+  // Only CORS reads (including the manual speed test) need coarse diagnostics.
+  if (!request.headers.has('Origin') || ['image', 'video'].includes(request.headers.get('Sec-Fetch-Dest'))) return;
   const expose = (name, value) => {
     if (!value) return;
     headers.set(name, value);
     headers.append('Access-Control-Expose-Headers', name);
   };
   expose('X-Media-Protocol', PROTOCOLS.get(request.cf?.httpProtocol));
-  expose('X-Media-Family', family);
+  expose('X-Media-Family', addressFamily(request.headers.get('CF-Connecting-IP')));
   const colo = request.cf?.colo;
   if (typeof colo === 'string' && /^[A-Z]{3}$/.test(colo)) expose('X-Media-Colo', colo);
 }
@@ -216,7 +212,6 @@ const worker = {
     if (range !== null && !/^bytes=(?:\d{1,20}-\d{0,20}|-\d{1,20})$/i.test(range)) {
       return new Response(null, { status: 416, headers });
     }
-    if (caller.timingOrigin) headers.set('Timing-Allow-Origin', caller.timingOrigin);
     const upstreamHeaders = new Headers({ 'Accept-Encoding': 'identity' });
     copy(request.headers, upstreamHeaders, REQUEST_HEADERS);
     try {

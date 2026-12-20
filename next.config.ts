@@ -139,7 +139,7 @@ const nextConfig: NextConfig = {
       {
         /* Everything except the route handlers that answer with a stricter policy of their
            own (`sandbox; default-src 'none'; frame-ancestors 'none'` for `/api/v1/*`, `/api/relay`,
-           `/api/upload/submit`, `/api/search/*` and `/s/*`; and the explicit-origin sandbox CSP
+           `/api/upload/submit`, `/api/search/*`, `/api/media/*` and `/s/*`; and the explicit-origin sandbox CSP
            for `/companions/ponies-frame`). A policy set here does not add to a handler's own, it
            replaces it (so a handler left inside it loses its sandbox). Catch-all and
            dynamic-segment prefixes require a trailing slash so bare `/api/v1`, `/api/search` and
@@ -147,7 +147,7 @@ const nextConfig: NextConfig = {
            (`(?:/|$)`), so `/search`, `/settings`, `/shop`, `/stats`, `/subscriptions`, `/upload`
            and static `/companions/*.js` assets keep the headers too (review P1-F2). */
         // prettier-ignore
-        source: '/:path((?!(?:api/v1/|api/relay(?:/|$)|api/upload/submit(?:/|$)|api/search/|s/|companions/ponies-frame(?:/|$))).*)',
+        source: '/:path((?!(?:api/v1/|api/relay(?:/|$)|api/upload/submit(?:/|$)|api/search/|api/media/|s/|companions/ponies-frame(?:/|$))).*)',
         headers: SECURITY_HEADERS,
       },
       {

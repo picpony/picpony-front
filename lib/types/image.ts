@@ -28,6 +28,8 @@ export interface PonyImage {
   uploader_id?: number | null;
   created_at: string;
   size: number;
+  /** Digest of the published full file, not of its preview or the pre-processed upload. */
+  sha512_hash?: string;
   score: number;
   comment_count: number;
   tags: string[];

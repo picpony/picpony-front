@@ -323,7 +323,16 @@ export function usePictureBatch({
       const controller = begin('正在下载', '正在下载', 1, false);
       if (!controller) return;
       const outcome = await settled(
-        downloadOriginal({ id: image.id, url: originalMediaSource(image), format: image.format }, controller.signal),
+        downloadOriginal(
+          {
+            id: image.id,
+            url: originalMediaSource(image),
+            format: image.format,
+            size: image.size,
+            sha512_hash: image.sha512_hash,
+          },
+          controller.signal,
+        ),
       );
       await end(controller, null);
       if (readToken() !== token || controller.signal.aborted) return;
