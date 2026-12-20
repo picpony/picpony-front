@@ -165,6 +165,7 @@ Reloaded orphan ladders collapse to their original list. A cold detail without a
 
 `PicLightbox` owns the same entrance for image detail, embedded pictures and folder slideshows.
 
+- A confirmed single-image open starts the selected original with a high-priority image preload in parallel with the lazy viewer. Match the viewer URL and request mode so the browser can reuse it. Do not request originals on hover, for visible translations, for videos or for slideshows.
 - The complete viewer rises from below the viewport on SlowSpatial and fades in on SlowEffects. A media-stage edge skirt covers spatial overshoot.
 - The complete `data-app-root`, including the app bar, drawer and current detail, recedes to 92% around the viewport centre. Scale uses SlowSpatial. Corners start at zero and gradually reach the existing 28 dp surface shape, using the monotone effects curve over the full depth clock so they do not round ahead of the retreat. Both return on DefaultEffects.
 - Shell opacity eases from 100% to 80% on SlowEffects during arrival and returns to 100% on DefaultEffects during close. `body[data-lightbox-backdrop]` holds `media-stage` behind the receding shell through exit so light mode never flashes pale margins. Reduced and off tiers retain `opacity: 1` without shell scaling.

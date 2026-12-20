@@ -38,7 +38,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
 
-    def detail(host):
+    def detail(host, *, cold_open=False):
         media.clear()
         page.goto(base + '/pic/3000', wait_until='networkidle')
         hints = page.locator('link[rel=preconnect]').evaluate_all(
@@ -56,7 +56,23 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         assert hosts('thumb.png') == [CDN], media
         zoom = page.get_by_role('button', name='放大查看原图')
         expect(zoom).to_be_visible()
-        zoom.click()
+        assert not hosts('full.png'), 'The detail page must not speculate on the original'
+        if cold_open:
+            # Hold the lazy viewer code. The confirmed original must start without the viewer DOM.
+            held = []
+            chunks = '**/_next/static/chunks/*.js*'
+            page.route(chunks, lambda route: held.append(route))
+            try:
+                with page.expect_request('**/3000/full.png', timeout=5000):
+                    zoom.click()
+                expect(page.locator('.yarl__slide_image')).to_have_count(0)
+                assert held, 'Expected a cold viewer chunk'
+            finally:
+                page.unroute(chunks)
+                for chunk in held:
+                    chunk.continue_()
+        else:
+            zoom.click()
         source = 'https://' + delivered + '/img/2024/1/1/3000/full.png'
         expect(page.locator('.yarl__slide_image')).to_have_attribute('src', source)
         with page.expect_download(timeout=6000) as download:
@@ -67,7 +83,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         assert hosts('full.png', 'fetch') == expected_attempts, media
         assert all(origin != EDGE or path.endswith(('/large.png', '/full.png')) for origin, path, _ in media), media
 
-    detail(EDGE)
+    detail(EDGE, cold_open=True)
     page.goto(base + '/settings', wait_until='networkidle')
     switch = page.get_by_role('switch', name='媒体加速', exact=True)
     expect(switch).to_be_checked()

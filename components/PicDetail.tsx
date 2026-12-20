@@ -1425,6 +1425,10 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
           </div>
         </div>
       </div>
+      {/* Start the exact <img> request in parallel with the lazy viewer, only after a confirmed open. */}
+      {lightboxMode === 'single' && !facts.isVideo && !imageTranslation.shown && facts.fullSrc && (
+        <link rel="preload" as="image" href={mediaUrl(facts.fullSrc)} fetchPriority="high" />
+      )}
       {isLightboxOpen && (
         <DetailLightbox
           image={image}
