@@ -26,7 +26,7 @@ Use the inline policy when available. On a bootstrap miss the browser reads the 
 
 ## Media delivery
 
-`媒体加速` defaults to on. Only an opt-out stores `false` in `LS_KEYS.mediaAcceleration` and its SSR mirror `COOKIE_KEYS.mediaAcceleration`. `强制使用媒体加速线路` enables the same size-based routing without overwriting the device choice. Removing the override restores that choice. On this device `媒体加速方式` selects `worker` (default) or `relay`; only the latter needs a `mediaMethod` cookie and `picpony_media_method` local preference. A site override requires acceleration but does not pin the choice or enable parallel transfers.
+`媒体加速` defaults to off. Only an opt-in stores `true` in `LS_KEYS.mediaAcceleration` and its SSR mirror `COOKIE_KEYS.mediaAcceleration`. `强制使用媒体加速线路` enables the same size-based routing without overwriting the device choice. Removing the override restores that choice. On this device `媒体加速方式` selects `worker` (default) or `relay`; only the latter needs a `mediaMethod` cookie and `picpony_media_method` local preference. A site override requires acceleration but does not pin the choice or enable parallel transfers.
 
 The public `policy.force_media_acceleration` boolean arrives with `/api/v1/routing-policy` and `routing_policy.policy` in `/api/v1/bootstrap`. Missing means not forced. The existing `/api/v1/admin/api-route-policy` editor sends `force_media_acceleration` and reads `global_force_media_acceleration`. A successful save updates this document and invalidates the bootstrap tag. Other documents see the change on reload or `重新检测`, not via push.
 
@@ -45,7 +45,7 @@ Use `useMediaUrl()` for large rendered media and `currentMediaUrl()` for matchin
 
 Ordinary opens use the same URL and mode for the preload and viewer. No pre-open download, connection probe, IP-family inference, protocol pinning or hidden tab preference. The browser negotiates HTTP and connection reuse.
 
-`并行加载` is a separate, default-off local preference (`picpony_parallel_media`). It applies to confirmed original still opens, single saves and ZIP entries, not the gallery, resized detail, slideshows, video or speed tests. [The range reader](../lib/mediaParts.ts) needs the published SHA-512 and size (1–64 MiB) and Web Crypto. Otherwise use the ordinary single request. Never copy an original hash onto a resized variant.
+`并行加载` is a separate, default-on local preference (`picpony_parallel_media`, stored as `false` only when disabled). It applies to confirmed original still opens, single saves and ZIP entries, not the gallery, resized detail, slideshows, video or speed tests. [The range reader](../lib/mediaParts.ts) needs the published SHA-512 and size (1–64 MiB) and Web Crypto. Otherwise use the ordinary single request. Never copy an original hash onto a resized variant.
 
 Use at most two active bounded ranges. The front starts on DerpiCDN; the tail starts on the selected accelerator or DerpiCDN if acceleration is off. Each lane claims more unassigned bytes as it finishes, without a HEAD. A rejected range retires that lane. A slow last range may yield its remaining bytes after a grace period. Validate 206, media type, lengths, visible range boundaries and the assembled file digest. Direct CORS can hide `Content-Range`. Never save a mixed or truncated image. A fallback save verifies the complete direct file. A verified open shares its in-memory file with the toolbar and releases its URL on close.
 
@@ -73,7 +73,7 @@ The 100,000,000,000-byte allowance is global, resetting on the first request of 
    If the zone uses [Cloudflare Hotlink Protection](https://developers.cloudflare.com/waf/tools/scrape-shield/hotlink-protection/), use a configuration rule to turn that feature off only for `(http.host eq "derpicdn.muyni.dpdns.org" and starts_with(http.request.uri.path, "/img/"))`. Otherwise Cloudflare can reject legitimate cross-site image requests with 1011 before the Worker runs, even when videos work. Keep the Worker’s own origin and referrer checks.
 2. Verify a public PNG, a WebM byte range and a CORS download from the site before shipping the frontend. Requests without the site headers can return 403; a top-level document request is not a media test. A valid `Range: bytes=0-1023` request should return 206 and a matching `Content-Range` when the source supports ranges.
 3. Back up PostgreSQL. Run `migrate` with the **new** Rust binary to apply its embedded `0062_force_media_acceleration.sql` migration, then start the backend. `serve` does not run migrations. An older binary may reject the newer schema.
-4. Deploy the frontend. Do not enable the override until both user choices work. Revert the frontend before removing the Worker: turning off the override does not change the default.
+4. Deploy the frontend. Do not enable the override until both user choices work. Revert the frontend before removing the Worker: devices may still have the Worker selected.
 
 Example smoke check after the custom domain is bound (expect `206`, `video/webm` and `Content-Range: bytes 0-1023/…` for this public sample):
 
@@ -127,7 +127,7 @@ Admin service-line checks probe direct `derpicdn.net` reachability with a decode
 - Reject upstream redirects and non-JSON responses.
 - The Rust backend's assistant tool `search_by_image` also posts to `api/upload-search`, server to server without credentials, with a picture the user attached to the chat. The route's per-address ceiling therefore counts every assistant search as one address.
 
-All five route handlers (`/api/v1/*`, `/api/relay`, `/api/upload/submit`, `/api/search/*`, `/s/*`) and `rateLimited()` 429 answers emit `SANDBOX_HEADERS` (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`, `X-Robots-Tag: noindex, nofollow`) from [lib/routeResponse.server.ts](../lib/routeResponse.server.ts).
+All sandboxed handlers (`/api/v1/*`, `/api/relay`, `/api/upload/submit`, `/api/search/*`, `/api/media/*`, `/s/*`) and `rateLimited()` 429 answers emit `SANDBOX_HEADERS` (`Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`, `X-Robots-Tag: noindex, nofollow`) from [lib/routeResponse.server.ts](../lib/routeResponse.server.ts).
 
 `next.config.ts` applies `frame-ancestors 'self'`, `X-Frame-Options`, `nosniff` and `strict-origin-when-cross-origin` to every path except the sandboxed handlers (`/api/v1/*`, `/api/relay`, `/api/upload/submit`, `/api/search/*`, `/api/media/*`, `/s/*`) and `/companions/ponies-frame`, whose handlers own their policies; a second config policy replaces the handler's CSP. Catch-all prefixes require a trailing slash and exact handlers match whole segments, so bare `/api/v1`, `/api/search`, `/api/media`, `/s` HTML 404s, app routes (`/search`, `/settings`, `/shop`, `/stats`, `/subscriptions`, `/upload`) and static `/companions/*.js` assets retain the application's security headers. Proxies remove upstream server-identifying headers.
 

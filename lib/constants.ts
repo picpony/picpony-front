@@ -88,7 +88,7 @@ export const LS_KEYS = {
   detailVideoSize: 'picpony_detail_video_size',
   mediaAcceleration: 'picpony_media_acceleration',
   mediaMethod: 'picpony_media_method',
-  /** 并行加载（仅本设备，按需读取）: enabled only on an explicit `true`. */
+  /** 并行加载（仅本设备）：默认开启，关闭时记录 false。 */
   parallelMedia: 'picpony_parallel_media',
   showUploads: 'picpony_show_uploads',
   showFaves: 'picpony_show_faves',

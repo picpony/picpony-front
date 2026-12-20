@@ -56,11 +56,11 @@ def check(browser, base, fixtures_url, selected, parallel, quota=False):
                     headers["Access-Control-Expose-Headers"] = "Content-Range"
         intercept.fulfill(status=status, content_type="image/png", headers=headers, body=body)
 
-    storage = {"picpony_parallel_media": "true" if parallel else "false"}
+    storage = {} if parallel else {"picpony_parallel_media": "false"}
     cookies = {}
-    if selected == DIRECT:
-        storage["picpony_media_acceleration"] = cookies["mediaAcceleration"] = "false"
-    elif selected == RELAY:
+    if selected != DIRECT:
+        storage["picpony_media_acceleration"] = cookies["mediaAcceleration"] = "true"
+    if selected == RELAY:
         storage["picpony_media_method"] = cookies["mediaMethod"] = "relay"
     context = create_context(browser, base, storage=storage, cookies=cookies, route_handler=route)
     try:

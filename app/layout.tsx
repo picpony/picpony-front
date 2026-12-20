@@ -304,7 +304,7 @@ export default async function RootLayout({
           .slice(0, 64);
 
   const accelerated =
-    routePolicy.forceMediaAcceleration || cookieStore.get(COOKIE_KEYS.mediaAcceleration)?.value !== 'false';
+    routePolicy.forceMediaAcceleration || cookieStore.get(COOKIE_KEYS.mediaAcceleration)?.value === 'true';
   const mediaMethod = parseMediaMethod(cookieStore.get(COOKIE_KEYS.mediaMethod)?.value);
   const mediaSizes = {
     gallery: parseGalleryImageSize(cookieStore.get(COOKIE_KEYS.galleryImageSize)?.value),

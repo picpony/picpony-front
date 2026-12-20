@@ -31,6 +31,7 @@ const png = (body = 'complete') => new Response(body, { headers: { 'content-type
 
 beforeEach((t) => {
   env.reset();
+  env.values.set(LS_KEYS.mediaAcceleration, 'true');
   navigator.onLine = true;
   urls.length = saved.length = 0;
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });

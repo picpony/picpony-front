@@ -23,7 +23,6 @@ const proof = { size: bytes.length, sha512_hash: createHash('sha512').update(byt
 let reads = [];
 beforeEach(() => {
   env.reset();
-  env.values.set(LS_KEYS.parallelMedia, 'true');
   navigator.onLine = true;
   reads = [];
 });
@@ -89,7 +88,8 @@ test('parallel off uses a single ordinary GET on the selected line, even for a v
     env.reset();
     reads = [];
     env.values.set(LS_KEYS.mediaMethod, method);
-    if (!enabled) env.values.set(LS_KEYS.mediaAcceleration, 'false');
+    env.values.set(LS_KEYS.parallelMedia, 'false');
+    if (enabled) env.values.set(LS_KEYS.mediaAcceleration, 'true');
     listen(() => whole());
     const image = await readDownload(source, undefined, undefined, proof);
     assert.equal(image.length, bytes.length);
@@ -107,9 +107,8 @@ test('opposite ends are requested together on two direct lanes, direct + A, or d
     ['relay', relay],
   ]) {
     env.reset();
-    env.values.set(LS_KEYS.parallelMedia, 'true');
     reads = [];
-    if (!mode) env.values.set(LS_KEYS.mediaAcceleration, 'false');
+    if (mode) env.values.set(LS_KEYS.mediaAcceleration, 'true');
     if (mode === 'relay') env.values.set(LS_KEYS.mediaMethod, 'relay');
     let inFlight = 0,
       peak = 0;

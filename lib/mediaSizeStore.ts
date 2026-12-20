@@ -38,11 +38,11 @@ let galleryStorageFailed = false;
 let detailStorageFailed = false;
 let slideshowStorageFailed = false;
 let detailVideoStorageFailed = false;
-let mediaFallback = true;
+let mediaFallback = false;
 let mediaStorageFailed = false;
 let methodFallback: MediaMethod = DEFAULT_MEDIA_METHOD;
 let methodStorageFailed = false;
-let parallelFallback = false;
+let parallelFallback = true;
 let parallelStorageFailed = false;
 
 function readStorage(key: string): string | null | undefined {
@@ -127,18 +127,18 @@ export function subscribeMediaSize(listener: () => void): () => void {
   };
 }
 
-/** Only the personal opt-out belongs in storage. Never persist a site override. */
+/** Only the personal opt-in belongs in storage. Never persist a site override. */
 function readMediaAcceleration(): boolean {
   const raw = mediaStorageFailed ? undefined : readStorage(LS_KEYS.mediaAcceleration);
-  const enabled = raw === undefined ? mediaFallback : raw !== 'false';
+  const enabled = raw === undefined ? mediaFallback : raw === 'true';
   mediaFallback = enabled;
-  mirrorCookie(COOKIE_KEYS.mediaAcceleration, enabled ? null : 'false');
+  mirrorCookie(COOKIE_KEYS.mediaAcceleration, enabled ? 'true' : null);
   return enabled;
 }
 
 export function changeMediaAcceleration(enabled: boolean): void {
   if (isMediaForced()) return;
-  const stored = enabled ? null : 'false';
+  const stored = enabled ? 'true' : null;
   mediaFallback = enabled;
   mediaStorageFailed = !writeStorage(LS_KEYS.mediaAcceleration, stored);
   mirrorCookie(COOKIE_KEYS.mediaAcceleration, stored);
@@ -164,22 +164,22 @@ export function changeMediaMethod(next: MediaMethod): void {
   notify();
 }
 
-/** An independent opt-in for user-initiated original loads; no SSR cookie or policy override. */
+/** Default-on for eligible originals, independent of the accelerator and its policy. */
 export function readParallelMedia(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined') return true;
   const raw = parallelStorageFailed ? undefined : readStorage(LS_KEYS.parallelMedia);
-  if (raw !== undefined) parallelFallback = raw === 'true';
+  if (raw !== undefined) parallelFallback = raw !== 'false';
   return parallelFallback;
 }
 
 export function changeParallelMedia(enabled: boolean): void {
   parallelFallback = enabled;
-  parallelStorageFailed = !writeStorage(LS_KEYS.parallelMedia, enabled ? 'true' : null);
+  parallelStorageFailed = !writeStorage(LS_KEYS.parallelMedia, enabled ? null : 'false');
   notify();
 }
 
 export function useParallelMedia(): boolean {
-  return useSyncExternalStore(subscribeMediaSize, readParallelMedia, () => false);
+  return useSyncExternalStore(subscribeMediaSize, readParallelMedia, () => true);
 }
 
 export function subscribeMediaRoute(listener: () => void) {
@@ -312,10 +312,10 @@ export function resetMediaSizeStoreForTests(): void {
   detailStorageFailed = false;
   slideshowStorageFailed = false;
   detailVideoStorageFailed = false;
-  mediaFallback = true;
+  mediaFallback = false;
   mediaStorageFailed = false;
   methodFallback = DEFAULT_MEDIA_METHOD;
   methodStorageFailed = false;
-  parallelFallback = false;
+  parallelFallback = true;
   parallelStorageFailed = false;
 }

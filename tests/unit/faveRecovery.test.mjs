@@ -546,6 +546,7 @@ test('zero successes never produce a ZIP, empty selection does not fetch, and ca
 });
 
 test('batch downloads apply the selected line to full and view_url without changing the original', async () => {
+  env.values.set(LS_KEYS.mediaAcceleration, 'true');
   const raw = 'https://derpicdn.net/img/view/2024/1/1/1.png';
   const fetched = [];
   answer = (_a, _b, u) => {

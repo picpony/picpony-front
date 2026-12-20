@@ -139,16 +139,19 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         cookies = {c['name']: c['value'] for c in context.cookies(base)}
         assert cookies.get('mediaMethod') == value
 
-    detail(EDGE, cold_open=True)
-    detail(EDGE)
+    detail(CDN, cold_open=True)
     page.goto(base + '/settings', wait_until='networkidle')
     switch = page.get_by_role('switch', name='媒体加速', exact=True)
     parallel = page.get_by_role('switch', name='并行加载', exact=True)
     method = page.get_by_role('combobox', name='媒体加速方式', exact=True)
     row = page.locator('.m3-row').filter(has_text='媒体线路测速')
     current = row.locator('dt').filter(has_text='当前')
+    expect(switch).not_to_be_checked()
+    expect(parallel).to_be_checked()
+    expect(method).to_have_count(0)
+    expect(row).to_contain_text('当前：原站直连')
+    switch.click()
     expect(switch).to_be_checked()
-    expect(parallel).not_to_be_checked()
     expect(method).to_be_visible()
     expect(row).to_contain_text('当前：Worker A')
     check_method(None)
@@ -156,12 +159,15 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     expect(switch).not_to_be_checked()
     expect(method).to_have_count(0)
 
-    # Parallel loading is an independent opt-in. Keep it on throughout the speed tests.
+    # Parallel loading is independently enabled by default, even with acceleration off.
     expect(parallel).to_be_enabled()
+    parallel.click()
+    expect(parallel).not_to_be_checked()
+    assert page.evaluate("localStorage.getItem('picpony_parallel_media')") == 'false'
     parallel.click()
     expect(parallel).to_be_checked()
     expect(switch).not_to_be_checked()
-    assert page.evaluate("localStorage.getItem('picpony_parallel_media')") == 'true'
+    assert page.evaluate("localStorage.getItem('picpony_parallel_media')") is None
     expect(row).to_contain_text('当前：原站直连')
     detail(CDN)
     page.goto(base + '/settings', wait_until='networkidle')
@@ -203,7 +209,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     page.set_viewport_size({'width': 360, 'height': 800})
     assert row.evaluate("el => el.scrollWidth <= el.clientWidth"), 'Media test must fit a phone'
     page.set_viewport_size(viewport)
-    assert page.evaluate("localStorage.getItem('picpony_media_acceleration')") == 'false'
+    assert page.evaluate("localStorage.getItem('picpony_media_acceleration')") is None
     check_method(None)
 
     # A policy can force acceleration, not the choice of method or the local master switch.
@@ -247,7 +253,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     parallel.click()
     expect(parallel).not_to_be_checked()
     expect(switch).to_be_checked()
-    assert page.evaluate("localStorage.getItem('picpony_parallel_media')") is None
+    assert page.evaluate("localStorage.getItem('picpony_parallel_media')") == 'false'
     detail(EDGE)
     failed_line = EDGE
     detail(EDGE)

@@ -33,7 +33,7 @@ const raw = `${CDN}${path}/large.png`;
 const accelerated = `${EDGE}${path}/large.png`;
 const relayed = `${RELAY}${path}/large.png`;
 
-test('default-on device preference survives the forced policy, even before hydration and across tabs', async () => {
+test('default-off device preference survives the forced policy, even before hydration and across tabs', async () => {
   env.values.set(LS_KEYS.mediaAcceleration, 'false');
   assert.equal(currentMediaUrl(raw), accelerated);
   await route.ensureRoutePolicy();
@@ -47,16 +47,16 @@ test('default-on device preference survives the forced policy, even before hydra
     route.applySavedRoutePolicy({ global_force_media_acceleration: false });
     assert.equal(route.apiPolicy(), 'direct');
     assert.equal(currentMediaUrl(raw), raw);
-    assert.equal(env.cookies.get(COOKIE_KEYS.mediaAcceleration), 'false');
+    assert.equal(env.cookies.has(COOKIE_KEYS.mediaAcceleration), false);
     changeMediaAcceleration(true);
     assert.equal(currentMediaUrl(raw), accelerated);
-    assert.equal(env.cookies.has(COOKIE_KEYS.mediaAcceleration), false);
+    assert.equal(env.cookies.get(COOKIE_KEYS.mediaAcceleration), 'true');
     env.values.set(LS_KEYS.mediaAcceleration, 'false');
     env.window.dispatchEvent({ type: 'storage', key: LS_KEYS.mediaAcceleration });
     assert.equal(updates.at(-1), raw);
     env.values.delete(LS_KEYS.mediaAcceleration);
     env.window.dispatchEvent({ type: 'storage', key: LS_KEYS.mediaAcceleration });
-    assert.equal(updates.at(-1), accelerated);
+    assert.equal(updates.at(-1), raw);
     assert.equal(
       route.routePolicyFromWire({ policy: { api_policy: 'direct', force_media_acceleration: true } })
         .global_force_media_acceleration,
@@ -74,7 +74,7 @@ test('the device keeps its method when disabled and can still choose one under a
   route.applySavedRoutePolicy({ global_force_media_acceleration: true });
   changeMediaMethod('relay');
   assert.equal(currentMediaUrl(raw), relayed);
-  assert.equal(env.values.get(LS_KEYS.mediaAcceleration), 'false');
+  assert.equal(env.values.has(LS_KEYS.mediaAcceleration), false);
   assert.equal(env.values.get(LS_KEYS.mediaMethod), 'relay');
   assert.equal(env.cookies.get(COOKIE_KEYS.mediaMethod), 'relay');
   route.applySavedRoutePolicy({ global_force_media_acceleration: false });
@@ -89,6 +89,7 @@ test('the device keeps its method when disabled and can still choose one under a
 });
 
 test('method changes from another tab reach subscribers and update the SSR cookie', () => {
+  changeMediaAcceleration(true);
   const updates = [];
   const unsubscribe = subscribeMediaRoute(() => updates.push(currentMediaUrl(raw)));
   try {
@@ -103,28 +104,30 @@ test('method changes from another tab reach subscribers and update the SSR cooki
     changeMediaMethod('relay');
     env.values.clear();
     env.window.dispatchEvent({ type: 'storage', key: null });
-    assert.deepEqual(updates, [relayed, accelerated, relayed, accelerated]);
+    assert.deepEqual(updates, [relayed, accelerated, relayed, raw]);
     assert.equal(env.cookies.has(COOKIE_KEYS.mediaMethod), false);
   } finally {
     unsubscribe();
   }
 });
 
-test('parallel loading is opt-in and can change while acceleration is off or forced', () => {
+test('parallel loading defaults on and can change while acceleration is off or forced', () => {
   route.applySavedRoutePolicy({ global_force_media_acceleration: false });
   changeMediaAcceleration(false);
+  assert.equal(readParallelMedia(), true);
+  changeParallelMedia(false);
   assert.equal(readParallelMedia(), false);
   changeParallelMedia(true);
-  assert.equal(env.values.get(LS_KEYS.parallelMedia), 'true');
+  assert.equal(env.values.has(LS_KEYS.parallelMedia), false);
   assert.equal(readParallelMedia(), true);
   assert.equal(currentMediaUrl(raw), raw);
   route.applySavedRoutePolicy({ global_force_media_acceleration: true });
   assert.equal(readParallelMedia(), true);
   changeParallelMedia(false);
-  assert.equal(env.values.has(LS_KEYS.parallelMedia), false);
+  assert.equal(env.values.get(LS_KEYS.parallelMedia), 'false');
   assert.equal(readParallelMedia(), false);
   assert.equal(currentMediaUrl(raw), accelerated);
-  assert.equal(env.values.get(LS_KEYS.mediaAcceleration), 'false');
+  assert.equal(env.values.has(LS_KEYS.mediaAcceleration), false);
   route.applySavedRoutePolicy({ global_force_media_acceleration: false });
   changeMediaAcceleration(true);
 });
@@ -133,14 +136,14 @@ test('parallel loading reacts to same-tab writes, other tabs and storage clear',
   const updates = [];
   const unsubscribe = subscribeMediaSize(() => updates.push(readParallelMedia()));
   try {
-    changeParallelMedia(true);
+    changeParallelMedia(false);
     env.values.set(LS_KEYS.parallelMedia, 'invalid');
     env.window.dispatchEvent({ type: 'storage', key: LS_KEYS.parallelMedia });
-    env.values.set(LS_KEYS.parallelMedia, 'true');
+    env.values.set(LS_KEYS.parallelMedia, 'false');
     env.window.dispatchEvent({ type: 'storage', key: LS_KEYS.parallelMedia });
     env.values.clear();
     env.window.dispatchEvent({ type: 'storage', key: null });
-    assert.deepEqual(updates, [true, false, true, false]);
+    assert.deepEqual(updates, [false, true, false, true]);
   } finally {
     unsubscribe();
   }
@@ -150,6 +153,7 @@ test('the current selection still works if the device cannot write localStorage'
   t.mock.method(env.localStorage, 'setItem', () => {
     throw new Error('QuotaExceededError');
   });
+  changeMediaAcceleration(true);
   changeParallelMedia(true);
   changeMediaMethod('relay');
   assert.equal(readParallelMedia(), true);
