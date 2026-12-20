@@ -12,6 +12,27 @@ Protocol and transport rules for the Rust backend at [api.picpony.top](https://a
 - A session needs both `Authorization: Bearer <token>` and the backend's `HttpOnly` `auth_bind` cookie. Writes also send `X-CSRF-Token`.
 - Retryable UI operations such as posting, replying and messaging carry an `Idempotency-Key`. Never automatically retry a write whose outcome is unknown.
 
+## PonyGuard
+
+`POST /auth/challenges?mode=auto` with `{account}` asks for a returning login only.
+Only ordinary users who explicitly opted into `remember_device` during a successful
+slider login may receive a browser challenge. The HttpOnly `picpony_device` cookie
+lasts 14 days, including across logout. It cannot replace a password. The server
+checks the account, device, password stamp, expiry and risk. An automatic proof
+cannot be used for other accounts, registration, resend, reset or feedback.
+Administrators always need a slider. Where configured they must also supply
+`totp` (six digits). See the PonyGuard section of the Rust repository’s `DEPLOY.md`.
+
+The server chooses `browser` (a local illustration, challenge ID, salt and bounded PBKDF2 iterations) or `slider`.
+The browser submits `{work}` to `POST /auth/challenges/{id}/verification`. The workload raises
+request cost; it is not evidence of human identity. Keep the cookie and use the returned
+single-use proof once. No external service or CDN is involved.
+
+Omitting the query always requests the original slider with `{x, trace}` verification. Reuse
+an issued slider on step-up. Missing Web Crypto, verification errors or manual selection
+switch to a new slider, not to a new automatic attempt. Respect HTTP 429. Closing the
+dialog discards late callbacks; never resubmit a protected action on a timeout.
+
 ## Transport and adapters
 
 [lib/api/http.ts](../lib/api/http.ts) owns transport:

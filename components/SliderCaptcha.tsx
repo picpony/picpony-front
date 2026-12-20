@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { MdArrowForward } from 'react-icons/md';
+import type { CaptchaChallenge } from '@/lib/types/captcha';
 import { captchaGet, captchaVerify } from '@/lib/api/picpony';
 import { apiErrorMessage } from '@/lib/api/errors';
 import { clamp, clamp01, cn } from '@/lib/utils';
@@ -18,6 +19,7 @@ interface SliderCaptchaProps {
   onVerify: (proof: string) => void;
   /** A closing Modal keeps its contents mounted for the exit animation. */
   active: boolean;
+  initial?: CaptchaChallenge;
 }
 
 /**
@@ -52,7 +54,7 @@ interface SliderCaptchaProps {
  * the puzzle piece are moved with `translateX` through refs on every pointer
  * frame and every frame of the snap-back; nothing re-renders until the drag ends.
  */
-export default function SliderCaptcha({ onVerify, active }: SliderCaptchaProps) {
+export default function SliderCaptcha({ onVerify, active, initial }: SliderCaptchaProps) {
   const puzzleWidth = 310;
   const puzzleHeight = 155;
   const pieceSize = 50;
@@ -81,6 +83,7 @@ export default function SliderCaptcha({ onVerify, active }: SliderCaptchaProps) 
   const snapTweenRef = useRef<gsap.core.Tween | null>(null);
   const refetchTimerRef = useRef(0);
   const fetchedRef = useRef(false);
+  const initialRef = useRef(initial);
   const trackRef = useRef<[number, number, number][]>([]);
   /** The challenge on screen — its id names the verification request. */
   const challengeIdRef = useRef('');
@@ -263,8 +266,9 @@ export default function SliderCaptcha({ onVerify, active }: SliderCaptchaProps) 
       setBgImage('');
       setPieceImage('');
       try {
-        const challenge = await captchaGet();
+        const challenge = initialRef.current ?? (await captchaGet());
         if (!mountedRef.current || !activeRef.current || request !== requestRef.current) return;
+        initialRef.current = undefined;
         challengeIdRef.current = challenge.id;
         setChallengeReady(true);
         setBgImage(challenge.background);
@@ -293,8 +297,10 @@ export default function SliderCaptcha({ onVerify, active }: SliderCaptchaProps) 
     }
     if (fetchedRef.current) return;
     fetchedRef.current = true;
-    void fetchCaptcha();
+    // Strict Mode cleans up the first mount. Don't spend or replace its server-issued slider.
+    const start = window.setTimeout(() => void fetchCaptcha(), 0);
     return () => {
+      window.clearTimeout(start);
       fetchedRef.current = false;
     };
   }, [active, fetchCaptcha]);

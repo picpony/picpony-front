@@ -174,6 +174,31 @@ test('file uploads retain their field names and let the browser set multipart bo
   }
 });
 
+test('PonyGuard sends the login hint in the body and accepts a server-required slider', async () => {
+  const challenge = { kind: 'slider', id: 'fallback' };
+  respond = () => Response.json({ challenge });
+  const controller = new AbortController();
+  assert.deepEqual(await picpony.guardChallenge(controller.signal, 'pony@example.test'), challenge);
+  assert.equal(calls.length, 1);
+  const [{ url, init }] = calls;
+  assert.equal(url.pathname + url.search, '/api/v1/auth/challenges?mode=auto');
+  assert.equal(init.method, 'POST');
+  assert.deepEqual(JSON.parse(init.body), { account: 'pony@example.test' });
+  assert.equal(init.cache, 'no-store');
+});
+
+test('PonyGuard login omits device trust and the admin code unless explicitly supplied', async () => {
+  const login = { account: 'pony', password: 'test-only', captchaProof: 'proof' };
+  await picpony.login(login);
+  await picpony.login({ ...login, rememberDevice: true });
+  await picpony.login({ ...login, totp: '012345' });
+  const base = { account: login.account, password: login.password, captcha_proof: login.captchaProof };
+  assert.deepEqual(
+    calls.map(({ init }) => JSON.parse(init.body)),
+    [base, { ...base, remember_device: true }, { ...base, totp: '012345' }],
+  );
+});
+
 test('bodyless mutations and captcha requests retain their distinct wire contracts', async () => {
   await favorites.lockPrivacySpace('session');
   await admin.adminRefreshDeveloperPassword('session', 4);
