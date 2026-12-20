@@ -44,7 +44,7 @@ type DetailImageProps = {
   onPreviewFailed?: (surfaceId: string) => void;
   /** Neither layer will ever paint. The terminal answer the handoff waits for. */
   onMediaUnavailable?: (surfaceId: string) => void;
-  onOpen: () => void;
+  onOpen: (loadedSrc: string) => void;
   /**
    * The picture's translation (the one-click image translation), laid over the original while
    * `showTranslation` holds. It cross-fades in once decoded, and while it is shown it is the
@@ -336,6 +336,7 @@ export default function DetailImage({
   );
 
   const failedWithNothing = finalGivenUp && !isPainted;
+  const open = () => onOpen(finalReady && finalImgRef.current?.currentSrc === finalSrc ? finalSrc : '');
 
   return (
     <div
@@ -348,7 +349,7 @@ export default function DetailImage({
         failedWithNothing ? 'cursor-default' : 'cursor-zoom-in',
       )}
       style={style}
-      onClick={failedWithNothing ? undefined : onOpen}
+      onClick={failedWithNothing ? undefined : open}
     >
       {showPlaceholder && (
         /* Contained M3E loading indicator in the detail media well while the picture decodes. */
@@ -462,7 +463,7 @@ export default function DetailImage({
                would open the lightbox a second time in the same tick. */
             onClick={(e) => {
               e.stopPropagation();
-              onOpen();
+              open();
             }}
             /* Hidden for the length of a hero flight — see the rule in globals.css. On touch
                this control stays visible, and `HeroStage`'s

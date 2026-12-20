@@ -41,6 +41,12 @@ The layout preconnects to `derpicdn.net` and, when enabled, `derpicdn.muyni.dpdn
 
 Use `useMediaUrl()` for large rendered media and `currentMediaUrl()` for matching warmups and downloads. Keep source records, share links, history, translation and optimizer inputs canonical. Never route private paths, site assets, arbitrary hosts or query parameters through the Worker. Keep time fragments intact; `?retry=` requests always go direct. The explicit open-original link is independent. See [image delivery](scrolling.md#image-delivery-and-ssr) for the retry budget.
 
+### Original image connection
+
+On a confirmed single-image zoom, [the transport decision](../lib/originalTransport.ts) may try anonymous CORS once per tab. Only use the last real `img` or image `link` transfer for the displayed Worker A detail, completed in the last minute. It must report both `h2` and IPv6. Skip the attempt for an identical or previously requested original, a CDN fallback, animation, video, translation, slideshow, cache hit or unavailable timing or storage. Store only a one-bit attempt marker in session storage.
+
+The preload and the viewer use the same URL and credentials mode. This can give the browser a new connection opportunity, not a guarantee of IPv4 or HTTP/3. Do not add a probe, retry, preconnect, hostname or forced protocol. The Worker sets `Timing-Allow-Origin` to the verified site origin for resource timing and reports the address family as the `ppaf` server-timing description on image responses. Neither field contains a client address.
+
 ### Media speed test
 
 `媒体线路测速` in [settings](../app/settings/MediaSpeedTest.tsx) is manual, even when the administrator pins acceleration. It never saves results or changes the active line. A is the existing acceleration Worker. B (`derpicdn.lumiuwu.dpdns.org`) is a test-only Worker: no preconnect, viewer, download or fallback uses B. No probe runs on mount, policy refresh or toggle.
@@ -49,9 +55,11 @@ Use `useMediaUrl()` for large rendered media and `currentMediaUrl()` for matchin
 
 Each sample includes connection setup through the last byte. Show the mean time per image and total bytes divided by total time per line. Compare only lines that finish all three rounds. Report time saved relative to the runner-up; lines within 5% of the fastest are shown as similar. A failed, incomplete or timed-out sample (60 seconds per transfer) skips the rest of that line without fallback. Cancelling or leaving the page aborts the run.
 
+Successful Worker GETs can supply `X-Media-Protocol`, `X-Media-Family` and `X-Media-Colo` for each of the existing transfers. Count the observed combinations together; do not infer missing fields from other samples or another request. The colo is the ingress, not the Worker placement. Direct CDN results have no Worker diagnostics.
+
 ### Deploy the media Worker
 
-1. Replace the trial on `derpicdn.muyni.dpdns.org` with [workers/derpi-media.mjs](../workers/derpi-media.mjs) as a Cloudflare module Worker. No bindings are needed. Serve only this exact HTTPS hostname. The former test page, the root and `workers.dev` are not production routes.
+1. Deploy [workers/derpi-media.mjs](../workers/derpi-media.mjs) as a Cloudflare module Worker on `derpicdn.muyni.dpdns.org`. For the independent test Worker B, change only the host to `derpicdn.lumiuwu.dpdns.org` in its copy. Keep one exact HTTPS hostname per deployment. No bindings are needed. The root and `workers.dev` are not production routes.
    If the zone uses [Cloudflare Hotlink Protection](https://developers.cloudflare.com/waf/tools/scrape-shield/hotlink-protection/), use a configuration rule to turn that feature off only for `(http.host eq "derpicdn.muyni.dpdns.org" and starts_with(http.request.uri.path, "/img/"))`. Otherwise Cloudflare can reject legitimate cross-site image requests with 1011 before the Worker runs, even when videos work. Keep the Worker’s own origin and referrer checks.
 2. Verify a public PNG, a WebM byte range and a CORS download from the site before shipping the frontend. Requests without the site headers can return 403; a top-level document request is not a media test. A valid `Range: bytes=0-1023` request should return 206 and a matching `Content-Range` when the source supports ranges.
 3. Back up PostgreSQL. Run `migrate` with the **new** Rust binary to apply its embedded `0062_force_media_acceleration.sql` migration, then start the backend. `serve` does not run migrations. An older binary may reject the newer schema.

@@ -77,7 +77,7 @@ export default function MediaSpeedTest({ accelerated }: { accelerated: boolean }
             const reading = result[line];
             return (
               <div key={line} className="flex min-w-0 items-center justify-between gap-2 @lg/row:block">
-                <dt className="text-label-m text-on-surface-variant flex min-h-5 flex-wrap items-center gap-2">
+                <dt className="text-label-m text-on-surface-variant flex min-h-5 shrink-0 flex-wrap items-center gap-2">
                   {LABELS[line]}
                   {line === current && (
                     <Badge tone="primary" size="sm">
@@ -96,6 +96,11 @@ export default function MediaSpeedTest({ accelerated }: { accelerated: boolean }
                     <span className="text-body-s text-on-surface-variant block">
                       平均用时 {(reading.ms / 1000).toFixed(2)} 秒
                     </span>
+                    {reading.connections?.map((observed) => (
+                      <span key={observed} className="text-body-s text-on-surface-variant block">
+                        {observed}
+                      </span>
+                    ))}
                   </dd>
                 )}
               </div>

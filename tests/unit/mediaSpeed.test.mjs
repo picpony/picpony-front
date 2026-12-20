@@ -15,6 +15,14 @@ const order = [direct, edge, alternate, edge, alternate, direct, alternate, dire
 const bytes = 5_375_507;
 const png = (body = new Uint8Array(bytes)) => new Response(body, { headers: { 'Content-Type': 'image/png' } });
 
+function sample(protocol, family, colo) {
+  const response = png();
+  if (protocol) response.headers.set('X-Media-Protocol', protocol);
+  if (family) response.headers.set('X-Media-Family', family);
+  if (colo) response.headers.set('X-Media-Colo', colo);
+  return response;
+}
+
 test('three lines rotate positions, time the full body and never use credentials or the HTTP cache', async (t) => {
   let now = 0;
   t.mock.method(performance, 'now', () => now);
@@ -69,6 +77,42 @@ test('three lines rotate positions, time the full body and never use credentials
   assert.ok(progress.every((p, i) => p.percent >= (progress[i - 1]?.percent ?? 0) && p.percent <= 100));
 });
 
+test('only existing Worker transfers report stable or mixed connection details per line', async () => {
+  const calls = [];
+  let firstB = true;
+  env.setFetch((url) => {
+    calls.push(url);
+    if (url === alternate && firstB) {
+      firstB = false;
+      return sample('http/1.1', 'IPv6', 'NRT');
+    }
+    if (url === alternate) return sample('h3', 'IPv4', 'HKG');
+    return sample('h2', 'IPv4', 'SJC');
+  });
+  const result = await testMediaSpeed(new AbortController().signal, () => {});
+  assert.deepEqual(calls, order);
+  assert.equal(result.direct.connections, undefined);
+  assert.deepEqual(result.accelerated.connections, ['HTTP/2 · IPv4 · SJC ×3']);
+  assert.deepEqual(result.alternate.connections, ['HTTP/1.1 · IPv6 · NRT ×1', 'HTTP/3 · IPv4 · HKG ×2']);
+});
+
+test('missing and invalid headers never imply a stable connection or invalidate a good transfer', async () => {
+  const rounds = [
+    ['h3', 'IPv6', 'HKG'],
+    ['h3', null, 'HKG'],
+    ['h2, h3', 'IPv6', 'hkg'],
+  ];
+  env.setFetch((url) => {
+    if (url === edge) return sample(...rounds.shift());
+    if (url === alternate) return sample('constructor', '192.0.2.1', 'L4X');
+    return png();
+  });
+  const result = await testMediaSpeed(new AbortController().signal, () => {});
+  assert.deepEqual(result.accelerated.connections, ['HTTP/3 · IPv6 · HKG ×1', 'HTTP/3 · HKG ×1', 'IPv6 ×1']);
+  assert.equal(result.alternate.connections, undefined);
+  assert.ok(result.alternate.bytesPerSecond > 0);
+});
+
 test('an outage or invalid sample cannot become a fast result, switch lines or discard the healthy measurement', async () => {
   for (const fail of [
     () => {
@@ -96,6 +140,7 @@ test('a failed B sample invalidates earlier B timings without retrying or droppi
   const calls = [];
   env.setFetch((url) => {
     calls.push(url);
+    if (calls.length === 3) return sample('h2', 'IPv4', 'NRT');
     return calls.length === 5 ? new Response(null, { status: 503 }) : png();
   });
   const result = await testMediaSpeed(new AbortController().signal, () => {});
@@ -104,6 +149,7 @@ test('a failed B sample invalidates earlier B timings without retrying or droppi
     order.filter((_, i) => i !== 6),
   );
   assert.ok(result.alternate.error);
+  assert.equal(result.alternate.connections, undefined);
   assert.ok(result.direct.ms > 0 && result.accelerated.ms > 0);
 });
 

@@ -34,8 +34,17 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
                 if fail_alternate and url.hostname == ALTERNATE:
                     request_route.fulfill(status=503, body='Unavailable', headers={'Access-Control-Allow-Origin': '*'})
                     return
+                headers = {'Access-Control-Allow-Origin': '*'}
+                if url.hostname in (EDGE, ALTERNATE):
+                    first = url.hostname == EDGE and probes.count(EDGE) == 1
+                    headers.update({
+                        'Access-Control-Expose-Headers': 'X-Media-Family, X-Media-Protocol, X-Media-Colo',
+                        'X-Media-Protocol': 'h2' if first else 'h3',
+                        'X-Media-Family': 'IPv6' if first else 'IPv4',
+                        'X-Media-Colo': 'AMS' if url.hostname == EDGE else 'SEA',
+                    })
                 request_route.fulfill(content_type='image/png', body=fixtures.png(3000).ljust(5_375_507, b'\0'),
-                                      headers={'Access-Control-Allow-Origin': '*'})
+                                      headers=headers)
                 return
             media.append((url.hostname, url.path, request.resource_type))
             if fail_edge and url.hostname == EDGE:
@@ -51,7 +60,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
 
-    def detail(host, *, cold_open=False):
+    def detail(host, *, cold_open=False, protocol=None, anonymous=False):
         media.clear()
         page.goto(base + '/pic/3000', wait_until='networkidle')
         hints = page.locator('link[rel=preconnect]').evaluate_all(
@@ -70,6 +79,16 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         zoom = page.get_by_role('button', name='放大查看原图')
         expect(zoom).to_be_visible()
         assert not hosts('full.png'), 'The detail page must not speculate on the original'
+        if protocol:
+            # Playwright interception has no real TCP/QUIC handshake: simulate only resource timing.
+            page.evaluate("""proto => {
+                const read = performance.getEntriesByName.bind(performance);
+                performance.getEntriesByName = (url, type) =>
+                    url.endsWith('/3000/large.png') && type === 'resource'
+                      ? [{initiatorType: 'img', nextHopProtocol: proto, transferSize: 1024,
+                          responseEnd: performance.now(), serverTiming: [{name: 'ppaf', description: 'IPv6'}]}]
+                      : read(url, type);
+            }""", protocol)
         if cold_open:
             # Hold the lazy viewer code. The confirmed original must start without the viewer DOM.
             held = []
@@ -88,6 +107,12 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
             zoom.click()
         source = 'https://' + delivered + '/img/2024/1/1/3000/full.png'
         expect(page.locator('.yarl__slide_image')).to_have_attribute('src', source)
+        expected_mode = 'anonymous' if anonymous else None
+        assert page.locator('.yarl__slide_image').get_attribute('crossorigin') == expected_mode
+        if not fail_edge:
+            preload = page.locator(f'link[rel="preload"][as="image"][href="{source}"]')
+            expect(preload).to_have_count(1)
+            assert preload.get_attribute('crossorigin') == expected_mode
         with page.expect_download(timeout=6000) as download:
             page.locator('.yarl__toolbar').get_by_role('button', name='下载原图').click()
         assert download.value.suggested_filename == '3000.png'
@@ -97,7 +122,9 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         assert all(origin != ALTERNATE for origin, _, _ in media), media
         assert all(origin != EDGE or path.endswith(('/large.png', '/full.png')) for origin, path, _ in media), media
 
-    detail(EDGE, cold_open=True)
+    detail(EDGE, protocol='h3')
+    detail(EDGE, cold_open=True, protocol='h2', anonymous=True)
+    detail(EDGE, protocol='h2')  # New document, same tab. No second attempt.
     page.goto(base + '/settings', wait_until='networkidle')
     switch = page.get_by_role('switch', name='媒体加速', exact=True)
     expect(switch).to_be_checked()
@@ -134,6 +161,9 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     expect(row.get_by_text('平均用时', exact=False)).to_have_count(3)
     expect(row.locator('dt').filter(has_text='当前')).to_contain_text('加速线路 A')
     expect(row.locator('dt').filter(has_text='仅测速')).to_contain_text('加速线路 B')
+    expect(row).to_contain_text('HTTP/2 · IPv6 · AMS ×1')
+    expect(row).to_contain_text('HTTP/3 · IPv4 · AMS ×2')
+    expect(row).to_contain_text('HTTP/3 · IPv4 · SEA ×3')
     viewport = page.viewport_size
     page.set_viewport_size({'width': 360, 'height': 800})
     assert row.evaluate("el => el.scrollWidth <= el.clientWidth"), 'Media test must fit a phone'

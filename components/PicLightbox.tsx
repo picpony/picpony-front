@@ -103,6 +103,7 @@ export default function PicLightbox({
   open,
   close,
   slides: canonicalSlides,
+  originalCors,
   index = 0,
   onDownload,
   slideshow = false,
@@ -115,6 +116,8 @@ export default function PicLightbox({
   open: boolean;
   close: () => void;
   slides: PicLightboxSlide[];
+  /** Match the confirmed single-image preload; never change a slideshow or embedded gallery. */
+  originalCors?: 'anonymous';
   /** The slide it opens on — a post's third picture opens on the third, with the rest beside it. */
   index?: number;
   /** Save the original — the detail's own download. Without it the control is not drawn. */
@@ -287,6 +290,7 @@ export default function PicLightbox({
       }}
       carousel={{
         finite: true,
+        ...(originalCors ? { imageProps: { crossOrigin: originalCors } } : null),
         ...(slideshow ? { preload: speculationAllowed() ? SLIDESHOW_LOOKAHEAD : 1 } : null),
         ...(slideshow && onView
           ? {

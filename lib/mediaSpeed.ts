@@ -6,6 +6,11 @@ import { mediaOrigin } from '@/lib/mediaRoute';
 const SAMPLE = '/img/view/2014/8/18/702641.png';
 const BYTES = 5_375_507;
 const DEADLINE_MS = 60_000;
+const PROTOCOLS = new Map([
+  ['h2', 'HTTP/2'],
+  ['h3', 'HTTP/3'],
+  ['http/1.1', 'HTTP/1.1'],
+]);
 
 export const MEDIA_TEST_LINES = ['direct', 'accelerated', 'alternate'] as const;
 type Line = (typeof MEDIA_TEST_LINES)[number];
@@ -20,8 +25,12 @@ const ORIGINS = {
 const ORDER = MEDIA_TEST_LINES.flatMap((_, i) => [...MEDIA_TEST_LINES.slice(i), ...MEDIA_TEST_LINES.slice(0, i)]);
 export const MEDIA_TEST_ROUNDS = ORDER.length / MEDIA_TEST_LINES.length;
 export const MEDIA_TEST_MB = ((BYTES * ORDER.length) / 1e6).toFixed(1);
+type Sample = { ms: number; protocol?: string; family?: string; colo?: string };
 export type MediaSpeedProgress = { line: Line; round: number; percent: number };
-export type MediaSpeedResult = Record<Line, { ms: number; bytesPerSecond: number } | { error: string }>;
+export type MediaSpeedResult = Record<
+  Line,
+  { ms: number; bytesPerSecond: number; connections?: string[] } | { error: string }
+>;
 
 /** Compare completed lines only. Report the time saved over the runner-up, not the slowest line. */
 export function compareMediaSpeed(result: MediaSpeedResult) {
@@ -36,7 +45,7 @@ export function compareMediaSpeed(result: MediaSpeedResult) {
   return { best: best.line, saved: saved(next.ms), close };
 }
 
-async function measure(line: Line, signal: AbortSignal, onBytes: (bytes: number) => void) {
+async function measure(line: Line, signal: AbortSignal, onBytes: (bytes: number) => void): Promise<Sample> {
   const url = ORIGINS[line] + SAMPLE;
   const start = performance.now();
   const res = await fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', signal });
@@ -64,24 +73,44 @@ async function measure(line: Line, signal: AbortSignal, onBytes: (bytes: number)
     }
   }
   if (bytes !== BYTES) throw new ApiError('invalid');
-  return Math.max(1, performance.now() - start);
+  const ms = Math.max(1, performance.now() - start);
+  if (line === 'direct') return { ms };
+
+  const family = res.headers.get('X-Media-Family');
+  const colo = res.headers.get('X-Media-Colo');
+  return {
+    ms,
+    protocol: PROTOCOLS.get(res.headers.get('X-Media-Protocol') ?? ''),
+    family: family === 'IPv4' || family === 'IPv6' ? family : undefined,
+    colo: colo && /^[A-Z]{3}$/.test(colo) ? colo : undefined,
+  };
 }
 
-function reading(total: number | string) {
-  if (typeof total === 'string') return { error: total };
-  const ms = total / MEDIA_TEST_ROUNDS;
-  return { ms, bytesPerSecond: (BYTES * 1000) / ms };
+function reading(samples: Sample[] | string) {
+  if (typeof samples === 'string') return { error: samples };
+  const ms = samples.reduce((sum, sample) => sum + sample.ms, 0) / MEDIA_TEST_ROUNDS;
+  // Count complete observations, not three independent totals. Otherwise H3 and IPv4
+  // seen in different rounds could be mistaken for an IPv4/H3 connection.
+  const counts = new Map<string, number>();
+  for (const { protocol, family, colo } of samples) {
+    const description = [protocol, family, colo].filter(Boolean).join(' · ');
+    counts.set(description, (counts.get(description) ?? 0) + 1);
+  }
+  const speed = { ms, bytesPerSecond: (BYTES * 1000) / ms };
+  if (counts.get('') === samples.length) return speed;
+  const connections = Array.from(counts, ([label, count]) => `${label || '未知'} ×${count}`);
+  return { ...speed, connections };
 }
 
 export async function testMediaSpeed(
   signal: AbortSignal,
   onProgress: (progress: MediaSpeedProgress) => void,
 ): Promise<MediaSpeedResult | null> {
-  const totals: Record<Line, number | string> = { direct: 0, accelerated: 0, alternate: 0 };
+  const byLine: Record<Line, Sample[] | string> = { direct: [], accelerated: [], alternate: [] };
   for (const [index, line] of ORDER.entries()) {
     if (signal.aborted) return null;
-    const previous = totals[line];
-    if (typeof previous === 'string') continue; // Do not retry a failed line or rank partial samples.
+    const samples = byLine[line];
+    if (typeof samples === 'string') continue; // Do not retry a failed line or rank partial samples.
     const report = (bytes: number) => {
       if (signal.aborted) return;
       const percent = ((index + bytes / BYTES) / ORDER.length) * 100;
@@ -90,18 +119,18 @@ export async function testMediaSpeed(
     report(0);
     const deadline = deadlineSignal(signal, DEADLINE_MS);
     try {
-      totals[line] = previous + (await measure(line, deadline.signal, report));
+      samples.push(await measure(line, deadline.signal, report));
     } catch (error) {
       if (signal.aborted) return null;
-      totals[line] = apiErrorMessage(toApiError(error, deadline.timedOut()));
+      byLine[line] = apiErrorMessage(toApiError(error, deadline.timedOut()));
     } finally {
       deadline.dispose();
     }
   }
   if (signal.aborted) return null;
   return {
-    direct: reading(totals.direct),
-    accelerated: reading(totals.accelerated),
-    alternate: reading(totals.alternate),
+    direct: reading(byLine.direct),
+    accelerated: reading(byLine.accelerated),
+    alternate: reading(byLine.alternate),
   };
 }

@@ -9,8 +9,10 @@ const PNG = `${STEM}/medium.png`;
 const VIDEO = `${STEM}/medium.webm`;
 const MODIFIED = 'Wed, 01 Jan 2025 00:00:00 GMT';
 
-function request(path, headers = { Origin: SITE }, method = 'GET') {
-  return worker.fetch(new Request(EDGE + path, { method, headers }));
+function request(path, headers = { Origin: SITE }, method = 'GET', cf) {
+  const incoming = new Request(EDGE + path, { method, headers });
+  if (cf) incoming.cf = cf;
+  return worker.fetch(incoming);
 }
 
 // Test the deployable module as-is. No live traffic or Cloudflare bindings.
@@ -29,6 +31,15 @@ function sandbox(response) {
   assert.equal(response.headers.get('Content-Security-Policy'), "sandbox; default-src 'none'; frame-ancestors 'none'");
   assert.equal(response.headers.get('Access-Control-Allow-Credentials'), null);
   assert.equal(response.headers.get('Set-Cookie'), null);
+}
+
+function connection(response, protocol = null, family = null, colo = null) {
+  const exposed = response.headers.get('Access-Control-Expose-Headers')?.split(/,\s*/) ?? [];
+  const expected = { 'X-Media-Protocol': protocol, 'X-Media-Family': family, 'X-Media-Colo': colo };
+  for (const [name, value] of Object.entries(expected)) {
+    assert.equal(response.headers.get(name), value, name);
+    assert.equal(exposed.includes(name), value !== null, name);
+  }
 }
 
 test('only public Philomena renditions, GIF posters, MP4 twins and view URLs reach the fixed CDN', async (t) => {
@@ -110,6 +121,7 @@ test('CORS downloads allow only PicPony and loopback; no-cors embeds may suppres
   ]) {
     const response = await request(PNG, { Origin: origin, 'Sec-Fetch-Dest': 'empty' });
     assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Timing-Allow-Origin'), origin);
     assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
     assert.match(response.headers.get('Access-Control-Expose-Headers'), /Content-Range/);
     sandbox(response);
@@ -124,6 +136,82 @@ test('CORS downloads allow only PicPony and loopback; no-cors embeds may suppres
     assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
   }
   assert.equal(calls.length, 8);
+});
+
+test('only verified images may share coarse family timing; HEAD and OPTIONS expose no diagnostics', async (t) => {
+  const calls = stub(
+    t,
+    () => new Response(null, { headers: { 'Content-Type': 'image/png', 'Timing-Allow-Origin': '*' } }),
+  );
+  const cf = { httpProtocol: 'HTTP/2', colo: 'HKG' };
+  const client = { 'CF-Connecting-IP': '192.0.2.1' };
+  const image = { ...client, 'Sec-Fetch-Dest': 'image', 'Sec-Fetch-Mode': 'no-cors' };
+  for (const [headers, method, timing] of [
+    [{ ...image, Referer: 'https://dev.picpony.top/pic/1?private=1' }, 'GET', 'https://dev.picpony.top'],
+    [image, 'GET', null],
+    [{ ...client, Origin: SITE }, 'HEAD', SITE],
+    [{ ...client, Origin: SITE, 'Access-Control-Request-Method': 'GET' }, 'OPTIONS', null],
+  ]) {
+    const response = await request(PNG, headers, method, cf);
+    assert.ok(response.ok);
+    assert.equal(response.headers.get('Timing-Allow-Origin'), timing);
+    assert.equal(response.headers.get('Server-Timing'), timing && method === 'GET' ? 'ppaf;desc="IPv4"' : null);
+    connection(response);
+  }
+  const hit = await request(PNG, { ...image, Referer: SITE + '/', 'CF-Connecting-IP': '2001:db8::42' }, 'GET', cf);
+  assert.equal(hit.headers.get('Server-Timing'), 'ppaf;desc="IPv6"');
+  assert.equal(hit.headers.get('Timing-Allow-Origin'), SITE);
+  assert.equal(calls.length, 4);
+});
+
+test('CORS GET exposes only coarse edge metadata and sends none of it upstream', async (t) => {
+  const calls = stub(t, () => new Response(null, { headers: { 'Content-Type': 'image/png' } }));
+  for (const [httpProtocol, protocol, ip, family] of [
+    ['HTTP/2', 'h2', '192.0.2.1', 'IPv4'],
+    ['HTTP/3', 'h3', '2001:db8::1', 'IPv6'],
+    ['HTTP/1.1', 'http/1.1', '::ffff:192.0.2.1', 'IPv6'],
+  ]) {
+    const headers = {
+      Origin: SITE,
+      Referer: 'https://dev.picpony.top/',
+      'CF-Connecting-IP': ip,
+      'CF-Ray': 'private-id',
+    };
+    const response = await request(PNG, headers, 'GET', { httpProtocol, colo: 'HKG' });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Timing-Allow-Origin'), SITE);
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
+    assert.equal(response.headers.get('Vary'), 'Accept-Encoding');
+    assert.match(response.headers.get('Access-Control-Expose-Headers'), /Content-Range/);
+    connection(response, protocol, family, 'HKG');
+    assert.ok([...response.headers.values()].every((value) => !value.includes(ip) && !value.includes('private-id')));
+    assert.deepEqual(Object.fromEntries(calls.at(-1).headers), { 'accept-encoding': 'identity' });
+  }
+  assert.equal(calls.length, 3);
+});
+
+test('missing or malformed fields stay absent independently, ignoring caller and upstream hints', async (t) => {
+  const hints = { 'X-Media-Protocol': 'h3', 'X-Media-Family': 'IPv6', 'X-Media-Colo': 'NRT' };
+  stub(t, () => new Response(null, { headers: { ...hints, 'Content-Type': 'image/png' } }));
+  const headers = { ...hints, Origin: SITE, 'X-Forwarded-For': '192.0.2.1' };
+  connection(await request(PNG, headers));
+  connection(await request(PNG, headers, 'GET', { httpProtocol: 'HTTP/2', colo: 'hkg' }), 'h2');
+  connection(await request(PNG, headers, 'GET', { httpProtocol: 'toString', colo: 'LAX' }), null, null, 'LAX');
+  connection(await request(PNG, { ...headers, 'CF-Connecting-IP': '::1' }), null, 'IPv6');
+  for (const ip of [
+    '127.1',
+    '256.0.0.1',
+    '192.0.02.1',
+    '192.0.2.1:80',
+    ':::',
+    '::1::2',
+    '[::1]',
+    '::1, ::2',
+    'fe80::1%eth0',
+  ]) {
+    const cf = { httpProtocol: 'HTTP/3, HTTP/2', colo: 'HKG-private-id' };
+    connection(await request(PNG, { ...headers, 'CF-Connecting-IP': ip }, 'GET', cf));
+  }
 });
 
 test('a download can reuse the browser cache entry of the same <img> without exposing it to shared caches', async (t) => {
@@ -177,6 +265,8 @@ test('an invalid Origin or Referer cannot fall back to anonymous mode', async (t
     const response = await request(PNG, headers);
     assert.equal(response.status, 403, JSON.stringify(headers));
     assert.equal(response.headers.has('Access-Control-Allow-Origin'), false);
+    assert.equal(response.headers.has('Timing-Allow-Origin'), false);
+    connection(response);
     sandbox(response);
   }
   assert.equal(calls.length, 0);

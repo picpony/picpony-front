@@ -41,6 +41,9 @@ export const SEARCH_IMAGE_API = '/api/search/api/upload-search';
 /** Cache invalidation tag for `GET /api/v1/bootstrap` (routing policy, maintenance and seasonal themes) and `/semantic-searches/settings`. */
 export const SITE_STATUS_CACHE_TAG = 'site-status';
 
+/** Per-tab limits, not device preferences. No URLs or network measurements. */
+export const SESSION_KEYS = { originalAttempted: 'picpony_original_attempted' } as const;
+
 export const LS_KEYS = {
   userInfo: 'user_info',
   contentFilter: 'trixie_content_filter',

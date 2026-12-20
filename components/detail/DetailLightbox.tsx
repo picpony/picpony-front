@@ -22,6 +22,7 @@ import type { ImagePreview } from '@/lib/types/image';
 interface DetailLightboxProps {
   image: ImagePreview;
   translated: string | null;
+  originalCors?: 'anonymous';
   close: () => void;
   slideshow: boolean;
   onDownload: () => void;
@@ -162,5 +163,13 @@ function DetailSlideshow({ image, translated, close }: DetailLightboxProps) {
 export default function DetailLightbox(props: DetailLightboxProps) {
   if (props.slideshow) return <DetailSlideshow {...props} />;
   const slide = lightboxSlide(props.image, false, props.translated);
-  return <PicLightbox open close={props.close} slides={slide ? [slide] : []} onDownload={props.onDownload} />;
+  return (
+    <PicLightbox
+      open
+      close={props.close}
+      slides={slide ? [slide] : []}
+      originalCors={props.originalCors}
+      onDownload={props.onDownload}
+    />
+  );
 }

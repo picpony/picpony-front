@@ -55,9 +55,10 @@ import {
 } from '@/lib/detail';
 import { downloadOriginal } from '@/lib/download';
 import { describeImage } from '@/lib/imageDescription';
-import { microImageSource } from '@/lib/mediaSize';
+import { isAnimatedImage, microImageSource } from '@/lib/mediaSize';
 import { useDetailImageSize, useDetailVideoSize } from '@/lib/mediaSizeStore';
 import { useMediaUrl } from '@/lib/mediaSizeContext';
+import { claimAnonymousOriginal } from '@/lib/originalTransport';
 import { HERO_DURATIONS, HERO_RETURN_FADE, HIDE_CONTENT_DURATION_MS } from '@/lib/hero/constants';
 import { getHeroMediaStyle } from '@/lib/hero/mediaBox';
 import { useDetailStep, type StepDirection } from '@/lib/hero/useDetailStep';
@@ -442,8 +443,8 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const mobilePullDismiss = useSyncedSetting('detailMobilePullDismiss');
   const mobileSwipeStep = useSyncedSetting('detailMobileSwipeStep');
   const [downloadingIds, setDownloadingIds] = useState<number[]>([]);
-  const [lightboxMode, setLightboxMode] = useState<'single' | 'slideshow' | null>(null);
-  const isLightboxOpen = lightboxMode !== null;
+  const [lightbox, setLightbox] = useState<{ mode: 'single' | 'slideshow'; anonymousSrc?: string } | null>(null);
+  const isLightboxOpen = lightbox !== null;
   const [actionsLayered, setActionsLayered] = useState(false);
   const [tailLayered, setTailLayered] = useState(false);
   const [replyActive, setReplyActive] = useState(false);
@@ -854,19 +855,13 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     warmLightbox();
   }, [canWarmLightbox]);
 
-  const handleOpenLightbox = useCallback(() => {
-    if (!isImageHeroPublicationQuiet()) return;
-    warmLightbox();
-    setLightboxMode('single');
-  }, []);
-
   const handleOpenSlideshow = useCallback(() => {
     if (isStepping() || !isImageHeroPublicationQuiet()) return;
     warmLightbox();
-    setLightboxMode('slideshow');
+    setLightbox({ mode: 'slideshow' });
   }, [isStepping]);
 
-  const handleCloseLightbox = useCallback(() => setLightboxMode(null), []);
+  const handleCloseLightbox = useCallback(() => setLightbox(null), []);
 
   const handleFinalReady = useCallback(
     (ownerSurfaceId?: string) => {
@@ -1254,6 +1249,15 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const videoPreviewSrc = heroVideoPreviewSrc ?? (facts.isVideo ? (facts.videoPosterSrc ?? undefined) : undefined);
   const videoPreviewKind: 'image' | 'video' = heroVideoPreviewSrc ? heroSeed!.mediaType : 'image';
   const routeFinal = (src: string) => (facts.smallSource ? src : mediaUrl(src));
+  const original = !facts.isVideo && !imageTranslation.shown && facts.fullSrc ? mediaUrl(facts.fullSrc) : '';
+  const originalCors = original && lightbox?.anonymousSrc === original ? 'anonymous' : undefined;
+  const handleOpenLightbox = (loadedSrc: string) => {
+    if (!isImageHeroPublicationQuiet()) return;
+    warmLightbox();
+    // Pin the mode to this URL and this open, including while the viewer chunk loads.
+    const anonymous = original && !isAnimatedImage(image) && claimAnonymousOriginal(loadedSrc, original);
+    setLightbox({ mode: 'single', anonymousSrc: anonymous ? original : undefined });
+  };
   const canTranslate = Boolean(translationSource) && !translateOff;
   const activeTargetCommentId = imageId === routeImageId && steppedForRoute !== routeImageId ? targetCommentId : null;
 
@@ -1426,14 +1430,15 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
         </div>
       </div>
       {/* Start the exact <img> request in parallel with the lazy viewer, only after a confirmed open. */}
-      {lightboxMode === 'single' && !facts.isVideo && !imageTranslation.shown && facts.fullSrc && (
-        <link rel="preload" as="image" href={mediaUrl(facts.fullSrc)} fetchPriority="high" />
+      {lightbox?.mode === 'single' && original && (
+        <link rel="preload" as="image" href={original} crossOrigin={originalCors} fetchPriority="high" />
       )}
       {isLightboxOpen && (
         <DetailLightbox
           image={image}
           translated={imageTranslation.shown ? imageTranslation.url : null}
-          slideshow={lightboxMode === 'slideshow'}
+          slideshow={lightbox.mode === 'slideshow'}
+          originalCors={originalCors}
           close={handleCloseLightbox}
           onDownload={handleDownload}
         />

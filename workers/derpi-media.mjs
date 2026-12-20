@@ -8,6 +8,11 @@ const METHODS = 'GET, HEAD, OPTIONS';
 const REQUEST_HEADERS = ['range', 'if-range', 'if-match', 'if-none-match', 'if-modified-since', 'if-unmodified-since'];
 const VALIDATORS = ['ETag', 'Last-Modified', 'Accept-Ranges'];
 const EXPOSE = 'Accept-Ranges, Content-Length, Content-Range, ETag, Last-Modified, Retry-After';
+const PROTOCOLS = new Map([
+  ['HTTP/1.1', 'http/1.1'],
+  ['HTTP/2', 'h2'],
+  ['HTTP/3', 'h3'],
+]);
 
 // Philomena ImageView emits PNG for SVG previews and view URLs. Never serve raw SVG,
 // /img/download or the id-key paths used for hidden files.
@@ -38,16 +43,16 @@ function mediaTypes({ pathname, search }) {
 
 const SITE_HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*picpony\.top$/;
 
-function trustedSite(value, originOnly) {
+function trustedOrigin(value, originOnly) {
   try {
     const url = new URL(value);
-    if (url.username || url.password || (originOnly && url.origin !== value)) return false;
+    if (url.username || url.password || (originOnly && url.origin !== value)) return null;
     if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
-      return url.protocol === 'http:' || url.protocol === 'https:';
+      return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : null;
     }
-    return url.protocol === 'https:' && !url.port && SITE_HOST.test(url.hostname);
+    return url.protocol === 'https:' && !url.port && SITE_HOST.test(url.hostname) ? url.origin : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -59,10 +64,45 @@ function allowedCaller(headers) {
   const dest = headers.get('Sec-Fetch-Dest');
   const mode = headers.get('Sec-Fetch-Mode');
   const media = dest === 'image' || dest === 'video';
-  if (origin === null && referer === null) return media && (mode === null || mode === 'no-cors');
-  if (origin !== null && !trustedSite(origin, true)) return false;
-  if (referer !== null && !trustedSite(referer, false)) return false;
-  return media || dest === null || dest === 'empty';
+  if (origin === null && referer === null) return media && (mode === null || mode === 'no-cors') ? {} : null;
+  if (!media && dest !== null && dest !== 'empty') return null;
+  if (origin !== null && !trustedOrigin(origin, true)) return null;
+  const refererOrigin = referer && trustedOrigin(referer, false);
+  if (referer !== null && !refererOrigin) return null;
+  return { origin, timingOrigin: origin ?? refererOrigin };
+}
+
+// Parse only a bare IP literal. URL validates IPv6 without a Node compatibility flag;
+// IPv4 must also survive serialization unchanged (no shorthand, octal or hex).
+function addressFamily(ip) {
+  if (!ip || ip.length > 45 || !/^[0-9a-f:.]+$/i.test(ip)) return;
+  const ipv6 = ip.includes(':');
+  if (!ipv6 && !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) return;
+  try {
+    const url = new URL(`http://${ipv6 ? `[${ip}]` : ip}/`);
+    if (ipv6) return 'IPv6';
+    if (url.hostname === ip) return 'IPv4';
+  } catch {
+    return;
+  }
+}
+
+function exposeConnection(request, headers) {
+  const family = addressFamily(request.headers.get('CF-Connecting-IP'));
+  // Timing for an ordinary <img> is scoped to the verified site by Timing-Allow-Origin.
+  if (family && headers.has('Timing-Allow-Origin') && request.headers.get('Sec-Fetch-Dest') === 'image') {
+    headers.set('Server-Timing', `ppaf;desc="${family}"`);
+  }
+  if (!request.headers.has('Origin')) return;
+  const expose = (name, value) => {
+    if (!value) return;
+    headers.set(name, value);
+    headers.append('Access-Control-Expose-Headers', name);
+  };
+  expose('X-Media-Protocol', PROTOCOLS.get(request.cf?.httpProtocol));
+  expose('X-Media-Family', family);
+  const colo = request.cf?.colo;
+  if (typeof colo === 'string' && /^[A-Z]{3}$/.test(colo)) expose('X-Media-Colo', colo);
 }
 
 function preflight(request, headers) {
@@ -136,6 +176,7 @@ function mediaResponse(upstream, request, types, headers) {
   } else {
     browserCache(source, headers, status);
   }
+  if (request.method === 'GET') exposeConnection(request, headers);
   copy(source, headers, VALIDATORS);
   if (status === 304) return empty(status);
   headers.set('Content-Type', type);
@@ -162,11 +203,11 @@ const worker = {
     const url = new URL(request.url);
     const types = mediaTypes(url);
     if (!types || request.url !== EDGE + url.pathname + url.search) return new Response(null, { status: 404, headers });
-    if (!allowedCaller(request.headers)) return new Response(null, { status: 403, headers });
+    const caller = allowedCaller(request.headers);
+    if (!caller) return new Response(null, { status: 403, headers });
 
-    const origin = request.headers.get('Origin');
-    if (origin) {
-      headers.set('Access-Control-Allow-Origin', origin);
+    if (caller.origin) {
+      headers.set('Access-Control-Allow-Origin', caller.origin);
       headers.set('Access-Control-Expose-Headers', EXPOSE);
     }
     if (method === 'OPTIONS') return preflight(request, headers);
@@ -175,6 +216,7 @@ const worker = {
     if (range !== null && !/^bytes=(?:\d{1,20}-\d{0,20}|-\d{1,20})$/i.test(range)) {
       return new Response(null, { status: 416, headers });
     }
+    if (caller.timingOrigin) headers.set('Timing-Allow-Origin', caller.timingOrigin);
     const upstreamHeaders = new Headers({ 'Accept-Encoding': 'identity' });
     copy(request.headers, upstreamHeaders, REQUEST_HEADERS);
     try {
