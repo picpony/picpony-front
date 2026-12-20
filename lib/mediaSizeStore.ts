@@ -24,7 +24,7 @@ import {
 } from '@/lib/mediaSize';
 import { useSsrMediaSizes } from '@/lib/mediaSizeContext';
 import { DEFAULT_MEDIA_METHOD, mediaUrlFor, parseMediaMethod, type MediaMethod } from '@/lib/mediaRoute';
-import { isMediaForced, subscribeRouteState } from '@/lib/route';
+import { forcedMediaMethod, isMediaForced, subscribeRouteState } from '@/lib/route';
 
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
 
@@ -154,8 +154,9 @@ export function readMediaMethod(): MediaMethod {
   return value;
 }
 
-/** A forced policy enables acceleration but never chooses the method for this device. */
+/** A legacy acceleration-only policy still lets the device pick a method. */
 export function changeMediaMethod(next: MediaMethod): void {
+  if (forcedMediaMethod()) return;
   const value = parseMediaMethod(next);
   const stored = value === DEFAULT_MEDIA_METHOD ? null : value;
   methodFallback = value;
@@ -195,9 +196,14 @@ export function mediaAccelerationEnabled() {
   return isMediaForced() || readMediaAcceleration();
 }
 
+/** Never mirror a site pin into the device preference or its SSR cookie. */
+export function effectiveMediaMethod(): MediaMethod {
+  return forcedMediaMethod() ?? readMediaMethod();
+}
+
 /** For imperative download and warmup requests. Rendered media uses useMediaUrl(). */
 export function currentMediaUrl(src: string) {
-  return mediaUrlFor(mediaAccelerationEnabled(), readMediaMethod())(src);
+  return mediaUrlFor(mediaAccelerationEnabled(), effectiveMediaMethod())(src);
 }
 
 /** Live gallery image size on this device, mirroring into the SSR cookie if needed. */

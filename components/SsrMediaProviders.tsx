@@ -4,12 +4,7 @@ import { useSyncExternalStore, type ReactNode } from 'react';
 import type { MediaMethod } from '@/lib/mediaRoute';
 import type { MediaSizePreferences } from '@/lib/mediaSize';
 import { MediaMethodContext, MediaRouteContext, MediaSizeContext } from '@/lib/mediaSizeContext';
-import {
-  mediaAccelerationEnabled,
-  readMediaMethod,
-  subscribeMediaRoute,
-  subscribeMediaSize,
-} from '@/lib/mediaSizeStore';
+import { effectiveMediaMethod, mediaAccelerationEnabled, subscribeMediaRoute } from '@/lib/mediaSizeStore';
 import { SpoilerTagsContext } from '@/lib/spoilerContext';
 
 /**
@@ -38,7 +33,7 @@ export function MediaSizeProvider({
   children: ReactNode;
 }) {
   const enabled = useSyncExternalStore(subscribeMediaRoute, mediaAccelerationEnabled, () => accelerated);
-  const selected = useSyncExternalStore(subscribeMediaSize, readMediaMethod, () => method);
+  const selected = useSyncExternalStore(subscribeMediaRoute, effectiveMediaMethod, () => method);
   return (
     <MediaRouteContext.Provider value={enabled}>
       <MediaMethodContext.Provider value={selected}>

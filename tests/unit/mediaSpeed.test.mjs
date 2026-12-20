@@ -76,7 +76,7 @@ test('three lines rotate positions, time the full body and never use credentials
   assert.ok(progress.every((p, i) => p.percent >= (progress[i - 1]?.percent ?? 0) && p.percent <= 100));
 });
 
-test('only Worker A reports its observed connections, never direct or same-origin responses', async () => {
+test('only Cloudflare reports its observed connections, never direct or same-origin responses', async () => {
   const calls = [];
   env.setFetch((url) => {
     calls.push(url);
@@ -142,7 +142,7 @@ test('mid-run quota exhaustion drops earlier relay samples without retries or fa
     calls,
     order.filter((_, i) => i !== 6),
   );
-  assert.match(result.relay.error, /本月中转流量已用完/);
+  assert.equal(result.relay.error, '本月中转流量已用完');
   assert.equal(result.relay.ms, undefined);
   assert.ok(result.direct.ms > 0 && result.worker.ms > 0);
 });

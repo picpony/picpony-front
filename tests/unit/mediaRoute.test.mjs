@@ -5,7 +5,9 @@ import { installBrowserEnv } from '../helpers/env.mjs';
 import worker from '../../workers/derpi-media.mjs';
 
 requireTypeStripping('mediaRoute.test');
-const env = installBrowserEnv({ routePolicy: { api: 'auto', forceMediaAcceleration: true } });
+const env = installBrowserEnv({
+  routePolicy: { api: 'auto', forceMediaAcceleration: true, forcedMediaMethod: 'relay' },
+});
 after(() => env.restore());
 const { acceleratedMediaUrl, directMediaUrl, isRelayMediaPath, mediaOrigin, mediaUrlFor, relayMediaUrl } =
   await import('@/lib/mediaRoute');
@@ -14,6 +16,7 @@ const {
   changeMediaMethod,
   changeParallelMedia,
   currentMediaUrl,
+  effectiveMediaMethod,
   readMediaMethod,
   readParallelMedia,
   subscribeMediaRoute,
@@ -35,16 +38,21 @@ const relayed = `${RELAY}${path}/large.png`;
 
 test('default-off device preference survives the forced policy, even before hydration and across tabs', async () => {
   env.values.set(LS_KEYS.mediaAcceleration, 'false');
-  assert.equal(currentMediaUrl(raw), accelerated);
+  assert.equal(route.forcedMediaMethod(), 'relay');
+  assert.equal(currentMediaUrl(raw), relayed);
   await route.ensureRoutePolicy();
   const updates = [];
   const unsubscribe = subscribeMediaRoute(() => updates.push(currentMediaUrl(raw)));
   try {
     route.applySavedRoutePolicy({ global_api_route_policy: 'direct' });
-    assert.equal(currentMediaUrl(raw), accelerated);
+    assert.equal(currentMediaUrl(raw), relayed);
     changeMediaAcceleration(true);
+    changeMediaMethod('relay');
     assert.equal(env.values.get(LS_KEYS.mediaAcceleration), 'false');
-    route.applySavedRoutePolicy({ global_force_media_acceleration: false });
+    assert.equal(env.values.has(LS_KEYS.mediaMethod), false);
+    assert.equal(env.cookies.has(COOKIE_KEYS.mediaMethod), false);
+    route.applySavedRoutePolicy({ global_force_media_acceleration: false, global_forced_media_method: 'relay' });
+    assert.equal(route.forcedMediaMethod(), null);
     assert.equal(route.apiPolicy(), 'direct');
     assert.equal(currentMediaUrl(raw), raw);
     assert.equal(env.cookies.has(COOKIE_KEYS.mediaAcceleration), false);
@@ -67,11 +75,41 @@ test('default-off device preference survives the forced policy, even before hydr
   }
 });
 
-test('the device keeps its method when disabled and can still choose one under a forced policy', () => {
+test('a site pin switches rendered and imperative routes together without replacing the device method', () => {
+  route.applySavedRoutePolicy({ global_force_media_acceleration: false });
+  changeMediaAcceleration(true);
+  changeMediaMethod('relay');
+  const updates = [];
+  const unsubscribe = subscribeMediaRoute(() => updates.push([effectiveMediaMethod(), currentMediaUrl(raw)]));
+  try {
+    route.applySavedRoutePolicy({ global_force_media_acceleration: true, global_forced_media_method: 'worker' });
+    changeMediaMethod('worker');
+    changeMediaAcceleration(false);
+    assert.equal(env.values.get(LS_KEYS.mediaMethod), 'relay');
+    assert.equal(env.cookies.get(COOKIE_KEYS.mediaMethod), 'relay');
+    assert.equal(env.values.get(LS_KEYS.mediaAcceleration), 'true');
+    route.applySavedRoutePolicy({ global_forced_media_method: 'relay' });
+    route.applySavedRoutePolicy({ global_forced_media_method: 'worker' });
+    route.applySavedRoutePolicy({ global_force_media_acceleration: false });
+    assert.deepEqual(updates, [
+      ['worker', accelerated],
+      ['relay', relayed],
+      ['worker', accelerated],
+      ['relay', relayed],
+    ]);
+  } finally {
+    unsubscribe();
+    changeMediaMethod('worker');
+  }
+});
+
+test('the device keeps its method when disabled and can still choose one under a legacy forced policy', () => {
   route.applySavedRoutePolicy({ global_force_media_acceleration: false });
   assert.equal(readMediaMethod(), 'worker');
   changeMediaAcceleration(false);
+  route.applySavedRoutePolicy({ global_force_media_acceleration: true, global_forced_media_method: 'worker' });
   route.applySavedRoutePolicy({ global_force_media_acceleration: true });
+  assert.equal(route.forcedMediaMethod(), null);
   changeMediaMethod('relay');
   assert.equal(currentMediaUrl(raw), relayed);
   assert.equal(env.values.has(LS_KEYS.mediaAcceleration), false);

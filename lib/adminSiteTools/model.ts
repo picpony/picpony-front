@@ -1,4 +1,5 @@
 import { ApiError } from '@/lib/api/errors';
+import { MAX_MEDIA_BYTES, type MediaControl, type MediaControlPatch } from '@/lib/mediaControl';
 
 export type Row = Record<string, unknown>;
 export type Values = Record<string, string | boolean | string[]>;
@@ -194,7 +195,7 @@ export const cloudFields: FieldSpec[] = [
   },
   { key: 'semantic_cloud_clear_key', label: '清除已保存的密钥', kind: 'boolean' },
 ];
-export const apiRouteFields: FieldSpec[] = [
+export const galleryRouteFields: FieldSpec[] = [
   {
     key: 'policy',
     label: 'API 线路规则',
@@ -216,13 +217,15 @@ export const apiRouteFields: FieldSpec[] = [
     key: 'third_party_pass_api_key',
     label: '向第三方线路传递用户的 API Key',
     kind: 'boolean',
-    helper: '开启后，第三方服务可接收用户的 API Key。关闭时，个人收藏和过滤器导入改走 PicPony 中转。',
+    helper: '关闭后，个人收藏和过滤器导入走 PicPony 中转。',
   },
+];
+export const apiRouteFields: FieldSpec[] = [
+  ...galleryRouteFields,
   {
     key: 'force_media_acceleration',
     label: '强制使用媒体加速线路',
     kind: 'boolean',
-    helper: '统一加速大图、高清视频和原图下载，失败时自动直连 DerpiCDN。缩略图不走加速线路，关闭后恢复个人偏好。',
   },
 ];
 export const relayFields: FieldSpec[] = [
@@ -1115,6 +1118,36 @@ export function storagePayload(values: Values): StorageConfigDraft {
     secret_access_key: secretAccessKey,
     clear_secret: clearSecret,
   };
+}
+
+/** Form inputs use the same decimal GB as the monthly ledger, never binary GiB. */
+export const MEDIA_GB = 1_000_000_000;
+
+export function mediaControlPatch(media: MediaControl, values: Values): MediaControlPatch {
+  const method = values.force_media_acceleration ? values.media_method : null;
+  if (method !== null && method !== 'worker' && method !== 'relay' && method !== 'user')
+    throw new FormProblem({ media_method: '请选择媒体加速线路' });
+  const patch: MediaControlPatch = {
+    method: method === 'user' ? null : method,
+    version: media.version,
+    untilMs: media.untilMs,
+  };
+  if (!values.adjust_traffic) return patch;
+  const errors: Record<string, string> = {};
+  function amount(key: 'limit_gb' | 'used_gb', fallback: number) {
+    const raw = text(values[key]).trim();
+    if (!raw && key === 'used_gb') return fallback;
+    const bytes = Math.round(Number(raw) * MEDIA_GB);
+    if (!/^\d+(?:\.\d{1,9})?$/.test(raw) || bytes > MAX_MEDIA_BYTES)
+      errors[key] = '请输入 0 至 1000 之间的数值，最多 9 位小数';
+    return bytes;
+  }
+  const limit = amount('limit_gb', media.limitBytes);
+  const used = amount('used_gb', media.usedBytes);
+  if (Object.keys(errors).length) throw new FormProblem(errors);
+  if (limit !== media.limitBytes) patch.limitBytes = limit;
+  if (used !== media.usedBytes) patch.usage = { from: media.usedBytes, to: used };
+  return patch;
 }
 
 export function routePayload(values: Values): Row {

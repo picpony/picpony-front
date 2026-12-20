@@ -1,4 +1,5 @@
 import { api, deadlineSignal, readObject, seg } from './http';
+import type { MediaControl } from '@/lib/mediaControl';
 import { ApiError, isAborted, toApiError } from './errors';
 import { catalogWrite } from './adminCatalogTools';
 import { readAnnouncementHistory } from './messages';
@@ -27,6 +28,7 @@ import {
   modeFields,
   cloudPayload,
   routePayload,
+  mediaControlPatch,
   relayFields,
   quotaFields,
   textTranslationPayload,
@@ -227,6 +229,7 @@ export interface RouteHistory {
 }
 export interface SiteRoutes {
   api: Values;
+  media: MediaControl | null;
   revision: number;
   /** The third-party address in use (the first candidate, or the one the alert switched to). */
   currentUrl: string;
@@ -240,18 +243,22 @@ interface WireApiRoute {
   global_api_third_party_urls: string[];
   global_api_third_party_pass_api_key: boolean;
   global_force_media_acceleration?: boolean;
+  media_control?: MediaControl | null;
   relay_origin_previous_policy: string | null;
   global_api_third_party_history: { time?: unknown; url?: unknown; reason?: unknown }[];
   revision: number;
 }
 export async function readSiteRoutes(token: string, signal?: AbortSignal): Promise<SiteRoutes> {
   const apiLine = await api<WireApiRoute>('GET', '/admin/api-route-policy', { token, signal, ...READ });
+  const media = apiLine.media_control ?? null;
   return {
+    media,
     api: {
       policy: apiLine.global_api_route_policy,
       third_party_urls: apiLine.global_api_third_party_urls.join('\n'),
       third_party_pass_api_key: apiLine.global_api_third_party_pass_api_key,
       force_media_acceleration: apiLine.global_force_media_acceleration === true,
+      ...(media && { media_method: apiLine.global_force_media_acceleration ? (media.method ?? 'user') : 'worker' }),
     },
     revision: apiLine.revision,
     currentUrl: apiLine.global_api_third_party_url,
@@ -269,13 +276,14 @@ export async function readSiteRoutes(token: string, signal?: AbortSignal): Promi
 export interface SavedRoute extends Row {
   revision: number;
 }
-export const saveApiRoute = (token: string, values: Values) => {
+export const saveApiRoute = (token: string, values: Values, media?: MediaControl | null) => {
   const body = routePayload(values);
   return write<SavedRoute>(token, 'PUT', '/admin/api-route-policy', {
     policy: body.policy,
     third_party_urls: text(body.third_party_urls).split('\n').filter(Boolean),
     third_party_pass_api_key: body.third_party_pass_api_key,
     force_media_acceleration: body.force_media_acceleration,
+    ...(media && { media_control: mediaControlPatch(media, values) }),
   });
 };
 

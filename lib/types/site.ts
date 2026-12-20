@@ -1,3 +1,5 @@
+import type { MediaMethod } from '@/lib/mediaRoute';
+
 /**
  * `{maintenance_mode, maintenance_message}`: the public `GET /api/v1/maintenance-status`
  * (`site::public_maintenance`, guests and SSR; the message is `''` while maintenance is off) and
@@ -31,6 +33,8 @@ export interface WebsiteRoutingPolicy {
     third_party_pass_api_key: boolean;
     /** Independent of API routing; older backends omit it. */
     force_media_acceleration?: boolean;
+    /** The site proxy adds a method only when acceleration is forced and pinned. */
+    forced_media_method?: MediaMethod | null;
   };
   revision: number;
 }
@@ -53,6 +57,7 @@ export interface SiteStatusResponse {
   /** When false the user's Derpibooru key is stripped from the forwarded query. */
   global_api_third_party_pass_api_key?: boolean;
   global_force_media_acceleration?: boolean;
+  global_forced_media_method?: MediaMethod | null;
 }
 
 /** A row of /about's roster: `GET /api/v1/team-members` → `members[]` (`team::list`). */

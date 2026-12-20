@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
 import { flush, plain } from '../helpers/env.mjs';
-import { createReactHarness, createTsLoader, loadTsModule } from '../helpers/vmLoader.mjs';
+import {
+  createReactHarness,
+  createTsLoader,
+  findAllElements,
+  findElement,
+  loadTsModule,
+} from '../helpers/vmLoader.mjs';
 
 const load = (file, overrides = {}, globals = {}) => loadTsModule(file, { overrides, globals, resolveImports: false });
 
@@ -868,7 +874,7 @@ function bootstrapPayload(maintenance = { maintenance_mode: false, maintenance_m
   };
 }
 
-function loadBootstrap({ respond, env = {}, cookie } = {}) {
+function loadBootstrap({ respond, env = {}, cookie, readForcedMediaMethod = () => null } = {}) {
   const requests = [];
   const fetch = async (url, init) => {
     requests.push({ url, revalidate: init?.next?.revalidate, hasSignal: Boolean(init?.signal) });
@@ -886,6 +892,7 @@ function loadBootstrap({ respond, env = {}, cookie } = {}) {
         }),
       },
       '@/lib/constants': { SITE_STATUS_CACHE_TAG: 'site-status' },
+      '@/lib/mediaQuota.server': { readForcedMediaMethod },
       '@/lib/serverMemo': { cacheSeconds: (s) => s },
       '@/lib/upstream.server': { upstreamOrigin: () => 'https://picpony.top' },
       '@/lib/blockFilters': blockFilters,
@@ -916,6 +923,81 @@ test('the bootstrap read reports the maintenance switch and the trimmed message'
   );
   assert.equal(requests[0].revalidate, 30);
   assert.ok(requests[0].hasSignal, 'bounded by a timeout');
+});
+
+test('SSR reads only the local method, and only while the Rust switch is on', async () => {
+  const payload = bootstrapPayload();
+  const policy = payload.routing_policy.policy;
+  policy.forced_media_method = 'worker';
+  let reads = 0;
+  let selected = 'relay';
+  const { readSiteBootstrap, requests } = loadBootstrap({
+    respond: () => json(payload),
+    readForcedMediaMethod: () => {
+      reads++;
+      return selected;
+    },
+  });
+  assert.equal((await readSiteBootstrap()).routePolicy.forcedMediaMethod, null);
+  assert.equal(reads, 0);
+  policy.force_media_acceleration = true;
+  assert.equal((await readSiteBootstrap()).routePolicy.forcedMediaMethod, 'relay');
+  selected = null;
+  const { routePolicy } = await readSiteBootstrap();
+  assert.equal(routePolicy.forceMediaAcceleration, true);
+  assert.equal(routePolicy.forcedMediaMethod, null);
+  assert.equal(reads, 2);
+  assert.equal(requests.length, 3);
+});
+
+test('SSR preconnects only the effective Worker and seeds the provider with the same method', async () => {
+  const lib = createTsLoader();
+  const { COOKIE_KEYS } = lib('lib/constants');
+  const { mediaOrigin } = lib('lib/mediaRoute');
+  const routePolicy = { api: 'auto' };
+  const cookies = new Map();
+  const font = () => ({ variable: '' });
+  const { default: layout } = loadTsModule('app/layout.tsx', {
+    fallbackProxy: true,
+    overrides: {
+      ...createReactHarness().dependencies,
+      'next/font/google': { Geist: font, Geist_Mono: font, Noto_Sans_SC: font },
+      'next/headers': { cookies: async () => cookies, headers: async () => new Headers() },
+      '@/components/SsrMediaProviders': { MediaSizeProvider: 'MediaSizeProvider' },
+      '@/lib/bootstrap.server': {
+        readSiteBootstrapOnce: async () => ({ routePolicy, maintenance: { active: false }, seasonalThemes: [] }),
+      },
+      '@/lib/constants': lib('lib/constants'),
+      '@/lib/mediaRoute': lib('lib/mediaRoute'),
+      '@/lib/mediaSize': lib('lib/mediaSize'),
+      '@/lib/sidebarMode': lib('lib/sidebarMode'),
+      '@/lib/motionPreferences': lib('lib/motionPreferences'),
+      '@/lib/generated/themeColors': lib('lib/generated/themeColors'),
+      '@/lib/skyPalette': lib('lib/skyPalette'),
+      '@/lib/seasonalThemes': lib('lib/seasonalThemes'),
+      '@/lib/paletteSpec': lib('lib/paletteSpec'),
+      '@/lib/route.server': lib('lib/route.server'),
+    },
+  });
+  for (const [forced, device, pin, expected] of [
+    [true, 'worker', 'relay', 'relay'],
+    [true, 'relay', 'worker', 'worker'],
+    [true, 'relay', null, 'relay'],
+    [false, 'worker', 'relay', 'worker'],
+  ]) {
+    cookies.set(COOKIE_KEYS.mediaMethod, { value: device });
+    routePolicy.forceMediaAcceleration = forced;
+    routePolicy.forcedMediaMethod = pin;
+    const tree = await layout({});
+    const provider = findElement(tree, (el) => el.type === 'MediaSizeProvider');
+    assert.equal(provider.props.accelerated, forced);
+    assert.equal(provider.props.method, expected);
+    const links = findAllElements(tree, (el) => el.props?.rel === 'preconnect').map((el) => el.props.href);
+    assert.deepEqual(
+      links,
+      forced && expected === 'worker' ? [mediaOrigin(false), mediaOrigin(true)] : [mediaOrigin(false)],
+    );
+  }
 });
 
 test('the bootstrap read fails open', async () => {

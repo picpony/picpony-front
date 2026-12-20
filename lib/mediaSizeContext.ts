@@ -4,7 +4,7 @@ import { createContext, useContext } from 'react';
 import { DEFAULT_MEDIA_SIZE_PREFERENCES, type MediaSizePreferences } from '@/lib/mediaSize';
 import { DEFAULT_MEDIA_METHOD, mediaUrlFor, type MediaMethod } from '@/lib/mediaRoute';
 
-/** Subscribe at the root. A site override affects the switch, not the local method. */
+/** Subscribe once at the root for the effective acceleration and method. */
 export const MediaRouteContext = createContext(false);
 export const MediaMethodContext = createContext<MediaMethod>(DEFAULT_MEDIA_METHOD);
 export const useMediaAcceleration = () => useContext(MediaRouteContext);

@@ -5,8 +5,12 @@ import { MdRefresh } from '@/components/icons/common';
 import { MdSpeed } from '@/components/icons/settings';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
+import Collapse from '@/components/Collapse';
 import Select from '@/components/Select';
+import SwapContent from '@/components/SwapContent';
+import ToggleSwitch from '@/components/ToggleSwitch';
 import { ICON } from '@/lib/icons';
+import { MEDIA_METHOD_LABELS } from '@/lib/mediaControl';
 import type { MediaMethod } from '@/lib/mediaRoute';
 import type {
   DetailImageSize,
@@ -29,15 +33,21 @@ import {
   useParallelMedia,
   useSlideshowImageSize,
 } from '@/lib/mediaSizeStore';
-import { currentLineLabels, isMediaForced, refreshRoutePolicy, subscribeRouteState } from '@/lib/route';
+import {
+  currentLineLabels,
+  forcedMediaMethod,
+  isMediaForced,
+  refreshRoutePolicy,
+  subscribeRouteState,
+} from '@/lib/route';
 import { useMediaAcceleration, useMediaMethod } from '@/lib/mediaSizeContext';
 import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
 import MediaSpeedTest from './MediaSpeedTest';
-import { SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
+import { ROW_CLASS, SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
 
 const MEDIA_METHOD_OPTIONS: { value: MediaMethod; label: string }[] = [
-  { value: 'worker', label: 'Worker A（智能放置）' },
-  { value: 'relay', label: '香港服务器中转' },
+  { value: 'worker', label: MEDIA_METHOD_LABELS.worker },
+  { value: 'relay', label: MEDIA_METHOD_LABELS.relay },
 ];
 
 const GALLERY_SIZE_OPTIONS: { value: GalleryImageSize; label: string }[] = [
@@ -46,8 +56,8 @@ const GALLERY_SIZE_OPTIONS: { value: GalleryImageSize; label: string }[] = [
 ];
 
 const GALLERY_SIZE_DESCRIPTIONS: Record<GalleryImageSize, string> = {
-  small: '画廊卡片优先加载小图，最省流量、速度最快（仅保存在本设备）',
-  medium: '画廊卡片按屏幕像素自动优化，兼顾清晰度与流量（默认，仅保存在本设备）',
+  small: '优先加载小图，更省流量',
+  medium: '按屏幕大小优化清晰度',
 };
 
 const IMAGE_SIZE_OPTIONS: { value: DetailImageSize; label: string }[] = [
@@ -56,13 +66,13 @@ const IMAGE_SIZE_OPTIONS: { value: DetailImageSize; label: string }[] = [
 ];
 
 const DETAIL_SIZE_DESCRIPTIONS: Record<DetailImageSize, string> = {
-  medium: '详情页优先加载中图，加载更快、更省流量；点开大图仍可看原图（仅保存在本设备）',
-  large: '详情页优先加载高清衍生图，不经二次压缩；点开大图仍可看原图（默认，仅保存在本设备）',
+  medium: '加载更快，点开仍可查看原图',
+  large: '细节更清晰，点开可查看原图',
 };
 
 const SLIDESHOW_SIZE_DESCRIPTIONS: Record<SlideshowImageSize, string> = {
-  medium: '放映时加载标准图片，节省流量（仅保存在本设备）',
-  large: '放映时加载高清图片，细节更清晰（默认，仅保存在本设备）',
+  medium: '放映时节省流量',
+  large: '放映时保留更多细节',
 };
 
 const DETAIL_IMAGE_SHORT_LABELS: Record<DetailImageSize, string> = {
@@ -78,14 +88,20 @@ const DETAIL_VIDEO_SIZE_OPTIONS: { value: DetailVideoSize; label: string }[] = [
 ];
 
 const DETAIL_VIDEO_SIZE_DESCRIPTIONS: Record<ResolvedDetailVideoSize, string> = {
-  medium: '详情页视频固定加载中清晰度，缓冲更快、更省流量（仅保存在本设备）',
-  large: '详情页视频固定加载高清规格，画质与流畅度均衡（仅保存在本设备）',
-  full: '详情页视频直接加载原始分辨率视频，大文件缓冲较慢（仅保存在本设备）',
+  medium: '缓冲更快，更省流量',
+  large: '兼顾画质与流畅度',
+  full: '保留原始画质，缓冲时间较长',
 };
 
 /* What the server renders: `resolveApiLine` answers `direct` there and no policy is ever loaded,
    so `ready` is what keeps the row from claiming a line before the client has read one. */
-const INITIAL = { ready: false, api: '直连', apiForced: false, mediaForced: false };
+const INITIAL = {
+  ready: false,
+  api: '直连',
+  apiForced: false,
+  mediaForced: false,
+  pinned: null as MediaMethod | null,
+};
 
 /**
  * 性能与加速. The API line in force is not only this user's business: an administrator can pin
@@ -107,6 +123,7 @@ export default function LinesSection() {
         api: labels.api,
         apiForced: labels.apiForced,
         mediaForced: isMediaForced(),
+        pinned: forcedMediaMethod(),
       });
     };
     read();
@@ -117,6 +134,7 @@ export default function LinesSection() {
   const relay = useSyncedSetting('useHongKongRelay');
   const accelerated = useMediaAcceleration();
   const method = useMediaMethod();
+  const canChoose = accelerated && !lines.pinned;
   const parallel = useParallelMedia();
   const gallerySize = useGalleryImageSize();
   const detailSize = useDetailImageSize();
@@ -160,53 +178,56 @@ export default function LinesSection() {
       {!lines.apiForced && (
         <SwitchRow
           label="启用 PicPony API"
-          description="通过 PicPony 中转访问 Derpibooru，关闭则直连原站"
+          description="通过 PicPony 获取图库数据，关闭后直连原站"
           checked={relay}
           onChange={(on) => changeSyncedSetting('useHongKongRelay', on)}
         />
       )}
-      {lines.mediaForced ? (
-        <SettingsRow
-          label="媒体加速"
-          badge={
-            <Badge tone="warning" size="sm">
-              全站强制
-            </Badge>
-          }
-          supporting="管理员已统一开启大图、高清视频和原图下载加速，失败时自动直连原站"
-        />
-      ) : (
-        <SwitchRow
-          label="媒体加速"
-          description="加速大图、高清视频和原图下载，失败时自动直连原站。缩略图不走加速线路（仅保存在本设备）"
-          checked={accelerated}
-          onChange={changeMediaAcceleration}
-        />
-      )}
-      {accelerated && (
-        <SettingsRow
-          label="媒体加速方式"
-          wrap="sm"
-          supporting={
-            method === 'relay'
-              ? '香港服务器不缓存媒体。全站每月共用 100 GB（回源和下行合计），用完后自动直连，按北京时间每月 1 日重置'
-              : '默认使用 Cloudflare Worker A，可参考下方测速结果切换线路（仅保存在本设备）'
-          }
-          action={
-            <Select
-              size="sm"
-              value={method}
-              onChange={changeMediaMethod}
-              aria-label="媒体加速方式"
-              options={MEDIA_METHOD_OPTIONS}
-            />
-          }
-        />
-      )}
+      <div className={ROW_CLASS}>
+        <div className="min-w-0 flex-1">
+          <SwapContent contentKey={lines.mediaForced ? (lines.pinned ?? 'forced') : 'local'}>
+            {lines.mediaForced ? (
+              <div className="flex min-h-10 items-center justify-between gap-4">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                  <span className="text-label-l text-on-surface">媒体加速</span>
+                  <Badge tone="primary">{lines.pinned ? '全站指定' : '全站开启'}</Badge>
+                </div>
+                {lines.pinned && (
+                  <output aria-label="媒体加速方式" className="text-label-l text-on-surface">
+                    {MEDIA_METHOD_LABELS[lines.pinned]}
+                  </output>
+                )}
+              </div>
+            ) : (
+              <ToggleSwitch
+                layout="row"
+                label="媒体加速"
+                description="加速大图、高清视频和原图下载"
+                checked={accelerated}
+                onChange={changeMediaAcceleration}
+              />
+            )}
+          </SwapContent>
+          <Collapse open={canChoose}>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-4">
+              <span className="text-label-l text-on-surface">媒体加速方式</span>
+              <Select
+                size="sm"
+                className="ml-auto"
+                value={method}
+                disabled={!canChoose}
+                onChange={changeMediaMethod}
+                aria-label="媒体加速方式"
+                options={MEDIA_METHOD_OPTIONS}
+              />
+            </div>
+          </Collapse>
+        </div>
+      </div>
       <MediaSpeedTest accelerated={accelerated} method={method} />
       <SwitchRow
         label="并行加载"
-        description="并发下载大原图。关闭媒体加速时两路均直连，开启时一路直连、一路使用所选加速方式。"
+        description="分段加载大原图，加快查看和保存"
         checked={parallel}
         onChange={changeParallelMedia}
       />
@@ -245,7 +266,7 @@ export default function LinesSection() {
         wrap="sm"
         supporting={
           detailVideoSize === 'follow'
-            ? `当前跟随详情页图片规格（${DETAIL_IMAGE_SHORT_LABELS[detailSize]}）；视频无灯箱放大，可按需单独设置（仅保存在本设备）`
+            ? `跟随图片：${DETAIL_IMAGE_SHORT_LABELS[detailSize]}`
             : DETAIL_VIDEO_SIZE_DESCRIPTIONS[detailVideoSize]
         }
         action={

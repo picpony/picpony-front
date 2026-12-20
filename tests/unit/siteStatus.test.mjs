@@ -207,6 +207,7 @@ test('`auto` is a policy of its own, not `direct`', async () => {
       global_api_third_party_url: '',
       global_api_third_party_pass_api_key: false,
       global_force_media_acceleration: false,
+      global_forced_media_method: null,
     },
   );
 });

@@ -2,9 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 requireTypeStripping('mediaQuota.test');
-const { createMediaQuota, mediaMonthEnd, MEDIA_MONTHLY_BYTES: cap } = await import('@/lib/mediaQuota.server');
+const { MAX_MEDIA_BYTES: max } = await import('@/lib/mediaControl');
+const {
+  createMediaQuota,
+  mediaMonthEnd,
+  readForcedMediaMethod,
+  MEDIA_MONTHLY_BYTES: cap,
+} = await import('@/lib/mediaQuota.server');
 
 function directory(t) {
   const root = resolve('.workbuddy');
@@ -81,4 +88,143 @@ test('invalid input and unusable state fail closed without erasing the existing 
   writeFileSync(damaged, 'not a ledger');
   assert.throws(() => createMediaQuota(d));
   assert.equal(readFileSync(damaged, 'utf8'), 'not a ledger');
+});
+
+test('migrating a full legacy ledger keeps the debit; a higher cap and method survive restart', (t) => {
+  const d = directory(t);
+  const clock = () => Date.parse('2026-12-06T09:40:55Z');
+  const untilMs = mediaMonthEnd(clock());
+  const old = new DatabaseSync(join(d, 'media-usage.sqlite'));
+  try {
+    old.exec(`
+      CREATE TABLE media_usage (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        until_ms INTEGER NOT NULL CHECK (until_ms > 0),
+        used INTEGER NOT NULL CHECK (used > 0 AND used <= 100000000000)
+      ) STRICT;
+    `);
+    old.prepare('INSERT INTO media_usage VALUES (1, ?, ?)').run(untilMs, cap);
+  } finally {
+    old.close();
+  }
+  const q = createMediaQuota(d, clock);
+  try {
+    const before = q.snapshot();
+    assert.deepEqual(before, { untilMs, usedBytes: cap, limitBytes: cap, method: null, version: 0 });
+    assert.equal(q.reserve(1), false);
+    q.update({ ...before, limitBytes: max, method: 'relay' });
+    assert.equal(q.reserve(max - cap), true);
+    assert.equal(q.reserve(1), false);
+  } finally {
+    q.close();
+  }
+  const reopened = createMediaQuota(d, clock);
+  try {
+    assert.deepEqual(reopened.snapshot(), { untilMs, usedBytes: max, limitBytes: max, method: 'relay', version: 1 });
+    assert.equal(reopened.reserve(1), false);
+  } finally {
+    reopened.close();
+  }
+});
+
+test('corrections retain concurrent charges, reject replays and enforce a lowered or disabled cap immediately', (t) => {
+  const d = directory(t);
+  const admin = createMediaQuota(d);
+  const other = createMediaQuota(d);
+  try {
+    assert.ok(other.reserve(120));
+    const { untilMs, version, usedBytes } = admin.snapshot();
+    assert.ok(other.reserve(15));
+    const patch = { untilMs, version, method: 'worker', limitBytes: 64, usage: { from: usedBytes, to: 50 } };
+    const corrected = admin.update(patch);
+    assert.deepEqual(corrected, { untilMs, version: 1, method: 'worker', limitBytes: 64, usedBytes: 65 });
+    assert.equal(other.reserve(1), false);
+    assert.equal(other.update(patch), null);
+    assert.deepEqual(other.snapshot(), corrected);
+
+    const unpinned = other.update({ untilMs, version: 1, method: null });
+    assert.deepEqual(unpinned, { ...corrected, version: 2, method: null });
+    assert.equal(admin.update({ ...corrected, limitBytes: max }), null);
+    const stopped = admin.update({ ...unpinned, limitBytes: 0, usage: { from: 65, to: 0 } });
+    assert.deepEqual(stopped, { ...unpinned, version: 3, limitBytes: 0, usedBytes: 0 });
+    assert.equal(other.reserve(1), false);
+    other.update({ ...stopped, limitBytes: 1 });
+    assert.equal(admin.reserve(1), true);
+    assert.equal(admin.reserve(1), false);
+  } finally {
+    admin.close();
+    other.close();
+  }
+});
+
+test('a Shanghai rollover expires pending edits but preserves the chosen route, cap and version', (t) => {
+  const boundary = Date.parse('2027-01-01T00:00:00+08:00');
+  let now = boundary - 1;
+  const q = createMediaQuota(directory(t), () => now);
+  try {
+    const saved = q.update({ ...q.snapshot(), method: 'relay', limitBytes: 7, usage: { from: 0, to: 7 } });
+    now = boundary;
+    assert.equal(q.update({ ...saved, usage: { from: 7, to: 0 } }), null);
+    assert.equal(q.reserve(8), false);
+    const next = q.snapshot();
+    assert.deepEqual(next, { ...saved, untilMs: mediaMonthEnd(now), usedBytes: 0 });
+    now--;
+    assert.equal(q.reserve(1), false);
+    assert.equal(q.update(saved), null);
+    now = boundary;
+    assert.equal(q.reserve(7), true);
+    assert.deepEqual(q.snapshot(), { ...next, usedBytes: 7 });
+  } finally {
+    q.close();
+  }
+});
+
+test('invalid settings, impossible baselines and corrections beyond the maximum roll back the whole save', (t) => {
+  const q = createMediaQuota(directory(t));
+  try {
+    assert.ok(q.reserve(10));
+    const before = q.snapshot();
+    for (const changes of [
+      { method: 'direct' },
+      { method: undefined },
+      { version: -1 },
+      { version: '0' },
+      { untilMs: NaN },
+      { limitBytes: null },
+      { limitBytes: max + 1 },
+      { limitBytes: -1 },
+      { limitBytes: 1.5 },
+      { usage: null },
+      { usage: { from: 11, to: 12 } },
+      { usage: { from: -1, to: 0 } },
+      { usage: { from: 0, to: max } },
+      { usage: { from: 10, to: max + 1 } },
+      { usage: { from: 10, to: Infinity } },
+      { usage: { from: 10, to: -1 } },
+      { usage: { from: 10, to: '0' } },
+    ]) {
+      assert.throws(() => q.update({ ...before, method: 'relay', ...changes }), RangeError);
+      assert.deepEqual(q.snapshot(), before);
+    }
+    assert.equal(q.update({ ...before, usage: { from: 10, to: max } }).usedBytes, max);
+  } finally {
+    q.close();
+  }
+});
+
+test('a missing or unreadable SSR override never creates or resets the ledger', (t) => {
+  const d = directory(t);
+  const previous = process.env.PICPONY_MEDIA_STATE_DIR;
+  try {
+    process.env.PICPONY_MEDIA_STATE_DIR = d;
+    assert.equal(readForcedMediaMethod(), null);
+    assert.deepEqual(readdirSync(d), []);
+    const file = join(d, 'media-usage.sqlite');
+    writeFileSync(file, 'unreadable');
+    assert.equal(readForcedMediaMethod(), null);
+    assert.equal(readFileSync(file, 'utf8'), 'unreadable');
+  } finally {
+    if (previous === undefined) delete process.env.PICPONY_MEDIA_STATE_DIR;
+    else process.env.PICPONY_MEDIA_STATE_DIR = previous;
+  }
 });

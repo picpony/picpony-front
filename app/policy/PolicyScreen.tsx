@@ -9,6 +9,7 @@ import PageHeader from '@/components/PageHeader';
 import PageBack from '@/components/PageBack';
 import { useEscapeBack } from '@/lib/hooks';
 import { useBackOrParent } from '@/lib/backNavigation';
+import { MEDIA_METHOD_LABELS } from '@/lib/mediaControl';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import { cn } from '@/lib/utils';
 import SectionHeading from '@/components/SectionHeading';
@@ -142,7 +143,7 @@ function CookiePolicy() {
           </li>
           <li>
             <strong>媒体加速：</strong>默认关闭，可在「设置 →
-            性能与加速」中开启。管理员可要求全站使用加速线路，解除后恢复本设备的选择。
+            性能与加速」中开启。管理员可为全站开启加速或指定线路，解除后恢复本设备的选择。
           </li>
           <li>
             <strong>第三方翻译引擎：</strong>评论翻译通过第三方翻译接口（如 Lingva API 或 MyMemory API）完成，不使用追踪
@@ -370,17 +371,19 @@ function PrivacyPolicy() {
             中转。图片发布先将文件上传至本站，再通过 PicPony 中转提交给原站。
           </li>
           <li>
-            <strong>媒体加速：</strong>开启后可选 Cloudflare Worker A（derpicdn.muyni.dpdns.org）或本站香港服务器中转。
-            两者仅转发公开大图、高清视频和原图下载，不转发你的登录凭据。加速失败时改为直连 derpicdn.net。
-            香港中转不缓存媒体，只记录全站共用的月度流量计数。
+            <strong>媒体加速：</strong>通过 {MEDIA_METHOD_LABELS.worker}（derpicdn.muyni.dpdns.org）或本站
+            {MEDIA_METHOD_LABELS.relay}
+            获取公开大图、高清视频和原图，不转发登录凭据。加速失败时直连原站（derpicdn.net）。
+            香港中转不缓存媒体，按月统计全站流量。
           </li>
           <li>
             <strong>并行加载：</strong>默认开启。开启后，查看或下载符合条件的大原图时，浏览器从原站和选定的加速线路
             分段读取同一文件；未启用媒体加速时，两路均直连原站。参与传输的服务会接收你的 IP 地址和请求路径。
           </li>
           <li>
-            <strong>媒体线路测速：</strong>仅在你点击测速后，浏览器才会通过原站直连、Worker A 和香港服务器中转
-            分别下载同一张公开样图。各线路会接收 IP 地址和请求路径，不会收到登录凭据。 测速结果可显示连接协议、IP
+            <strong>媒体线路测速：</strong>仅在你点击测速后，浏览器才会通过原站直连、{MEDIA_METHOD_LABELS.worker} 和
+            {MEDIA_METHOD_LABELS.relay}
+            依次下载同一张公开样图。各线路会接收 IP 地址和请求路径，不会收到登录凭据。 连接详情可显示协议、IP
             版本和接入节点，不显示你的 IP 地址。
           </li>
           <li>
@@ -459,7 +462,7 @@ function Faq() {
     },
     {
       q: '图片加载很慢怎么办？',
-      a: '可在「设置 → 性能与加速」中切换「媒体加速」或调低图片、视频大小。管理员强制使用加速线路时，不能关闭加速，但仍可选择加速方式。若列表或详情数据加载缓慢，可开启「启用 PicPony API」。',
+      a: '在「设置 → 性能与加速」中开启「媒体加速」，或调低图片、视频大小。可先测速，再手动选择线路。管理员指定线路时暂不能切换。若列表或详情数据加载缓慢，可开启「启用 PicPony API」。',
     },
     {
       q: '如何举报违规内容？',

@@ -7,6 +7,8 @@ import {
   clearPublicBlacklistMemo,
 } from '@/lib/blockFilters.server';
 import { COOKIE_KEYS, SITE_STATUS_CACHE_TAG } from '@/lib/constants';
+import { ADMIN_ROUTES, mediaPolicyResponse, splitMediaControl } from '@/lib/mediaControl.server';
+import type { MediaControlPatch } from '@/lib/mediaControl';
 import {
   clientAddressHeaders,
   forwardableResponseHeaders,
@@ -347,6 +349,16 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     }
   }
 
+  let mediaPatch: MediaControlPatch | undefined;
+  if (suffix === ADMIN_ROUTES && request.method === 'PUT' && buffered) {
+    const edit = splitMediaControl(buffered);
+    if (edit instanceof Response) return edit;
+    if (edit) {
+      mediaPatch = edit.patch;
+      buffered = edit.body;
+    }
+  }
+
   /* Bounded: without a signal the handler inherits the platform's socket timeout, so a hung
      upstream hangs this route with it, holding a Node connection open. A bodyless or buffered
      request gets one budget; a streamed body gets a pace instead (see `BODY_IDLE_MS`). */
@@ -465,6 +477,13 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   }
 
   const nullBody = request.method === 'HEAD' || isNullBodyStatus(upstream.status);
+  if (upstream.status === 200 && !upstream.redirected) {
+    const policyRead = request.method === 'GET' && suffix === '/routing-policy';
+    const adminRead = request.method === 'GET' && suffix === ADMIN_ROUTES && headers.has('authorization');
+    if (policyRead || adminRead || mediaPatch) {
+      return mediaPolicyResponse(upstream, responseHeaders, !policyRead, mediaPatch);
+    }
+  }
   if (nullBody && upstream.body) {
     void upstream.body.cancel().catch(() => {});
   }

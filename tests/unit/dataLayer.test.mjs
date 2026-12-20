@@ -87,7 +87,7 @@ test('a slow blocklist cannot mask a forced line and a slow refresh cannot hold 
       fetch: (url) => {
         if (!url.endsWith('/routing-policy')) return new Promise(() => {});
         return ++reads === 1
-          ? json({ policy: { api_policy: 'direct', force_media_acceleration: true } })
+          ? json({ policy: { api_policy: 'direct', force_media_acceleration: true, forced_media_method: 'relay' } })
           : policy.promise;
       },
     },
@@ -99,6 +99,7 @@ test('a slow blocklist cannot mask a forced line and a slow refresh cannot hold 
   await cold;
   assert.equal(lines.resolveApiLine(), 'direct');
   assert.equal(lines.isMediaForced(), true);
+  assert.equal(lines.forcedMediaMethod(), 'relay');
   let updates = 0;
   lines.subscribeRouteState(() => updates++);
   const refresh = lines.refreshRoutePolicy();
@@ -106,10 +107,57 @@ test('a slow blocklist cannot mask a forced line and a slow refresh cannot hold 
   t.mock.timers.tick(2_000);
   await normal;
   assert.equal(lines.resolveApiLine(), 'direct');
+  assert.equal(lines.forcedMediaMethod(), 'relay');
   policy.resolve(json({ policy: { api_policy: 'picpony_api' } }));
   await refresh;
   assert.equal(lines.resolveApiLine(), 'picpony_api');
+  assert.equal(lines.forcedMediaMethod(), null);
   assert.equal(updates, 1);
+});
+
+test('only a valid, active media pin survives a refresh, and an older refresh cannot undo a save', async () => {
+  const win = {
+    ...env.window,
+    __picponyRoutePolicy: { api: 'auto', forceMediaAcceleration: true, forcedMediaMethod: 'invalid' },
+  };
+  const requests = [];
+  let response;
+  const load = createTsLoader({
+    globals: {
+      window: win,
+      fetch(url) {
+        requests.push(url);
+        return response;
+      },
+    },
+  });
+  const lines = load('lib/route.ts');
+  assert.equal(lines.forcedMediaMethod(), null);
+  await lines.ensureRoutePolicy();
+  assert.equal(lines.forcedMediaMethod(), null);
+  assert.deepEqual(requests, []);
+  for (const [forced, method, expected] of [
+    [true, 'worker', 'worker'],
+    [true, 'relay', 'relay'],
+    [true, 'invalid', null],
+    [true, null, null],
+    [false, 'worker', null],
+  ]) {
+    response = json({ policy: { api_policy: 'auto', force_media_acceleration: forced, forced_media_method: method } });
+    await lines.refreshRoutePolicy();
+    assert.equal(lines.isMediaForced(), forced);
+    assert.equal(lines.forcedMediaMethod(), expected);
+  }
+  const older = deferred();
+  response = older.promise;
+  const pending = lines.refreshRoutePolicy();
+  lines.applySavedRoutePolicy({ global_force_media_acceleration: true, global_forced_media_method: 'relay' });
+  older.resolve(
+    json({ policy: { api_policy: 'auto', force_media_acceleration: true, forced_media_method: 'worker' } }),
+  );
+  await pending;
+  assert.equal(lines.forcedMediaMethod(), 'relay');
+  assert.deepEqual(requests, Array(6).fill('/api/v1/routing-policy'));
 });
 
 test('auto resolves between picpony_api and direct from useHongKongRelay, and retired api_accel degrades to auto', (t) => {

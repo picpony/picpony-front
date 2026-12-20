@@ -674,6 +674,54 @@ test('the API route editor offers auto, and candidates are deduplicated in order
     'https://two.test\nhttps://one.test',
   );
 });
+test('administrator inputs use decimal GB and distinguish no correction from resetting usage', () => {
+  const { mediaControlPatch, FormProblem } = model;
+  const snapshot = { usedBytes: 123456789, limitBytes: 100e9, version: 42, untilMs: 1800000000000, method: null };
+  const form = {
+    force_media_acceleration: true,
+    media_method: 'worker',
+    adjust_traffic: true,
+    limit_gb: '80.25',
+    used_gb: '0',
+  };
+  assert.deepEqual(plain(mediaControlPatch(snapshot, form)), {
+    method: 'worker',
+    version: 42,
+    untilMs: snapshot.untilMs,
+    limitBytes: 80_250_000_000,
+    usage: { from: 123456789, to: 0 },
+  });
+  assert.deepEqual(
+    plain(mediaControlPatch(snapshot, { ...form, used_gb: '', limit_gb: '100', force_media_acceleration: false })),
+    { method: null, version: 42, untilMs: snapshot.untilMs },
+  );
+  for (const amount of ['-1', '1e2', '0.0000000001', '1001', 'Infinity'])
+    assert.throws(() => mediaControlPatch(snapshot, { ...form, used_gb: amount }), FormProblem);
+  assert.throws(() => mediaControlPatch(snapshot, { ...form, media_method: 'none' }), FormProblem);
+  assert.equal(mediaControlPatch(snapshot, { ...form, adjust_traffic: false }).usage, undefined);
+});
+test('site route save sends one local control snapshot and no unedited usage', async () => {
+  const media = { untilMs: 1811779200000, version: 7, limitBytes: 90e9, usedBytes: 12e9, method: 'relay' };
+  const f = fixture(() => ({
+    global_api_route_policy: 'direct',
+    global_api_third_party_urls: [],
+    global_api_third_party_pass_api_key: false,
+    global_api_third_party_history: [],
+    global_force_media_acceleration: true,
+    media_control: media,
+    revision: 23,
+  }));
+  const data = await f.api.readSiteRoutes('fixture-token');
+  assert.equal(data.api.media_method, 'relay');
+  await f.api.saveApiRoute('fixture-token', { ...data.api, media_method: 'worker' }, data.media);
+  assert.equal(f.calls.length, 2);
+  assert.deepEqual(plain(f.calls[1].options.json.media_control), {
+    method: 'worker',
+    version: 7,
+    untilMs: media.untilMs,
+  });
+  assert.equal(f.calls[1].options.json.force_media_acceleration, true);
+});
 test('the media override is an independent boolean on every API line', () => {
   const media = model.apiRouteFields.find((field) => field.key === 'force_media_acceleration');
   assert.equal(media.kind, 'boolean');

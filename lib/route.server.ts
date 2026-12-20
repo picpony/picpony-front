@@ -1,4 +1,5 @@
 import type { BlockFilters } from '@/lib/blockFilters';
+import type { MediaMethod } from '@/lib/mediaRoute';
 import type { SeasonalThemePublic } from '@/lib/types/site';
 
 /**
@@ -21,6 +22,7 @@ export interface InlineRoutePolicy {
   thirdPartyUrl: string;
   thirdPartyPassApiKey: boolean;
   forceMediaAcceleration: boolean;
+  forcedMediaMethod?: MediaMethod | null;
   blockFilters?: BlockFilters;
   blacklist?: number[];
   seasonalThemes?: SeasonalThemePublic[];

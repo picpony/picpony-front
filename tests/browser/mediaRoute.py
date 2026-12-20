@@ -4,13 +4,13 @@ from urllib.parse import urlparse
 from playwright.sync_api import expect, sync_playwright
 
 from fixtures import GalleryFixtures, create_context
-from runtime import launch_browser, parse_runner_args
+from runtime import launch_browser, output_dir, parse_runner_args
 
 EDGE = 'https://derpicdn.muyni.dpdns.org'
 CDN = 'https://derpicdn.net'
 RELAY = '/api/media'
-WORKER_LABEL = 'Worker A（智能放置）'
-RELAY_LABEL = '香港服务器中转'
+WORKER_LABEL = 'Cloudflare'
+RELAY_LABEL = '香港中转'
 SAMPLE = '/img/view/2014/8/18/702641.png'
 ORDER = [CDN, EDGE, RELAY, EDGE, RELAY, CDN, RELAY, CDN, EDGE]
 
@@ -18,7 +18,7 @@ ORDER = [CDN, EDGE, RELAY, EDGE, RELAY, CDN, RELAY, CDN, EDGE]
 with sync_playwright() as playwright, launch_browser(playwright) as browser:
     base, fixtures_url, _ = parse_runner_args()
     fixtures = GalleryFixtures(base, fixtures_url)
-    forced = False
+    policy = {'api_policy': 'auto', 'force_media_acceleration': False}
     media = []
     probes = []
     failed_line = None
@@ -28,7 +28,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         request = request_route.request
         url = urlparse(request.url)
         if url.path == '/api/v1/routing-policy':
-            fixtures.json(request_route, {'policy': {'api_policy': 'auto', 'force_media_acceleration': forced}})
+            fixtures.json(request_route, {'policy': policy})
             return
         line, path = f'{url.scheme}://{url.netloc}', url.path
         if line == base and path.startswith(RELAY + '/'):
@@ -64,7 +64,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
                     'X-Media-Colo': 'AMS',
                 })
             elif line == RELAY:
-                # A same-origin response can expose every header. Only Worker A supplies diagnostics.
+                # A same-origin response can expose every header. Only Cloudflare supplies diagnostics.
                 headers['X-Media-Colo'] = 'SEA'
         request_route.fulfill(content_type='image/png', body=body, headers=headers)
 
@@ -134,30 +134,70 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         choices.get_by_role('option', name=target, exact=True).click()
         expect(choices).to_have_count(0)
 
-    def check_method(value):
-        assert page.evaluate("localStorage.getItem('picpony_media_method')") == value
+    def check_preferences(accelerated, value):
+        stored = page.evaluate(
+            "[localStorage.getItem('picpony_media_acceleration'), localStorage.getItem('picpony_media_method')]"
+        )
+        expected = ['true' if accelerated else None, value]
+        assert stored == expected, stored
         cookies = {c['name']: c['value'] for c in context.cookies(base)}
-        assert cookies.get('mediaMethod') == value
+        assert [cookies.get('mediaAcceleration'), cookies.get('mediaMethod')] == expected
+
+    def apply_policy(force, pinned=None, *, legacy=False):
+        policy['force_media_acceleration'] = force
+        if legacy:
+            policy.pop('forced_media_method', None)
+        else:
+            policy['forced_media_method'] = pinned
+        with page.expect_response('**/api/v1/routing-policy'):
+            refresh.click()
+        expect(refresh).to_be_enabled()
+
+    def check_pin(pinned, label):
+        apply_policy(True, pinned)
+        expect(switch).to_have_count(0)
+        expect(method).to_have_count(0)
+        expect(selector).to_be_disabled()
+        expect(media_row).to_contain_text('全站指定')
+        expect(media_row.get_by_role('status', name='媒体加速方式')).to_have_text(label)
+        expect(row).to_contain_text('当前：' + label)
+        expect(parallel).to_be_checked()
+
+    def fits_phone():
+        for item in (media_row, row):
+            assert item.evaluate('el => el.scrollWidth <= el.clientWidth'), item.inner_text()
 
     detail(CDN, cold_open=True)
     page.goto(base + '/settings', wait_until='networkidle')
     switch = page.get_by_role('switch', name='媒体加速', exact=True)
     parallel = page.get_by_role('switch', name='并行加载', exact=True)
     method = page.get_by_role('combobox', name='媒体加速方式', exact=True)
+    selector = page.locator('[role="combobox"][aria-label="媒体加速方式"]')
+    media_row = page.locator('.m3-row').filter(has=selector)
     row = page.locator('.m3-row').filter(has_text='媒体线路测速')
-    current = row.locator('dt').filter(has_text='当前')
+    refresh = page.get_by_role('button', name='重新检测', exact=True)
+    section = refresh.locator('xpath=ancestor::section[1]')
+    for text in ('Worker A', '智能放置', '中转流量计入本月额度', '100 GB', '仅保存在本设备'):
+        expect(section).not_to_contain_text(text)
     expect(switch).not_to_be_checked()
     expect(parallel).to_be_checked()
     expect(method).to_have_count(0)
+    expect(selector).to_be_disabled()
     expect(row).to_contain_text('当前：原站直连')
     switch.click()
     expect(switch).to_be_checked()
     expect(method).to_be_visible()
-    expect(row).to_contain_text('当前：Worker A')
-    check_method(None)
+    expect(method).to_be_enabled()
+    expect(row).to_contain_text('当前：' + WORKER_LABEL)
+    check_preferences(True, None)
+    viewport = page.viewport_size
+    page.set_viewport_size({'width': 360, 'height': 800})
+    fits_phone()
+    page.set_viewport_size(viewport)
     switch.click()
     expect(switch).not_to_be_checked()
     expect(method).to_have_count(0)
+    expect(selector).to_be_disabled()
 
     # Parallel loading is independently enabled by default, even with acceleration off.
     expect(parallel).to_be_enabled()
@@ -172,74 +212,113 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     detail(CDN)
     page.goto(base + '/settings', wait_until='networkidle')
     expect(parallel).to_be_checked()
-    refresh = page.get_by_role('button', name='重新检测', exact=True)
-    forced = True
-    refresh.click()
+
+    # A site pin overrides the default, without opting this device into acceleration.
+    check_pin('relay', RELAY_LABEL)
+    check_preferences(False, None)
+    check_pin('worker', WORKER_LABEL)
+    check_preferences(False, None)
+    apply_policy(False, 'relay')  # A stale pin does nothing when force is false.
+    expect(switch).not_to_be_checked()
+    expect(method).to_have_count(0)
+    expect(row).to_contain_text('当前：原站直连')
+    check_preferences(False, None)
+
+    # The old boolean-only policy still leaves the user a choice.
+    apply_policy(True, legacy=True)
     expect(switch).to_have_count(0)
-    expect(page.get_by_text('管理员已统一开启', exact=False)).to_be_visible()
-    expect(method).to_be_visible()
+    expect(media_row.get_by_text('全站开启', exact=True)).to_be_visible()
+    expect(method).to_be_enabled()
     expect(parallel).to_be_checked()
 
     # Neither visiting settings, changing either switch nor a policy refresh should start a probe.
     assert not probes, probes
     start = row.get_by_role('button', name='开始测速')
-    expect(row).to_contain_text('原站直连、Worker A 和香港服务器中转各测 3 轮')
+    meter = row.get_by_role('progressbar', name='媒体测速进度')
+    status = row.get_by_role('status')
+    expect(start).to_have_accessible_description('三条线路各测 3 轮，共约 48.4 MB')
     expect(row).to_contain_text('48.4 MB')
     held = []
     page.route('**' + SAMPLE, lambda route: held.append(route))
     with page.expect_request('**' + SAMPLE):
         start.click()
-    expect(row.get_by_role('progressbar')).to_be_visible()
-    expect(row).to_contain_text('第 1/3 轮')
+    expect(meter).to_be_visible()
+    expect(status).to_contain_text('第 1/3 轮 · 正在测试：原站直连')
     assert [r.request.url for r in held] == [CDN + SAMPLE], 'Only the current full probe may start'
     row.get_by_role('button', name='取消测速').click()
     expect(start).to_be_visible()
+    expect(meter).to_have_count(0)
+    expect(status).to_have_text('')
+    expect(row.locator('dl')).to_have_count(0)
     page.unroute('**' + SAMPLE)
     for request in held:
         request.abort()
     start.click()
-    expect(row.get_by_role('button', name='重新测速')).to_be_visible(timeout=15000)
+    again = row.get_by_role('button', name='重新测速')
+    expect(again).to_be_visible(timeout=15000)
     assert probes == ORDER, probes
+    expect(row.locator('dt')).to_have_text(['原站直连', WORKER_LABEL, RELAY_LABEL])
     expect(row.get_by_text('平均用时', exact=False)).to_have_count(3)
-    expect(current).to_contain_text('Worker A')
-    expect(row).to_contain_text('HTTP/2 · IPv6 · AMS ×1')
-    expect(row).to_contain_text('HTTP/3 · IPv4 · AMS ×2')
+    expect(row).to_contain_text('当前：' + WORKER_LABEL)
+    expect(meter).to_have_count(0)
+    details = row.get_by_role('button', name='连接详情')
+    expect(details).to_have_attribute('aria-expanded', 'false')
+    expect(row.get_by_role('list')).to_have_count(0)
+    details.click()
+    expect(details).to_have_attribute('aria-expanded', 'true')
+    expect(row.get_by_role('listitem')).to_have_text(['HTTP/2 · IPv6 · AMS ×1', 'HTTP/3 · IPv4 · AMS ×2'])
     expect(row).not_to_contain_text('SEA')
-    viewport = page.viewport_size
     page.set_viewport_size({'width': 360, 'height': 800})
-    assert row.evaluate("el => el.scrollWidth <= el.clientWidth"), 'Media test must fit a phone'
+    fits_phone()
+    row.scroll_into_view_if_needed()
+    row.screenshot(path=output_dir('admin-media') / 'speed-360.png', animations='disabled')
+    details.click()
+    expect(row.get_by_role('list')).to_have_count(0)
     page.set_viewport_size(viewport)
-    assert page.evaluate("localStorage.getItem('picpony_media_acceleration')") is None
-    check_method(None)
+    check_preferences(False, None)
 
-    # A policy can force acceleration, not the choice of method or the local master switch.
     select_method(WORKER_LABEL, RELAY_LABEL)
-    expect(current).to_contain_text(RELAY_LABEL)
-    check_method('relay')
-    forced = False
-    refresh.click()
-    expect(switch).to_be_visible()
+    expect(row).to_contain_text('当前：' + RELAY_LABEL)
+    check_preferences(False, 'relay')
+    check_pin('worker', WORKER_LABEL)
+    check_preferences(False, 'relay')
+    apply_policy(True, None)
+    expect(switch).to_have_count(0)
+    expect(method).to_be_enabled()
+    expect(row).to_contain_text('当前：' + RELAY_LABEL)
+    apply_policy(False)
     expect(switch).not_to_be_checked()
     expect(method).to_have_count(0)
-    expect(current).to_contain_text('原站直连')
-    check_method('relay')
+    expect(row).to_contain_text('当前：原站直连')
+    check_preferences(False, 'relay')
     switch.click()
     expect(switch).to_be_checked()
-    expect(method).to_be_visible()
-    expect(current).to_contain_text(RELAY_LABEL)
+    expect(method).to_be_enabled()
+    expect(row).to_contain_text('当前：' + RELAY_LABEL)
+
+    # Removing a pin must also restore an enabled local switch and its saved line.
+    check_pin('worker', WORKER_LABEL)
+    check_preferences(True, 'relay')
+    apply_policy(False, 'worker')
+    expect(switch).to_be_checked()
+    expect(method).to_be_enabled()
+    expect(row).to_contain_text('当前：' + RELAY_LABEL)
+    check_preferences(True, 'relay')
+    expect(again).to_be_visible()
     assert probes == ORDER, probes
 
     # A failed probe must neither fall back to a different origin nor change the selected line.
     probes.clear()
     failed_line = RELAY
-    row.get_by_role('button', name='重新测速').click()
+    again.click()
+    expect(again).to_be_visible(timeout=15000)
     expect(row.get_by_text('平均用时', exact=False)).to_have_count(2, timeout=15000)
     assert probes == [CDN, EDGE, RELAY, EDGE, CDN, CDN, EDGE], probes
-    expect(row).to_contain_text('本月中转流量已用完')
-    expect(current).to_contain_text(RELAY_LABEL)
+    expect(row.get_by_text('本月中转流量已用完', exact=True)).to_be_visible()
+    expect(row).to_contain_text('当前：' + RELAY_LABEL)
     expect(switch).to_be_checked()
     expect(parallel).to_be_checked()
-    check_method('relay')
+    check_preferences(True, 'relay')
 
     # Ordinary viewing and downloading, unlike probes, each fall back to the direct CDN once.
     probes.clear()
@@ -248,7 +327,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     detail(RELAY)
     page.goto(base + '/settings', wait_until='networkidle')
     select_method(RELAY_LABEL, WORKER_LABEL)
-    check_method(None)
+    check_preferences(True, None)
     expect(parallel).to_be_checked()
     parallel.click()
     expect(parallel).not_to_be_checked()
@@ -261,4 +340,4 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     assert not errors, errors
     # launch_browser owns the driver and all of its download targets.
     context.unroute_all(behavior='wait')
-    print('PASS: direct/Worker A/relay choices, manual probes, policy override, quota and outage fallback')
+    print('PASS: direct/Cloudflare/relay choices, manual tests, policy pins, preference restore and fallback')

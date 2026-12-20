@@ -6,6 +6,7 @@
  */
 
 import { LS_KEYS, PICPONY_RELAY_PATH } from '@/lib/constants';
+import type { MediaMethod } from '@/lib/mediaRoute';
 import type { SeasonalThemePublic, SiteStatusResponse, WebsiteRoutingPolicy } from '@/lib/types/site';
 import { installSeasonalThemes } from '@/lib/seasonalThemes';
 import {
@@ -48,6 +49,7 @@ const policy = {
   thirdPartyUrl: '',
   thirdPartyPassApiKey: false,
   forceMediaAcceleration: false,
+  forcedMediaMethod: null as MediaMethod | null,
 };
 
 // --- Subscription, for /settings' picker and status line --------------------
@@ -94,6 +96,11 @@ function validThirdPartyOrigin(raw: string): string {
   return '';
 }
 
+/** A missing or unrecognised pin leaves the choice to the device, not the default Worker. */
+function validForcedMediaMethod(forced: boolean | undefined, method: unknown): MediaMethod | null {
+  return forced === true && (method === 'worker' || method === 'relay') ? method : null;
+}
+
 function applyRoutePolicy(status: SiteStatusResponse) {
   const thirdParty = validThirdPartyOrigin(status.global_api_third_party_url ?? '');
   const api = status.global_api_route_policy ?? 'auto';
@@ -102,6 +109,7 @@ function applyRoutePolicy(status: SiteStatusResponse) {
   policy.thirdPartyUrl = thirdParty;
   policy.thirdPartyPassApiKey = status.global_api_third_party_pass_api_key === true;
   policy.forceMediaAcceleration = status.global_force_media_acceleration === true;
+  policy.forcedMediaMethod = validForcedMediaMethod(policy.forceMediaAcceleration, status.global_forced_media_method);
 
   syncLinePrefs();
 }
@@ -133,6 +141,7 @@ declare global {
       thirdPartyUrl?: string;
       thirdPartyPassApiKey?: boolean;
       forceMediaAcceleration?: boolean;
+      forcedMediaMethod?: MediaMethod | null;
       blockFilters?: BlockFilters;
       /** The public image blacklist, sorted ids (`lib/blockFilters.ts`). */
       blacklist?: number[];
@@ -163,6 +172,7 @@ function adoptInlinePolicy(): Promise<void> | null {
     global_api_third_party_url: inline.thirdPartyUrl,
     global_api_third_party_pass_api_key: inline.thirdPartyPassApiKey,
     global_force_media_acceleration: inline.forceMediaAcceleration,
+    global_forced_media_method: inline.forcedMediaMethod,
   });
   return Promise.resolve();
 }
@@ -187,6 +197,7 @@ export function applySavedRoutePolicy(patch: Partial<SiteStatusResponse>): void 
     global_api_third_party_url: policy.thirdPartyUrl,
     global_api_third_party_pass_api_key: policy.thirdPartyPassApiKey,
     global_force_media_acceleration: policy.forceMediaAcceleration,
+    global_forced_media_method: policy.forcedMediaMethod,
   };
   for (const key of ['global_api_route_policy', 'global_api_third_party_url'] as const) {
     if (typeof patch[key] === 'string') merged[key] = patch[key];
@@ -196,6 +207,11 @@ export function applySavedRoutePolicy(patch: Partial<SiteStatusResponse>): void 
   }
   if (typeof patch.global_force_media_acceleration === 'boolean') {
     merged.global_force_media_acceleration = patch.global_force_media_acceleration;
+    // A legacy boolean-only save clears the pin. An API-only save leaves it alone.
+    merged.global_forced_media_method = null;
+  }
+  if (patch.global_forced_media_method !== undefined) {
+    merged.global_forced_media_method = patch.global_forced_media_method;
   }
   applyRoutePolicy(merged);
   ready = Promise.resolve();
@@ -213,6 +229,10 @@ export function routePolicyFromWire(data: WebsiteRoutingPolicy): SiteStatusRespo
     global_api_third_party_url: data.policy.third_party_url ?? '',
     global_api_third_party_pass_api_key: data.policy.third_party_pass_api_key,
     global_force_media_acceleration: data.policy.force_media_acceleration === true,
+    global_forced_media_method: validForcedMediaMethod(
+      data.policy.force_media_acceleration,
+      data.policy.forced_media_method,
+    ),
   };
 }
 
@@ -264,11 +284,20 @@ export const apiPolicy = () => policy.api;
 export const isApiForced = () => policy.api !== 'auto';
 
 /** Hydration can read the effective line before the shell adopts the inline snapshot. */
-export function isMediaForced(): boolean {
+function mediaPolicy() {
   if (!ready && typeof window !== 'undefined' && window.__picponyRoutePolicy?.api) {
-    return window.__picponyRoutePolicy.forceMediaAcceleration === true;
+    return window.__picponyRoutePolicy;
   }
-  return policy.forceMediaAcceleration;
+  return policy;
+}
+
+export function isMediaForced(): boolean {
+  return mediaPolicy().forceMediaAcceleration === true;
+}
+
+export function forcedMediaMethod(): MediaMethod | null {
+  const active = mediaPolicy();
+  return validForcedMediaMethod(active.forceMediaAcceleration, active.forcedMediaMethod);
 }
 
 /** Notify subscribers (such as `/settings`) after the policy or stored preference changes. */

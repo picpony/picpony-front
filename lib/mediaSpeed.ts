@@ -54,7 +54,7 @@ async function measure(line: Line, signal: AbortSignal, onBytes: (bytes: number)
     if (line === 'relay' && res.status === 429 && res.headers.get('X-Media-Quota') === 'exhausted') {
       throw new ApiError('http', {
         status: res.status,
-        message: '本月中转流量已用完，可改用 Worker A 或下月再试',
+        message: '本月中转流量已用完',
         retryable: false,
       });
     }
