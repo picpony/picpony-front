@@ -1,4 +1,4 @@
-import { acceleratedMediaUrl, directMediaUrl } from '@/lib/mediaRoute';
+import { directMediaUrl, isPublicOriginalImage } from '@/lib/mediaRoute';
 
 /** Only the full image has both of these values in a Philomena record. */
 export interface OriginalProof {
@@ -7,7 +7,7 @@ export interface OriginalProof {
 }
 
 const MiB = 1024 * 1024;
-const STALL_MS = 20_000;
+export const MEDIA_STALL_MS = 20_000;
 type Span = { start: number; end: number }; // end exclusive; start advances only after a validated read.
 type Lane = { url: string; tail: boolean; block: number; retired: boolean };
 type Active = { lane: Lane; span: Span; started: number; request: AbortController; finished: Promise<boolean> };
@@ -17,13 +17,7 @@ export function canSplitOriginal(src: string, proof?: OriginalProof): proof is R
     return false;
   if (typeof proof.sha512_hash !== 'string' || !/^[a-f0-9]{128}$/i.test(proof.sha512_hash)) return false;
   if (!globalThis.crypto?.subtle || (typeof navigator !== 'undefined' && navigator.onLine === false)) return false;
-  const direct = directMediaUrl(src);
-  return (
-    acceleratedMediaUrl(direct) !== direct &&
-    /^https:[/][/]derpicdn[.]net[/]img[/](?:view[/][^?#]+|[^?#]+[/]full)[.](?:png|jpe?g|webp|avif|gif|apng)$/i.test(
-      direct,
-    )
-  );
+  return isPublicOriginalImage(src);
 }
 
 export async function matchesOriginal(bytes: Uint8Array<ArrayBuffer>, sha: string) {
@@ -42,7 +36,7 @@ async function readSpan(
 ) {
   const { signal } = controller;
   const stalled = () => controller.abort(new DOMException('No image bytes', 'TimeoutError'));
-  let timer = setTimeout(stalled, STALL_MS);
+  let timer = setTimeout(stalled, MEDIA_STALL_MS);
   try {
     const response = await fetch(url, {
       credentials: 'omit',
@@ -79,7 +73,7 @@ async function readSpan(
       span.start += value.length;
       progress(value.length);
       clearTimeout(timer);
-      timer = setTimeout(stalled, STALL_MS);
+      timer = setTimeout(stalled, MEDIA_STALL_MS);
     }
   } catch {
     return false;
@@ -95,7 +89,7 @@ export async function readImageParts(
   selected: string,
   proof: Required<OriginalProof>,
   signal?: AbortSignal,
-  budget?: (bytes: number) => number,
+  onBytes?: (bytes: number) => void,
 ) {
   signal?.throwIfAborted();
   const direct = directMediaUrl(selected);
@@ -110,20 +104,9 @@ export async function readImageParts(
     for (const job of active) job.request.abort();
   };
   signal?.addEventListener('abort', stop, { once: true });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let expired = false;
-  const started = Date.now();
   const progress = (n: number) => {
     received += n;
-    if (!budget) return;
-    clearTimeout(timer);
-    timer = setTimeout(
-      () => {
-        expired = true;
-        stop();
-      },
-      Math.max(0, started + budget(received) - Date.now()),
-    );
+    onBytes?.(received);
   };
   const claim = (lane: Lane) => {
     if (lane.retired || Array.from(active).some((j) => j.lane === lane)) return;
@@ -145,10 +128,9 @@ export async function readImageParts(
     active.add({ lane, span, request, finished, started: Date.now() });
   };
   try {
-    progress(0);
     for (;;) {
       signal?.throwIfAborted();
-      if (expired || (typeof navigator !== 'undefined' && navigator.onLine === false)) return null;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
       for (const lane of lanes) claim(lane);
       if (!active.size) break;
       const pending = [...active];
@@ -176,7 +158,6 @@ export async function readImageParts(
     return { chunks: [out], length: out.length, type: 'image/' + (extension === 'jpg' ? 'jpeg' : extension) };
   } finally {
     stop();
-    clearTimeout(timer);
     signal?.removeEventListener('abort', stop);
   }
 }

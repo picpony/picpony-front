@@ -755,7 +755,7 @@ test('mediaSizeStore keeps in-memory fallback values when localStorage throws', 
 
 test('FadeInImage keys FadeInImageInner on unoptimized so mode flips reset ladder and cache', () => {
   const cache = new Map();
-  const makeHarness = () => {
+  const makeHarness = (route = (src) => src) => {
     const harness = createReactHarness();
     const react = {
       ...harness.react,
@@ -775,7 +775,7 @@ test('FadeInImage keys FadeInImageInner on unoptimized so mode flips reset ladde
         'next/image': { default: 'Image' },
         '@/components/icons/shell': { MdBrokenImage: 'MdBrokenImage' },
         '@/lib/imageLoader': loader,
-        '@/lib/mediaSizeContext': { useMediaUrl: () => (src) => src },
+        '@/lib/mediaSizeContext': { useMediaUrl: () => route },
         '@/lib/loadedImages': {
           forgetLoadedImageSrc() {},
           getLoadedImageSrc: (key) => cache.get(key),
@@ -829,4 +829,17 @@ test('FadeInImage keys FadeInImageInner on unoptimized so mode flips reset ladde
   );
   assert.equal(directImg.props.unoptimized, true);
   assert.equal(directImg.props.src, RAW);
+
+  const origin = RAW.replace('medium.png', 'large.gif');
+  const relative = origin.replace('https://derpicdn.net', '/api/media');
+  cache.set(`d:${relative}`, 'https://example.org' + relative);
+  const h3 = makeHarness(() => relative);
+  const el = h3.FadeInImage({ src: origin, alt: '', accelerate: true, unoptimized: true });
+  const show = () =>
+    findElement(
+      h3.harness.render(() => el.type(el.props)),
+      (n) => n.type === 'Image',
+    );
+  show().props.onError();
+  assert.equal(show().props.src, origin, 'the failed absolute currentSrc already spent the relay attempt');
 });

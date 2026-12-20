@@ -193,7 +193,12 @@ function FadeInImageInner({
   const { attempt, shown, generation } = load;
   const displaySrc = isStatic ? props.src : (cachedSrc ?? shown.url);
   const displayUnoptimized = Boolean(unoptimized || cachedSrc || !shown.optimized);
-  const sameAsInitial = Boolean(cachedSrc && cachedSrc === shown.url && (unoptimized || !shown.optimized));
+  // currentSrc is absolute, but the same-origin relay is a relative URL in the ladder.
+  const sameAsInitial = Boolean(
+    cachedSrc &&
+    (unoptimized || !shown.optimized) &&
+    (cachedSrc === shown.url || (shown.url.startsWith('/') && cachedSrc === window.location.origin + shown.url)),
+  );
   const displayKey =
     cachedSrc && !sameAsInitial ? `c:${cachedSrc}` : `${generation}:${shown.optimized ? 'o' : 'd'}:${shown.url}`;
   const [isLoaded, setIsLoaded] = useState(() => Boolean(eager || cachedSrc));

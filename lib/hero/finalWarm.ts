@@ -1,6 +1,7 @@
 'use client';
 
 import { mediaFacts } from '@/lib/detail';
+import { isRelayMediaUrl } from '@/lib/mediaRoute';
 import { currentMediaUrl, readDetailImageSize } from '@/lib/mediaSizeStore';
 import type { ImagePreview } from '@/lib/types/image';
 
@@ -8,7 +9,9 @@ import type { ImagePreview } from '@/lib/types/image';
 function detailFinalRequestUrl(image: ImagePreview): string {
   const facts = mediaFacts(image, { detailSize: readDetailImageSize() });
   if (facts.isVideo) return '';
-  return facts.smallSource ? facts.imageSrc : currentMediaUrl(facts.imageSrc);
+  const url = facts.smallSource ? facts.imageSrc : currentMediaUrl(facts.imageSrc);
+  // A completed off-DOM relay fetch cannot be reused by the actual detail image.
+  return isRelayMediaUrl(url) ? '' : url;
 }
 
 type WarmProbeEntry = {

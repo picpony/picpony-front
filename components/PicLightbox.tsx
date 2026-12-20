@@ -103,7 +103,8 @@ export default function PicLightbox({
   open,
   close,
   slides: canonicalSlides,
-  loadingOriginal = false,
+  originalState,
+  originalSrc,
   index = 0,
   onDownload,
   slideshow = false,
@@ -116,8 +117,9 @@ export default function PicLightbox({
   open: boolean;
   close: () => void;
   slides: PicLightboxSlide[];
-  /** A verified two-lane original is in flight. Do not start a second native image. */
-  loadingOriginal?: boolean;
+  /** The single-image preload and viewer must use the same resolved URL. */
+  originalSrc?: string;
+  originalState?: 'loading' | 'failed';
   /** The slide it opens on — a post's third picture opens on the third, with the rest beside it. */
   index?: number;
   /** Save the original — the detail's own download. Without it the control is not drawn. */
@@ -145,11 +147,11 @@ export default function PicLightbox({
         }
         return {
           ...slide,
-          src: mediaUrl(slide.src),
+          src: originalSrc ?? mediaUrl(slide.src),
           srcSet: slide.srcSet?.map((source) => ({ ...source, src: mediaUrl(source.src) })),
         };
       }),
-    [canonicalSlides, mediaUrl],
+    [canonicalSlides, mediaUrl, originalSrc],
   );
   const scale = useMotionScale('image');
   const portalId = useId();
@@ -304,7 +306,11 @@ export default function PicLightbox({
       render={{
         controls: slideshow ? () => <SlideshowInterval seconds={seconds} onChange={setSeconds} /> : undefined,
         slideContainer: (props) =>
-          loadingOriginal ? (
+          originalState === 'failed' ? (
+            <span className="text-body-m text-on-media" role="status">
+              原图加载失败，请关闭后重试
+            </span>
+          ) : originalState === 'loading' ? (
             <LoadingIndicator variant="contained" size="md" tone="on-media" label="正在加载原图" />
           ) : (
             <SlideFrame {...props} slideshow={slideshow} />

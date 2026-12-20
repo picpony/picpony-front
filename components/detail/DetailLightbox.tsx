@@ -22,6 +22,7 @@ import type { ImagePreview } from '@/lib/types/image';
 
 interface DetailLightboxProps {
   image: ImagePreview;
+  originalSrc?: string;
   transfer?: ParallelOriginal | null;
   translated: string | null;
   close: () => void;
@@ -173,7 +174,7 @@ function SingleImage(props: DetailLightboxProps) {
       try {
         if (blob) src = URL.createObjectURL(blob);
       } catch {
-        /* Fall back to the ordinary viewer. */
+        // A failed shared transfer must not restart as a native image.
       }
       setLoaded({ transfer, src });
     });
@@ -183,13 +184,14 @@ function SingleImage(props: DetailLightboxProps) {
     };
   }, [transfer]);
   const slide = lightboxSlide(props.image, false, props.translated);
-  if (transfer && loaded?.transfer === transfer && loaded.src && slide && slide.type !== 'video')
-    slide.src = loaded.src;
+  const pending = transfer && loaded?.transfer !== transfer;
+  const resolved = transfer && loaded?.transfer === transfer ? loaded.src : props.originalSrc;
   return (
     <PicLightbox
       open
       close={props.close}
-      loadingOriginal={!!transfer && loaded?.transfer !== transfer}
+      originalState={pending ? 'loading' : transfer && !resolved ? 'failed' : undefined}
+      originalSrc={resolved ?? undefined}
       slides={slide ? [slide] : []}
       onDownload={props.onDownload}
     />

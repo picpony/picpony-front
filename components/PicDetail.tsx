@@ -55,7 +55,7 @@ import {
 } from '@/lib/detail';
 import { downloadOriginal, startParallelOriginal, type ParallelOriginal } from '@/lib/download';
 import { describeImage } from '@/lib/imageDescription';
-import { microImageSource } from '@/lib/mediaSize';
+import { isAnimatedImage, microImageSource } from '@/lib/mediaSize';
 import { useDetailImageSize, useDetailVideoSize } from '@/lib/mediaSizeStore';
 import { useMediaUrl } from '@/lib/mediaSizeContext';
 import { HERO_DURATIONS, HERO_RETURN_FADE, HIDE_CONTENT_DURATION_MS } from '@/lib/hero/constants';
@@ -441,7 +441,8 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
 
   const mobilePullDismiss = useSyncedSetting('detailMobilePullDismiss');
   const mobileSwipeStep = useSyncedSetting('detailMobileSwipeStep');
-  const [downloadingIds, setDownloadingIds] = useState<number[]>([]);
+  const [downloads, setDownloads] = useState<{ id: number; transfer: ParallelOriginal | null }[]>([]);
+  const downloading = downloads.find((item) => item.id === imageId);
   const [lightbox, setLightbox] = useState<'single' | 'slideshow' | ParallelOriginal | null>(null);
   const transfer = typeof lightbox === 'object' ? lightbox : null;
   useEffect(() => () => transfer?.release(), [transfer]);
@@ -1027,7 +1028,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
 
   // ---- Download (shared by DetailActionsBar and PicLightbox) ----
   const handleDownload = (onSaved?: () => void) => {
-    if (!image || downloadingIds.includes(image.id)) return;
+    if (!image || downloading) return;
     const source = {
       id: image.id,
       url: facts?.fullSrc ?? '',
@@ -1039,10 +1040,14 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       showToast('原图地址缺失，无法下载', 'error');
       return;
     }
-    const targetId = image.id;
-    const done = () => setDownloadingIds((current) => current.filter((id) => id !== targetId));
-    setDownloadingIds((current) => [...current, targetId]);
-    void downloadOriginal(source, undefined, transfer).then(
+    // Save can precede zoom, or vice versa. Keep only the in-flight jobs for this detail.
+    const job = {
+      id: image.id,
+      transfer: transfer?.raw === source.url ? transfer : startParallelOriginal(source.url, source),
+    };
+    const done = () => setDownloads((current) => current.filter((item) => item !== job));
+    setDownloads((current) => [...current, job]);
+    void downloadOriginal(source, undefined, job.transfer).then(
       () => {
         done();
         // The browser has received the save request, not a file-system completion signal.
@@ -1256,14 +1261,20 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const videoPreviewSrc = heroVideoPreviewSrc ?? (facts.isVideo ? (facts.videoPosterSrc ?? undefined) : undefined);
   const videoPreviewKind: 'image' | 'video' = heroVideoPreviewSrc ? heroSeed!.mediaType : 'image';
   const routeFinal = (src: string) => (facts.smallSource ? src : mediaUrl(src));
-  const original = !facts.isVideo && !imageTranslation.shown && facts.fullSrc ? mediaUrl(facts.fullSrc) : '';
+  // Small files may alias medium, large and full. Compare canonical URLs before routing.
+  const sameFile = facts.fullSrc === facts.imageSrc;
+  const original =
+    !facts.isVideo && !imageTranslation.shown && facts.fullSrc
+      ? sameFile
+        ? routeFinal(facts.imageSrc)
+        : mediaUrl(facts.fullSrc)
+      : '';
   const handleOpenLightbox = () => {
     if (!isImageHeroPublicationQuiet()) return;
     warmLightbox();
-    // When the detail already used the full file, keep its decoded image.
     const parallel =
-      original && original !== routeFinal(facts.imageSrc) && !image.animated
-        ? startParallelOriginal(facts.fullSrc, image)
+      original && !sameFile && !isAnimatedImage(image)
+        ? (downloading?.transfer ?? startParallelOriginal(facts.fullSrc, image))
         : null;
     setLightbox(parallel ?? 'single');
   };
@@ -1379,7 +1390,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
                         record={record}
                         recordPending={recordPending}
                         deferredBodyReady={actionsBodyReady}
-                        downloading={downloadingIds.includes(image.id)}
+                        downloading={Boolean(downloading)}
                         canTranslate={canTranslate}
                         translationShown={imageTranslation.shown}
                         translationBusy={translationBusy}
@@ -1443,6 +1454,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       {isLightboxOpen && (
         <DetailLightbox
           image={image}
+          originalSrc={original || undefined}
           transfer={transfer?.raw === facts.fullSrc ? transfer : null}
           translated={imageTranslation.shown ? imageTranslation.url : null}
           slideshow={lightbox === 'slideshow'}

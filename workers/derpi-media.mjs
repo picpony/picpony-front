@@ -67,8 +67,7 @@ function allowedCaller(headers) {
   if (origin === null && referer === null) return media && (mode === null || mode === 'no-cors') ? {} : null;
   if (!media && dest !== null && dest !== 'empty') return null;
   if (origin !== null && !trustedOrigin(origin, true)) return null;
-  const refererOrigin = referer && trustedOrigin(referer, false);
-  if (referer !== null && !refererOrigin) return null;
+  if (referer !== null && !trustedOrigin(referer, false)) return null;
   return { origin };
 }
 
@@ -146,7 +145,35 @@ function browserCache(source, headers, status) {
   headers.set('Cache-Control', ['private', ...directives, 'no-transform'].join(', '));
 }
 
-function mediaResponse(upstream, request, types, headers) {
+// The Worker is deployed as one file. Keep the single-range contract in sync with the relay.
+function requestedRange(header) {
+  const match = /^bytes=([0-9]{0,16})-([0-9]{0,16})$/i.exec(header);
+  if (!match) return null;
+  const first = Number(match[1]);
+  const last = Number(match[2]);
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) return null;
+  if (!match[1]) return last ? { first: -last, last: Infinity } : null;
+  if (!match[2]) return { first, last: Infinity };
+  return first <= last ? { first, last } : null;
+}
+
+function matchesRange(range, source) {
+  const match = /^bytes ([0-9]+)-([0-9]+)[/]([0-9]+)$/i.exec(source.get('Content-Range') ?? '');
+  if (!range || !match) return false;
+  const total = Number(match[3]);
+  if (!Number.isSafeInteger(total)) return false;
+  const first = range.first < 0 ? Math.max(0, total + range.first) : range.first;
+  const last = Math.min(range.last, total - 1);
+  const length = source.get('Content-Length');
+  return (
+    first <= last &&
+    first === Number(match[1]) &&
+    last === Number(match[2]) &&
+    (length === null || length === String(last - first + 1))
+  );
+}
+
+function mediaResponse(upstream, request, types, headers, range) {
   const { status, headers: source } = upstream;
   const empty = (code) => {
     void upstream.body?.cancel().catch(() => {});
@@ -154,6 +181,9 @@ function mediaResponse(upstream, request, types, headers) {
   };
 
   if (status === 416) {
+    const size = /^bytes [*][/]([0-9]+)$/i.exec(source.get('Content-Range') ?? '');
+    if (!range || !size || !Number.isSafeInteger(+size[1]) || (+size[1] > 0 && range.first < +size[1]))
+      return empty(502);
     copy(source, headers, ['Content-Range', 'Accept-Ranges']);
     return empty(status);
   }
@@ -165,14 +195,16 @@ function mediaResponse(upstream, request, types, headers) {
 
   const type = source.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
   if (status !== 304 && !types.includes(type)) return empty(502);
+  if (status === 200 && range && !request.headers.has('If-Range')) return empty(502);
+  if (status !== 206 && source.has('Content-Range')) return empty(502);
   if (status === 206) {
-    const range = source.get('Content-Range');
-    if (!request.headers.has('Range') || !/^bytes \d+-\d+\/(?:\d+|\*)$/i.test(range)) return empty(502);
-    headers.set('Content-Range', range);
+    if (!matchesRange(range, source) || (source.get('Content-Encoding') ?? 'identity').toLowerCase() !== 'identity')
+      return empty(502);
+    headers.set('Content-Range', source.get('Content-Range'));
   } else {
     browserCache(source, headers, status);
   }
-  if (request.method === 'GET') exposeConnection(request, headers);
+  if (status === 200 && request.method === 'GET') exposeConnection(request, headers);
   copy(source, headers, VALIDATORS);
   if (status === 304) return empty(status);
   headers.set('Content-Type', type);
@@ -208,10 +240,9 @@ const worker = {
     }
     if (method === 'OPTIONS') return preflight(request, headers);
 
-    const range = request.headers.get('Range');
-    if (range !== null && !/^bytes=(?:\d{1,20}-\d{0,20}|-\d{1,20})$/i.test(range)) {
-      return new Response(null, { status: 416, headers });
-    }
+    const raw = request.headers.get('Range');
+    const range = raw === null ? null : requestedRange(raw);
+    if (raw !== null && !range) return new Response(null, { status: 416, headers });
     const upstreamHeaders = new Headers({ 'Accept-Encoding': 'identity' });
     copy(request.headers, upstreamHeaders, REQUEST_HEADERS);
     try {
@@ -221,7 +252,7 @@ const worker = {
         redirect: 'manual',
         signal: request.signal,
       });
-      return mediaResponse(upstream, request, types, headers);
+      return mediaResponse(upstream, request, types, headers, range);
     } catch {
       return new Response(null, { status: 502, headers });
     }

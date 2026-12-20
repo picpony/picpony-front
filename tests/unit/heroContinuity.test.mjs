@@ -3693,10 +3693,16 @@ test('watchDetailFinalProbe reuses in-flight probes, bounds warming, and watchIm
           imageSrc: image.finalUrl ?? `https://cdn.test/${image.id}/large.png`,
         }),
       },
+      '@/lib/mediaRoute': { isRelayMediaUrl: (src) => src.startsWith('/api/media/img/') },
       '@/lib/mediaSizeStore': { currentMediaUrl: (src) => src, readDetailImageSize: () => 'large' },
     },
     globals,
   );
+
+  const relayed = { id: 100, finalUrl: '/api/media/img/2024/1/1/100/large.png' };
+  finalWarm.warmDetailFinal(relayed);
+  finalWarm.watchDetailFinalProbe(relayed, () => assert.fail())();
+  assert.equal(createdImages.length, 0, 'the no-store relay is only loaded by the mounted detail');
 
   // 1. warmDetailFinal + watchDetailFinalProbe reuse the SAME in-flight probe without double-fetching.
   const img1 = { id: 101 };

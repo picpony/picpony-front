@@ -7,7 +7,7 @@
  * - **Only a picture is saved.** A response that is not OK, or whose type is not an image or a
  *   video, is a failure — an error page saved as `123.png` was the old outcome.
  * - **A clean file name**: `<id>.<format>`.
- * - **A stalled transfer fails** rather than spinning for ever: no bytes for `STALL_MS` aborts it.
+ * - **A stalled transfer fails** rather than spinning for ever: no bytes for `MEDIA_STALL_MS` aborts it.
  *
  * The blob round trip is what lets `download` name a cross-origin file (the attribute is ignored
  * for another origin's URL). A failure throws `ApiError`; the caller reports it and offers the
@@ -15,12 +15,15 @@
  */
 
 import { ApiError, isAborted, toApiError } from '@/lib/api/errors';
-import { canSplitOriginal, matchesOriginal, readImageParts, type OriginalProof } from '@/lib/mediaParts';
+import {
+  canSplitOriginal,
+  matchesOriginal,
+  MEDIA_STALL_MS,
+  readImageParts,
+  type OriginalProof,
+} from '@/lib/mediaParts';
 import { directMediaUrl } from '@/lib/mediaRoute';
 import { currentMediaUrl, readParallelMedia } from '@/lib/mediaSizeStore';
-
-/** No bytes for this long ends a transfer. Large originals are slow, but never silent. */
-const STALL_MS = 20_000;
 
 export interface DownloadSource extends OriginalProof {
   id: number;
@@ -30,7 +33,7 @@ export interface DownloadSource extends OriginalProof {
   format?: string | null;
 }
 
-const KNOWN_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'webm', 'mp4', 'apng']);
+const KNOWN_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'avif', 'webm', 'mp4', 'apng']);
 
 /** `3901120.png` — the file name a download is given. */
 export function downloadName({ id, url, format }: DownloadSource): string {
@@ -41,24 +44,18 @@ export function downloadName({ id, url, format }: DownloadSource): string {
 }
 
 type TransferBudget = (bytes: number) => number;
+type Progress = (bytes: number) => void;
 
 /** One attempt owns its timer and chunks. A fallback must never append to a partial file. */
-async function readMedia(url: string, signal?: AbortSignal, budget?: TransferBudget) {
+async function readMedia(url: string, signal?: AbortSignal, onBytes?: Progress, maxBytes = Infinity) {
   signal?.throwIfAborted();
   const controller = new AbortController();
   const forward = () => controller.abort(signal?.reason);
   signal?.addEventListener('abort', forward, { once: true });
-  const started = Date.now();
-  const arm = (bytes: number) => {
-    const remaining = budget ? started + budget(bytes) - Date.now() : STALL_MS;
-    return setTimeout(
-      () => controller.abort(new DOMException('stalled', 'TimeoutError')),
-      Math.min(STALL_MS, remaining),
-    );
-  };
-  let timer = arm(0);
+  const stall = () => controller.abort(new DOMException('stalled', 'TimeoutError'));
+  let timer = setTimeout(stall, MEDIA_STALL_MS);
   try {
-    const response = await fetch(url, { signal: controller.signal, credentials: 'omit' });
+    const response = await fetch(url, { signal: controller.signal, credentials: 'omit', redirect: 'error' });
     const type = (response.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
     const media = type.startsWith('image/') || type.startsWith('video/') || type === 'application/octet-stream';
     if (response.status !== 200 || !media || !response.body) {
@@ -72,10 +69,15 @@ async function readMedia(url: string, signal?: AbortSignal, budget?: TransferBud
       const { done, value } = await reader.read();
       if (done) break;
       if (!value.length) continue;
-      chunks.push(value as Uint8Array<ArrayBuffer>);
       length += value.length;
+      if (length > maxBytes) {
+        controller.abort();
+        throw new ApiError('invalid');
+      }
+      chunks.push(value as Uint8Array<ArrayBuffer>);
+      onBytes?.(length);
       clearTimeout(timer);
-      timer = arm(length);
+      timer = setTimeout(stall, MEDIA_STALL_MS);
     }
     controller.signal.throwIfAborted();
     if (!length) throw new ApiError('invalid', { status: response.status });
@@ -90,35 +92,73 @@ async function readMedia(url: string, signal?: AbortSignal, budget?: TransferBud
   }
 }
 
-/** Two lanes only when the published original is verifiable. A failed assembly
- * gets one clean, verified direct read; never concatenate unverified pieces. */
-export async function readDownload(raw: string, signal?: AbortSignal, budget?: TransferBudget, proof?: OriginalProof) {
-  const url = currentMediaUrl(raw);
-  if (readParallelMedia() && canSplitOriginal(url, proof)) {
-    const joined = await readImageParts(url, proof, signal, budget);
-    if (joined) return joined;
-    signal?.throwIfAborted();
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new ApiError('network');
-    const single = await readMedia(directMediaUrl(url), signal, budget);
-    if (single.length !== proof.size) throw new ApiError('invalid');
-    const bytes = new Uint8Array(single.length);
-    let offset = 0;
-    for (const chunk of single.chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    if (!(await matchesOriginal(bytes, proof.sha512_hash))) throw new ApiError('invalid');
-    signal?.throwIfAborted();
-    return { chunks: [bytes], length: single.length, type: single.type };
+/** The only retry after a failed assembly is one verified, whole direct read. */
+async function readVerified(url: string, proof: Required<OriginalProof>, signal?: AbortSignal, onBytes?: Progress) {
+  const joined = await readImageParts(url, proof, signal, onBytes);
+  if (joined) return joined;
+  signal?.throwIfAborted();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new ApiError('network');
+  const single = await readMedia(directMediaUrl(url), signal, onBytes, proof.size);
+  if (single.length !== proof.size) throw new ApiError('invalid');
+  const bytes = fileBytes(single);
+  if (!(await matchesOriginal(bytes, proof.sha512_hash))) throw new ApiError('invalid');
+  signal?.throwIfAborted();
+  return { chunks: [bytes], length: single.length, type: single.type };
+}
+
+/** Avoid allocating another file-sized buffer when the transfer is already contiguous. */
+export function fileBytes({ chunks, length }: Awaited<ReturnType<typeof readMedia>>) {
+  if (chunks.length === 1) return chunks[0];
+  const bytes = new Uint8Array(length);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.length;
   }
+  return bytes;
+}
+
+async function readSelected(raw: string, proof?: OriginalProof, signal?: AbortSignal, onBytes?: Progress) {
+  const url = currentMediaUrl(raw);
+  if (readParallelMedia() && canSplitOriginal(url, proof)) return readVerified(url, proof, signal, onBytes);
   try {
-    return await readMedia(url, signal, budget);
+    return await readMedia(url, signal, onBytes);
   } catch (error) {
     signal?.throwIfAborted();
     if (isAborted(error) || (typeof navigator !== 'undefined' && navigator.onLine === false)) throw error;
     const direct = directMediaUrl(url);
     if (direct === url) throw error;
-    return readMedia(direct, signal, budget);
+    return readMedia(direct, signal, onBytes);
+  }
+}
+
+/** One deadline per ZIP entry, including retries. Credit each byte at most once. */
+export async function readDownload(raw: string, signal?: AbortSignal, budget?: TransferBudget, proof?: OriginalProof) {
+  signal?.throwIfAborted();
+  if (!budget) return readSelected(raw, proof, signal);
+  const controller = new AbortController();
+  const forward = () => controller.abort(signal?.reason);
+  signal?.addEventListener('abort', forward, { once: true });
+  const started = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let credited = -1;
+  const expire = () => controller.abort(new ApiError('timeout'));
+  const progress = (bytes: number) => {
+    if (bytes <= credited) return;
+    credited = bytes;
+    clearTimeout(timer);
+    const remaining = started + budget(bytes) - Date.now();
+    if (remaining <= 0) expire();
+    else timer = setTimeout(expire, remaining);
+  };
+  try {
+    progress(0);
+    const file = await readSelected(raw, proof, controller.signal, progress);
+    controller.signal.throwIfAborted();
+    return file;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', forward);
   }
 }
 
@@ -127,8 +167,8 @@ export async function readDownload(raw: string, signal?: AbortSignal, budget?: T
 export function startParallelOriginal(raw: string, proof: OriginalProof) {
   if (!readParallelMedia() || !canSplitOriginal(raw, proof)) return null;
   const controller = new AbortController();
-  const result = readImageParts(currentMediaUrl(raw), proof, controller.signal)
-    .then((file) => (file ? new Blob(file.chunks, { type: file.type }) : null))
+  const result = readVerified(currentMediaUrl(raw), proof, controller.signal)
+    .then((file) => new Blob(file.chunks, { type: file.type }))
     .catch(() => null);
   let saving = false;
   return {
@@ -147,17 +187,20 @@ export function startParallelOriginal(raw: string, proof: OriginalProof) {
 export type ParallelOriginal = NonNullable<ReturnType<typeof startParallelOriginal>>;
 
 /** Hand a blob to the browser's own download. */
-function save(blob: Blob, name: string) {
-  const href = URL.createObjectURL(blob);
+export function saveBlob(blob: Blob, name: string, lifetime = 10_000) {
   const anchor = document.createElement('a');
-  anchor.href = href;
-  anchor.download = name;
-  anchor.rel = 'noopener';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  /* Revoked a beat later: revoking in the same task cancels the download in some engines. */
-  setTimeout(() => URL.revokeObjectURL(href), 10_000);
+  const href = URL.createObjectURL(blob);
+  try {
+    anchor.href = href;
+    anchor.download = name;
+    anchor.rel = 'noopener';
+    document.body.appendChild(anchor);
+    anchor.click();
+  } finally {
+    anchor.remove();
+    // Revoking in the same task cancels the download in some engines.
+    setTimeout(() => URL.revokeObjectURL(href), lifetime);
+  }
 }
 
 /**
@@ -170,11 +213,19 @@ export async function downloadOriginal(
   viewer?: ParallelOriginal | null,
 ): Promise<void> {
   if (!source.url) throw new ApiError('network');
-  const shared = viewer?.raw === source.url ? await viewer.forSave() : null;
-  const file = shared ? null : await readDownload(source.url, signal, undefined, source);
   signal?.throwIfAborted();
   try {
-    save(shared ?? new Blob(file!.chunks, { type: file!.type }), downloadName(source));
+    let blob: Blob;
+    if (viewer?.raw === source.url) {
+      const shared = await viewer.forSave();
+      if (!shared) throw new ApiError('invalid');
+      blob = shared;
+    } else {
+      const file = await readDownload(source.url, signal, undefined, source);
+      blob = new Blob(file.chunks, { type: file.type });
+    }
+    signal?.throwIfAborted();
+    saveBlob(blob, downloadName(source));
   } catch (error) {
     throw toApiError(error);
   }

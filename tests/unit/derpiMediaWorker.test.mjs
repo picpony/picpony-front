@@ -351,6 +351,26 @@ test('streams the untouched body without reading, cloning, forwarding credential
   sandbox(response);
 });
 
+test('partial responses must match the requested byte interval and its size', async (t) => {
+  let upstream;
+  const calls = stub(t, () => upstream);
+  for (const [contentRange, length] of [
+    ['bytes 4-5/8', '2'],
+    ['bytes 6-7/8', '3'],
+    ['bytes 6-7/7', '2'],
+    ['bytes 6-7/*', '2'],
+  ]) {
+    upstream = new Response(new Uint8Array([1, 2]), {
+      status: 206,
+      headers: { 'Content-Range': contentRange, 'Content-Length': length, 'Content-Type': 'video/webm' },
+    });
+    const result = await request(VIDEO, { Origin: SITE, Range: 'bytes=6-7' });
+    assert.equal(result.status, 502, contentRange);
+    assert.equal(result.body, null);
+  }
+  assert.equal(calls.length, 4);
+});
+
 test('video seeking preserves single byte ranges, If-Range, metadata and 206/416 without caching partial data', async (t) => {
   const calls = stub(t, (req) =>
     req.headers.get('Range') === 'bytes=99-'
@@ -368,8 +388,12 @@ test('video seeking preserves single byte ranges, If-Range, metadata and 206/416
         }),
   );
   for (const Range of ['bytes=6-7', 'bytes=6-', 'bytes=-2']) {
-    const response = await request(VIDEO, { Origin: SITE, Range, 'If-Range': '"v1"' });
+    const response = await request(VIDEO, { Origin: SITE, Range, 'If-Range': '"v1"' }, 'GET', {
+      httpProtocol: 'HTTP/3',
+      colo: 'AMS',
+    });
     assert.equal(response.status, 206);
+    connection(response);
     assert.equal(calls.at(-1).headers.get('Range'), Range);
     assert.equal(calls.at(-1).headers.get('If-Range'), '"v1"');
     assert.equal(response.headers.get('Content-Range'), 'bytes 6-7/8');
@@ -384,7 +408,7 @@ test('video seeking preserves single byte ranges, If-Range, metadata and 206/416
   assert.equal(error.headers.get('Content-Range'), 'bytes */8');
   assert.equal(error.headers.has('Content-Length'), false);
   assert.equal(error.body, null);
-  for (const Range of ['bytes=0-1,3-4', 'bytes=-', 'other=1-2']) {
+  for (const Range of ['bytes=0-1,3-4', 'bytes=-', 'other=1-2', 'bytes=-0', 'bytes=9-4', 'bytes=9007199254740992-']) {
     assert.equal((await request(VIDEO, { Origin: SITE, Range })).status, 416);
   }
   assert.equal(calls.length, 4);

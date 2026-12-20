@@ -43,11 +43,11 @@ Use `useMediaUrl()` for large rendered media and `currentMediaUrl()` for matchin
 
 ### Original image connection
 
-Ordinary opens use the same URL and mode for the preload and viewer. No pre-open download, connection probe, IP-family inference, protocol pinning or hidden tab preference. The browser negotiates HTTP and connection reuse.
+Ordinary opens use the same URL and mode for the preload and viewer. No pre-open download, connection probe, IP-family inference, protocol pinning or hidden tab preference. The browser negotiates HTTP and connection reuse. If the detail and original point at the same file, keep the detail route instead of splitting or changing its host.
 
 `并行加载` is a separate, default-on local preference (`picpony_parallel_media`, stored as `false` only when disabled). It applies to confirmed original still opens, single saves and ZIP entries, not the gallery, resized detail, slideshows, video or speed tests. [The range reader](../lib/mediaParts.ts) needs the published SHA-512 and size (1–64 MiB) and Web Crypto. Otherwise use the ordinary single request. Never copy an original hash onto a resized variant.
 
-Use at most two active bounded ranges. The front starts on DerpiCDN; the tail starts on the selected accelerator or DerpiCDN if acceleration is off. Each lane claims more unassigned bytes as it finishes, without a HEAD. A rejected range retires that lane. A slow last range may yield its remaining bytes after a grace period. Validate 206, media type, lengths, visible range boundaries and the assembled file digest. Direct CORS can hide `Content-Range`. Never save a mixed or truncated image. A fallback save verifies the complete direct file. A verified open shares its in-memory file with the toolbar and releases its URL on close.
+Use at most two active bounded ranges. The front starts on DerpiCDN; the tail starts on the selected accelerator or DerpiCDN if acceleration is off. Each lane claims more unassigned bytes as it finishes, without a HEAD. A rejected range retires that lane. A slow last range may yield its remaining bytes after a grace period. Validate 206, media type, lengths, visible range boundaries and the assembled file digest. Direct CORS can hide `Content-Range`. Never save a mixed or truncated image. A confirmed zoom and a save share one job, in either order, including a single verified direct fallback. Do not start a new image request after that fallback fails. A ZIP entry keeps its original deadline across attempts.
 
 ### Media speed test
 
@@ -65,7 +65,7 @@ Successful CORS fetches to a Worker can supply `X-Media-Protocol`, `X-Media-Fami
 
 Use Node ≥22.18 with `node:sqlite` available. Set `PICPONY_MEDIA_STATE_DIR` to an absolute private directory outside the release and public trees or keep the default `~/.picpony/state` under a stable service account. Only the tiny usage ledger is persistent. Preserve it across restarts and deployments. Each reservation is atomic; storage errors stop relay service (503). Use one shared local filesystem, not a separate counter per replica.
 
-The 100,000,000,000-byte allowance is global, resetting on the first request of each new Asia/Shanghai calendar month. Reserve 32 KiB per request plus 64 KiB in each direction for the start of a GET, then grants of at most 256 KiB in each direction before forwarding. Unused grants are not refunded. This is conservative application accounting, not the provider’s meter for the entire machine, TCP retransmissions or TLS. A refused initial grant returns 429 with `X-Media-Quota: exhausted` before origin contact; refusal midstream, expiry or cancellation aborts the stream. Rate-limit 429 responses are separate. The normal fallback is direct, never a different paid route.
+The 100,000,000,000-byte allowance is global, resetting on the first request of each new Asia/Shanghai calendar month. Reserve 32 KiB per request plus 64 KiB in each direction for the start of a GET, then grants of at most 256 KiB in each direction before forwarding. Unused grants are not refunded. A known closed body never needs a new grant to check EOF. This is conservative application accounting, not the provider’s meter for the entire machine, TCP retransmissions or TLS. A refused initial grant returns 429 with `X-Media-Quota: exhausted` before origin contact; refusal midstream, expiry or cancellation aborts the stream. Rate-limit 429 responses are separate. The normal fallback is direct, never a different paid route.
 
 ### Deploy the media Worker
 

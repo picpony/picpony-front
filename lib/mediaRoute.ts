@@ -46,6 +46,23 @@ function sourcePrefix(src: string) {
   }
 }
 
+/** Relay responses are no-store: a speculative image cannot count on cache reuse. */
+export function isRelayMediaUrl(src: string) {
+  return src.startsWith(RELAY + '/img/');
+}
+
+/** Only the named original has a published file digest. A resized image cannot use it. */
+export function isPublicOriginalImage(src: string): boolean {
+  const prefix = sourcePrefix(src);
+  if (!prefix) return false;
+  const path = src.slice(prefix.length);
+  return (
+    mediaDelivery(path) === 'accelerated' &&
+    (path.startsWith('/img/view/') || path.includes('/full.')) &&
+    !/\.(?:webm|mp4)$/.test(path)
+  );
+}
+
 function routedMediaUrl(src: string, target: string): string {
   const prefix = sourcePrefix(src);
   if (!prefix || (prefix === DIRECT && target === DIRECT)) return src;

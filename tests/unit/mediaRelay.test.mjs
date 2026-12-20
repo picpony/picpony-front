@@ -36,9 +36,9 @@ function fixture(reply, reserve = () => true, globals = {}, monthEnd = () => Dat
     },
   });
   function request(path = VIEW, headers = { Origin: SITE }, method = 'GET', signal, host = SITE) {
-    return (route[method] ?? route.GET)(new Request(`${host}/api/media${path}`, { method, headers, signal }));
+    return route[method](new Request(`${host}/api/media${path}`, { method, headers, signal }));
   }
-  return { request, calls, debits };
+  return { request, calls, debits, route };
 }
 
 function sandbox(response) {
@@ -188,8 +188,8 @@ test('TLS-terminated same-origin requests require an exact trusted public site a
   assert.equal(calls.length, 4);
 });
 
-test('private, malformed, small, query, third-party, unsupported method and multi-range requests never spend quota', async () => {
-  const { request, calls, debits } = fixture();
+test('unhandled methods, private, malformed, small, query, third-party and multi-range requests never spend quota', async () => {
+  const { request, calls, debits, route } = fixture();
   for (const path of [
     '/api/v1/images/1',
     '//other.test/full.png',
@@ -225,9 +225,8 @@ test('private, malformed, small, query, third-party, unsupported method and mult
     assert.equal((await request(VIEW, headers)).status, 403, JSON.stringify(headers));
   for (const Range of ['bytes=1-2,4-8', 'bytes=9-4', 'bytes=-', 'bytes=-0', 'items=1-2', 'bytes=9007199254740992-'])
     assert.equal((await request(VIDEO, { Origin: SITE, Range })).status, 416, Range);
-  const post = await request(VIEW, {}, 'POST');
-  assert.equal(post.status, 405);
-  sandbox(post);
+  // Next supplies the method-not-allowed response. Do not invoke GET as a fake POST.
+  assert.equal(route.POST, undefined);
   assert.equal(calls.length, 0);
   assert.equal(debits.length, 0);
 });
@@ -416,6 +415,27 @@ function endlessStream(reserve) {
   const relay = fixture(() => new Response(body, { headers: { ...MEDIA, 'Content-Length': '100000000' } }), reserve);
   return { ...relay, pulls: () => pulls, cancelled: () => cancelled };
 }
+
+test('an already closed lengthless upstream consumes no extra grant just to detect EOF', async () => {
+  for (const size of [1024, 64 * 1024]) {
+    const { request, debits } = fixture(
+      () =>
+        new Response(
+          new ReadableStream({
+            start(c) {
+              c.enqueue(new Uint8Array(size));
+              c.close();
+            },
+          }),
+          { headers: MEDIA },
+        ),
+      (_, i) => i === 1,
+    );
+    const response = await request();
+    assert.equal((await response.arrayBuffer()).byteLength, size);
+    assert.equal(debits.length, 1);
+  }
+});
 
 test('a downstream close cancels a large wrapped stream without prefetching or debiting the entire file', async () => {
   const stream = endlessStream();

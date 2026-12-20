@@ -117,12 +117,17 @@ const GRANT_BYTES = 256 * 1024;
 function openReader(body: ReadableStream<Uint8Array>) {
   try {
     const reader = body.getReader({ mode: 'byob' });
-    return { floor: 1, read: (limit: number) => reader.read(new Uint8Array(limit)), cancel: () => reader.cancel() };
+    return {
+      floor: 1,
+      closed: reader.closed,
+      read: (limit: number) => reader.read(new Uint8Array(limit)),
+      cancel: () => reader.cancel(),
+    };
   } catch {
     // A framework wrapper can expose a default stream instead of a byte stream.
     // Leave room for a whole Node chunk and never forward an oversized one.
     const reader = body.getReader();
-    return { floor: READ_BYTES, read: () => reader.read(), cancel: () => reader.cancel() };
+    return { floor: READ_BYTES, closed: reader.closed, read: () => reader.read(), cancel: () => reader.cancel() };
   }
 }
 
@@ -139,6 +144,17 @@ function meteredStream(
   const reader = openReader(body);
   let paid = READ_BYTES;
   let sent = 0;
+  // For lengthless responses the last chunk can exhaust a grant and close the
+  // stream. Reading EOF must not require another reservation.
+  let ended = false;
+  void reader.closed.then(
+    () => {
+      ended = true;
+    },
+    () => {
+      /* pull propagates stream errors */
+    },
+  );
   const stop = () => abort.abort();
   // A busy event loop can deliver a read before its already-due timeout callback.
   const expired = () => signal.aborted || Date.now() >= monthEnd;
@@ -158,7 +174,7 @@ function meteredStream(
       async pull(controller) {
         try {
           if (expired()) return stop();
-          if (paid < length && paid - sent < reader.floor) {
+          if (!ended && paid < length && paid - sent < reader.floor) {
             const grant = Math.min(GRANT_BYTES, length - paid);
             if (!(await reserveMediaBytes(2 * grant)) || expired()) return stop();
             paid += grant;

@@ -20,7 +20,7 @@
  *   made safe and de-duplicated, `pony_<id>.png` when nothing is left.
  */
 
-import { readDownload } from '@/lib/download';
+import { fileBytes, readDownload, saveBlob } from '@/lib/download';
 import type { OriginalProof } from '@/lib/mediaParts';
 import { FAVE_PAGE_SIZE } from '@/lib/favorites';
 import { originalMediaSource } from '@/lib/mediaSize';
@@ -41,16 +41,9 @@ export function transferBudgetMs(bytes: number): number {
 
 /** Only a complete transfer is copied into the ZIP. */
 async function readBytes(raw: string, proof: OriginalProof, signal?: AbortSignal): Promise<Uint8Array> {
-  const { chunks, length } = await readDownload(raw, signal, transferBudgetMs, proof);
+  const file = await readDownload(raw, signal, transferBudgetMs, proof);
   signal?.throwIfAborted();
-  if (chunks.length === 1) return chunks[0];
-  const bytes = new Uint8Array(length);
-  let at = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, at);
-    at += chunk.length;
-  }
-  return bytes;
+  return fileBytes(file);
 }
 
 export interface ZipOutcome {
@@ -198,16 +191,7 @@ export function archiveName(stamp: number, part = 1, parts = 1): string {
 
 /** Hand the archive to the browser's own download, under the original front end's name. */
 export function saveArchive(archive: Blob, name = archiveName(Date.now())) {
-  const href = URL.createObjectURL(archive);
-  const anchor = document.createElement('a');
-  anchor.href = href;
-  anchor.download = name;
-  anchor.rel = 'noopener';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  /* Revoked a beat later: revoking in the same task cancels the download in some engines. */
-  setTimeout(() => URL.revokeObjectURL(href), 30_000);
+  saveBlob(archive, name, 30_000);
 }
 
 /** 已打包 3 张，失败 1 张 — and, for a batch saved in several archives, how many: 分为 3 个压缩包. */

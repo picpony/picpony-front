@@ -142,6 +142,25 @@ test('offline and cancelled downloads never fall back', async () => {
   assert.deepEqual(saved, []);
 });
 
+test('even a failed local click releases its anchor and object URL without another network call', async (t) => {
+  let removed = false;
+  const revoked = t.mock.method(URL, 'revokeObjectURL', () => {});
+  t.mock.method(document, 'createElement', () => ({
+    click() {
+      throw new Error('blocked');
+    },
+    remove() {
+      removed = true;
+    },
+  }));
+  respond(() => png());
+  await assert.rejects(downloadOriginal(source));
+  assert.equal(removed, true);
+  t.mock.timers.tick(10_000);
+  assert.equal(revoked.mock.callCount(), 1);
+  assert.deepEqual(urls, [edge]);
+});
+
 test('a local save failure never downloads the original twice', async (t) => {
   respond(() => png());
   t.mock.method(document, 'createElement', () => {

@@ -10,7 +10,7 @@ const env = installBrowserEnv();
 env.defineGlobal('navigator', { onLine: true });
 after(() => env.restore());
 const { canSplitOriginal, readImageParts } = await import('@/lib/mediaParts');
-const { readDownload } = await import('@/lib/download');
+const { downloadOriginal, readDownload, startParallelOriginal } = await import('@/lib/download');
 const { packFavourites } = await import('@/lib/favoritesDownload');
 const { LS_KEYS } = await import('@/lib/constants');
 const { acceleratedMediaUrl, relayMediaUrl } = await import('@/lib/mediaRoute');
@@ -191,6 +191,74 @@ test('an integrity mismatch gets one clean, verified full transfer, never a mixe
   const result = await packFavourites([{ id: 5, view_url: source, representations: { full: source }, ...proof }]);
   assert.equal(result.archive, null);
   assert.equal(result.failed, 1);
+});
+
+test('viewer and Save share one clean direct fallback when both sources ignore Range', async () => {
+  env.values.set(LS_KEYS.mediaAcceleration, 'true');
+  listen(() => whole());
+  const viewer = startParallelOriginal(source, proof);
+  const saving = viewer.forSave();
+  viewer.release();
+  const blob = await viewer.result;
+  assert.equal(await saving, blob);
+  assert.equal(blob?.size, bytes.length);
+  assert.deepEqual(
+    reads.map((r) => [r.url, !!r.range]),
+    [
+      [source, true],
+      [edge, true],
+      [source, false],
+    ],
+  );
+});
+
+test('a failed verification is final for this open, including a Save already waiting on it', async () => {
+  listen(() => whole(new Uint8Array(bytes.length)));
+  const viewer = startParallelOriginal(source, proof);
+  assert.equal(await viewer.result, null);
+  await assert.rejects(downloadOriginal({ id: 1, url: source, ...proof }, undefined, viewer));
+  assert.equal(reads.filter((r) => r.range).length, 2, 'do not replay both ranges');
+  assert.equal(reads.filter((r) => !r.range).length, 1);
+});
+
+test('an expired ZIP allowance must not buy a fresh full-file attempt', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  listen((r) =>
+    r.range ? new Promise((_, reject) => r.signal.addEventListener('abort', () => reject(r.signal.reason))) : whole(),
+  );
+  const pending = readDownload(source, undefined, () => 500, proof);
+  t.mock.timers.tick(501);
+  await assert.rejects(pending, { kind: 'timeout' });
+  assert.equal(reads.length, 2);
+  assert.ok(reads.every((r) => r.range && r.signal.aborted));
+});
+
+test('closing an unclaimed viewer stops both lanes without replaying a download', async () => {
+  listen((r) => new Promise((_, reject) => r.signal.addEventListener('abort', () => reject(r.signal.reason))));
+  const viewer = startParallelOriginal(source, proof);
+  viewer.release();
+  assert.equal(await viewer.result, null);
+  assert.equal(reads.length, 2);
+  assert.ok(reads.every((r) => r.signal.aborted));
+});
+
+test('a full-file retry has only the remaining budget of the original ZIP entry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  listen(
+    (r) =>
+      new Promise((resolve, reject) => {
+        if (r.range) setTimeout(() => resolve(new Response(null, { status: 503 })), 400);
+        r.signal.addEventListener('abort', () => reject(r.signal.reason));
+      }),
+  );
+  const pending = readDownload(source, undefined, () => 500, proof);
+  t.mock.timers.tick(400);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reads.length, 3);
+  assert.equal(reads.at(-1).range, null);
+  t.mock.timers.tick(101);
+  await assert.rejects(pending, { kind: 'timeout' });
+  assert.equal(reads.at(-1).signal.aborted, true);
 });
 
 test('ZIP retains exact verified bytes and cancellation stops both pending requests with no fallback', async () => {
