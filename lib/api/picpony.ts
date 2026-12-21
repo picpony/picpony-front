@@ -96,9 +96,21 @@ export interface PendingVerification {
 }
 
 /** `POST /auth/session` — `account` is a username or an email. Sets the `auth_bind` cookie. */
-export async function login(data: { account: string; password: string; captchaProof: string }): Promise<SessionGrant> {
+export async function login(data: {
+  account: string;
+  password: string;
+  captchaProof: string;
+  rememberDevice?: boolean;
+  totp?: string;
+}): Promise<SessionGrant> {
   return api<SessionGrant>('POST', '/auth/session', {
-    json: { account: data.account, password: data.password, captcha_proof: data.captchaProof },
+    json: {
+      account: data.account,
+      password: data.password,
+      captcha_proof: data.captchaProof,
+      remember_device: data.rememberDevice || undefined,
+      totp: data.totp || undefined,
+    },
   });
 }
 
@@ -382,6 +394,54 @@ export async function getUnreadCounts(token: string, signal?: AbortSignal): Prom
 // ---------------------------------------------------------------------------
 // Captcha (`src/pg/challenge.rs`), announcements
 // ---------------------------------------------------------------------------
+
+interface BrowserChallenge {
+  id: string;
+  kind: 'browser';
+  background: string;
+  salt: string;
+  iterations: number;
+  expires_in: number;
+}
+
+/** Opt in to PonyGuard. The server can require an ordinary slider instead. */
+export async function guardChallenge(
+  signal: AbortSignal,
+  account: string,
+): Promise<CaptchaChallenge | BrowserChallenge> {
+  const data = await api<{ challenge: CaptchaChallenge | BrowserChallenge }>('POST', '/auth/challenges', {
+    query: { mode: 'auto' },
+    json: { account },
+    cache: 'no-store',
+    signal,
+    timeoutMs: 8000,
+  });
+  return data.challenge;
+}
+
+/** Fixed, public browser workload, not a password. No external scripts or fingerprint storage. */
+export async function guardVerify(challenge: BrowserChallenge, signal: AbortSignal): Promise<CaptchaProof> {
+  const { id, salt, iterations } = challenge;
+  if (!/^[a-f0-9]{32}$/.test(id) || !/^[a-f0-9]{64}$/.test(salt) || iterations !== 120000) {
+    throw new Error('验证参数无效');
+  }
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(id), 'PBKDF2', false, ['deriveBits']);
+  signal.throwIfAborted();
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', iterations, salt: enc.encode(salt) },
+    key,
+    256,
+  );
+  signal.throwIfAborted();
+  const work = Array.from(new Uint8Array(bits), (b) => b.toString(16).padStart(2, '0')).join('');
+  return api<CaptchaProof>('POST', `/auth/challenges/${seg(id)}/verification`, {
+    json: { work },
+    cache: 'no-store',
+    signal,
+    timeoutMs: 8000,
+  });
+}
 
 /** `POST /auth/challenges {}` — a slider challenge; the browser keeps its `picpony_challenge` cookie. */
 export async function captchaGet(): Promise<CaptchaChallenge> {

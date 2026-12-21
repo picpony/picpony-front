@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { MdArrowBack } from 'react-icons/md';
+import Checkbox from './Checkbox';
 import CodeInput from './CodeInput';
 /**
  * The captcha is behind `dynamic()` and behind a "has ever opened" latch: the modal with
@@ -337,6 +338,9 @@ function LoginForm({
 }: ViewProps) {
   const operation = useAuthOperation(isCurrentFlow);
   const [username, setUsername] = useState('');
+  const [rememberDevice, setRememberDevice] = useState(false);
+  const [showCode, setShowCode] = useState(false);
+  const [totp, setTotp] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const usernameRef = useRef<HTMLInputElement | null>(null);
@@ -365,13 +369,19 @@ function LoginForm({
     captcha.close();
     setIsLoading(true);
     try {
-      const grant = await login({ account: username.trim(), password, captchaProof: proof });
+      const grant = await login({ account: username.trim(), password, captchaProof: proof, rememberDevice, totp });
       if (!operation.current(pending)) return;
       if (!(await establishSession(grant, pending, operation.current))) return;
       showToast('已登录', 'success');
       onSuccess();
     } catch (err) {
       if (!operation.current(pending)) return;
+      if (isRefusal(err, 'MFA_REQUIRED')) {
+        setShowCode(true);
+        setTotp('');
+        showToast('请输入有效的管理员动态码', 'error');
+        return;
+      }
       showToast(failureOf(err, '登录失败，请检查用户名和密码'), 'error');
       /* The proof was spent or lapsed before the request: the challenge again, nothing else. */
       if (needsNewProof(err)) captcha.request();
@@ -405,6 +415,8 @@ function LoginForm({
           value={username}
           onChange={(e) => {
             setUsername(e.target.value);
+            setRememberDevice(false);
+            setTotp('');
             form.clear('username');
           }}
         />
@@ -439,7 +451,38 @@ function LoginForm({
             忘记密码？
           </Button>
         </div>
-        {captcha.mounted && <CaptchaModal isOpen={captcha.open} onClose={captcha.close} onVerify={onCaptchaVerify} />}
+        <div>
+          <Checkbox
+            checked={rememberDevice}
+            onChange={setRememberDevice}
+            disabled={isLoading}
+            label={<span className="text-body-s">信任此设备 14 天（仅限普通账号）</span>}
+          />
+          {showCode ? (
+            <Input
+              id="auth-admin-totp"
+              label="管理员动态码"
+              type="text"
+              autoComplete="one-time-code"
+              inputMode="numeric"
+              maxLength={6}
+              value={totp}
+              onChange={(e) => setTotp(e.target.value.replace(/[^0-9]/g, ''))}
+            />
+          ) : (
+            <Button variant="text" onClick={() => setShowCode(true)}>
+              输入管理员动态码
+            </Button>
+          )}
+        </div>
+        {captcha.mounted && (
+          <CaptchaModal
+            loginAccount={username.trim()}
+            isOpen={captcha.open}
+            onClose={captcha.close}
+            onVerify={onCaptchaVerify}
+          />
+        )}
         <Button type="submit" variant="filled" size="lg" fullWidth loading={isLoading || captcha.preparing}>
           登录
         </Button>
