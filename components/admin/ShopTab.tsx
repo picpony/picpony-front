@@ -1,14 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { MdCardGiftcard, MdDeleteOutline, MdEdit, MdToll } from 'react-icons/md';
+import { useEffect, useState } from 'react';
+import { MdCardGiftcard, MdDeleteOutline, MdEdit, MdExpandLess, MdToll } from 'react-icons/md';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import Checkbox from '@/components/Checkbox';
 import DataTable, { type Column } from '@/components/DataTable';
 import FadeInImage from '@/components/FadeInImage';
 import IconButton from '@/components/IconButton';
-import InlineEditorPanel, { captureInlineEditorLayout } from '@/components/InlineEditorPanel';
+import InlineEditorPanel from '@/components/InlineEditorPanel';
+import { useRowEditor } from './useRowEditor';
 import { Input, Textarea } from '@/components/Input';
 import SectionHeading from '@/components/SectionHeading';
 import { showToast } from '@/components/Toast';
@@ -19,7 +20,8 @@ import { getAssetUrl } from '@/lib/utils';
 import { shopItems } from '@/lib/resources';
 import * as adminApi from '@/lib/api/admin';
 import SectionHeader from './SectionHeader';
-import { AdminForm, FormActions, FormGrid } from './AdminForm';
+import RecordListHeader from './RecordListHeader';
+import { AdminForm, AdminNote, FormActions, FormGrid } from './AdminForm';
 import { AdminListAnchor, AdminPager, usePagedRows } from './paging';
 import { defineAdminQuery, useAdminQuery, tableError } from './queries';
 import { useAdminMutation } from './useAdminMutation';
@@ -74,13 +76,16 @@ export default function ShopTab({ token }: AdminPanelProps) {
   const addMutation = useAdminMutation(token);
   const saveMutation = useAdminMutation(token);
   const deleteMutation = useAdminMutation(token);
-  const { confirm, confirmThen, confirmDialog } = useConfirm();
-  const [editing, setEditing] = useState<{ id: number; closing: boolean } | null>(null);
+  const { confirmThen, confirmDialog } = useConfirm();
+  const { editing, setEditing, setDirty, openEditor, closeEditor, guard } = useRowEditor(
+    confirmThen,
+    saveMutation.isPending,
+    (id) => {
+      const item = items.find((row) => row.id === id);
+      return item ? `商品「${item.name}」` : '该商品';
+    },
+  );
   const [addSession, setAddSession] = useState(0);
-  const dirtyRef = useRef(false);
-  const setDirty = useCallback((dirty: boolean) => {
-    dirtyRef.current = dirty;
-  }, []);
 
   /* The shop page reads its own list; a write here makes that one stale too. */
   const committed = () => {
@@ -130,27 +135,6 @@ export default function ShopTab({ token }: AdminPanelProps) {
         ),
       { tone: 'danger' },
     );
-
-  const openEditor = async (item: ShopItemRow, trigger: HTMLElement) => {
-    if (editing && saveMutation.isPending(editing.id)) return;
-    if (editing && editing.id !== item.id && !editing.closing && dirtyRef.current) {
-      const current = items.find((row) => row.id === editing.id);
-      const discard = await confirm({
-        title: '确认放弃修改',
-        message: `确定要放弃对商品「${current?.name ?? ''}」的修改吗？`,
-        tone: 'filled',
-      });
-      if (!discard) return;
-    }
-    captureInlineEditorLayout(trigger);
-    dirtyRef.current = false;
-    setEditing({ id: item.id, closing: false });
-  };
-
-  const closeEditor = () => {
-    if (!editing || saveMutation.isPending(editing.id)) return;
-    setEditing({ ...editing, closing: true });
-  };
 
   const columns: Column<ShopItemRow>[] = [
     {
@@ -214,14 +198,16 @@ export default function ShopTab({ token }: AdminPanelProps) {
           <>
             <IconButton
               size="sm"
-              icon={<MdEdit />}
+              icon={open ? <MdExpandLess /> : <MdEdit />}
+              selected={open}
+              tooltip={open ? '收起编辑' : undefined}
               aria-label={`编辑商品 ${item.name}`}
               aria-expanded={open}
               aria-controls={shopEditorId(item.id)}
               disabled={busy && !open}
               onClick={(event) => {
                 if (open) closeEditor();
-                else void openEditor(item, event.currentTarget);
+                else openEditor(item, event.currentTarget);
               }}
             />
             <IconButton
@@ -252,7 +238,6 @@ export default function ShopTab({ token }: AdminPanelProps) {
         onEscape={saveMutation.pendingKeys.has(item.id) ? undefined : closeEditor}
       >
         <ShopItemForm
-          token={token}
           item={current}
           submitLabel="保存修改"
           busy={saveMutation.pendingKeys.has(item.id)}
@@ -265,7 +250,7 @@ export default function ShopTab({ token }: AdminPanelProps) {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <SectionHeader
         section="shop"
         onRefresh={tab === 'shop-items' ? read.refresh : undefined}
@@ -283,51 +268,49 @@ export default function ShopTab({ token }: AdminPanelProps) {
         ]}
       />
       <TabPanes value={tab}>
-        <TabPane value="shop-items">
-          <div className="space-y-6">
-            <div className="space-y-4">
+        <TabPane inertWhenInactive value="shop-items">
+          <section aria-labelledby="admin-shop-items-heading" className="space-y-4">
+            <RecordListHeader id="admin-shop-items-heading" title="商品列表" addLabel="添加商品">
               <ShopItemForm
-                token={token}
                 key={addSession}
                 heading="添加商品"
                 submitLabel="添加商品"
                 busy={addMutation.busy}
                 onSubmit={add}
               />
-            </div>
-            <section aria-labelledby="admin-shop-items-heading" className="space-y-4">
-              <SectionHeading as="h3" id="admin-shop-items-heading">
-                商品列表
-              </SectionHeading>
-              <AdminListAnchor>
-                <DataTable<ShopItemRow>
-                  columns={columns}
-                  rows={paged.rows}
-                  listKey={paged.listKey}
-                  rowKey={(item) => item.id}
-                  expandedRow={renderEditor}
-                  loading={read.loading}
-                  {...tableError('商品加载失败', read.error)}
-                  onRetry={read.retryable ? read.refresh : undefined}
-                  empty="暂无商品"
-                />
-                <AdminPager
-                  page={paged.page}
-                  totalPages={paged.totalPages}
-                  onPageChange={(page) => {
-                    setEditing(null);
-                    paged.setPage(page);
-                  }}
-                  summary={read.data ? `共 ${paged.total} 件商品` : undefined}
-                />
-              </AdminListAnchor>
-            </section>
-          </div>
+            </RecordListHeader>
+            <AdminListAnchor>
+              <DataTable<ShopItemRow>
+                columns={columns}
+                rows={paged.rows}
+                listKey={paged.listKey}
+                rowKey={(item) => item.id}
+                expandedRow={renderEditor}
+                loading={read.loading}
+                {...tableError('商品加载失败', read.error)}
+                onRetry={read.retryable ? read.refresh : undefined}
+                empty="暂无商品"
+              />
+              <AdminPager
+                page={paged.page}
+                totalPages={paged.totalPages}
+                disabled={saveMutation.busy}
+                guardPageChange={guard}
+                onPageChange={(page) => {
+                  setEditing(null);
+                  paged.setPage(page);
+                }}
+                summary={read.data ? `共 ${paged.total} 件商品` : undefined}
+              />
+            </AdminListAnchor>
+          </section>
         </TabPane>
-        <TabPane value="shop-purchases">
-          {visited.includes('shop-purchases') && <PurchasesPane token={token} />}
+        <TabPane inertWhenInactive value="shop-purchases">
+          {visited.includes('shop-purchases') && (
+            <PurchasesPane token={token} onRefund={() => itemsQuery.expire(token)} />
+          )}
         </TabPane>
-        <TabPane value="shop-legacy">
+        <TabPane inertWhenInactive value="shop-legacy">
           {visited.includes('shop-legacy') && <PurchasesPane token={token} legacy />}
         </TabPane>
       </TabPanes>
@@ -341,12 +324,11 @@ function ShopItemForm({
   item,
   heading,
   submitLabel,
-  busy: submitting,
+  busy,
   onSubmit,
   onCancel,
   onDirtyChange,
 }: {
-  token: string;
   item?: ShopItemRow;
   heading?: string;
   submitLabel: string;
@@ -355,12 +337,14 @@ function ShopItemForm({
   onCancel?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const busy = submitting;
-  const [values, setValues] = useState<ShopFormValues>(() => shopForm(item));
+  // A retained form must never submit an old stock count against a newer list revision.
+  const [original] = useState(item);
+  const stale = original?.revision !== item?.revision;
+  const [values, setValues] = useState<ShopFormValues>(() => shopForm(original));
   const [errors, setErrors] = useState<ShopFormErrors>({});
   const prefix = item ? `shop-${item.id}` : 'shop-new';
 
-  const initial = shopForm(item);
+  const initial = shopForm(original);
   const dirty = (Object.keys(initial) as (keyof ShopFormValues)[]).some((key) => initial[key] !== values[key]);
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -372,7 +356,7 @@ function ShopItemForm({
   };
 
   const submit = () => {
-    if (busy) return;
+    if (busy || stale) return;
     const result = shopPayload(values);
     if (result.errors) {
       setErrors(result.errors);
@@ -384,7 +368,13 @@ function ShopItemForm({
   return (
     /* Above the list this form is the region, named by its heading; under a row the editor's panel
        is (`InlineEditorPanel`'s label), so the form inside it is not a second landmark (G4-031). */
-    <AdminForm onSubmit={submit} aria-labelledby={item ? undefined : `${prefix}-heading`}>
+    <AdminForm
+      panel={!item}
+      className={item ? 'max-w-none' : undefined}
+      onSubmit={submit}
+      aria-labelledby={item ? undefined : `${prefix}-heading`}
+    >
+      {stale && !busy && <AdminNote tone="warning">商品已更新。请保留需要的改动，收起后重新编辑。</AdminNote>}
       {heading && (
         <SectionHeading as="h3" id={`${prefix}-heading`}>
           {heading}
@@ -413,6 +403,8 @@ function ShopItemForm({
           error={errors.imageUrl}
           onChange={(event) => set('imageUrl', event.target.value)}
         />
+      </FormGrid>
+      <FormGrid from="xs">
         <Input
           id={`${prefix}-price`}
           label="价格（金币）"
@@ -455,7 +447,7 @@ function ShopItemForm({
             取消
           </Button>
         )}
-        <Button type="submit" variant="filled" loading={busy}>
+        <Button type="submit" variant="filled" disabled={stale} loading={busy}>
           {submitLabel}
         </Button>
       </FormActions>

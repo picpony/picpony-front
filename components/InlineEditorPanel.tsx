@@ -198,6 +198,30 @@ function poseOf(el: Element) {
   return { translate: style.translate || 'none', opacity: style.opacity };
 }
 
+/** Keep the invoking row in view after a direct close or an intervening discard dialog. */
+function revealTrigger(trigger: HTMLElement) {
+  const scroller = scrollerOf(trigger);
+  if (!scroller) return;
+  const view = scroller.getBoundingClientRect();
+  const box = trigger.getBoundingClientRect();
+  if (box.top < view.top || box.bottom > view.bottom) {
+    scrollAppToElement(trigger.closest('.m3-row') ?? trigger, { offset: REVEAL_OFFSET, scroller });
+  }
+}
+
+/** Capture before opening the dialog, while focus is still inside the editor. Cancelling
+ * returns null so the overlay restores the field; discarding returns the surviving row button. */
+export function editorReturnFocus() {
+  const panel = document.activeElement?.closest<HTMLElement>('section.m3-row');
+  if (!panel) return undefined;
+  const trigger = document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(panel.id)}"]`);
+  return () => {
+    if (!trigger?.isConnected || trigger.closest('[inert]') || (panel.isConnected && !panel.inert)) return null;
+    revealTrigger(trigger);
+    return trigger;
+  };
+}
+
 /** Shared expanding row used by admin tables for in-place editing. */
 export default function InlineEditorPanel({
   id,
@@ -245,14 +269,14 @@ export default function InlineEditorPanel({
     } else if (isClosing) {
       /* Closing takes the panel's controls away (it goes inert at once): focus that was inside
          returns to the control that opened it, rather than falling to the page. */
-      if (panel.contains(document.activeElement)) {
-        const trigger = document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(panel.id)}"]`);
-        trigger?.focus({ preventScroll: true });
-      }
+      const trigger = panel.contains(document.activeElement)
+        ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(panel.id)}"]`)
+        : null;
+      trigger?.focus({ preventScroll: true });
       const run = turn(panel, surface, tier, previous ?? null, 'close');
       runs.set(panel, run);
       const finish = () => {
-        if (runs.get(panel) !== run) return;
+        if (!panel.isConnected || runs.get(panel) !== run) return;
         markLayoutOwned(panel.parentElement);
         for (const [el, animation] of run.moved) dropMove(el, animation);
         /* The moves land and the panel goes in one task: the layout shift replaces each translate
@@ -261,15 +285,12 @@ export default function InlineEditorPanel({
            that later stops being last. */
         flushSync(() => onExitCompleteRef.current());
         run.corner?.cancel();
+        /* The save/cancel button can be a viewport below the edited row. Only reveal the
+           returned focus if it is still ours and the final layout left it out of view. */
+        if (trigger?.isConnected && document.activeElement === trigger) revealTrigger(trigger);
       };
       if (run.own.length) run.own[0].finished.then(finish, () => {});
-      else
-        queueMicrotask(() => {
-          if (runs.get(panel) === run) {
-            markLayoutOwned(panel.parentElement);
-            onExitCompleteRef.current();
-          }
-        });
+      else queueMicrotask(finish);
     } else {
       markLayoutOwned(panel.parentElement ?? panel);
       runs.set(panel, turn(panel, surface, tier, previous ?? null, 'open'));
@@ -301,7 +322,7 @@ export default function InlineEditorPanel({
     >
       <div
         ref={surfaceRef}
-        className={`pointer-events-auto rounded-[inherit] ${surface === 'dialog' ? 'bg-surface-container-highest' : 'bg-surface-container'} px-4 py-5 forced-boundary`}
+        className={`pointer-events-auto rounded-[inherit] py-4 forced-boundary ${surface === 'dialog' ? 'bg-surface-container-highest px-4' : 'border-l-4 border-primary bg-surface-container-low pl-3 pr-4'}`}
       >
         {children}
       </div>

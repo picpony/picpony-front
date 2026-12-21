@@ -987,14 +987,9 @@ test('admin registry loads panels lazily without Suspense throttling and recover
   assert.equal(ready.type, Loaded);
 });
 
-test('admin console wraps TabPanes in FollowHeight floored by the sticky rail and smoothly glides top-level switches to top', () => {
+test('admin panes use natural height and reserve scroll-to-top for top-level switches', () => {
   const adminPage = readFileSync(path.join(root, 'app/admin/page.tsx'), 'utf8');
-  assert.match(adminPage, /<FollowHeight track>/, 'admin TabPanes uses FollowHeight track to avoid height snaps');
-  assert.match(
-    adminPage,
-    /data-follow-height-floor=""/,
-    'wide sticky rail declares data-follow-height-floor so FollowHeight never slices at min-h-150',
-  );
+  assert.doesNotMatch(adminPage, /<FollowHeight|data-follow-height-floor/);
   assert.match(adminPage, /data-tab-window-smooth-top=""/);
   assert.doesNotMatch(adminPage, /data-tab-window-sticky-rail/);
 

@@ -184,6 +184,40 @@ def admin_actions(context, base):
             page.wait_for_timeout(20)
         assert len(pending) == count, f'Expected {count} requests, got {len(pending)}'
 
+    # Keyboard focus must not load a sub-pane. A narrow section jump keeps the same
+    # panel instances, so the user's search survives the round trip.
+    page = context.new_page()
+    banner_reads = []
+    page.on('request', lambda req: banner_reads.append(req.url) if '/admin/banner-announcements' in req.url else None)
+    try:
+        page.set_viewport_size({'width': 390, 'height': 844})
+        page.goto(base + '/admin?tab=users', wait_until='networkidle')
+        search = page.get_by_role('tabpanel', name='用户管理').get_by_role('searchbox')
+        search.fill('Review')
+        page.get_by_role('button', name='全部分区', exact=True).click()
+        picker = page.get_by_role('dialog', name='全部分区', exact=True)
+        picker.get_by_role('button', name='公告管理', exact=True).click()
+        expect(picker).to_be_hidden()
+        expect(page).to_have_url(base + '/admin?tab=announcement')
+        expect(page.locator('[data-tab-pane=users]')).to_have_attribute('inert', '')
+        notice = page.get_by_role('tab', name='公告', exact=True)
+        notice.press('ArrowRight')
+        banner = page.get_by_role('tab', name='横幅公告', exact=True)
+        expect(banner).to_be_focused()
+        expect(notice).to_have_attribute('aria-selected', 'true')
+        assert not banner_reads, 'Arrowing past a tab must not start a read'
+        banner.press('Enter')
+        expect(page.get_by_role('heading', name='添加横幅公告')).to_be_visible()
+        expect(page.get_by_text('暂无横幅公告', exact=True)).to_be_visible()
+        assert len(banner_reads) == 1
+        page.set_viewport_size({'width': 1440, 'height': 900})
+        rail = page.get_by_role('tablist', name='管理面板分区')
+        expect(rail).to_have_attribute('aria-orientation', 'vertical')
+        rail.get_by_role('tab', name='用户管理', exact=True).click()
+        expect(search).to_have_value('Review')
+    finally:
+        page.close()
+
     page = context.new_page()
     audit_reads = []
     page.on(
@@ -335,8 +369,16 @@ def admin_actions(context, base):
     try:
         page.goto(base + '/admin?tab=shop', wait_until='networkidle')
         add_form = page.get_by_role('form', name='添加商品', exact=True)
+        create_item = page.get_by_role('button', name='添加商品', exact=True)
+        expect(create_item).to_have_attribute('aria-expanded', 'false')
+        expect(add_form).to_have_count(0)
+        create_item.click()
         field = add_form.get_by_label('商品名称', exact=False)
         field.fill('New fixture item')
+        page.get_by_role('button', name='收起表单', exact=True).click()
+        expect(add_form).to_have_count(0)
+        create_item.click()
+        expect(field).to_have_value('New fixture item')
         add = add_form.get_by_role('button', name='添加商品', exact=True)
         add.evaluate('(button) => {button.click(); button.click()}')
         wait_requests(page, pending, 1)
@@ -378,6 +420,11 @@ def admin_actions(context, base):
         expect(editor.get_by_label('商品名称', exact=False)).to_have_value('Edited fixture item')
         expect(save).not_to_have_attribute('aria-busy', 'true')
         editor.get_by_role('button', name='取消', exact=True).click()
+        discard = page.get_by_role('alertdialog', name='确认放弃修改', exact=True)
+        discard.get_by_role('button', name='取消', exact=True).click()
+        expect(editor.get_by_label('商品名称', exact=False)).to_have_value('Edited fixture item')
+        edit.click()
+        discard.get_by_role('button', name='放弃修改', exact=True).click()
         expect(editor).not_to_be_visible()
         expect(edit).to_be_focused()
         expect(field).to_have_value('New fixture item')

@@ -275,7 +275,7 @@ ${currentPage}`,
     <div className="@container space-y-6">
       <SectionHeader section="notifications" />
 
-      <AdminForm onSubmit={send} aria-labelledby="notifications-send-heading">
+      <AdminForm panel onSubmit={send} aria-labelledby="notifications-send-heading">
         <SectionHeading as="h3" id="notifications-send-heading">
           发送通知
         </SectionHeading>
@@ -397,6 +397,7 @@ ${currentPage}`,
           />
           <Select
             size="sm"
+            shape="pill"
             value={filter}
             options={FILTERS}
             aria-label="通知类型"

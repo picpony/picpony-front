@@ -65,7 +65,7 @@ export default function BadgesTab({ token }: AdminPanelProps) {
   const links = useAdminQuery(linksQuery, linksAsked ? token : '');
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <SectionHeader
         section="badges"
         onRefresh={sub === 'links' ? links.refresh : undefined}
@@ -74,13 +74,15 @@ export default function BadgesTab({ token }: AdminPanelProps) {
       />
       <Tabs value={sub} onChange={setSub} activation="manual" label="徽章管理分区" tabs={SUB_TABS} />
       <TabPanes value={sub}>
-        <TabPane value="grant">
+        <TabPane inertWhenInactive value="grant">
           <GrantPane token={token} />
         </TabPane>
-        <TabPane value="links">
+        <TabPane inertWhenInactive value="links">
           <LinksPane token={token} links={links} asked={linksAsked} />
         </TabPane>
-        <TabPane value="badge-dictionary">{dictionaryAsked && <BadgeDictionaryPane token={token} />}</TabPane>
+        <TabPane inertWhenInactive value="badge-dictionary">
+          {dictionaryAsked && <BadgeDictionaryPane token={token} />}
+        </TabPane>
       </TabPanes>
     </div>
   );
@@ -151,7 +153,7 @@ function GrantPane({ token }: { token: string }) {
 
   return (
     <div className="space-y-6">
-      <AdminForm onSubmit={submit} aria-label="授予徽章">
+      <AdminForm panel onSubmit={submit} aria-label="授予徽章">
         <FormGrid>
           <Input
             label="徽章名称"
@@ -480,8 +482,8 @@ function LinksPane({
 
   return (
     <div className="space-y-6">
-      <AdminNote>领取链接仅在生成时显示一次，遗失后需重新生成，原链接随即失效。</AdminNote>
-      <AdminForm onSubmit={create} aria-label="生成领取链接">
+      <AdminForm panel onSubmit={create} aria-label="生成领取链接">
+        <AdminNote>领取链接仅在生成时显示一次，遗失后需重新生成，原链接随即失效。</AdminNote>
         <FormGrid>
           <Input
             label="徽章名称"

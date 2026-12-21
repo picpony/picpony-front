@@ -71,6 +71,7 @@ function RelayStats({ token }: { token: string }) {
   return (
     <div className="space-y-6">
       <AdminForm
+        panel
         aria-label="筛选中转统计"
         onSubmit={() => {
           try {
@@ -203,10 +204,11 @@ function RelayErrors({ token }: { token: string }) {
   if (read.data && !read.isPrevious && !read.isLoading && !read.error && args.page > read.data.totalPages)
     setArgs({ ...args, page: read.data.totalPages });
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <Select
           size="sm"
+          shape="pill"
           aria-label="日志日期"
           value={args.date}
           options={[
@@ -286,7 +288,7 @@ function RelayTab({ token }: AdminPanelProps) {
   const [active, setActive] = useState('relay-config');
   const [visited, setVisited] = useState(new Set(['relay-config']));
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <SectionHeader section="relay" />
       <Tabs
         tabs={tabs}
@@ -299,12 +301,18 @@ function RelayTab({ token }: AdminPanelProps) {
         }}
       />
       <TabPanes value={active}>
-        <TabPane value="relay-config">
+        <TabPane inertWhenInactive value="relay-config">
           <RelayConfig token={token} />
         </TabPane>
-        <TabPane value="relay-stats">{visited.has('relay-stats') && <RelayStats token={token} />}</TabPane>
-        <TabPane value="relay-errors">{visited.has('relay-errors') && <RelayErrors token={token} />}</TabPane>
-        <TabPane value="relay-checks">{visited.has('relay-checks') && <ServiceChecks token={token} />}</TabPane>
+        <TabPane inertWhenInactive value="relay-stats">
+          {visited.has('relay-stats') && <RelayStats token={token} />}
+        </TabPane>
+        <TabPane inertWhenInactive value="relay-errors">
+          {visited.has('relay-errors') && <RelayErrors token={token} />}
+        </TabPane>
+        <TabPane inertWhenInactive value="relay-checks">
+          {visited.has('relay-checks') && <ServiceChecks token={token} />}
+        </TabPane>
       </TabPanes>
     </div>
   );

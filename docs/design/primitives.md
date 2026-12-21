@@ -187,6 +187,8 @@ Tabs own ARIA relationships, roving focus, keyboard navigation and selected-tab 
 
 A `rail` tab passes the outlined mark as `icon` and the filled one as `activeIcon`; the selected tab swaps to the filled form, the same rest/active pair navigation rows use. Where Material Icons draws the pair identically, omit `activeIcon` and let the selected container, the emphasized label and the ink carry the state.
 
+Use `groupLabel` on the first entry of a vertical rail group. Captions do not create new tab lists or keyboard stops.
+
 Account-only tabs are omitted from both Tabs and TabPanes when signed out; a public screen does not need a sign-in wall in each missing tab. A protected screen uses SignInRequired instead of opening login on arrival.
 
 Pane lifecycle, address writes and motion belong to [Transitions](../transitions.md#tab-state-and-history).
@@ -301,6 +303,8 @@ PresenceList snapshots focus before the removal commit on every tier.
 - PresenceBlock also accepts a fallback. Last-row removal, clear and undo must provide their landing in the relevant commit.
 
 DataTable owns its subgrid presence. It shares one column grid, switches to labelled pairs by container width, keeps departing rows in flow and holds an auto-track width until list replacement. Its named `table` query container (`.m3-table-container`) is declared only under `@supports (grid-template-columns: subgrid)`, so Chrome 109–116 stay in the labelled narrow card-row layout. Pass `listKey` from `usePagedRows` / `useShownListKey` so paging replaces rows rather than treating them as individual deletions, and pass `surface="dialog"` when hosted inside a modal.
+
+Keep bulk actions outside the table header: it is hidden in the labelled layout. In that layout, leading controls share a line with the primary value. After two or more detail fields the action group takes a separate trailing line.
 
 ## Tooltips and action feedback
 

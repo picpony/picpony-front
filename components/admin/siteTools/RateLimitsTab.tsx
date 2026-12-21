@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { MdEdit, MdLockOpen } from 'react-icons/md';
+import { MdEdit, MdExpandLess, MdLockOpen } from 'react-icons/md';
 import Button from '@/components/Button';
 import DataTable from '@/components/DataTable';
 import { Input } from '@/components/Input';
@@ -68,7 +68,12 @@ function RateLimitsTab({ token, role }: AdminPanelProps) {
   };
   return (
     <div className="space-y-6">
-      <SectionHeader section="rate-management" onRefresh={read.refresh} isLoading={read.refreshing} />
+      <SectionHeader
+        section="rate-management"
+        refreshLabel="刷新规则"
+        onRefresh={read.refresh}
+        isLoading={read.refreshing}
+      />
       <ReadState
         variant="table"
         title="频率规则加载失败"
@@ -104,8 +109,8 @@ function RateLimitsTab({ token, role }: AdminPanelProps) {
                           setEditing((current) => (current?.action === r.action && current.closing ? null : current))
                         }
                       >
-                        <div className="@container/form max-w-2xl space-y-4">
-                          <FormGrid>
+                        <div className="@container/form space-y-4">
+                          <FormGrid className="@2xl/form:grid-cols-3">
                             <Input
                               label="最多次数"
                               inputMode="numeric"
@@ -120,7 +125,7 @@ function RateLimitsTab({ token, role }: AdminPanelProps) {
                               readOnly={save.busy}
                               onChange={(e) => change(r.action, 'window', e.target.value)}
                             />
-                            <div className="min-w-0 @lg/form:col-span-2">
+                            <div className="min-w-0 @lg/form:col-span-2 @2xl/form:col-span-1">
                               <Select
                                 label="计数对象"
                                 value={r.key_type}
@@ -173,7 +178,9 @@ function RateLimitsTab({ token, role }: AdminPanelProps) {
                         return (
                           <IconButton
                             size="sm"
-                            icon={<MdEdit />}
+                            icon={open ? <MdExpandLess /> : <MdEdit />}
+                            selected={open}
+                            tooltip={open ? '收起编辑' : undefined}
                             aria-label={`编辑${r.label}规则`}
                             aria-controls={`rate-editor-${r.action}`}
                             aria-expanded={open}

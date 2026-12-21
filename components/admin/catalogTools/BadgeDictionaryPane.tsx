@@ -88,8 +88,8 @@ export default function BadgeDictionaryPane({ token }: { token: string }) {
   ];
   return (
     <div className="space-y-6">
-      <AdminNote>同名徽章共用一份简介，用户可在徽章墙查看。</AdminNote>
       <AdminForm
+        panel
         aria-label="徽章简介"
         onSubmit={() => {
           /* A blank name belongs on the field. Sent through the mutation it printed 操作未完成 for a
@@ -106,6 +106,7 @@ export default function BadgeDictionaryPane({ token }: { token: string }) {
           );
         }}
       >
+        <AdminNote>同名徽章共用一份简介，用户可在徽章墙查看。</AdminNote>
         {read.data?.names.length ? (
           <Field error={nameError || undefined}>
             <Select

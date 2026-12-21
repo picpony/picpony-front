@@ -120,7 +120,7 @@ export default function PoniesTab({ token }: AdminPanelProps) {
       );
   }
   return (
-    <div className="@container space-y-6">
+    <div className="@container space-y-4">
       <SectionHeader
         section="ponies"
         onRefresh={() => {
@@ -153,6 +153,7 @@ export default function PoniesTab({ token }: AdminPanelProps) {
       )}
       {config && (
         <AdminForm
+          panel
           aria-label="桌面小马设置"
           onSubmit={() =>
             confirmThen(

@@ -26,6 +26,8 @@ export interface TabItem<T extends string = string> {
    * second weight and the selected container has to carry the state alone.
    */
   activeIcon?: ReactNode;
+  /** Visual caption before the first tab of a vertical rail group; it is not a focus stop. */
+  groupLabel?: string;
   /** Count rendered as a pill after the label; 0 hides it. */
   badge?: number;
   /** What the count means, read out in place of the bare number. Defaults to `N 条未读`. */
@@ -55,7 +57,7 @@ interface TabsProps<T extends string = string> {
    * cheap, because both panes are already mounted.
    *
    * `manual` moves only the focus; Enter or Space selects. For a row whose panels each
-   * start a read when shown — the admin rail's fourteen sections — where arrowing from
+   * start a read when shown — the admin rail's sections — where arrowing from
    * the first to the last would load every panel on the way. WAI-ARIA's own guidance
    * for panels that are not instant.
    */
@@ -209,6 +211,31 @@ export default function Tabs<T extends string = string>({
       if (button.tabIndex !== stop) button.tabIndex = stop;
     }
   }, [containerRef, value, vertical, tabSet, variant]);
+
+  // A long pane can settle to a short one after selection. Keep the focused (or active)
+  // destination in view if the containing rail shrinks, without scrolling the page.
+  useLayoutEffect(() => {
+    const list = containerRef.current;
+    if (!list || !vertical) return;
+    const viewport = list.closest<HTMLElement>('.popover-scrollbar');
+    if (!viewport) return;
+    let height = viewport.clientHeight;
+    const resize = new ResizeObserver(() => {
+      const next = viewport.clientHeight;
+      if (next < height) {
+        const tab =
+          list.querySelector<HTMLElement>('[role="tab"]:focus') ??
+          list.querySelector<HTMLElement>('[aria-selected="true"]');
+        if (tab) {
+          const before = tab.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+          if (before >= 0 && before < height && before + tab.offsetHeight > next) revealTab(list, tab, false, true);
+        }
+      }
+      height = next;
+    });
+    resize.observe(viewport);
+    return () => resize.disconnect();
+  }, [containerRef, vertical]);
 
   /* Which edges hide tabs, as two attributes the `scroll-fade-x` mask reads. A pill row or a
      vertical rail never scrolls horizontally. */
@@ -498,7 +525,23 @@ export default function Tabs<T extends string = string>({
           className,
         )}
       >
-        {tabButtons}
+        {vertical
+          ? tabButtons.flatMap((button, index) => {
+              const caption = tabs[index].groupLabel;
+              return caption
+                ? [
+                    <span
+                      key={`group-${tabs[index].value}`}
+                      aria-hidden="true"
+                      className="px-4 pt-3 pb-1 text-label-m-emphasized text-primary-ink"
+                    >
+                      {caption}
+                    </span>,
+                    button,
+                  ]
+                : [button];
+            })
+          : tabButtons}
       </div>
     );
   }

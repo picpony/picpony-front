@@ -22,6 +22,12 @@ The shell’s `.page-column` provides 16 dp top and inline gutters and a 40 dp g
 
 The inbox track shares an 11 rem minimum with its loading indicator. The single-column contact list and its placeholder share 12 rem. These floors remain when a short result replaces the loader; the split contact rail scrolls independently.
 
+### Admin console
+
+At 56.5 rem of available column width, `/admin` uses a 13 rem sticky navigation rail and a 24 dp gap, leaving at least 42 rem for table columns. Keep the sticky rail out of intrinsic height sizing. It stretches into the space left above the footer on a short page, and scrolls within the viewport on a long one. Narrower columns use horizontal tabs and a grouped section picker when there are more than two destinations. Follow the [admin tab contract](../transitions.md#admin-panes-and-inline-editors).
+
+Keep the section title and refresh control together. Additional actions wrap as a single toolbar below 42 rem of workspace width. Separate filters and results by 16 dp and independent sections by 24 dp. `AdminForm panel` gives standalone settings and creation forms a low tonal surface; leave it off inside dialogs and row editors. Row editors use the table width with the same field grid; group short numeric fields with `FormGrid from="xs"`.
+
 ## Rows and responsive regions
 
 - A row reads label first, control last. Use `ToggleSwitch layout="row"` or `SettingsRow`.

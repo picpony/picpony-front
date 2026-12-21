@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { MdAdd } from 'react-icons/md';
+import { MdAdd, MdExpandLess } from 'react-icons/md';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import Chip from '@/components/Chip';
@@ -34,8 +34,8 @@ type BlockTagsGroup = Partial<Record<BlockFilterKey, BlockTag[]>>;
 
 /** Each rule's name, and what its tags do to a search. */
 const RULES: Record<BlockFilterKey, { name: string; role: string }> = {
-  safe: { name: '安全模式', role: '排除的标签' },
-  spoilers: { name: '剧透模式', role: '排除的标签' },
+  safe: { name: '完全安全', role: '排除的标签' },
+  spoilers: { name: '中等限制', role: '排除的标签' },
   banAnthro: { name: '屏蔽拟人', role: '排除的标签' },
   banDiscomfort: { name: '屏蔽不适内容', role: '排除的标签' },
   onlyPony: { name: '只看小马', role: '允许的物种（任一即可）' },
@@ -159,6 +159,7 @@ export default function BlockTagsTab({ token }: AdminPanelProps) {
     );
 
   const toggleAdding = (key: BlockFilterKey) => {
+    if (addMutation.isPending()) return;
     if (adding === key) {
       closeAdding(key);
       setDraft('');
@@ -176,7 +177,7 @@ export default function BlockTagsTab({ token }: AdminPanelProps) {
     <div className="space-y-6">
       <SectionHeader section="blocktags" onRefresh={read.refresh} isLoading={read.refreshing} />
       <AdminNote>
-        以下规则作用于全站所有用户的搜索结果：前四项中的标签会作为排除项加入搜索，「只看小马」中的标签是允许的物种范围，满足其中任一即可。
+        这些规则按用户选择的内容分级和筛选项生效。「完全安全」和「中等限制」分别排除各自列出的标签；「只看小马」则保留至少匹配一个所列标签的图片。
       </AdminNote>
       {read.error && !read.data ? (
         <ErrorRetry
@@ -194,7 +195,7 @@ export default function BlockTagsTab({ token }: AdminPanelProps) {
             const mounted = open || closing?.key === key;
             const collapseId = `block-tag-add-${key}`;
             return (
-              <Card key={key} variant="filled" className="space-y-3">
+              <Card key={key} variant="elevated" className="space-y-3">
                 <div>
                   <SectionHeading
                     as="h3"
@@ -205,12 +206,13 @@ export default function BlockTagsTab({ token }: AdminPanelProps) {
                         type="button"
                         variant="tonal"
                         size="xs"
-                        icon={<MdAdd />}
+                        icon={open ? <MdExpandLess /> : <MdAdd />}
                         aria-expanded={open}
+                        disabled={addMutation.busy}
                         aria-controls={collapseId}
                         onClick={() => toggleAdding(key)}
                       >
-                        添加标签
+                        {open ? '收起' : '添加标签'}
                       </Button>
                     }
                   >
@@ -274,8 +276,9 @@ export default function BlockTagsTab({ token }: AdminPanelProps) {
                         aria-label={`「${RULES[key].name}」的标签`}
                       >
                         {entries.map(({ item: tag, key: entryKey, leaving }) => (
-                          <li key={entryKey} data-presence-key={entryKey}>
+                          <li key={entryKey} data-presence-key={entryKey} className="min-w-0 max-w-full">
                             <Chip
+                              title={tag.tag_name}
                               colors={tagChipColors(tag.tag_name)}
                               disabled={leaving || removeMutation.pendingKeys.has(tag.id)}
                               onRemove={() => remove(key, tag)}

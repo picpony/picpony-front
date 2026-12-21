@@ -1,9 +1,12 @@
 'use client';
 
 import type { MouseEvent, ReactNode } from 'react';
+import { MdArrowForward, MdFeedback, MdReport, MdSettings, MdTranslate } from 'react-icons/md';
 import Card from '@/components/Card';
 import ProgressBar from '@/components/ProgressBar';
 import Skeleton from '@/components/Skeleton';
+import SectionHeading from '@/components/SectionHeading';
+import { ICON } from '@/lib/icons';
 import { SKIP, useResource } from '@/lib/resource';
 import { formatCount } from '@/lib/format';
 import SectionHeader from './SectionHeader';
@@ -11,14 +14,24 @@ import { useAdminQuery } from './queries';
 import { reportsQuery, siteStatusQuery } from './sharedQueries';
 import { dictionaryPage, tagFeedback } from './glossary/resources';
 import { translatedShare } from './glossary/model';
-import { adminHref, canAccess, type AdminPanelProps, type AdminTabId } from './registry';
+import { adminHref, adminTabsFor, canAccess, type AdminPanelProps, type AdminTabId } from './registry';
 
-/**
- * One of the overview's tiles: a figure and the section it comes from, the whole tile a link to
- * that section (`Card as="a"`) — its address is the section's own, so it opens in a new tab too,
- * and a plain press switches the section in place.
- */
+const SHORTCUTS: readonly AdminTabId[] = ['users', 'notifications', 'announcement', 'shop', 'statistics', 'routes'];
+
+/** Preserve native open-in-new-tab gestures while ordinary presses switch panes in place. */
+function sectionLink(tab: AdminTabId, openTab: AdminPanelProps['openTab']) {
+  return {
+    href: adminHref(tab),
+    onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+      event.preventDefault();
+      openTab(tab);
+    },
+  };
+}
+
 function Tile({
+  icon,
   tab,
   label,
   value,
@@ -27,6 +40,7 @@ function Tile({
   children,
 }: {
   tab: AdminTabId;
+  icon: ReactNode;
   label: string;
   /** `undefined` while the read is in flight. */
   value: ReactNode | undefined;
@@ -34,16 +48,17 @@ function Tile({
   openTab: (tab: AdminTabId) => void;
   children?: ReactNode;
 }) {
-  const open = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-    event.preventDefault();
-    openTab(tab);
-  };
   return (
-    <Card as="a" interactive variant="filled" href={adminHref(tab)} onClick={open} className="flex flex-col gap-1">
-      <span className="text-label-l text-on-surface-variant">{label}</span>
-      <div className="text-headline-s tabular-nums text-on-surface">
-        {value === undefined ? <Skeleton className="h-8 w-20" /> : value}
+    <Card as="a" interactive variant="elevated" {...sectionLink(tab, openTab)} className="flex min-w-0 flex-col gap-2">
+      <span className="flex items-center gap-2 text-label-l text-on-surface-variant">
+        <span className="shrink-0 text-primary-ink" aria-hidden="true">
+          {icon}
+        </span>
+        {label}
+        <MdArrowForward size={ICON.dense} className="ml-auto hidden shrink-0 @md:block" aria-hidden="true" />
+      </span>
+      <div className="text-headline-s-emphasized tabular-nums text-on-surface wrap-anywhere">
+        {value === undefined ? <Skeleton className="h-8 w-20 max-w-full" /> : value}
       </div>
       {children}
       <span className="mt-auto text-body-s tabular-nums text-on-surface-variant">{caption}</span>
@@ -83,16 +98,18 @@ export default function WelcomeTab({ token, role, openTab }: AdminPanelProps) {
   const pendingReports = reports.data?.filter((report) => report.status === 'pending').length;
   const stats = dictionary.data?.stats ?? null;
   const share = translatedShare(stats);
-  const failed = '加载失败';
+  const shortcuts = adminTabsFor(role).filter(({ id }) => SHORTCUTS.includes(id));
+  const failed = <span className="text-body-m text-error">加载失败</span>;
 
   return (
     <div className="@container space-y-6">
       <SectionHeader section="welcome" subtitle="待处理的事项与站点状态" />
-      <ul className="grid grid-cols-1 gap-3 @md:grid-cols-2" aria-label="待办事项">
+      <ul className="grid grid-cols-1 gap-3 @xs:grid-cols-2" aria-label="待办事项">
         {admin && (
           <li className="grid">
             <Tile
               tab="reports"
+              icon={<MdReport size={ICON.control} />}
               label="待处理的举报"
               value={reports.error ? failed : pendingReports === undefined ? undefined : formatCount(pendingReports)}
               caption="前往举报处理"
@@ -103,6 +120,7 @@ export default function WelcomeTab({ token, role, openTab }: AdminPanelProps) {
         <li className="grid">
           <Tile
             tab="glossary"
+            icon={<MdFeedback size={ICON.control} />}
             label="待处理的词库反馈"
             value={
               feedback.error && !feedback.data
@@ -118,6 +136,7 @@ export default function WelcomeTab({ token, role, openTab }: AdminPanelProps) {
         <li className="grid">
           <Tile
             tab="glossary"
+            icon={<MdTranslate size={ICON.control} />}
             label="词库翻译进度"
             value={
               dictionary.error && !dictionary.data
@@ -144,6 +163,7 @@ export default function WelcomeTab({ token, role, openTab }: AdminPanelProps) {
           <li className="grid">
             <Tile
               tab="other"
+              icon={<MdSettings size={ICON.control} />}
               label="维护模式"
               value={
                 status.error && !status.data
@@ -160,6 +180,36 @@ export default function WelcomeTab({ token, role, openTab }: AdminPanelProps) {
           </li>
         )}
       </ul>
+      {shortcuts.length > 0 && (
+        <section aria-labelledby="admin-shortcuts">
+          <SectionHeading as="h3" id="admin-shortcuts">
+            常用入口
+          </SectionHeading>
+          <div className="grid grid-cols-2 gap-3 @xl:grid-cols-3">
+            {shortcuts.map(({ id, icon, label }) => (
+              <Card
+                key={id}
+                as="a"
+                interactive
+                variant="outlined"
+                padding="sm"
+                {...sectionLink(id, openTab)}
+                className="flex min-h-14 min-w-0 items-center gap-3 text-label-l"
+              >
+                <span aria-hidden="true" className="shrink-0 text-primary-ink">
+                  {icon}
+                </span>
+                {label}
+                <MdArrowForward
+                  size={ICON.dense}
+                  aria-hidden="true"
+                  className="ml-auto hidden text-on-surface-variant @lg:block"
+                />
+              </Card>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { MdHistory } from 'react-icons/md';
 import Button from '@/components/Button';
 import InlineEditorPanel from '@/components/InlineEditorPanel';
 import SectionHeading from '@/components/SectionHeading';
-import { AdminForm, FormActions } from '../AdminForm';
+import { AdminForm, AdminNote, FormActions } from '../AdminForm';
 import TagFields, { WorkOrderNote } from './TagFields';
 import { tagFormOf, tagSavePayload, withSuggestion, type GlossaryTag, type TagForm, type TagSave } from './model';
 import type { Feedback } from './resources';
@@ -22,6 +22,7 @@ export default function TagEditor({
   tag,
   closing,
   saving,
+  deleting,
   workOrder,
   onSave,
   onCancel,
@@ -32,6 +33,7 @@ export default function TagEditor({
   tag: GlossaryTag;
   closing: boolean;
   saving: boolean;
+  deleting: boolean;
   workOrder: Feedback | null;
   onSave: (payload: TagSave) => void;
   onCancel: () => void;
@@ -39,8 +41,10 @@ export default function TagEditor({
   onDirtyChange: (dirty: boolean) => void;
   onHistory: () => void;
 }) {
-  const [form, setForm] = useState<TagForm>(() => tagFormOf(tag));
-  const initial = tagFormOf(tag);
+  const [original] = useState(tag);
+  const stale = original.revision !== tag.revision;
+  const [form, setForm] = useState<TagForm>(() => tagFormOf(original));
+  const initial = tagFormOf(original);
   const dirty = (Object.keys(initial) as (keyof TagForm)[]).some((key) =>
     key === 'flags' ? initial.flags?.restricted !== form.flags?.restricted : initial[key] !== form[key],
   );
@@ -49,8 +53,8 @@ export default function TagEditor({
   }, [dirty, onDirtyChange]);
 
   const submit = () => {
-    if (saving) return;
-    onSave(tagSavePayload(form, tag));
+    if (saving || deleting || stale) return;
+    onSave(tagSavePayload(form, original));
   };
 
   return (
@@ -62,17 +66,21 @@ export default function TagEditor({
       onEscape={saving ? undefined : onCancel}
     >
       {/* The panel is the named region (编辑标签 …); the form inside it is not a second one (G4-031). */}
-      <AdminForm onSubmit={submit}>
+      <AdminForm onSubmit={submit} className="max-w-none">
         <SectionHeading
           as="h3"
+          aside={dirty ? '未保存' : undefined}
           actions={
             <Button type="button" variant="text" size="xs" icon={<MdHistory />} onClick={onHistory}>
               查看编辑历史
             </Button>
           }
         >
-          {tag.en}
+          <span className="min-w-0 select-text font-mono wrap-anywhere">{tag.en}</span>
         </SectionHeading>
+        {stale && !saving && !closing && (
+          <AdminNote tone="warning">标签已更新。请保留需要的改动，收起后重新编辑。</AdminNote>
+        )}
         {workOrder && (
           <WorkOrderNote
             workOrder={workOrder}
@@ -88,7 +96,7 @@ export default function TagEditor({
           prefix={`glossary-${tag.id}`}
           form={form}
           errors={{}}
-          busy={saving}
+          busy={saving || deleting}
           creating={false}
           onChange={(next) => setForm((previous) => ({ ...previous, ...next }))}
         />
@@ -96,7 +104,7 @@ export default function TagEditor({
           <Button type="button" variant="text" onClick={onCancel} disabled={saving}>
             取消
           </Button>
-          <Button type="submit" variant="filled" loading={saving}>
+          <Button type="submit" variant="filled" disabled={stale || deleting} loading={saving}>
             保存
           </Button>
         </FormActions>

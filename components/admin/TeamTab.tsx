@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { MdDeleteOutline, MdEdit } from 'react-icons/md';
+import { useEffect, useRef, useState } from 'react';
+import { MdDeleteOutline, MdEdit, MdExpandLess } from 'react-icons/md';
 import Avatar from '@/components/Avatar';
 import Button from '@/components/Button';
 import DataTable, { type Column } from '@/components/DataTable';
 import IconButton from '@/components/IconButton';
-import InlineEditorPanel, { captureInlineEditorLayout } from '@/components/InlineEditorPanel';
+import InlineEditorPanel from '@/components/InlineEditorPanel';
+import { useRowEditor } from './useRowEditor';
 import { Input } from '@/components/Input';
 import SectionHeading from '@/components/SectionHeading';
 import Select from '@/components/Select';
@@ -16,6 +17,7 @@ import { teamMembers, userProfile } from '@/lib/resources';
 import { apiErrorMessage, isNotFound } from '@/lib/api/errors';
 import * as adminApi from '@/lib/api/admin';
 import SectionHeader from './SectionHeader';
+import RecordListHeader from './RecordListHeader';
 import { AdminForm, AdminNote, FormActions, FormGrid } from './AdminForm';
 import { AdminListAnchor, AdminPager, usePagedRows } from './paging';
 import { defineAdminQuery, useAdminQuery, tableError } from './queries';
@@ -65,14 +67,17 @@ export default function TeamTab({ token }: AdminPanelProps) {
   const addMutation = useAdminMutation(token);
   const saveMutation = useAdminMutation(token);
   const deleteMutation = useAdminMutation(token);
-  const { confirm, confirmThen, confirmDialog } = useConfirm();
-  const [editing, setEditing] = useState<{ id: number; closing: boolean } | null>(null);
+  const { confirmThen, confirmDialog } = useConfirm();
+  const { editing, setEditing, setDirty, openEditor, closeEditor, guard } = useRowEditor(
+    confirmThen,
+    saveMutation.isPending,
+    (id) => {
+      const member = members.find((row) => row.id === id);
+      return member ? `成员「${member.name}」` : '该成员';
+    },
+  );
   /* A fresh add form after each add: the session is its key. */
   const [addSession, setAddSession] = useState(0);
-  const dirtyRef = useRef(false);
-  const setDirty = useCallback((dirty: boolean) => {
-    dirtyRef.current = dirty;
-  }, []);
 
   const committed = () => {
     read.refresh();
@@ -125,27 +130,6 @@ export default function TeamTab({ token }: AdminPanelProps) {
       { tone: 'danger' },
     );
 
-  const openEditor = async (member: TeamMemberRow, trigger: HTMLElement) => {
-    if (editing && saveMutation.isPending(editing.id)) return;
-    if (editing && editing.id !== member.id && !editing.closing && dirtyRef.current) {
-      const current = members.find((row) => row.id === editing.id);
-      const discard = await confirm({
-        title: '确认放弃修改',
-        message: `确定要放弃对成员「${current?.name ?? ''}」的修改吗？`,
-        tone: 'filled',
-      });
-      if (!discard) return;
-    }
-    captureInlineEditorLayout(trigger);
-    dirtyRef.current = false;
-    setEditing({ id: member.id, closing: false });
-  };
-
-  const closeEditor = () => {
-    if (!editing || saveMutation.isPending(editing.id)) return;
-    setEditing({ ...editing, closing: true });
-  };
-
   const columns: Column<TeamMemberRow>[] = [
     {
       key: 'member',
@@ -194,14 +178,16 @@ export default function TeamTab({ token }: AdminPanelProps) {
           <>
             <IconButton
               size="sm"
-              icon={<MdEdit />}
+              icon={open ? <MdExpandLess /> : <MdEdit />}
+              selected={open}
+              tooltip={open ? '收起编辑' : undefined}
               aria-label={`编辑成员 ${member.name}`}
               aria-expanded={open}
               aria-controls={teamEditorId(member.id)}
               disabled={busy && !open}
               onClick={(event) => {
                 if (open) closeEditor();
-                else void openEditor(member, event.currentTarget);
+                else openEditor(member, event.currentTarget);
               }}
             />
             <IconButton
@@ -244,21 +230,18 @@ export default function TeamTab({ token }: AdminPanelProps) {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <SectionHeader section="team" onRefresh={read.refresh} isLoading={read.refreshing} />
-      <div className="space-y-4">
-        <TeamMemberForm
-          key={addSession}
-          heading="添加团队成员"
-          submitLabel="添加成员"
-          busy={addMutation.busy}
-          onSubmit={add}
-        />
-      </div>
       <section aria-labelledby="admin-team-members-heading" className="space-y-4">
-        <SectionHeading as="h3" id="admin-team-members-heading">
-          成员列表
-        </SectionHeading>
+        <RecordListHeader id="admin-team-members-heading" title="成员列表" addLabel="添加团队成员">
+          <TeamMemberForm
+            key={addSession}
+            heading="添加团队成员"
+            submitLabel="添加成员"
+            busy={addMutation.busy}
+            onSubmit={add}
+          />
+        </RecordListHeader>
         <AdminNote>小编团队自动同步词库贡献榜前 16 名；姓名、头衔、关联用户与备用头像支持手动编辑。</AdminNote>
         <AdminListAnchor>
           <DataTable<TeamMemberRow>
@@ -275,6 +258,8 @@ export default function TeamTab({ token }: AdminPanelProps) {
           <AdminPager
             page={paged.page}
             totalPages={paged.totalPages}
+            disabled={saveMutation.busy}
+            guardPageChange={guard}
             onPageChange={(page) => {
               setEditing(null);
               paged.setPage(page);
@@ -400,7 +385,12 @@ function TeamMemberForm({
   return (
     /* Above the list this form is the region, named by its heading; under a row the editor's panel
        is (`InlineEditorPanel`'s label), so the form inside it is not a second landmark (G4-031). */
-    <AdminForm onSubmit={submit} aria-labelledby={member ? undefined : `${prefix}-heading`}>
+    <AdminForm
+      panel={!member}
+      className={member ? 'max-w-none' : undefined}
+      onSubmit={submit}
+      aria-labelledby={member ? undefined : `${prefix}-heading`}
+    >
       {heading && (
         <SectionHeading as="h3" id={`${prefix}-heading`}>
           {heading}
@@ -468,7 +458,6 @@ function TeamMemberForm({
         <Input
           id={`${prefix}-order`}
           label="排序号"
-          inputMode="numeric"
           autoComplete="off"
           value={values.order}
           readOnly={busy}

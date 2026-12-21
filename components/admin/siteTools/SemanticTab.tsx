@@ -176,6 +176,7 @@ function Feedback({ token, state }: { token: string; state: ReturnType<typeof us
       >
         <Select
           size="sm"
+          shape="pill"
           aria-label="反馈状态"
           value={filter.status}
           options={[
@@ -269,6 +270,7 @@ function SemanticTab({ token }: AdminPanelProps) {
     <div className="space-y-6">
       <SectionHeader
         section="semantic"
+        refreshLabel="刷新设置"
         onRefresh={() => {
           read.refresh();
           feedbackQuery.invalidate();

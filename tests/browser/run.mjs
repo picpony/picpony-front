@@ -23,6 +23,7 @@ const json = (value) => ({ body: JSON.stringify(value), contentType: 'applicatio
 /** Map of CLI selector flags to repository-relative Python suite / probe entry points. */
 export const SUITES = new Map([
   ['--routes', 'tests/browser/routes.py'],
+  ['--admin-editors', 'tests/browser/adminEditors.py'],
   ['--favorites', 'tests/browser/favorites.py'],
   ['--auth-loading', 'tests/browser/authLoading.py'],
   ['--profile-gallery', 'tests/browser/profileGallery.py'],

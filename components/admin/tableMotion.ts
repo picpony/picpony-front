@@ -55,7 +55,11 @@ export function startMove(el: HTMLElement, keyframes: Keyframe[], timing: Keyfra
   const forget = () => {
     if (moves.get(el) === animation) moves.delete(el);
   };
-  animation.finished.then(forget, forget);
+  /* A closing editor holds the final transform until its unmount replaces the displacement.
+     A row can finish before the clip, even with identical timing. Keep its handle so dropMove
+     (or a replacement move) can actually cancel the fill in the removal commit. */
+  const holdsEnd = timing.fill === 'forwards' || timing.fill === 'both';
+  animation.finished.then(holdsEnd ? undefined : forget, forget);
   return animation;
 }
 

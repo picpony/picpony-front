@@ -15,11 +15,13 @@ export default function RefreshButton({ onClick, label = '刷新列表', loading
        swaps the icon for a real `Spinner` and blocks interaction, which is
        what every other busy button in the console does.
 
+       Reserve the outer 4dp of the 48dp touch target when the label folds away.
        Hover rotates the glyph only with standard control feedback. */
     <Button
       type="button"
-      variant="accent"
-      className="group"
+      variant="surface"
+      responsiveLabel
+      className="group max-sm:pointer-coarse:mr-1"
       onClick={onClick}
       loading={loading}
       icon={

@@ -17,7 +17,7 @@ import { mascotPayload, mascotProblems, tipCount, type Mascot } from '@/lib/admi
 import { mascotConfig } from '@/lib/mascot/queries';
 import type { AdminPanelProps } from '../registry';
 import SectionHeader from '../SectionHeader';
-import { AdminForm, AdminNote } from '../AdminForm';
+import { AdminForm } from '../AdminForm';
 import { defineAdminQuery, useAdminQuery, tableError } from '../queries';
 import { AdminListAnchor, AdminPager, usePagedRows } from '../paging';
 import { useCatalogMutation } from './useCatalogMutation';
@@ -131,7 +131,7 @@ export default function MascotsTab({ token }: AdminPanelProps) {
     },
   ];
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <SectionHeader
         section="mascots"
         onRefresh={read.refresh}
@@ -142,7 +142,6 @@ export default function MascotsTab({ token }: AdminPanelProps) {
           </Button>
         }
       />
-      <AdminNote>全局关闭后，全站将不再展示吉祥物。</AdminNote>
       {read.loading && !read.data && (
         <div className="flex h-8 items-center justify-between gap-4" aria-hidden="true">
           <Skeleton className="h-5 w-28" />
@@ -153,6 +152,7 @@ export default function MascotsTab({ token }: AdminPanelProps) {
         <ToggleSwitch
           layout="row"
           label="全局展示吉祥物"
+          description="关闭后，全站将不再展示吉祥物"
           checked={read.data.enabled}
           disabled={globalMutation.busy || globalMutation.uncertain}
           onChange={(enabled) =>

@@ -34,6 +34,17 @@ export default function TagFields({
   creating: boolean;
   onChange: (next: Partial<TagForm>) => void;
 }) {
+  const translation = (
+    <Input
+      id={`${prefix}-cn`}
+      label="中文翻译"
+      value={form.translations}
+      readOnly={busy}
+      placeholder="例如：紫悦，暮光闪闪，ts"
+      helper="第一个是主译名，其余为别名，用逗号分隔"
+      onChange={(event) => onChange({ translations: event.target.value })}
+    />
+  );
   return (
     <>
       <FormGrid>
@@ -49,14 +60,7 @@ export default function TagFields({
             }
           />
         ) : (
-          <Input
-            id={`${prefix}-en`}
-            label="英文标签"
-            value={form.en}
-            readOnly
-            className="font-mono"
-            helper="英文标签不可修改"
-          />
+          translation
         )}
         <Select
           label="分类"
@@ -66,15 +70,7 @@ export default function TagFields({
           onChange={(category) => onChange({ category })}
         />
       </FormGrid>
-      <Input
-        id={`${prefix}-cn`}
-        label="中文翻译"
-        value={form.translations}
-        readOnly={busy}
-        placeholder="例如：紫悦，暮光闪闪，ts"
-        helper="第一个是主译名，其余为别名，用逗号分隔"
-        onChange={(event) => onChange({ translations: event.target.value })}
-      />
+      {creating && translation}
       {/* Markdown, rendered by `MarkdownRenderer` wherever the entry is read. */}
       <div>
         <p className="mb-2 text-body-m text-on-surface">标签简介</p>

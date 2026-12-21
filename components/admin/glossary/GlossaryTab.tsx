@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   MdAdd,
   MdArrowDropDown,
@@ -8,6 +8,7 @@ import {
   MdContentCopy,
   MdDeleteOutline,
   MdEdit,
+  MdExpandLess,
   MdFeedback,
   MdFileDownload,
   MdFileUpload,
@@ -23,7 +24,7 @@ import DataTable, { type Column } from '@/components/DataTable';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
 import IconButton from '@/components/IconButton';
-import { captureInlineEditorLayout } from '@/components/InlineEditorPanel';
+import { useRowEditor } from '../useRowEditor';
 import Menu from '@/components/Menu';
 import Pagination from '@/components/Pagination';
 import ProgressBar from '@/components/ProgressBar';
@@ -98,8 +99,8 @@ function storedPageSize(): number {
   }
 }
 
-function without(set: ReadonlySet<number>, ids: Iterable<number>): Set<number> {
-  const next = new Set(set);
+function without(selection: ReadonlyMap<number, string>, ids: Iterable<number>) {
+  const next = new Map(selection);
   for (const id of ids) next.delete(id);
   return next;
 }
@@ -113,7 +114,7 @@ function without(set: ReadonlySet<number>, ids: Iterable<number>): Set<number> {
  * batch jobs are each one request a page. The toolbar is three groups — filters, the selection's
  * one action, and a 工具 menu — where it was seven controls in one wrapping row (R9-036).
  */
-export default function GlossaryTab({ token }: AdminPanelProps) {
+export default function GlossaryTab({ token, active }: AdminPanelProps) {
   // ---- What is shown ----
   const [search, setSearch] = useState('');
   const keyword = useSettled(search.trim(), search.trim() ? 400 : 0);
@@ -141,6 +142,8 @@ export default function GlossaryTab({ token }: AdminPanelProps) {
   const read = duplicates ? dupes : list;
   const duplicatePage = usePagedRows(dupes.data ?? EMPTY, token, perPage);
   const rows = (duplicates ? duplicatePage.rows : list.data?.tags) ?? EMPTY;
+  /* A retained page can be read, but it is not the page named by the current controls. */
+  const stalePage = !duplicates && (list.isPrevious || keyword !== search.trim());
   const pageKey = useShownListKey(
     `${scope}
 ${currentPage}`,
@@ -152,6 +155,10 @@ ${duplicatePage.listKey}`
     : pageKey;
   const total = duplicates ? duplicatePage.total : (list.data?.total ?? 0);
   const totalPages = duplicates ? 1 : Math.max(1, Math.ceil(total / perPage));
+  // Only a settled response may move us off a page emptied by an edit or deletion.
+  if (!duplicates && list.data && !list.isPrevious && !list.isLoading && !list.error && currentPage > totalPages) {
+    setPage({ page: totalPages, scope });
+  }
 
   /* The last statistics the list carried, kept while 查重 shows a list without them. */
   const [stats, setStats] = useState<DictionaryStats | null>(null);
@@ -159,14 +166,8 @@ ${duplicatePage.listKey}`
   const share = translatedShare(stats);
 
   // ---- Selection, editing, dialogs ----
-  const [selected, setSelected] = useState<Set<number>>(() => new Set());
-  /** Every selected row's English tag as it was seen, for the delete confirmation (review P6-O7). */
-  const selectedNames = useRef(new Map<number, string>());
-  const [editing, setEditing] = useState<{ id: number; closing: boolean } | null>(null);
-  const dirtyRef = useRef(false);
-  const setDirty = useCallback((dirty: boolean) => {
-    dirtyRef.current = dirty;
-  }, []);
+  // Keep the names used in cross-page delete confirmations only while their IDs are selected.
+  const [selected, setSelected] = useState(() => new Map<number, string>());
   const refreshAfterClose = useRef(false);
   const [create, setCreate] = useState<{
     open: boolean;
@@ -190,7 +191,25 @@ ${duplicatePage.listKey}`
   const saveMutation = useAdminMutation(token);
   const deleteMutation = useAdminMutation(token);
   const bulkMutation = useAdminMutation(token);
-  const { confirm, confirmThen, confirmDialog } = useConfirm();
+  const deletingBatch = bulkMutation.pendingKeys.has('delete');
+  const isDeleting = (id: number) => deleteMutation.pendingKeys.has(id) || (deletingBatch && selected.has(id));
+  const { confirmThen, confirmDialog } = useConfirm();
+  const { editing, setEditing, setDirty, openEditor, closeEditor, guard } = useRowEditor(
+    confirmThen,
+    saveMutation.isPending,
+    (id) => {
+      const tag = rows.find((row) => row.id === id);
+      return tag ? `标签「${tag.en}」` : '该标签';
+    },
+  );
+
+  /* Replacing the result set unmounts its editor just like opening another row. */
+  const changeFilter = (apply: () => void) => {
+    guard(() => {
+      setEditing(null);
+      apply();
+    });
+  };
 
   const refreshLists = () => {
     dictionaryPage.invalidate();
@@ -202,7 +221,7 @@ ${duplicatePage.listKey}`
     setCreate((current) => ({ open: true, prefill, session: current.session + 1 }));
   };
 
-  if (pendingTag && !duplicates && keyword.toLowerCase() === pendingTag && list.data && !list.isPrevious) {
+  if (active && pendingTag && !duplicates && keyword.toLowerCase() === pendingTag && list.data && !list.isPrevious) {
     const match = list.data.tags.find((tag) => tag.en.toLowerCase() === pendingTag);
     setPendingTag(null);
     if (match) setEditing({ id: match.id, closing: false });
@@ -296,6 +315,13 @@ ${duplicatePage.listKey}`
     );
   };
 
+  const afterDelete = (ids: number[]) => {
+    tagEntry.invalidate();
+    setSelected((previous) => without(previous, ids));
+    setEditing((current) => (current && ids.includes(current.id) ? null : current));
+    refreshLists();
+  };
+
   const remove = (tag: GlossaryTag) =>
     confirmThen(
       '确认删除标签',
@@ -307,24 +333,20 @@ ${duplicatePage.listKey}`
           '删除失败',
           {
             key: tag.id,
-            onCommitted: () => {
-              tagEntry.invalidate();
-              setSelected((previous) => without(previous, [tag.id]));
-              setEditing((current) => (current?.id === tag.id ? null : current));
-              refreshLists();
-            },
+            onCommitted: () => afterDelete([tag.id]),
           },
         ),
       { tone: 'danger' },
     );
 
   const removeSelected = () => {
-    const ids = [...selected];
-    if (ids.length === 0 || bulkMutation.isPending('delete')) return;
+    if (!selected.size || stalePage || bulkMutation.isPending('delete')) return;
+    const ids = [...selected.keys()];
+    if (ids.some((id) => saveMutation.isPending(id) || deleteMutation.isPending(id))) return;
     /* The selection survives paging and filtering, so the confirmation names what it deletes
        (review P6-O7) — the count alone hid entries on pages no longer in view. */
     const shownIds = new Set(rows.map((row) => row.id));
-    const names = ids.map((id) => selectedNames.current.get(id) ?? `#${id}`);
+    const names = [...selected.values()];
     const listed = names.slice(0, 12).join('、') + (names.length > 12 ? ` 等 ${names.length} 个` : '');
     const offscreen = ids.filter((id) => !shownIds.has(id)).length;
     const note = offscreen > 0 ? `其中 ${offscreen} 个不在当前页。` : '';
@@ -338,11 +360,7 @@ ${duplicatePage.listKey}`
           '批量删除失败',
           {
             key: 'delete',
-            onCommitted: () => {
-              tagEntry.invalidate();
-              setSelected((previous) => without(previous, ids));
-              refreshLists();
-            },
+            onCommitted: () => afterDelete(ids),
           },
         ),
       { tone: 'danger' },
@@ -398,6 +416,7 @@ ${duplicatePage.listKey}`
   };
 
   const exportPage = () => {
+    if (stalePage) return;
     if (rows.length === 0) {
       showToast('当前页没有可导出的标签', 'info');
       return;
@@ -427,31 +446,12 @@ ${duplicatePage.listKey}`
     setDuplicates(false);
     setUntranslated(false);
     setCategory('all');
+    setPage({ page: 1, scope: '' });
     setSearch(tag);
     setPendingTag(tag.toLowerCase());
   };
 
   // ---- The editor under a row ----
-  const openEditor = async (tag: GlossaryTag, trigger: HTMLElement) => {
-    if (editing && saveMutation.isPending(editing.id)) return;
-    if (editing && editing.id !== tag.id && !editing.closing && dirtyRef.current) {
-      const current = rows.find((row) => row.id === editing.id);
-      const discard = await confirm({
-        title: '确认放弃修改',
-        message: `确定要放弃对标签「${current?.en ?? ''}」的修改吗？`,
-        tone: 'filled',
-      });
-      if (!discard) return;
-    }
-    captureInlineEditorLayout(trigger);
-    dirtyRef.current = false;
-    setEditing({ id: tag.id, closing: false });
-  };
-
-  const closeEditor = () => {
-    if (!editing || saveMutation.isPending(editing.id)) return;
-    setEditing({ ...editing, closing: true });
-  };
 
   const finishClose = (id: number) => {
     setEditing((current) => (current?.id === id && current.closing ? null : current));
@@ -470,6 +470,7 @@ ${duplicatePage.listKey}`
         tag={current}
         closing={editing.closing}
         saving={saveMutation.pendingKeys.has(tag.id)}
+        deleting={isDeleting(tag.id)}
         workOrder={workOrder && sameTag(workOrder.tag, current.en) ? workOrder : null}
         onSave={(payload) => saveEdit(current, payload)}
         onCancel={closeEditor}
@@ -488,31 +489,16 @@ ${duplicatePage.listKey}`
     {
       key: 'select',
       leading: true,
-      header: (
-        <Checkbox
-          checked={allSelected}
-          disabled={pageIds.length === 0}
-          onChange={() => {
-            rows.forEach((row) => selectedNames.current.set(row.id, row.en));
-            setSelected((previous) => {
-              if (allSelected) return without(previous, pageIds);
-              const next = new Set(previous);
-              pageIds.forEach((id) => next.add(id));
-              return next;
-            });
-          }}
-          aria-label="全选本页标签"
-        />
-      ),
+      header: '选择',
       render: (tag) => (
         <Checkbox
           checked={selected.has(tag.id)}
+          disabled={stalePage || deletingBatch}
           onChange={() => {
-            selectedNames.current.set(tag.id, tag.en);
             setSelected((previous) => {
-              const next = new Set(previous);
+              const next = new Map(previous);
               if (next.has(tag.id)) next.delete(tag.id);
-              else next.add(tag.id);
+              else next.set(tag.id, tag.en);
               return next;
             });
           }}
@@ -543,8 +529,9 @@ ${duplicatePage.listKey}`
       key: 'en',
       header: '英文标签',
       width: 'minmax(0, 1.8fr)',
+      className: 'flex items-start @2xl/table:block',
       render: (tag) => (
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <Badge colors={tagCategoryChip(tag.category)}>{tag.category || 'general'}</Badge>
           <a
             href={`/search?q=${encodeURIComponent(tag.en)}`}
@@ -564,6 +551,7 @@ ${duplicatePage.listKey}`
       key: 'description',
       header: '标签简介',
       width: 'minmax(0, 1.5fr)',
+      className: 'flex basis-full items-start @2xl/table:block',
       render: (tag) =>
         tag.description ? (
           <span className="line-clamp-2 text-on-surface-variant" title={tag.description}>
@@ -583,14 +571,16 @@ ${duplicatePage.listKey}`
           <>
             <IconButton
               size="sm"
-              icon={<MdEdit />}
+              icon={open ? <MdExpandLess /> : <MdEdit />}
+              selected={open}
+              tooltip={open ? '收起编辑' : undefined}
               aria-label={`编辑标签 ${tag.en}`}
               aria-expanded={open}
               aria-controls={tagEditorId(tag.id)}
-              disabled={deleteMutation.pendingKeys.has(tag.id)}
+              disabled={stalePage || isDeleting(tag.id)}
               onClick={(event) => {
                 if (open) closeEditor();
-                else void openEditor(tag, event.currentTarget);
+                else openEditor(tag, event.currentTarget);
               }}
             />
             <IconButton
@@ -599,7 +589,7 @@ ${duplicatePage.listKey}`
               icon={<MdDeleteOutline />}
               aria-label={`删除标签 ${tag.en}`}
               loading={deleteMutation.pendingKeys.has(tag.id)}
-              disabled={saveMutation.pendingKeys.has(tag.id)}
+              disabled={stalePage || isDeleting(tag.id) || saveMutation.pendingKeys.has(tag.id)}
               onClick={() => remove(tag)}
             />
           </>
@@ -612,7 +602,7 @@ ${duplicatePage.listKey}`
   const turnFailed = !duplicates && list.isPrevious && Boolean(list.error);
 
   return (
-    <div className="@container/glossary space-y-6">
+    <div className="@container/glossary space-y-4">
       <SectionHeader
         section="glossary"
         subtitle={
@@ -630,13 +620,19 @@ ${duplicatePage.listKey}`
         isLoading={read.isLoading && read.data !== undefined}
         actions={
           <>
-            <Button type="button" variant="tonal" icon={<MdFeedback />} onClick={() => setFeedbackOpen(true)}>
+            <Button
+              type="button"
+              variant="surface"
+              responsiveLabel
+              icon={<MdFeedback />}
+              onClick={() => setFeedbackOpen(true)}
+            >
               用户反馈
             </Button>
             <Button
               ref={toolsRef}
               type="button"
-              variant="tonal"
+              variant="surface"
               trailingIcon={<MdArrowDropDown />}
               aria-haspopup="menu"
               aria-expanded={toolsOpen}
@@ -654,37 +650,40 @@ ${duplicatePage.listKey}`
         open={toolsOpen}
         onClose={() => setToolsOpen(false)}
         anchorRef={toolsRef}
-        items={TOOLS}
+        items={stalePage ? TOOLS.map((tool) => ({ ...tool, disabled: tool.value === 'export' })) : TOOLS}
         onSelect={runTool}
         aria-label="词库工具"
       />
 
       <div className="space-y-3">
-        <div className="flex flex-col gap-3 @lg/glossary:flex-row @lg/glossary:items-center">
-          <div className="min-w-0 @lg/glossary:flex-1">
+        <div className="flex flex-col gap-3 @xl/glossary:flex-row @xl/glossary:items-center">
+          <div className="min-w-0 @xl/glossary:flex-1">
             <SearchInput
               value={search}
-              onChange={setSearch}
+              disabled={duplicates || saveMutation.busy}
+              onChange={(value) => changeFilter(() => setSearch(value))}
               placeholder="搜索英文标签或中文翻译…"
               aria-label="搜索标签"
             />
           </div>
-          <div className="grid grid-cols-2 gap-3 @lg/glossary:flex @lg/glossary:shrink-0 @lg/glossary:items-center">
+          <div className="grid grid-cols-[1.25fr_1fr] gap-3 @xs/glossary:grid-cols-2 @xl/glossary:flex @xl/glossary:shrink-0 @xl/glossary:items-center">
             <Select
               size="sm"
+              shape="pill"
               value={sort}
               options={SORTS}
-              disabled={duplicates}
+              disabled={duplicates || saveMutation.busy}
               aria-label="排序方式"
-              onChange={setSort}
+              onChange={(value) => changeFilter(() => setSort(value))}
             />
             <Select
               size="sm"
+              shape="pill"
               value={category}
               options={CATEGORY_FILTERS}
-              disabled={duplicates}
+              disabled={duplicates || saveMutation.busy}
               aria-label="分类筛选"
-              onChange={setCategory}
+              onChange={(value) => changeFilter(() => setCategory(value))}
             />
           </div>
         </div>
@@ -692,52 +691,76 @@ ${duplicatePage.listKey}`
           <Chip
             variant="filter"
             selected={untranslated}
-            disabled={duplicates}
+            disabled={duplicates || saveMutation.busy}
             icon={<MdTranslate />}
-            onClick={() => setUntranslated((value) => !value)}
+            onClick={() => changeFilter(() => setUntranslated((value) => !value))}
           >
             只看未翻译
           </Chip>
           <Chip
             variant="filter"
             selected={duplicates}
+            disabled={saveMutation.busy || deletingBatch}
             icon={<MdContentCopy />}
-            onClick={() => {
-              setDuplicates((value) => !value);
-              setSelected(new Set());
-              setEditing(null);
-            }}
+            onClick={() =>
+              changeFilter(() => {
+                setDuplicates((value) => !value);
+                setSelected(new Map());
+              })
+            }
           >
             查重模式
           </Chip>
-          {selected.size > 0 && (
-            <div className="ml-auto flex flex-wrap items-center gap-2">
-              <span className="text-body-m tabular-nums text-on-surface-variant">{`已选择 ${selected.size} 个`}</span>
-              <Button type="button" variant="text" size="xs" onClick={() => setSelected(new Set())}>
-                取消选择
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                size="xs"
-                icon={<MdDeleteOutline />}
-                loading={bulkMutation.pendingKeys.has('delete')}
-                onClick={removeSelected}
-              >
-                {`批量删除（${selected.size}）`}
-              </Button>
-            </div>
-          )}
+          <div className="ml-auto flex items-center">
+            <Checkbox
+              checked={allSelected}
+              disabled={stalePage || deletingBatch || pageIds.length === 0}
+              onChange={() => {
+                setSelected((previous) => {
+                  if (allSelected) return without(previous, pageIds);
+                  const next = new Map(previous);
+                  rows.forEach((row) => next.set(row.id, row.en));
+                  return next;
+                });
+              }}
+              label="全选本页标签"
+            />
+          </div>
         </div>
+        {selected.size > 0 && (
+          <div className="flex flex-wrap items-center justify-end gap-2 rounded-md bg-surface-container-low p-2 pointer-coarse:gap-4">
+            <span className="mr-auto hidden pl-1 text-body-m tabular-nums text-on-surface-variant @sm/glossary:block">{`已选择 ${selected.size} 个`}</span>
+            <Button
+              type="button"
+              variant="text"
+              size="xs"
+              disabled={deletingBatch}
+              onClick={() => setSelected(new Map())}
+            >
+              取消选择
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              size="xs"
+              icon={<MdDeleteOutline />}
+              disabled={stalePage || saveMutation.busy || deleteMutation.busy}
+              loading={deletingBatch}
+              onClick={removeSelected}
+            >
+              {`批量删除（${selected.size}）`}
+            </Button>
+          </div>
+        )}
       </div>
 
       <AdminListAnchor>
-        {turnFailed && (
+        {read.data !== undefined && Boolean(read.error) && (
           <ErrorRetry
             size="inline"
-            title={`词库第 ${currentPage} 页加载失败`}
-            message={apiErrorMessage(list.error)}
-            onRetry={isRetryable(list.error) ? list.refresh : undefined}
+            title={turnFailed ? `词库第 ${currentPage} 页加载失败` : duplicates ? '查重结果刷新失败' : '词库刷新失败'}
+            message={failure}
+            onRetry={isRetryable(read.error) ? read.refresh : undefined}
           />
         )}
         <DataTable<GlossaryTag>
@@ -763,31 +786,42 @@ ${duplicatePage.listKey}`
           <AdminPager
             page={duplicatePage.page}
             totalPages={duplicatePage.totalPages}
-            onPageChange={duplicatePage.setPage}
+            guardPageChange={guard}
+            disabled={saveMutation.busy}
+            onPageChange={(next) => {
+              setEditing(null);
+              duplicatePage.setPage(next);
+            }}
           />
         )}
         {!duplicates && (
           <div className="flex flex-col items-center gap-3 @lg/glossary:flex-row @lg/glossary:justify-between">
             <Select
               size="sm"
+              shape="pill"
               value={String(perPage)}
               options={PAGE_SIZE_OPTIONS}
               aria-label="每页条数"
-              onChange={(value) => {
-                const size = pageSizeOf(value);
-                setPerPage(size);
-                try {
-                  localStorage.setItem(LS_KEYS.itemsPerPage, String(size));
-                } catch {
-                  /* A preference that cannot be kept is still applied. */
-                }
-              }}
+              disabled={saveMutation.busy}
+              onChange={(value) =>
+                changeFilter(() => {
+                  const size = pageSizeOf(value);
+                  setPerPage(size);
+                  try {
+                    localStorage.setItem(LS_KEYS.itemsPerPage, String(size));
+                  } catch {
+                    /* A preference that cannot be kept is still applied. */
+                  }
+                })
+              }
             />
             {totalPages > 1 && (
               <div className="w-full min-w-0 @lg/glossary:w-auto @lg/glossary:flex-1">
                 <Pagination
                   currentPage={currentPage}
                   totalPages={totalPages}
+                  guardPageChange={guard}
+                  disabled={saveMutation.busy}
                   onPageChange={(next) => {
                     setEditing(null);
                     setPage({ page: next, scope });
@@ -802,7 +836,7 @@ ${duplicatePage.listKey}`
       </AdminListAnchor>
 
       {share !== null && stats && (
-        <Card variant="filled" className="space-y-3">
+        <Card variant="elevated" className="space-y-3">
           {/* The console's heading primitive, its figures as the heading's aside (G4-016: a hand-set
               title-s h3 beside every other h3 here being `SectionHeading`). `mb-3` is the card's own
               12px rhythm — a bare zero would cancel `space-y-3` rather than stand in for it. */}
@@ -873,7 +907,7 @@ ${duplicatePage.listKey}`
         open={feedbackOpen}
         token={token}
         onClose={() => setFeedbackOpen(false)}
-        onHandle={handleFeedback}
+        onHandle={(feedback) => changeFilter(() => handleFeedback(feedback))}
       />
       <HistoryDialog
         key={`history-${history?.tag.id ?? 0}`}

@@ -1,8 +1,7 @@
 'use client';
 
 import type { FormEvent, ReactNode } from 'react';
-import { MdWarning } from 'react-icons/md';
-import Card from '@/components/Card';
+import { MdInfoOutline, MdWarning } from 'react-icons/md';
 import { ICON } from '@/lib/icons';
 import { cn } from '@/lib/utils';
 
@@ -12,8 +11,8 @@ import { cn } from '@/lib/utils';
  * fields — one field family (R9-039) — capped at the form column's `2xl`, because a 900px field is
  * harder to fill in than a 560px one (docs/design/layout.md#columns-and-spacing).
  *
- * **No card around it.** A form wrapped in a padded surface started 16px in from its panel's
- * header while the lists beside it started flush; a form is separated by spacing.
+ * `panel` distinguishes a standalone form from the records that follow. Dialogs, inline editors
+ * and forms inside another surface inherit that surface and keep the same field rhythm.
  *
  * A busy submit is `Button loading`: it keeps focus and blocks activation, and implicit submission
  * from a field goes through the same blocked click, so a second Enter cannot send twice.
@@ -24,6 +23,7 @@ export function AdminForm({
   id,
   onSubmit,
   children,
+  panel = false,
   className = '',
   'aria-label': ariaLabel,
   'aria-labelledby': labelledBy,
@@ -32,6 +32,7 @@ export function AdminForm({
   id?: string;
   onSubmit: () => void;
   children: ReactNode;
+  panel?: boolean;
   className?: string;
   'aria-label'?: string;
   'aria-labelledby'?: string;
@@ -51,28 +52,33 @@ export function AdminForm({
       onSubmit={submit}
       aria-label={ariaLabel}
       aria-labelledby={labelledBy}
-      className={cn('@container/form w-full space-y-4', capped && 'max-w-2xl', className)}
+      className={cn(
+        '@container/form min-w-0 w-full space-y-4',
+        capped && 'max-w-2xl',
+        panel && 'rounded-md bg-surface-container-low p-4 @xl/pane:p-5 forced-boundary',
+        className,
+      )}
     >
       {children}
     </form>
   );
 }
 
-/** Two fields side by side once the form has room for both labels (`lg` 32rem by default; `sm` 24rem for short paired fields inside narrower dialogs). */
+/** Switch to two fields when labels fit; reserve `xs` for a pair of short numeric fields. */
 export function FormGrid({
   children,
   from = 'lg',
   className = '',
 }: {
   children: ReactNode;
-  from?: 'sm' | 'lg';
+  from?: 'xs' | 'sm' | 'lg';
   className?: string;
 }) {
   return (
     <div
       className={cn(
-        'grid grid-cols-1 gap-4',
-        from === 'sm' ? '@sm/form:grid-cols-2' : '@lg/form:grid-cols-2',
+        'grid min-w-0 grid-cols-1 items-start gap-4 [&>*]:min-w-0',
+        from === 'xs' ? '@xs/form:grid-cols-2' : from === 'sm' ? '@sm/form:grid-cols-2' : '@lg/form:grid-cols-2',
         className,
       )}
     >
@@ -86,19 +92,21 @@ export function FormActions({ children, className = '' }: { children: ReactNode;
   return <div className={cn('flex flex-wrap items-center justify-end gap-3', className)}>{children}</div>;
 }
 
-/**
- * A panel's explanatory note — one short paragraph on what the section does. `warning` is for the
- * one note that is a caution about the section's own use (the message audit's privacy rule): the
- * same surface with a leading glyph in the warning ink, so the caution does not need a second
- * container recipe.
- */
+/** Keep ordinary guidance close to its fields; reserve a coloured surface for actual cautions. */
 export function AdminNote({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neutral' | 'warning' }) {
+  const warning = tone === 'warning';
+  const Mark = warning ? MdWarning : MdInfoOutline;
   return (
-    <Card variant="filled" padding="sm" className="flex items-start gap-2 text-body-s text-on-surface-variant">
-      {tone === 'warning' && (
-        <MdWarning size={ICON.dense} aria-hidden="true" className="mt-0.5 shrink-0 text-warning" />
+    <div
+      className={cn(
+        'flex min-w-0 items-start gap-2 text-body-m',
+        warning
+          ? 'rounded-md bg-warning-container p-3 text-on-warning-container forced-boundary'
+          : 'text-on-surface-variant',
       )}
-      <p className="min-w-0">{children}</p>
-    </Card>
+    >
+      <Mark size={ICON.control} aria-hidden="true" className="shrink-0" />
+      <p className="min-w-0 wrap-anywhere">{children}</p>
+    </div>
   );
 }

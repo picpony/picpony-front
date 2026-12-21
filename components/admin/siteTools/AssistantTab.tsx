@@ -1,23 +1,27 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { MdAdd, MdDeleteOutline, MdEdit, MdSpeed, MdSync } from 'react-icons/md';
+import { MdAdd, MdDeleteOutline, MdEdit, MdExpandLess, MdSpeed, MdSync } from 'react-icons/md';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import Card from '@/components/Card';
 import Collapse from '@/components/Collapse';
 import DataTable from '@/components/DataTable';
+import ErrorRetry from '@/components/ErrorRetry';
 import FollowHeight from '@/components/FollowHeight';
 import IconButton from '@/components/IconButton';
 import { Field, Input } from '@/components/Input';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import SectionHeading from '@/components/SectionHeading';
 import Select from '@/components/Select';
+import Tabs from '@/components/Tabs';
+import TabPanes, { TabPane } from '@/components/TabPanes';
 import ToggleSwitch from '@/components/ToggleSwitch';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { showToast } from '@/components/Toast';
 import { MOTION_SPEED_SCALE, motionTier } from '@/lib/appearance';
 import { formatDateTime } from '@/lib/format';
+import { getAppScroller } from '@/lib/appScroller';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import {
   coerceThinkingForProvider,
@@ -50,11 +54,11 @@ import * as api from '@/lib/api/adminSiteTools';
 import { assistantQuota, assistantRuntime } from '@/lib/assistant/queries';
 import { AdminForm, AdminNote, FormActions, FormGrid } from '../AdminForm';
 import SectionHeader from '../SectionHeader';
-import { useAdminQuery } from '../queries';
+import { retryError, useAdminQuery } from '../queries';
 import { useAdminMutation } from '../useAdminMutation';
 import { AdminListAnchor, AdminPager, usePagedRows } from '../paging';
 import type { AdminPanelProps } from '../registry';
-import { ConfigEditor, ReadState, protectedPanel, SettingsFields, fieldErrors } from './common';
+import { ConfigEditor, protectedPanel, SettingsFields, fieldErrors } from './common';
 import ModelCatalogField from './ModelCatalogField';
 import { assistantQuery, assistantStorageQuery, quotaQuery } from './queries';
 
@@ -69,6 +73,55 @@ interface ModelPrefill {
 const PROVIDER_EDITOR_ID = 'admin-assistant-provider-editor';
 const MODEL_EDITOR_ID = 'admin-assistant-model-editor';
 const COLLAPSE_WATCHDOG_MS = Math.ceil(1000 * MOTION_SPEED_SCALE.slow);
+
+/** Both editors follow their entire table (up to 32 models). Enter the form without
+ * opening a mobile keyboard. Return only when focus still belongs to that editor. */
+function useEditorNavigation(id: string, session: string | null) {
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!session) return;
+    const panel = document.getElementById(id);
+    if (!panel || panel.closest('[inert]')) return;
+    const active = document.activeElement;
+    opener.current =
+      active instanceof HTMLButtonElement && active.closest('[data-tab-pane=ai-models]')
+        ? active
+        : document.querySelector<HTMLElement>(`[aria-controls="${id}"][aria-expanded="true"]`);
+    panel.focus({ preventScroll: true });
+    const reveal = () => {
+      if (document.activeElement !== panel || panel.closest('[inert]')) return;
+      const view = getAppScroller()?.getBoundingClientRect();
+      const box = panel.getBoundingClientRect();
+      if (view && (box.top < view.top || box.top + Math.min(box.height, 128) > view.bottom))
+        scrollAppToElement(panel, { offset: 16 });
+    };
+    // The last form initially has no scroll range below it. Measure once the grid has opened.
+    const opening = panel
+      .getAnimations()
+      .find((a) => a instanceof CSSTransition && a.transitionProperty === 'grid-template-rows');
+    if (!opening) {
+      reveal();
+      return;
+    }
+    opening.addEventListener('finish', reveal);
+    return () => opening.removeEventListener('finish', reveal);
+  }, [id, session]);
+
+  return () => {
+    const target = opener.current;
+    if (
+      !target?.isConnected ||
+      target.closest('[inert]') ||
+      !document.getElementById(id)?.contains(document.activeElement)
+    )
+      return;
+    target.focus({ preventScroll: true });
+    const view = getAppScroller()?.getBoundingClientRect();
+    const box = target.getBoundingClientRect();
+    if (view && (box.top < view.top || box.bottom > view.bottom))
+      scrollAppToElement(target, { align: 'comfortable', offset: 16 });
+  };
+}
 
 /**
  * Optimistically advance the unified snapshot's shared `revision` (and optional discovered
@@ -230,9 +283,10 @@ function ProviderEditor({
 
   return (
     <AdminForm
+      panel
       aria-label={provider ? `编辑供应商 ${provider.name}` : '添加供应商'}
       onSubmit={submit}
-      className="max-w-none space-y-6"
+      className={provider ? 'max-w-none' : undefined}
     >
       <div className="@container/form max-w-2xl space-y-4">
         <SectionHeading as="h3">{provider ? `编辑供应商 · ${provider.name}` : '添加供应商'}</SectionHeading>
@@ -347,7 +401,7 @@ function ProviderEditor({
           {notice}
         </p>
       )}
-      <FormActions className={!provider ? 'max-w-2xl' : ''}>
+      <FormActions>
         <Button type="button" variant="text" disabled={busy} onClick={onDone}>
           收起
         </Button>
@@ -385,6 +439,7 @@ function ProvidersSection({
       ? (liveShownProvider ?? (cachedProvider?.id === shownEditing ? cachedProvider : null))
       : null;
   const editorOpen = Boolean(editing && (editing === 'new' || config.providers.some((p) => p.id === editing)));
+  const restoreEditorFocus = useEditorNavigation(PROVIDER_EDITOR_ID, editorOpen ? editing : null);
 
   const openOrToggle = (target: string | 'new') => {
     if (editing === target) {
@@ -402,6 +457,7 @@ function ProvidersSection({
   };
 
   const closeEditor = () => {
+    restoreEditorFocus();
     setEditing(null);
     if (motionTier('list') === 'off') {
       setShownEditing(null);
@@ -604,7 +660,9 @@ function ProvidersSection({
                 />
                 <IconButton
                   size="sm"
-                  icon={<MdEdit />}
+                  icon={editing === p.id ? <MdExpandLess /> : <MdEdit />}
+                  selected={editing === p.id}
+                  tooltip={editing === p.id ? '收起编辑' : undefined}
                   aria-label={`编辑供应商 ${p.name}`}
                   aria-expanded={editing === p.id}
                   aria-controls={PROVIDER_EDITOR_ID}
@@ -628,16 +686,19 @@ function ProvidersSection({
       <div>
         <Button
           variant="tonal"
-          icon={<MdAdd />}
+          icon={editing === 'new' ? <MdExpandLess /> : <MdAdd />}
           aria-expanded={editing === 'new'}
           aria-controls={PROVIDER_EDITOR_ID}
           disabled={config.providers.length >= api.PROVIDER_LIMIT && editing !== 'new'}
           onClick={() => openOrToggle('new')}
         >
-          添加供应商
+          {editing === 'new' ? '收起表单' : '添加供应商'}
         </Button>
         <Collapse
           id={PROVIDER_EDITOR_ID}
+          role="region"
+          aria-label="供应商表单"
+          tabIndex={-1}
           open={editorOpen}
           onTransitionEnd={(event) => {
             if (event.target === event.currentTarget && event.propertyName === 'grid-template-rows' && !editorOpen) {
@@ -824,11 +885,7 @@ function ModelEditor({
   };
 
   return (
-    <AdminForm
-      aria-label={model ? `编辑模型配置 ${model.name}` : '添加模型配置'}
-      onSubmit={submit}
-      className="space-y-4"
-    >
+    <AdminForm panel aria-label={model ? `编辑模型配置 ${model.name}` : '添加模型配置'} onSubmit={submit}>
       <SectionHeading as="h3">{model ? `编辑模型 · ${model.name}` : '添加模型配置'}</SectionHeading>
       {selectedProvider && !parentReady && (
         <AdminNote tone="warning">
@@ -1066,7 +1123,12 @@ function ModelsSection({
     onOpenChange(target);
   };
 
+  const restoreEditorFocus = useEditorNavigation(
+    MODEL_EDITOR_ID,
+    editorOpen ? (prefill ? `new:${prefill.key}` : editing) : null,
+  );
   const closeEditor = () => {
+    restoreEditorFocus();
     onOpenChange(null);
     if (motionTier('list') === 'off') {
       setShownEditing(null);
@@ -1283,7 +1345,9 @@ function ModelsSection({
                 />
                 <IconButton
                   size="sm"
-                  icon={<MdEdit />}
+                  icon={editing === m.id ? <MdExpandLess /> : <MdEdit />}
+                  selected={editing === m.id}
+                  tooltip={editing === m.id ? '收起编辑' : undefined}
                   aria-label={`编辑模型 ${m.name}`}
                   aria-expanded={editing === m.id}
                   aria-controls={MODEL_EDITOR_ID}
@@ -1307,19 +1371,22 @@ function ModelsSection({
       <div className="space-y-2">
         <Button
           variant="tonal"
-          icon={<MdAdd />}
+          icon={editing === 'new' ? <MdExpandLess /> : <MdAdd />}
           aria-expanded={editing === 'new'}
           aria-controls={MODEL_EDITOR_ID}
           disabled={config.providers.length === 0 || (config.models.length >= api.MODEL_LIMIT && editing !== 'new')}
           onClick={() => openOrToggle('new')}
         >
-          添加模型配置
+          {editing === 'new' ? '收起表单' : '添加模型配置'}
         </Button>
         {config.providers.length === 0 && (
           <p className="text-body-s text-on-surface-variant">请先在上方添加至少一个供应商，再创建模型配置。</p>
         )}
         <Collapse
           id={MODEL_EDITOR_ID}
+          role="region"
+          aria-label="模型配置表单"
+          tabIndex={-1}
           open={editorOpen}
           onTransitionEnd={(event) => {
             if (event.target === event.currentTarget && event.propertyName === 'grid-template-rows' && !editorOpen) {
@@ -1486,7 +1553,7 @@ function StorageSection({ token, storage }: { token: string; storage: api.Assist
 
   return (
     <>
-      <AdminForm onSubmit={submit} aria-labelledby={heading}>
+      <AdminForm panel onSubmit={submit} aria-labelledby={heading}>
         <SectionHeading
           as="h3"
           id={heading}
@@ -1591,17 +1658,19 @@ function StorageSection({ token, storage }: { token: string; storage: api.Assist
   );
 }
 
+type AssistantView = 'ai-models' | 'ai-harness' | 'ai-storage' | 'ai-quota';
+
 function AssistantTab({ token }: AdminPanelProps) {
+  const [active, setActive] = useState<AssistantView>('ai-models');
+  const [visited, setVisited] = useState(() => new Set<AssistantView>(['ai-models']));
   const assistant = useAdminQuery(assistantQuery, token);
-  const storage = useAdminQuery(assistantStorageQuery, token);
-  const quota = useAdminQuery(quotaQuery, token);
+  const storage = useAdminQuery(assistantStorageQuery, visited.has('ai-storage') ? token : '');
+  const quota = useAdminQuery(quotaQuery, visited.has('ai-quota') ? token : '');
+  const current = active === 'ai-storage' ? storage : active === 'ai-quota' ? quota : assistant;
   const [editingModel, setEditingModel] = useState<string | 'new' | null>(null);
   const [modelPrefill, setModelPrefill] = useState<ModelPrefill | null>(null);
   const prefillSeq = useRef(0);
 
-  /* Hold initial parallel loading behind a single centred indicator until all reads settle
-     (data or error), so whichever answers first never paints above another and shifts it down. */
-  const initialLoading = assistant.loading || storage.loading || quota.loading;
   const config = assistant.data;
   const harness = config?.harness ?? null;
   const compactionSummary = harness
@@ -1619,114 +1688,126 @@ function AssistantTab({ token }: AdminPanelProps) {
     prefillSeq.current += 1;
     setModelPrefill({ key: prefillSeq.current, providerId, model });
     setEditingModel('new');
-    requestAnimationFrame(() => {
-      const target = document.getElementById(MODEL_EDITOR_ID);
-      if (target) scrollAppToElement(target, { offset: 16 });
-    });
   };
 
+  const loading = (
+    <PageLoadingIndicator size="pane" holdFooter delay={120} label="正在加载彩彩 AI 设置…" className="min-h-60" />
+  );
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <SectionHeader
         section="ai-assistant"
-        onRefresh={() => {
-          assistant.refresh();
-          storage.refresh();
-          quota.refresh();
-        }}
-        isLoading={assistant.refreshing || storage.refreshing || quota.refreshing}
+        onRefresh={current.refresh}
+        refreshLabel="刷新设置"
+        isLoading={current.refreshing}
       />
-      {initialLoading ? (
-        <PageLoadingIndicator size="pane" holdFooter delay={120} label="正在加载彩彩 AI 设置…" className="min-h-60" />
-      ) : (
-        <>
-          <ReadState
-            variant="table"
-            title="供应商与模型配置加载失败"
-            loading={assistant.loading}
-            error={assistant.error}
-            retry={assistant.retryable ? assistant.refresh : undefined}
-          >
-            {config && (
-              <div className="space-y-6">
-                <ProvidersSection token={token} config={config} onQuickCreateModel={quickCreateModel} />
-                <ModelsSection
-                  token={token}
-                  config={config}
-                  editing={editingModel}
-                  prefill={modelPrefill}
-                  onOpenChange={setEditingModel}
-                  onClearPrefill={clearModelPrefill}
-                />
-                {harness && (
-                  <ConfigEditor
-                    title="全局提示词与对话策略"
-                    token={token}
-                    initial={harness.values}
-                    fields={harnessFieldsFor(config.models, harness.compactionModelId)}
-                    validate={(v) => harnessPayload(v, config.models)}
-                    save={(v) => api.saveAssistantHarnessConfig(token, config.revision, v, config.models)}
-                    refresh={(saved) => {
-                      assistantQuery.write(token, (current) => ({
-                        ...(current ?? config),
-                        revision: saved.revision,
-                        harness: saved,
-                      }));
-                      assistantQuery.invalidate(token);
-                      assistantRuntime.invalidate({ token });
-                    }}
-                    confirmation={(v) =>
-                      v.compaction_model_id
-                        ? '确定要保存全局提示词与对话策略吗？全局角色提示词将应用于所有对话模型，达到轮数或 Token 数上限时将仅使用所选压缩模型执行上下文压缩。'
-                        : '确定要保存全局提示词与对话策略吗？当前未指定压缩模型，上下文压缩将处于关闭状态。'
-                    }
-                  >
-                    <AdminNote>
-                      {`全局角色提示词统一应用于所有对话模型。达到最大轮数或最大 Token 数任一上限时即触发上下文压缩，且仅使用所选压缩模型（失败仅重试，不回退到其他模型，也不会静默截断）。单次最大工具轮数同时决定跨确认累计上限（当前 ${harness.maxCumulativeRounds} 轮）。`}
-                    </AdminNote>
-                    {compactionSummary && <AdminNote tone={compactionSummary.tone}>{compactionSummary.text}</AdminNote>}
-                  </ConfigEditor>
-                )}
-              </div>
-            )}
-          </ReadState>
-          <ReadState
-            title="图片对象存储配置加载失败"
-            loading={storage.loading}
-            error={storage.error}
-            retry={storage.retryable ? storage.refresh : undefined}
-          >
-            {storage.data && <StorageSection token={token} storage={storage.data} />}
-          </ReadState>
-          <ReadState
-            title="额度规则加载失败"
-            loading={quota.loading}
-            error={quota.error}
-            retry={quota.retryable ? quota.refresh : undefined}
-          >
-            {quota.data && (
-              <ConfigEditor
-                title="额度规则"
-                token={token}
-                initial={quota.data.values}
-                fields={quotaFields}
-                validate={(v) => fieldsPayload(quotaFields, v)}
-                save={(v) => api.saveAiQuota(token, quota.data!.revision, v)}
-                refresh={() => {
-                  quotaQuery.invalidate();
-                  assistantQuota.invalidate({ token });
-                  assistantRuntime.invalidate({ token });
-                }}
-                confirmation={() => '确定要修改全站彩彩 AI 额度规则吗？每日赠送与金币兑换比例将使用新规则。'}
-              >
-                <AdminNote>
-                  成功回复扣 1 点，成功任务共扣 2 点；每日赠送于北京时间零点重置，兑换余额长期保留。
-                </AdminNote>
-              </ConfigEditor>
-            )}
-          </ReadState>
-        </>
+      <Tabs<AssistantView>
+        value={active}
+        activation="manual"
+        label="彩彩 AI 设置分区"
+        tabs={[
+          { value: 'ai-models', label: '供应商与模型' },
+          { value: 'ai-harness', label: '提示词与策略' },
+          { value: 'ai-storage', label: '图片存储' },
+          { value: 'ai-quota', label: '额度规则' },
+        ]}
+        onChange={(next) => {
+          setVisited((seen) => (seen.has(next) ? seen : new Set(seen).add(next)));
+          setActive(next);
+        }}
+      />
+      {/* A read may fail after a switch. Keep one failure per request, even for the shared models/policy snapshot. */}
+      {[
+        { title: '供应商、模型与对话策略加载失败', read: assistant },
+        { title: '图片对象存储配置加载失败', read: storage },
+        { title: '额度规则加载失败', read: quota },
+      ].map(({ title, read }) =>
+        read.error ? (
+          <ErrorRetry
+            key={title}
+            size="inline"
+            {...retryError(title, read.error)}
+            onRetry={read.retryable ? read.refresh : undefined}
+          />
+        ) : null,
       )}
+      <TabPanes value={active}>
+        <TabPane value="ai-models" inertWhenInactive>
+          {assistant.loading && loading}
+          {config && (
+            <div className="space-y-6">
+              <ProvidersSection token={token} config={config} onQuickCreateModel={quickCreateModel} />
+              <ModelsSection
+                token={token}
+                config={config}
+                editing={editingModel}
+                prefill={modelPrefill}
+                onOpenChange={setEditingModel}
+                onClearPrefill={clearModelPrefill}
+              />
+              {compactionSummary?.tone === 'warning' && <AdminNote tone="warning">{compactionSummary.text}</AdminNote>}
+            </div>
+          )}
+        </TabPane>
+        <TabPane value="ai-harness" inertWhenInactive>
+          {visited.has('ai-harness') && assistant.loading && loading}
+          {visited.has('ai-harness') && config && harness && (
+            <ConfigEditor
+              title="全局提示词与对话策略"
+              token={token}
+              initial={harness.values}
+              fields={harnessFieldsFor(config.models, harness.compactionModelId)}
+              validate={(v) => harnessPayload(v, config.models)}
+              save={(v) => api.saveAssistantHarnessConfig(token, config.revision, v, config.models)}
+              refresh={(saved) => {
+                assistantQuery.write(token, (current) => ({
+                  ...(current ?? config),
+                  revision: saved.revision,
+                  harness: saved,
+                }));
+                assistantQuery.invalidate(token);
+                assistantRuntime.invalidate({ token });
+              }}
+              confirmation={(v) =>
+                v.compaction_model_id
+                  ? '确定要保存全局提示词与对话策略吗？全局角色提示词将应用于所有对话模型，达到轮数或 Token 数上限时将仅使用所选压缩模型执行上下文压缩。'
+                  : '确定要保存全局提示词与对话策略吗？当前未指定压缩模型，上下文压缩将处于关闭状态。'
+              }
+            >
+              <AdminNote>
+                {`全局角色提示词统一应用于所有对话模型。达到最大轮数或最大 Token 数任一上限时即触发上下文压缩，且仅使用所选压缩模型（失败仅重试，不回退到其他模型，也不会静默截断）。单次最大工具轮数同时决定跨确认累计上限（当前 ${harness.maxCumulativeRounds} 轮）。`}
+              </AdminNote>
+              {compactionSummary && <AdminNote tone={compactionSummary.tone}>{compactionSummary.text}</AdminNote>}
+            </ConfigEditor>
+          )}
+        </TabPane>
+        <TabPane value="ai-storage" inertWhenInactive>
+          {storage.loading && loading}
+          {storage.data && <StorageSection token={token} storage={storage.data} />}
+        </TabPane>
+        <TabPane value="ai-quota" inertWhenInactive>
+          {quota.loading && loading}
+          {quota.data && (
+            <ConfigEditor
+              title="额度规则"
+              token={token}
+              initial={quota.data.values}
+              fields={quotaFields}
+              validate={(v) => fieldsPayload(quotaFields, v)}
+              save={(v) => api.saveAiQuota(token, quota.data!.revision, v)}
+              refresh={() => {
+                quotaQuery.invalidate();
+                assistantQuota.invalidate({ token });
+                assistantRuntime.invalidate({ token });
+              }}
+              confirmation={() => '确定要修改全站彩彩 AI 额度规则吗？每日赠送与金币兑换比例将使用新规则。'}
+            >
+              <AdminNote>成功回复扣 1 点，成功任务共扣 2 点；每日赠送于北京时间零点重置，兑换余额长期保留。</AdminNote>
+            </ConfigEditor>
+          )}
+        </TabPane>
+      </TabPanes>
     </div>
   );
 }

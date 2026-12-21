@@ -661,7 +661,7 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
           <div
             data-presence-key={entry.key}
             className={cn(
-              'm3-row p-4 @2xl/table:items-center',
+              'm3-row p-4 @2xl/table:py-3',
               rowLayout,
               /* The tone is flat and stays flat: this row is not a control.
                  Nothing hovers here except the buttons in the `actions`
@@ -683,7 +683,7 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
               <div
                 className={cn(
                   'text-title-s text-on-surface min-w-0 wrap-anywhere',
-                  !leading.length && details.length > 0 && 'basis-full @2xl/table:basis-auto',
+                  leading.length > 0 ? 'flex-1' : details.length > 0 && 'basis-full @2xl/table:basis-auto',
                   heading.className,
                 )}
               >
@@ -691,11 +691,20 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
               </div>
             )}
 
-            {details.map((col) => (
-              <span key={col.key} className={cn('text-body-m text-on-surface min-w-0 wrap-anywhere', col.className)}>
+            {details.map((col, index) => (
+              <span
+                key={col.key}
+                className={cn(
+                  'text-body-m text-on-surface min-w-0 wrap-anywhere',
+                  /* Keep a leading checkbox and the heading together on their own line, even when
+                   the next value almost fits alongside them. */
+                  index === 0 && leading.length > 0 && 'basis-full @2xl/table:basis-auto',
+                  col.className,
+                )}
+              >
                 {/* The column's name, beside its value, where there is no header
                     row above to name it. */}
-                <span className="text-on-surface-variant @2xl/table:hidden">
+                <span className="shrink-0 text-body-s text-on-surface-variant @2xl/table:hidden">
                   {col.header}
                   {'：'}
                 </span>
@@ -704,11 +713,20 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
             ))}
 
             {actions.length > 0 && (
-              <div className="text-body-m ml-auto flex flex-wrap items-center justify-end gap-2 pointer-coarse:gap-4 @2xl/table:ml-0 @2xl/table:justify-self-end">
+              <div
+                className={cn(
+                  'text-body-m ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 pointer-coarse:gap-4 @2xl/table:ml-0 @2xl/table:justify-self-end',
+                  /* On a card with several labelled pairs, actions always occupy the last line. */
+                  details.length > 1 && 'basis-full @2xl/table:basis-auto',
+                )}
+              >
                 {actions.map((col) => (
                   <div
                     key={col.key}
-                    className={cn('flex flex-wrap items-center gap-2 pointer-coarse:gap-4', col.className)}
+                    className={cn(
+                      'flex min-w-0 flex-wrap items-center justify-end gap-2 pointer-coarse:gap-4',
+                      col.className,
+                    )}
                   >
                     {col.render(row, i)}
                   </div>
@@ -745,7 +763,10 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
           key={entry.key}
           data-presence-key={entry.key}
           tabIndex={-1}
-          className={cn('m3-row focus-visible:outline-hidden focus-visible:ring-2 focus-ring', rowTone)}
+          className={cn(
+            'm3-row grid min-h-32 content-center px-4 focus-visible:outline-hidden focus-visible:ring-2 focus-ring',
+            rowTone,
+          )}
         >
           {typeof empty === 'string' || empty == null ? (
             <EmptyState size="inline" title={empty ?? '暂无数据'} />

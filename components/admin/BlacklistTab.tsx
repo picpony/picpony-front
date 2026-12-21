@@ -175,11 +175,12 @@ export default function BlacklistTab({ token }: AdminPanelProps) {
   ];
 
   const keyword = search.trim();
+  const summary = read.data ? (keyword ? `找到 ${paged.total} 条` : `共 ${paged.total} 条`) : undefined;
   return (
-    <div className="space-y-6">
-      <SectionHeader section="blacklist" onRefresh={read.refresh} isLoading={read.refreshing} />
-      <AdminForm onSubmit={add} aria-label="屏蔽图片">
-        <div className="flex flex-col gap-3 @lg/form:flex-row @lg/form:items-start">
+    <div className="space-y-4">
+      <SectionHeader section="blacklist" subtitle={summary} onRefresh={read.refresh} isLoading={read.refreshing} />
+      <AdminForm panel onSubmit={add} aria-label="屏蔽图片">
+        <div className="flex flex-col gap-3 @xl/form:flex-row @xl/form:items-start">
           <Input
             label="图片 ID"
             inputMode="numeric"
@@ -188,7 +189,7 @@ export default function BlacklistTab({ token }: AdminPanelProps) {
             value={imageId}
             readOnly={addMutation.busy}
             error={idError ?? undefined}
-            fieldClassName="@lg/form:w-48"
+            fieldClassName="@xl/form:w-40"
             onChange={(event) => {
               setImageId(event.target.value);
               setIdError(null);
@@ -201,7 +202,7 @@ export default function BlacklistTab({ token }: AdminPanelProps) {
             helper="仅后台可见"
             value={reason}
             readOnly={addMutation.busy}
-            fieldClassName="min-w-0 @lg/form:flex-1"
+            fieldClassName="min-w-0 @xl/form:flex-1"
             onChange={(event) => setReason(event.target.value)}
           />
           <Button type="submit" size="lg" variant="danger" icon={<MdBlock />} loading={addMutation.busy}>
@@ -225,7 +226,7 @@ export default function BlacklistTab({ token }: AdminPanelProps) {
           page={paged.page}
           totalPages={paged.totalPages}
           onPageChange={paged.setPage}
-          summary={read.data ? (keyword ? `找到 ${paged.total} 条` : `共 ${paged.total} 条`) : undefined}
+          summary={paged.totalPages > 1 ? summary : undefined}
         />
       </AdminListAnchor>
       {confirmDialog}

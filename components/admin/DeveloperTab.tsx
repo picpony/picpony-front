@@ -369,10 +369,10 @@ export default function DeveloperTab({ token, viewerId, role }: AdminPanelProps)
         <SectionHeading as="h3" id="admin-developer-users-heading">
           开发者用户
         </SectionHeading>
-        <AdminForm onSubmit={enable} aria-label="为用户开启开发者模式">
+        <AdminForm panel onSubmit={enable} aria-label="为用户开启开发者模式">
           {/* The button is the field's height (56dp) and shares its top edge: a 40dp button at
               the bottom of a row of labelled fields sat 8px off their line (R9-025). */}
-          <div className="flex flex-wrap items-start gap-3">
+          <div className="flex flex-col gap-3 @lg/form:flex-row @lg/form:items-start">
             <Input
               label="用户 ID"
               inputMode="numeric"
@@ -381,7 +381,7 @@ export default function DeveloperTab({ token, viewerId, role }: AdminPanelProps)
               readOnly={enableMutation.busy}
               error={targetError ?? undefined}
               helper="直接为该用户开启开发者模式"
-              fieldClassName="@lg/form:w-80"
+              fieldClassName="min-w-0 @lg/form:flex-1"
               onChange={(event) => {
                 setTarget(event.target.value);
                 setTargetError(null);

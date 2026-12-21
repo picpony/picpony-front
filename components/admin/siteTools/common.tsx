@@ -244,7 +244,7 @@ export function ConfigEditor<R extends object = Record<string, unknown>>({
   };
   return (
     <>
-      <AdminForm onSubmit={submit} aria-labelledby={heading}>
+      <AdminForm panel onSubmit={submit} aria-labelledby={heading}>
         <SectionHeading as="h3" id={heading} actions={headerActions}>
           {title}
         </SectionHeading>

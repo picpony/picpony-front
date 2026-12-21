@@ -120,7 +120,7 @@ export default function MessagesAuditTab({ token }: AdminPanelProps) {
   const scope = activeQuery ? (activeQuery.userId ? `用户 #${activeQuery.userId} 收发的私信` : '全站私信') : null;
 
   return (
-    <div className="@container space-y-6">
+    <div className="@container space-y-4">
       <SectionHeader
         section="messages"
         onRefresh={activeQuery ? read.refresh : undefined}
@@ -139,10 +139,11 @@ export default function MessagesAuditTab({ token }: AdminPanelProps) {
       >
         <Input
           size="sm"
+          shape="pill"
           inputMode="numeric"
           autoComplete="off"
           aria-label="审计用户 ID"
-          placeholder="输入用户 ID，查看该用户收发的私信"
+          placeholder="输入用户 ID"
           value={draft}
           error={draftError ?? undefined}
           fieldClassName="min-w-0 @lg:flex-1"
@@ -151,7 +152,7 @@ export default function MessagesAuditTab({ token }: AdminPanelProps) {
             setDraftError(null);
           }}
         />
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap justify-end gap-3">
           <Button type="submit" variant="filled" icon={<MdSearch />}>
             检索
           </Button>

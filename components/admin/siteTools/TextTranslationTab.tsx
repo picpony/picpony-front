@@ -18,7 +18,12 @@ function TextTranslationTab({ token }: AdminPanelProps) {
   const read = useAdminQuery(textTranslationQuery, token);
   return (
     <div className="space-y-6">
-      <SectionHeader section="text-translation" onRefresh={read.refresh} isLoading={read.refreshing} />
+      <SectionHeader
+        section="text-translation"
+        refreshLabel="刷新设置"
+        onRefresh={read.refresh}
+        isLoading={read.refreshing}
+      />
       <ReadState
         title="文本翻译设置加载失败"
         loading={read.loading}

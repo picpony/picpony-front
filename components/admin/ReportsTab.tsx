@@ -222,10 +222,15 @@ export default function ReportsTab({ token }: AdminPanelProps) {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <SectionHeader section="reports" onRefresh={read.refresh} isLoading={read.refreshing} />
       <div className="space-y-3">
-        <SearchInput value={search} onChange={setSearch} placeholder="搜索举报单号、图片 ID 或举报人…" />
+        <SearchInput
+          value={search}
+          onChange={setSearch}
+          placeholder="搜索举报单号、图片 ID 或举报人…"
+          aria-label="搜索举报"
+        />
         <div className="flex flex-wrap gap-2" role="group" aria-label="按处理状态筛选">
           {FILTERS.map((value) => (
             <Chip

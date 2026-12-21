@@ -13,12 +13,13 @@ import ToggleSwitch from '@/components/ToggleSwitch';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { showToast } from '@/components/Toast';
 import { formatDateTime } from '@/lib/format';
+import { scrollAppToElement } from '@/lib/scrollTo';
 import * as adminApi from '@/lib/api/admin';
 import { bannerAnnouncements } from '@/lib/resources';
 import type { AdminBannerAnnouncement, BannerTone } from '@/lib/types/message';
 import { AdminForm, AdminNote, FormActions, FormGrid } from '../AdminForm';
 import { AdminListAnchor } from '../paging';
-import { defineAdminQuery, tableError, useAdminQuery } from '../queries';
+import { defineAdminQuery, tableError, type useAdminQuery } from '../queries';
 import { useAdminMutation } from '../useAdminMutation';
 
 export const bannerAnnouncementsQuery = defineAdminQuery('banner-announcements', (token, signal) =>
@@ -96,14 +97,20 @@ function payload(draft: Draft): adminApi.BannerAnnouncementBody {
   };
 }
 
-function BannerAnnouncementsPane({ token }: { token: string }) {
-  const read = useAdminQuery(bannerAnnouncementsQuery, token);
+function BannerAnnouncementsPane({
+  token,
+  read,
+}: {
+  token: string;
+  read: ReturnType<typeof useAdminQuery<AdminBannerAnnouncement[]>>;
+}) {
   const rows = read.data ?? EMPTY_ROWS;
   const createMutation = useAdminMutation(token);
   const updateMutation = useAdminMutation(token);
   const deleteMutation = useAdminMutation(token);
   const { confirmThen, confirmDialog } = useConfirm();
   const formRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [editing, setEditing] = useState<AdminBannerAnnouncement | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -155,7 +162,8 @@ function BannerAnnouncementsPane({ token }: { token: string }) {
     setEditing(row);
     setDraft(draftOf(row));
     setErrors({});
-    formRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    titleRef.current?.focus({ preventScroll: true });
+    scrollAppToElement(formRef.current, { offset: 16 });
   };
 
   const remove = (row: AdminBannerAnnouncement) => {
@@ -254,14 +262,15 @@ function BannerAnnouncementsPane({ token }: { token: string }) {
 
   return (
     <div className="space-y-6">
-      <AdminNote>
-        横幅公告显示在全站页面顶部，访客可关闭；关闭状态按版本记住，修改后会重新显示。内容为纯文本。
-      </AdminNote>
-      <div ref={formRef} className="scroll-mt-4">
-        <AdminForm aria-label="横幅公告表单" onSubmit={submit}>
+      <div ref={formRef}>
+        <AdminForm panel aria-label="横幅公告表单" onSubmit={submit}>
           <SectionHeading as="h3">{editing ? `编辑「${editing.title}」` : '添加横幅公告'}</SectionHeading>
+          <AdminNote>
+            横幅公告显示在全站页面顶部，访客可关闭；关闭状态按版本记住，修改后会重新显示。内容为纯文本。
+          </AdminNote>
           <FormGrid>
             <Input
+              ref={titleRef}
               label="标题"
               required
               autoComplete="off"
@@ -348,6 +357,7 @@ function BannerAnnouncementsPane({ token }: { token: string }) {
         </AdminForm>
       </div>
       <AdminListAnchor>
+        <SectionHeading as="h3">横幅公告列表</SectionHeading>
         <DataTable<AdminBannerAnnouncement>
           columns={columns}
           rows={rows}

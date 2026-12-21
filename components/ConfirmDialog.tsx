@@ -9,6 +9,8 @@ export interface ConfirmOptions {
   title: string;
   /** The body. A string is the common case; a node for a list of consequences. */
   message: ReactNode;
+  /** Restore a surviving trigger if the action removed the original one. */
+  returnFocus?: () => HTMLElement | null;
   /** Defaults to 确认. */
   confirmLabel?: string;
   /** Defaults to 取消. */
@@ -91,6 +93,7 @@ export function useConfirm() {
       isOpen={isOpen}
       onClose={() => settle(false)}
       title={options?.title ?? ''}
+      returnFocus={options?.returnFocus}
       role="alertdialog"
       aria-describedby={messageId}
       hideCloseButton

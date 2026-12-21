@@ -192,7 +192,7 @@ export default function UserEditor({
       <FollowHeight watch={contentState}>
         {activeAccount && form && choice && credential ? (
           /* The panel is the named region (编辑用户 …); the form inside it is not a second one (G4-031). */
-          <AdminForm onSubmit={submit}>
+          <AdminForm onSubmit={submit} className="max-w-none">
             <SectionHeading
               as="h3"
               subtitle={facts.length > 0 ? <span className="tabular-nums">{facts.join(' · ')}</span> : undefined}
@@ -200,7 +200,7 @@ export default function UserEditor({
             >
               <span className="tabular-nums">{`#${activeAccount.id} ${activeAccount.username}`}</span>
             </SectionHeading>
-            <FormGrid>
+            <FormGrid className="@2xl/form:grid-cols-3">
               <Input
                 id={id('username')}
                 label="用户名"
@@ -224,52 +224,6 @@ export default function UserEditor({
                 error={errors.email}
                 onChange={(event) => set('email', event.target.value)}
               />
-              <Input
-                id={id('password')}
-                label="新密码"
-                type="password"
-                name="new-password"
-                autoComplete="new-password"
-                value={form.password}
-                readOnly={saving}
-                error={errors.password}
-                helper={`留空则不修改；修改后该用户需在所有设备上重新登录。${PASSWORD_HINT}`}
-                onChange={(event) => set('password', event.target.value)}
-                trailing={
-                  <IconButton
-                    aria-label="生成随机密码"
-                    icon={<MdPassword />}
-                    disabled={saving}
-                    onClick={() => void generate()}
-                  />
-                }
-              />
-              <div className="min-w-0 space-y-2">
-                <Input
-                  id={id('api-key')}
-                  label="新的 Derpibooru API Key"
-                  name="admin-edit-api-key"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="font-mono"
-                  value={form.apiKey}
-                  readOnly={saving || form.clearKey}
-                  error={errors.apiKey}
-                  helper={`${keyState}；留空则不修改。`}
-                  onChange={(event) => set('apiKey', event.target.value)}
-                />
-                {credential.has_key && (
-                  <Checkbox
-                    label="解除该用户的 API Key 绑定"
-                    checked={form.clearKey}
-                    disabled={saving}
-                    onChange={(checked) => {
-                      set('clearKey', checked);
-                      if (checked) set('apiKey', '');
-                    }}
-                  />
-                )}
-              </div>
               <Field helper={choice.locked ?? choice.note ?? undefined}>
                 <Select
                   label="角色"
@@ -279,31 +233,87 @@ export default function UserEditor({
                   onChange={(value) => set('role', value)}
                 />
               </Field>
-              <Select
-                label="性别"
-                value={form.gender}
-                options={optionsWith(GENDER_OPTIONS, form.gender)}
-                disabled={saving}
-                onChange={(value) => set('gender', value)}
-              />
-              <DateInput
-                id={id('birthday')}
-                label="生日"
-                fieldClassName="min-w-0 @lg/form:col-span-2"
-                value={form.birthday}
-                readOnly={saving}
-                onChange={(event) => set('birthday', event.target.value)}
-              />
             </FormGrid>
-            <Textarea
-              id={id('bio')}
-              label="个人简介"
-              rows={3}
-              className="resize-none"
-              value={form.bio}
-              readOnly={saving}
-              onChange={(event) => set('bio', event.target.value)}
-            />
+            <section className="space-y-4 border-t border-outline-variant pt-4">
+              <h4 className="text-title-s text-on-surface">个人资料</h4>
+              <FormGrid from="sm">
+                <Select
+                  label="性别"
+                  value={form.gender}
+                  options={optionsWith(GENDER_OPTIONS, form.gender)}
+                  disabled={saving}
+                  onChange={(value) => set('gender', value)}
+                />
+                <DateInput
+                  id={id('birthday')}
+                  label="生日"
+                  fieldClassName="min-w-0"
+                  value={form.birthday}
+                  readOnly={saving}
+                  onChange={(event) => set('birthday', event.target.value)}
+                />
+              </FormGrid>
+              <Textarea
+                id={id('bio')}
+                label="个人简介"
+                rows={3}
+                className="resize-none"
+                value={form.bio}
+                readOnly={saving}
+                onChange={(event) => set('bio', event.target.value)}
+              />
+            </section>
+            <section className="space-y-4 border-t border-outline-variant pt-4">
+              <h4 className="text-title-s text-on-surface">密码与 API Key</h4>
+              <FormGrid>
+                <Input
+                  id={id('password')}
+                  label="新密码"
+                  type="password"
+                  name="new-password"
+                  autoComplete="new-password"
+                  value={form.password}
+                  readOnly={saving}
+                  error={errors.password}
+                  helper={`留空则不修改；修改后该用户需在所有设备上重新登录。${PASSWORD_HINT}`}
+                  onChange={(event) => set('password', event.target.value)}
+                  trailing={
+                    <IconButton
+                      aria-label="生成随机密码"
+                      icon={<MdPassword />}
+                      disabled={saving}
+                      onClick={() => void generate()}
+                    />
+                  }
+                />
+                <div className="min-w-0 space-y-2">
+                  <Input
+                    id={id('api-key')}
+                    label="新的 Derpibooru API Key"
+                    name="admin-edit-api-key"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="font-mono"
+                    value={form.apiKey}
+                    readOnly={saving || form.clearKey}
+                    error={errors.apiKey}
+                    helper={`${keyState}；留空则不修改。`}
+                    onChange={(event) => set('apiKey', event.target.value)}
+                  />
+                  {credential.has_key && (
+                    <Checkbox
+                      label="解除该用户的 API Key 绑定"
+                      checked={form.clearKey}
+                      disabled={saving}
+                      onChange={(checked) => {
+                        set('clearKey', checked);
+                        if (checked) set('apiKey', '');
+                      }}
+                    />
+                  )}
+                </div>
+              </FormGrid>
+            </section>
             {badges.length > 0 && (
               <section aria-labelledby={badgesHeading} className="space-y-2">
                 <h4 id={badgesHeading} className="text-label-l text-on-surface-variant">
@@ -350,7 +360,7 @@ export default function UserEditor({
             onRetry={isRetryable(detailError) ? onRetryDetail : undefined}
           />
         ) : (
-          <div className="@container/form max-w-2xl space-y-4" aria-label="正在加载用户资料">
+          <div className="@container/form space-y-4" aria-label="正在加载用户资料">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0 flex-1 space-y-1.5">
                 <Skeleton className="h-6 w-48" />

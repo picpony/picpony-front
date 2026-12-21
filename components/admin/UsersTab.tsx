@@ -1,11 +1,11 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { MdBlock, MdCheckCircle, MdDeleteOutline, MdEdit } from 'react-icons/md';
+import { useMemo, useState } from 'react';
+import { MdBlock, MdCheckCircle, MdDeleteOutline, MdEdit, MdExpandLess } from 'react-icons/md';
 import Badge from '@/components/Badge';
 import DataTable, { type Column } from '@/components/DataTable';
 import IconButton from '@/components/IconButton';
-import { captureInlineEditorLayout } from '@/components/InlineEditorPanel';
+import { useRowEditor } from './useRowEditor';
 import RoleBadge from '@/components/RoleBadge';
 import SearchInput from '@/components/SearchInput';
 import { showToast } from '@/components/Toast';
@@ -55,11 +55,17 @@ export default function UsersTab({ token, role, viewerId }: AdminPanelProps) {
   const rowMutation = useAdminMutation(token);
   const saveMutation = useAdminMutation(token);
   const badgeMutation = useAdminMutation(token);
-  const { confirm, confirmThen, confirmDialog } = useConfirm();
+  const { confirmThen, confirmDialog } = useConfirm();
 
   const [query, setQuery] = useState('');
-  const [editing, setEditing] = useState<{ id: number; closing: boolean } | null>(null);
-  const dirtyRef = useRef(false);
+  const { editing, setEditing, setDirty, openEditor, closeEditor, guard } = useRowEditor(
+    confirmThen,
+    saveMutation.isPending,
+    (id) => {
+      const user = users.find((row) => row.id === id);
+      return user ? named(user) : '该用户';
+    },
+  );
   /* `session` counts openings, so each one starts from the badge's own values while a closing
      dialog keeps its key (and its exit). */
   const [badgeEdit, setBadgeEdit] = useState<{
@@ -88,31 +94,6 @@ export default function UsersTab({ token, role, viewerId }: AdminPanelProps) {
 
   const editingUser = editing ? (users.find((user) => user.id === editing.id) ?? null) : null;
   const detail = useResource(userDetail, editing && token ? { token, id: editing.id } : SKIP);
-  const setDirty = useCallback((dirty: boolean) => {
-    dirtyRef.current = dirty;
-  }, []);
-
-  const openEditor = async (user: AdminUser, trigger: HTMLElement) => {
-    /* A save in flight keeps its editor: a second row cannot open over it. */
-    if (editing && saveMutation.isPending(editing.id)) return;
-    if (editing && editing.id !== user.id && !editing.closing && dirtyRef.current) {
-      const current = users.find((row) => row.id === editing.id);
-      const discard = await confirm({
-        title: '确认放弃修改',
-        message: `确定要放弃对${current ? named(current) : '该用户'}的修改吗？`,
-        tone: 'filled',
-      });
-      if (!discard) return;
-    }
-    captureInlineEditorLayout(trigger);
-    dirtyRef.current = false;
-    setEditing({ id: user.id, closing: false });
-  };
-
-  const closeEditor = () => {
-    if (!editing || saveMutation.isPending(editing.id)) return;
-    setEditing({ ...editing, closing: true });
-  };
 
   const save = (user: adminApi.AdminUserDetail, changes: adminApi.AdminUserChanges | null) => {
     if (!changes) {
@@ -299,14 +280,16 @@ export default function UsersTab({ token, role, viewerId }: AdminPanelProps) {
           <>
             <IconButton
               size="sm"
-              icon={<MdEdit />}
+              icon={open ? <MdExpandLess /> : <MdEdit />}
+              selected={open}
+              tooltip={open ? '收起编辑' : undefined}
               aria-label={`编辑用户 ${user.username}`}
               aria-expanded={open}
               aria-controls={userEditorId(user.id)}
               disabled={busy && !open}
               onClick={(event) => {
                 if (open) closeEditor();
-                else void openEditor(user, event.currentTarget);
+                else openEditor(user, event.currentTarget);
               }}
             />
             {!self && (
@@ -369,10 +352,22 @@ export default function UsersTab({ token, role, viewerId }: AdminPanelProps) {
   };
 
   const keyword = query.trim();
+  const summary = read.data ? (keyword ? `找到 ${paged.total} 位用户` : `共 ${paged.total} 位用户`) : undefined;
   return (
-    <div className="space-y-6">
-      <SectionHeader section="users" onRefresh={read.refresh} isLoading={read.refreshing} />
-      <SearchInput value={query} onChange={setQuery} placeholder="搜索用户 ID、用户名或邮箱…" />
+    <div className="space-y-4">
+      <SectionHeader section="users" subtitle={summary} onRefresh={read.refresh} isLoading={read.refreshing} />
+      <SearchInput
+        value={query}
+        onChange={(value) => {
+          // A match on page one can move off the page when the search is cleared.
+          guard(() => {
+            setEditing(null);
+            setQuery(value);
+          });
+        }}
+        disabled={saveMutation.busy}
+        placeholder="搜索用户 ID、用户名或邮箱…"
+      />
       <AdminListAnchor>
         <DataTable<AdminUser>
           columns={columns}
@@ -388,11 +383,13 @@ export default function UsersTab({ token, role, viewerId }: AdminPanelProps) {
         <AdminPager
           page={paged.page}
           totalPages={paged.totalPages}
+          disabled={saveMutation.busy}
+          guardPageChange={guard}
           onPageChange={(page) => {
             setEditing(null);
             paged.setPage(page);
           }}
-          summary={read.data ? (keyword ? `找到 ${paged.total} 位用户` : `共 ${paged.total} 位用户`) : undefined}
+          summary={paged.totalPages > 1 ? summary : undefined}
         />
       </AdminListAnchor>
       <BadgeEditDialog

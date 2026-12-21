@@ -186,6 +186,7 @@ function fixture(file, api = {}, initialData = {}, { expose = '', expand = [], m
     '@/components/InlineEditorPanel': {
       default: '@/components/InlineEditorPanel:default',
       captureInlineEditorLayout: () => {},
+      editorReturnFocus: () => undefined,
     },
     '@/lib/hooks': {
       readToken: () => session.token,
@@ -251,6 +252,7 @@ function fixture(file, api = {}, initialData = {}, { expose = '', expand = [], m
   dependencies['./queries'] = load('components/admin/queries.ts', dependencies);
   dependencies['./useAdminMutation'] = load('components/admin/useAdminMutation.ts', dependencies);
   dependencies['./useSettled'] = load('components/admin/useSettled.ts', dependencies);
+  dependencies['./useRowEditor'] = load('components/admin/useRowEditor.ts', dependencies);
   dependencies['./paging'] = load('components/admin/paging.tsx', dependencies);
   dependencies['./figures'] = load('components/admin/figures.ts', dependencies);
   dependencies['./wealth'] = load('components/admin/wealth.ts', dependencies);
@@ -262,7 +264,15 @@ function fixture(file, api = {}, initialData = {}, { expose = '', expand = [], m
   dependencies['./rules'] = dependencies['./users/rules'] = load('components/admin/users/rules.ts', dependencies);
   dependencies['./users/UserEditor'] = load('components/admin/users/UserEditor.tsx', dependencies);
   /* The glossary's parts import their siblings one directory down. */
-  for (const name of ['useAdminMutation', 'useSettled', 'queries', 'AdminForm', 'SectionHeader', 'paging']) {
+  for (const name of [
+    'useAdminMutation',
+    'useRowEditor',
+    'useSettled',
+    'queries',
+    'AdminForm',
+    'SectionHeader',
+    'paging',
+  ]) {
     if (dependencies[`./${name}`]) dependencies[`../${name}`] = dependencies[`./${name}`];
   }
   dependencies['./model'] = load('components/admin/glossary/model.ts', dependencies);
@@ -270,7 +280,7 @@ function fixture(file, api = {}, initialData = {}, { expose = '', expand = [], m
   dependencies['./TagEditor'] = load('components/admin/glossary/TagEditor.tsx', dependencies);
   const loaded = file ? load(`components/admin/${file}.tsx`, dependencies, expose) : {};
   const Component = loaded.default;
-  const viewer = { role: 'super_admin', viewerId: 1 };
+  const viewer = { role: 'super_admin', viewerId: 1, active: true };
   return {
     hooks,
     session,
@@ -565,6 +575,25 @@ test('the wealth dialog refuses an empty change and a deduction below zero witho
   assert.deepEqual(JSON.parse(JSON.stringify(requests)), [
     { expected_coins: 20, expected_experience: 50, experience: 60, experience_reason: '补发' },
   ]);
+  fx.hooks.dispose();
+});
+
+test('clearing a user search asks before a first-page draft falls outside the unfiltered page', () => {
+  const people = Array.from({ length: 80 }, (_, i) => ({ id: i + 1, username: `member-${i + 1}`, role: 'user' }));
+  const user = people.at(-1);
+  const fx = fixture('UsersTab', {}, { 'admin-users': usersOf(people), 'admin-user-detail': detailOf(user) });
+  const search = () => byType(fx.render(), 'SearchInput');
+  search().props.onChange(user.username);
+  iconButton(actionCell(fx.render(), user), `编辑用户 ${user.username}`).props.onClick({ currentTarget: {} });
+  const table = () => byType(fx.render(), 'DataTable').props;
+  table().expandedRow(user).props.onDirtyChange(true);
+  search().props.onChange('');
+  assert.equal(fx.asked.at(-1)?.title, '确认放弃修改');
+  assert.equal(table().expandedRow(user), null);
+  assert.equal(
+    table().rows.some((row) => row.id === user.id),
+    false,
+  );
   fx.hooks.dispose();
 });
 
@@ -1368,6 +1397,32 @@ test('a shop item is refused on its own fields, saved with the item body, and ed
   fx.hooks.dispose();
 });
 
+test('refreshing stock cannot silently rebase the open shop draft onto a new revision', () => {
+  const item = {
+    id: 6,
+    name: '头像框',
+    image_url: null,
+    description: '',
+    price: 5,
+    stock: 4,
+    active: true,
+    revision: 3,
+  };
+  const fx = fixture(
+    'ShopTab',
+    { adminSaveShopItem: () => assert.fail('a stale form must not save') },
+    { 'admin-shop': [item] },
+  );
+  iconButton(actionCell(fx.render(), item), '编辑商品 头像框').props.onClick({ currentTarget: {} });
+  const editor = () => expandTree(byType(fx.render(), 'DataTable').props.expandedRow(item), ['ShopItemForm']);
+  change(input(editor(), 'label', '商品名称'), '未保存');
+  fx.data['admin-shop'] = [{ ...item, revision: 4, stock: 9 }];
+  assert.equal(input(editor(), 'label', '商品名称').props.value, '未保存');
+  assert.equal(button(editor(), '保存修改').props.disabled, true);
+  adminForm(editor()).props.onSubmit();
+  fx.hooks.dispose();
+});
+
 async function openGlossary(fx) {
   fx.render();
   fx.hooks.effects();
@@ -1583,10 +1638,12 @@ for (const operation of ['import', 'delete', 'sync']) {
       await settle();
       assert.deepEqual(fx.toasts.at(-1), ['已导入 2 个标签', 'success']);
     } else if (operation === 'delete') {
-      byType(tree, 'DataTable')
-        .props.columns.find((column) => column.key === 'select')
-        .header.props.onChange();
+      iconButton(actionCell(tree, glossaryTags[0]), '编辑标签 tag-1').props.onClick({ currentTarget: {} });
+      const editor = () => byType(fx.render(), 'DataTable').props.expandedRow(glossaryTags[0]);
+      editor().props.onDirtyChange(true);
+      find(tree, (node) => node.props?.label === '全选本页标签').props.onChange(true);
       button(fx.render(), '批量删除（2）').props.onClick();
+      assert.equal(editor().props.deleting, true, 'the editor cannot save a row being deleted');
       assert.equal(
         fx.asked.at(-1).message,
         '确定要永久删除选中的 2 个标签吗？tag-1、tag-2。此操作无法恢复。',
@@ -1595,6 +1652,7 @@ for (const operation of ['import', 'delete', 'sync']) {
       await settle();
       assert.deepEqual(JSON.parse(JSON.stringify(writes)), [[[1, 2]]], 'one request names every id');
       assert.equal(button(fx.render(), '批量删除（2）'), undefined, 'the selection is gone with the rows');
+      assert.equal(editor(), null, 'a deleted row no longer owns a draft or a discard prompt');
     } else {
       dialog(tree, 'SyncDialog').props.onFinished({
         created: 2,
@@ -1612,6 +1670,40 @@ for (const operation of ['import', 'delete', 'sync']) {
     fx.hooks.dispose();
   });
 }
+
+test('P6-O7: bulk delete names the selected tags, including ones on other pages', async () => {
+  const writes = [];
+  const fx = fixture(
+    'glossary/GlossaryTab',
+    {
+      batchDeleteDictionaryTags: async (_, ids) => {
+        writes.push(ids);
+        return { deleted_count: ids.length };
+      },
+    },
+    glossaryData(),
+  );
+  const page = fx.data['admin-dictionary'];
+  page.total = 101;
+  const first = await openGlossary(fx);
+  const select = (tree, tag) =>
+    byType(tree, 'DataTable')
+      .props.columns.find((column) => column.key === 'select')
+      .render(tag)
+      .props.onChange(true);
+  select(first, page.tags[0]);
+  byType(fx.render(), 'Pagination').props.onPageChange(2);
+  page.tags = [{ ...page.tags[0], id: 101, en: 'tag-101' }];
+  select(fx.render(), page.tags[0]);
+  button(fx.render(), '批量删除（2）').props.onClick();
+  assert.equal(
+    fx.asked.at(-1).message,
+    '确定要永久删除选中的 2 个标签吗？tag-1、tag-101。其中 1 个不在当前页。此操作无法恢复。',
+  );
+  await settle();
+  assert.deepEqual(plainOf(writes), [[1, 101]]);
+  fx.hooks.dispose();
+});
 
 test('a bulk write confirmed after leaving the glossary still invalidates lookup caches', async () => {
   const response = deferred();
@@ -1648,7 +1740,11 @@ test('handling a feedback opens its tag under its row, and saving the tag closes
   assert.equal(find(fx.render(), (node) => node.type === '@/components/SearchInput:default').props.value, 'TAG-2');
   fx.hooks.effects();
   await new Promise((resolve) => setTimeout(resolve, 450));
-  const editor = byType(fx.render(), 'DataTable').props.expandedRow(glossaryTags[1]);
+  fx.viewer.active = false;
+  const expanded = () => byType(fx.render(), 'DataTable').props.expandedRow(glossaryTags[1]);
+  assert.equal(expanded(), null, 'a late read cannot open an editor on another section');
+  fx.viewer.active = true;
+  const editor = expanded();
   assert.equal(editor?.type.name, 'TagEditor', 'the filtered list opens the tag the feedback names');
   assert.equal(editor.props.workOrder.id, 31);
   editor.props.onSave({
@@ -2079,16 +2175,10 @@ test("review P6-F7: 屏蔽标签 refuses a comma, which every visitor's search w
   );
   fx.render();
   fx.hooks.effects();
-  const addButton = () =>
-    find(
-      fx.render(),
-      (node) =>
-        node.type === '@/components/Button:default' &&
-        typeof node.props.children === 'string' &&
-        node.props.children.includes('添加'),
-    );
-  const opener = addButton();
-  if (opener) opener.props.onClick();
+  const opener = find(fx.render(), (node) => node.props?.['aria-controls'] === 'block-tag-add-spoilers');
+  opener.props.onClick();
+  const targetForm = () => find(fx.render(), (node) => node.props?.['aria-label'] === '向「中等限制」添加标签');
+  assert.ok(targetForm());
   const field = () => find(fx.render(), (node) => node.type === '@/components/Input:Input');
   assert.ok(field(), 'the add field is open');
   for (const typed of ['explicit, grimdark', 'explicit，grimdark']) {
@@ -2098,6 +2188,10 @@ test("review P6-F7: 屏蔽标签 refuses a comma, which every visitor's search w
     assert.equal(adds.length, 0, `${typed} is not sent`);
     assert.match(field().props.error, /逗号/);
   }
+  change(field(), 'sample');
+  targetForm().props.onSubmit({ preventDefault() {} });
+  await settle();
+  assert.deepEqual(plainOf(adds), [{ filter: 'spoilers', tag: 'sample' }]);
   fx.hooks.dispose();
 });
 
@@ -2209,8 +2303,7 @@ test('P6-O4: saved assistant provider and model configs replace the unified snap
   assert.equal(writes.length, 2, 'both ProviderEditor and ModelEditor commit d.config straight into assistantQuery');
 });
 
-test('P6-O7 / P6-O14: bulk delete names what it deletes; removing a user reads the editor as it is', () => {
-  assert.match(readRepoFile('components/admin/glossary/GlossaryTab.tsx'), /selectedNames\.current\.get\(id\)/);
+test('P6-O14: removing a user reads the editor as it is', () => {
   assert.match(
     readRepoFile('components/admin/UsersTab.tsx'),
     /setEditing\(\(current\) => \(current\?\.id === user\.id \? null : current\)\)/,

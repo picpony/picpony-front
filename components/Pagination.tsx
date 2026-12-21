@@ -15,6 +15,8 @@ interface PaginationProps {
   totalPages?: number;
   hasMore?: boolean;
   onPageChange: (page: number) => void;
+  /** Defer the page turn and its scroll together while a draft awaits confirmation. */
+  guardPageChange?: (proceed: () => void) => void;
   disabled?: boolean;
   /** Number of numbered buttons; trimmed automatically on narrow screens. */
   siblings?: number;
@@ -57,6 +59,7 @@ export default function Pagination({
   totalPages,
   hasMore,
   onPageChange,
+  guardPageChange,
   disabled,
   siblings = 2,
   scrollToTop = true,
@@ -102,6 +105,11 @@ export default function Pagination({
     if (disabled) return;
     if (page < 1 || (known && page > totalPages)) return;
     if (page === currentPage) return;
+    if (guardPageChange) guardPageChange(() => turn(page));
+    else turn(page);
+  };
+
+  const turn = (page: number) => {
     onPageChange(page);
     if (!scrollToTop) return;
     /* Which *container* to scroll, before deciding where in it. A pager inside a
