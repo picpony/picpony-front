@@ -154,14 +154,18 @@ def run(origin):
             expect(page.get_by_role('button', name='Open loose', exact=True)).to_be_focused()
 
             # Captcha failure, retry, drag protocol, reset completion/watchdog/cancel, touch protocol.
-            page.get_by_role('button', name='Open captcha', exact=True).click()
+            open_guard = page.get_by_role('button', name='Open captcha', exact=True)
             captcha = page.get_by_role('dialog', name='安全验证')
+            cancel = captcha.get_by_role('button', name='取消', exact=True)
+            manual = captcha.get_by_role('button', name='改用滑块', exact=True)
+            retry = captcha.get_by_role('button', name='重新获取验证码', exact=True)
+            slider = captcha.locator('.cursor-grab:not(.pointer-events-none)')
+            open_guard.click()
             expect(captcha).to_contain_text('验证码加载失败')
             expect(captcha).to_contain_text('请求失败，请稍后再试')
-            expect(page.get_by_role('button', name='取消', exact=True)).to_be_visible()
+            expect(cancel).to_be_visible()
             page.evaluate('window.failGet=false')
-            page.get_by_role('button', name='重新获取验证码').click()
-            slider = captcha.locator('.cursor-grab')
+            retry.click()
             expect(slider).to_be_visible()
             assert slider.get_attribute('tabindex') is None
             assert captcha.get_by_role('slider').count() == 0
@@ -173,9 +177,8 @@ def run(origin):
 
             def drag_captcha():
                 expect(captcha.locator('img[alt="验证码背景"]')).to_be_visible()
-                handle = captcha.locator('.cursor-grab')
-                expect(handle).to_be_visible()
-                box = handle.bounding_box()
+                expect(slider).to_be_visible()
+                box = slider.bounding_box()
                 assert box
                 page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
                 page.mouse.down()
@@ -190,11 +193,11 @@ def run(origin):
             assert track[0] == [0, 0, 0] and track[-1][0] == round(calls[0]['x']) and len(track) <= 150
             assert track[-1][1] == 3
             assert all(a[2] <= b[2] for a, b in zip(track, track[1:]))
-            expect(page.get_by_role('dialog', name='安全验证')).not_to_be_visible()
+            expect(captcha).not_to_be_visible()
 
             page.wait_for_timeout(300)
             page.evaluate('window.verifySuccess=false;window.verified=null')
-            page.get_by_role('button', name='Open captcha', exact=True).click()
+            open_guard.click()
             expect(captcha.locator('img[alt="验证码背景"]')).to_be_visible()
             gets = page.evaluate('window.getCalls')
             drag_captcha()
@@ -227,32 +230,72 @@ def run(origin):
             gets = page.evaluate('window.getCalls')
             drag_captcha()
             page.wait_for_function('window.resetRuns.length===3')
-            page.get_by_role('button', name='取消', exact=True).click()
-            expect(page.get_by_role('dialog', name='安全验证')).not_to_be_visible()
+            cancel.click()
+            expect(captcha).not_to_be_visible()
             assert page.evaluate('window.resetRuns[2].killed')
             page.evaluate('window.resetRuns[2].complete();window.feedbackTier="off"')
             page.wait_for_timeout(650)
             assert page.evaluate('window.getCalls') == gets
 
-            page.evaluate('window.verifySuccess=true;window.pendingVerify=true')
-            page.get_by_role('button', name='Open captcha', exact=True).click()
+            # A pending get must release the cookie before a same-task reopen, even mid-exit.
+            page.evaluate('window.overlayTier="standard";window.pendingGet=true;window.verifySuccess=true')
+            open_guard.click()
+            page.wait_for_function('!!window.resolveGet')
+            expect(captcha).to_contain_text('正在加载验证码…')
+            assert page.evaluate(
+                """()=>{
+                  const signal=window.getSignal;
+                  if(signal.aborted)return false;
+                  window.setCaptcha(false);
+                  window.pendingGet=false;
+                  window.setCaptcha(true);
+                  return signal.aborted;
+                }"""
+            )
+            expect(slider).to_be_visible()
+            page.evaluate('window.resolveGet();window.pendingVerify=true')
             drag_captcha()
             page.wait_for_function('!!window.resolveVerify')
-            page.get_by_role('button', name='取消', exact=True).click()
-            page.evaluate('window.resolveVerify()')
-            page.wait_for_timeout(300)
+            expect(captcha).to_contain_text('正在验证…')
+            assert page.evaluate("window.calls.at(-1).id==='fixture-challenge-'+window.getCalls")
+            page.evaluate('window.rerender()')
+            assert page.evaluate('!window.verifySignal.aborted')
+            cancel.click()
+            assert page.evaluate('window.verifySignal.aborted')
+            page.evaluate('window.resolveVerify();window.pendingVerify=false;window.overlayTier="off"')
+            expect(captcha).not_to_be_visible()
             assert page.evaluate('window.verified') is None, 'Cancelled verification must not log in during modal exit'
 
-            page.evaluate('window.pendingVerify=false')
-            page.get_by_role('button', name='Open captcha', exact=True).click()
-            expect(captcha.locator('img[alt="验证码背景"]')).to_be_visible()
-            slider = captcha.locator('.cursor-grab')
+            # A rate limit or an unknown outcome requires an explicit retry. A broken image is not draggable.
+            page.evaluate('window.limitGet=true')
+            open_guard.click()
+            expect(captcha).to_contain_text('请求过于频繁')
+            page.evaluate('window.limitGet=false;window.brokenPiece=true')
+            retry.click()
+            expect(captcha).to_contain_text('图片无法显示')
+            expect(slider).not_to_be_visible()
+            page.evaluate('window.brokenPiece=false')
+            for flag, message in [('limitVerify', '请求过于频繁'), ('timeoutVerify', '请求超时')]:
+                gets = page.evaluate(f'window.{flag}=true;window.getCalls')
+                retry.click()
+                drag_captcha()
+                expect(captcha).to_contain_text(message)
+                page.evaluate(f'window.{flag}=false;window.rerender()')
+                expect(retry).to_be_visible()
+                assert captcha.inner_text().count(message) == 1
+                assert page.evaluate('window.getCalls') == gets + 1
+                assert page.evaluate('window.verified') is None
+            cancel.click()
+
+            open_guard.click()
             expect(slider).to_be_visible()
             slider.evaluate(
                 """el=>{
                   const rect=el.getBoundingClientRect(), x=rect.left+rect.width/2, y=rect.top+rect.height/2;
-                  const touch=(dx,dy)=>new Touch({identifier:1,target:el,clientX:x+dx,clientY:y+dy});
+                  const touch=(dx,dy,identifier=1)=>new Touch({identifier,target:el,clientX:x+dx,clientY:y+dy});
                   el.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,cancelable:true,touches:[touch(0,0)],changedTouches:[touch(0,0)]}));
+                  // Lifting a different finger must not submit or cancel this gesture.
+                  document.dispatchEvent(new TouchEvent('touchend',{bubbles:true,cancelable:true,touches:[touch(0,0)],changedTouches:[touch(100,50,2)]}));
                   for(let step=1;step<=10;step++){
                     const point=touch(step*8,step*0.3);
                     document.dispatchEvent(new TouchEvent('touchmove',{bubbles:true,cancelable:true,touches:[point],changedTouches:[point]}));
@@ -266,6 +309,81 @@ def run(origin):
             assert pointer_track[0] == [0, 0, 0] and pointer_track[-1][0] == round(pointer['x'])
             assert pointer_track[-1][1] == 3 and len(pointer_track) > 2
 
+            # Login may reuse a server-issued slider, rate-limit the request, or verify automatically.
+            page.evaluate('window.verified=null;window.loginAccount="trusted"')
+            page.evaluate("Object.defineProperty(crypto,'subtle',{value:undefined,configurable:true})")
+            open_guard.click()
+            expect(slider).to_be_visible()
+            expect(captcha).to_contain_text('已改用滑块')
+            assert page.evaluate('window.guardStarts') == 0
+            cancel.click()
+
+            gets = page.evaluate('delete crypto.subtle;window.loginAccount="slider";window.getCalls')
+            open_guard.click()
+            expect(slider).to_be_visible()
+            assert page.evaluate('window.getCalls') == gets + 1
+            cancel.click()
+            page.evaluate('window.loginAccount="limited"')
+            open_guard.click()
+            expect(captcha).to_contain_text('请求过于频繁')
+            expect(manual).not_to_be_visible()
+            assert page.evaluate('window.getCalls') == gets + 1
+            cancel.click()
+
+            # Manual switch during challenge creation aborts it before the slider request starts.
+            page.evaluate('window.loginAccount="pending"')
+            open_guard.click()
+            page.wait_for_function('!!window.resolveGuard')
+            expect(captcha).to_contain_text('等待时间较长，可改用滑块')
+            page.evaluate("window.guardSignal.addEventListener('abort',()=>window.getsAtAbort=window.getCalls)")
+            manual.click()
+            expect(captcha).to_be_focused()
+            expect(slider).to_be_visible()
+            expect(captcha).to_contain_text('已改用滑块')
+            assert page.evaluate('window.getsAtAbort===window.getCalls-1')
+            page.evaluate('window.resolveGuard();window.rerender()')
+            expect(slider).to_be_visible()
+            assert page.evaluate('window.guardChecks') == 0
+            cancel.click()
+
+            # A verification refusal can step up; HTTP 429 cannot issue another request on rerender.
+            for status in (429, 403):
+                page.evaluate('window.loginAccount="trusted";window.finishGuard=null')
+                open_guard.click()
+                page.wait_for_function('!!window.finishGuard')
+                starts, gets = page.evaluate('[window.guardStarts,window.getCalls]')
+                page.evaluate(f'window.finishGuard({status})')
+                if status == 429:
+                    expect(captcha).to_contain_text('请求过于频繁')
+                    expect(manual).not_to_be_visible()
+                    expect(slider).not_to_be_visible()
+                else:
+                    expect(slider).to_be_visible()
+                    expect(captcha).to_contain_text('已改用滑块')
+                page.evaluate('window.rerender()')
+                assert page.evaluate('window.guardStarts') == starts
+                assert page.evaluate('window.getCalls') == gets + (status == 403)
+                cancel.click()
+
+            for action in ('switch', 'cancel', 'pass'):
+                page.evaluate('window.loginAccount="trusted";window.finishGuard=null')
+                open_guard.click()
+                page.wait_for_function('!!window.finishGuard')
+                expect(manual).to_be_visible()
+                if action == 'pass':
+                    expect(captcha).not_to_contain_text('等待时间较长')
+                    page.evaluate('window.finishGuard()')
+                    page.wait_for_function('window.verified==="auto-token"')
+                else:
+                    (manual if action == 'switch' else cancel).click()
+                    assert page.evaluate('window.guardSignal.aborted')
+                    page.evaluate('window.finishGuard()')
+                    if action == 'switch':
+                        expect(slider).to_be_visible()
+                        cancel.click()
+                    assert page.evaluate('window.verified') is None
+                expect(captcha).not_to_be_visible()
+
             assert not errors, errors
             print(
                 'PASS: modal Tab boundaries, portal focus, topmost Escape, simultaneous nesting and paint order, '
@@ -273,7 +391,8 @@ def run(origin):
                 'callback updates, disabled Escape, nested restoration, '
                 'drawer/detail isolation, uncontained layer beside live chrome, captcha failure/retry/cancel, '
                 'reset completion/watchdog/closing, mouse and touch protocol, no keyboard/contact entry, '
-                'cancellation during exit'
+                'abort/reopen, image failure, timeout, PonyGuard automatic verification, step-up, '
+                'manual switch before and after issue, rate limits without automatic retries'
             )
 
 

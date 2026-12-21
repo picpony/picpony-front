@@ -1326,6 +1326,47 @@ test('only accepted block-tag mutations expire both Next tags and the process me
   assert.equal(invalidations, 2, 'and leaves the filter definitions alone');
 });
 
+test('PonyGuard cookies only reach verification consumers; login keeps both private Set-Cookie headers', async () => {
+  const cookie = 'picpony_challenge=challenge; picpony_device=device';
+  const issued = [
+    'auth_bind=binding; Path=/; HttpOnly; SameSite=Lax; Secure',
+    'picpony_device=rotated; Path=/; HttpOnly; SameSite=Strict; Secure',
+  ];
+  let forwarded;
+  env.setFetch(async (url, init) => {
+    forwarded = init.headers.get('cookie');
+    const response = json({}, { headers: { 'Cache-Control': 'public, max-age=60' } });
+    if (String(url).endsWith('/auth/session')) for (const value of issued) response.headers.append('Set-Cookie', value);
+    return response;
+  });
+  const post = (path) =>
+    v1.POST(
+      request(`https://app.invalid/api/v1/${path}`, { method: 'POST', headers: { Cookie: cookie } }),
+      context(path.split('/')),
+    );
+  for (const path of ['auth/challenges', 'auth/challenges/token/verification', 'auth/session']) {
+    const response = await post(path);
+    assert.equal(forwarded, cookie);
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    if (path === 'auth/session') assert.deepEqual(response.headers.getSetCookie(), issued);
+  }
+  for (const path of [
+    'auth/registrations',
+    'auth/password-resets',
+    'auth/email-verifications/token/resends',
+    'search/feedback',
+  ]) {
+    await post(path);
+    assert.equal(forwarded, 'picpony_challenge=challenge');
+  }
+  const media = await v1.GET(
+    request('https://app.invalid/api/v1/media/foo', { headers: { Cookie: cookie } }),
+    context(['media', 'foo']),
+  );
+  assert.equal(forwarded, null);
+  assert.equal(media.headers.get('Cache-Control'), 'public, max-age=60');
+});
+
 test('the /api/v1 proxy forwards only the cookies the backend reads', async () => {
   let forwarded;
   env.setFetch(async (_, init) => {

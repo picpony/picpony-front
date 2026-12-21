@@ -101,22 +101,24 @@ const SKIP_REQUEST_HEADERS = new Set([
   'accept-encoding',
 ]);
 
-/**
- * The app's own cookies, which the backend never reads. They are this origin's (theme, motion,
- * the hidden-tag fingerprint, the spoiler list…), and forwarding them sent a visitor's hidden
- * tags upstream with every API call and put kilobytes on requests the backend only needs
- * `auth_bind` from. Everything else in the header passes through untouched.
- */
+/** Preference cookies stay in Next. PonyGuard state only travels on the POSTs that use it,
+ * so a logged-out browser does not turn every anonymous media read into a private request. */
 const APP_COOKIES = new Set<string>(Object.values(COOKIE_KEYS));
 
-function backendCookies(header: string): string {
+function backendCookies(header: string, method: string, suffix: string): string {
+  const auth = method === 'POST' && suffix.startsWith('/auth/');
+  const device =
+    auth && (suffix === '/auth/session' || suffix === '/auth/challenges' || suffix.startsWith('/auth/challenges/'));
+  const challenge = auth || (method === 'POST' && suffix === '/search/feedback');
   return header
     .split(';')
     .map((part) => part.trim())
-    .filter(
-      (part) =>
-        part && !APP_COOKIES.has(part.slice(0, part.indexOf('=') === -1 ? part.length : part.indexOf('=')).trim()),
-    )
+    .filter((part) => {
+      const name = part.split('=', 1)[0].trim();
+      if (name === 'picpony_device') return device;
+      if (name === 'picpony_challenge') return challenge;
+      return name && !APP_COOKIES.has(name);
+    })
     .join('; ');
 }
 
@@ -293,7 +295,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   request.headers.forEach((value, key) => {
     if (SKIP_REQUEST_HEADERS.has(key) || connectionHeaders.has(key)) return;
     if (key === 'cookie') {
-      const forwarded = backendCookies(value);
+      const forwarded = backendCookies(value, request.method, suffix);
       if (forwarded) {
         hasBackendCookie = true;
         headers.set(key, forwarded);

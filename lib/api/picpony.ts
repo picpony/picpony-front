@@ -16,7 +16,8 @@ export type { DeveloperState, MeUser, UpstreamIdentity };
 import { parseEquippedBadges, parseHeldBadges, type EquippedBadge, type HeldBadge } from '@/lib/userBadges';
 import type { Comment, PonyImage } from '@/lib/types/image';
 import type { TeamMember } from '@/lib/types/site';
-import type { CaptchaChallenge, CaptchaProof, CaptchaPoint } from '@/lib/types/captcha';
+import type { BrowserChallenge, CaptchaChallenge, CaptchaProof, CaptchaPoint } from '@/lib/types/captcha';
+import { browserWork, WORK_ALGORITHM } from '@/lib/ponyGuard';
 import { recordBrowsingHistory } from './history';
 import { decodeSanitizedText } from '@/lib/sanitizedText';
 import { ApiError, isApiError, toApiError } from './errors';
@@ -95,22 +96,10 @@ export interface PendingVerification {
   message?: string;
 }
 
-/** `POST /auth/session` — `account` is a username or an email. Sets the `auth_bind` cookie. */
-export async function login(data: {
-  account: string;
-  password: string;
-  captchaProof: string;
-  rememberDevice?: boolean;
-  totp?: string;
-}): Promise<SessionGrant> {
+/** The server remembers the browser after a successful slider login for an ordinary account. */
+export async function login(data: { account: string; password: string; captchaProof: string }): Promise<SessionGrant> {
   return api<SessionGrant>('POST', '/auth/session', {
-    json: {
-      account: data.account,
-      password: data.password,
-      captcha_proof: data.captchaProof,
-      remember_device: data.rememberDevice || undefined,
-      totp: data.totp || undefined,
-    },
+    json: { account: data.account, password: data.password, captcha_proof: data.captchaProof },
   });
 }
 
@@ -395,16 +384,9 @@ export async function getUnreadCounts(token: string, signal?: AbortSignal): Prom
 // Captcha (`src/pg/challenge.rs`), announcements
 // ---------------------------------------------------------------------------
 
-interface BrowserChallenge {
-  id: string;
-  kind: 'browser';
-  background: string;
-  salt: string;
-  iterations: number;
-  expires_in: number;
-}
+const CAPTCHA_TIMEOUT_MS = 8_000;
 
-/** Opt in to PonyGuard. The server can require an ordinary slider instead. */
+/** Only a login asks PonyGuard to select the challenge. Other actions always use a slider. */
 export async function guardChallenge(
   signal: AbortSignal,
   account: string,
@@ -414,58 +396,53 @@ export async function guardChallenge(
     json: { account },
     cache: 'no-store',
     signal,
-    timeoutMs: 8000,
+    timeoutMs: CAPTCHA_TIMEOUT_MS,
   });
   return data.challenge;
 }
 
-/** Fixed, public browser workload, not a password. No external scripts or fingerprint storage. */
 export async function guardVerify(challenge: BrowserChallenge, signal: AbortSignal): Promise<CaptchaProof> {
-  const { id, salt, iterations } = challenge;
-  if (!/^[a-f0-9]{32}$/.test(id) || !/^[a-f0-9]{64}$/.test(salt) || iterations !== 120000) {
+  const { id, algorithm, salt } = challenge;
+  if (algorithm !== WORK_ALGORITHM || !/^[a-f0-9]{32}$/.test(id) || !/^[a-f0-9]{64}$/.test(salt)) {
     throw new Error('验证参数无效');
   }
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey('raw', enc.encode(id), 'PBKDF2', false, ['deriveBits']);
+  const nonce = await browserWork(salt, signal);
   signal.throwIfAborted();
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', iterations, salt: enc.encode(salt) },
-    key,
-    256,
-  );
-  signal.throwIfAborted();
-  const work = Array.from(new Uint8Array(bits), (b) => b.toString(16).padStart(2, '0')).join('');
+  return submitChallenge(id, { nonce }, signal);
+}
+
+function submitChallenge(
+  id: string,
+  json: { nonce: number } | { x: number; trace: readonly CaptchaPoint[] },
+  signal?: AbortSignal,
+): Promise<CaptchaProof> {
   return api<CaptchaProof>('POST', `/auth/challenges/${seg(id)}/verification`, {
-    json: { work },
+    json,
     cache: 'no-store',
     signal,
-    timeoutMs: 8000,
+    timeoutMs: CAPTCHA_TIMEOUT_MS,
   });
 }
 
-/** `POST /auth/challenges {}` — a slider challenge; the browser keeps its `picpony_challenge` cookie. */
-export async function captchaGet(): Promise<CaptchaChallenge> {
+/** The browser keeps the challenge cookie; only the server knows the target x. */
+export async function captchaGet(signal?: AbortSignal): Promise<CaptchaChallenge> {
   const data = await api<{ challenge: CaptchaChallenge }>('POST', '/auth/challenges', {
     json: {},
     cache: 'no-store',
+    signal,
+    timeoutMs: CAPTCHA_TIMEOUT_MS,
   });
   return data.challenge;
 }
 
-/**
- * `POST /auth/challenges/{id}/verification {x, trace}` — `x` and the trace are in the challenge's
- * own 310px canvas units, the trace's `t` in milliseconds since the drag began. A miss is a 403
- * `CAPTCHA_MISMATCH`; a spent or expired challenge a 410 `CAPTCHA_EXPIRED`.
- */
-export async function captchaVerify(
+/** Coordinates are in the fixed logical canvas, not CSS pixels. */
+export function captchaVerify(
   challengeId: string,
   x: number,
   trace: readonly CaptchaPoint[],
+  signal?: AbortSignal,
 ): Promise<CaptchaProof> {
-  return api<CaptchaProof>('POST', `/auth/challenges/${seg(challengeId)}/verification`, {
-    json: { x, trace },
-    cache: 'no-store',
-  });
+  return submitChallenge(challengeId, { x, trace }, signal);
 }
 
 /** Only these refusal codes require a new captcha challenge. */

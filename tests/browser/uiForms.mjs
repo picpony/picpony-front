@@ -12,7 +12,7 @@ const virtual = {
   '@/lib/hero': `exports.isImageHeroTransitionRunning=()=>false;exports.waitForImageHeroTransition=()=>Promise.resolve();`,
   '@/lib/resources': `exports.sessionUser={read:({token})=>window.fixtureUser(token)};`,
   'react-icons/md': `const React=require('react');module.exports=new Proxy({}, {get:()=>props=>React.createElement('svg',props)});`,
-  'next/dynamic': `const React=require('react');module.exports=()=>props=>props.isOpen?React.createElement('button',{onClick:()=>props.onVerify('fixture-captcha')},'Pass captcha'):null;`,
+  'next/dynamic': `const React=require('react');module.exports=()=>props=>props.isOpen?React.createElement('button',{type:'button','data-mode':props.loginAccount?'auto':'slider',onClick:()=>props.onVerify('fixture-captcha')},'Pass captcha'):null;`,
   'next/navigation': `exports.useRouter=()=>({push:(...args)=>window.navigations.push(args)});`,
   './CaptchaModal': `module.exports=()=>null;`,
   './LottieIcon': `const React=require('react');module.exports=()=>{React.useEffect(()=>{window.authArtworkMounts+=1;},[]);return React.createElement('span',{'data-auth-artwork':''});};`,
@@ -47,7 +47,7 @@ import {useConfirm,usePrompt} from '@/components/ConfirmDialog';
 import {writeUserInfo,clearUserInfo,readToken} from '@/lib/hooks';
 window.requests=[];window.toasts=[];window.editorChanges=[];window.navigations=[];
 window.authConsumerRenders=0;window.authArtworkMounts=0;
-window.fixtureRequest=(name,args)=>new Promise(resolve=>window.requests.push({name,args,resolve}));
+window.fixtureRequest=(name,args)=>new Promise((resolve,reject)=>window.requests.push({name,args,resolve,reject}));
 window.respond=(index,data)=>window.requests[index].resolve(data);
 window.fixtureUser=async()=>({kind:'ok',user:{username:'Fixture'}});
 window.changeSession=(token)=>token?writeUserInfo({token,username:token}):clearUserInfo(readToken());

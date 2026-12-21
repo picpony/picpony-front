@@ -1,3 +1,13 @@
+/** A bounded login-only challenge; never contains a password or a device token. */
+export interface BrowserChallenge {
+  id: string;
+  kind: 'browser';
+  background: string;
+  algorithm: string;
+  salt: string;
+  expires_in: number;
+}
+
 /** A slider challenge (`POST /auth/challenges` → `challenge`, `src/pg/challenge.rs`). The target x stays on the server. */
 export interface CaptchaChallenge {
   id: string;

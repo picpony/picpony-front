@@ -17,11 +17,8 @@ import { dropQueuedPolicyAddress, isPolicyTab, policyHref, replacePolicyAddress,
 
 type PolicyKey = PolicyTab;
 
-/**
- * The documents' revision, printed under each one's title. Copy, not a computed date — the
- * documents name their own month — so it is one constant rather than three literals.
- */
-const REVISED = '2026年6月';
+/** Login security changes affect the cookie and privacy notices, not the service agreement. */
+const SECURITY_REVISED = '2026年12月';
 
 const TABS: TabItem<PolicyKey>[] = [
   { value: 'cookie', label: 'Cookie 政策' },
@@ -50,8 +47,8 @@ function H2({ children }: { children: ReactNode }) {
 }
 
 /** The revision line under each document. */
-function Revised() {
-  return <p className="text-body-s text-on-surface-variant">更新日期：{REVISED}</p>;
+function Revised({ date = '2026年6月' }: { date?: string }) {
+  return <p className="text-body-s text-on-surface-variant">更新日期：{date}</p>;
 }
 
 function UL({ children }: { children: ReactNode }) {
@@ -82,7 +79,7 @@ function OutLink({ href, children }: { href: string; children: ReactNode }) {
 function CookiePolicy() {
   return (
     <div>
-      <Revised />
+      <Revised date={SECURITY_REVISED} />
       <div className="mt-3 space-y-3">
         <P>
           PicPony（中文小马图库）使用必要的会话 Cookie 与浏览器本地存储，以维持登录状态、保存浏览偏好并保障站点安全。
@@ -115,6 +112,11 @@ function CookiePolicy() {
           <li>
             <strong>会话与安全防护（Session / Cookie）：</strong>保存服务端临时会话凭证、CSRF
             校验令牌及请求频率限制计数。
+          </li>
+          <li>
+            <strong>登录设备识别：</strong>普通账号通过密码和滑块验证后，本站会自动在当前浏览器写入
+            <Code>picpony_device</Code>，有效期为 14 天。同一账号再次登录时可自动完成验证，风险较高时仍需拖动滑块。
+            登出不会清除此 Cookie；可通过浏览器清除本站数据，修改密码也会使原记录失效。
           </li>
           <li>
             <strong>内容筛选与偏好（本地存储）：</strong>包括「内容分级」设置（如 Safe 或
@@ -316,7 +318,7 @@ function AgreementPolicy({ onOpen }: { onOpen: (tab: PolicyKey) => void }) {
 function PrivacyPolicy() {
   return (
     <div>
-      <Revised />
+      <Revised date={SECURITY_REVISED} />
       <div className="mt-3 space-y-3">
         <P>
           本《隐私政策》说明 PicPony
@@ -356,6 +358,10 @@ function PrivacyPolicy() {
             <strong>本地偏好与缓存数据：</strong>浏览器在 localStorage 中保存本设备的媒体偏好、搜索历史等数据。
             登录后，图库 API 线路开关等偏好可随账号同步。会话绑定 Cookie <Code>auth_bind</Code>
             仅用于校验请求来源，登出时清除。
+          </li>
+          <li>
+            <strong>登录设备识别：</strong>普通账号通过滑块验证并登录后，服务端将设备标识的哈希与账号关联，用于在 14
+            天内判断是否需要再次拖动滑块。该标识不会延长登录状态，登出后仍会保留。
           </li>
         </UL>
         <H2>2. 第三方服务与数据交互</H2>

@@ -4,7 +4,6 @@ import dynamic from 'next/dynamic';
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { MdArrowBack } from 'react-icons/md';
-import Checkbox from './Checkbox';
 import CodeInput from './CodeInput';
 /**
  * The captcha is behind `dynamic()` and behind a "has ever opened" latch: the modal with
@@ -255,15 +254,15 @@ function useFocusOnMount(
  * `mounted` is a one-way latch: `Modal`'s exit animation needs the element to stay.
  */
 function useCaptchaChallenge(onCaptchaChange: (open: boolean) => void, isCurrentFlow: () => boolean) {
-  const [mounted, setMounted] = useState(false);
-  const [open, setOpen] = useState(false);
+  const [dialog, setDialog] = useState<{ open: boolean; loginAccount?: string } | null>(null);
   const [preparing, setPreparing] = useState(false);
   const preparingRef = useRef(false);
   return {
-    mounted,
-    open,
+    mounted: dialog !== null,
+    open: dialog?.open ?? false,
+    loginAccount: dialog?.loginAccount,
     preparing,
-    request() {
+    request(loginAccount?: string) {
       if (preparingRef.current) return;
       preparingRef.current = true;
       setPreparing(true);
@@ -272,8 +271,7 @@ function useCaptchaChallenge(onCaptchaChange: (open: boolean) => void, isCurrent
           preparingRef.current = false;
           setPreparing(false);
           if (!isCurrentFlow()) return;
-          setMounted(true);
-          setOpen(true);
+          setDialog({ open: true, loginAccount });
           onCaptchaChange(true);
         },
         () => {
@@ -285,7 +283,7 @@ function useCaptchaChallenge(onCaptchaChange: (open: boolean) => void, isCurrent
       );
     },
     close() {
-      setOpen(false);
+      setDialog((current) => current && { ...current, open: false });
       onCaptchaChange(false);
     },
   };
@@ -338,9 +336,6 @@ function LoginForm({
 }: ViewProps) {
   const operation = useAuthOperation(isCurrentFlow);
   const [username, setUsername] = useState('');
-  const [rememberDevice, setRememberDevice] = useState(false);
-  const [showCode, setShowCode] = useState(false);
-  const [totp, setTotp] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const usernameRef = useRef<HTMLInputElement | null>(null);
@@ -360,7 +355,7 @@ function LoginForm({
     e.preventDefault();
     if (!isCurrentFlow() || operation.busy()) return;
     if (!form.check()) return;
-    captcha.request();
+    captcha.request(username.trim());
   };
 
   const onCaptchaVerify = async (proof: string) => {
@@ -369,21 +364,15 @@ function LoginForm({
     captcha.close();
     setIsLoading(true);
     try {
-      const grant = await login({ account: username.trim(), password, captchaProof: proof, rememberDevice, totp });
+      const grant = await login({ account: username.trim(), password, captchaProof: proof });
       if (!operation.current(pending)) return;
       if (!(await establishSession(grant, pending, operation.current))) return;
       showToast('已登录', 'success');
       onSuccess();
     } catch (err) {
       if (!operation.current(pending)) return;
-      if (isRefusal(err, 'MFA_REQUIRED')) {
-        setShowCode(true);
-        setTotp('');
-        showToast('请输入有效的管理员动态码', 'error');
-        return;
-      }
       showToast(failureOf(err, '登录失败，请检查用户名和密码'), 'error');
-      /* The proof was spent or lapsed before the request: the challenge again, nothing else. */
+      // An explicit refusal requires a slider, never another automatic login attempt.
       if (needsNewProof(err)) captcha.request();
     } finally {
       if (operation.finish(pending)) setIsLoading(false);
@@ -415,8 +404,6 @@ function LoginForm({
           value={username}
           onChange={(e) => {
             setUsername(e.target.value);
-            setRememberDevice(false);
-            setTotp('');
             form.clear('username');
           }}
         />
@@ -451,33 +438,9 @@ function LoginForm({
             忘记密码？
           </Button>
         </div>
-        <div>
-          <Checkbox
-            checked={rememberDevice}
-            onChange={setRememberDevice}
-            disabled={isLoading}
-            label={<span className="text-body-s">信任此设备 14 天（仅限普通账号）</span>}
-          />
-          {showCode ? (
-            <Input
-              id="auth-admin-totp"
-              label="管理员动态码"
-              type="text"
-              autoComplete="one-time-code"
-              inputMode="numeric"
-              maxLength={6}
-              value={totp}
-              onChange={(e) => setTotp(e.target.value.replace(/[^0-9]/g, ''))}
-            />
-          ) : (
-            <Button variant="text" onClick={() => setShowCode(true)}>
-              输入管理员动态码
-            </Button>
-          )}
-        </div>
         {captcha.mounted && (
           <CaptchaModal
-            loginAccount={username.trim()}
+            loginAccount={captcha.loginAccount === username.trim() ? captcha.loginAccount : undefined}
             isOpen={captcha.open}
             onClose={captcha.close}
             onVerify={onCaptchaVerify}

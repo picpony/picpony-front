@@ -20,6 +20,7 @@ import Logo from './Logo';
 import FollowHeight from './FollowHeight';
 import LoadingIndicator from '@/components/LoadingIndicator';
 import { cn } from '@/lib/utils';
+import { useMotionTier } from '@/lib/appearance';
 import { useMediaQuery } from '@/lib/hooks';
 import { MEDIA } from '@/lib/constants';
 
@@ -215,6 +216,7 @@ function AuthModal({
   isCurrentFlow: () => boolean;
 }) {
   const headingId = useId();
+  const overlayTier = useMotionTier('overlay');
   const finePointer = useMediaQuery(MEDIA.pointerFine);
   const artworkVisible = useMediaQuery(MEDIA.md);
   /* Keyed on the flow, so a fresh form never inherits the last one's answer: each form
@@ -251,9 +253,12 @@ function AuthModal({
       // 已输入内容时，点击遮罩不关闭（关闭按钮、Esc 与返回键仍然有效）
       closeOnOverlayClick={!dirty}
       hideCloseButton
-      // 整个窗口组件在验证码弹窗打开时缩小让位，带动画
-      // 独立 scale 属性与 Modal 的 WAAPI transform 分开，保留嵌套弹层的层级反馈
-      panelClassName={cn('transition-[scale] spring-default-spatial', captchaOpen ? 'scale-95' : 'scale-100')}
+      // Only the standard tier recedes behind the challenge. Modal owns the foreground transform.
+      panelClassName={
+        overlayTier === 'standard'
+          ? cn('transition-[scale] spring-default-spatial', captchaOpen ? 'scale-98' : 'scale-100')
+          : undefined
+      }
     >
       {/* 手机高度跟随内容自适应，桌面保持固定较高高度 */}
       <div className="flex md:min-h-[min(40rem,calc(100dvh-3rem))]">

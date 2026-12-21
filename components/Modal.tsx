@@ -379,6 +379,7 @@ export default function Modal({
         />
         <div
           ref={panelRef}
+          data-motion-spring="overlay"
           role={role}
           aria-modal="true"
           aria-labelledby={labelledBy ?? (title ? titleId : undefined)}

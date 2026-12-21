@@ -14,24 +14,33 @@ Protocol and transport rules for the Rust backend at [api.picpony.top](https://a
 
 ## PonyGuard
 
-`POST /auth/challenges?mode=auto` with `{account}` asks for a returning login only.
-Only ordinary users who explicitly opted into `remember_device` during a successful
-slider login may receive a browser challenge. The HttpOnly `picpony_device` cookie
-lasts 14 days, including across logout. It cannot replace a password. The server
-checks the account, device, password stamp, expiry and risk. An automatic proof
-cannot be used for other accounts, registration, resend, reset or feedback.
-Administrators always need a slider. Where configured they must also supply
-`totp` (six digits). See the PonyGuard section of the Rust repository’s `DEPLOY.md`.
+`POST /auth/challenges?mode=auto` with `{account}` lets the server select the login
+challenge. The first login on a browser requires a slider. After a successful password
+and slider login for an ordinary account, the server automatically issues an HttpOnly
+`picpony_device` cookie for 14 days. It survives logout, but does not extend the
+session or replace the password. Automatic verification does not renew the cookie.
+The server checks the account, device, password stamp, expiry and risk. Repeated
+failures or rate limits can require a slider again. Administrators always need a
+slider. Automatic proofs cannot be used for other accounts, registration, resend,
+reset or feedback. See the PonyGuard section of the Rust repository’s `DEPLOY.md`.
 
-The server chooses `browser` (a local illustration, challenge ID, salt and bounded PBKDF2 iterations) or `slider`.
-The browser submits `{work}` to `POST /auth/challenges/{id}/verification`. The workload raises
-request cost; it is not evidence of human identity. Keep the cookie and use the returned
-single-use proof once. No external service or CDN is involved.
+The server chooses `browser` or `slider`. Browser work uses the versioned
+`sha256-12-v1` contract in [ponyGuard.ts](../lib/ponyGuard.ts). The client uses
+Web Crypto in batches of 32 and stops at 65,536 candidates or a 1.2 s budget.
+The input is the ASCII salt, a colon and the decimal nonce; the first 12 bits of
+the SHA-256 digest must be zero. Send `{nonce}` to `POST /auth/challenges/{id}/verification`.
+This is a bounded cost, not proof of human identity. Never send a password, an account
+or browser data to a third-party verifier.
 
-Omitting the query always requests the original slider with `{x, trace}` verification. Reuse
-an issued slider on step-up. Missing Web Crypto, verification errors or manual selection
-switch to a new slider, not to a new automatic attempt. Respect HTTP 429. Closing the
-dialog discards late callbacks; never resubmit a protected action on a timeout.
+Omitting the mode always requests the original slider with `{x, trace}` verification.
+Reuse an issued slider. Each submitted challenge is single-use; a rejected or expired
+puzzle needs a new challenge. Browser challenges last 90 seconds, sliders 300 seconds,
+and proofs 120 seconds. The challenge cookie is refreshed for 10 minutes at issuance.
+
+Challenge requests have an 8 s timeout and are cancelled on close. Manual selection,
+unknown algorithms, missing Web Crypto or failed automatic verification switch to a
+slider. HTTP 429 stops automatic retries. A login rejected for an invalid proof reopens
+a slider, not an automatic attempt. Never resubmit a protected action on a timeout.
 
 ## Transport and adapters
 
@@ -64,8 +73,8 @@ All same-origin BFF handlers live under `/api/` (`/api/v1/*`, `/api/relay`, `/ap
 
 The browser reaches the Rust backend through the same-origin [API proxy](../app/api/v1/[...path]/route.ts). It:
 
-- Forwards only the backend cookies, removing application preference cookies.
-- Removes `Secure` from the returned `auth_bind` cookie when the incoming request is plain HTTP.
+- Removes application preference cookies. The device cookie is only sent to the challenge and login POSTs; the challenge cookie also reaches registration, resend, reset and search feedback. Neither accompanies anonymous media reads.
+- Preserves multiple `Set-Cookie` headers. On plain HTTP it strips `Secure` and replaces `SameSite=None` with `Lax` for local testing; use HTTPS in production.
 - Bounds bodyless requests at 30 seconds; upload bodies use the `BODY_IDLE_MS` pacing rule.
 - Passes `Accept: text/event-stream` through unbuffered and without the total deadline, so the AI turn's live reply may outlast the ordinary read bound; `X-Accel-Buffering: no` keeps a front proxy from collecting it.
 - Forwards conditional validators (`If-None-Match`, `If-Modified-Since`) and passes `ETag`, `Last-Modified`, and null-body `204`/`205`/`304` answers through cleanly.

@@ -8,16 +8,33 @@ import { EDITOR_PACKAGES } from './lib/editorPackages.mjs';
 const virtual = {
   'next/dynamic': `module.exports=()=>()=>null;`,
   './ColorPicker': `module.exports=()=>null;`,
-  '@/lib/appearance': `exports.MOTION_SPEED_SCALE={slow:1};exports.motionTier=(category='feedback')=>window[category+'Tier']||'off';exports.scaledMs=x=>x;`,
+  '@/lib/appearance': `exports.MOTION_SPEED_SCALE={slow:1};exports.motionTier=(category='feedback')=>window[category+'Tier']||'off';
+exports.scaledMs=(x,category)=>exports.motionTier(category)==='off'?0:x;
+exports.useMotionTier=exports.motionTier;exports.useMotionScale=()=>1;`,
   '@/lib/motion': `exports.spring=()=>({});exports.gsap={to:(_,options)=>{const run={killed:false,complete:()=>options.onComplete?.()};window.resetRuns.push(run);return {kill(){run.killed=true;}};}};`,
-  '@/lib/api/picpony': `exports.captchaGet=()=>window.captchaGet();exports.captchaVerify=(id,x,trace)=>window.captchaVerify(id,x,trace);`,
+  '@/lib/api/picpony': `const { ApiError }=require('@/lib/api/errors');
+exports.CAPTCHA_RETRY_CODES=['CAPTCHA_REQUIRED','CAPTCHA_SESSION_REQUIRED','CAPTCHA_EXPIRED'];
+exports.captchaGet=(signal)=>window.captchaGet(signal);
+exports.captchaVerify=(id,x,trace,signal)=>window.captchaVerify(id,x,trace,signal);
+exports.isRefusal=(error,...codes)=>error.kind==='http' && codes.includes(error.code);
+exports.guardChallenge=async(signal,account)=>{
+  window.guardStarts++; window.guardSignal=signal;
+  if(account==='pending')await new Promise(resolve=>window.resolveGuard=resolve);
+  if(account==='limited')throw new ApiError('http',{status:429});
+  if(account==='slider')return window.captchaGet(signal);
+  return {kind:'browser',background:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="310" height="155"/>'};
+};
+exports.guardVerify=(_,signal)=>new Promise((resolve,reject)=>{
+  window.guardChecks++; window.guardSignal=signal;
+  window.finishGuard=status=>status ? reject(new ApiError('http',{status})) : resolve({proof:'auto-token'});
+});`,
   'react-icons/md': `const React=require('react');module.exports=new Proxy({}, {get:()=>props=>React.createElement('svg',props)});`,
   './IconButton': `const React=require('react');module.exports=({icon,dismiss,variant,tooltip,...props})=>React.createElement('button',{type:'button',...props},icon);`,
   './Button': `const React=require('react');module.exports=({children,variant,icon,...props})=>React.createElement('button',{type:'button',...props},children);`,
   './Spinner': `const React=require('react');module.exports=()=>React.createElement('span',{'role':'status'},'Loading');`,
   './LoadingIndicator': `const React=require('react');const stub=({variant,size,tone,label,decorative,paused,settled,instantHide,quiet,delay,autoPause,responsive,holdFooter,indicatorSize,...rest})=>React.createElement('div',rest);module.exports=Object.assign(stub,{default:stub,MediaLoadingPlaceholder:stub,PageLoadingIndicator:stub});`,
   './Skeleton': `const React=require('react');module.exports=props=>React.createElement('div',props);`,
-  './ErrorRetry': `const React=require('react');module.exports=({title,onRetry,retryLabel})=>React.createElement('div',null,title,React.createElement('button',{onClick:onRetry},retryLabel));`,
+  './ErrorRetry': `const React=require('react');module.exports=({title,message,onRetry,retryLabel})=>React.createElement('div',null,title,message,onRetry&&React.createElement('button',{onClick:onRetry},retryLabel));`,
 };
 
 const entry = `
@@ -31,6 +48,7 @@ import CaptchaModal from '@/components/CaptchaModal';
 import { Editor } from '@tiptap/core';
 import { richTextExtensions } from '@/components/richTextExtensions';
 import {useOverlayLayer} from '@/lib/overlay';
+import { ApiError } from '@/lib/api/errors';
 window.createRealEditor=(selector,content)=>new Editor({
   element:document.querySelector(selector),
   extensions:richTextExtensions(()=>''),
@@ -39,15 +57,21 @@ window.createRealEditor=(selector,content)=>new Editor({
 });
 window.calls=[]; window.getCalls=0; window.failGet=true; window.verifySuccess=true; window.resetRuns=[];
 window.outerExits=0;
-window.captchaGet=async()=>{
-  window.getCalls++;
+window.guardStarts=0; window.guardChecks=0;
+window.captchaGet=async signal=>{
+  const index=++window.getCalls; window.getSignal=signal;
+  if(window.pendingGet) await new Promise(resolve=>window.resolveGet=resolve);
   if(window.failGet) throw new Error('offline');
-  return {id:'fixture-challenge-'+window.getCalls,kind:'slider',background:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="310" height="155"/>',piece:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"/>',y:30,width:310,height:155,piece_width:50,piece_height:50,expires_in:300};
+  if(window.limitGet) throw new ApiError('http',{status:429});
+  return {id:'fixture-challenge-'+index,kind:'slider',background:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="310" height="155"/>',piece:window.brokenPiece?'data:image/png;base64,broken':'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"/>',y:30,width:310,height:155,piece_width:50,piece_height:50,expires_in:300};
 };
-window.captchaVerify=async(id,x,trace)=>{
+window.captchaVerify=async(id,x,trace,signal)=>{
+  window.verifySignal=signal;
   window.calls.push({id,x,trace});
   if(window.pendingVerify) await new Promise(resolve=>window.resolveVerify=resolve);
-  if(!window.verifySuccess) throw Object.assign(new Error('校验未通过'),{status:403,code:'CAPTCHA_MISMATCH'});
+  if(window.limitVerify) throw new ApiError('http',{status:429});
+  if(window.timeoutVerify) throw new ApiError('timeout');
+  if(!window.verifySuccess) throw new ApiError('http',{status:403,code:'CAPTCHA_MISMATCH',serverMessage:'校验未通过'});
   return {proof:'fixture-token',expires_in:120};
 };
 function App(){
@@ -60,6 +84,7 @@ function App(){
   useOverlayLayer(detail,detailRef,{onClose:()=>setDetail(false),additionalRefs:[backRef]});
   useOverlayLayer(loose,looseRef,{onClose:()=>setLoose(false),containFocus:false});
   window.rerender=()=>flushSync(()=>setRerenders(n=>n+1));
+  window.setCaptcha=open=>flushSync(()=>setCaptcha(open));
   window.setMenu=open=>flushSync(()=>setMenu(open));
   window.setInnerEscape=value=>flushSync(()=>setAllowEscape(value));
   window.openBoth=()=>flushSync(()=>{setOuter(true);setInner(true)});
@@ -85,7 +110,7 @@ function App(){
       <button onClick={()=>setInner(true)}>Open inner</button><div id="real-editor"/><button>Last</button><span>{rerenders}</span>
       <Modal isOpen={inner} onClose={()=>setInner(false)} title="Inner" hideCloseButton closeOnEscape={allowEscape}><button>Inner action</button></Modal>
     </Modal>
-    <CaptchaModal isOpen={captcha} onClose={()=>setCaptcha(false)} onVerify={token=>{window.verified=token;setCaptcha(false)}}/>
+    <CaptchaModal loginAccount={window.loginAccount} isOpen={captcha} onClose={()=>setCaptcha(false)} onVerify={token=>{window.verified=token;setCaptcha(false)}}/>
   </>;
 }
 createRoot(document.getElementById('root')).render(<App/>);`;
