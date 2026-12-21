@@ -34,8 +34,7 @@ import { dropQueuedAdminAddress, replaceAdminAddress } from './address';
  *
  * The rail is one `Tabs` (`variant="rail"`, `activation="manual"` — R9-004: arrows move focus only,
  * so arrowing through the sections starts no reads) and the panes are `TabPanes` without `lean`
- * (decision 25: a work tool). A panel stays mounted once visited, so returning to a section keeps
- * its half-filled form and its place; a never-visited panel is not mounted at all.
+ * (decision 25: a work tool). Visited panels retain their drafts; unopened panels do not mount.
  *
  * The section is named in the address with `replaceState` (decision 18, the /settings pattern): a
  * reload or a shared link opens it, and Back leaves the console rather than walking the sections.
@@ -63,7 +62,7 @@ export default function AdminPage() {
  */
 function ConsoleColumn({ children, ref }: { children: React.ReactNode; ref?: React.Ref<HTMLDivElement> }) {
   return (
-    <div ref={ref} className="@container mx-auto flex max-w-6xl flex-auto flex-col">
+    <div ref={ref} className="@container mx-auto max-w-6xl">
       <h1 className="sr-only">管理面板</h1>
       {children}
     </div>
@@ -205,20 +204,16 @@ function AdminConsole({ token, role, viewerId }: { token: string; role: Role; vi
 
   return (
     <ConsoleColumn ref={columnRef}>
-      {/* The workspace and the space above the footer size the row. The rail scrolls inside
-          that height without contributing the total height of its tabs. It is itself sticky
-          so table FLIP never treats it as a preceding block moving with the scroller. */}
-      <div className={wide ? 'flex flex-auto gap-6' : 'flex flex-col gap-4'}>
+      {/* The rail sizes the row alongside the active pane. Only the viewport caps its height;
+          at either scroll boundary the browser passes the wheel on to the page. */}
+      <div className={wide ? 'flex gap-6' : 'flex flex-col gap-4'}>
         {wide ? (
-          <div className="sticky top-(--page-gutter) min-h-32 max-h-[calc(100dvh-var(--app-chrome-bottom)-2*var(--page-frame)-2*var(--page-gutter))] w-52 shrink-0 rounded-md bg-surface-container-low [contain:size]">
-            <ScrollArea
-              axis="y"
-              className="h-full"
-              viewportClassName="popover-scrollbar max-h-full overflow-y-auto overscroll-contain"
-            >
-              {railTabs}
-            </ScrollArea>
-          </div>
+          <ScrollArea
+            className="sticky top-(--page-gutter) w-52 shrink-0 self-start rounded-md bg-surface-container-low"
+            viewportClassName="popover-scrollbar min-h-16 max-h-[calc(100dvh-var(--app-chrome-bottom)-2*var(--page-frame)-2*var(--page-gutter))] overflow-y-auto"
+          >
+            {railTabs}
+          </ScrollArea>
         ) : (
           <div className="flex min-w-0 items-center rounded-md bg-surface-container-low">
             {offered.length > 2 && (

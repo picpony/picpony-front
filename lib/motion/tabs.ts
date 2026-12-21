@@ -440,10 +440,13 @@ function prepareTabRun(
        same task as the outgoing pane's compensating offset comes off — one pose, two ways
        of writing it. */
     if (reversed && scroller && offsetY !== 0) scroller.scrollTop = origin;
-    /* An admin section returns to the top, not to the outgoing offset. If a wheel or
-       another press interrupts that glide, let the browser clamp to the new content
-       instead of holding thousands of pixels of empty space. */
-    if (scroller && !smoothTop) holdFloor(panel, scroller, staying);
+    if (smoothTop) {
+      // A wheel can interrupt the return while only the departing rows hold this offset.
+      // Keep a visible destination where the user left it, but never land past its end.
+      if (origin > 0 && view && staying.getBoundingClientRect().bottom <= view.top) scrollAppToTop({ smooth: false });
+    } else if (scroller) {
+      holdFloor(panel, scroller, staying);
+    }
     if (staying.hasAttribute('data-tab-pane-active') && !going.hasAttribute('data-tab-pane-active')) {
       /* React already agrees — the commit landed during the run, or the tab was local state
          all along — so the flags have nothing left to hold, and nothing else would clear them:

@@ -212,8 +212,7 @@ export default function Tabs<T extends string = string>({
     }
   }, [containerRef, value, vertical, tabSet, variant]);
 
-  // A long pane can settle to a short one after selection. Keep the focused (or active)
-  // destination in view if the containing rail shrinks, without scrolling the page.
+  // Resizing the window can hide a visible tab. Leave a manually scrolled rail alone.
   useLayoutEffect(() => {
     const list = containerRef.current;
     if (!list || !vertical) return;
@@ -221,17 +220,15 @@ export default function Tabs<T extends string = string>({
     if (!viewport) return;
     let height = viewport.clientHeight;
     const resize = new ResizeObserver(() => {
-      const next = viewport.clientHeight;
-      if (next < height) {
-        const tab =
-          list.querySelector<HTMLElement>('[role="tab"]:focus') ??
-          list.querySelector<HTMLElement>('[aria-selected="true"]');
-        if (tab) {
-          const before = tab.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-          if (before >= 0 && before < height && before + tab.offsetHeight > next) revealTab(list, tab, false, true);
-        }
-      }
-      height = next;
+      const previous = height;
+      height = viewport.clientHeight;
+      if (height >= previous) return;
+      const tab =
+        list.querySelector<HTMLElement>('[role="tab"]:focus') ??
+        list.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!tab) return;
+      const top = tab.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      if (top >= 0 && top < previous && top + tab.offsetHeight > height) revealTab(list, tab, false, true);
     });
     resize.observe(viewport);
     return () => resize.disconnect();

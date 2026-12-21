@@ -24,7 +24,7 @@ The inbox track shares an 11 rem minimum with its loading indicator. The single-
 
 ### Admin console
 
-At 56.5 rem of available column width, `/admin` uses a 13 rem sticky navigation rail and a 24 dp gap, leaving at least 42 rem for table columns. Keep the sticky rail out of intrinsic height sizing. It stretches into the space left above the footer on a short page, and scrolls within the viewport on a long one. Narrower columns use horizontal tabs and a grouped section picker when there are more than two destinations. Follow the [admin tab contract](../transitions.md#admin-panes-and-inline-editors).
+At 56.5 rem of available column width, `/admin` uses a 13 rem sticky navigation rail and a 24 dp gap, leaving at least 42 rem for table columns. Size the row to the taller of the active pane and the sticky rail. Only the available viewport height caps the rail, not the space above the footer. Keep native scroll chaining: when the rail does not overflow or reaches an edge, the wheel scrolls the page. Narrower columns use horizontal tabs and a grouped section picker when there are more than two destinations. Follow the [admin tab contract](../transitions.md#admin-panes-and-inline-editors).
 
 Keep the section title and refresh control together. Additional actions wrap as a single toolbar below 42 rem of workspace width. Separate filters and results by 16 dp and independent sections by 24 dp. `AdminForm panel` gives standalone settings and creation forms a low tonal surface; leave it off inside dialogs and row editors. Row editors use the table width with the same field grid; group short numeric fields with `FormGrid from="xs"`.
 

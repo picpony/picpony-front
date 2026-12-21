@@ -7,6 +7,52 @@ from fixtures import ADMIN_USER, FixtureProxy, GalleryFixtures, create_context
 from runtime import launch_browser, parse_runner_args
 
 
+def check_section_scroll(page, *, wide):
+    main = page.locator("main.app-scroller")
+    tabs = page.get_by_role("tablist", name="管理面板分区")
+    workspace = main.locator("[data-tab-window]")
+    expect(tabs).to_have_attribute("aria-orientation", "vertical" if wide else "horizontal")
+    if wide:
+        # The rail scrolls first. At either boundary the next wheel must reach the page.
+        rail = main.locator(".popover-scrollbar").filter(has=tabs)
+        height, end = rail.evaluate("el => [el.clientHeight, el.scrollHeight - el.clientHeight]")
+        tabs.locator("[data-tab=glossary]").hover()
+        page.mouse.wheel(0, end)
+        expect(rail).to_have_js_property("scrollTop", end)
+        start = main.evaluate("el => el.scrollTop")
+        page.mouse.wheel(0, 300)
+        page.wait_for_function("y => document.querySelector('main').scrollTop > y", arg=start)
+        page.mouse.wheel(0, -end)
+        expect(rail).to_have_js_property("scrollTop", 0)
+        page.mouse.wheel(0, -300)
+        expect(main).to_have_js_property("scrollTop", start)
+
+    # Interrupt a deep return while the outgoing rows still hold the page open.
+    box = workspace.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, page.viewport_size["height"] / 2)
+    page.mouse.wheel(0, 3600)
+    page.wait_for_function("() => document.querySelector('main').scrollTop > 3000")
+    tabs.locator("[data-tab=messages]").evaluate("el => el.click()")
+    page.locator("[data-tab-pane=messages][data-tab-pane-active]").wait_for()
+    page.mouse.wheel(0, -120)
+    page.locator("[data-tab-pane=messages] header").wait_for()
+    page.wait_for_function("() => !document.querySelector('[data-tab-pane-leaving]')")
+    expect(main).to_have_js_property("scrollTop", 0)
+
+    # The footer may be below the fold, but the rail never loses height to it.
+    pane = workspace.locator(":scope > [data-tab-panel]")
+    content = pane.locator(":scope > [data-tab-pane-active]").evaluate("el => el.offsetHeight")
+    expect(pane).to_have_js_property("offsetHeight", content)
+    if wide:
+        expect(rail).to_have_js_property("clientHeight", height)
+        expect(rail).to_be_in_viewport(ratio=1)
+        expect(workspace).to_have_js_property("clientHeight", max(height, content))
+    else:
+        assert main.evaluate("el => el.scrollHeight === el.clientHeight")
+    tabs.locator("[data-tab=glossary]").click()
+    page.wait_for_function("() => !document.querySelector('[data-tab-pane-leaving]')")
+
+
 def exercise(browser, base, upstream, width, motion):
     proxy = FixtureProxy(base, upstream)
     tags = [dict(id=i, en=f"tag-{i}", cn="云宝黛西", category="general", revision=1,
@@ -102,29 +148,8 @@ def exercise(browser, base, upstream, width, motion):
         assert_landed()
         assert len(writes) == 1 and writes[0]["expected_revision"] == 1, writes
 
-        # A user can interrupt a long scroll-to-top. The short pane should own its natural
-        # height once the outgoing rows leave, not retain an artificial scroll range.
-        page.evaluate("""() => {
-          const root = document.querySelector("main.app-scroller");
-          root.scrollTop = root.scrollHeight - 1200;
-          document.querySelector("[data-tab=messages]").click();
-        }""")
-        page.locator("[data-tab-pane=messages][data-tab-pane-active]").wait_for()
-        page.locator("main.app-scroller").dispatch_event("wheel", {"deltaY": 5})
-        page.locator("[data-tab-pane=messages] header").wait_for()
-        page.wait_for_function("""() => !document.querySelector("[data-tab-pane-leaving]") &&
-          !document.querySelector("main.app-scroller").style.overflowAnchor""")
-        layout = page.evaluate("""() => {
-          const main = document.querySelector("main.app-scroller");
-          const panel = main.querySelector("[data-tab-window] > [data-tab-panel]");
-          const active = panel.querySelector(":scope > [data-tab-pane-active]");
-          return [panel.style.minHeight, panel.offsetHeight - active.offsetHeight,
-                  main.scrollTop, main.scrollHeight - main.clientHeight];
-        }""")
-        assert layout == ["", 0, 0, 0], layout
-        page.locator("[data-tab=glossary]").click()
+        check_section_scroll(page, wide=width == 1440)
         expect(first).to_be_visible()
-        page.wait_for_function("() => !document.querySelector('[data-tab-pane-leaving]')")
 
         # Refresh a changed row in the background: never post the old draft with its new revision.
         first.click()
