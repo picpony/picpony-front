@@ -1,0 +1,48 @@
+diff --git a/overlayscrollbars.mjs b/overlayscrollbars.mjs
+--- a/overlayscrollbars.mjs
++++ b/overlayscrollbars.mjs
+@@ -2469,7 +2469,7 @@ const createStructureSetupElements = t => {
+       removeAttrs(y, [ N, B ]);
+     }
+   } ];
+-  let ct = contents(nt.find((t => t && !elementIsGenerated(t))));
++  let ct = W === Z ? [] : contents(nt.find((t => t && !elementIsGenerated(t))));
+   const rt = D ? W : tt || Z;
+   const it = bind(runEachAndClear, et);
+   const appendElements = () => {
+diff --git a/overlayscrollbars.cjs b/overlayscrollbars.cjs
+--- a/overlayscrollbars.cjs
++++ b/overlayscrollbars.cjs
+@@ -2475,7 +2475,7 @@ const createStructureSetupElements = t => {
+       removeAttrs(y, [ N, B ]);
+     }
+   } ];
+-  let ct = contents(nt.find((t => t && !elementIsGenerated(t))));
++  let ct = W === Z ? [] : contents(nt.find((t => t && !elementIsGenerated(t))));
+   const rt = D ? W : tt || Z;
+   const it = bind(runEachAndClear, et);
+   const appendElements = () => {
+diff --git a/overlayscrollbars.cjs.js b/overlayscrollbars.cjs.js
+--- a/overlayscrollbars.cjs.js
++++ b/overlayscrollbars.cjs.js
+@@ -2475,7 +2475,7 @@ const createStructureSetupElements = t => {
+       removeAttrs(y, [ N, B ]);
+     }
+   } ];
+-  let ct = contents(nt.find((t => t && !elementIsGenerated(t))));
++  let ct = W === Z ? [] : contents(nt.find((t => t && !elementIsGenerated(t))));
+   const rt = D ? W : tt || Z;
+   const it = bind(runEachAndClear, et);
+   const appendElements = () => {
+diff --git a/overlayscrollbars.esm.js b/overlayscrollbars.esm.js
+--- a/overlayscrollbars.esm.js
++++ b/overlayscrollbars.esm.js
+@@ -2469,7 +2469,7 @@ const createStructureSetupElements = t => {
+       removeAttrs(y, [ N, B ]);
+     }
+   } ];
+-  let ct = contents(nt.find((t => t && !elementIsGenerated(t))));
++  let ct = W === Z ? [] : contents(nt.find((t => t && !elementIsGenerated(t))));
+   const rt = D ? W : tt || Z;
+   const it = bind(runEachAndClear, et);
+   const appendElements = () => {

@@ -130,7 +130,7 @@ def durations(items, predicate):
     return sorted({a['dur'] for a in items if predicate(a)})
 
 
-def new_context(browser, base, proxy, motion, speed, width=1440):
+def new_context(browser, base, proxy, motion, speed, width=1440, entrance='off'):
     return create_context(
         browser,
         base,
@@ -139,11 +139,34 @@ def new_context(browser, base, proxy, motion, speed, width=1440):
         height=900,
         motion=motion,
         motion_speed=speed,
-        entrance_motion='off',
+        entrance_motion=entrance,
         reduced_motion='no-preference',
         user=ADMIN_USER,
-        cookies={'motion': motion, 'motionSpeed': speed, 'entranceMotion': 'off'},
+        cookies={'motion': motion, 'motionSpeed': speed, 'entranceMotion': entrance},
     )
+
+
+def quick_entry(browser, base, proxy):
+    """Observe the first paint too: the deferred scrollbar must not restart the page fade."""
+    context = new_context(browser, base, proxy, 'standard', 'default', entrance='non-blocking')
+    try:
+        page = context.new_page()
+        page.add_init_script("""
+          window.entryAnimations = [];
+          document.addEventListener('animationstart', event => {
+            if (event.target.matches('.app-splash, main [data-page-content]')) {
+              window.entryAnimations.push(event.animationName);
+            }
+          });
+        """)
+        page.goto(base + '/', wait_until='networkidle')
+        page.wait_for_function("""() => {
+          const page = document.querySelector('main[data-overlayscrollbars-viewport] [data-page-content]');
+          return page && !document.querySelector('.app-splash') && getComputedStyle(page).opacity === '1';
+        }""")
+        return page.evaluate('window.entryAnimations')
+    finally:
+        context.close()
 
 
 def check_page_end(page, base, tier, check):
@@ -309,6 +332,13 @@ def main():
 
     def run_tier(browser, motion, speed, scale):
         tier = f'{motion}/{speed}'
+        if tier == 'standard/default':
+            entries = quick_entry(browser, base, proxy)
+            # Slow hydration can leave the splash to its CSS deadline instead of the JS exit.
+            lifted = 'app-splash-leave' in entries or 'app-splash-lift' in entries
+            check(tier, 'quick entry reveals the page only once through scrollbar setup',
+                  lifted and entries.count('pageIn') == 1, entries)
+
         fe, fs, de, ds, se, ss, ly = (round(v * scale) for v in base_roles)
         context = new_context(browser, base, proxy, motion, speed)
         try:

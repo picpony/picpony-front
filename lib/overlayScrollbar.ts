@@ -482,14 +482,6 @@ function subscribePauseActivity(viewport: HTMLElement, onChange: () => void): ()
   };
 }
 
-/**
- * Descendant scroll containers whose offsets must survive OverlayScrollbars' initial
- * `appendChildren(viewport, children)` re-insertion (re-appending children resets nested
- * `scrollLeft`/`scrollTop` to 0 without firing a `scroll` event).
- */
-const DESCENDANT_SCROLLER_SELECTOR =
-  '[role="tablist"], .main-scrollbar, .popover-scrollbar, .scrollbar-hide, .overflow-x-auto, .overflow-y-auto, [data-app-scroll-container]';
-
 function hasRelevantChildMutation(records: MutationRecord[]): boolean {
   for (const record of records) {
     for (const node of Array.from(record.addedNodes)) {
@@ -761,12 +753,8 @@ export function mountSlottedScrollbar(
       instance = existing;
       scheduleUpdate();
     } else {
-      const savedDescendantScrolls: Array<[HTMLElement, number, number]> = [];
-      for (const el of viewport.querySelectorAll<HTMLElement>(DESCENDANT_SCROLLER_SELECTOR)) {
-        if (el.scrollLeft || el.scrollTop) {
-          savedDescendantScrolls.push([el, el.scrollLeft, el.scrollTop]);
-        }
-      }
+      // The slotted viewport keeps its children connected, including their CSS animations
+      // and scroll offsets. See docs/dependencies.md#overlayscrollbars-viewport-patch.
       instance = mod.OverlayScrollbars(
         {
           target: viewport,
@@ -775,11 +763,6 @@ export function mountSlottedScrollbar(
         },
         options,
       );
-      for (const [el, left, top] of savedDescendantScrolls) {
-        if (!el.isConnected) continue;
-        if (el.scrollLeft !== left) el.scrollLeft = left;
-        if (el.scrollTop !== top) el.scrollTop = top;
-      }
     }
     detachTrackListeners?.();
     detachTrackListeners = attachTrackSync(instance, syncNow);

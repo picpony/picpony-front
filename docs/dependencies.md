@@ -35,6 +35,12 @@ ESLint 9 and several plugins expect a callable `require('minimatch')` or a defau
 - Remove wrappers after consumers migrate to the named API.
 - `tests/unit/toolchain.test.mjs` verifies entry points, matching, input limits and a glob-driven React lint rule.
 
+## OverlayScrollbars viewport patch
+
+When the target is already the viewport, [the 2.17.1 patch](../patches/overlayscrollbars@2.17.1.patch) leaves its children in place. Re-appending them during deferred setup restarts CSS animations such as `pageIn` after the splash lifts and resets nested scroll offsets. Wrapper mode still moves content into its new viewport.
+
+Keep the version pinned until upstream preserves these nodes. Verify the production bundle with `bun run test:motion` before removing the patch.
+
 ## Verification
 
 After dependency changes, run:
