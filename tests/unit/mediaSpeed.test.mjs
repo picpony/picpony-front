@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
+import { after, beforeEach, test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { flush, installBrowserEnv } from '../helpers/env.mjs';
 import { loadTsModule } from '../helpers/vmLoader.mjs';
@@ -16,6 +16,12 @@ const relay = '/api/media/img/view/2014/8/18/702641.png';
 const order = [direct, edge, relay, edge, relay, direct, relay, direct, edge];
 const bytes = 5_375_507;
 const png = (body = new Uint8Array(bytes)) => new Response(body, { headers: { 'Content-Type': 'image/png' } });
+
+// Keep the three-line timing and fault fixtures reproducible. The four-line VM below
+// supplies two different shuffles across starts in the same module.
+beforeEach((t) => {
+  t.mock.method(Math, 'random', () => 0.999);
+});
 
 function sample(protocol, family, colo) {
   const response = png();
@@ -78,10 +84,12 @@ test('three lines rotate positions, time the full body and never use credentials
   assert.ok(progress.every((p, i) => p.percent >= (progress[i - 1]?.percent ?? 0) && p.percent <= 100));
 });
 
-test('enabling Taiwan adds exactly one more line to the rotation and recognizes its separate quota', async () => {
+test('four lines still take three rounds, with a fresh shuffle per start and stable result rows', async () => {
   const origin = 'https://taiwan-media.invalid';
   const taiwan = direct.replace('https://derpicdn.net', origin);
   const calls = [];
+  const progress = [];
+  let draw = 0.999;
   let exhausted = false;
   const speed = loadTsModule('lib/mediaSpeed.ts', {
     overrides: {
@@ -89,6 +97,7 @@ test('enabling Taiwan adds exactly one more line to the rotation and recognizes 
       '@/lib/api/errors': await import('@/lib/api/errors'),
     },
     globals: {
+      Math: Object.assign(Object.create(Math), { random: () => draw }),
       process: { env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: origin } },
       fetch(url) {
         calls.push(url);
@@ -98,35 +107,27 @@ test('enabling Taiwan adds exactly one more line to the rotation and recognizes 
       },
     },
   });
-  assert.equal(speed.MEDIA_TEST_ROUNDS, 4);
-  assert.equal(speed.MEDIA_TEST_MB, '86.0');
-  const run = () => speed.testMediaSpeed(new AbortController().signal, () => {});
+  assert.equal(speed.MEDIA_TEST_ROUNDS, 3);
+  assert.equal(speed.MEDIA_TEST_MB, '64.5');
+  const run = () => speed.testMediaSpeed(new AbortController().signal, (value) => progress.push(value));
   const result = await run();
-  assert.deepEqual(calls, [
-    direct,
-    edge,
-    relay,
-    taiwan,
-    edge,
-    relay,
-    taiwan,
-    direct,
-    relay,
-    taiwan,
-    direct,
-    edge,
-    taiwan,
-    direct,
-    edge,
-    relay,
-  ]);
+  assert.deepEqual(calls, [direct, edge, relay, taiwan, edge, relay, taiwan, direct, relay, taiwan, direct, edge]);
+  assert.deepEqual([...new Set(progress.map((p) => p.round))], [1, 2, 3]);
+  assert.equal(progress.at(-1).percent, 100);
   assert.ok(result.taiwan.bytesPerSecond > 0);
+  calls.length = 0;
+  draw = 0;
+  const retest = await run();
+  assert.deepEqual(calls.slice(0, 4), [edge, relay, taiwan, direct]);
+  assert.equal(calls.length, 12);
+  for (let i = 0; i < 4; i++) assert.equal(new Set([calls[i], calls[i + 4], calls[i + 8]]).size, 3);
+  assert.deepEqual(Object.keys(retest), ['direct', 'worker', 'relay', 'taiwan']);
   calls.length = 0;
   exhausted = true;
   const failed = await run();
   assert.equal(failed.taiwan.error, '本月中转流量已用完');
   assert.equal(calls.filter((url) => url === taiwan).length, 1);
-  assert.equal(calls.length, 13);
+  assert.equal(calls.length, 10);
   assert.ok(failed.relay.bytesPerSecond > 0);
 });
 

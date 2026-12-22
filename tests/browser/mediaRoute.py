@@ -17,8 +17,14 @@ TAIWAN_LABEL = '台湾中转'
 SAMPLE = '/img/view/2014/8/18/702641.png'
 LINES = [CDN, EDGE, RELAY] + ([TAIWAN] if TAIWAN else [])
 LABELS = ['原站直连', WORKER_LABEL, RELAY_LABEL] + ([TAIWAN_LABEL] if TAIWAN else [])
-ROUNDS = len(LINES)
-ORDER = [line for i in range(ROUNDS) for line in LINES[i:] + LINES[:i]]
+ROUNDS = 3
+
+
+def expected_probes(probes, failed=None):
+    # The first round is shuffled anew for every manual test.
+    first = probes[:len(LINES)]
+    assert sorted(first) == sorted(LINES), first
+    return [line for i in range(ROUNDS) for line in first[i:] + first[:i] if i == 0 or line != failed]
 
 
 with sync_playwright() as playwright, launch_browser(playwright) as browser:
@@ -136,7 +142,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     def select_method(current, target):
         method.click()
         choices = page.get_by_role('listbox', name='媒体加速方式', exact=True)
-        expect(choices.get_by_role('option')).to_have_count(ROUNDS - 1)
+        expect(choices.get_by_role('option')).to_have_count(len(LINES) - 1)
         expect(choices.get_by_role('option', name=current, exact=True)).to_have_attribute('aria-selected', 'true')
         choices.get_by_role('option', name=target, exact=True).click()
         expect(choices).to_have_count(0)
@@ -246,16 +252,18 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     start = row.get_by_role('button', name='开始测速')
     meter = row.get_by_role('progressbar', name='媒体测速进度')
     status = row.get_by_role('status')
-    cost = '四条线路各测 4 轮，共约 86.0 MB' if TAIWAN else '三条线路各测 3 轮，共约 48.4 MB'
+    cost = '四条线路各测 3 轮，共约 64.5 MB' if TAIWAN else '三条线路各测 3 轮，共约 48.4 MB'
     expect(start).to_have_accessible_description(cost)
     expect(row).to_contain_text(cost)
     held = []
     page.route('**' + SAMPLE, lambda route: held.append(route))
-    with page.expect_request('**' + SAMPLE):
+    with page.expect_request('**' + SAMPLE) as first_request:
         start.click()
     expect(meter).to_be_visible()
-    expect(status).to_contain_text(f'第 1/{ROUNDS} 轮 · 正在测试：原站直连')
-    assert [r.request.url for r in held] == [CDN + SAMPLE], 'Only the current full probe may start'
+    urls = [(base + line if line == RELAY else line) + SAMPLE for line in LINES]
+    first = first_request.value.url
+    expect(status).to_contain_text(f'第 1/{ROUNDS} 轮 · 正在测试：{LABELS[urls.index(first)]}')
+    assert [r.request.url for r in held] == [first], 'Only the current full probe may start'
     row.get_by_role('button', name='取消测速').click()
     expect(start).to_be_visible()
     expect(meter).to_have_count(0)
@@ -267,9 +275,10 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     start.click()
     again = row.get_by_role('button', name='重新测速')
     expect(again).to_be_visible(timeout=15000)
-    assert probes == ORDER, probes
+    order = expected_probes(probes)
+    assert probes == order, probes
     expect(row.locator('dt')).to_have_text(LABELS)
-    expect(row.get_by_text('平均用时', exact=False)).to_have_count(ROUNDS)
+    expect(row.get_by_text('平均用时', exact=False)).to_have_count(len(LINES))
     expect(row).to_contain_text('当前：' + WORKER_LABEL)
     expect(meter).to_have_count(0)
     details = row.get_by_role('button', name='连接详情')
@@ -316,15 +325,15 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     expect(row).to_contain_text('当前：' + RELAY_LABEL)
     check_preferences(True, 'relay')
     expect(again).to_be_visible()
-    assert probes == ORDER, probes
+    assert probes == order, probes
 
     # A failed probe must neither fall back to a different origin nor change the selected line.
     probes.clear()
     failed_line = RELAY
     again.click()
     expect(again).to_be_visible(timeout=15000)
-    expect(row.get_by_text('平均用时', exact=False)).to_have_count(ROUNDS - 1, timeout=15000)
-    assert probes == [line for i, line in enumerate(ORDER) if line != RELAY or i == ORDER.index(RELAY)], probes
+    expect(row.get_by_text('平均用时', exact=False)).to_have_count(len(LINES) - 1, timeout=15000)
+    assert probes == expected_probes(probes, failed_line), probes
     expect(row.get_by_text('本月中转流量已用完', exact=True)).to_be_visible()
     expect(row).to_contain_text('当前：' + RELAY_LABEL)
     expect(switch).to_be_checked()

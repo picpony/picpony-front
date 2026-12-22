@@ -16,10 +16,24 @@ const PROTOCOLS = new Map([
 export const MEDIA_TEST_LINES = ['direct', ...MEDIA_METHODS] as const;
 type Line = (typeof MEDIA_TEST_LINES)[number];
 
-// Rotate each line through each position once, without racing transfers.
-const ORDER = MEDIA_TEST_LINES.flatMap((_, i) => [...MEDIA_TEST_LINES.slice(i), ...MEDIA_TEST_LINES.slice(0, i)]);
-export const MEDIA_TEST_ROUNDS = ORDER.length / MEDIA_TEST_LINES.length;
-export const MEDIA_TEST_MB = ((BYTES * ORDER.length) / 1e6).toFixed(1);
+export const MEDIA_TEST_ROUNDS = 3;
+const PROBE_COUNT = MEDIA_TEST_LINES.length * MEDIA_TEST_ROUNDS;
+export const MEDIA_TEST_MB = ((BYTES * PROBE_COUNT) / 1e6).toFixed(1);
+
+// Shuffle a copy on each start, then rotate so no line gets the same slot twice.
+// Keep the result rows in their familiar order, independent of the measurement order.
+function probeOrder() {
+  const lines = [...MEDIA_TEST_LINES];
+  for (let i = lines.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [lines[i], lines[j]] = [lines[j], lines[i]];
+  }
+  return Array.from({ length: MEDIA_TEST_ROUNDS }, (_, round) => [
+    ...lines.slice(round),
+    ...lines.slice(0, round),
+  ]).flat();
+}
+
 type Sample = { ms: number; protocol?: string; family?: string; colo?: string };
 export type MediaSpeedProgress = { line: Line; round: number; percent: number };
 type Reading = { ms: number; bytesPerSecond: number; connections?: string[] } | { error: string };
@@ -112,13 +126,13 @@ export async function testMediaSpeed(
   onProgress: (progress: MediaSpeedProgress) => void,
 ): Promise<MediaSpeedResult | null> {
   const byLine: Record<Line, Sample[] | string> = { direct: [], worker: [], relay: [], taiwan: [] };
-  for (const [index, line] of ORDER.entries()) {
+  for (const [index, line] of probeOrder().entries()) {
     if (signal.aborted) return null;
     const samples = byLine[line];
     if (typeof samples === 'string') continue; // Do not retry a failed line or rank partial samples.
     const report = (bytes: number) => {
       if (signal.aborted) return;
-      const percent = ((index + bytes / BYTES) / ORDER.length) * 100;
+      const percent = ((index + bytes / BYTES) / PROBE_COUNT) * 100;
       onProgress({ line, round: Math.floor(index / MEDIA_TEST_LINES.length) + 1, percent });
     };
     report(0);
