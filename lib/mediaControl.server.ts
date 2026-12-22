@@ -1,5 +1,7 @@
 import { validMediaControlPatch, type MediaControlPatch } from '@/lib/mediaControl';
+import { TAIWAN_MEDIA_ORIGIN } from '@/lib/mediaRoute';
 import { sandboxJsonError } from '@/lib/routeResponse.server';
+import { taiwanConfigured, taiwanTraffic } from '@/lib/taiwanMedia.server';
 
 export const ADMIN_ROUTES = '/admin/api-route-policy';
 
@@ -17,9 +19,13 @@ export function splitMediaControl(buffer: ArrayBuffer) {
     typeof policy.force_media_acceleration !== 'boolean' ||
     !validMediaControlPatch(media_control) ||
     (!policy.force_media_acceleration && media_control.method !== null) ||
-    !Object.keys(media_control).every((k) => ['version', 'untilMs', 'method', 'limitBytes', 'usage'].includes(k))
+    !Object.keys(media_control).every((k) =>
+      ['version', 'untilMs', 'method', 'limitBytes', 'usage', 'taiwan'].includes(k),
+    )
   )
     return sandboxJsonError(400, 'INVALID_MEDIA_CONTROL', '请检查中转流量和加速线路');
+  if (media_control.taiwan && !taiwanConfigured())
+    return sandboxJsonError(503, 'MEDIA_UNAVAILABLE', '台湾中转流量管理尚未配置');
   return { patch: media_control, body: new TextEncoder().encode(JSON.stringify(policy)).buffer };
 }
 
@@ -73,6 +79,15 @@ export async function mediaPolicyResponse(
     } catch {
       data.media_control = null; // An unavailable ledger is not a zero balance.
     }
+  }
+  // Never send visitor credentials, call the node for public reads or retry an
+  // uncertain PUT. Only a fresh Rust receipt and successful local CAS reach here.
+  // A successful save invalidates the admin query, so do not block unrelated
+  // Hong Kong or policy-only saves on a redundant Taiwan GET.
+  if (TAIWAN_MEDIA_ORIGIN && data.media_control && (!patch || patch.taiwan)) {
+    data.media_control.taiwan = await taiwanTraffic(patch?.taiwan);
+    if (patch?.taiwan && !data.media_control.taiwan)
+      return sandboxJsonError(409, 'MEDIA_UNCONFIRMED', '全站线路已保存，台湾中转流量未确认。请刷新后核对，勿重复提交');
   }
   data.global_forced_media_method =
     data.global_force_media_acceleration === true ? (data.media_control?.method ?? null) : null;

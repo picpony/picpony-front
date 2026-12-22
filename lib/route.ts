@@ -6,7 +6,7 @@
  */
 
 import { LS_KEYS, PICPONY_RELAY_PATH } from '@/lib/constants';
-import type { MediaMethod } from '@/lib/mediaRoute';
+import { isMediaMethod, type MediaMethod } from '@/lib/mediaRoute';
 import type { SeasonalThemePublic, SiteStatusResponse, WebsiteRoutingPolicy } from '@/lib/types/site';
 import { installSeasonalThemes } from '@/lib/seasonalThemes';
 import {
@@ -98,7 +98,7 @@ function validThirdPartyOrigin(raw: string): string {
 
 /** A missing or unrecognised pin leaves the choice to the device, not the default Worker. */
 function validForcedMediaMethod(forced: boolean | undefined, method: unknown): MediaMethod | null {
-  return forced === true && (method === 'worker' || method === 'relay') ? method : null;
+  return forced === true && isMediaMethod(method) ? method : null;
 }
 
 function applyRoutePolicy(status: SiteStatusResponse) {

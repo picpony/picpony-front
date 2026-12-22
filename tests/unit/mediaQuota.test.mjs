@@ -5,12 +5,14 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 requireTypeStripping('mediaQuota.test');
+process.env.NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN = 'https://taiwan-media.invalid';
 const { MAX_MEDIA_BYTES: max } = await import('@/lib/mediaControl');
 const {
   createMediaQuota,
   mediaMonthEnd,
   readForcedMediaMethod,
   MEDIA_MONTHLY_BYTES: cap,
+  TAIWAN_MONTHLY_BYTES,
 } = await import('@/lib/mediaQuota.server');
 
 function directory(t) {
@@ -121,6 +123,99 @@ test('migrating a full legacy ledger keeps the debit; a higher cap and method su
   const reopened = createMediaQuota(d, clock);
   try {
     assert.deepEqual(reopened.snapshot(), { untilMs, usedBytes: max, limitBytes: max, method: 'relay', version: 1 });
+    assert.equal(reopened.reserve(1), false);
+  } finally {
+    reopened.close();
+  }
+});
+
+test('v1 rollback keeps debits and can supersede a Taiwan pin without changing the old table', (t) => {
+  const d = directory(t);
+  const untilMs = mediaMonthEnd(Date.now());
+  const old = new DatabaseSync(join(d, 'media-usage.sqlite'));
+  old.exec(`
+    CREATE TABLE media_usage (
+      id INTEGER PRIMARY KEY, until_ms INTEGER, used INTEGER, limit_bytes INTEGER,
+      method TEXT CHECK (method IN ('worker', 'relay')), version INTEGER
+    ) STRICT;
+    PRAGMA user_version = 1;
+  `);
+  old.prepare("INSERT INTO media_usage VALUES (1, ?, 1234, 1500, 'relay', 7)").run(untilMs);
+  old.close();
+  const q = createMediaQuota(d);
+  try {
+    assert.deepEqual(q.snapshot(), { untilMs, usedBytes: 1234, limitBytes: 1500, method: 'relay', version: 7 });
+    assert.equal(q.reserve(267), false);
+    const saved = q.update({ version: 7, untilMs, method: 'taiwan' });
+    assert.equal(saved.method, 'taiwan');
+    assert.equal(saved.version, 8);
+  } finally {
+    q.close();
+  }
+  const rollback = new DatabaseSync(join(d, 'media-usage.sqlite'));
+  try {
+    assert.equal(rollback.prepare('PRAGMA user_version').get().user_version, 1);
+    assert.equal(rollback.prepare('SELECT method FROM media_usage').get().method, null);
+    rollback.exec('UPDATE media_usage SET used = used + 20 WHERE id = 1');
+    const resumed = createMediaQuota(d);
+    try {
+      assert.deepEqual(resumed.snapshot(), {
+        untilMs,
+        usedBytes: 1254,
+        limitBytes: 1500,
+        method: 'taiwan',
+        version: 8,
+      });
+      rollback.exec('UPDATE media_usage SET version = version + 1, method = NULL WHERE id = 1');
+      assert.equal(resumed.snapshot().method, null);
+      assert.equal(resumed.reserve(246), true);
+      assert.equal(resumed.reserve(1), false);
+    } finally {
+      resumed.close();
+    }
+  } finally {
+    rollback.close();
+  }
+});
+
+test('an existing standalone v2 ledger keeps its Taiwan allowance, usage and version', (t) => {
+  const d = directory(t);
+  const db = new DatabaseSync(join(d, 'media-usage.sqlite'));
+  const untilMs = mediaMonthEnd(Date.now());
+  db.exec(
+    `CREATE TABLE media_usage(id INTEGER PRIMARY KEY, until_ms INTEGER, used INTEGER, limit_bytes INTEGER, method TEXT, version INTEGER) STRICT; PRAGMA user_version = 2;`,
+  );
+  db.prepare('INSERT INTO media_usage VALUES(1, ?, 456, 300000000000, NULL, 4)').run(untilMs);
+  db.close();
+  const q = createMediaQuota(d, Date.now, TAIWAN_MONTHLY_BYTES);
+  try {
+    assert.deepEqual(q.snapshot(), { untilMs, usedBytes: 456, limitBytes: 300e9, method: null, version: 4 });
+    assert.equal(q.reserve(1), true);
+  } finally {
+    q.close();
+  }
+});
+
+test('the Taiwan monthly allowance is independent, survives restarts and resets only usage at Shanghai midnight', (t) => {
+  const d = directory(t);
+  let now = Date.parse('2027-02-01T00:00:00+08:00') - 1;
+  const taiwan = createMediaQuota(d, () => now, TAIWAN_MONTHLY_BYTES);
+  const hk = createMediaQuota(directory(t), () => now);
+  try {
+    assert.equal(taiwan.snapshot().limitBytes, 300e9);
+    assert.equal(taiwan.reserve(300e9), true);
+    assert.equal(taiwan.reserve(1), false);
+    assert.equal(hk.snapshot().limitBytes, 100e9);
+    assert.equal(hk.snapshot().usedBytes, 0);
+  } finally {
+    taiwan.close();
+    hk.close();
+  }
+  const reopened = createMediaQuota(d, () => now, TAIWAN_MONTHLY_BYTES);
+  try {
+    assert.equal(reopened.reserve(1), false);
+    now++;
+    assert.equal(reopened.reserve(300e9), true);
     assert.equal(reopened.reserve(1), false);
   } finally {
     reopened.close();

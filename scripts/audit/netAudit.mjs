@@ -21,7 +21,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { withCdpSession } from '../lib/cdpHarness.mjs';
-import { isPicponyApi, isPicponyMedia, stubFor } from '../lib/fixtures.mjs';
+import { isDerpiMedia, isPicponyApi, isPicponyMedia, stubFor } from '../lib/fixtures.mjs';
 import { createStepActivity } from '../lib/netAuditActivity.mjs';
 import { withNextFixtureServer } from '../lib/nextServer.mjs';
 import { opOf } from '../lib/rustRoutes.mjs';
@@ -74,13 +74,7 @@ const API_PATTERNS = [
 ];
 
 const MEDIA_PATTERNS = [
-  {
-    label: 'derpicdn',
-    test: (u) =>
-      u.hostname === 'derpicdn.muyni.dpdns.org' ||
-      u.pathname.startsWith('/api/media/img/') ||
-      /(^|\.)derpicdn\.net$/.test(u.hostname),
-  },
+  { label: 'derpicdn', test: isDerpiMedia },
   { label: 'next-image', test: (u) => u.pathname === '/_next/image' },
   { label: 'asset', test: isPicponyMedia },
 ];

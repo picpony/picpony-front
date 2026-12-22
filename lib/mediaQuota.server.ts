@@ -8,11 +8,12 @@ import {
   type MediaControl,
   type MediaControlPatch,
 } from '@/lib/mediaControl';
-import type { MediaMethod } from '@/lib/mediaRoute';
+import { isMediaMethod, type MediaMethod } from '@/lib/mediaRoute';
 
 /** Shanghai calendar month, decimal GB. Charge reservations before moving bytes;
  * a cancelled request cannot give back bytes that may already have crossed the wire. */
 export const MEDIA_MONTHLY_BYTES = 100_000_000_000;
+export const TAIWAN_MONTHLY_BYTES = 300_000_000_000;
 const SHANGHAI_OFFSET = 8 * 60 * 60 * 1000;
 const LEDGER = 'media-usage.sqlite';
 
@@ -38,8 +39,13 @@ type Sqlite = {
 /** One private row on local disk, never any media bytes, URLs or per-user data.
  * The SQLite commit is the reservation: other workers and restarts see the same cap.
  * A busy, unreadable or unsupported database must fail closed, not reset to zero. */
-export function createMediaQuota(directory: string, clock: () => number = Date.now) {
+export function createMediaQuota(
+  directory: string,
+  clock: () => number = Date.now,
+  initialLimit = MEDIA_MONTHLY_BYTES,
+) {
   if (!isAbsolute(directory)) throw new Error('Media state needs an absolute directory');
+  if (!validMediaBytes(initialLimit)) throw new RangeError('Invalid initial media allowance');
   const sqlite = process.getBuiltinModule('node:sqlite') as Sqlite | undefined;
   if (!sqlite) throw new Error('Media quota requires Node SQLite');
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -58,12 +64,23 @@ export function createMediaQuota(directory: string, clock: () => number = Date.n
 
   try {
     db.exec('PRAGMA busy_timeout = 100; PRAGMA synchronous = FULL;');
-    // The original CHECK disallowed zero and amounts above 100 GB. Rebuild once,
-    // under the same writer lock as the copy, so no concurrent reservation is lost.
+    // Keep the v1 table, CHECK and user_version readable by the previous site release.
+    // A versioned adjunct lets an older writer see an unpinned route and supersede it
+    // on its next edit. Reservations and month changes leave the version untouched.
     transaction(() => {
       const schema = db.prepare<{ user_version: number }>('PRAGMA user_version').get()?.user_version;
-      if (schema === 1) return;
-      if (schema !== 0) throw new Error('Unsupported media quota schema');
+      if (schema !== 0 && schema !== 1 && schema !== 2) throw new Error('Unsupported media quota schema');
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS media_taiwan_pin (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          version INTEGER NOT NULL CHECK (version BETWEEN 1 AND ${Number.MAX_SAFE_INTEGER})
+        ) STRICT;
+      `);
+      // Some standalone nodes already have the wider v2 method constraint.
+      if (schema !== 0) {
+        if (!db.prepare('SELECT 1 FROM media_usage WHERE id = 1').get()) throw new Error('Missing media quota');
+        return;
+      }
       const legacy = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'media_usage'").get();
       if (legacy) db.exec('ALTER TABLE media_usage RENAME TO media_usage_legacy');
       db.exec(`
@@ -88,7 +105,7 @@ export function createMediaQuota(directory: string, clock: () => number = Date.n
         INSERT INTO media_usage(id, until_ms, used, limit_bytes, version) VALUES (1, ?, 0, ?, 0)
         ON CONFLICT(id) DO NOTHING
       `,
-      ).run(mediaMonthEnd(clock()), MEDIA_MONTHLY_BYTES);
+      ).run(mediaMonthEnd(clock()), initialLimit);
       db.exec('PRAGMA user_version = 1');
     });
 
@@ -102,9 +119,12 @@ export function createMediaQuota(directory: string, clock: () => number = Date.n
         AND (until_ms < $month OR used + $bytes <= limit_bytes)
     `);
     const current = db.prepare<MediaControl>(`
-      SELECT until_ms AS untilMs, used AS usedBytes, limit_bytes AS limitBytes, method, version
+      SELECT until_ms AS untilMs, used AS usedBytes, limit_bytes AS limitBytes, version,
+        CASE WHEN method IS NULL AND version = (SELECT version FROM media_taiwan_pin WHERE id = 1)
+          THEN 'taiwan' ELSE method END AS method
       FROM media_usage WHERE id = 1
     `);
+    const pinTaiwan = db.prepare('INSERT OR REPLACE INTO media_taiwan_pin(id, version) VALUES (1, ?)');
     const rotate = db.prepare('UPDATE media_usage SET until_ms = ?, used = 0 WHERE id = 1 AND until_ms < ?');
     const save = db.prepare(`
       UPDATE media_usage SET used = ?, limit_bytes = ?, method = ?, version = version + 1 WHERE id = 1
@@ -112,7 +132,7 @@ export function createMediaQuota(directory: string, clock: () => number = Date.n
     function read(): MediaControl {
       const row = current.get();
       if (!row) throw new Error('Missing media quota');
-      return { ...row };
+      return { ...row, method: isMediaMethod(row.method) ? row.method : null };
     }
     function snapshot(untilMs: number) {
       const row = read();
@@ -142,7 +162,8 @@ export function createMediaQuota(directory: string, clock: () => number = Date.n
           const used = usage ? row.usedBytes - usage.from + usage.to : row.usedBytes;
           if ((usage && usage.from > row.usedBytes) || !validMediaBytes(used))
             throw new RangeError('Invalid media usage');
-          save.run(used, limitBytes ?? row.limitBytes, method);
+          save.run(used, limitBytes ?? row.limitBytes, method === 'taiwan' ? null : method);
+          if (method === 'taiwan') pinTaiwan.run(version + 1);
           return read();
         });
       },

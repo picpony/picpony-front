@@ -23,13 +23,14 @@ import {
 import { SettingsRow } from './SettingsRow';
 
 const LABELS = { direct: '原站直连', ...MEDIA_METHOD_LABELS };
+const LINE_COUNT = MEDIA_TEST_LINES.length === 4 ? '四条线路' : '三条线路';
 
 function summary(result: MediaSpeedResult) {
   const comparison = compareMediaSpeed(result);
   if (!comparison) return '完成测速的线路不足两条，无法比较';
   const { best, saved, close } = comparison;
-  if (close.length === MEDIA_TEST_LINES.length) return '三条线路用时接近';
-  if (close.length > 1) return `${LABELS[close[0]]} 和 ${LABELS[close[1]]} 用时接近`;
+  if (close.length === MEDIA_TEST_LINES.length) return `${LINE_COUNT}用时接近`;
+  if (close.length > 1) return `${close.map((line) => LABELS[line]).join('、')} 用时接近`;
   return `${LABELS[best]} 最快，比第二名省时 ${saved}%`;
 }
 
@@ -40,13 +41,16 @@ function speed(bytes: number) {
 function Results({ result }: { result: MediaSpeedResult }) {
   const [open, setOpen] = useState(false);
   const detailsId = useId();
-  const connections = 'connections' in result.worker ? result.worker.connections : undefined;
+  const connections = result.worker && 'connections' in result.worker ? result.worker.connections : undefined;
 
   return (
     <div className="pt-3">
-      <dl className="grid gap-3 tabular-nums @lg/row:grid-cols-3 @lg/row:gap-4">
+      <dl
+        className={`grid gap-3 tabular-nums @lg/row:gap-4 ${MEDIA_TEST_LINES.length === 4 ? '@lg/row:grid-cols-4' : '@lg/row:grid-cols-3'}`}
+      >
         {MEDIA_TEST_LINES.map((line) => {
           const reading = result[line];
+          if (!reading) return null;
           return (
             <div key={line} className="flex min-w-0 items-center justify-between gap-3 @lg/row:block">
               <dt className="shrink-0 text-label-m text-on-surface-variant">{LABELS[line]}</dt>
@@ -129,7 +133,7 @@ export default function MediaSpeedTest({ accelerated, method }: { accelerated: b
       badge={<Badge tone="primary">当前：{LABELS[current]}</Badge>}
       supporting={
         <span id={costId}>
-          三条线路各测 {MEDIA_TEST_ROUNDS} 轮，共约 {MEDIA_TEST_MB} MB
+          {LINE_COUNT}各测 {MEDIA_TEST_ROUNDS} 轮，共约 {MEDIA_TEST_MB} MB
         </span>
       }
       action={

@@ -9,7 +9,8 @@ import PageHeader from '@/components/PageHeader';
 import PageBack from '@/components/PageBack';
 import { useEscapeBack } from '@/lib/hooks';
 import { useBackOrParent } from '@/lib/backNavigation';
-import { MEDIA_METHOD_LABELS } from '@/lib/mediaControl';
+import { MEDIA_METHOD_LABELS, MEDIA_METHODS } from '@/lib/mediaControl';
+import { TAIWAN_MEDIA_ORIGIN } from '@/lib/mediaRoute';
 import { scrollAppToElement } from '@/lib/scrollTo';
 import { cn } from '@/lib/utils';
 import SectionHeading from '@/components/SectionHeading';
@@ -379,16 +380,17 @@ function PrivacyPolicy() {
           <li>
             <strong>媒体加速：</strong>通过 {MEDIA_METHOD_LABELS.worker}（derpicdn.muyni.dpdns.org）或本站
             {MEDIA_METHOD_LABELS.relay}
+            {TAIWAN_MEDIA_ORIGIN && `、${MEDIA_METHOD_LABELS.taiwan}（${new URL(TAIWAN_MEDIA_ORIGIN).host}）`}
             获取公开大图、高清视频和原图，不转发登录凭据。加速失败时直连原站（derpicdn.net）。
-            香港中转不缓存媒体，按月统计全站流量。
+            本站中转不缓存媒体，各线路按月分别统计上下行总流量。
           </li>
           <li>
             <strong>并行加载：</strong>默认开启。开启后，查看或下载符合条件的大原图时，浏览器从原站和选定的加速线路
             分段读取同一文件；未启用媒体加速时，两路均直连原站。参与传输的服务会接收你的 IP 地址和请求路径。
           </li>
           <li>
-            <strong>媒体线路测速：</strong>仅在你点击测速后，浏览器才会通过原站直连、{MEDIA_METHOD_LABELS.worker} 和
-            {MEDIA_METHOD_LABELS.relay}
+            <strong>媒体线路测速：</strong>仅在你点击测速后，浏览器才会通过原站直连、
+            {MEDIA_METHODS.map((method) => MEDIA_METHOD_LABELS[method]).join('、')}
             依次下载同一张公开样图。各线路会接收 IP 地址和请求路径，不会收到登录凭据。 连接详情可显示协议、IP
             版本和接入节点，不显示你的 IP 地址。
           </li>

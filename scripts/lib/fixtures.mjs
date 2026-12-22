@@ -11,6 +11,7 @@
  * would want their own fixture set.
  */
 
+import { TAIWAN_MEDIA_ORIGIN } from '../../lib/mediaRoute.ts';
 import { opOf } from './rustRoutes.mjs';
 
 const ORIGIN = 'https://derpicdn.net/img/2024/1/1';
@@ -576,6 +577,16 @@ export function isPicponyApi(url) {
   return /^\/api\/v1(\/|$)/.test(url.pathname) && !/^\/api\/v1\/json(\/|$)/.test(url.pathname);
 }
 
+/** Audit and stub the same fixed, public media destinations. */
+export function isDerpiMedia(url) {
+  return (
+    /(^|\.)derpicdn\.net$/.test(url.hostname) ||
+    url.hostname === 'derpicdn.muyni.dpdns.org' ||
+    url.pathname.startsWith('/api/media/img/') ||
+    (url.pathname.startsWith('/img/') && url.origin === TAIWAN_MEDIA_ORIGIN)
+  );
+}
+
 /** Canonical Rust backend binary media endpoints served under `/api/v1/`. */
 export function isPicponyMedia(url) {
   return /^\/api\/v1\/(media|mascots\/images|ponies\/assets|translation\/files)(\/|$)/.test(url.pathname);
@@ -629,12 +640,7 @@ export function stubFor(rawUrl, method) {
     return { body: JSON.stringify(build(url)), contentType: 'application/json' };
   }
 
-  if (
-    /(^|\.)derpicdn\.net$/.test(target.hostname) ||
-    target.hostname === 'derpicdn.muyni.dpdns.org' ||
-    url.pathname.startsWith('/api/media/img/') ||
-    url.pathname === '/_next/image'
-  ) {
+  if (isDerpiMedia(target) || url.pathname === '/_next/image') {
     return { body: PIXEL_PNG_BASE64, contentType: 'image/png', binary: true };
   }
 

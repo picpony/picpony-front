@@ -1,4 +1,5 @@
 """Production fixture for a verified original: the viewer and Save must share one transfer."""
+import os
 from hashlib import sha512
 from urllib.parse import urlsplit
 
@@ -10,6 +11,8 @@ from runtime import launch_browser, parse_runner_args
 DIRECT = "https://derpicdn.net"
 EDGE = "https://derpicdn.muyni.dpdns.org"
 RELAY = "/api/media"
+TAIWAN = os.environ.get("NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN", "").rstrip("/")
+LINES = [DIRECT, EDGE, RELAY] + ([TAIWAN] if TAIWAN else [])
 FULL = "/img/2024/1/1/3000/full.png"
 
 
@@ -38,7 +41,7 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
         origin, path = f"{u.scheme}://{u.netloc}", u.path
         if origin == base and path.startswith(RELAY + "/"):
             origin, path = RELAY, path[len(RELAY):]
-        if origin not in (DIRECT, EDGE, RELAY):
+        if origin not in LINES:
             fixtures(intercept)
             return
         headers = {"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"}
@@ -48,8 +51,8 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
         if path == FULL:
             value = req.headers.get("range")
             transfers.append((origin, value, req.resource_type))
-            if scenario == "quota" and origin == RELAY:
-                intercept.fulfill(status=429, headers={"X-Media-Quota": "exhausted"})
+            if scenario == "quota" and origin == selected:
+                intercept.fulfill(status=429, headers={**headers, "X-Media-Quota": "exhausted"})
                 return
             body = data
             if value and scenario == "save-first" and len(transfers) <= 2:
@@ -59,7 +62,7 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
                 a, b = map(int, value[6:].split("-"))
                 body, status = data[a:b + 1], 206
                 headers["Content-Range"] = f"bytes {a}-{b}/{len(data)}"
-                if origin == EDGE:
+                if origin in (EDGE, TAIWAN):
                     headers["Access-Control-Expose-Headers"] = "Content-Range"
         intercept.fulfill(status=status, content_type="image/png", headers=headers, body=body)
 
@@ -67,8 +70,8 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
     cookies = {}
     if selected != DIRECT:
         storage["picpony_media_acceleration"] = cookies["mediaAcceleration"] = "true"
-    if selected == RELAY:
-        storage["picpony_media_method"] = cookies["mediaMethod"] = "relay"
+    if selected in (RELAY, TAIWAN):
+        storage["picpony_media_method"] = cookies["mediaMethod"] = "relay" if selected == RELAY else "taiwan"
     context = create_context(browser, base, storage=storage, cookies=cookies, route_handler=route)
     try:
         page = context.new_page()
@@ -76,8 +79,8 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
         page.goto(base + "/user/1", wait_until="networkidle")
         page.locator('[data-tab-pane-active] a[href="/pic/3000"]').click()
         expect(page.locator("html")).to_have_attribute("data-image-hero-state", "detail-idle")
-        if selected == RELAY and scenario != "alias":
-            assert detail_reads == [RELAY], detail_reads
+        if selected in (RELAY, TAIWAN) and scenario != "alias":
+            assert detail_reads == [selected], detail_reads
         zoom = page.get_by_role("button", name="放大查看原图")
         viewer = page.locator(".yarl__slide_image")
         if scenario == "alias":
@@ -116,9 +119,9 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
             assert (DIRECT, "bytes=0-524287", "fetch") in transfers, transfers
             assert (selected, f"bytes={len(data) - 524288}-{len(data) - 1}", "fetch") in transfers, transfers
             if scenario == "quota":
-                assert sum(t[0] == RELAY for t in transfers) == 1, transfers
+                assert sum(t[0] == selected for t in transfers) == 1, transfers
             ranges = sorted(tuple(map(int, value[6:].split("-"))) for line, value, _ in transfers
-                            if scenario != "quota" or line != RELAY)
+                            if scenario != "quota" or line != selected)
             cursor = 0
             for start, end in ranges:
                 assert start == cursor, ranges
@@ -147,8 +150,10 @@ def check(browser, base, fixtures_url, selected, parallel, *, scenario="normal")
 
 with sync_playwright() as playwright, launch_browser(playwright) as browser:
     base, fixtures_url, _ = parse_runner_args()
-    for line in (DIRECT, EDGE, RELAY):
+    for line in LINES:
         for enabled in (False, True):
             check(browser, base, fixtures_url, line, enabled)
+    if TAIWAN:
+        check(browser, base, fixtures_url, TAIWAN, True, scenario="quota")
     for scenario in ("quota", "ignore-range", "save-first", "alias"):
         check(browser, base, fixtures_url, RELAY, True, scenario=scenario)

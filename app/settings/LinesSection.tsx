@@ -10,7 +10,7 @@ import Select from '@/components/Select';
 import SwapContent from '@/components/SwapContent';
 import ToggleSwitch from '@/components/ToggleSwitch';
 import { ICON } from '@/lib/icons';
-import { MEDIA_METHOD_LABELS } from '@/lib/mediaControl';
+import { MEDIA_METHOD_LABELS, MEDIA_METHODS } from '@/lib/mediaControl';
 import type { MediaMethod } from '@/lib/mediaRoute';
 import type {
   DetailImageSize,
@@ -45,10 +45,7 @@ import { changeSyncedSetting, useSyncedSetting } from '@/lib/settingsSync';
 import MediaSpeedTest from './MediaSpeedTest';
 import { ROW_CLASS, SettingsRow, SettingsSection, SwitchRow } from './SettingsRow';
 
-const MEDIA_METHOD_OPTIONS: { value: MediaMethod; label: string }[] = [
-  { value: 'worker', label: MEDIA_METHOD_LABELS.worker },
-  { value: 'relay', label: MEDIA_METHOD_LABELS.relay },
-];
+const MEDIA_METHOD_OPTIONS = MEDIA_METHODS.map((value) => ({ value, label: MEDIA_METHOD_LABELS[value] }));
 
 const GALLERY_SIZE_OPTIONS: { value: GalleryImageSize; label: string }[] = [
   { value: 'small', label: '流畅（320px）' },

@@ -11,6 +11,7 @@
  */
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { TAIWAN_MEDIA_ORIGIN } from '../../lib/mediaRoute.ts';
 import { isPicponyApi, stubFor } from '../../scripts/lib/fixtures.mjs';
 import { withNextFixtureServer } from '../../scripts/lib/nextServer.mjs';
 import { opOf } from '../../scripts/lib/rustRoutes.mjs';
@@ -271,7 +272,10 @@ if (parsed.mode === 'help') {
       },
     },
     async ({ origin, fixtureOrigin }) => {
-      const env = parsed.engine ? { PICPONY_ENGINE: parsed.engine } : {};
+      const env = {
+        ...(parsed.engine && { PICPONY_ENGINE: parsed.engine }),
+        NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: TAIWAN_MEDIA_ORIGIN,
+      };
       const code = await runPythonScript(parsed.scriptPath, [origin, fixtureOrigin, ...parsed.forwarded], { env });
       if (code !== 0) process.exitCode = code;
     },

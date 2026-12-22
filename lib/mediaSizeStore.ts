@@ -150,7 +150,8 @@ export function readMediaMethod(): MediaMethod {
   const raw = methodStorageFailed ? undefined : readStorage(LS_KEYS.mediaMethod);
   const value = raw === undefined ? methodFallback : parseMediaMethod(raw);
   methodFallback = value;
-  mirrorCookie(COOKIE_KEYS.mediaMethod, value === DEFAULT_MEDIA_METHOD ? null : value);
+  // A build-time shutdown changes routing, not the saved preference. SSR applies the same parser.
+  mirrorCookie(COOKIE_KEYS.mediaMethod, raw === 'taiwan' ? raw : value === DEFAULT_MEDIA_METHOD ? null : value);
   return value;
 }
 

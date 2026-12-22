@@ -1,5 +1,12 @@
 import { ApiError } from '@/lib/api/errors';
-import { MAX_MEDIA_BYTES, type MediaControl, type MediaControlPatch } from '@/lib/mediaControl';
+import {
+  MAX_MEDIA_BYTES,
+  type MediaControl,
+  type MediaControlPatch,
+  type MediaTraffic,
+  type MediaTrafficPatch,
+} from '@/lib/mediaControl';
+import { isMediaMethod, TAIWAN_MEDIA_ORIGIN } from '@/lib/mediaRoute';
 
 export type Row = Record<string, unknown>;
 export type Values = Record<string, string | boolean | string[]>;
@@ -1123,30 +1130,52 @@ export function storagePayload(values: Values): StorageConfigDraft {
 /** Form inputs use the same decimal GB as the monthly ledger, never binary GiB. */
 export const MEDIA_GB = 1_000_000_000;
 
+export type TrafficMethod = 'relay' | 'taiwan';
+
+/** The editor is keyed to Hong Kong. Tie Taiwan's edits to its own month and version so a
+ * refresh of that ledger never resets the other fields or rebases an old adjustment. */
+export function trafficFields(method: TrafficMethod, meter: MediaTraffic) {
+  if (method === 'relay') return { adjust: 'adjust_traffic', limit: 'limit_gb', used: 'used_gb', token: true };
+  return {
+    adjust: 'taiwan_adjust_traffic',
+    limit: 'taiwan_limit_gb',
+    used: 'taiwan_used_gb',
+    token: `${meter.version}:${meter.untilMs}`,
+  };
+}
+
 export function mediaControlPatch(media: MediaControl, values: Values): MediaControlPatch {
   const method = values.force_media_acceleration ? values.media_method : null;
-  if (method !== null && method !== 'worker' && method !== 'relay' && method !== 'user')
+  if (method !== null && method !== 'user' && !isMediaMethod(method))
     throw new FormProblem({ media_method: '请选择媒体加速线路' });
-  const patch: MediaControlPatch = {
-    method: method === 'user' ? null : method,
-    version: media.version,
-    untilMs: media.untilMs,
-  };
-  if (!values.adjust_traffic) return patch;
   const errors: Record<string, string> = {};
-  function amount(key: 'limit_gb' | 'used_gb', fallback: number) {
+  function amount(key: string, fallback?: number) {
     const raw = text(values[key]).trim();
-    if (!raw && key === 'used_gb') return fallback;
+    if (!raw && fallback !== undefined) return fallback;
     const bytes = Math.round(Number(raw) * MEDIA_GB);
     if (!/^\d+(?:\.\d{1,9})?$/.test(raw) || bytes > MAX_MEDIA_BYTES)
       errors[key] = '请输入 0 至 1000 之间的数值，最多 9 位小数';
     return bytes;
   }
-  const limit = amount('limit_gb', media.limitBytes);
-  const used = amount('used_gb', media.usedBytes);
+  function adjustment(line: TrafficMethod, meter: MediaTraffic): MediaTrafficPatch {
+    const keys = trafficFields(line, meter);
+    const change: MediaTrafficPatch = { version: meter.version, untilMs: meter.untilMs };
+    if (values[keys.adjust] !== keys.token) return change;
+    const limit = amount(keys.limit);
+    const used = amount(keys.used, meter.usedBytes);
+    if (limit !== meter.limitBytes) change.limitBytes = limit;
+    if (used !== meter.usedBytes) change.usage = { from: meter.usedBytes, to: used };
+    return change;
+  }
+  const patch: MediaControlPatch = {
+    method: method === 'user' ? null : method,
+    ...adjustment('relay', media),
+  };
+  if (TAIWAN_MEDIA_ORIGIN && media.taiwan) {
+    const taiwan = adjustment('taiwan', media.taiwan);
+    if (taiwan.limitBytes !== undefined || taiwan.usage) patch.taiwan = taiwan;
+  }
   if (Object.keys(errors).length) throw new FormProblem(errors);
-  if (limit !== media.limitBytes) patch.limitBytes = limit;
-  if (used !== media.usedBytes) patch.usage = { from: media.usedBytes, to: used };
   return patch;
 }
 

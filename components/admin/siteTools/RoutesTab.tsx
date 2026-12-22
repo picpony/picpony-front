@@ -4,7 +4,9 @@ import { useId, useState } from 'react';
 import Button from '@/components/Button';
 import Collapse from '@/components/Collapse';
 import { MdExpandMore } from '@/components/icons/common';
-import { applySavedRoutePolicy } from '@/lib/route';
+import { applySavedRoutePolicy, refreshRoutePolicy } from '@/lib/route';
+import { isApiError } from '@/lib/api/errors';
+import { readToken } from '@/lib/hooks';
 import * as api from '@/lib/api/adminSiteTools';
 import { galleryRouteFields, mediaControlPatch, routePayload } from '@/lib/adminSiteTools/model';
 import type { SiteStatusResponse } from '@/lib/types/site';
@@ -101,7 +103,24 @@ function RoutesTab({ token }: AdminPanelProps) {
                 routePayload(v);
                 if (data.media) mediaControlPatch(data.media, v);
               }}
-              save={(v) => api.saveApiRoute(token, v, data.media)}
+              save={async (v) => {
+                try {
+                  return await api.saveApiRoute(token, v, data.media);
+                } catch (error) {
+                  // A receipt may already have changed the public policy or the local pin.
+                  // Reconcile both reads without replaying the write or changing accounts.
+                  if (
+                    isApiError(error) &&
+                    error.status === 409 &&
+                    error.code?.startsWith('MEDIA_') &&
+                    readToken() === token
+                  ) {
+                    void refreshRoutePolicy();
+                    routesQuery.invalidate(token);
+                  }
+                  throw error;
+                }
+              }}
               refresh={applied}
               confirmation={(v) =>
                 `图库 API：${POLICY_LABELS[String(v.policy)]}。` +

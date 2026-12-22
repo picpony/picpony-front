@@ -2,15 +2,26 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { installBrowserEnv } from '../helpers/env.mjs';
+import { loadTsModule } from '../helpers/vmLoader.mjs';
 import worker from '../../workers/derpi-media.mjs';
 
 requireTypeStripping('mediaRoute.test');
+const TAIWAN = 'https://taiwan-media.invalid:8443';
+process.env.NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN = TAIWAN;
 const env = installBrowserEnv({
   routePolicy: { api: 'auto', forceMediaAcceleration: true, forcedMediaMethod: 'relay' },
 });
 after(() => env.restore());
-const { acceleratedMediaUrl, directMediaUrl, isRelayMediaPath, mediaOrigin, mediaUrlFor, relayMediaUrl } =
-  await import('@/lib/mediaRoute');
+const {
+  acceleratedMediaUrl,
+  directMediaUrl,
+  isRelayMediaPath,
+  isRelayMediaUrl,
+  mediaOrigin,
+  mediaUrlFor,
+  relayMediaUrl,
+} = await import('@/lib/mediaRoute');
+const taiwanMediaUrl = mediaUrlFor(true, 'taiwan');
 const {
   changeMediaAcceleration,
   changeMediaMethod,
@@ -35,6 +46,55 @@ const path = '/img/2024/2/29/123';
 const raw = `${CDN}${path}/large.png`;
 const accelerated = `${EDGE}${path}/large.png`;
 const relayed = `${RELAY}${path}/large.png`;
+const taiwan = `${TAIWAN}${path}/large.png`;
+
+test('normal and unconfigured CI builds use the verified direct HTTPS port', () => {
+  for (const value of [undefined, '']) {
+    const api = loadTsModule('lib/mediaRoute.ts', {
+      globals: { process: { env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: value } } },
+    });
+    assert.equal(api.mediaOrigin(true, 'taiwan'), 'https://api.picponycdn.top:14705');
+    assert.equal(api.mediaUrlFor(true, 'taiwan')(raw), `https://api.picponycdn.top:14705${path}/large.png`);
+    assert.equal(api.mediaOrigin(true), EDGE);
+  }
+});
+
+test('a temporary Taiwan shutdown preserves the device cookie without routing to the disabled host', () => {
+  const doc = { cookie: '' };
+  const store = loadTsModule('lib/mediaSizeStore.ts', {
+    overrides: { react: {}, '@/lib/mediaSizeContext': {}, '@/lib/route': {} },
+    globals: {
+      window: {},
+      document: doc,
+      localStorage: { getItem: () => 'taiwan' },
+      process: { env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: 'off' } },
+    },
+  });
+  assert.equal(store.readMediaMethod(), 'worker');
+  assert.ok(doc.cookie.startsWith(`${COOKIE_KEYS.mediaMethod}=taiwan;`));
+});
+
+test('a disabled or invalid HTTPS origin does not enable Taiwan or turn it into a relative URL', () => {
+  for (const value of [
+    'off',
+    'http://test.invalid',
+    TAIWAN + '/x',
+    TAIWAN + '?q',
+    TAIWAN + '#',
+    'https://token@test.invalid',
+    CDN,
+    EDGE,
+  ]) {
+    const api = loadTsModule('lib/mediaRoute.ts', {
+      globals: { process: { env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: value } } },
+    });
+    assert.equal(api.TAIWAN_MEDIA_ORIGIN, '');
+    assert.equal(api.isMediaMethod('taiwan'), false);
+    assert.equal(api.parseMediaMethod('taiwan'), 'worker');
+    assert.equal(api.mediaUrlFor(true, 'taiwan')(raw), accelerated);
+    assert.equal(api.directMediaUrl(taiwan), taiwan);
+  }
+});
 
 test('default-off device preference survives the forced policy, even before hydration and across tabs', async () => {
   env.values.set(LS_KEYS.mediaAcceleration, 'false');
@@ -89,11 +149,13 @@ test('a site pin switches rendered and imperative routes together without replac
     assert.equal(env.cookies.get(COOKIE_KEYS.mediaMethod), 'relay');
     assert.equal(env.values.get(LS_KEYS.mediaAcceleration), 'true');
     route.applySavedRoutePolicy({ global_forced_media_method: 'relay' });
+    route.applySavedRoutePolicy({ global_forced_media_method: 'taiwan' });
     route.applySavedRoutePolicy({ global_forced_media_method: 'worker' });
     route.applySavedRoutePolicy({ global_force_media_acceleration: false });
     assert.deepEqual(updates, [
       ['worker', accelerated],
       ['relay', relayed],
+      ['taiwan', taiwan],
       ['worker', accelerated],
       ['relay', relayed],
     ]);
@@ -204,11 +266,24 @@ test('the current selection still works if the device cannot write localStorage'
   assert.equal(currentMediaUrl(raw), accelerated);
 });
 
+test('Taiwan is a device preference and a metered relay, not a speculative warmup', () => {
+  changeMediaAcceleration(true);
+  changeMediaMethod('taiwan');
+  assert.equal(env.cookies.get(COOKIE_KEYS.mediaMethod), 'taiwan');
+  assert.equal(env.values.get(LS_KEYS.mediaMethod), 'taiwan');
+  assert.equal(currentMediaUrl(raw), taiwan);
+  assert.ok(isRelayMediaUrl(taiwan));
+  assert.equal(isRelayMediaUrl(accelerated), false);
+  changeMediaMethod('worker');
+});
+
 test('only approved, public objects are mapped; private keys, API paths and nested URLs never cross the boundary', () => {
   assert.equal(mediaOrigin(true), EDGE);
   assert.equal(mediaOrigin(false), CDN);
   assert.equal(mediaOrigin(true, 'worker'), EDGE);
   assert.equal(mediaOrigin(true, 'relay'), RELAY);
+  assert.equal(mediaOrigin(true, 'taiwan'), TAIWAN);
+  assert.equal(mediaOrigin(false, 'taiwan'), CDN);
   assert.equal(mediaOrigin(false, 'relay'), CDN);
   assert.equal(mediaUrlFor(true), acceleratedMediaUrl);
   assert.equal(mediaUrlFor(true, 'relay'), relayMediaUrl);
@@ -241,6 +316,7 @@ test('only approved, public objects are mapped; private keys, API paths and nest
   ]) {
     assert.equal(acceleratedMediaUrl(value), value);
     assert.equal(relayMediaUrl(value), value);
+    assert.equal(taiwanMediaUrl(value), value);
     assert.equal(directMediaUrl(value), value);
   }
 });
@@ -255,8 +331,9 @@ test('public originals and large renditions switch routes, retaining video time 
   ]) {
     assert.equal(isRelayMediaPath(file), true);
     for (const suffix of ['', '#t=0.1,1.5']) {
-      for (const base of [CDN, EDGE, RELAY, absoluteRelay]) {
+      for (const base of [CDN, EDGE, RELAY, absoluteRelay, TAIWAN]) {
         const src = base + file + suffix;
+        assert.equal(taiwanMediaUrl(src), TAIWAN + file + suffix);
         assert.equal(directMediaUrl(src), CDN + file + suffix);
         assert.equal(acceleratedMediaUrl(src), EDGE + file + suffix);
         assert.equal(relayMediaUrl(src), RELAY + file + suffix);
@@ -282,7 +359,7 @@ test('the server path check rejects noncanonical, private, query and fragment-be
   }
 });
 
-test('previews and cache-busted requests stay direct on both accelerated routes', () => {
+test('previews and cache-busted requests stay direct on all accelerated routes', () => {
   for (const slot of ['thumb_tiny', 'thumb_small', 'thumb', 'small', 'medium']) {
     for (const ext of ['png', 'gif', 'mp4', 'webm']) {
       const file = `${path}/${slot}.${ext}#t=0.1`;
@@ -291,17 +368,20 @@ test('previews and cache-busted requests stay direct on both accelerated routes'
       assert.equal(acceleratedMediaUrl(EDGE + file), CDN + file);
       assert.equal(relayMediaUrl(CDN + file), CDN + file);
       assert.equal(relayMediaUrl(RELAY + file), CDN + file);
+      assert.equal(taiwanMediaUrl(CDN + file), CDN + file);
+      assert.equal(taiwanMediaUrl(TAIWAN + file), CDN + file);
     }
   }
-  for (const base of [CDN, EDGE, RELAY, absoluteRelay]) {
+  for (const base of [CDN, EDGE, RELAY, absoluteRelay, TAIWAN]) {
     const file = `${path}/full.mp4?retry=12#t=0.1`;
+    assert.equal(taiwanMediaUrl(base + file), CDN + file);
     assert.equal(acceleratedMediaUrl(base + file), CDN + file);
     assert.equal(relayMediaUrl(base + file), CDN + file);
   }
 });
 
 test('a failed accelerated request immediately switches to direct and never goes back', () => {
-  for (const base of [EDGE, RELAY, absoluteRelay]) {
+  for (const base of [EDGE, RELAY, absoluteRelay, TAIWAN]) {
     const url = `${base}${path}/large.png#t=0.1`;
     const initial = createInitialAttempt(url, { optimize: false });
     const direct = resolveNextAttempt(url, initial);

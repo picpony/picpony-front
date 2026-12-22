@@ -1,4 +1,5 @@
 """Production fixture: node tests/browser/run.mjs --script=tests/browser/mediaRoute.py"""
+import os
 from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
@@ -9,10 +10,15 @@ from runtime import launch_browser, output_dir, parse_runner_args
 EDGE = 'https://derpicdn.muyni.dpdns.org'
 CDN = 'https://derpicdn.net'
 RELAY = '/api/media'
+TAIWAN = os.environ.get('NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN', '').rstrip('/')
 WORKER_LABEL = 'Cloudflare'
 RELAY_LABEL = '香港中转'
+TAIWAN_LABEL = '台湾中转'
 SAMPLE = '/img/view/2014/8/18/702641.png'
-ORDER = [CDN, EDGE, RELAY, EDGE, RELAY, CDN, RELAY, CDN, EDGE]
+LINES = [CDN, EDGE, RELAY] + ([TAIWAN] if TAIWAN else [])
+LABELS = ['原站直连', WORKER_LABEL, RELAY_LABEL] + ([TAIWAN_LABEL] if TAIWAN else [])
+ROUNDS = len(LINES)
+ORDER = [line for i in range(ROUNDS) for line in LINES[i:] + LINES[:i]]
 
 
 with sync_playwright() as playwright, launch_browser(playwright) as browser:
@@ -33,7 +39,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         line, path = f'{url.scheme}://{url.netloc}', url.path
         if line == base and path.startswith(RELAY + '/'):
             line, path = RELAY, path[len(RELAY):]
-        if line not in (CDN, EDGE, RELAY):
+        if line not in LINES:
             fixtures(request_route)
             return
 
@@ -47,9 +53,10 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         else:
             media.append((line, path, request.resource_type))
         if line == failed_line:
-            if line == RELAY:
+            if line in (RELAY, TAIWAN):
                 headers['X-Media-Quota'] = 'exhausted'
-            request_route.fulfill(status=429 if line == RELAY else 503, body='Unavailable', headers=headers)
+                headers['Access-Control-Expose-Headers'] = 'X-Media-Quota'
+            request_route.fulfill(status=429 if line in (RELAY, TAIWAN) else 503, body='Unavailable', headers=headers)
             return
 
         body = fixtures.png(3000)
@@ -79,8 +86,8 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
         hints = page.locator('link[rel=preconnect]').evaluate_all(
             '(links) => links.map(l => new URL(l.href).origin)'
         )
-        expected = [CDN, EDGE] if line == EDGE else [CDN]
-        assert sorted(h for h in hints if h in (CDN, EDGE)) == sorted(expected), hints
+        expected = [CDN, line] if line in (EDGE, TAIWAN) else [CDN]
+        assert sorted(h for h in hints if h in LINES) == sorted(expected), hints
         expected_attempts = [line, CDN] if line == failed_line else [line]
         delivered = expected_attempts[-1]
 
@@ -129,7 +136,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     def select_method(current, target):
         method.click()
         choices = page.get_by_role('listbox', name='媒体加速方式', exact=True)
-        expect(choices.get_by_role('option')).to_have_count(2)
+        expect(choices.get_by_role('option')).to_have_count(ROUNDS - 1)
         expect(choices.get_by_role('option', name=current, exact=True)).to_have_attribute('aria-selected', 'true')
         choices.get_by_role('option', name=target, exact=True).click()
         expect(choices).to_have_count(0)
@@ -216,6 +223,9 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     # A site pin overrides the default, without opting this device into acceleration.
     check_pin('relay', RELAY_LABEL)
     check_preferences(False, None)
+    if TAIWAN:
+        check_pin('taiwan', TAIWAN_LABEL)
+        check_preferences(False, None)
     check_pin('worker', WORKER_LABEL)
     check_preferences(False, None)
     apply_policy(False, 'relay')  # A stale pin does nothing when force is false.
@@ -236,14 +246,15 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     start = row.get_by_role('button', name='开始测速')
     meter = row.get_by_role('progressbar', name='媒体测速进度')
     status = row.get_by_role('status')
-    expect(start).to_have_accessible_description('三条线路各测 3 轮，共约 48.4 MB')
-    expect(row).to_contain_text('48.4 MB')
+    cost = '四条线路各测 4 轮，共约 86.0 MB' if TAIWAN else '三条线路各测 3 轮，共约 48.4 MB'
+    expect(start).to_have_accessible_description(cost)
+    expect(row).to_contain_text(cost)
     held = []
     page.route('**' + SAMPLE, lambda route: held.append(route))
     with page.expect_request('**' + SAMPLE):
         start.click()
     expect(meter).to_be_visible()
-    expect(status).to_contain_text('第 1/3 轮 · 正在测试：原站直连')
+    expect(status).to_contain_text(f'第 1/{ROUNDS} 轮 · 正在测试：原站直连')
     assert [r.request.url for r in held] == [CDN + SAMPLE], 'Only the current full probe may start'
     row.get_by_role('button', name='取消测速').click()
     expect(start).to_be_visible()
@@ -257,8 +268,8 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     again = row.get_by_role('button', name='重新测速')
     expect(again).to_be_visible(timeout=15000)
     assert probes == ORDER, probes
-    expect(row.locator('dt')).to_have_text(['原站直连', WORKER_LABEL, RELAY_LABEL])
-    expect(row.get_by_text('平均用时', exact=False)).to_have_count(3)
+    expect(row.locator('dt')).to_have_text(LABELS)
+    expect(row.get_by_text('平均用时', exact=False)).to_have_count(ROUNDS)
     expect(row).to_contain_text('当前：' + WORKER_LABEL)
     expect(meter).to_have_count(0)
     details = row.get_by_role('button', name='连接详情')
@@ -266,7 +277,7 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     expect(row.get_by_role('list')).to_have_count(0)
     details.click()
     expect(details).to_have_attribute('aria-expanded', 'true')
-    expect(row.get_by_role('listitem')).to_have_text(['HTTP/2 · IPv6 · AMS ×1', 'HTTP/3 · IPv4 · AMS ×2'])
+    expect(row.get_by_role('listitem')).to_have_text(['HTTP/2 · IPv6 · AMS ×1', f'HTTP/3 · IPv4 · AMS ×{ROUNDS - 1}'])
     expect(row).not_to_contain_text('SEA')
     page.set_viewport_size({'width': 360, 'height': 800})
     fits_phone()
@@ -312,8 +323,8 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     failed_line = RELAY
     again.click()
     expect(again).to_be_visible(timeout=15000)
-    expect(row.get_by_text('平均用时', exact=False)).to_have_count(2, timeout=15000)
-    assert probes == [CDN, EDGE, RELAY, EDGE, CDN, CDN, EDGE], probes
+    expect(row.get_by_text('平均用时', exact=False)).to_have_count(ROUNDS - 1, timeout=15000)
+    assert probes == [line for i, line in enumerate(ORDER) if line != RELAY or i == ORDER.index(RELAY)], probes
     expect(row.get_by_text('本月中转流量已用完', exact=True)).to_be_visible()
     expect(row).to_contain_text('当前：' + RELAY_LABEL)
     expect(switch).to_be_checked()
@@ -326,7 +337,16 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     failed_line = None
     detail(RELAY)
     page.goto(base + '/settings', wait_until='networkidle')
-    select_method(RELAY_LABEL, WORKER_LABEL)
+    if TAIWAN:
+        select_method(RELAY_LABEL, TAIWAN_LABEL)
+        check_preferences(True, 'taiwan')
+        detail(TAIWAN)
+        failed_line = TAIWAN
+        detail(TAIWAN)
+        failed_line = None
+        page.goto(base + '/settings', wait_until='networkidle')
+        check_preferences(True, 'taiwan')
+    select_method(TAIWAN_LABEL if TAIWAN else RELAY_LABEL, WORKER_LABEL)
     check_preferences(True, None)
     expect(parallel).to_be_checked()
     parallel.click()
@@ -340,4 +360,4 @@ with sync_playwright() as playwright, launch_browser(playwright) as browser:
     assert not errors, errors
     # launch_browser owns the driver and all of its download targets.
     context.unroute_all(behavior='wait')
-    print('PASS: direct/Cloudflare/relay choices, manual tests, policy pins, preference restore and fallback')
+    print('PASS: manual tests, policy pins, preference restore and fallback:', LABELS)

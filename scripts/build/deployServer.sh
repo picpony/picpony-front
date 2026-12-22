@@ -11,6 +11,9 @@
 # so no panel API token is involved. The project's `path` column in site.db is the working
 # directory the panel `cd`s into, which is why the app lives directly in $APP_DIR.
 set -uo pipefail
+set +x
+media_key=${MEDIA_DEPLOY_INPUT:-}
+unset MEDIA_DEPLOY_INPUT
 
 APP_DIR=${APP_DIR:-/www/wwwroot/picpony-front}
 RELEASES_DIR=${RELEASES_DIR:-/www/wwwroot/picpony-front-releases}
@@ -36,6 +39,42 @@ free_kb=$(df -Pk "$RELEASES_DIR" | awk 'NR==2 {print $4}')
 
 prev=$(readlink -f "$RELEASES_DIR/current" 2>/dev/null || true)
 log "release=$RELEASE_ID previous=${prev:-none} app=$APP_DIR"
+
+# Verify the management endpoint before stopping the running release. The stable
+# credential is outside both the web root and the rotating release directories.
+install_media_token() {
+  [ -n "$media_key" ] || return 0
+  [[ $media_key =~ ^[0-9a-f]{64}$ ]] || fail 'invalid media secret'
+  local pid uid dir tmp code
+  pid=$(ss -H -ltnp "sport = :$PORT" | awk -F'pid=' 'NR==1 {split($2, a, ","); print a[1]}') || return 1
+  [[ $pid =~ ^[0-9]+$ ]] || return 1
+  [ "$(readlink -f "/proc/$pid/cwd")" = "$(readlink -f "$APP_DIR")" ] || return 1
+  uid=$(ps -o euid= -p "$pid" | tr -d '[:space:]') || return 1
+  [[ $uid =~ ^[0-9]+$ ]] || return 1
+  dir=/etc/picpony-front
+  [ ! -L "$dir" ] || return 1
+  if [ ! -d "$dir" ]; then install -d -o root -g root -m 0711 "$dir" || return 1; fi
+  [ "$(stat -c %u "$dir")" = 0 ] && [ -z "$(find "$dir" -maxdepth 0 -perm /022 -print)" ] || return 1
+  if [ -f "$dir/taiwan-media.token" ] && [ ! -L "$dir/taiwan-media.token" ] &&
+     [ "$(stat -c %u:%a "$dir/taiwan-media.token")" = "$uid:400" ] &&
+     printf '%s\n' "$media_key" | cmp -s - "$dir/taiwan-media.token"; then
+    return 0
+  fi
+  # A transient relay outage must not block unrelated releases once provisioned.
+  code=$(printf 'Authorization: Bearer %s\n' "$media_key" | curl -q -sS --noproxy '*' --max-time 12 \
+    -H @- -o /dev/null -w '%{http_code}' https://api.picponycdn.top:14705/_picpony/traffic) || return 1
+  [ "$code" = 200 ] || return 1
+  tmp=$(mktemp "$dir/.taiwan.XXXXXXXX") || return 1
+  if printf '%s\n' "$media_key" > "$tmp" && chmod 0400 "$tmp" && chown "$uid" "$tmp" &&
+     mv -fT "$tmp" "$dir/taiwan-media.token"; then
+    log 'verified and installed Taiwan media credential outside the release'
+  else
+    rm -f -- "$tmp"
+    return 1
+  fi
+}
+install_media_token || fail 'media preflight failed; current release left running'
+unset media_key
 
 wait_for_port_free() {
   for _ in $(seq 1 10); do

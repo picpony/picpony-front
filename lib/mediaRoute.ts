@@ -3,19 +3,41 @@ const DIRECT = 'https://derpicdn.net';
 const EDGE = 'https://derpicdn.muyni.dpdns.org';
 const RELAY = '/api/media';
 
-export type MediaMethod = 'worker' | 'relay';
-export const DEFAULT_MEDIA_METHOD: MediaMethod = 'worker';
-export const parseMediaMethod = (value: string | null | undefined): MediaMethod =>
-  value === 'relay' ? value : DEFAULT_MEDIA_METHOD;
+// Public at build time. A disabled or malformed endpoint must not create a dead choice,
+// start a probe or accidentally send a request to a relative /img/ URL.
+function taiwanOrigin(value: string): string {
+  if (value === 'off') return '';
+  try {
+    const { protocol, origin } = new URL(value);
+    if (protocol === 'https:' && origin !== DIRECT && origin !== EDGE && (value === origin || value === origin + '/'))
+      return origin;
+  } catch {
+    // Leave the existing two accelerators alone.
+  }
+  return '';
+}
+export const DEFAULT_TAIWAN_ORIGIN = 'https://api.picponycdn.top:14705';
+export const TAIWAN_MEDIA_ORIGIN = taiwanOrigin(
+  process.env.NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN || DEFAULT_TAIWAN_ORIGIN,
+);
 
-/** The relay uses the existing same-origin connection, not an extra DNS name. */
+export type MediaMethod = 'worker' | 'relay' | 'taiwan';
+export const DEFAULT_MEDIA_METHOD: MediaMethod = 'worker';
+export function isMediaMethod(value: unknown): value is MediaMethod {
+  return value === 'worker' || value === 'relay' || (value === 'taiwan' && !!TAIWAN_MEDIA_ORIGIN);
+}
+export const parseMediaMethod = (value: string | null | undefined): MediaMethod =>
+  isMediaMethod(value) ? value : DEFAULT_MEDIA_METHOD;
+
+/** Only the Hong Kong relay uses the existing same-origin connection. */
 export function mediaOrigin(accelerated: boolean, method: MediaMethod = DEFAULT_MEDIA_METHOD): string {
   if (!accelerated) return DIRECT;
+  if (method === 'taiwan' && TAIWAN_MEDIA_ORIGIN) return TAIWAN_MEDIA_ORIGIN;
   return method === 'relay' ? RELAY : EDGE;
 }
 
 // Match the public object shapes served by workers/derpi-media.mjs. In particular, never
-// disclose private image keys, foreign paths or query strings to either accelerator.
+// disclose private image keys, foreign paths or query strings to any accelerator.
 const PUBLIC_IMAGE =
   /^\/img\/(view\/)?(20\d{2})\/(0?[1-9]|1[0-2])\/(0?[1-9]|[12]\d|3[01])\/([a-z0-9_+\/-]+)\.(?:jpe?g|png|apng|gif|webp|avif|webm|mp4)$/;
 const ORIGINAL = /^[1-9]\d{0,9}(?:__[a-z0-9_+-]{0,151})?$/;
@@ -36,8 +58,9 @@ export function isRelayMediaPath(pathname: string): boolean {
 }
 
 function sourcePrefix(src: string) {
-  if (src.startsWith(DIRECT)) return DIRECT;
-  if (src.startsWith(EDGE)) return EDGE;
+  if (src.startsWith(DIRECT + '/img/')) return DIRECT;
+  if (src.startsWith(EDGE + '/img/')) return EDGE;
+  if (TAIWAN_MEDIA_ORIGIN && src.startsWith(TAIWAN_MEDIA_ORIGIN + '/img/')) return TAIWAN_MEDIA_ORIGIN;
   if (src.startsWith(RELAY)) return RELAY;
   // A browser expands a relative src to an absolute currentSrc. Do not accept other sites.
   if (typeof window !== 'undefined' && window.location?.origin) {
@@ -48,7 +71,7 @@ function sourcePrefix(src: string) {
 
 /** Relay responses are no-store: a speculative image cannot count on cache reuse. */
 export function isRelayMediaUrl(src: string) {
-  return src.startsWith(RELAY + '/img/');
+  return src.startsWith(RELAY + '/img/') || (!!TAIWAN_MEDIA_ORIGIN && src.startsWith(TAIWAN_MEDIA_ORIGIN + '/img/'));
 }
 
 /** Only the named original has a published file digest. A resized image cannot use it. */
@@ -81,7 +104,9 @@ function routedMediaUrl(src: string, target: string): string {
 export const directMediaUrl = (src: string) => routedMediaUrl(src, DIRECT);
 export const acceleratedMediaUrl = (src: string) => routedMediaUrl(src, EDGE);
 export const relayMediaUrl = (src: string) => routedMediaUrl(src, RELAY);
+const taiwanMediaUrl = (src: string) => routedMediaUrl(src, TAIWAN_MEDIA_ORIGIN);
 export function mediaUrlFor(accelerated: boolean, method: MediaMethod = DEFAULT_MEDIA_METHOD) {
   if (!accelerated) return directMediaUrl;
+  if (method === 'taiwan' && TAIWAN_MEDIA_ORIGIN) return taiwanMediaUrl;
   return method === 'relay' ? relayMediaUrl : acceleratedMediaUrl;
 }

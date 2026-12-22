@@ -5,6 +5,8 @@ import { join, resolve } from 'node:path';
 import { loadTsModule } from '../helpers/vmLoader.mjs';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 requireTypeStripping('mediaControl.test');
+// The injected SQLite writer is loaded in Node, outside the per-request proxy VM.
+process.env.NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN = 'https://taiwan-media.invalid';
 const { createMediaQuota } = await import('@/lib/mediaQuota.server');
 
 const ADMIN = '/admin/api-route-policy';
@@ -22,7 +24,7 @@ const policy = {
   force_media_acceleration: true,
 };
 
-function fixture(t) {
+function fixture(t, taiwan = false) {
   const base = resolve('.workbuddy');
   mkdirSync(base, { recursive: true });
   const state = mkdtempSync(join(base, 'test-media-control-'));
@@ -63,9 +65,19 @@ function fixture(t) {
       },
     },
     globals: {
+      process: {
+        env: taiwan
+          ? {
+              NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: 'https://taiwan-media.invalid',
+              PICPONY_TAIWAN_MEDIA_TOKEN: 'a'.repeat(64),
+            }
+          : { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: 'off' },
+      },
       fetch: async (url, init) => {
         const call = new Request(url, init);
         captures.push(call);
+        if (call.url === 'https://taiwan-media.invalid/_picpony/traffic')
+          return config.remote ? Response.json(config.remote) : new Response(null, { status: 503 });
         if (call.url.endsWith(PUBLIC))
           return Response.json({ policy: { api_policy: 'auto', force_media_acceleration: config.forced } });
         if (config.authStatus !== 200)
@@ -161,6 +173,7 @@ test('invalid adjustments fail before forwarding the policy or touching the ledg
     { untilMs: 0 },
     { usage: { from: 0, to: null } },
     { method: 'other' },
+    { method: 'taiwan' },
     { unexpected: true },
   ]) {
     assert.equal((await put({ ...patch, ...bad })).status, 400);
@@ -168,4 +181,109 @@ test('invalid adjustments fail before forwarding the policy or touching the ledg
   assert.equal((await run(ADMIN, { ...policy, force_media_acceleration: false, media_control: patch })).status, 400);
   assert.equal(captures.length, 0);
   assert.deepEqual(quota.snapshot(), before);
+});
+
+test('deployment file belongs only to the direct origin, never an overridden media host', async () => {
+  const calls = [];
+  const credential = 'd'.repeat(64);
+  let reads = 0;
+  const setup = (origin) =>
+    loadTsModule('lib/taiwanMedia.server.ts', {
+      globals: {
+        process: {
+          env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: origin },
+          getBuiltinModule: () => ({
+            readFileSync(path) {
+              assert.equal(path, '/etc/picpony-front/taiwan-media.token');
+              reads++;
+              return credential + '\n';
+            },
+          }),
+        },
+        async fetch(url, init) {
+          const request = new Request(url, init);
+          calls.push(request);
+          return Response.json({ version: 1, usedBytes: 42, limitBytes: 300e9, untilMs: 1234567890 });
+        },
+      },
+    });
+  assert.equal(await setup('https://test.invalid').taiwanTraffic(), null);
+  assert.equal(await setup('off').taiwanTraffic(), null);
+  assert.equal(reads, 0);
+  assert.equal((await setup(undefined).taiwanTraffic()).usedBytes, 42);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.picponycdn.top:14705/_picpony/traffic');
+  assert.equal(calls[0].headers.get('authorization'), `Bearer ${credential}`);
+});
+
+test('unrelated saves do not wait for a Taiwan read; panel refresh requests it once', async (t) => {
+  const { captures, put, run, config, patch } = fixture(t, true);
+  config.remote = { untilMs: patch.untilMs, version: 9, usedBytes: 17, limitBytes: 300e9 };
+  assert.equal((await put()).status, 200);
+  assert.equal(captures.length, 1);
+  assert.deepEqual((await (await run()).json()).media_control.taiwan, config.remote);
+  assert.equal(captures.length, 3);
+  assert.equal(captures[2].method, 'GET');
+});
+
+test('Taiwan management is server-only and updates just once, after an accepted policy and ledger revision', async (t) => {
+  const { patch, run, put, captures, config, quota } = fixture(t, true);
+  const remote = { untilMs: patch.untilMs, version: 4, usedBytes: 17, limitBytes: 300e9 };
+  config.remote = remote;
+  const get = await (await run()).json();
+  assert.deepEqual(get.media_control.taiwan, remote);
+  assert.equal(captures.length, 2);
+  assert.equal(captures[1].method, 'GET');
+  const adjust = { untilMs: remote.untilMs, version: 4, limitBytes: 12, usage: { from: 17, to: 0 } };
+  const edit = { ...patch, method: 'taiwan', taiwan: adjust };
+  config.authStatus = 403;
+  assert.equal((await put(edit)).status, 403);
+  config.authStatus = 200;
+  config.saved.already_applied = true;
+  assert.equal((await put(edit)).status, 409);
+  config.saved.already_applied = false;
+  assert.equal(captures.length, 4);
+  config.remote = { ...remote, limitBytes: 12, usedBytes: 0, version: 5 };
+  const saved = await (await put(edit)).json();
+  assert.deepEqual(saved.media_control.taiwan, config.remote);
+  assert.equal(saved.global_forced_media_method, 'taiwan');
+  assert.deepEqual(await captures[4].json(), policy);
+  const request = captures[5];
+  assert.equal(request.method, 'PUT');
+  assert.equal(request.redirect, 'error');
+  assert.equal(request.credentials, 'omit');
+  assert.equal(request.headers.get('authorization'), `Bearer ${'a'.repeat(64)}`);
+  assert.equal(request.headers.has('cookie'), false);
+  assert.equal(request.headers.has('x-csrf-token'), false);
+  assert.deepEqual(await request.json(), adjust);
+  assert.equal(quota.snapshot().limitBytes, 100e9);
+  assert.deepEqual(await (await run(PUBLIC, undefined, {})).json(), {
+    policy: { api_policy: 'auto', force_media_acceleration: true, forced_media_method: 'taiwan' },
+  });
+  assert.equal(captures.length, 7);
+  assert.equal((await put(edit)).status, 409);
+  assert.equal(captures.length, 8);
+});
+
+test('a bad remote reading cannot erase Hong Kong; a failed Taiwan edit reports uncertainty, without retry', async (t) => {
+  const { run, put, patch, config, captures } = fixture(t, true);
+  const taiwan = { version: 3, untilMs: patch.untilMs, limitBytes: 300e9 };
+  for (const bad of [
+    null,
+    { ...taiwan, limitBytes: -1 },
+    { ...taiwan, method: 'relay' },
+    { ...taiwan, usage: { from: 0, to: 0, extra: true } },
+  ]) {
+    assert.equal((await put({ ...patch, taiwan: bad })).status, 400);
+  }
+  assert.equal(captures.length, 0);
+  config.remote = { ...taiwan, usedBytes: -1 };
+  const { media_control } = await (await run()).json();
+  assert.equal(media_control.limitBytes, 100e9);
+  assert.equal(media_control.taiwan, null);
+  config.remote = { ...taiwan, usedBytes: 10 }; // A stale snapshot is not a receipt.
+  const saved = await put({ ...patch, taiwan });
+  assert.equal(saved.status, 409);
+  assert.equal((await saved.json()).error.code, 'MEDIA_UNCONFIRMED');
+  assert.equal(captures.length, 4);
 });

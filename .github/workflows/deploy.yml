@@ -52,6 +52,7 @@ jobs:
       - name: Production build
         env:
           NEXT_PUBLIC_BUILD_ID: ${{ github.sha }}
+          NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: ${{ vars.NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN }}
         run: bun run build
 
       - name: Package standalone artifact
@@ -125,6 +126,6 @@ jobs:
           PORT: ${{ secrets.DEPLOY_PORT }}
           USER: ${{ secrets.DEPLOY_USER }}
           RELEASE_ID: ${{ github.run_id }}
-        run: |
-          ssh -p "$PORT" -i "$HOME/.ssh/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes \
-            "$USER@$HOST" "RELEASE_ID=$RELEASE_ID bash -s" < scripts/build/deployServer.sh
+          PICPONY_TAIWAN_MEDIA_TOKEN: ${{ secrets.PICPONY_TAIWAN_MEDIA_TOKEN }}
+          NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: ${{ vars.NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN }}
+        run: bash scripts/build/shipRelease.sh

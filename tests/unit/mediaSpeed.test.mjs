@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { flush, installBrowserEnv } from '../helpers/env.mjs';
+import { loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('mediaSpeed.test');
+process.env.NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN = 'off';
 const env = installBrowserEnv();
 after(() => env.restore());
 const { compareMediaSpeed, testMediaSpeed, MEDIA_TEST_MB, MEDIA_TEST_ROUNDS } = await import('@/lib/mediaSpeed');
@@ -74,6 +76,58 @@ test('three lines rotate positions, time the full body and never use credentials
   assert.deepEqual([...new Set(progress.map((p) => p.round))], [1, 2, 3]);
   assert.equal(progress.at(-1).percent, 100);
   assert.ok(progress.every((p, i) => p.percent >= (progress[i - 1]?.percent ?? 0) && p.percent <= 100));
+});
+
+test('enabling Taiwan adds exactly one more line to the rotation and recognizes its separate quota', async () => {
+  const origin = 'https://taiwan-media.invalid';
+  const taiwan = direct.replace('https://derpicdn.net', origin);
+  const calls = [];
+  let exhausted = false;
+  const speed = loadTsModule('lib/mediaSpeed.ts', {
+    overrides: {
+      '@/lib/api/http': await import('@/lib/api/http'),
+      '@/lib/api/errors': await import('@/lib/api/errors'),
+    },
+    globals: {
+      process: { env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: origin } },
+      fetch(url) {
+        calls.push(url);
+        return exhausted && url === taiwan
+          ? new Response(null, { status: 429, headers: { 'X-Media-Quota': 'exhausted' } })
+          : png();
+      },
+    },
+  });
+  assert.equal(speed.MEDIA_TEST_ROUNDS, 4);
+  assert.equal(speed.MEDIA_TEST_MB, '86.0');
+  const run = () => speed.testMediaSpeed(new AbortController().signal, () => {});
+  const result = await run();
+  assert.deepEqual(calls, [
+    direct,
+    edge,
+    relay,
+    taiwan,
+    edge,
+    relay,
+    taiwan,
+    direct,
+    relay,
+    taiwan,
+    direct,
+    edge,
+    taiwan,
+    direct,
+    edge,
+    relay,
+  ]);
+  assert.ok(result.taiwan.bytesPerSecond > 0);
+  calls.length = 0;
+  exhausted = true;
+  const failed = await run();
+  assert.equal(failed.taiwan.error, '本月中转流量已用完');
+  assert.equal(calls.filter((url) => url === taiwan).length, 1);
+  assert.equal(calls.length, 13);
+  assert.ok(failed.relay.bytesPerSecond > 0);
 });
 
 test('only Cloudflare reports its observed connections, never direct or same-origin responses', async () => {

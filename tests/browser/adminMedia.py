@@ -1,4 +1,5 @@
 """Production UI against isolated admin fixtures. No account or external media needed."""
+import os
 from urllib.parse import urlparse
 
 from playwright.sync_api import expect, sync_playwright
@@ -7,18 +8,35 @@ from fixtures import ADMIN_USER, FixtureProxy, GalleryFixtures, create_context
 from runtime import launch_browser, output_dir, parse_runner_args
 
 
+def apply_traffic(meter, change):
+    assert change["untilMs"] == meter["untilMs"] and change["version"] == meter["version"]
+    meter["version"] += 1
+    if "limitBytes" in change:
+        meter["limitBytes"] = change["limitBytes"]
+    if "usage" in change:
+        meter["usedBytes"] += change["usage"]["to"] - change["usage"]["from"]
+
+
 def exercise(browser, base, upstream, width, scheme, motion):
     proxy = FixtureProxy(base, upstream)
     control = dict(method=None, usedBytes=12_000_000_000, limitBytes=100_000_000_000,
-                   untilMs=1811779200000, version=0)
+                   untilMs=1811779200000, version=0,
+                   taiwan=dict(usedBytes=5_000_000_000, limitBytes=20_000_000_000,
+                               untilMs=1814371200000, version=9))
     stored = dict(global_api_route_policy="auto", global_api_third_party_urls=[],
                   global_api_third_party_url="", global_api_third_party_pass_api_key=False,
                   global_api_third_party_history=[], relay_origin_previous_policy=None,
                   global_force_media_acceleration=False, media_control=control, revision=27)
     writes, errors, reads = [], [], []
+    partial = False
+    policy_reads = []
 
     def route(intercept):
         req = intercept.request
+        if partial and urlparse(req.url).path == "/api/v1/routing-policy":
+            policy_reads.append(req.url)
+            return GalleryFixtures.json(intercept, {"policy": {"api_policy": "auto",
+                "force_media_acceleration": True, "forced_media_method": control["method"]}})
         if urlparse(req.url).path != "/api/v1/admin/api-route-policy":
             return proxy(intercept)
         if req.method == "GET":
@@ -30,14 +48,15 @@ def exercise(browser, base, upstream, width, scheme, motion):
         payload = req.post_data_json
         writes.append(payload)
         patch = payload["media_control"]
-        assert patch["untilMs"] == control["untilMs"] and patch["version"] == control["version"]
-        control.update(version=control["version"] + 1, method=patch["method"])
-        if "limitBytes" in patch:
-            control["limitBytes"] = patch["limitBytes"]
-        if "usage" in patch:
-            control["usedBytes"] += patch["usage"]["to"] - patch["usage"]["from"]
+        apply_traffic(control, patch)
+        control["method"] = patch["method"]
+        if "taiwan" in patch and not partial:
+            apply_traffic(control["taiwan"], patch["taiwan"])
         stored.update(global_force_media_acceleration=payload["force_media_acceleration"],
                       global_forced_media_method=control["method"], revision=stored["revision"] + 1)
+        if partial:
+            return GalleryFixtures.json(intercept, {"error": {"code": "MEDIA_UNCONFIRMED",
+                "message": "全站线路已保存，台湾中转流量未确认。请刷新后核对，勿重复提交"}}, status=409)
         GalleryFixtures.json(intercept, {**stored, "success": True})
 
     context = create_context(browser, base, width=width, height=900, scheme=scheme, motion=motion,
@@ -49,21 +68,33 @@ def exercise(browser, base, upstream, width, scheme, motion):
     button = lambda name: page.get_by_role("button", name=name, exact=True)
     radio = lambda name: page.get_by_role("radio", name=name, exact=True)
     settings = page.get_by_role("region", name="香港中转流量")
+    taiwan = page.get_by_role("region", name="台湾中转流量")
     force = page.get_by_role("switch", name="强制使用媒体加速线路", exact=True)
-    def save(expected):
-        before = len(reads)
+
+    def save(*expected):
+        before, sent = len(reads), len(writes)
         button("保存线路设置").click()
         dialog = page.get_by_role("dialog").or_(page.get_by_role("alertdialog"))
-        expect(dialog).to_contain_text(expected)
+        for detail in expected:
+            expect(dialog).to_contain_text(detail)
         with page.expect_response(lambda r: r.request.method == "GET" and r.url.endswith("/admin/api-route-policy")):
             dialog.get_by_role("button", name="确认", exact=True).click()
         expect(dialog).to_be_hidden()
-        assert len(reads) == before + 1
+        assert len(reads) == before + 1 and len(writes) == sent + 1
         print("PASS confirmation:", expected, flush=True)
+        return writes[-1]["media_control"]
 
     try:
         page.goto(base + "/admin?tab=routes", wait_until="networkidle")
         expect(settings).to_contain_text("剩余 88 GB")
+        if os.environ.get("NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN"):
+            expect(taiwan).to_be_visible()
+        configured = taiwan.count() == 1
+        if configured:
+            expect(taiwan).to_contain_text("剩余 15 GB")
+            expect(taiwan.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "25")
+            expect(taiwan).to_contain_text("07/01")
+            expect(settings).to_contain_text("06/01")
         control["usedBytes"] += 340_000_000
         button("刷新用量").click()
         expect(settings).to_contain_text("12.34 GB")
@@ -80,16 +111,18 @@ def exercise(browser, base, upstream, width, scheme, motion):
         expect(candidates).to_have_count(0)
         force.click()
         expect(radio("Cloudflare")).to_be_checked()
+        expect(radio("台湾中转")).to_have_count(int(configured))
         page.locator("label").filter(has=radio("香港中转")).click()
         expect(radio("香港中转")).to_be_checked()
-        button("调整流量").click()
-        limit = page.get_by_role("textbox", name="每月额度（GB）")
-        used = page.get_by_role("textbox", name="校准本月已用（GB）")
+        adjust_hk = settings.get_by_role("button", name="调整流量")
+        adjust_hk.click()
+        limit = settings.get_by_role("textbox", name="每月额度（GB）")
+        used = settings.get_by_role("textbox", name="校准本月已用（GB）")
         expect(limit).to_have_value("100")
         limit.fill("30")
-        button("取消调整").click()
+        settings.get_by_role("button", name="取消调整").click()
         expect(limit).to_have_count(0)
-        button("调整流量").click()
+        adjust_hk.click()
         expect(limit).to_have_value("100")
         limit.fill("-12")
         button("保存线路设置").click()
@@ -97,25 +130,78 @@ def exercise(browser, base, upstream, width, scheme, motion):
         assert not writes
         limit.fill("80.25")
         used.fill("12.5")
+        if configured:
+            adjust_tw = taiwan.get_by_role("button", name="调整流量")
+            adjust_tw.click()
+            tw_limit = taiwan.get_by_role("textbox", name="每月额度（GB）")
+            tw_used = taiwan.get_by_role("textbox", name="校准本月已用（GB）")
+            expect(tw_limit).to_have_value("20")
+            expect(tw_used).to_have_value("")
+            expect(limit).to_have_value("80.25")
         button("保存线路设置").scroll_into_view_if_needed()
         page.evaluate("document.fonts.ready")
         page.get_by_role("form", name="线路设置").screenshot(path=out / f"admin-{width}.png", animations="disabled")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        save("全站使用香港中转")
+        patch = save("全站使用香港中转", "香港中转每月额度改为 80.25 GB", "将香港中转本月已用从 12.34 GB 校准为 12.5 GB")
         expect(settings).to_contain_text("12.5 GB")
         expect(settings).to_contain_text("剩余 67.75 GB")
         expect(radio("香港中转")).to_be_checked()
-        assert writes[0]["media_control"]["usage"] == {"from": 12_340_000_000, "to": 12_500_000_000}
+        assert patch["usage"] == {"from": 12_340_000_000, "to": 12_500_000_000} and "taiwan" not in patch
+        if configured:
+            page.locator("label").filter(has=radio("台湾中转")).click()
+            adjust_tw.click()
+            tw_limit.fill("6.25")
+            tw_used.fill("-1")
+            button("保存线路设置").click()
+            expect(taiwan).to_contain_text("请输入 0 至 1000")
+            expect(settings).not_to_contain_text("请输入 0 至 1000")
+            assert len(writes) == 1
+            tw_used.fill("6.5")
+            patch = save("全站使用台湾中转", "台湾中转每月额度改为 6.25 GB", "将台湾中转本月已用从 5 GB 校准为 6.5 GB",
+                         "台湾中转额度已用完，将直连原站")
+            assert patch["method"] == "taiwan" and "usage" not in patch and "limitBytes" not in patch
+            assert patch["taiwan"] == {"untilMs": 1814371200000, "version": 9, "limitBytes": 6_250_000_000,
+                                       "usage": {"from": 5_000_000_000, "to": 6_500_000_000}}
+            expect(taiwan).to_contain_text("额度已用完")
+            expect(taiwan.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "100")
+            expect(radio("台湾中转")).to_be_checked()
+            expect(settings).to_contain_text("剩余 67.75 GB")
+
+            # A committed pin and unconfirmed remote write require two reads, never a second PUT.
+            page.locator("label").filter(has=radio("香港中转")).click()
+            adjust_tw.click()
+            tw_limit.fill("8")
+            partial = True
+            with page.expect_response("**/api/v1/routing-policy"):
+                patch = save("全站使用香港中转", "台湾中转每月额度改为 8 GB")
+            partial = False
+            assert len(policy_reads) == 1 and patch["taiwan"]["limitBytes"] == 8_000_000_000
+            expect(radio("香港中转")).to_be_checked()
+            expect(taiwan).to_contain_text("额度已用完")
+            page.locator("label").filter(has=radio("台湾中转")).click()
+
+            # A missing remote snapshot must not reset an unrelated edit or block the pin.
+            adjust_hk.click()
+            limit.fill("90")
+            control["taiwan"] = None
+            button("刷新用量").click()
+            expect(taiwan).to_contain_text("暂时无法读取台湾中转流量")
+            expect(taiwan.get_by_role("progressbar")).to_have_count(0)
+            expect(adjust_tw).to_have_count(0)
+            expect(limit).to_have_value("90")
+            patch = save("全站使用台湾中转", "香港中转每月额度改为 90 GB", "暂时无法读取台湾中转流量")
+            assert patch["method"] == "taiwan" and patch["limitBytes"] == 90_000_000_000 and "taiwan" not in patch
+            expect(settings).to_contain_text("剩余 77.5 GB")
         page.locator("label").filter(has=radio("Cloudflare")).click()
-        button("调整流量").click()
+        adjust_hk.click()
         limit.fill("0")
-        save("暂停香港中转")
+        patch = save("暂停香港中转")
         expect(settings).to_contain_text("已暂停")
-        assert writes[1]["media_control"]["method"] == "worker" and "usage" not in writes[1]["media_control"]
+        assert patch["method"] == "worker" and "usage" not in patch and "taiwan" not in patch
         force.click()
         expect(radio("香港中转")).to_have_count(0)
-        save("按个人设置")
-        assert writes[2]["media_control"]["method"] is None and not writes[2]["force_media_acceleration"]
+        patch = save("按个人设置")
+        assert patch["method"] is None and not writes[-1]["force_media_acceleration"]
         expect(force).not_to_be_checked()
         page.goto(base + "/settings", wait_until="networkidle")
         toggle = page.get_by_role("switch", name="媒体加速", exact=True)
@@ -133,7 +219,7 @@ def exercise(browser, base, upstream, width, scheme, motion):
         section = page.get_by_role("button", name="重新检测", exact=True).locator("xpath=ancestor::section[1]")
         section.screenshot(path=out / f"settings-{width}.png", animations="disabled")
         assert not errors, errors
-        print(f"PASS {width} {motion} · quota, correction, pin, zero, release, settings", flush=True)
+        print(f"PASS {width} {motion} · Taiwan={configured}, quota, correction, pin, zero, release, settings", flush=True)
     except Exception:
         page.screenshot(path=out / f"failure-{width}.png")
         print("Page errors:", errors, flush=True)

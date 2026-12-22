@@ -407,9 +407,9 @@ export default async function RootLayout({
                 : builtIn[effectiveDarkMode ? 'dark' : 'light'].primary
           }
         />
-        {/* Previews and fallback share the direct connection. The relay is already same-origin. */}
+        {/* Previews and fallback share the direct connection. Hong Kong is already same-origin. */}
         <link rel="preconnect" href={mediaOrigin(false)} />
-        {accelerated && mediaMethod === 'worker' && <link rel="preconnect" href={mediaOrigin(true)} />}
+        {accelerated && mediaMethod !== 'relay' && <link rel="preconnect" href={mediaOrigin(true, mediaMethod)} />}
         {/* The no-JS floor for the motion preference: with scripting off the OS query is all
             there is. Keys on `data-motion='standard'` (not the attribute's absence) — the
             layout renders the attribute unconditionally, defaulting to `standard`, so a

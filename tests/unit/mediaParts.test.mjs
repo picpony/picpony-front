@@ -6,6 +6,7 @@ import { installBrowserEnv } from '../helpers/env.mjs';
 import { readZipBlob } from '../helpers/zipVerify.mjs';
 
 requireTypeStripping('mediaParts.test');
+process.env.NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN = 'https://taiwan-media.invalid';
 const env = installBrowserEnv();
 env.defineGlobal('navigator', { onLine: true });
 after(() => env.restore());
@@ -13,8 +14,9 @@ const { canSplitOriginal, readImageParts } = await import('@/lib/mediaParts');
 const { downloadOriginal, readDownload, startParallelOriginal } = await import('@/lib/download');
 const { packFavourites } = await import('@/lib/favoritesDownload');
 const { LS_KEYS } = await import('@/lib/constants');
-const { acceleratedMediaUrl, relayMediaUrl } = await import('@/lib/mediaRoute');
+const { acceleratedMediaUrl, relayMediaUrl, mediaUrlFor } = await import('@/lib/mediaRoute');
 const source = 'https://derpicdn.net/img/view/2019/3/1/1974132.png';
+const taiwan = mediaUrlFor(true, 'taiwan')(source);
 const edge = acceleratedMediaUrl(source),
   relay = relayMediaUrl(source);
 const block = 512 * 1024;
@@ -57,7 +59,7 @@ function joined(result) {
 }
 
 test('only canonical full stills with a credible size and published digest are eligible', () => {
-  for (const url of [source, edge, relay]) assert.equal(canSplitOriginal(url, proof), true, url);
+  for (const url of [source, edge, relay, taiwan]) assert.equal(canSplitOriginal(url, proof), true, url);
   for (const url of [
     '',
     source + '?private=1',
@@ -84,6 +86,7 @@ test('parallel off uses a single ordinary GET on the selected line, even for a v
     [false, 'relay', source],
     [true, 'worker', edge],
     [true, 'relay', relay],
+    [true, 'taiwan', taiwan],
   ]) {
     env.reset();
     reads = [];
@@ -100,16 +103,17 @@ test('parallel off uses a single ordinary GET on the selected line, even for a v
   }
 });
 
-test('opposite ends are requested together on two direct lanes, direct + A, or direct + relay, including CORS-hidden range metadata', async () => {
+test('opposite ends use direct and the selected accelerator, including CORS-hidden range metadata', async () => {
   for (const [mode, selected] of [
     [false, source],
     [true, edge],
     ['relay', relay],
+    ['taiwan', taiwan],
   ]) {
     env.reset();
     reads = [];
     if (mode) env.values.set(LS_KEYS.mediaAcceleration, 'true');
-    if (mode === 'relay') env.values.set(LS_KEYS.mediaMethod, 'relay');
+    if (typeof mode === 'string') env.values.set(LS_KEYS.mediaMethod, mode);
     let inFlight = 0,
       peak = 0;
     listen(async (req) => {

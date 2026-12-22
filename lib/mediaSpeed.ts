@@ -1,5 +1,6 @@
 import { ApiError, apiErrorMessage, toApiError } from '@/lib/api/errors';
 import { deadlineSignal } from '@/lib/api/http';
+import { MEDIA_METHODS } from '@/lib/mediaControl';
 import { mediaOrigin } from '@/lib/mediaRoute';
 
 // Same public original as the 5 MB probe in scripts/probes/probeDerpiEdge.mjs.
@@ -12,14 +13,8 @@ const PROTOCOLS = new Map([
   ['http/1.1', 'HTTP/1.1'],
 ]);
 
-export const MEDIA_TEST_LINES = ['direct', 'worker', 'relay'] as const;
+export const MEDIA_TEST_LINES = ['direct', ...MEDIA_METHODS] as const;
 type Line = (typeof MEDIA_TEST_LINES)[number];
-// Probe fixed destinations even if the user changes their preference mid-run.
-const ORIGINS = {
-  direct: mediaOrigin(false),
-  worker: mediaOrigin(true, 'worker'),
-  relay: mediaOrigin(true, 'relay'),
-} satisfies Record<Line, string>;
 
 // Rotate each line through each position once, without racing transfers.
 const ORDER = MEDIA_TEST_LINES.flatMap((_, i) => [...MEDIA_TEST_LINES.slice(i), ...MEDIA_TEST_LINES.slice(0, i)]);
@@ -27,16 +22,14 @@ export const MEDIA_TEST_ROUNDS = ORDER.length / MEDIA_TEST_LINES.length;
 export const MEDIA_TEST_MB = ((BYTES * ORDER.length) / 1e6).toFixed(1);
 type Sample = { ms: number; protocol?: string; family?: string; colo?: string };
 export type MediaSpeedProgress = { line: Line; round: number; percent: number };
-export type MediaSpeedResult = Record<
-  Line,
-  { ms: number; bytesPerSecond: number; connections?: string[] } | { error: string }
->;
+type Reading = { ms: number; bytesPerSecond: number; connections?: string[] } | { error: string };
+export type MediaSpeedResult = Partial<Record<Line, Reading>>;
 
 /** Compare completed lines only. Report the time saved over the runner-up, not the slowest line. */
 export function compareMediaSpeed(result: MediaSpeedResult) {
   const ranked = MEDIA_TEST_LINES.flatMap((line) => {
     const value = result[line];
-    return 'error' in value ? [] : [{ line, ms: value.ms }];
+    return !value || 'error' in value ? [] : [{ line, ms: value.ms }];
   }).sort((a, b) => a.ms - b.ms);
   const [best, next] = ranked;
   if (!next) return null;
@@ -46,12 +39,17 @@ export function compareMediaSpeed(result: MediaSpeedResult) {
 }
 
 async function measure(line: Line, signal: AbortSignal, onBytes: (bytes: number) => void): Promise<Sample> {
-  const url = ORIGINS[line] + SAMPLE;
+  // Probe fixed destinations even if the user changes their preference mid-run.
+  const url = (line === 'direct' ? mediaOrigin(false) : mediaOrigin(true, line)) + SAMPLE;
   const start = performance.now();
   const res = await fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', signal });
   if (res.status !== 200 || !res.body || !/^image\/png(?:;|$)/i.test(res.headers.get('content-type') ?? '')) {
     void res.body?.cancel().catch(() => {});
-    if (line === 'relay' && res.status === 429 && res.headers.get('X-Media-Quota') === 'exhausted') {
+    if (
+      (line === 'relay' || line === 'taiwan') &&
+      res.status === 429 &&
+      res.headers.get('X-Media-Quota') === 'exhausted'
+    ) {
       throw new ApiError('http', {
         status: res.status,
         message: '本月中转流量已用完',
@@ -113,7 +111,7 @@ export async function testMediaSpeed(
   signal: AbortSignal,
   onProgress: (progress: MediaSpeedProgress) => void,
 ): Promise<MediaSpeedResult | null> {
-  const byLine: Record<Line, Sample[] | string> = { direct: [], worker: [], relay: [] };
+  const byLine: Record<Line, Sample[] | string> = { direct: [], worker: [], relay: [], taiwan: [] };
   for (const [index, line] of ORDER.entries()) {
     if (signal.aborted) return null;
     const samples = byLine[line];
@@ -135,9 +133,5 @@ export async function testMediaSpeed(
     }
   }
   if (signal.aborted) return null;
-  return {
-    direct: reading(byLine.direct),
-    worker: reading(byLine.worker),
-    relay: reading(byLine.relay),
-  };
+  return Object.fromEntries(MEDIA_TEST_LINES.map((line) => [line, reading(byLine[line])]));
 }

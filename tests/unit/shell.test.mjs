@@ -950,8 +950,10 @@ test('SSR reads only the local method, and only while the Rust switch is on', as
   assert.equal(requests.length, 3);
 });
 
-test('SSR preconnects only the effective Worker and seeds the provider with the same method', async () => {
-  const lib = createTsLoader();
+test('SSR preconnects only the effective external accelerator and seeds the same method', async () => {
+  const lib = createTsLoader({
+    globals: { process: { env: { NEXT_PUBLIC_PICPONY_TAIWAN_MEDIA_ORIGIN: 'https://taiwan-media.invalid' } } },
+  });
   const { COOKIE_KEYS } = lib('lib/constants');
   const { mediaOrigin } = lib('lib/mediaRoute');
   const routePolicy = { api: 'auto' };
@@ -982,6 +984,8 @@ test('SSR preconnects only the effective Worker and seeds the provider with the 
   for (const [forced, device, pin, expected] of [
     [true, 'worker', 'relay', 'relay'],
     [true, 'relay', 'worker', 'worker'],
+    [true, 'worker', 'taiwan', 'taiwan'],
+    [true, 'taiwan', null, 'taiwan'],
     [true, 'relay', null, 'relay'],
     [false, 'worker', 'relay', 'worker'],
   ]) {
@@ -995,7 +999,7 @@ test('SSR preconnects only the effective Worker and seeds the provider with the 
     const links = findAllElements(tree, (el) => el.props?.rel === 'preconnect').map((el) => el.props.href);
     assert.deepEqual(
       links,
-      forced && expected === 'worker' ? [mediaOrigin(false), mediaOrigin(true)] : [mediaOrigin(false)],
+      forced && expected !== 'relay' ? [mediaOrigin(false), mediaOrigin(true, expected)] : [mediaOrigin(false)],
     );
   }
 });

@@ -113,6 +113,7 @@ function mediaHeaders(upstream: Response, path: string, range: ByteRange | null)
 const CONTROL_BYTES = 32 * 1024;
 const READ_BYTES = 64 * 1024;
 const GRANT_BYTES = 256 * 1024;
+type Reserve = (bytes: number) => boolean | Promise<boolean>;
 
 function openReader(body: ReadableStream<Uint8Array>) {
   try {
@@ -137,6 +138,7 @@ function meteredStream(
   signal: AbortSignal,
   abort: AbortController,
   monthEnd: number,
+  reserve: Reserve,
 ) {
   const length = Number(headers.get('Content-Length')) || Infinity;
   const range = headers.get('Content-Range');
@@ -176,7 +178,7 @@ function meteredStream(
           if (expired()) return stop();
           if (!ended && paid < length && paid - sent < reader.floor) {
             const grant = Math.min(GRANT_BYTES, length - paid);
-            if (!(await reserveMediaBytes(2 * grant)) || expired()) return stop();
+            if (!(await reserve(2 * grant)) || expired()) return stop();
             paid += grant;
           }
           // At the declared end only check EOF; no further grant for a complete file.
@@ -215,6 +217,15 @@ export async function relayMedia(request: Request): Promise<Response> {
   const path = url.pathname.slice(PREFIX.length);
   if (request.url !== url.origin + PREFIX + path || !isRelayMediaPath(path)) return empty(404);
   if (!allowedCaller(headers, url)) return empty(403);
+  return streamMedia(request, path, reserveMediaBytes);
+}
+
+/** Caller provenance is transport-specific. Both relays use the same origin, byte
+ * validation and pre-debits, including grants issued after the response starts. */
+export async function streamMedia(request: Request, path: string, reserve: Reserve): Promise<Response> {
+  const { method, headers } = request;
+  if (method !== 'GET' && method !== 'HEAD') return empty(405, { Allow: 'GET, HEAD' });
+  if (!isRelayMediaPath(path)) return empty(404);
   const raw = headers.get('Range');
   const range = raw === null ? null : parseRange(raw);
   if (raw !== null && !range) return empty(416);
@@ -226,7 +237,7 @@ export async function relayMedia(request: Request): Promise<Response> {
   const monthEnd = mediaMonthEnd(Date.now());
   try {
     const cost = CONTROL_BYTES + (method === 'HEAD' ? 0 : 2 * READ_BYTES);
-    if (!(await reserveMediaBytes(cost))) return empty(429, { 'X-Media-Quota': 'exhausted' });
+    if (!(await reserve(cost))) return empty(429, { 'X-Media-Quota': 'exhausted' });
   } catch {
     return empty(503);
   }
@@ -281,5 +292,5 @@ export async function relayMedia(request: Request): Promise<Response> {
   const init = { status, headers: responseHeaders };
   if (method === 'HEAD' || status === 304) return discard(new Response(null, init));
   if (!body || body.locked) return discard(empty(502));
-  return new Response(meteredStream(body, responseHeaders, signal, abort, monthEnd), init);
+  return new Response(meteredStream(body, responseHeaders, signal, abort, monthEnd, reserve), init);
 }
