@@ -714,6 +714,7 @@ test('developer-mode writes preserve accepted settings after closing without upd
   const harness = settlingHarness();
   const requests = [];
   const notices = [];
+  const grants = [];
   const stored = new Map();
   let token = 'account-a';
   let open = true;
@@ -734,6 +735,12 @@ test('developer-mode writes preserve accepted settings after closing without upd
       '@/lib/api/errors': errorsModule,
       '@/lib/hooks': { useSession: () => ({ token, ready: true }), readToken: () => token },
       '@/lib/constants': { LS_KEYS: { developer: 'developer' } },
+      '@/lib/resources': {
+        sessionUser: {
+          peek: () => ({ data: { kind: 'ok', user: { id: 1 } } }),
+          write: ({ token }, data) => grants.push([token, data.user]),
+        },
+      },
       '@/lib/settingsSync': { enforceContentGate: () => {} },
       '@/lib/icons': { ICON: {} },
       'react-icons/md': {},
@@ -780,6 +787,10 @@ test('developer-mode writes preserve accepted settings after closing without upd
   requests[0].resolve({ active: true });
   await first;
   assert.equal(stored.get('developer'), 'true', 'the same account keeps its accepted setting after closing');
+  assert.deepEqual(
+    grants.map(([key, user]) => [key, user.id, user.developer_access.active]),
+    [['account-a', 1, true]],
+  );
   assert.equal(notices.length, 0, 'closed forms cannot publish a success notice');
 
   // Start the failure case with the mode off on both sides.
@@ -796,6 +807,7 @@ test('developer-mode writes preserve accepted settings after closing without upd
   );
   await failed;
   assert.equal(stored.size, 0, 'a refused grant cannot enable the local mode');
+  assert.equal(grants.length, 1, 'a refused grant cannot change the account used by the detail viewer');
   assert.equal(findByType(render(), 'Input').props.error, '开启失败');
 
   button = findByType(render().props.footer, 'Button');

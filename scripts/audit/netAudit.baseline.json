@@ -139,7 +139,7 @@
   "cold history": [
     {
       "label": "GET /history",
-      "api": 8,
+      "api": 9,
       "media": 12,
       "serverApi": 2,
       "contentRound": 1

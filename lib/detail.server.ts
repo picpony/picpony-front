@@ -1,5 +1,8 @@
+import { readBlockFilters } from '@/lib/blockFilters.server';
 import { DERPI_SEED_TIMEOUT_MS, fetchDerpiSeed } from '@/lib/derpi.server';
-import type { DetailSeed, PonyImage } from '@/lib/types/image';
+import { detailRequirement, isWithheldBy } from '@/lib/imageFilters';
+import { parseBrowsingFingerprint, UNMIRRORABLE_FINGERPRINT } from '@/lib/searchQuery';
+import type { DetailSeed, PonyImage, RestrictedDetail } from '@/lib/types/image';
 import { createServerMemo } from '@/lib/serverMemo';
 import { tagTranslationKey, type TagGlossary } from '@/lib/tagTranslations';
 import { upstreamOrigin } from '@/lib/upstream.server';
@@ -141,9 +144,19 @@ const read = createServerMemo<[number], DetailSeed>({
   },
 });
 
-/** The seed for `/pic/<id>`, or `null` when the id is not one or the read did not land in time. */
-export async function readImageDetailSeed(rawId: string | number): Promise<DetailSeed | null> {
+/** The memo holds anonymous records, never a visitor’s verdict. Check outside it on every request. */
+export async function readImageDetailSeed(
+  rawId: string | number,
+  fingerprint?: string,
+): Promise<DetailSeed | RestrictedDetail | null> {
   const id = typeof rawId === 'number' ? rawId : Number(rawId);
   if (!Number.isSafeInteger(id) || id <= 0 || id > MAX_ID || String(id) !== String(rawId).trim()) return null;
-  return read(id);
+  const seed = await read(id);
+  if (!seed?.image) return seed;
+  const filters = await readBlockFilters();
+  const requiredFilter = detailRequirement(seed.image.tags, filters);
+  // The browsing cookie can withhold more, never authorize more. RSC props are public too.
+  if (requiredFilter) return { id, requiredFilter };
+  if (fingerprint === UNMIRRORABLE_FINGERPRINT) return null;
+  return isWithheldBy(seed.image.tags, parseBrowsingFingerprint(fingerprint), filters) ? null : seed;
 }

@@ -300,6 +300,7 @@ export default function Conversation({
       </header>
 
       <Thread
+        active={active}
         entries={entries}
         isOwn={isOwn}
         me={me}

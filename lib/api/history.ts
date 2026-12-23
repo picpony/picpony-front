@@ -23,7 +23,7 @@ import { api, seg } from './http';
 /** One row: the picture, and when it was last opened. */
 export interface HistoryEntry {
   id: number;
-  /** The thumbnail the viewer stored when it opened the picture; `FadeInImage` puts it on the line. */
+  /** Legacy thumbnail retained for undo only. The list renders verified records, never this URL. */
   previewUrl: string | null;
   uploader: string | null;
   /** ISO 8601 with `Z`, or `null` when the row carries no readable time. */

@@ -223,7 +223,7 @@ export function syncBrowsingCookie() {
 // The shell
 // ---------------------------------------------------------------------------
 
-export type SessionResult = { kind: 'ok'; user: picpony.MeUser } | { kind: 'unauthorized' };
+export type SessionResult = { kind: 'ok'; user: picpony.MeUser; checkedAt: number } | { kind: 'unauthorized' };
 
 /**
  * The signed-in user, as the server currently has them.
@@ -249,7 +249,7 @@ async function readSession(token: string, signal: AbortSignal): Promise<SessionR
   if (!signal.aborted) {
     adoptCloudSettings(token, user, startedAt);
   }
-  return { kind: 'ok', user };
+  return { kind: 'ok', user, checkedAt: startedAt };
 }
 
 export const sessionUser = /* @__PURE__ */ defineResource<{ token: string }, SessionResult>({
@@ -283,7 +283,7 @@ export const settingsSyncBridge: SettingsSyncBridge = {
   writeSession: (token, settings) => {
     const current = sessionUser.peek({ token }).data;
     if (current?.kind !== 'ok') return;
-    sessionUser.write({ token }, { kind: 'ok', user: { ...current.user, settings } });
+    sessionUser.write({ token }, { ...current, user: { ...current.user, settings } });
   },
   afterBrowsingChange: syncBrowsingCookie,
 };

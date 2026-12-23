@@ -4,6 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { Fragment, type ReactNode } from 'react';
 import { parseShare } from '@/lib/api/messages';
+import type { PonyImage } from '@/lib/types/image';
 import { messageTokens, remarkNotificationLinks, type MessageToken } from './messageText';
 import ShareCard from './ShareCard';
 import MarkdownRenderer from '@/components/MarkdownRenderer';
@@ -54,9 +55,15 @@ const JUMBO_LIMIT = 3;
  * A message's body, and whether it is an attachment (no bubble around it): a share card, or a
  * message of one to three emoji alone, drawn large.
  */
-export function renderMessageBody(content: string, own: boolean): { attachment: boolean; node: ReactNode } {
+export function renderMessageBody(
+  content: string,
+  previews: ReadonlyMap<number, PonyImage>,
+): { attachment: boolean; node: ReactNode } {
   const share = parseShare(content);
-  if (share) return { attachment: true, node: <ShareCard target={share} own={own} /> };
+  if (share) {
+    const preview = share.kind === 'image' && share.thumbUrl ? previews.get(share.imageId) : undefined;
+    return { attachment: true, node: <ShareCard target={share} preview={preview} /> };
+  }
   const origin = typeof window === 'undefined' ? undefined : window.location.origin;
   const tokens = messageTokens(content, origin);
   const emoji = tokens.filter((token) => token.type === 'emoji');

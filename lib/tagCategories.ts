@@ -63,6 +63,10 @@ const RATINGS: Record<string, { rank: number; hue: AccentHue }> = {
   grotesque: { rank: 6, hue: 'red' },
 };
 
+export function isRatingTag(tag: string): boolean {
+  return Object.hasOwn(RATINGS, tag.trim().toLowerCase());
+}
+
 function categoryOf(name: string | undefined | null): TagCategory | undefined {
   if (typeof name !== 'string') return undefined;
   const key = name.trim().toLowerCase().replace(/_/g, '-');

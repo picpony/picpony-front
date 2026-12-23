@@ -11,7 +11,7 @@ import DetailVotes from '@/components/detail/DetailVotes';
 import { MdSend } from '@/components/icons/messages';
 import { pathIcon } from '@/components/icons/SvgIcon';
 import { apiErrorMessage } from '@/lib/api/errors';
-import { shareThumbUrl, type ShareTarget } from '@/lib/api/messages';
+import { imageShareTarget, type ShareTarget } from '@/lib/api/messages';
 import { reportImage } from '@/lib/api/picpony';
 import { addPrivacyFave } from '@/lib/api/favorites';
 import { getBrowsingSettings } from '@/lib/api/client';
@@ -434,11 +434,7 @@ const DetailActionsBar = memo(function DetailActionsBar({
     if (value === 'contact') {
       setShareContactRequest((current) => ({
         seq: (current?.seq ?? 0) + 1,
-        target: {
-          kind: 'image',
-          imageId: image.id,
-          thumbUrl: shareThumbUrl(image.representations),
-        },
+        target: imageShareTarget(image),
       }));
       return;
     }

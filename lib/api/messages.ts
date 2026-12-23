@@ -1,4 +1,6 @@
+import { currentBlockFilters } from '@/lib/blockFilters';
 import { sharedFolderHref } from '@/lib/favorites';
+import { detailRequirement } from '@/lib/imageFilters';
 import { shareImageSource, stillThumbnail } from '@/lib/mediaSize';
 import type {
   Announcement,
@@ -10,7 +12,7 @@ import type {
   Notification,
   NotificationPage,
 } from '@/lib/types/message';
-import type { ImageRepresentation } from '@/lib/types/image';
+import type { ImagePreview, ImageRepresentation } from '@/lib/types/image';
 import { api, seg } from './http';
 import { createCursorPager, type CursorPage } from './cursorPages';
 import { sanitizeAnnouncements } from './picpony';
@@ -327,6 +329,12 @@ function safeDecode(value: string): string {
 /** The canonical still or video poster embedded in a share card. */
 export function shareThumbUrl(representations: Partial<ImageRepresentation> | null | undefined): string {
   return absoluteImageUrl(shareImageSource(representations));
+}
+
+/** The recipient may not have the sender’s access. Keep restricted cards link-only. */
+export function imageShareTarget(image: ImagePreview): ShareTarget {
+  const thumbUrl = detailRequirement(image.tags, currentBlockFilters()) ? '' : shareThumbUrl(image.representations);
+  return { kind: 'image', imageId: image.id, thumbUrl };
 }
 
 function absoluteImageUrl(url: string): string {

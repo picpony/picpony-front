@@ -29,8 +29,9 @@ import { CHEVRON_LEFT, CHEVRON_RIGHT } from '@/components/icons/common';
 import { StepGlyph, type StepGlyphHandle } from '@/components/icons/StepGlyph';
 import PageBack from '@/components/PageBack';
 import ScrollArea from '@/components/ScrollArea';
+import SignInRequired from '@/components/SignInRequired';
 import Skeleton from '@/components/Skeleton';
-import { MediaLoadingPlaceholder } from '@/components/LoadingIndicator';
+import { MediaLoadingPlaceholder, PageLoadingIndicator } from '@/components/LoadingIndicator';
 import { showToast } from '@/components/Toast';
 import DetailActions from '@/components/detail/DetailActions';
 import DetailActionsBar from '@/components/detail/DetailActionsBar';
@@ -53,9 +54,10 @@ import {
   seedImageDetail,
   subscribeImageDetail,
 } from '@/lib/detail';
+import { historyPreviewUrl, useDetailViewer } from '@/lib/detailAccess';
 import { downloadOriginal, startParallelOriginal, type ParallelOriginal } from '@/lib/download';
 import { describeImage } from '@/lib/imageDescription';
-import { isAnimatedImage, microImageSource } from '@/lib/mediaSize';
+import { isAnimatedImage } from '@/lib/mediaSize';
 import { useDetailImageSize, useDetailVideoSize } from '@/lib/mediaSizeStore';
 import { useMediaUrl } from '@/lib/mediaSizeContext';
 import { HERO_DURATIONS, HERO_RETURN_FADE, HIDE_CONTENT_DURATION_MS } from '@/lib/hero/constants';
@@ -90,7 +92,7 @@ import { translateSwitch } from '@/lib/resources';
 import { useSyncedSetting } from '@/lib/settingsSync';
 import { rememberTagGlossary } from '@/lib/tagTranslations';
 import { useImageTranslation } from '@/lib/translation';
-import type { DetailSeed } from '@/lib/types/image';
+import type { DetailSeed, RestrictedDetail } from '@/lib/types/image';
 import { cn, runWhenIdle } from '@/lib/utils';
 import { supportsWebmVideo } from '@/lib/videoFormat';
 
@@ -131,7 +133,7 @@ type PicDetailProps = {
    * A direct load's record, read on the server (`lib/detail.server.ts`) — `null` when that read
    * did not land in time. Page presentation only.
    */
-  seed?: DetailSeed | null;
+  seed?: DetailSeed | RestrictedDetail | null;
 };
 
 function getServerDetail() {
@@ -249,6 +251,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const [closingPruned, setClosingPruned] = useState(false);
   const router = useRouter();
   const session = useSession();
+  const viewer = useDetailViewer(session.token);
   const overlayRef = useRef<HTMLElement>(null);
   const overlayScrollerRef = useRef<HTMLDivElement>(null);
   /** What the step's shared axis moves: the overlay's cross-fade block, or the page's column. */
@@ -350,7 +353,10 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
      resource layer's own `initial` precedent: idempotent (an entry already there is left alone),
      browser-only, and an effect would be a frame late for the hydrating pass that must not
      disagree with the server's HTML. */
-  const pageSeed = presentation === 'page' && seed?.id === imageId ? seed : null;
+  const initial = presentation === 'page' && seed?.id === imageId ? seed : null;
+  const pageSeed = initial && 'image' in initial ? initial : null;
+  const restricted = initial && 'requiredFilter' in initial ? initial : null;
+  const gate = restricted ? (session.ready ? viewer.check(restricted) : 'checking') : 'allowed';
   const seedImage = pageSeed?.image ?? null;
   const seedNotFound = pageSeed !== null && pageSeed.image === null;
   if (seedImage && pageSeed) seedImageDetail(seedImage, pageSeed.generatedAt);
@@ -363,9 +369,15 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const readDetailError = useCallback(() => peekImageDetailError(imageId), [imageId]);
   const prefetchedDetail = useSyncExternalStore(subscribeDetail, readDetail, getServerDetail);
   const recordError = useSyncExternalStore(subscribeDetail, readDetailError, getServerDetail);
-  /** The picture's full record — the list's row is not one (a profile's row has no uploader). */
-  const record = prefetchedDetail?.image ?? seedImage;
-  const image = record ?? heroSeed?.image ?? null;
+  // Only the server-approved seed can paint before hydration. Recheck every cache/preview handoff
+  // before exposing a record to history, translation, actions, the lightbox or the media elements.
+  const rawRecord = session.ready ? (prefetchedDetail?.image ?? seedImage) : seedImage;
+  const candidate = rawRecord ?? (session.ready ? (heroSeed?.image ?? null) : null);
+  const access = gate === 'allowed' && candidate && session.ready ? viewer.check(candidate) : gate;
+  const record = access === 'allowed' ? rawRecord : null;
+  const image = access === 'allowed' ? candidate : null;
+  const unrated = access === 'unrated' && Boolean(rawRecord || restricted);
+  const denied = access === 'filtered' || access === 'login' || access === 'error' || unrated;
   /**
    * The media box is latched per route id, seeded once per image, so the width source
    * (hero seed record vs detail record) never switches under it and the box cannot
@@ -444,6 +456,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   const [downloads, setDownloads] = useState<{ id: number; transfer: ParallelOriginal | null }[]>([]);
   const downloading = downloads.find((item) => item.id === imageId);
   const [lightbox, setLightbox] = useState<'single' | 'slideshow' | ParallelOriginal | null>(null);
+  if (!image && lightbox !== null) setLightbox(null);
   const transfer = typeof lightbox === 'object' ? lightbox : null;
   useEffect(() => () => transfer?.release(), [transfer]);
   const isLightboxOpen = lightbox !== null;
@@ -542,11 +555,10 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   /**
    * Tell the controller there will never be anything to hand off to, so the container
    * transform can finish and the failure surface in its place — otherwise a failed load
-   * leaves the flight waiting out a 30s timeout with this page sealed behind it. Two terms
-   * for two failures: no picture at all (the record failed and no row stands in for it), and
-   * both media layers reporting they will never paint.
+   * leaves the flight waiting out a 30s timeout with this page sealed behind it. A withheld
+   * picture has no media target either.
    */
-  const resolvedWithoutMedia = presentation === 'overlay' && (notFound || loadFailed || mediaUnavailable);
+  const resolvedWithoutMedia = presentation === 'overlay' && (denied || notFound || loadFailed || mediaUnavailable);
   useEffect(() => {
     if (!resolvedWithoutMedia) return;
     markImageHeroRouteResolvedWithoutMedia(surfaceId);
@@ -572,7 +584,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
     recordedVisitRef.current = record.id;
     void addBrowsingHistory(token, {
       image_id: record.id,
-      preview_url: microImageSource(record),
+      preview_url: historyPreviewUrl(record),
       uploader: record.uploader || '匿名用户',
     }).catch(() => {});
   }, [record, session.token]);
@@ -588,16 +600,16 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
      the record cache's error slot, which the screen reads. Not re-run on the answer: after a
      failure, re-running would retry in a loop. A server that answered 404 is taken at its word. */
   useEffect(() => {
-    if (seedNotFound) return;
+    if (seedNotFound || gate !== 'allowed') return;
     void prefetchImageDetail(imageId).catch(() => {});
-  }, [imageId, seedNotFound]);
+  }, [imageId, seedNotFound, gate]);
 
   const retryRecord = useCallback(() => {
     void prefetchImageDetail(imageId).catch(() => {});
   }, [imageId]);
 
   /* Back online: a read that failed for want of a network tries again by itself. */
-  const recordFailedRetryably = recordError !== null && isRetryable(recordError);
+  const recordFailedRetryably = gate === 'allowed' && recordError !== null && isRetryable(recordError);
   useEffect(() => {
     if (!recordFailedRetryably) return;
     window.addEventListener('online', retryRecord);
@@ -950,7 +962,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   // Stable dismiss bind: rebinding on isLoading/modal state disposed the gesture
   // mid-pull and made pull-to-dismiss feel random.
   const dismissCanStartRef = useRef<() => boolean>(() => true);
-  const layered = isLightboxOpen || actionsLayered || tailLayered;
+  const layered = Boolean(image) && (isLightboxOpen || actionsLayered || tailLayered);
 
   useLayoutEffect(() => {
     stepBlockedRef.current = () => layered;
@@ -1202,6 +1214,26 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
   };
 
   // --- Loading ---
+  if (access === 'checking') {
+    return renderDetailShell(<PageLoadingIndicator delay={100} holdFooter label="正在确认查看权限…" />);
+  }
+  if (access === 'error') {
+    return renderDetailShell(<ErrorRetry fill title="查看权限确认失败" onRetry={viewer.refresh} />, true);
+  }
+  if (access === 'login') {
+    return renderDetailShell(<SignInRequired fill description="登录并满足内容分级要求后，即可查看此图片" />, true);
+  }
+  if (access === 'filtered' || unrated) {
+    return renderDetailShell(
+      <EmptyState
+        fill
+        title="图片受限"
+        description={unrated ? '无法确认此图片的内容分级' : '当前的内容筛选设置不允许查看此图片'}
+      />,
+      true,
+    );
+  }
+
   if (isLoading) {
     /* Never a landing target — the flight is over before this can mount — so it is free to
        carry the vertical padding the real render must not. */
@@ -1454,6 +1486,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
       {isLightboxOpen && (
         <DetailLightbox
           image={image}
+          checkAccess={viewer.check}
           originalSrc={original || undefined}
           transfer={transfer?.raw === facts.fullSrc ? transfer : null}
           translated={imageTranslation.shown ? imageTranslation.url : null}

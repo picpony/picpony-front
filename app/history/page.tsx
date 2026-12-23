@@ -20,6 +20,7 @@ import SectionHeading from '@/components/SectionHeading';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
 import { clearBrowsingHistory, type HistoryEntry } from '@/lib/api/history';
 import { decodeDetailStill, detailStillPreview, prefetchImageDetail } from '@/lib/detail';
+import { canWarmDetail, useVerifiedPreviews } from '@/lib/detailAccess';
 import { findDetailOriginLink, rememberDetailOrigin } from '@/lib/detailTransit';
 import { prefetchRoutePayload } from '@/lib/routePayload';
 import { focusLanding } from '@/lib/focusLanding';
@@ -27,7 +28,7 @@ import { openFromSequence, type ImageSequenceSource } from '@/lib/imageSequence'
 import { formatClock, formatDate, formatDateTime, formatDayLabel } from '@/lib/format';
 import { readToken, useNow, useSession } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
-import { MEDIA_SIZES } from '@/lib/mediaSize';
+import { MEDIA_SIZES, microImageSource } from '@/lib/mediaSize';
 import { SKIP, useResource } from '@/lib/resource';
 import { browsingHistory } from '@/lib/resources';
 import { usePageState, useScreenPage } from '@/lib/screenState';
@@ -49,11 +50,13 @@ function HistorySkeleton() {
 
 function HistoryRow({
   entry,
+  preview,
   presenceKey,
   sequence,
   onDelete,
 }: {
   entry: HistoryEntry;
+  preview: string;
   presenceKey: string;
   /** The list 上一张 / 下一张 walk once this row opens its picture (`useHistorySequence`). */
   sequence: ImageSequenceSource | undefined;
@@ -85,7 +88,9 @@ function HistoryRow({
             rememberDetailOrigin(entry.id);
             // Start the record alongside navigation, never for a row the pointer merely crossed.
             void prefetchImageDetail(entry.id)
-              .then(({ image }) => decodeDetailStill(detailStillPreview(image)))
+              .then(({ image }) => {
+                if (canWarmDetail(image)) decodeDetailStill(detailStillPreview(image));
+              })
               .catch(() => {});
           }
         }}
@@ -93,9 +98,9 @@ function HistoryRow({
         className="flex items-center gap-4 rounded-[inherit] p-4 pr-16 transition-ui state-layer focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset"
       >
         <span className="relative size-14 shrink-0 overflow-hidden rounded-sm bg-surface-container-high">
-          {entry.previewUrl ? (
+          {preview ? (
             /* The box is 56px; without `sizes`, `fill` resolves to the viewport's width. */
-            <FadeInImage src={entry.previewUrl} alt="" fill sizes={MEDIA_SIZES.micro} className="object-cover" />
+            <FadeInImage src={preview} alt="" fill sizes={MEDIA_SIZES.micro} className="object-cover" />
           ) : (
             <span className="flex size-full items-center justify-center text-on-surface-variant">
               <MdImage size={ICON.standard} aria-hidden="true" />
@@ -252,6 +257,8 @@ export default function HistoryPage() {
   }, [deletes.hidden]);
 
   const data = read.data;
+  // Key the batch to the page, not undoable removals, so deleting one row does not reload the rest.
+  const previews = useVerifiedPreviews(data?.entries.map((entry) => entry.id) ?? []);
   const entries = useMemo(
     () => (data?.entries ?? []).filter((entry) => !deletes.hidden.has(entry.id)),
     [data, deletes.hidden],
@@ -456,6 +463,7 @@ export default function HistoryPage() {
                               key={rowKey}
                               presenceKey={rowKey}
                               entry={entry}
+                              preview={microImageSource(previews.get(entry.id))}
                               sequence={sequence}
                               onDelete={deletes.remove}
                             />

@@ -12,6 +12,8 @@ import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import ScrollArea from '@/components/ScrollArea';
 import Spinner from '@/components/Spinner';
 import { apiErrorMessage, isRetryable } from '@/lib/api/errors';
+import { parseShare } from '@/lib/api/messages';
+import { useVerifiedPreviews } from '@/lib/detailAccess';
 import { formatClock, formatDate, formatDayLabel, formatDateTime, parseBackendTime } from '@/lib/format';
 import { useNow } from '@/lib/hooks';
 import { ICON } from '@/lib/icons';
@@ -30,6 +32,7 @@ export interface ThreadEntry {
 }
 
 interface ThreadProps {
+  active: boolean;
   /** The conversation, oldest first — the server's messages then the outgoing ones. */
   entries: readonly ThreadEntry[];
   isOwn: (message: Message) => boolean;
@@ -70,6 +73,7 @@ const BOTTOM_SLACK_PX = 80;
  * tab stop so the keyboard can scroll it.
  */
 export default function Thread({
+  active,
   entries,
   isOwn,
   me,
@@ -87,6 +91,14 @@ export default function Thread({
   const sentinelRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const now = useNow();
+  const sharedIds = new Set<number>();
+  if (active) {
+    for (const { message } of entries) {
+      const share = parseShare(message.content);
+      if (share?.kind === 'image' && share.thumbUrl) sharedIds.add(share.imageId);
+    }
+  }
+  const previews = useVerifiedPreviews([...sharedIds]);
   /**
    * The log as of the last scroll or change — "before", for the next one: whether it was at
    * the bottom, the first row in view and its distance from the top, the two ends of the rows
@@ -251,7 +263,7 @@ export default function Thread({
       const who = own ? me : contact;
       const rendered = items.map((entry) => ({
         ...entry,
-        ...renderMessageBody(entry.item.message.content, own),
+        ...renderMessageBody(entry.item.message.content, previews),
       }));
       return (
         <Fragment key={lead.key}>

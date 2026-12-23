@@ -9,6 +9,7 @@ import { useScreenPage } from '@/lib/screenState';
 import { hiddenFromVisitors, tabVisible } from '@/lib/profiles';
 import { rememberForumOrigin, useForumReturn, warmForumTransition } from '@/lib/forumTransition';
 import { decodeDetailStill, detailStillPreview, prefetchImageDetail } from '@/lib/detail';
+import { canWarmDetail } from '@/lib/detailAccess';
 import { rememberDetailOrigin, warmDetailTransit } from '@/lib/detailTransit';
 import { prefetchRoutePayload } from '@/lib/routePayload';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
@@ -81,7 +82,9 @@ function CommentRow({ comment, token, now }: { comment: UserComment; token: stri
     } else {
       rememberDetailOrigin(comment.target_id, row);
       void prefetchImageDetail(comment.target_id)
-        .then(({ image }) => decodeDetailStill(detailStillPreview(image)))
+        .then(({ image }) => {
+          if (canWarmDetail(image)) decodeDetailStill(detailStillPreview(image));
+        })
         .catch(() => {});
       siteComments.prefetch({ imageId: comment.target_id }, { priority: 'immediate' });
     }

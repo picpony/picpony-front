@@ -12,7 +12,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { TAIWAN_MEDIA_ORIGIN } from '../../lib/mediaRoute.ts';
-import { isPicponyApi, stubFor } from '../../scripts/lib/fixtures.mjs';
+import { image, isPicponyApi, stubFor } from '../../scripts/lib/fixtures.mjs';
 import { withNextFixtureServer } from '../../scripts/lib/nextServer.mjs';
 import { opOf } from '../../scripts/lib/rustRoutes.mjs';
 import { REPO_ROOT } from '../../scripts/lib/tsResolve.mjs';
@@ -24,6 +24,7 @@ const json = (value) => ({ body: JSON.stringify(value), contentType: 'applicatio
 /** Map of CLI selector flags to repository-relative Python suite / probe entry points. */
 export const SUITES = new Map([
   ['--routes', 'tests/browser/routes.py'],
+  ['--detail-access', 'tests/browser/detailAccess.py'],
   ['--admin-editors', 'tests/browser/adminEditors.py'],
   ['--favorites', 'tests/browser/favorites.py'],
   ['--auth-loading', 'tests/browser/authLoading.py'],
@@ -172,8 +173,14 @@ const overrides = {
 
 function fixture(raw, method = 'GET') {
   const url = new URL(raw);
-  if (url.pathname.startsWith('/api/v1/json')) url.hostname = 'trixiebooru.org';
-  else if (isPicponyApi(url)) {
+  if (url.pathname.startsWith('/api/v1/json')) {
+    // Reserved synthetic single-image reads for detailAccess.py; never injected into a feed.
+    if (url.pathname === '/api/v1/json/images/2000000001')
+      return json({ image: { ...image(2000000001), tags: ['explicit'] } });
+    if (url.pathname === '/api/v1/json/images/2000000002')
+      return json({ image: { ...image(2000000002), tags: ['suggestive'] } });
+    url.hostname = 'trixiebooru.org';
+  } else if (isPicponyApi(url)) {
     const op = opOf(method, url.href);
     if (op && Object.hasOwn(overrides, op)) return json(overrides[op](url.href));
   }

@@ -57,6 +57,12 @@ export interface DetailSeed {
   generatedAt: number;
 }
 
+/** A direct visit cannot prove who is signed in. Never serialize restricted media into a page. */
+export interface RestrictedDetail {
+  id: number;
+  requiredFilter: 'spoilers' | 'developer' | 'unrated';
+}
+
 export interface FeaturedImage {
   image: PonyImage;
   interactions: [];

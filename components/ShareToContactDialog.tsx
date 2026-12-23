@@ -73,7 +73,7 @@ type RowState = 'sending' | 'sent';
  * user search for anybody else.
  *
  *     const { share, shareDialog } = useShareToContact();
- *     share({ kind: 'image', imageId, thumbUrl: shareThumbUrl(image.representations) });
+ *     share(imageShareTarget(image));
  *     share({ kind: 'fave-folder', ownerId, folderId, folderName });
  *     …
  *     {shareDialog}

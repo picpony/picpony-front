@@ -188,7 +188,7 @@ const JOURNEYS = [
   },
   {
     name: 'cold history',
-    why: 'one paged read behind the shell',
+    why: 'one paged read and one batch to verify thumbnail access',
     auth: true,
     steps: [{ label: 'GET /history', navigate: '/history', content: /^GET \/me\/browsing-history$/ }],
   },

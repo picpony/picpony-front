@@ -43,7 +43,7 @@ PicPony reads default to a 15-second deadline, overridable by `timeoutMs`. Write
 | `/about` | Team roster |
 | `/stats` | Default seven-day statistics; other date windows read on the client |
 | `/user/[id]` | Profile header; missing users call `notFound()` |
-| Direct `/pic/[id]` | Picture record and glossary names and categories available in time |
+| Direct `/pic/[id]` | Publicly visible picture and glossary, or a media-free [access requirement](#picture-detail-access) |
 
 The image overlay performs no server read. It starts from its list row. Personal data, search results and keyed featured-image reads remain client-side. A thread is never read on the server, including for metadata, because its read counts a view; it sets its title with `useDocumentTitle`.
 
@@ -76,6 +76,16 @@ Do not seed random sorting, `本站讨论` or an unmirrorable browsing fingerpri
 Public image searches, including `developer` mode, wait for the [bounded policy and rules read](request-lines.md#line-mapping) before building their queries. `buildSearchQuery` excludes the newest hundred blocked IDs; `searchImagesByIds` skips all blocked IDs. Recheck results against the full current list, including changes during the request. The list participates in the browsing fingerprint.
 
 `本站讨论` and later `全部` pages neither request the featured image nor reserve a placeholder. The banner and a directly opened picture are not searches. The banner still applies the device's content settings and spoiler cover. Picture comment reads (`derpiComments`) pass Derpibooru's Everything filter (`filter_id=56027`) for `image_id:<id>` so restricted pictures keep their comments under every browsing mode and cache key.
+
+### Picture detail access
+
+Check the current public content rules outside the anonymous detail memo. Direct links, including `/s/` destinations, must not serialize restricted pictures into HTML or RSC props. Send only the ID and required filter; a browsing cookie can withhold a picture but cannot grant access. Missing or unrecognised ratings do not establish safety.
+
+Wait for the current token’s `sessionUser` result before admitting restricted media. Respect the selected filter, saved age for `spoilers` and active developer access for `developer`. At a maintenance expiry, stop relying on an earlier grant and revalidate the account. Local profile changes must preserve the verification time.
+
+Recheck returned and cached records, including device exclusions, on changes to the session, settings or rules. Do not warm, display, offer actions for or log visits to withheld media. New message shares omit restricted thumbnails. This governs the PicPony viewer, not access to a third-party CDN.
+
+History and chat cards cannot prove a rating from a stored URL. Resolve IDs through the filtered cover resource in batches of up to 50 and derive thumbnails only from matching, permitted records. Show a placeholder while unresolved or denied. New history writes omit restricted thumbnail URLs.
 
 ## Search queries
 
@@ -157,5 +167,7 @@ Add a setting through one registry entry. Mirror SSR-visible values into cookies
 ## Verification
 
 Run `bun run check`. Read or prefetch changes also need `bun run net:audit`; paging changes need `bun run net:scroll`.
+
+After `bun run build`, run `node tests/browser/run.mjs --detail-access` to check restricted direct visits, delayed account verification, filter changes and logout with synthetic images.
 
 Focused tests include `tests/unit/resources.test.mjs`, `tests/unit/netAuditActivity.test.mjs`, `tests/unit/settingsSync.test.mjs`, `tests/unit/palette.test.mjs` and `tests/unit/seasonalThemes.test.mjs`.

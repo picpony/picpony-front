@@ -7,6 +7,7 @@ import { SLIDESHOW_LOOKAHEAD } from '@/components/LightboxSlideshow';
 import { showToast } from '@/components/Toast';
 import { apiErrorMessage, isNotFound } from '@/lib/api/errors';
 import { peekImageDetail, prefetchImageDetail } from '@/lib/detail';
+import type { DetailAccessCheck } from '@/lib/detailAccess';
 import type { ParallelOriginal } from '@/lib/download';
 import {
   activeImageSequence,
@@ -22,6 +23,7 @@ import type { ImagePreview } from '@/lib/types/image';
 
 interface DetailLightboxProps {
   image: ImagePreview;
+  checkAccess: DetailAccessCheck;
   originalSrc?: string;
   transfer?: ParallelOriginal | null;
   translated: string | null;
@@ -111,7 +113,7 @@ function useWindowEdge(
   return more;
 }
 
-function DetailSlideshow({ image, translated, close }: DetailLightboxProps) {
+function DetailSlideshow({ image, translated, close, checkAccess }: DetailLightboxProps) {
   const slideshowSize = useSlideshowImageSize();
   const [source] = useState(activeImageSequence);
   const active = useSyncExternalStore(subscribeImageSequence, activeImageSequence);
@@ -125,11 +127,12 @@ function DetailSlideshow({ image, translated, close }: DetailLightboxProps) {
     return rows.flatMap((row) => {
       if ('missing' in row) return [];
       const origin = row.id === image.id;
+      if (!origin && checkAccess(row) !== 'allowed') return [];
       if (!origin && row.tags?.some((tag) => spoilers.includes(tag))) return [];
       const slide = lightboxSlide(origin ? image : row, slideshowSize, origin ? translated : null);
       return slide ? [{ ...slide, imageId: row.id }] : [];
     });
-  }, [rows, spoilers, image, translated, slideshowSize]);
+  }, [rows, spoilers, image, translated, slideshowSize, checkAccess]);
 
   // The id, not a slide offset, survives prepending a page on the left. Never step the detail underneath.
   const index = slides.findIndex((slide) => slide.imageId === currentId);

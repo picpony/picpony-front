@@ -13,6 +13,7 @@ import type Link from 'next/link';
 import type { ImagePreview } from '@/lib/types/image';
 import { afterFirstFrame } from '@/lib/afterFirstFrame';
 import { primeImageDetailFromRow } from '@/lib/detail';
+import { canWarmDetail } from '@/lib/detailAccess';
 import { warmDetailFinal } from '@/lib/hero/finalWarm';
 import { isScrollMoving } from '@/lib/hero/input';
 import { getImageHeroNavigation, warmImageHeroStage } from '@/lib/hero/runtime';
@@ -166,7 +167,7 @@ export function useHeroLink<T extends HTMLElement>({
 
   // The row is already enough to paint. Only an actual selection needs fresh data and a route.
   const warmSelection = useCallback(() => {
-    if (!image) return;
+    if (!image || !canWarmDetail(image)) return;
     primeImageDetailFromRow(image);
     prefetchRoutePayload(href);
     warmDetailFinal(image);
@@ -176,7 +177,7 @@ export function useHeroLink<T extends HTMLElement>({
   }, [href, image]);
 
   const prepare = useCallback(() => {
-    if (!image || !sourceRef.current || !heroEngine) return null;
+    if (!image || !sourceRef.current || !heroEngine || !canWarmDetail(image)) return null;
     const cached = preparedRef.current;
     if (cached && Date.now() - cached.createdAt < SNAPSHOT_REUSE_MS) return cached;
     clearPrepared();
@@ -198,7 +199,7 @@ export function useHeroLink<T extends HTMLElement>({
   }, [clearPrepared, prepare]);
 
   const activateHero = useCallback(() => {
-    if (!image || !heroEngine) return false;
+    if (!image || !heroEngine || !canWarmDetail(image)) return false;
     const source = sourceRef.current;
     const snapshot = takePrepared();
     if (!source || !snapshot || !heroEngine.canAnimateImageHero(snapshot)) return false;

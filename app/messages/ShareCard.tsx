@@ -6,7 +6,8 @@ import { MdChevronRight, MdImage, MdLock } from '@/components/icons/common';
 import { MdFolderShared } from '@/components/icons/messages';
 import Card from '@/components/Card';
 import FadeInImage from '@/components/FadeInImage';
-import { shareHref, type ShareTarget } from '@/lib/api/messages';
+import { shareHref, shareThumbUrl, type ShareTarget } from '@/lib/api/messages';
+import type { PonyImage } from '@/lib/types/image';
 import { ICON } from '@/lib/icons';
 import { MEDIA_SIZES } from '@/lib/mediaSize';
 import { shareThumbSrc } from './messageText';
@@ -20,11 +21,10 @@ import { shareThumbSrc } from './messageText';
  * on its own, with no list to step through. The folder's page is `/favorites/shared/<ownerId>/
  * <folderId>` and the privacy space's `/favorites/privacy/<ownerId>`, the favourites screens'.
  *
- * The thumbnail loads through `FadeInImage` (optimizer then the selected media line with
- * backoff, and the give-up plate if retries exhaust); the URL in the message is the canonical
- * one — drawn only from Derpibooru's hosts (`shareThumbSrc`), since the sender wrote it.
+ * Use only the viewer's verified record for this ID. The sender's URL, including on legacy
+ * cards, cannot establish which picture it shows or whether the recipient may see it.
  */
-export default function ShareCard({ target }: { target: ShareTarget; own?: boolean }) {
+export default function ShareCard({ target, preview }: { target: ShareTarget; preview?: PonyImage }) {
   const router = useRouter();
   const href = shareHref(target);
   const navigate = (event: MouseEvent<HTMLElement>) => {
@@ -43,7 +43,7 @@ export default function ShareCard({ target }: { target: ShareTarget; own?: boole
   };
 
   if (target.kind === 'image') {
-    const thumb = shareThumbSrc(target.thumbUrl);
+    const thumb = preview?.id === target.imageId ? shareThumbSrc(shareThumbUrl(preview.representations)) : '';
     return (
       <Card
         as="a"

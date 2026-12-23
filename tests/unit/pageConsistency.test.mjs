@@ -65,6 +65,7 @@ function historyFixture() {
       './useHistorySequence': { useHistorySequence: () => undefined },
       './days': daysModule,
       '@/lib/focusLanding': { focusLanding: () => true },
+      '@/lib/detailAccess': { useVerifiedPreviews: () => new Map() },
       '@/lib/detailTransit': { findDetailOriginLink: () => null, rememberDetailOrigin: () => {} },
       '@/lib/imageSequence': { openFromSequence: () => {} },
       '@/lib/settle': settleModule,

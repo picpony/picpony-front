@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { motionTier } from '@/lib/appearance';
 import { getAppScroller } from '@/lib/appScroller';
 import { cancelImageDetailPrefetch, peekImageDetail, prefetchImageDetail } from '@/lib/detail';
+import { canWarmDetail } from '@/lib/detailAccess';
 import { isEditableTarget } from '@/lib/hooks';
 import { speculationAllowed } from '@/lib/resource';
 import { springTiming } from '@/lib/springTiming';
@@ -827,7 +828,8 @@ export function useDetailStep({
       const source = activeImageSequence();
       for (const id of ids) {
         void prefetchImageDetail(id, { priority: 'background' }).catch(() => undefined);
-        warmImageHeroSource(source?.preview?.(id) ?? peekImageDetail(id)?.image);
+        const preview = source?.preview?.(id) ?? peekImageDetail(id)?.image;
+        if (preview && canWarmDetail(preview)) warmImageHeroSource(preview);
       }
     });
     return () => {

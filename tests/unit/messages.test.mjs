@@ -330,6 +330,16 @@ test('share cards use canonical wire formats (numeric ownerId for folders)', () 
   assert.equal(messaging.shareSummary(folder), '[收藏夹] 最爱:第一');
 });
 
+test('new restricted share cards contain a link but no preview URL', () => {
+  const image = { id: 42, representations: { small: 'https://derpicdn.net/img/2024/1/1/42/small.png' } };
+  for (const tags of [undefined, [], ['explicit'], ['questionable'], ['suggestive'], ['safe', 'grimdark']]) {
+    const target = messaging.imageShareTarget({ ...image, tags });
+    assert.equal(messaging.encodeShare(target), '[image_share:42:]');
+    assert.equal(messaging.shareHref(messaging.parseShare('[image_share:42:]')), '/pic/42');
+  }
+  assert.equal(messaging.imageShareTarget({ ...image, tags: ['safe'] }).thumbUrl, image.representations.small);
+});
+
 test('a card’s thumbnail is the small rendition as an absolute URL', () => {
   assert.equal(
     messaging.shareThumbUrl({
@@ -694,7 +704,9 @@ test("P4-F7: a share card's thumbnail is drawn only from Derpibooru's hosts", ()
   ]) {
     assert.equal(text.shareThumbSrc(hostile), '', hostile);
   }
-  assert.match(readRepoFile('app/messages/ShareCard.tsx'), /const thumb = shareThumbSrc\(target\.thumbUrl\)/);
+  const card = readRepoFile('app/messages/ShareCard.tsx');
+  assert.match(card, /shareThumbSrc[(]shareThumbUrl[(]preview[.]representations[)][)]/);
+  assert.doesNotMatch(card, /target[.]thumbUrl/, 'never draw the URL embedded by a sender');
 });
 
 test('P4-O8: shares queue behind the conversation outbox', () => {

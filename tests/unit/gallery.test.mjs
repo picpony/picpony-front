@@ -407,6 +407,75 @@ test('PicPony comment counts: one POST per page', async () => {
 
 // --- lib/feed.server.ts ----------------------------------------------------------------------
 
+test('direct details never serialize restricted records, even for a privileged browsing cookie', async () => {
+  const { readImageDetailSeed } = await import('@/lib/detail.server');
+  clearBlockFiltersMemo();
+  const rules = blockFiltersFixture();
+  const rows = { 71: ['pony', ' EXPLICIT '], 72: ['suggestive'], 73: ['safe', 'pony'], 74: [], 75: ['pony'] };
+  env.setFetch(async (url) => {
+    const { pathname } = new URL(String(url));
+    if (pathname.endsWith('/filters/block-tags')) return json(rules);
+    if (pathname.endsWith('/dictionary/translations')) return json({ translations: {} });
+    const id = Number(pathname.split('/').at(-1));
+    if (!rows[id]) return json({}, { status: 404 });
+    return json({
+      image: { id, tags: rows[id], view_url: RAW, representations: { large: RAW }, description: 'private' },
+    });
+  });
+  for (const fp of [undefined, 'spoilers|-|d|-|', 'developer|-|d|-|']) {
+    assert.deepEqual(await readImageDetailSeed(71, fp), { id: 71, requiredFilter: 'developer' });
+    assert.deepEqual(await readImageDetailSeed(72, fp), { id: 72, requiredFilter: 'spoilers' });
+    assert.deepEqual(await readImageDetailSeed(74, fp), { id: 74, requiredFilter: 'unrated' });
+    assert.deepEqual(await readImageDetailSeed(75, fp), { id: 75, requiredFilter: 'unrated' });
+  }
+  assert.equal((await readImageDetailSeed(73)).image.view_url, RAW);
+  assert.equal(await readImageDetailSeed(73, 'safe|-|d|-|pony'), null);
+  assert.equal(await readImageDetailSeed(73, 'unmirrorable'), null);
+  assert.equal((await readImageDetailSeed(76)).image, null, '404 is distinct from a gate');
+  rules.filters.safe.push('pony');
+  clearBlockFiltersMemo();
+  assert.deepEqual(await readImageDetailSeed(73), { id: 73, requiredFilter: 'spoilers' });
+  clearBlockFiltersMemo();
+});
+
+test('detail warmups need verified eligibility, not cached profile fields or local flags', async () => {
+  const { canWarmDetail } = await import('@/lib/detailAccess');
+  const token = 'detail-account';
+  const user = { birthday: '1990-01-01', developer_access: { active: true } };
+  const verify = async (data) => {
+    catalogue.sessionUser.write({ token }, { kind: 'ok', user: data, checkedAt: 1 });
+    await new Promise((resolve) => env.window.requestAnimationFrame(resolve));
+  };
+  const explicit = { tags: ['explicit'] };
+  const suggestive = { tags: ['suggestive'] };
+  env.localStorage.setItem(LS_KEYS.developer, 'true');
+  env.localStorage.setItem(LS_KEYS.contentFilter, 'developer');
+  assert.equal(canWarmDetail({ tags: ['safe'] }), true);
+  assert.equal(canWarmDetail({}), false);
+  assert.equal(canWarmDetail(explicit), false);
+  env.localStorage.setItem(LS_KEYS.userInfo, JSON.stringify({ token, ...user }));
+  assert.equal(canWarmDetail(explicit), false, 'before /me');
+  await verify({ ...user, developer_access: { active: false } });
+  assert.equal(canWarmDetail(explicit), false);
+  await verify({ ...user, developer_access: { active: true, maintenance_expires_at: '2001-01-01T00:00:00Z' } });
+  assert.equal(canWarmDetail(explicit), false, 'a grant cached before its expiry cannot still warm media');
+  await verify(user);
+  assert.equal(canWarmDetail(explicit), true);
+  env.localStorage.setItem(LS_KEYS.contentFilter, 'spoilers');
+  assert.equal(canWarmDetail(explicit), false);
+  assert.equal(canWarmDetail(suggestive), true);
+  await verify({ ...user, birthday: '2020-01-01' });
+  assert.equal(canWarmDetail(suggestive), false);
+  await verify({ ...user, birthday: null });
+  assert.equal(canWarmDetail(suggestive), false);
+  await verify(user);
+  env.localStorage.setItem(LS_KEYS.contentFilter, 'safe');
+  assert.equal(canWarmDetail(suggestive), false);
+  env.localStorage.setItem(LS_KEYS.contentFilter, 'developer');
+  env.localStorage.removeItem(LS_KEYS.userInfo);
+  assert.equal(canWarmDetail(explicit), false, 'logout must seal a cached picture');
+});
+
 test('the featured seed is anonymous, keyed like the resource, and carries the document’s verdict', async () => {
   clearBlockFiltersMemo();
   const reads = [];

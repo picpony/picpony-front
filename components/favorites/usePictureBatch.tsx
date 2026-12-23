@@ -9,7 +9,7 @@ import { SKIP, useResource } from '@/lib/resource';
 import { faveFolders } from '@/lib/resources';
 import { apiErrorMessage, isAborted, isRetryable } from '@/lib/api/errors';
 import type { TransferMode } from '@/lib/api/favorites';
-import { shareThumbUrl } from '@/lib/api/messages';
+import { imageShareTarget } from '@/lib/api/messages';
 import { downloadOriginal } from '@/lib/download';
 import { favoritesHref, settled, transferSummary } from '@/lib/favorites';
 import {
@@ -377,8 +377,7 @@ export function usePictureBatch({
     }
   };
 
-  const shareOne = (image: PonyImage) =>
-    share({ kind: 'image', imageId: image.id, thumbUrl: shareThumbUrl(image.representations) });
+  const shareOne = (image: PonyImage) => share(imageShareTarget(image));
 
   const targets = source.kind === 'folder' ? folders.filter((folder) => folder.id !== source.folderId) : folders;
 
