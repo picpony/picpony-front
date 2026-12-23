@@ -328,35 +328,35 @@ function TaskRow({
   if (baseline === null && !loading) setBaseline(isClaimed);
   const landed = baseline === false && isClaimed;
   return (
-    <div className="m3-row flex items-center gap-4 bg-surface-container-low p-4">
-      <div className="min-w-0 flex-1">
+    <div className="m3-row grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 bg-surface-container-low p-4 @lg:grid-cols-[13rem_minmax(0,1fr)_auto] @lg:gap-x-6">
+      <div className="min-w-0">
         <p className="text-label-l text-on-surface">{task.name}</p>
         <p className="mt-0.5 text-body-s tabular-nums text-on-surface-variant">
           经验 +{task.xp} · 金币 +{task.coins}
         </p>
-        {/* The count has its own slot at the bar's trailing edge, so it never wraps onto a
-            line of its own (R5-034); tabular figures keep it still as it ticks. */}
-        <div className="mt-2 flex items-center gap-3">
-          {loading ? (
-            <Skeleton className="h-1 flex-1 rounded-full" />
-          ) : (
-            /* One tone in every state (D1-004): the trailing control already says claimable or
-               claimed, and the severity fills read as a warning when something good was ready —
-               and on the dark track they all but vanished (1.9:1). */
-            <ProgressBar value={(progress / target) * 100} label={`${task.name} 进度`} className="w-auto flex-1" />
-          )}
-          <div className="flex h-4.5 w-12 shrink-0 items-center justify-end text-body-s tabular-nums text-on-surface-variant">
-            {loading ? <Skeleton className="h-3 w-8" /> : `${progress} / ${target}`}
-          </div>
+      </div>
+      {/* On narrow rows the meter spans both columns. Only the bar flexes, keeping the
+          count one gap from the track regardless of its digit count (R5-034). */}
+      <div className="col-span-full flex items-center gap-2 @lg:col-auto">
+        {loading ? (
+          <Skeleton className="h-1 flex-1 rounded-full" />
+        ) : (
+          /* One tone in every state (D1-004): the trailing control already says claimable or
+             claimed, and the severity fills read as a warning when something good was ready —
+             and on the dark track they all but vanished (1.9:1). */
+          <ProgressBar value={(progress / target) * 100} label={`${task.name} 进度`} className="w-auto flex-1" />
+        )}
+        <div className="flex h-4 shrink-0 items-center text-label-m tabular-nums whitespace-nowrap text-on-surface-variant">
+          {loading ? <Skeleton className="h-3 w-7" /> : `${progress} / ${target}`}
         </div>
       </div>
       {/* One footprint for every state, so a claim never reflows the row. 领取 is the only claim
           control (R5-029); an unfinished task leads to where it is done. */}
-      <div className="flex w-20 shrink-0 justify-end">
+      <div className="-col-start-2 row-start-1 flex h-8 w-20 items-center justify-center text-label-l whitespace-nowrap">
         {loading ? (
-          <Skeleton className="h-8 w-full rounded-full" />
+          <Skeleton className="size-full rounded-full" />
         ) : isClaimed ? (
-          <span className={cn('flex h-8 items-center gap-1 text-label-m text-success', landed && 'animate-fade-in')}>
+          <span className={cn('flex items-center gap-1 text-success', landed && 'animate-fade-in')}>
             <MdCheckCircle size={ICON.dense} aria-hidden="true" className={cn(landed && 'animate-control-pop')} />
             已领取
           </span>
@@ -369,7 +369,7 @@ function TaskRow({
             去完成
           </ButtonLink>
         ) : (
-          <span className="flex h-8 items-center text-label-m text-on-surface-variant">未完成</span>
+          <span className="text-on-surface-variant">未完成</span>
         )}
       </div>
     </div>
@@ -499,7 +499,7 @@ export default function TasksPage() {
                 /* The answer carried no progress for this category: say so, never draw zeros. */
                 <ErrorRetry size="pane" title="任务进度加载失败" message="任务进度数据不完整" onRetry={read.refresh} />
               ) : (
-                <div data-page-loading={loading || undefined}>
+                <div className="@container" data-page-loading={loading || undefined}>
                   {category.tasks.map((task) => (
                     <TaskRow
                       key={task.claimId}
