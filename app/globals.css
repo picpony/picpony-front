@@ -5016,8 +5016,9 @@ html:is(
   }
 }
 
-/* Covered gallery and active Hero overlays hide only their sibling `.os-scrollbar` tracks:
-   zero inherited properties change on `<main>` or its gallery subtree. */
+/* Hide only the tracks behind a held route snapshot, covered gallery or active Hero
+   overlay. The viewport and its subtree keep their layout and scroll behaviour. */
+.os-slot-page[data-route-hold] > .os-scrollbar,
 [data-scroll-hidden] > .os-scrollbar,
 [data-image-detail-overlay][data-image-hero-opening] .os-detail-slot > .os-scrollbar,
 [data-image-detail-overlay][data-image-hero-pulling] .os-detail-slot > .os-scrollbar {

@@ -369,12 +369,17 @@ function playUnderContainer(
     });
   };
   const held = page?.querySelector('[data-route-fallback]') ? page : null;
+  // While the snapshot covers a short fallback, its temporary scrollbar belongs to
+  // neither screen. Let the real track update underneath and reveal it at handoff.
+  const scrollSlot = held ? getAppScroller()?.parentElement : null;
+  scrollSlot?.setAttribute('data-route-hold', '');
   if (held) setContainerHoldUntil(performance.now() + CONTAINER_HOLD_MS);
   const cancelHold = held ? whenPageArrives(held, play, CONTAINER_HOLD_MS) : null;
   if (!held) play();
   arm(
     layer,
     () => {
+      scrollSlot?.removeAttribute('data-route-hold');
       setContainerHoldUntil(0);
       cancelHold?.();
       cancelAnimationFrame(frame);

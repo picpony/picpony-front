@@ -26,6 +26,7 @@ Thumb and hover-rail ink derive from the owned `--md-sys-color-on-surface-rgb` c
 
 - Direct-child `ResizeObserver` updates (deduplicated by border-box size on reconnect), input refreshes and scrollbar pointer interactions sync live viewport geometry through `syncScrollbarGeometry()` so `--os-viewport-percent` and drag travel stay proportional across route, tab and async updates without invoking `update(true)` or `sleep()`.
 - While `<FollowHeight>` animates inside a viewport, it sets ref-counted `data-follow-height-running="true"` to pause the child `ResizeObserver` and defer one idle sync until settlement; active detail pull and step transitions pause only the detail scroller.
+- When a container transition holds the outgoing snapshot over a route fallback, `.os-slot-page[data-route-hold]` hides the temporary track through handoff. Keep measuring it and restore it on completion or cancellation.
 - Covered galleries and active Hero flights hide only sibling `.os-scrollbar` tracks without toggling inherited properties on `<main>`, and `.os-slot-page[data-image-hero-closing] > .os-scrollbar` suppresses opacity transitions as the gallery returns.
 - Default tracks sit at local `z-index: 5` (below sticky `z-index: 10` headers such as `ColorPicker`'s preview dock), while page, detail and multiline-field tracks sit at `15` (below `--z-route-crossfade`).
 
@@ -46,7 +47,9 @@ Thumb and hover-rail ink derive from the owned `--md-sys-color-on-surface-rgb` c
 
 Query changes alone do not reset the scroller. The route owner recognizes traversal within a sequence of manual page turns. Search handles its own traversal from the rendered entry, after the matching results arrive.
 
-An overlay closes onto the background node's current offset, including deliberate sequence repositioning. A remounted page still restores its entry offset. When Back/Forward lands on a dynamic server route through `[data-route-fallback]` or `[data-page-loading]`, `RouteScrollMemory` suppresses saving the fallback's clamped zero offset and finishes restoring the saved offset as soon as the real content replaces the fallback (cancelling immediately on any user input). Direct comment/reply hash landings (`#reply-*`, `#comment-*`) align comfortably around the upper third of the viewport (`align: 'comfortable'`) rather than pinning to the top edge unless constrained by available scroll room.
+An overlay closes onto the background node's current offset, including deliberate sequence repositioning. A remounted page still restores its entry offset. Direct comment/reply hash landings (`#reply-*`, `#comment-*`) align comfortably around the upper third of the viewport (`align: 'comfortable'`) rather than pinning to the top edge unless constrained by available scroll room.
+
+On Back/Forward, `RouteScrollMemory` keeps the saved offset while `[data-route-fallback]` or `[data-page-loading]` is pending. Restore only as far as the page content permits, excluding the temporary footer. A whole-route placeholder stays at the top, but a long post can restore before its replies arrive. Finish restoring when the content settles and cancel deferred restoration on user input.
 
 Offsets use `window.navigation.currentEntry.key`, then the pager’s opaque entry identifier, then the URL. Do not merge private scroll keys into App Router's `history.state`. Next may retain an earlier scroll target even after a later `scroll: false`; its handler is not the app's restoration owner.
 

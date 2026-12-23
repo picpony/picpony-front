@@ -57,6 +57,14 @@ export function trackPageEnd(scroller: HTMLElement, plane: HTMLElement, end: HTM
   const route = new MutationObserver(crop);
   if (layer) route.observe(layer, { childList: true });
 
+  // The old transform still applies to the new box at a route commit. Recover the
+  // interrupted pose from the last scroll-relative edge, not the new layout.
+  const paintedEdge = (position: number) => {
+    const transform = motion ? getComputedStyle(end).transform : 'none';
+    const shift = transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m42;
+    return Math.min(view, Math.min(view, position) + shift);
+  };
+
   // Place a distant layout box just outside the window. Changing its offscreen offset
   // during a departure (font load, additional rows or scroll) must not restart the spring.
   const pin = () => {
@@ -81,11 +89,7 @@ export function trackPageEnd(scroller: HTMLElement, plane: HTMLElement, end: HTM
     } else if (motion && previous >= view && top >= view) {
       pin();
     } else {
-      const transform = motion ? getComputedStyle(end).transform : 'none';
-      const shift = transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m42;
-      // The old transform still applies to the new box: recover the actual pose the
-      // reader interrupted, not the previous destination.
-      travel = Math.min(view, Math.min(view, previous) + shift) - Math.min(view, top);
+      travel = paintedEdge(previous) - Math.min(view, top);
       stop();
       if (Math.abs(travel) >= 1) {
         pin();
@@ -120,6 +124,12 @@ export function trackPageEnd(scroller: HTMLElement, plane: HTMLElement, end: HTM
   return {
     get height() {
       return height;
+    },
+    get visibleHeight() {
+      // A height-only viewport resize need not resize a long list. As in place(),
+      // discard an old spring pose if the window changed underneath it.
+      const limit = scroller.clientHeight;
+      return limit === view ? paintedEdge(top) : Math.min(limit, top);
     },
     commit(cause?: 'page' | 'tabs') {
       if (cause) category = cause;

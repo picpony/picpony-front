@@ -252,7 +252,7 @@ interface PageLoadingIndicatorProps extends Omit<HTMLAttributes<HTMLDivElement>,
   label?: string;
   /** Render `label` visibly beneath the indicator (defaults to `true`; set `false` in ultra-narrow icon rails). */
   showLabel?: boolean;
-  /** Mark pending page content for scroll restoration and same-list height retention. */
+  /** Mark pending content for scroll restoration and page height retention (docs/transitions.md#height-and-footer). */
   holdFooter?: boolean;
   /** Visual variant; `contained` is M3E's default for page and modal loading states. */
   variant?: LoadingIndicatorVariant;

@@ -97,6 +97,15 @@ export function saveCurrentRouteScroll(): void {
   offsets.set(activeEntryKey, scroller.scrollTop);
 }
 
+/** Restore as far as the pending content allows, not into the temporary footer. A whole
+ * route fallback stays at zero; a long post can restore even while its replies load. */
+function applyTraversalOffset(scroller: HTMLElement, content: Element | null, target: number): boolean {
+  const pending = target > 0 && content !== null && hasPendingContent(content);
+  const limit = pending ? Math.max(0, content.clientHeight - scroller.clientHeight) : target;
+  scroller.scrollTop = Math.min(target, limit);
+  return pending;
+}
+
 /**
  * Keeps re-applying a traversal's saved scroll offset while a dynamic route's fallback
  * (`app/loading.tsx`) or first-load pane placeholder is replaced by its real content, then stops
@@ -127,8 +136,7 @@ function scheduleTraversalRestore(scroller: HTMLElement, content: Element, targe
       stop();
       return;
     }
-    scroller.scrollTop = target;
-    const waiting = hasPendingContent(content);
+    const waiting = applyTraversalOffset(scroller, content, target);
     if (!waiting && scroller.scrollTop >= target - 1) {
       stop();
       return;
@@ -198,7 +206,7 @@ function useRouteScrollMemory(search: string) {
       const content = contentRef.current;
       const target = offsets.get(key) ?? 0;
       if (!scroller) return;
-      scroller.scrollTop = target;
+      applyTraversalOffset(scroller, content, target);
       if (content && scroller.scrollTop < target - 1) scheduleTraversalRestore(scroller, content, target);
     };
     const nav = (window as unknown as { navigation?: NavigationLike }).navigation;
@@ -293,8 +301,8 @@ function useRouteScrollMemory(search: string) {
        and lands on it. */
     if (wasTraversal) {
       const target = offsets.get(key) ?? 0;
-      scroller.scrollTop = target;
-      if (target > 0 && content && (hasPendingContent(content) || scroller.scrollTop < target - 1)) {
+      const waiting = applyTraversalOffset(scroller, content, target);
+      if (target > 0 && content && (waiting || scroller.scrollTop < target - 1)) {
         scheduleTraversalRestore(scroller, content, target);
       }
       return;

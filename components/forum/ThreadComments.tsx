@@ -107,10 +107,17 @@ const ReplyRow = memo(function ReplyRow({
   );
 });
 
-/** Placeholder while reply count and body heights are unknown. */
+/** A full post preview can beat the replies by just one frame. Keep the well but defer its ink. */
 function RepliesSkeleton() {
   return (
-    <PageLoadingIndicator size="inline" indicatorSize="md" holdFooter label="正在加载回复…" className="min-h-36" />
+    <PageLoadingIndicator
+      size="inline"
+      indicatorSize="md"
+      holdFooter
+      delay={160}
+      label="正在加载回复…"
+      className="min-h-36"
+    />
   );
 }
 
@@ -129,8 +136,6 @@ interface ThreadCommentsProps {
   deletingId: number | null;
   onReply: (comment: ForumComment) => void;
   onDelete: (comment: ForumComment) => void;
-  /** How many rows the placeholder draws — the count the list said, capped. */
-  expected: number;
   /** Deep-linked reply id (`#reply-{id}`), highlighted and wired to the forum container transform. */
   targetReplyId?: number | null;
   targetReplyRef?: RefCallback<HTMLElement>;

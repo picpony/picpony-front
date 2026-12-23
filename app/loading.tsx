@@ -27,7 +27,7 @@ export default function Loading() {
         holdFooter
         data-route-fallback=""
         label="加载中…"
-        className="mx-auto max-w-4xl"
+        className="mx-auto max-w-4xl flex-1"
       />
     </PageFallback>
   );

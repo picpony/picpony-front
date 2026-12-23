@@ -24,7 +24,7 @@ export function hasPendingContent(page: Element): boolean {
   return false;
 }
 
-/** Loading markers preserve a same-list refresh, never the visibility of the footer. */
+/** Reserve space in the page, never hide the footer. See docs/transitions.md#height-and-footer. */
 export function bindPageEnd(footer: HTMLElement | null) {
   const end = footer?.parentElement;
   const scroller = end?.closest<HTMLElement>('main.app-scroller');
@@ -34,10 +34,15 @@ export function bindPageEnd(footer: HTMLElement | null) {
 
   let page: HTMLElement | null = null;
   let pending = false;
-  let reserved: HTMLElement | null = null;
+  let reserved: { node: HTMLElement; fill: boolean } | null = null;
   const release = () => {
-    if (reserved) reserved.style.minHeight = '';
+    if (reserved) reserved.node.style.minHeight = '';
     reserved = null;
+  };
+  const resize = () => {
+    // Only a viewport floor stays meaningful after reflow, not a measured list height.
+    if (reserved?.fill) reserved.node.style.minHeight = `${scroller.clientHeight}px`;
+    else release();
   };
 
   const update = (records: MutationRecord[] = []) => {
@@ -49,19 +54,16 @@ export function bindPageEnd(footer: HTMLElement | null) {
     const loading = !!current && hasPendingContent(current);
     if (!changed && !switched && loading === pending) return;
     if (changed || switched || !loading) release();
-    // A refresh of the same list is the only case that can borrow its old height.
-    // Pending markers never decide whether the footer is painted.
-    if (
-      current &&
-      loading &&
-      !pending &&
-      !changed &&
-      !switched &&
-      edge.height > 0 &&
-      !plane.querySelector('[data-tab-pane-leaving]')
-    ) {
-      current.style.minHeight = `${edge.height}px`;
-      reserved = current;
+    if (current && loading && edge.height > 0) {
+      // A short fallback must not pull the footer up through the still-visible snapshot.
+      // Carry only the painted part of the page across routes, never the old scroll range.
+      // A refresh of the same list can keep its full height to preserve the reading position.
+      const refresh = !changed && !pending && !switched && !plane.querySelector('[data-tab-pane-leaving]');
+      const floor = changed ? edge.visibleHeight : refresh ? edge.height : 0;
+      if (floor > 0) {
+        reserved = { node: current, fill: changed && floor === scroller.clientHeight };
+        current.style.minHeight = `${floor}px`;
+      }
     }
     pending = loading;
     page = current;
@@ -75,9 +77,9 @@ export function bindPageEnd(footer: HTMLElement | null) {
     attributes: true,
     attributeFilter: PAGE_LOADING_ATTRIBUTES,
   });
-  window.addEventListener('resize', release);
+  window.addEventListener('resize', resize);
   return () => {
-    window.removeEventListener('resize', release);
+    window.removeEventListener('resize', resize);
     observer.disconnect();
     edge.disconnect();
     release();

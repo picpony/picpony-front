@@ -169,6 +169,110 @@ def quick_entry(browser, base, proxy):
         context.close()
 
 
+def check_cold_thread_end(page, base, proxy, tier, check):
+    """Hold a summary-only thread through the route snapshot and the visible loading state."""
+    def summaries(route):
+        data = json.loads(proxy.lookup(route.request.url)['body'])
+        for post in data['posts']:
+            if post['id'] == 6:
+                post.update(content_summary=True, title='Cold thread')
+        route.fulfill(json=data)
+
+    pending = []
+    page.route(lambda url: unwrap(url, base).path == '/api/v1/forum/posts', summaries)
+    page.route(lambda url: unwrap(url, base).path == '/api/v1/forum/posts/6', lambda route: pending.append(route))
+    page.set_viewport_size({'width': 390, 'height': 960 if tier.startswith('off/') else 680})
+    page.goto(base + '/?tab=forum', wait_until='networkidle')
+    main = page.locator('main.app-scroller')
+    row = main.locator('[data-forum-row="6"]')
+    # Wait for the signed-in projection to replace the full server seed before pressing.
+    row.get_by_text('Cold thread', exact=True).wait_for()
+    # A height-only resize does not resize the tall list itself.
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.locator('.os-slot-page > .os-scrollbar-vertical').wait_for(state='attached')
+    row.scroll_into_view_if_needed()
+    offset = main.evaluate('s => s.scrollTop')
+    row.tap()
+    page.wait_for_function("""() => {
+      const s = document.querySelector('main.app-scroller');
+      const loading = s.querySelector('[data-page-content] [data-route-fallback]');
+      if (!loading) return false;
+      const footer = s.querySelector('footer'), view = s.getBoundingClientRect();
+      const crop = document.querySelector('[data-route-crossfade-window]');
+      const track = s.parentElement.querySelector(':scope > .os-scrollbar-vertical');
+      const frames = window.threadEdges ??= [];
+      frames.push({
+        edge: footer.getBoundingClientRect().top - view.bottom,
+        clip: crop.getBoundingClientRect().bottom - view.bottom,
+        extra: s.scrollHeight - s.clientHeight - footer.offsetHeight,
+        indicator: loading.querySelector('.m3e-loading-indicator').getBoundingClientRect().top,
+        held: s.parentElement.hasAttribute('data-route-hold'),
+        hidden: track && getComputedStyle(track).visibility === 'hidden',
+      });
+      return frames.length >= 3 && !s.hasAttribute('data-route-transit') && loading.textContent.includes('正在加载帖子');
+    }""")
+    frames = page.evaluate('window.threadEdges')
+    check(tier, 'cold thread keeps the footer and snapshot at the viewport edge without borrowing list overflow',
+          all(abs(f[key]) <= 1 for f in frames for key in ('edge', 'clip', 'extra')), frames)
+    positions = [f['indicator'] for f in frames]
+    check(tier, 'the thread loading indicator stays put', max(positions) - min(positions) <= 1, positions)
+    if tier == 'standard/default':
+        held = [f for f in frames if f['held']]
+        check(tier, 'the held list never shows the temporary scrollbar and releases it at handoff',
+              held and all(f['hidden'] for f in held) and not frames[-1]['held'])
+    assert len(pending) == 1, 'a cold thread must count one view'
+
+    # A missing post has no long content to mask a leaked height reservation.
+    pending.pop().fulfill(status=404, json={'error': {'code': 'NOT_FOUND', 'message': 'Not found'}})
+    main.get_by_text('帖子不存在或已被删除', exact=True).wait_for()
+    check(tier, 'short thread error releases the loading floor',
+          main.evaluate('s => s.scrollHeight === s.clientHeight'))
+    page.go_back(wait_until='commit')
+    row.wait_for()
+    page.wait_for_function("!document.querySelector('[data-route-transit]')")
+    restored = main.evaluate('s => s.scrollTop')
+    check(tier, 'cold thread Back restores the pressed list offset',
+          offset > 0 and abs(restored - offset) <= 1, [offset, restored])
+
+
+def check_reply_restore(page, base, tier, check):
+    """Return to a short cached post with a saved offset deep in an uncached reply list."""
+    replies = {'total': 12, 'total_pages': 1, 'comments': [
+        {'id': i + 1, 'post_id': 7, 'user_id': 1, 'content': f'Reply {i + 1}', 'created_at': STAMP,
+         'author': {**ADMIN_USER, 'equipped_badges': []}} for i in range(12)
+    ]}
+
+    def comments(url):
+        return unwrap(url, base).path == '/api/v1/forum/posts/7/comments'
+
+    page.route(comments, lambda route: route.fulfill(json=replies))
+    page.goto(base + '/forum/7', wait_until='networkidle')
+    main = page.locator('main.app-scroller')
+    main.locator('#reply-12').wait_for()
+    main.evaluate('s => s.scrollTop = 470')
+    page.locator('header a[href="/"]').first.click()
+    page.wait_for_url(base + '/')
+
+    # Changing session drops the viewer-specific read but keeps the public preview.
+    page.evaluate("""() => {
+      localStorage.removeItem('user_info');
+      window.dispatchEvent(new Event('user_info_updated'));
+    }""")
+    page.wait_for_function("""() => !document.querySelector('[data-route-transit]')
+      && document.querySelector('main [data-masonry-id]')""")
+    pending = []
+    page.route(comments, lambda route: pending.append(route))
+    page.go_back(wait_until='commit')
+    main.get_by_text('正在加载回复…', exact=True).wait_for()
+    top = main.evaluate('s => s.scrollTop')
+    check(tier, 'restoration does not scroll into the temporary footer while replies load',
+          top == 0, top)
+    pending.pop().fulfill(json=replies)
+    main.locator('#reply-12').wait_for()
+    restored = main.evaluate('s => s.scrollTop')
+    check(tier, 'reply list restores the saved reading position', abs(restored - 470) <= 1, restored)
+
+
 def check_page_end(page, base, tier, check):
     """Scroll during a real, delayed tab read, then navigate through the same live footer."""
     pending = []
@@ -801,6 +905,9 @@ def main():
 
             if speed == 'default':
                 check_page_end(page, base, tier, check)
+                check_cold_thread_end(page, base, proxy, tier, check)
+            if tier == 'standard/default':
+                check_reply_restore(page, base, tier, check)
             check(tier, 'no page errors during touch and route checks', not errors, errors[:3])
         finally:
             context.close()

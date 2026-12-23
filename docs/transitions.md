@@ -110,7 +110,11 @@ Clip the run vertically with `overflow-y: clip`, leaving horizontal movement to 
 
 `pageEndMotion.ts` follows the visible edge immediately. Use the `layout` spring in the owning category (`tabs` or `page`) for standard motion. Start and end at the viewport edge for out-of-view positions. A new destination interrupts from the painted position; loading more content below the fold must not replay the exit. Equal positions, reduced motion and off require no travel. The route snapshot window and its contents counter-translate on the same clock, so old content cannot paint across the edge. The image overlay remains a full-window exit.
 
-`pageLoadingHold.ts` and scroll restoration share the pending markers `data-page-loading` and `data-route-fallback`. Ignore concealed panes and a destination that is only primed. Only a refresh of the same list can reserve its last measured height. Release that reservation on resolution, replacement or resize, not on wheel or touch. Avoid page-wide `:has()` selectors.
+`pageLoadingHold.ts` and scroll restoration share the pending markers `data-page-loading` and `data-route-fallback`. Ignore concealed panes and a destination that is only primed. Avoid page-wide `:has()` selectors.
+
+- On a route change, give pending content a minimum height up to the outgoing painted footer edge, capped at the scroller viewport. A short fallback must not crop the held snapshot or inherit a long list’s scroll range. Keep this floor across successive loading states.
+- Only a refresh of the same list can reserve its full measured height.
+- Release the floor when content settles or the route or tab changes, not on wheel or touch. On resize, refit a full viewport floor and release fixed measurements.
 
 ## Admin panes and inline editors
 

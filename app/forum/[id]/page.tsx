@@ -68,10 +68,15 @@ const MEDIA_HOLD_MARGIN_MS = 60;
  *  while the full thread arrives (up to `CONTAINER_HOLD_MS`), allowing cold opens to morph straight
  *  from the pressed row into the finished post card without flashing a loading spinner. */
 function ThreadLoading() {
+  // Match the centred route fallback even when the back button appears in the chrome.
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col page-back-room">
-      <PageLoadingIndicator size="page" indicatorSize="lg" holdFooter data-route-fallback="" label="正在加载帖子…" />
-    </div>
+    <PageLoadingIndicator
+      size="page"
+      holdFooter
+      data-route-fallback=""
+      label="正在加载帖子…"
+      className="mx-auto max-w-4xl flex-1"
+    />
   );
 }
 
@@ -791,9 +796,8 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
           </div>
         </Card>
 
-        {/* Below the post, nothing waits in a placeholder of a guessed height: the replies come
-            with the post, and the composer with the replies, so what lands never pushes down
-            something already on screen (the footer is held meanwhile). */}
+        {/* A complete preview may precede the replies. Mount the composer with their result
+            so it never jumps down when the first page lands. */}
         <ThreadComments
           headingId={repliesHeadingId}
           comments={data?.comments}
@@ -807,7 +811,6 @@ function ForumThreadContent({ params }: { params: Promise<{ id: string }> }) {
           deletingId={deletingReply}
           onReply={onReply}
           onDelete={deleteReply}
-          expected={post.reply_count}
           targetReplyId={targetReplyId}
           targetReplyRef={targetReplyRef}
         />
