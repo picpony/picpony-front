@@ -28,7 +28,7 @@ type HeroFrameCapture = {
   sourceHeight: number;
   width: number;
   height: number;
-  /** `<= 1`. 1 means a 1:1 blit, which needs no resampling filter at all. */
+  /** Frame budget scale, not necessarily the ratio to the decoded bitmap. */
   scale: number;
 };
 
@@ -61,6 +61,15 @@ function getHeroFrameCapture(media: VisualMedia, originalWidth?: number): HeroFr
     height: Math.max(1, Math.round(sourceHeight * scale)),
     scale,
   };
+}
+
+function drawFrame(context: CanvasRenderingContext2D, media: VisualMedia, capture: HeroFrameCapture) {
+  // A srcset height inferred from integer natural dimensions can be off by a row even at
+  // scale 1. Nearest-neighbour sampling then skips or repeats that entire row in the middle.
+  const downscale = capture.scale < 1;
+  context.imageSmoothingEnabled = downscale || (media instanceof HTMLImageElement && !!media.srcset);
+  context.imageSmoothingQuality = downscale ? 'medium' : 'low';
+  context.drawImage(media, 0, 0, capture.width, capture.height);
 }
 
 function getHeroFrameCacheKey(capture: HeroFrameCapture) {
@@ -256,15 +265,8 @@ export function captureHeroFrame(media: VisualMedia | null, originalWidth?: numb
   frame.height = capture.height;
   const context = frame.getContext('2d');
   if (!context) return null;
-  /* Quality follows the scale rather than being `high` unconditionally: this `drawImage`
-     is the biggest single item in the press handler. At `scale === 1` it is a 1:1 blit —
-     a resampling filter has nothing to resample and `high`'s multi-pass filter is pure
-     cost — and `medium` covers the genuine downscales: a bitmap that exists for one leg
-     behind a growing mask, not the picture the user is going to look at. */
-  context.imageSmoothingEnabled = capture.scale < 1;
-  context.imageSmoothingQuality = 'medium';
   try {
-    context.drawImage(media, 0, 0, frame.width, frame.height);
+    drawFrame(context, media, capture);
   } catch {
     frame.width = 0;
     frame.height = 0;
@@ -308,10 +310,8 @@ export function repaintHeroFrame(canvas: HTMLCanvasElement, media: VisualMedia):
     if (!context) return false;
     canvas.width = capture.width;
     canvas.height = capture.height;
-    context.imageSmoothingEnabled = capture.scale < 1;
-    context.imageSmoothingQuality = 'medium';
     try {
-      context.drawImage(media, 0, 0, canvas.width, canvas.height);
+      drawFrame(context, media, capture);
     } catch {
       return false;
     }
@@ -323,10 +323,8 @@ export function repaintHeroFrame(canvas: HTMLCanvasElement, media: VisualMedia):
     try {
       const scratchContext = scratch.getContext('2d');
       if (!scratchContext) return false;
-      scratchContext.imageSmoothingEnabled = capture.scale < 1;
-      scratchContext.imageSmoothingQuality = 'medium';
       try {
-        scratchContext.drawImage(media, 0, 0, scratch.width, scratch.height);
+        drawFrame(scratchContext, media, capture);
       } catch {
         return false;
       }

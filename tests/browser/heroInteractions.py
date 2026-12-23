@@ -1270,6 +1270,48 @@ def tall_landing(page, label):
         tab.close()
 
 
+def preview_rows(page, label):
+    """The pressed card can lose one row to density rounding. No final image is involved."""
+    tab = page.context.new_page()
+    try:
+        tab.set_default_timeout(5000)
+        tab.goto(BASE + '/user/1', wait_until='networkidle')
+        card = tab.locator('[data-tab-pane-active] ' + THUMB + '[data-image-hero-id="3000"]')
+        card.scroll_into_view_if_needed()
+        tab.wait_for_timeout(350)  # A press during active scrolling does not arm a flight.
+        # The same 384w candidate as a production card. At 258 CSS px Chromium reports
+        # 258 x 193; reversing the density gives 287 rows for a 288-row bitmap.
+        natural = card.locator('img').evaluate("""async img => {
+          const source = document.createElement('canvas');
+          source.width = 384; source.height = 288;
+          const ctx = source.getContext('2d');
+          for (let y = 0; y < 16; y++) {
+            ctx.fillStyle = `rgb(${16*y},0,0)`;
+            ctx.fillRect(0, 136+y, source.width, 1);
+          }
+          img.sizes = '258px';
+          img.srcset = `${source.toDataURL()} 384w`;
+          await img.decode();
+          return [img.naturalWidth, img.naturalHeight];
+        }""")
+        card.hover()
+        tab.mouse.down()
+        try:
+            # Read the prepared canvas before the opening upgrade can replace the card pixels.
+            rows = tab.locator('.image-hero-flyer-image').evaluate("""canvas => {
+              const ctx = canvas.getContext('2d');
+              const y = Math.floor(canvas.height / 2) - 3;
+              return Array.from(ctx.getImageData(1, y, 1, 7).data).filter((_, i) => i % 4 === 0);
+            }""")
+        finally:
+            tab.mouse.up()
+        steps = [b - a for a, b in zip(rows, rows[1:])]
+        assert all(12 <= step <= 20 for step in steps), (natural, rows, steps)
+        return {'natural': natural, 'rowSteps': steps}
+    finally:
+        tab.close()
+
+
 def reload_collapse(page, label):
     """After a reload with the viewer open, the page's 返回 collapses the surviving ladder (R10-003)."""
     open_image(page)
@@ -3059,6 +3101,7 @@ def run(browser, name, width, only=None):
         if width >= 500:
             cases += [('wheel-before', lambda label: wheel_return(page,label,0,True)),
                       ('stale-wheel-takeover', lambda label: stale_wheel_takeover(page,label)),
+                      ('preview-rows', lambda label: preview_rows(page,label)),
                       ('split-layout', lambda label: split_layout(page,label)),
                       ('opening-native-wheel', lambda label: opening_native_wheel(page,cdp,fixtures,label)),
                       ('opening-native-wheel-close', lambda label: opening_native_wheel(page,cdp,fixtures,label,True))]

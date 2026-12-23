@@ -145,6 +145,8 @@ Viewer stepping, orphan ladders and close-to-sequence focus belong to [Transitio
 
 Render Hero flyers on `<canvas>` rather than an `<img>` layer so high-DPR flights stay on one un-tiled texture without mid-flight tile rasterization.
 
+Keep smoothing enabled for `srcset` captures even when the frame budget does not require downscaling. Reversing density correction on rounded dimensions can miss the decoded height by a pixel. Nearest-neighbour sampling would skip or repeat a row across the centre of the flyer.
+
 Capture decoded pixels via `getMediaPixelSize`, not density-corrected `naturalWidth`, and repaint in flight from `warmDetailFinal` (`watchDetailFinalProbe`) or the routed final `<img>`. `heroFrameCache` aliases non-volatile thumbnail and final keys to one `FrameAsset` within `HERO_FRAME_CACHE_LIMIT` and `HERO_FRAME_CACHE_MAX_PIXELS` (dropping aliases on context loss or volatile upgrade); `warmImageHeroFrame` and `warmHeroDetailFinalFrame` keep textures warm while idle.
 
 Do not warm a sharper opening source; neighbour warming is for steps. Production and development use different image delivery. Detailed rules and probes are in [Scrolling / Flight sharpness](scrolling.md#flight-sharpness).
@@ -164,6 +166,7 @@ Useful scenarios:
 - Rapid reopen/reversal, pull-follow, pull-retreat, pull-frame and pull-loading.
 - `detail-content`, `detail-content-reduced` and `detail-content-off` hold the record through handoff, verify fixed controls and the regular tag heading, then fill optional sections and multiple tag rows. Assert retained nodes, stationary media/actions and the correct layout interpolation for each tier. `detail-content-empty` verifies that absent optional sections never appear.
 - `landing-content-resize` repeatedly changes content below the media during flight. The final flyer must still match the resting media box within half a pixel.
+- `preview-rows` checks the centre rows of a prepared desktop flyer before any final image can replace the card bitmap.
 - `tall-landing` checks a synthetic 17:40 still on mobile and desktop. Match both the outer card rectangle and the top of the canvas to within 0.5 CSS px.
 - `repeat-open` covers prepared and unprepared launches of the same card; `return-surface` samples surface opacity, stationary content and header geometry through the return. `pull-reopen` verifies the resting landing slot after reversing a dismissal.
 - `return-scroll-surface`, `return-scroll-fallback` and `return-scroll-reopen` keep a return unfinished while scrolling. The window and flyer must move together, content must stay stationary, and reopening must preserve the scrolled pose with or without `ScrollTimeline`.
