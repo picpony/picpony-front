@@ -1,88 +1,63 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="240" viewBox="0 0 1200 240" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="160" viewBox="0 0 1200 160" lang="zh-CN" role="img" aria-labelledby="t d">
 <title id="t">PicPony — 每一张图，都值得被好好看见</title>
-<desc id="d">PicPony 页脚：柔和流动的樱粉与淡紫丝绸渐变底色、居中彩色光圈画笔 o 品牌徽标、结语与品牌署名。</desc>
+<desc id="d">左侧为 PicPony 光圈画笔徽标和小马图库署名，右侧为结语：每一张图，都值得被好好看见。</desc>
 <style>
-  .silk-a {
-    animation: silk-flow-a 16.8s linear infinite;
+  /* Crossfade offset folds instead of translating oversized surfaces behind the text. */
+  @keyframes silk-flow {
+    0%, 66.667%, 100% { opacity: 0; }
+    33.333% { opacity: 1; }
   }
-  .silk-b {
-    animation: silk-flow-b 16.8s linear infinite;
+  @media (prefers-reduced-motion: no-preference) {
+    .fold { animation: silk-flow 24s ease-in-out infinite; }
+    .fold-next { animation-delay: -16s; }
   }
-  @keyframes silk-flow-a {
-    from { transform: translateX(0px); }
-    to { transform: translateX(-1600px); }
-  }
-  @keyframes silk-flow-b {
-    from { transform: translateX(-1600px); }
-    to { transform: translateX(0px); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .silk-a, .silk-b {
-      animation: none !important;
-      transform: none !important;
-    }
+  @media (max-width: 600px) {
+    #brand { font-size: 28px; transform: translateY(2px); }
+    #headline { font-size: 38px; transform: translate(4px, 2px); }
   }
 </style>
 <defs>
-  <linearGradient id="silk-grad-a" x1="0" y1="0" x2="1" y2="0">
+  <linearGradient id="silk" gradientUnits="userSpaceOnUse" x1="-200" x2="1400" spreadMethod="repeat" gradientTransform="rotate(-18 600 80)">
     <stop offset="0" stop-color="#FDE0E8"/>
-    <stop offset="0.0625" stop-color="#FFF7F9"/>
-    <stop offset="0.125" stop-color="#E6ECFE"/>
-    <stop offset="0.1875" stop-color="#FFF6F8"/>
-    <stop offset="0.25" stop-color="#FDE0E8"/>
-    <stop offset="0.3125" stop-color="#FFF7F9"/>
-    <stop offset="0.375" stop-color="#E6ECFE"/>
-    <stop offset="0.4375" stop-color="#FFF6F8"/>
-    <stop offset="0.5" stop-color="#FDE0E8"/>
-    <stop offset="0.5625" stop-color="#FFF7F9"/>
-    <stop offset="0.625" stop-color="#E6ECFE"/>
-    <stop offset="0.6875" stop-color="#FFF6F8"/>
-    <stop offset="0.75" stop-color="#FDE0E8"/>
-    <stop offset="0.8125" stop-color="#FFF7F9"/>
-    <stop offset="0.875" stop-color="#E6ECFE"/>
-    <stop offset="0.9375" stop-color="#FFF6F8"/>
+    <stop offset=".25" stop-color="#FFF7F9"/>
+    <stop offset=".5" stop-color="#E6ECFE"/>
+    <stop offset=".75" stop-color="#FFF6F8"/>
     <stop offset="1" stop-color="#FDE0E8"/>
   </linearGradient>
-  <linearGradient id="silk-grad-b" x1="0" y1="0" x2="1" y2="0">
+  <linearGradient id="fold-left" href="#silk" gradientTransform="rotate(-18 600 80) translate(-533.333 0)"/>
+  <linearGradient id="fold-right" href="#silk" gradientTransform="rotate(-18 600 80) translate(533.333 0)"/>
+  <linearGradient id="sheen" gradientUnits="userSpaceOnUse" x1="-200" x2="1400" spreadMethod="repeat" gradientTransform="rotate(24 600 80)">
     <stop offset="0" stop-color="#FDCAD3" stop-opacity="0.36"/>
-    <stop offset="0.0625" stop-color="#FFFCFD" stop-opacity="0.16"/>
-    <stop offset="0.125" stop-color="#DCE1FD" stop-opacity="0.44"/>
-    <stop offset="0.1875" stop-color="#F5E2FA" stop-opacity="0.26"/>
-    <stop offset="0.25" stop-color="#FDCAD3" stop-opacity="0.36"/>
-    <stop offset="0.3125" stop-color="#FFFCFD" stop-opacity="0.16"/>
-    <stop offset="0.375" stop-color="#DCE1FD" stop-opacity="0.44"/>
-    <stop offset="0.4375" stop-color="#F5E2FA" stop-opacity="0.26"/>
-    <stop offset="0.5" stop-color="#FDCAD3" stop-opacity="0.36"/>
-    <stop offset="0.5625" stop-color="#FFFCFD" stop-opacity="0.16"/>
-    <stop offset="0.625" stop-color="#DCE1FD" stop-opacity="0.44"/>
-    <stop offset="0.6875" stop-color="#F5E2FA" stop-opacity="0.26"/>
-    <stop offset="0.75" stop-color="#FDCAD3" stop-opacity="0.36"/>
-    <stop offset="0.8125" stop-color="#FFFCFD" stop-opacity="0.16"/>
-    <stop offset="0.875" stop-color="#DCE1FD" stop-opacity="0.44"/>
-    <stop offset="0.9375" stop-color="#F5E2FA" stop-opacity="0.26"/>
+    <stop offset=".25" stop-color="#FFFCFD" stop-opacity="0.16"/>
+    <stop offset=".5" stop-color="#DCE1FD" stop-opacity="0.44"/>
+    <stop offset=".75" stop-color="#F5E2FA" stop-opacity="0.26"/>
     <stop offset="1" stop-color="#FDCAD3" stop-opacity="0.36"/>
   </linearGradient>
-  <radialGradient id="pearl" cx="50%" cy="50%" r="54%">
-    <stop offset="0" stop-color="#FFFCFD" stop-opacity="0.58"/>
-    <stop offset="0.6" stop-color="#FFFAFC" stop-opacity="0.22"/>
+  <radialGradient id="pearl" cx="50%" cy="50%" r="60%">
+    <stop offset="0" stop-color="#FFFCFD" stop-opacity=".94"/>
+    <stop offset="0.6" stop-color="#FFFAFC" stop-opacity=".52"/>
     <stop offset="1" stop-color="#FFFAFC" stop-opacity="0"/>
   </radialGradient>
-  <clipPath id="card"><rect width="1200" height="240" rx="28"/></clipPath>
+  <radialGradient id="blush">
+    <stop offset="0" stop-color="#F6C6D7" stop-opacity=".5"/>
+    <stop offset="1" stop-color="#F6C6D7" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="mist">
+    <stop offset="0" stop-color="#C8D4F7" stop-opacity=".55"/>
+    <stop offset="1" stop-color="#C8D4F7" stop-opacity="0"/>
+  </radialGradient>
+  <clipPath id="card"><rect width="1200" height="160" rx="28"/></clipPath>
 </defs>
 <g clip-path="url(#card)">
-  <g transform="translate(600, 120) rotate(-18)">
-    <g class="silk-a">
-      <rect x="-1600" y="-900" width="6400" height="1800" fill="url(#silk-grad-a)"/>
-    </g>
-  </g>
-  <g transform="translate(600, 120) rotate(24)">
-    <g class="silk-b">
-      <rect x="-1600" y="-900" width="6400" height="1800" fill="url(#silk-grad-b)"/>
-    </g>
-  </g>
-  <rect width="1200" height="240" fill="url(#pearl)"/>
+  <rect width="1200" height="160" fill="url(#silk)"/>
+  <rect class="fold" width="1200" height="160" fill="url(#fold-left)" opacity="0"/>
+  <rect class="fold fold-next" width="1200" height="160" fill="url(#fold-right)" opacity="0"/>
+  <rect width="1200" height="160" fill="url(#sheen)"/>
+  <ellipse cx="28" cy="192" rx="728" ry="150" fill="url(#blush)"/>
+  <ellipse cx="1140" cy="-16" rx="704" ry="157" fill="url(#mist)"/>
+  <rect width="1200" height="160" fill="url(#pearl)"/>
 </g>
-<svg id="o-emblem" x="549.5" y="39.5" width="87.2" height="65.0" viewBox="281.866 68.776 103.238 76.915" overflow="visible">
+<svg id="o-emblem" x="52" y="47" width="90" height="67" viewBox="281.866 68.776 103.238 76.915" overflow="visible">
   <g>
     <g transform="translate(330.711 90.397)"><path fill="#8F5E9D" d="M1.245,16.845 C2.055,10.975 2.865,5.095 3.665,-0.775 C7.315,-7.215 10.975,-13.665 14.625,-20.105 C11.885,-20.195 4.525,-20.075 -2.995,-15.315 C-10.215,-10.745 -13.475,-4.495 -14.625,-1.985 C-11.025,4.515 -7.435,11.015 -3.835,17.505 C-2.665,18.405 -1.505,19.295 -0.335,20.195 C0.325,19.755 1.025,19.295 1.755,18.805 C1.575,18.155 1.405,17.495 1.225,16.845 C1.225,16.845 1.245,16.845 1.245,16.845z"/></g>
     <g transform="translate(340.376 122.107)"><path fill="#DB849A" d="M-7.55,2.195 C-7.55,2.195 -2.14,2.535 -2.14,2.535 C1.09,1.325 4.32,0.115 7.55,-1.095 C5.57,-1.355 3.59,-1.605 1.6,-1.865 C1.29,-2.085 0.98,-2.315 0.67,-2.535 C0.56,-2.465 0.44,-2.405 0.33,-2.335 C-3.04,-0.365 -5.35,0.975 -7.55,2.205 C-7.55,2.205 -7.55,2.195 -7.55,2.195z"/></g>
@@ -98,9 +73,10 @@
     <g transform="translate(340.211 111.637)"><path fill="#A56D57" d="M16.815,-13.525 C16.525,-13.775 15.545,-14.615 15.255,-14.855 C12.765,-13.505 10.605,-12.375 8.475,-11.125 C2.095,-7.405 -2.935,-4.215 -5.155,-2.795 C-11.825,1.485 -15.935,4.405 -16.925,5.125 C-17.905,5.835 -18.765,6.455 -19.495,6.995 C-18.305,7.935 -17.185,9.075 -16.245,10.475 C-15.355,11.815 -14.685,13.295 -14.225,14.855 C-13.415,14.445 -12.565,14.015 -11.695,13.555 C-8.585,11.935 -6.415,10.665 -2.075,8.135 C0.645,6.545 3.705,4.765 7.515,2.385 C11.115,0.135 13.685,-1.585 17.605,-4.225 C17.955,-4.455 18.615,-4.905 19.495,-5.495 C19.495,-5.495 16.815,-13.525 16.815,-13.525z"/></g>
   </g>
 </svg>
-<g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Inter, 'Noto Sans CJK SC', sans-serif" text-anchor="middle">
-  <text id="headline" x="608.0" y="156.0" font-size="28" font-weight="700" letter-spacing="1.2" fill="#2A1519">每一张图，都值得被好好看见。</text>
-  <text id="brand" x="601.5" y="195.5" font-size="13" font-weight="700" letter-spacing="3.8" fill="#A93D5C">PICPONY · 小马图库</text>
+<g text-rendering="geometricPrecision" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Inter, 'Noto Sans CJK SC', sans-serif">
+  <text id="brand" x="162" y="87.5" font-size="22" font-weight="700" letter-spacing="3.5" fill="#953953">PICPONY · 小马图库</text>
+  <!-- Let the final full stop hang into the margin to align the visible edge. -->
+  <text id="headline" x="1165" y="91" text-anchor="end" font-size="32" font-weight="700" letter-spacing="1" fill="#2A1519">每一张图，<tspan dx="-.2em">都值得被好好看见。</tspan></text>
 </g>
-<rect x="0.5" y="0.5" width="1199" height="239" rx="27.5" fill="none" stroke="#F1DADF"/>
+<rect x=".5" y=".5" width="1199" height="159" rx="27.5" fill="none" stroke="#EBDFE5"/>
 </svg>
