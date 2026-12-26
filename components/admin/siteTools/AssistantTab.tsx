@@ -12,7 +12,7 @@ import EmptyState from '@/components/EmptyState';
 import Modal from '@/components/Modal';
 import PresenceList from '@/components/PresenceList';
 import IconButton from '@/components/IconButton';
-import { Field, Input } from '@/components/Input';
+import { Input } from '@/components/Input';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
 import SectionHeading from '@/components/SectionHeading';
 import Select from '@/components/Select';
@@ -27,6 +27,7 @@ import { ICON } from '@/lib/icons';
 import {
   coerceThinkingForProvider,
   compactionStatusSummary,
+  duplicateModelNames,
   fieldsPayload,
   GATEWAY,
   harnessFieldsFor,
@@ -430,6 +431,7 @@ function ModelEditor({
 }) {
   const formId = useId();
   const { provider, model, catalogId } = target;
+  const duplicateName = model && duplicateModelNames(config.models).get(model.id);
   const [initial] = useState(() => {
     const base = modelValues(model ?? null, provider.id, provider.provider_type);
     return catalogId ? { ...base, model: catalogId, name: catalogId.slice(0, 80) } : base;
@@ -505,9 +507,10 @@ function ModelEditor({
       if (config.harness.compactionModelId === model.id) notes.push('该模型当前用于上下文压缩，修改后将无法压缩。');
       if (config.harness.autoTagModelId === model.id) notes.push('该模型当前用于自动打标，修改后将无法自动打标。');
     }
+    const name = duplicateName && model?.name === draft.name ? duplicateName : draft.name;
     confirmThen(
       '确认保存模型配置',
-      `确定要保存模型配置「${draft.name}」吗？${notes.join('')}`,
+      `确定要保存模型配置「${name}」吗？${notes.join('')}`,
       () =>
         void save.run(
           () => api.saveAssistantModel(token, config.revision, draft, model?.id),
@@ -572,7 +575,11 @@ function ModelEditor({
         </>
       }
     >
-      <AdminForm id={formId} aria-label={model ? `编辑模型配置 ${model.name}` : '添加模型配置'} onSubmit={submit}>
+      <AdminForm
+        id={formId}
+        aria-label={model ? `编辑模型配置 ${duplicateName ?? model.name}` : '添加模型配置'}
+        onSubmit={submit}
+      >
         {dialog.stale && <AdminNote tone="warning">配置已更新，请关闭表单后重新编辑。</AdminNote>}
         {selectedProvider && !parentReady && (
           <AdminNote tone="warning">
@@ -593,15 +600,15 @@ function ModelEditor({
             helper="后台显示的名称，如「主力对话」"
             error={errors.name}
           />
-          <Field helper="切换后同步模型目录与思考等级" error={errors.provider_id}>
-            <Select
-              label="所属供应商"
-              value={selectedProviderId}
-              options={providerOptions}
-              onChange={(nextId) => change({ provider_id: nextId })}
-              disabled={busy}
-            />
-          </Field>
+          <Select
+            helper="切换后同步模型目录与思考等级"
+            error={errors.provider_id}
+            label="所属供应商"
+            value={selectedProviderId}
+            options={providerOptions}
+            onChange={(nextId) => change({ provider_id: nextId })}
+            disabled={busy}
+          />
         </FormGrid>
         <ModelCatalogField
           value={String(values.model ?? '')}
@@ -618,15 +625,15 @@ function ModelEditor({
           readOnly={busy}
         />
         <FormGrid from="xs" className="@xl/form:grid-cols-3">
-          <Field className="@xs/form:col-span-2 @xl/form:col-span-1" error={errors.thinking}>
-            <Select
-              label="思考等级"
-              value={String(values.thinking ?? '')}
-              options={thinkingOptions}
-              onChange={(nextThinking) => change({ thinking: nextThinking })}
-              disabled={busy}
-            />
-          </Field>
+          <Select
+            className="@xs/form:col-span-2 @xl/form:col-span-1"
+            error={errors.thinking}
+            label="思考等级"
+            value={String(values.thinking ?? '')}
+            options={thinkingOptions}
+            onChange={(nextThinking) => change({ thinking: nextThinking })}
+            disabled={busy}
+          />
           <Input
             label="最大输出长度（K）"
             value={String(values.max_tokens_k ?? '')}
@@ -666,7 +673,7 @@ function ModelEditor({
                 onClick={() =>
                   confirmThen(
                     '确认连通测速',
-                    `确定要向「${model.name}」（${model.model}）发送一次测试请求吗？测试可能消耗服务额度。`,
+                    `确定要向「${duplicateName ?? model.name}」（${model.model}）发送一次测试请求吗？测试可能消耗服务额度。`,
                     runBenchmark,
                     { tone: 'filled' },
                   )
@@ -715,6 +722,7 @@ function ProvidersSection({ token, config }: { token: string; config: Config }) 
   const benchmark = useAdminMutation(token);
   const benchmarkAbortRef = useRef<AbortController | null>(null);
   const modelLimit = config.models.length >= api.MODEL_LIMIT;
+  const names = duplicateModelNames(config.models);
   const locked = remove.busy || discover.busy || benchmark.busy;
 
   useEffect(
@@ -774,11 +782,11 @@ function ProvidersSection({ token, config }: { token: string; config: Config }) 
     if (boundCount > 0) {
       const preview = bound
         .slice(0, 3)
-        .map((m) => m.name)
+        .map((m) => names.get(m.id) ?? m.name)
         .join('、');
-      const names = preview ? `（${preview}${bound.length > 3 ? ' 等' : ''}）` : '';
+      const previewText = preview ? `（${preview}${bound.length > 3 ? ' 等' : ''}）` : '';
       showToast(
-        `供应商「${p.name}」仍关联 ${boundCount} 个模型配置${names}，请先删除或改绑模型后再删除供应商`,
+        `供应商「${p.name}」仍关联 ${boundCount} 个模型配置${previewText}，请先删除或改绑模型后再删除供应商`,
         'warning',
       );
       return;
@@ -808,9 +816,10 @@ function ProvidersSection({ token, config }: { token: string; config: Config }) 
 
   const benchmarkRow = (m: api.AssistantModel) => {
     if (locked) return;
+    const name = names.get(m.id) ?? m.name;
     confirmThen(
       '确认连通测速',
-      `确定要向「${m.name}」（${m.model}）发送一次测试请求吗？测试可能消耗服务额度。`,
+      `确定要向「${name}」（${m.model}）发送一次测试请求吗？测试可能消耗服务额度。`,
       () => {
         benchmarkAbortRef.current?.abort();
         const abortController = new AbortController();
@@ -819,7 +828,7 @@ function ProvidersSection({ token, config }: { token: string; config: Config }) 
           () => api.benchmarkAssistantModel(token, m.id, config.revision, undefined, abortController.signal),
           (d) =>
             showToast(
-              d.ok ? `${m.name} 连接正常，耗时 ${d.result.latency_ms} 毫秒` : `测试 ${m.name} 失败：${d.failure}`,
+              d.ok ? `${name} 连接正常，耗时 ${d.result.latency_ms} 毫秒` : `测试 ${name} 失败：${d.failure}`,
               d.ok ? 'success' : 'error',
             ),
           '模型连通测速失败',
@@ -855,7 +864,7 @@ function ProvidersSection({ token, config }: { token: string; config: Config }) 
     }
     confirmThen(
       '确认删除模型配置',
-      `确定要删除模型配置「${m.name}」（${m.model}）吗？此操作无法恢复。${warnings.join('')}`,
+      `确定要删除模型配置「${names.get(m.id) ?? m.name}」（${m.model}）吗？此操作无法恢复。${warnings.join('')}`,
       () =>
         void remove.run(
           () => api.removeAssistantModel(token, config.revision, m.id),
@@ -985,6 +994,7 @@ function ProvidersSection({ token, config }: { token: string; config: Config }) 
                     <ModelRows
                       provider={p}
                       models={models}
+                      names={names}
                       harness={config.harness}
                       locked={locked}
                       removing={remove.pendingKeys}
@@ -1023,6 +1033,7 @@ function ProvidersSection({ token, config }: { token: string; config: Config }) 
 function ModelRows({
   provider,
   models,
+  names,
   harness,
   locked,
   removing,
@@ -1033,6 +1044,7 @@ function ModelRows({
 }: {
   provider: api.Provider;
   models: api.AssistantModel[];
+  names: ReadonlyMap<string, string>;
   harness: api.AssistantHarnessConfig;
   locked: boolean;
   removing: ReadonlySet<string | number>;
@@ -1053,6 +1065,7 @@ function ModelRows({
         {(entries, ref) => (
           <ul ref={ref} aria-label={`${provider.name} 的模型`} className="relative divide-y divide-outline-variant">
             {entries.map(({ item: m, key, leaving }) => {
+              const name = names.get(m.id) ?? m.name;
               const badge = modelStatusBadge(m.status);
               const roles = [
                 m.is_primary ? '对话主模型' : m.chat_enabled ? `备选 ${m.fallback_rank}` : '',
@@ -1070,7 +1083,7 @@ function ModelRows({
                 >
                   <div className="min-w-0 flex-1 basis-52 wrap-anywhere">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="text-title-s text-on-surface">{m.name}</span>
+                      <span className="text-title-s text-on-surface">{name}</span>
                       {m.ready ? (
                         <span className="sr-only">已就绪</span>
                       ) : (
@@ -1089,7 +1102,7 @@ function ModelRows({
                     <IconButton
                       size="sm"
                       icon={<MdSpeed />}
-                      aria-label={`测速模型 ${m.name}`}
+                      aria-label={`测速模型 ${name}`}
                       loading={benchmarking.has(m.id)}
                       disabled={locked || m.status === 'key_missing' || m.status === 'key_unavailable'}
                       onClick={() => onBenchmark(m)}
@@ -1097,7 +1110,7 @@ function ModelRows({
                     <IconButton
                       size="sm"
                       icon={<MdEdit />}
-                      aria-label={`编辑模型 ${m.name}`}
+                      aria-label={`编辑模型 ${name}`}
                       disabled={locked}
                       onClick={() => onEdit(m)}
                     />
@@ -1105,7 +1118,7 @@ function ModelRows({
                       size="sm"
                       icon={<MdDeleteOutline />}
                       variant="danger-quiet"
-                      aria-label={`删除模型 ${m.name}`}
+                      aria-label={`删除模型 ${name}`}
                       loading={removing.has(m.id)}
                       disabled={locked}
                       onClick={() => onDelete(m, list.current)}
@@ -1375,10 +1388,11 @@ function AssistantTab({ token }: AdminPanelProps) {
 
   const config = assistant.data;
   const harness = config?.harness ?? null;
+  const names = duplicateModelNames(config?.models ?? []);
   const compactionSummary = harness
     ? compactionStatusSummary(
         harness.compactionStatus,
-        harness.compactionModelName,
+        names.get(harness.compactionModelId ?? '') ?? harness.compactionModelName,
         harness.compactionModel,
         harness.compactionProviderName,
       )
@@ -1465,11 +1479,12 @@ function AssistantTab({ token }: AdminPanelProps) {
                 assistantQuery.invalidate(token);
                 assistantRuntime.invalidate({ token });
               }}
-              confirmation={(v) =>
-                v.compaction_model_id
-                  ? '确定要保存全局提示词与对话策略吗？全局角色提示词将应用于所有对话模型，达到轮数或 Token 数上限时将仅使用所选压缩模型执行上下文压缩。'
-                  : '确定要保存全局提示词与对话策略吗？当前未指定压缩模型，上下文压缩将处于关闭状态。'
-              }
+              confirmation={(v) => {
+                if (!v.compaction_model_id)
+                  return '确定要保存全局提示词与对话策略吗？当前未指定压缩模型，上下文压缩将处于关闭状态。';
+                const name = names.get(String(v.compaction_model_id));
+                return `确定要保存全局提示词与对话策略吗？全局角色提示词将应用于所有对话模型，达到轮数或 Token 数上限时将仅使用${name ? `压缩模型「${name}」` : '所选压缩模型'}执行上下文压缩。`;
+              }}
             >
               <AdminNote>
                 {`全局角色提示词统一应用于所有对话模型。达到最大轮数或最大 Token 数任一上限时即触发上下文压缩，且仅使用所选压缩模型（失败仅重试，不回退到其他模型，也不会静默截断）。单次最大工具轮数同时决定跨确认累计上限（当前 ${harness.maxCumulativeRounds} 轮）。`}

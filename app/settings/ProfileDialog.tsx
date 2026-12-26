@@ -136,7 +136,7 @@ export default function ProfileDialog({
         </>
       }
     >
-      <form id="profile-form" onSubmit={submit} noValidate className="space-y-4">
+      <form id="profile-form" onSubmit={submit} noValidate className="@container space-y-4">
         <Textarea
           {...form.field('bio')}
           label="个人简介"
@@ -153,13 +153,22 @@ export default function ProfileDialog({
           placeholder="介绍一下你自己…"
           readOnly={busy}
         />
-        <Select
-          label="性别"
-          value={draft.gender}
-          onChange={(value) => set('gender', value)}
-          options={optionsWith(GENDER_OPTIONS, draft.gender)}
-          disabled={busy}
-        />
+        <div className="grid grid-cols-1 gap-4 @sm:grid-cols-2">
+          <Select
+            label="性别"
+            value={draft.gender}
+            onChange={(value) => set('gender', value)}
+            options={optionsWith(GENDER_OPTIONS, draft.gender)}
+            disabled={busy}
+          />
+          <Select
+            label="种族"
+            value={draft.race}
+            onChange={(value) => set('race', value)}
+            options={optionsWith(RACE_OPTIONS, draft.race)}
+            disabled={busy}
+          />
+        </div>
         <Input
           {...form.field('birthday')}
           label="生日"
@@ -174,13 +183,6 @@ export default function ProfileDialog({
             form.clear('birthday');
           }}
           readOnly={busy}
-        />
-        <Select
-          label="种族"
-          value={draft.race}
-          onChange={(value) => set('race', value)}
-          options={optionsWith(RACE_OPTIONS, draft.race)}
-          disabled={busy}
         />
       </form>
     </Modal>

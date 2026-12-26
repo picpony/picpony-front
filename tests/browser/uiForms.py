@@ -48,6 +48,10 @@ def run(origin):
             assert 'Fixture validation error' in area.evaluate(
                 "el=>document.getElementById(el.getAttribute('aria-describedby')).textContent"
             )
+            invalid = page.get_by_role('combobox', name='Form selection')
+            expect(invalid).to_have_attribute('aria-invalid', 'true')
+            expect(invalid).to_have_accessible_description('Please choose a model')
+            expect(page.get_by_role('combobox', name='Duplicate names')).to_have_text('B · Daily')
             assert page.get_by_role('progressbar', name='Unknown progress').get_attribute('aria-valuenow') is None
             expect(page.get_by_role('progressbar', name='Bounded progress')).to_have_attribute('aria-valuenow', '100')
 

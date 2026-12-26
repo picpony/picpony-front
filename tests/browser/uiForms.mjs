@@ -37,7 +37,7 @@ import React, {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {AuthProvider,useAuthModal} from '@/components/AuthModal';
-import {Input,Textarea} from '@/components/Input';
+import {Field,Input,Textarea} from '@/components/Input';
 import Select from '@/components/Select';
 import ProgressBar from '@/components/ProgressBar';
 import RichTextEditor from '@/components/RichTextEditor';
@@ -68,6 +68,8 @@ function App(){
     <Input label="Fixture field" helper="Required format" aria-describedby="external-hint"/>
     <span id="external-hint">Additional hint</span>
     <Textarea label="Fixture textarea" error="Fixture validation error" count={{value:2,max:3}}/>
+    <Field error="Please choose a model"><Select value="" options={[]} onChange={()=>{}} label="Form selection"/></Field>
+    <Select value="b" label="Duplicate names" options={[{value:'a',label:'A · Daily',shortLabel:'Daily'},{value:'b',label:'B · Daily',shortLabel:'Daily'}]} onChange={()=>{}}/>
     <Select {...selection} onChange={value=>setSelection(prev=>({...prev,value}))} aria-label="Fixture selection"/>
     <ProgressBar value={NaN} label="Unknown progress"/><ProgressBar value={120} label="Bounded progress"/>
     <section id="editor-fixture">{editor.show&&<RichTextEditor key={editor.revision} value={editor.value} disabled={editor.disabled} placeholder="Fixture editor" onChange={value=>{window.editorChanges.push({value,callback:editor.callback});setEditor(prev=>({...prev,value}));}}/>}</section>

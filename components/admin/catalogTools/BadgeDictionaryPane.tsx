@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import Button from '@/components/Button';
 import DataTable, { type Column } from '@/components/DataTable';
-import { Field, Input, Textarea } from '@/components/Input';
+import { Input, Textarea } from '@/components/Input';
 import SectionHeading from '@/components/SectionHeading';
 import Select from '@/components/Select';
 import { useConfirm } from '@/components/ConfirmDialog';
@@ -108,28 +108,27 @@ export default function BadgeDictionaryPane({ token }: { token: string }) {
       >
         <AdminNote>同名徽章共用一份简介，用户可在徽章墙查看。</AdminNote>
         {read.data?.names.length ? (
-          <Field error={nameError || undefined}>
-            <Select
-              label="选择已有徽章"
-              value={name}
-              options={[
-                { value: '', label: '选择徽章' },
-                ...[
-                  ...new Set([
-                    ...read.data.names,
-                    ...read.data.dicts.map((row) => row.badge_name),
-                    ...(name ? [name] : []),
-                  ]),
-                ].map((value) => ({ value, label: value })),
-              ]}
-              onChange={(value) => {
-                setName(value);
-                setNameError('');
-                setDescription(read.data?.dicts.find((row) => row.badge_name === value)?.description ?? '');
-              }}
-              disabled={mutation.busy}
-            />
-          </Field>
+          <Select
+            error={nameError || undefined}
+            label="选择已有徽章"
+            value={name}
+            options={[
+              { value: '', label: '选择徽章' },
+              ...[
+                ...new Set([
+                  ...read.data.names,
+                  ...read.data.dicts.map((row) => row.badge_name),
+                  ...(name ? [name] : []),
+                ]),
+              ].map((value) => ({ value, label: value })),
+            ]}
+            onChange={(value) => {
+              setName(value);
+              setNameError('');
+              setDescription(read.data?.dicts.find((row) => row.badge_name === value)?.description ?? '');
+            }}
+            disabled={mutation.busy}
+          />
         ) : (
           <Input
             label="徽章名称"

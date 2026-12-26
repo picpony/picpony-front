@@ -606,36 +606,36 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
       safeMode: true,
       placeholder: '搜索图片…',
     });
-  const input = () => byType(fieldHooks.render(Field), '@/components/Input:Input');
+  const input = () => byType(fieldHooks.render(Field), '@/components/SearchInput:default');
   const keyword = () => fieldReads.at(-1);
-  input().props.onChange({ target: { value: 'twilight', selectionStart: 8 } });
-  input().props.onChange({ target: { value: '', selectionStart: 0 } });
+  input().props.onChange('twilight');
+  input().props.onChange('');
   await later(330);
   fieldHooks.render(Field);
   assert.equal(keyword(), 'SKIP', 'clearing before the debounce cancels the lookup');
-  input().props.onChange({ target: { value: 'pony', selectionStart: 4 } });
+  input().props.onChange('pony');
   await later(330);
   fieldHooks.render(Field);
   assert.equal(JSON.stringify(keyword()), JSON.stringify({ keyword: 'pony' }));
   const popover = () => byType(fieldHooks.render(Field), '@/components/Popover:default');
   assert.equal(popover().props.open, true, 'the list opens on the answer');
-  input().props.onChange({ target: { value: 'pony, blue', selectionStart: 10 } });
+  input().props.onChange('pony, blue');
   input().props.onCompositionStart();
-  input().props.onChange({ target: { value: 'pony, b', selectionStart: 7 } });
-  input().props.onChange({ target: { value: 'pony, bi', selectionStart: 8 } });
+  input().props.onChange('pony, b');
+  input().props.onChange('pony, bi');
   await later(330);
   fieldHooks.render(Field);
   assert.equal(JSON.stringify(keyword()), JSON.stringify({ keyword: 'pony' }), 'pinyin fragments are never looked up');
   assert.equal(popover().props.open, true, 'and the list is kept while the IME composes');
   /* Chrome delivers the committed text as the last input event of the composition, then compositionend. */
-  input().props.onChange({ target: { value: 'pony, 碧琪', selectionStart: 8 } });
+  input().props.onChange('pony, 碧琪');
   input().props.onCompositionEnd({ currentTarget: { value: 'pony, 碧琪', selectionStart: 8 } });
   await later(330);
   fieldHooks.render(Field);
   assert.equal(JSON.stringify(keyword()), JSON.stringify({ keyword: '碧琪' }), 'the committed text is looked up');
   byType(fieldHooks.render(Field), 'form').props.onSubmit({ preventDefault: () => {} });
   assert.deepEqual(submitted, ['pony, 碧琪'], 'Enter with no active row searches what was typed');
-  input().props.onChange({ target: { value: '', selectionStart: 0 } });
+  input().props.onChange('');
   fieldHooks.render(Field);
   assert.equal(popover().props.open, false, 'late results cannot reopen a cleared combobox');
   fieldHooks.dispose();

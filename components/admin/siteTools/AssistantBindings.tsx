@@ -4,7 +4,6 @@ import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import { useConfirm } from '@/components/ConfirmDialog';
 import IconButton from '@/components/IconButton';
-import { Field } from '@/components/Input';
 import PresenceList from '@/components/PresenceList';
 import SectionHeading from '@/components/SectionHeading';
 import Select, { type SelectOption } from '@/components/Select';
@@ -13,6 +12,7 @@ import {
   autoTagProblem,
   chatRoutingFor,
   chatRoutingProblem,
+  duplicateModelNames,
   modelOption,
   modelStatusBadge,
   moveFallback,
@@ -35,12 +35,13 @@ interface Props {
 }
 
 /** Keep an unavailable binding visible but never offer it for a new selection. */
-function modelOptions(models: api.AssistantModel[], selected: string | null) {
-  const options: SelectOption[] = models.filter(readyModel).map(modelOption);
+function modelOptions(models: api.AssistantModel[], selected: string | null, names: ReadonlyMap<string, string>) {
+  const option = (m: api.AssistantModel) => modelOption(m, names.get(m.id));
+  const options: SelectOption[] = models.filter(readyModel).map(option);
   if (selected && !options.some((o) => o.value === selected)) {
     const unavailable = models.find((m) => m.id === selected);
     options.unshift({
-      ...(unavailable ? modelOption(unavailable) : { value: selected, label: '模型已删除' }),
+      ...(unavailable ? option(unavailable) : { value: selected, label: '模型已删除' }),
       disabled: true,
     });
   }
@@ -111,7 +112,8 @@ export function ChatRoutingSection({ token, config }: Props) {
   const route = editor.value;
   const { primary_model_id: primary, fallback_model_ids: fallbacks } = route;
   const selected = config.models.find((m) => m.id === primary);
-  const options = modelOptions(config.models, primary);
+  const names = duplicateModelNames(config.models);
+  const options = modelOptions(config.models, primary, names);
   const candidates = options.filter((o) => !o.disabled && o.value !== primary && !fallbacks.includes(o.value));
   const problem = chatRoutingProblem(route, config.models);
   const savedProblem = chatRoutingProblem(saved, config.models);
@@ -120,11 +122,15 @@ export function ChatRoutingSection({ token, config }: Props) {
   const save = (next: ChatRouting) => {
     if (chatRoutingProblem(next, config.models)) return;
     const pause = next.primary_model_id === null;
+    const primaryName = selected && (names.get(selected.id) ?? selected.name);
+    const details = next.fallback_model_ids
+      .map((id, i) => (names.has(id) ? `\n备选 ${i + 1}：${names.get(id)}` : ''))
+      .join('');
     editor.submit(
       pause ? '暂停对话路由' : '保存对话路由',
       pause
         ? '确定要暂停对话路由吗？保存后将清空主模型与备选顺序，彩彩 AI 将无法处理新对话。自动打标不受影响。'
-        : `确定要保存对话路由吗？将使用${selected?.name}（${selected?.provider_name}）作为主模型${fallbacks.length ? `，另有 ${fallbacks.length} 个备选模型。\n${CHAT_ROUTING_HINT}` : '，不使用备选模型。'}`,
+        : `确定要保存对话路由吗？将使用${primaryName}（${selected?.provider_name}）作为主模型${fallbacks.length ? `，另有 ${fallbacks.length} 个备选模型。${details}\n${CHAT_ROUTING_HINT}` : '，不使用备选模型。'}`,
       () => {
         setPausing(pause);
         return api.saveAssistantChatRoutingConfig(token, config.revision, next, config.models);
@@ -158,7 +164,7 @@ export function ChatRoutingSection({ token, config }: Props) {
       <p className="text-body-m text-on-surface-variant">{CHAT_ROUTING_HINT}</p>
       <Select
         label="主模型"
-        className="w-full max-w-xs"
+        fieldWidth="medium"
         value={primary ?? ''}
         placeholder="选择主模型"
         options={options}
@@ -179,7 +185,7 @@ export function ChatRoutingSection({ token, config }: Props) {
                 {entries.map(({ item: id, key, leaving }) => {
                   const index = fallbacks.indexOf(id);
                   const model = config.models.find((m) => m.id === id);
-                  const label = model?.name ?? '已删除的模型';
+                  const label = names.get(id) ?? model?.name ?? '已删除的模型';
                   return (
                     <li
                       key={key}
@@ -227,15 +233,15 @@ export function ChatRoutingSection({ token, config }: Props) {
               </ol>
             )}
           </PresenceList>
-          <Field className="w-full max-w-xs" helper={candidates.length === 0 ? '没有其他就绪模型可添加。' : undefined}>
-            <Select
-              label="添加备选模型"
-              value=""
-              options={candidates}
-              disabled={editor.disabled || candidates.length === 0}
-              onChange={(id) => updateFallbacks([...fallbacks, id])}
-            />
-          </Field>
+          <Select
+            label="添加备选模型"
+            fieldWidth="medium"
+            helper={candidates.length === 0 ? '没有其他就绪模型可添加。' : undefined}
+            value=""
+            options={candidates}
+            disabled={editor.disabled || candidates.length === 0}
+            onChange={(id) => updateFallbacks([...fallbacks, id])}
+          />
         </div>
       )}
       {problem && <AdminNote tone="warning">{problem}</AdminNote>}
@@ -271,6 +277,8 @@ export function AutoTagSection({ token, config }: Props) {
   const editor = useBindingDraft(token, config.revision, harness.autoTagModelId);
   const id = editor.value;
   const selected = models.find((m) => m.id === id);
+  const names = duplicateModelNames(models);
+  const savedName = names.get(harness.autoTagModelId ?? '') ?? harness.autoTagModelName;
   const problem = autoTagProblem(id, models);
   const status = harness.autoTagStatus;
   const inactive = status === 'not_configured';
@@ -280,7 +288,7 @@ export function AutoTagSection({ token, config }: Props) {
     editor.submit(
       id ? '保存自动打标设置' : '关闭自动打标',
       id
-        ? `确定要使用${selected?.name}（${selected?.provider_name}）为发布页的图片自动打标吗？请确认该模型支持图片输入。`
+        ? `确定要使用${names.get(id) ?? selected?.name}（${selected?.provider_name}）为发布页的图片自动打标吗？请确认该模型支持图片输入。`
         : '确定要关闭自动打标吗？用户将无法在发布页请求模型生成标签。对话路由不受影响。',
       () => api.saveAssistantAutoTagConfig(token, config.revision, id, models),
       (saved) => {
@@ -311,27 +319,24 @@ export function AutoTagSection({ token, config }: Props) {
       </p>
       {!inactive && !ready && (
         <AdminNote tone="warning">
-          当前自动打标模型{harness.autoTagModelName ? ` ${harness.autoTagModelName} ` : ''}不可用：
+          当前自动打标模型{savedName ? ` ${savedName} ` : ''}不可用：
           {modelStatusBadge(status).label}。请修复配置、更换模型或关闭自动打标。
         </AdminNote>
       )}
-      <Field
-        className="w-full max-w-xs"
+      <Select
+        label="自动打标模型"
+        fieldWidth="medium"
         error={problem}
         helper={
           models.some(readyModel)
             ? '仅列出已就绪的模型，请确认模型支持图片输入。'
             : '暂无就绪模型，请先启用支持图片输入的模型。'
         }
-      >
-        <Select
-          label="自动打标模型"
-          value={id ?? ''}
-          disabled={editor.disabled || (!id && !models.some(readyModel))}
-          options={[{ value: '', label: '关闭自动打标' }, ...modelOptions(models, id)]}
-          onChange={(value) => editor.change(value || null)}
-        />
-      </Field>
+        value={id ?? ''}
+        disabled={editor.disabled || (!id && !models.some(readyModel))}
+        options={[{ value: '', label: '关闭自动打标' }, ...modelOptions(models, id, names)]}
+        onChange={(value) => editor.change(value || null)}
+      />
       {editor.feedback}
       <FormActions>
         {editor.resetButton}

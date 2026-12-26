@@ -21,7 +21,7 @@ Palette derivation, token use, focus and forced-colour behaviour. Shape and elev
 | `chip-selected` pair | Selected filter chips |
 | `surface-raised` | Handles resting on a `surface-container-highest` track (`N100` light / `N30` dark) |
 | `outline-variant` | Dividers |
-| `outline` | Field boundaries |
+| `outline` | Boundaries that require explicit separation, not resting form fields |
 
 Filled-button labels, selection discs, badges and previews retain `on-primary`; do not use the app bar's quieter ink there.
 
@@ -202,8 +202,8 @@ Arrow keys choose a palette, Home/End choose endpoints. Guard rapid changes agai
 | Outlined Card | `surface` with `outline-variant` |
 | Dialog | `surface-container-high` |
 | Sheet and drawer | `surface-container-low` |
-| Ordinary menu/popover | `surface-container` |
-| Search suggestions and filled field | `surface-container-highest` |
+| Menus, choice lists and suggestions | `surface-container` |
+| Fields, code slots and rich-text surface | `surface-container-highest` |
 | Plain tooltip | `inverse-surface` |
 | Progress/slider track | `secondary-container` |
 | Site footer | `surface-container` across both schemes (no top stroke, `forced-boundary` in forced colours), full-colour `PicPonyMark` brand emblem, `on-surface` active nav link, `on-surface-variant` resting links and colophon, and owned `--md-sys-color-on-surface-rgb` internal hairlines (`.site-footer-divider` / `.site-footer-divider-v`) |
@@ -226,7 +226,7 @@ Use container tones or add an owned token instead of adding alpha to a colour.
 
 Owned alpha colours use `rgb(var(--md-sys-color-*-rgb) / alpha)` so Chrome 109 keeps the same opacity. Scrim and on-media channels are scheme-independent. `scripts/gen/palette.mjs` and `paletteBlocksCss` generate on-surface channels beside the source colour for both built-in and custom palettes, including SSR. Keep channel use inside existing tokens and primitives; it does not permit call-site alpha.
 
-Filled-field hover composites the on-surface state layer in `fieldset::before`; `::after` remains the focus ring. This preserves the sRGB mix and its opacity transition without a runtime `color-mix()` requirement. Static OKLCH accents retain their source values and receive build-time fallbacks.
+Filled text fields paint the hover layer in `fieldset::before`; a choice button owns its own state layer and ripple. `::after` carries the focus indicator. This preserves the sRGB mix and opacity transition without runtime `color-mix()`. Static OKLCH accents retain their source values and receive build-time fallbacks.
 
 ## Focus
 
@@ -242,7 +242,7 @@ The ordinary ring is the theme's TonalSpot secondary in both harmony modes. It i
 
 An outset ring is over the surrounding page, so filled buttons retain the ordinary ring. The app-bar exception is for controls on the bar.
 
-Outlined fields use their own 2 px `primary-ink` boundary, with an `on-surface` floating label. Invalid outlined fields keep error boundary and label. Filled fields use the ordinary focus ring, taking precedence over an error ring.
+Use the field fill alone at rest. Text entry, code slots and rich editors have a 2 px `focus` ring while active. Filled or empty, a choice caption stays `on-surface-variant` until the menu is open or the button has visible keyboard focus. Choice buttons show a pressed layer and accented arrow when expanded. An expanded field paints its keyboard ring inside the trigger; never extend its ring around the menu or an adjacent field. Keep the system outline in forced colours. Errors use `error` for labels and messages.
 
 ### Forced colours
 

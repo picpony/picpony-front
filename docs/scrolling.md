@@ -18,6 +18,7 @@ Thumb and hover-rail ink derive from the owned `--md-sys-color-on-surface-rgb` c
 | --- | --- |
 | Page-level scroller and image-detail overlay | `ScrollArea` (`.main-scrollbar`, `.os-slot-page` / `.os-detail-slot`), floating pseudo-scrollbar, no gutter |
 | Overlays, drawers, popovers, panels and tables | `ScrollArea` (`.popover-scrollbar`), floating pseudo-scrollbar with `overscroll-contain`, no gutter |
+| Attached choice and suggestion lists | Let native anchors follow the scroller. Where unsupported, write measured coordinates in the ancestor scroll event. A drag follows the trigger; a completed outside tap dismisses the list. |
 | Multiline fields (`Textarea`, `ChatComposer`) | `useOverlayScrollbar` mounted onto the enclosing `.m3-field` slot |
 | HTML-injected rich text tables and `<pre>` blocks | `useRichTextScrollbars` (wrapper mode) |
 | Horizontal chips or tabs | `.scrollbar-hide` with `scroll-fade-x` |

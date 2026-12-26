@@ -11,14 +11,14 @@ Compose the existing components; do not copy their class strings or interaction 
 | Button | `components/Button.tsx`; commands default to `type="button"` |
 | Navigation action | `ButtonLink`; renders a link with the shared button slots and `scroll={false}` |
 | Text field / textarea | `Input`, `Textarea`, `Field` from `components/Input.tsx` |
-| Search or filter | `SearchInput`: 40 dp `filter` by default, 56 dp standalone `search` |
-| Arbitrary badge colour | `ColorSwatch`; shared `ColorPicker` with `hues="mono"` |
+| Search or filter | `SearchInput`: 40 dp `filter` by default, field-height standalone `search` |
+| Colour value | `Input` with the `ColorSwatch` trailing action; `ColorPicker` keeps the system palette tools |
 | Theme selection | `PaletteSwatches`, `ColorPicker`, `ImagePalettePicker` |
 | Checkbox / radio | `Checkbox`, `Radio` |
 | Slider / ordered range | `Slider` / `RangeSlider`; `DateRangeSlider` adapts calendar dates |
 | One-time code | `CodeInput` |
 | On/off setting | `ToggleSwitch`; `layout="row"` in a settings list |
-| Value dropdown | `Select`; `label` selects the outlined form slot |
+| Value dropdown | `Select`; `label` adds the same floating caption as a text field |
 | Text suggestions | `useCombobox` with `Popover` and `suggestionRow` |
 | Selection tick | `CheckGlyph` |
 | File drop | `DropZone` with `accept` and rejection handling |
@@ -133,32 +133,37 @@ Name a section from its visible heading with `aria-labelledby`. When `SectionHea
 
 | Role | Treatment |
 | --- | --- |
-| Named form value | Labelled, outlined, 56 dp |
+| Text / multiline value | `Input` / `Textarea`, filled field with floating caption; multiline values keep a dedicated text viewport |
+| Labelled choice | `Select` follows `h-field`; `size="sm"` gives filters a compact 48 dp caption and value stack |
 | Immediate search/filter input | Unlabelled, filled |
-| Standalone search | Pill, 56 dp |
+| Standalone search | Pill, 48 dp below `sm`, 56 dp otherwise |
 | Dense filter | Unlabelled 40 dp; one 32 dp trailing action |
 
-The shared `.m3-field` shell owns geometry. See [Layout](layout.md#control-heights) and [Surfaces](surfaces.md#shape) for sizes and corners.
+Choose the control by task. A draft value (including a model, tag, or numeric condition) is a form field. A query is `SearchInput`. An immediate setting already named by its row is a compact `Select` with `aria-label`, not a second floating label. A checkbox, radio or switch keeps its own native selection semantics. See [Layout](layout.md#control-heights) and [Surfaces](surfaces.md#shape).
 
-- `FieldLabel` supplies the visible label and matching fieldset/legend notch for Input, Textarea and labelled Select.
-- Label/legend font size, weight and tracking stay coordinated. Remove the fieldset's negative inset when there is no legend.
-- A labelled empty field still needs a placeholder so `:placeholder-shown` can match.
-- Trailing actions participate in flow; the label's width excludes their column. Do not overlay them on long labels.
+- `Input`, `Textarea` and labelled `Select` render `FieldShell` from `components/Field.tsx`. Pass `label`, `helper`, `error`, `required` and `fieldWidth` to the control. Do not hand-build captions or error paragraphs beside it. Standalone `Field` is for compound groups such as `CodeInput`.
+- The caption floats on focus, while open or when filled. A selected empty-string option counts as a value. Pass a shared `shellRef` to `Input` or `SearchInput` and use it for the `Popover` anchor. The list opens flush with the control, not the helper. A descending list may temporarily cover the description; keep its accessible association and layout intact.
+- `useFieldControl` preserves external description IDs and associates the message row with its control. Errors replace the hint, set `aria-invalid` and take precedence over the focused colour. An over-limit count marks the field invalid. A read-only field remains legible; locked suggestion fields cannot open or commit a choice.
+- Use `Input type="date"` for a form date, including birthdays. The empty date hint is localised where native segments can be hidden; the platform still owns the calendar and editing. A date filter in a toolbar may offer a picker button.
+- Trailing actions participate in flow, reserving only their actual width.
 - Inset is derived from field and control heights. Only the primary action in a search slot gets a filled container.
 - Small typed fields use 16 px text under coarse pointers to prevent iOS focus zoom. Do not disable browser zoom instead.
 - Password fields use the shared visibility toggle, with the duplicate native eye suppressed.
-- A one-line unlabelled Textarea uses padding derived from the shared line height and 56 dp field height.
-- Select keeps the intrinsic width of its widest option, not only its selected value.
-- Supporting text, field errors and counters sit 4 dp below their control, flush with its horizontal edges. Single-line `Input` renders its `count` inline in the trailing slot so counter-only fields do not add an empty supporting row; multiline `Textarea` keeps `count` in `Field`'s supporting row.
-- `useCombobox` owns keyboard handling. Do not preselect the first suggestion and turn Enter into an unintended selection.
+- A labelled `Textarea` starts below the fixed caption. For multiple rows, leave 4 dp above the scroll viewport and 8 dp below it. Use margins, not scrollable padding. Clicking the caption focuses the editor.
+- A form `Select` keeps its label outside the button. Use `shortLabel` for a concise selected name and `label` for the full menu text. Duplicate short names fall back to full labels. A narrow filter menu may display the short name and `supporting` text, keeping the complete accessible name. Unlabelled triggers reserve their widest option.
+- `Field` places the hint or error and optional character count 4 dp below the surface, aligned to the field inset. Omit the row when empty.
+- Code slots and the rich-text editor share `.m3-field-surface` with the form family. Keep one name and description for the code group; expose the invalid state on its six inputs. The editor toolbar remains above the body, not underneath a floating label.
+- `useCombobox` owns keyboard handling, IME composition and the disabled gate. Pass `disabled` to the hook when input is locked and render the list from `box.isOpen` alone. Do not preselect a suggestion and turn Enter into a pick.
 
-Outlined focus thickens the existing boundary; filled focus uses the shared ring. Invalid-state precedence is specified in [Colour / Focus](colour.md#focus).
+Only the caption moves. The caret, value, arrow and bounds stay fixed. Resting fields have no stroke. See [Colour / Focus](colour.md#focus) for active and invalid states. Run `bun run test:fields` and `node tests/browser/run.mjs --pickers` after building.
 
 ### Search toolbar
 
-Keep the 40 dp field-toolbar family together: filled fields, Select and `Button variant="surface"`. Expansion uses a disclosure arrow and `aria-expanded` / `aria-controls`, not a selected Chip.
+Keep toolbars at 40 dp. A filter search and its adjacent sort trigger are pills; let the search take the flexible space, not the sort label. `SearchInput` owns clear, focus return and the search glyph. `variant="search"` selects the standalone bar. Escape dismisses open suggestions before clearing the query and does not interrupt an IME. Ellipsize a long, unfocused query. Restore native scrolling on focus without modifying the value.
 
-The toolbar stays between the search field and results in success, empty and failure states. Sort/direction and advanced/reset form wrapping groups. `Select shape="pill"` belongs to this toolbar.
+The toolbar stays between the query and results in all states. In advanced search, use a named group for each comparison. The inline label targets its number. Pair an 80 dp `Select` and flexible `Input` in `.m3-field-pair`, each with its own focus, hover and accessible name. The menu matches just the operator, and changing it preserves the number. The three categorical choices occupy one row.
+
+A blank numeric filter is unset. Normalize full-width digits and a typographic minus. A lone minus may remain during editing; show the error on blur. Block invalid drafts rather than silently dropping an invalid condition. Clearing also resets the comparison operator. Applied chips share one scrolling row and enter or leave with `Collapse`. Show the total beside the row only when it overflows. Fade clipped chips individually. Their remove actions wait until the label is visible; keyboard focus reveals the entire chip.
 
 `SemanticLine` keeps one row height across pending, tags and fallback states. Use its sentence shimmer and `SwapContent`, not a fabricated progress percentage. Query parsing rules belong to [Data requests](../data-requests.md#search-queries).
 
@@ -218,7 +223,7 @@ Use the overlay hooks for focus, scroll locks and dismissal. A normal modal make
 - Mount an opening surface in the same commit. Keep exiting surfaces mounted but excluded from interaction.
 - Cancelling a drag restores the controlled state. Set `Sheet closeOnSwipe={false}` when a pending action must block dismissal; this also interrupts an active drag.
 - Use Modal's wrapping `footer`; `mr-auto` supplies a leading action. Do not duplicate a footer in the scrolling body.
-- Keep the header/body gap at 8 + 8 dp so a floating field label is not clipped.
+- Keep the header/body gap at 8 + 8 dp, including when a form begins with a field label.
 - Use `Modal returnFocus` for a stable focus destination when its opener may become disabled
   or be replaced. The overlay still preserves a newer focus choice outside the departing panel.
 

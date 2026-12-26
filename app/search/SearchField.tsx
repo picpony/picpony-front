@@ -1,12 +1,12 @@
 'use client';
 
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { MdClose, MdDeleteSweep, MdHistory, MdSearch, MdWarningAmber } from 'react-icons/md';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { MdDeleteSweep, MdHistory, MdWarningAmber } from 'react-icons/md';
 import Button from '@/components/Button';
 import IconButton from '@/components/IconButton';
 import { SearchGlyph } from '@/components/icons/SearchGlyph';
-import { Input } from '@/components/Input';
 import Popover, { estimateMenuHeight, suggestionRow } from '@/components/Popover';
+import SearchInput from '@/components/SearchInput';
 import type { TagSuggestion } from '@/lib/api/semantic';
 import { formatCount } from '@/lib/format';
 import { ICON } from '@/lib/icons';
@@ -169,30 +169,11 @@ export default function SearchField({
     resetKey: empty ? '' : keyword,
   });
 
-  const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const next = event.target.value;
+  const handleChange = (next: string) => {
     onValueChange(next);
     /* Pinyin fragments are not words: the lookup waits for the committed text. */
     if (box.isComposing()) return;
-    lookUp(next, event.target.selectionStart ?? next.length);
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    box.inputProps.onKeyDown(event);
-    /* Escape with the list closed clears the text, as a search field's Escape does — the
-       list, when open, has already taken the key. Never during a composition: an IME's
-       cancel arrives as Escape. */
-    if (
-      event.key === 'Escape' &&
-      !event.defaultPrevented &&
-      value &&
-      !event.nativeEvent.isComposing &&
-      event.keyCode !== 229
-    ) {
-      event.preventDefault();
-      lookup('');
-      onValueChange('');
-    }
+    lookUp(next, inputRef.current?.selectionStart ?? next.length);
   };
 
   const handleSubmit = (event: FormEvent) => {
@@ -202,75 +183,60 @@ export default function SearchField({
     onSubmit(value);
   };
 
-  const clear = () => {
-    lookup('');
-    onValueChange('');
-    openRecents();
-    inputRef.current?.focus();
-  };
-
   return (
     <form role="search" onSubmit={handleSubmit} action="">
-      <div ref={wrapRef}>
-        <Input
-          ref={inputRef}
-          type="text"
-          size="lg"
-          icon={<MdSearch size={ICON.standard} />}
-          value={value}
-          onChange={handleChange}
-          placeholder={placeholder}
-          aria-label="搜索图片"
-          /* The app bar's 搜索 finds the field by this when /search is already on screen. */
-          data-search-field=""
-          /* The phone keyboard's return key says 搜索, and nothing second-guesses a tag name:
+      <SearchInput
+        shellRef={wrapRef}
+        ref={inputRef}
+        variant="search"
+        value={value}
+        onChange={handleChange}
+        onClear={(source) => {
+          lookup('');
+          onValueChange('');
+          if (source === 'button') openRecents();
+        }}
+        placeholder={placeholder}
+        aria-label="搜索图片"
+        /* The app bar's 搜索 finds the field by this when /search is already on screen. */
+        data-search-field=""
+        /* The phone keyboard's return key says 搜索, and nothing second-guesses a tag name:
              no capitalising, no autocorrect, no spellcheck underline, and no form history
              dropped over the app's own list. */
-          inputMode="search"
-          enterKeyHint="search"
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          {...box.inputProps}
-          onKeyDown={handleKeyDown}
-          onPointerDown={() => {
-            if (empty) openRecents();
-          }}
-          /* Read, not opened: ArrowDown on an empty field opens the recent searches, and it can
+        inputMode="search"
+        enterKeyHint="search"
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        {...box.inputProps}
+        onPointerDown={() => {
+          if (empty) openRecents();
+        }}
+        /* Read, not opened: ArrowDown on an empty field opens the recent searches, and it can
              only open a list that has rows. */
-          onFocus={() => setRecents(readSearchHistory())}
-          onBlur={() => setListOpen(false)}
-          /* Inside the box: the clear control while there is text (M3's search bar), then the
+        onFocus={() => setRecents(readSearchHistory())}
+        onBlur={() => setListOpen(false)}
+        /* Inside the box: the clear control while there is text (M3's search bar), then the
              two actions. Only the submit carries a container; the other two are glyphs at the
              field's trailing-icon ink. Below `sm` the submit is its glyph alone. */
-          trailing={
-            <>
-              {value && (
-                <IconButton
-                  dismiss
-                  aria-label="清除"
-                  icon={<MdClose />}
-                  onPointerDown={(event) => event.preventDefault()}
-                  onClick={clear}
-                />
-              )}
-              <IconButton
-                variant="standard"
-                onClick={onImageSearch}
-                aria-label="以图搜图"
-                icon={<SearchGlyph image />}
-                className={value ? 'max-sm:hidden' : undefined}
-              />
-              {/* The submit takes the app bar's own search glyph, so a press lifts the magnifier
+        trailing={
+          <>
+            <IconButton
+              variant="standard"
+              onClick={onImageSearch}
+              aria-label="以图搜图"
+              icon={<SearchGlyph image />}
+              className={value ? 'max-sm:hidden' : undefined}
+            />
+            {/* The submit takes the app bar's own search glyph, so a press lifts the magnifier
                   and crosses the glint exactly as the header's 搜索 does. */}
-              <Button type="submit" variant="filled" icon={<SearchGlyph />} responsiveLabel>
-                搜索
-              </Button>
-            </>
-          }
-        />
-      </div>
+            <Button type="submit" variant="filled" icon={<SearchGlyph />} responsiveLabel>
+              搜索
+            </Button>
+          </>
+        }
+      />
       <Popover
         open={box.isOpen}
         onClose={() => setListOpen(false)}

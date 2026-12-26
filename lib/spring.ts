@@ -184,6 +184,11 @@ export const COMPONENT_SPRINGS = {
   pager: PAGER_SPRING,
   progress: PROGRESS_SPRING,
   bell: BELL_SPRING,
+  // Short travel needs the control’s speed without its 9% rebound.
+  optionList: {
+    damping: MOTION_SCHEMES[ACTIVE_SCHEME].defaultSpatial.damping,
+    stiffness: MOTION_SCHEMES[ACTIVE_SCHEME].fastSpatial.stiffness,
+  },
 } as const satisfies Record<string, SpringSpec>;
 
 /** The six scheme roles and the layout spring, by name. The component springs are `COMPONENT_SPRINGS`. */
@@ -230,22 +235,24 @@ export function springEasing(shape: SpringShape): string {
 }
 
 /**
- * Unnormalised displacement of a unit-mass spring released from rest at 0 and
- * pulled to 1, at time `t` **in seconds**.
+ * Displacement from zero toward one, with an optional launch velocity v
+ * in units per second. The zero-velocity case is the token spring.
  *
- *   ζ < 1   p(t) = 1 − e^(−ζωt)·[cos(ω_d t) + (ζω/ω_d)·sin(ω_d t)]
- *   ζ = 1   p(t) = 1 − e^(−ωt)·(1 + ωt)
+ *   ζ < 1   p(t) = 1 − e^(−ζωt)·[cos(ω_d t) + ((ζω−v)/ω_d)·sin(ω_d t)]
+ *   ζ = 1   p(t) = 1 − e^(−ωt)·(1 + (ω−v)t)
  *
  * with ω = √k and ω_d = ω√(1−ζ²).
  */
-function displacement({ damping, stiffness }: SpringSpec): (seconds: number) => number {
+function displacement({ damping, stiffness }: SpringSpec, velocity = 0): (seconds: number) => number {
   const omega = Math.sqrt(stiffness);
   if (Math.abs(damping - 1) < 1e-9) {
-    return (t) => 1 - Math.exp(-omega * t) * (1 + omega * t);
+    return (t) => 1 - Math.exp(-omega * t) * (1 + (omega - velocity) * t);
   }
   const damped = omega * Math.sqrt(1 - damping * damping);
   return (t) =>
-    1 - Math.exp(-damping * omega * t) * (Math.cos(damped * t) + ((damping * omega) / damped) * Math.sin(damped * t));
+    1 -
+    Math.exp(-damping * omega * t) *
+      (Math.cos(damped * t) + ((damping * omega - velocity) / damped) * Math.sin(damped * t));
 }
 
 /**
@@ -290,12 +297,13 @@ function settleSeconds(spec: SpringSpec): number {
 
 /**
  * The spring as an easing function on `t ∈ [0, 1]` — progress against its settle time. Normalised
- * by its own value at the settle time so the last frame is exactly 1 (a uniform scale, under
- * 0.2%, so the shape is kept).
+ * by its own value at the settle time so the last frame is exactly 1.
+ * `launch` is in travel units per normalized duration, not per second.
+ * It does not change the duration or the generated CSS easing tables.
  */
-export function springEase(spec: SpringSpec): (progress: number) => number {
+export function springEase(spec: SpringSpec, launch = 0): (progress: number) => number {
   const settle = settleSeconds(spec);
-  const p = displacement(spec);
+  const p = displacement(spec, launch / settle);
   const end = p(settle);
   return (progress) => {
     if (progress <= 0) return 0;

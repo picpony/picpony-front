@@ -112,7 +112,7 @@ export default function ImportDialog({
           {error ? (
             <ErrorRetry size="inline" title="收藏夹加载失败" message={apiErrorMessage(error)} onRetry={onRetry} />
           ) : loading ? (
-            <Skeleton className="h-14 w-full rounded-md" />
+            <Skeleton className="h-field w-full rounded-sm" />
           ) : folders.length === 0 ? (
             <EmptyState size="inline" title="暂无收藏夹" />
           ) : (

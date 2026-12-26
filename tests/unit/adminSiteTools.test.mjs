@@ -512,6 +512,25 @@ test('model options distinguish duplicate names before long model IDs and retain
   assert.equal(model.modelOption(disabled).shortLabel, undefined);
 });
 
+test('duplicate catalog entries have stable labels even with identical parameters and a shared ID suffix', () => {
+  const base = { ...chatModels[0], name: '同名配置', model: 'vision' };
+  const a = { ...base, id: '11111111-1111-4111-8111-0000aaaaaaaa' };
+  const b = { ...base, id: '22222222-2222-4222-8222-0000aaaaaaaa' };
+  const other = { ...base, id: 'other', provider_name: '其他供应商' };
+  const choices = [a, b, other];
+  const labels = model.duplicateModelNames(choices);
+  assert.notEqual(labels.get(a.id), labels.get(b.id));
+  assert.equal(labels.has(other.id), false);
+  assert.deepEqual(model.duplicateModelNames([...choices].reverse()), labels);
+  const options = model.harnessFieldsFor(choices).find((f) => f.key === 'compaction_model_id').options;
+  for (const m of [a, b]) {
+    const option = options.find((o) => o.value === m.id);
+    assert.equal(option.shortLabel, labels.get(m.id));
+    assert.equal(option.label, `OpenAI 中转 · ${option.shortLabel} · vision`);
+  }
+  assert.equal(options.find((o) => o.value === other.id).label, '其他供应商 · 同名配置 · vision');
+});
+
 const harnessForTagging = {
   revision: 5,
   system_prompt: '',
@@ -700,6 +719,44 @@ test('each supplier owns its rows and its add-model action preselects that suppl
       findElement(form, (node) => node.props?.label === name),
       undefined,
     );
+});
+
+test('model rows, routing and auto-tagging identify the same duplicate even when a peer is filtered out', () => {
+  const a = { ...chatModels[3], id: '11111111-1111-4111-8111-0000aaaaaaaa', name: '视觉', model: 'vision' };
+  const b = { ...a, id: '22222222-2222-4222-8222-0000bbbbbbbb', is_primary: false, fallback_rank: 1 };
+  const config = {
+    revision: 5,
+    providers: [{ ...providerChoices[0], model_catalog: [a.model] }],
+    models: [a, b],
+    harness: { autoTagModelId: null, autoTagStatus: 'not_configured' },
+  };
+  const providers = assistantView('ProvidersSection', { MODEL_LIMIT: 32, PROVIDER_LIMIT: 8 });
+  const cards = listContent(providers.render({ config }));
+  const rows = findElement(cards, (node) => node.type?.name === 'ModelRows');
+  const list = listContent(assistantView('ModelRows', {}).render(rows.props));
+  const action = (tree, label) => findElement(tree, (node) => node.props?.['aria-label'] === label);
+  assert.ok(action(list, '编辑模型 #aaaaaaaa 视觉'));
+  action(list, '删除模型 #bbbbbbbb 视觉').props.onClick();
+  assert.match(providers.questions[0].message, /#bbbbbbbb 视觉/);
+
+  const chat = assistantView('ChatRoutingSection', {});
+  const primary = findElement(chat.render({ config }), (node) => node.props?.label === '主模型');
+  assert.deepEqual(plain(primary.props.options.map((o) => o.shortLabel)), ['#aaaaaaaa 视觉', '#bbbbbbbb 视觉']);
+  primary.props.onChange(b.id);
+  const route = chat.render({ config });
+  assert.ok(action(listContent(route), '移除 #aaaaaaaa 视觉'));
+  route.props.onSubmit();
+  assert.match(chat.questions[0].message, /#bbbbbbbb 视觉（OpenAI 中转）作为主模型/);
+  assert.match(chat.questions[0].message, /备选 1：#aaaaaaaa 视觉/);
+
+  const auto = assistantView('AutoTagSection', {});
+  const filtered = { ...config, models: [{ ...a, ready: false, status: 'model_disabled' }, b] };
+  const select = findElement(auto.render({ config: filtered }), (node) => node.props?.label === '自动打标模型');
+  assert.equal(select.props.options.length, 2);
+  assert.equal(select.props.options[1].label, 'OpenAI 中转 · #bbbbbbbb 视觉 · vision');
+  select.props.onChange(b.id);
+  auto.render({ config: filtered }).props.onSubmit();
+  assert.match(auto.questions[0].message, /#bbbbbbbb 视觉（OpenAI 中转）/);
 });
 
 test('chat controls add only unused ready models, ask before committing order, and require a fresh draft after a revision change', async () => {
@@ -1243,7 +1300,17 @@ test('atomic rate rule payload excludes labels and validates every rule', () => 
   assert.deepEqual(plain(model.ratePayload(rules)), {
     rules: { search: { max: 20, window: 60, key_type: 'ip' } },
   });
-  assert.throws(() => model.ratePayload([...rules, { ...rules[0], action: 'bad', window: '0' }]));
+  assert.throws(
+    () =>
+      model.ratePayload([
+        { ...rules[0], max: '0' },
+        { ...rules[0], action: 'other', window: '0', key_type: 'bad' },
+      ]),
+    (error) => {
+      assert.deepEqual(Object.keys(error.fields), ['search:max', 'other:window', 'other:key_type']);
+      return true;
+    },
+  );
 });
 
 /* [adapter, args, method, path, body] — every console write is one `adminWrite` (an Idempotency-Key). */

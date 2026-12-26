@@ -326,7 +326,7 @@ ${currentPage}`,
                 readOnly={sending}
                 error={errors.recipient}
                 helper={recipientHelper}
-                fieldClassName="@sm/form:w-80"
+                fieldWidth="medium"
                 onChange={(event) => {
                   setRecipient(event.target.value);
                   clear('recipient');

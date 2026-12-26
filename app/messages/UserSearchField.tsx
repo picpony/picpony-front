@@ -96,31 +96,32 @@ export default function UserSearchField({
 
   return (
     <>
-      <div ref={wrapRef} className="min-w-0 flex-1">
-        <SearchInput
-          value={query}
-          onChange={(value) => {
-            setQuery(value);
-            setListOpen(value.trim() !== '');
-          }}
-          placeholder="搜索用户…"
-          aria-label="搜索用户"
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          enterKeyHint="search"
-          {...box.inputProps}
-          onFocus={() => {
-            if (query.trim()) setListOpen(true);
-          }}
-          onBlur={() => setListOpen(false)}
-        />
-      </div>
+      <SearchInput
+        shellRef={wrapRef}
+        className="min-w-0 flex-1"
+        value={query}
+        onChange={(value) => {
+          setQuery(value);
+          setListOpen(value.trim() !== '');
+        }}
+        placeholder="搜索用户…"
+        aria-label="搜索用户"
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        enterKeyHint="search"
+        {...box.inputProps}
+        onFocus={() => {
+          if (query.trim()) setListOpen(true);
+        }}
+        onBlur={() => setListOpen(false)}
+      />
       <Popover
         open={box.isOpen}
         onClose={() => setListOpen(false)}
         anchorRef={wrapRef}
+        variant="field"
         {...box.listboxProps}
         aria-label="搜索结果"
         estimatedHeight={estimateMenuHeight(options.length, ROW.height) + (hasGroupHeader ? 30 : 0)}

@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 
 /**
  * The console's form: a real `<form>`, so Enter in any field submits it (the submit `Button` takes
- * `type="submit"`; every other button in it takes `type="button"`). A column of labelled outlined
+ * `type="submit"`; every other button in it takes `type="button"`). A column of labelled filled
  * fields — one field family (R9-039) — capped at the form column's `2xl`, because a 900px field is
  * harder to fill in than a 560px one (docs/design/layout.md#columns-and-spacing).
  *
@@ -53,7 +53,7 @@ export function AdminForm({
       aria-label={ariaLabel}
       aria-labelledby={labelledBy}
       className={cn(
-        '@container/form min-w-0 w-full space-y-4',
+        '@container/form min-w-0 w-full space-y-3 sm:space-y-4',
         capped && 'max-w-2xl',
         panel && 'rounded-md bg-surface-container-low p-4 @xl/pane:p-5 forced-boundary',
         className,
@@ -77,7 +77,7 @@ export function FormGrid({
   return (
     <div
       className={cn(
-        'grid min-w-0 grid-cols-1 items-start gap-4 [&>*]:min-w-0',
+        'grid min-w-0 grid-cols-1 items-start gap-3 sm:gap-4 [&>*]:min-w-0',
         from === 'xs' ? '@xs/form:grid-cols-2' : from === 'sm' ? '@sm/form:grid-cols-2' : '@lg/form:grid-cols-2',
         className,
       )}

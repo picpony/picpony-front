@@ -42,7 +42,7 @@ Springs settle at 1/512 of their travel. Do not shorten that tail with a call-si
 2. Use spatial for movement, effects for colour/opacity and corner morphs. Use `layout` when bounds follow layout.
 3. Otherwise choose fast/default/slow by control, partial-screen surface or full-screen surface.
 4. Split arriving transform and opacity tracks with `surfaceArrival`.
-5. Anchored surfaces keep their spatial scale spring on exit. Sheets, side panels and modal drawers leave on `fastEffects`; their scrims retain the assigned effects role.
+5. Command menus and tooltips keep their spatial scale spring on exit. A field list folds to its joint on `defaultEffects`, inheriting any interrupted speed. Sheets, side panels and modal drawers leave on `fastEffects`; their scrims retain the assigned effects role.
 6. Use `HANDOFF_MS` for a follower waiting on the leading surface. Do not invent a delay.
 
 A screen-edge surface keeps its spatial spring and an `edge-skirt-*` for overshoot; it is not a layout follower.

@@ -5,31 +5,10 @@
   .rich-text-editor {
     --editor-tool-size: max(32px, var(--touch-floor));
     isolation: isolate;
-    border-color: var(--md-sys-color-outline);
-    outline: 2px solid transparent;
-    outline-offset: -2px;
-    transition:
-      border-color var(--duration-spring-fast-effects) var(--ease-spring-effects),
-      outline-color var(--duration-spring-fast-effects) var(--ease-spring-effects);
-  }
-
-  .rich-text-editor[data-invalid] {
-    border-color: var(--md-sys-color-error);
   }
 
   .rich-text-editor:is(:focus-within, [data-panel-open]) {
     z-index: 1;
-    border-color: var(--md-sys-color-primary-ink);
-    outline-color: var(--md-sys-color-primary-ink);
-  }
-
-  .rich-text-editor[data-invalid]:is(:focus-within, [data-panel-open]) {
-    border-color: var(--md-sys-color-error);
-    outline-color: var(--md-sys-color-error);
-  }
-
-  .rich-text-editor[data-disabled] {
-    border-color: rgb(var(--md-sys-color-on-surface-rgb) / 12%);
   }
 
   .rich-text-editor [data-editor-host],
@@ -44,8 +23,27 @@
     }
   }
 
-  .rich-text-editor .rich-text-body {
-    border-radius: 0 0 calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px);
+  /* Only the writing area takes the field hover layer. Toolbar buttons own theirs. */
+  @media (hover: hover) and (pointer: fine) {
+    .rich-text-editor [data-editor-host] {
+      position: relative;
+    }
+
+    .rich-text-editor [data-editor-host]::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+      z-index: -1;
+      pointer-events: none;
+      background-color: var(--md-sys-color-on-surface);
+      opacity: 0;
+      transition: opacity var(--duration-spring-fast-effects) var(--ease-spring-effects);
+    }
+
+    .rich-text-editor:not([data-disabled], [data-panel-open], :focus-within) [data-editor-host]:hover::before {
+      opacity: var(--md-sys-state-hover-opacity);
+    }
   }
 
   .rich-text-editor .ProseMirror {
@@ -56,10 +54,6 @@
     letter-spacing: var(--text-body-l--letter-spacing);
     caret-color: var(--md-sys-color-primary-ink);
     overflow-wrap: anywhere;
-  }
-
-  .rich-text-editor .ProseMirror:focus {
-    outline: none;
   }
 
   /* The empty field's sentence, drawn where the first line will be. */
@@ -81,7 +75,6 @@
     align-items: center;
     gap: 2px;
     padding: 4px;
-    border-radius: calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px) 0 0;
     font-size: var(--text-label-l);
     font-weight: var(--text-label-l--font-weight);
     line-height: var(--text-label-l--line-height);
@@ -141,7 +134,7 @@
     border-radius: var(--radius-sm);
   }
 
-  .rich-text-editor [data-toolbar-tool]:disabled {
+  .rich-text-editor :is([data-toolbar-tool], [data-toolbar-toggle]):disabled {
     background: transparent;
     color: var(--md-sys-color-on-surface-variant);
     cursor: not-allowed;
@@ -194,14 +187,6 @@
   }
 
   @media (forced-colors: active) {
-    .rich-text-editor:is(:focus-within, [data-panel-open]) {
-      outline-color: Highlight;
-    }
-
-    .rich-text-editor[data-invalid] {
-      border-color: Mark;
-    }
-
     .rich-text-editor .ProseMirror .selectedCell::after {
       background: Highlight;
     }

@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -14,10 +15,12 @@ import { createPortal } from 'react-dom';
 import { cn, clamp } from '@/lib/utils';
 import { motionTier, scaledMs } from '@/lib/appearance';
 import { HANDOFF_MS } from '@/lib/motionTokens';
-import { SPRING_MS } from '@/lib/spring';
+import { COMPONENT_SPRING_MS, SPRING_MS } from '@/lib/spring';
+import { listReveal, listTracks } from '@/lib/optionListMotion';
 import { springTiming } from '@/lib/springTiming';
 import { observeAnchorReflow } from '@/lib/anchorReflow';
-import { OverlayLayerContext, useOverlayLayer, useExitAnimation, useMounted } from '@/lib/overlay';
+import { readKeyboardViewport, subscribeKeyboardViewport } from '@/lib/keyboardInset';
+import { OverlayLayerContext, revealRow, useOverlayLayer, useExitAnimation, useMounted } from '@/lib/overlay';
 import ScrollArea from './ScrollArea';
 
 const MENU_MARGIN = 8;
@@ -47,14 +50,40 @@ function clippingAncestors(element: HTMLElement): HTMLElement[] {
   return found;
 }
 
+/** Keep the opening position on a complete row when the available area
+ * would otherwise cut straight through a label. The user can still scroll
+ * freely; use the actual row bounds rather than a nominal line height. */
+function fitOptions(content: HTMLElement, frame: number, available: number) {
+  const limit = available - frame;
+  let last = 0;
+  for (const child of content.children) {
+    if (!(child instanceof HTMLElement)) continue;
+    const bottom = child.offsetTop - content.offsetTop + child.offsetHeight;
+    if (bottom > limit) break;
+    if (child.getAttribute('role') === 'option') last = bottom;
+  }
+  // Fall back to the full available space if no complete option fits.
+  return last ? last + frame : available;
+}
+
+function viewportBounds(anchor?: HTMLElement | null) {
+  const { inset, offsetTop } = readKeyboardViewport();
+  const page = anchor?.closest('.app-scroller')?.getBoundingClientRect();
+  return {
+    inPage: !!page,
+    top: Math.max(offsetTop, page?.top ?? 0),
+    bottom: Math.min(window.innerHeight - inset, page?.bottom ?? window.innerHeight),
+  };
+}
+
 /** How much of the anchor is inside the viewport and every one of `clippers`. */
-function visibleFraction(rect: DOMRect, clippers: HTMLElement[]): number {
+function visibleFraction(rect: DOMRect, clippers: HTMLElement[], bounds: ReturnType<typeof viewportBounds>): number {
   const area = rect.width * rect.height;
   if (area <= 0) return 0;
   let left = Math.max(rect.left, 0);
-  let top = Math.max(rect.top, 0);
+  let top = Math.max(rect.top, bounds.top);
   let right = Math.min(rect.right, window.innerWidth);
-  let bottom = Math.min(rect.bottom, window.innerHeight);
+  let bottom = Math.min(rect.bottom, bounds.bottom);
   for (const clipper of clippers) {
     const box = clipper.getBoundingClientRect();
     left = Math.max(left, box.left);
@@ -68,17 +97,14 @@ function visibleFraction(rect: DOMRect, clippers: HTMLElement[]): number {
 /**
  * The height a list of `rows` menu rows will come out at, for `estimatedHeight`.
  *
- * A menu row has the same 40dp minimum across input types. The estimate matches
- * that geometry so `Popover` chooses its side before the surface enters.
- * Include the 2dp row gaps and the 8dp padding at each end of the container — the
- * panel's own inset now, so that term is true for every caller of this (the one
- * panel that stands the inset down states its own estimate instead).
+ * Commands default to 40dp rows. Field options and two-line suggestions
+ * pass their own height. Include 2dp row gaps and the caller’s frame inset.
  *
  * Pass `suggestionRow`'s `height` rather than a literal, so the number the row lays
  * out at and the number the side is chosen against cannot be two different numbers.
  */
-export function estimateMenuHeight(rows: number, rowHeight = 40): number {
-  return rows * rowHeight + Math.max(0, rows - 1) * 2 + 8 * 2;
+export function estimateMenuHeight(rows: number, rowHeight = 40, inset = 8): number {
+  return rows * rowHeight + Math.max(0, rows - 1) * 2 + inset * 2;
 }
 
 /**
@@ -97,47 +123,18 @@ export interface SuggestionRow {
 }
 
 /**
- * One row of a list a field suggests — `useCombobox`'s five screens: /search, 订阅标签, a
- * block or tag group's tag field, the glossary's Derpibooru lookup, /messages' people search.
- *
- * It lives here because it is *derived* from the panel's own geometry rather than chosen:
- * a row's corner is the panel's less the 8dp inset — 16 − 8 = 8dp under a menu, 28 − 8 = 20dp
- * under a search bar — and `height` is the figure `estimateMenuHeight` must be handed. Five
- * hand-copied strings had drifted to three geometries, two of each number that matters (8 and
- * 20dp corners, 8 and 12dp inline padding, 12 and 16dp gaps, dense and 56dp rows), and one of
- * them disagreed with its own estimate: a two-line row declared the 40dp dense floor,
- * estimated 48 and laid out at 50.
- *
- * `variant` has to match the `Popover`'s, since the corner is the panel's arithmetic:
- *
- * - **`search`** — M3's 56dp suggestion row, whatever it holds, with 12dp of inline padding,
- *   which is what puts the row on the search bar's own columns: 8 + 12 = 20px is where
- *   `.m3-field[data-size='lg'] > .m3-field-lead` draws the field's glyph, and + 24 + 12 = 56px
- *   is `--field-lead`, where the text you typed starts. A 24dp leading slot and `gap-3` are
- *   therefore not free numbers — they are the two that make both columns land.
- * - **`menu`** — the ordinary 40dp row on both mouse and touch, with
- *   `Select`'s own 8dp inline padding, which with the panel's inset lands on the field's 16dp
- *   text inset. `lines: 2` raises it to 56dp: a 20dp label over an 18dp supporting line does
- *   not fit a dense row, and 56 is the next step the scale offers.
+ * Search suggestions align to the standalone bar: 8dp panel inset, 12dp row
+ * inset, 24dp glyph, 12dp gap. Other rows use the field text inset.
+ * The estimate is refined after wrapping at the actual menu width.
  */
 export function suggestionRow({
   variant = 'menu',
   lines = 1,
 }: { variant?: 'menu' | 'search'; lines?: 1 | 2 } = {}): SuggestionRow {
-  if (variant === 'search') return { className: `${ROW_BASE} min-h-14 rounded-xl px-3`, height: 56 };
-  if (lines === 2) return { className: `${ROW_BASE} min-h-14 rounded-sm px-2`, height: 56 };
-  return { className: `${ROW_BASE} min-h-10 rounded-sm px-2`, height: undefined };
+  if (variant === 'search') return { className: `${ROW_BASE} min-h-14 rounded-xs px-3`, height: 56 };
+  if (lines === 2) return { className: `${ROW_BASE} min-h-14 rounded-xs px-1 sm:px-2`, height: 56 };
+  return { className: `${ROW_BASE} min-h-10 pointer-coarse:min-h-12 rounded-xs px-1 sm:px-2`, height: undefined };
 }
-
-/* A **menu** unfolds out of its trigger and folds back into it as Compose's `DropdownMenu`
- * does: scale on FastSpatial both ways, fade on FastEffects — the fade is what ends it, so the
- * panel is held for that fade. The **search view** is `rememberSearchBarState`'s panel: it expands
- * on SlowSpatial and collapses on DefaultSpatial with a DefaultEffects fade (see the height effect
- * below), held for that fade.
- *
- * Reduced motion removes the travel. The exit hold uses the unscaled duration because
- * useExitAnimation applies the maximum speed itself. */
-const EXIT_MS = SPRING_MS.fastEffects;
 
 export interface PopoverHandle {
   /** The panel element, for a caller that needs its box or its subtree. */
@@ -166,31 +163,30 @@ interface PopoverProps {
   matchAnchorWidth?: boolean;
   /** Extra classes on the panel, for its width. The 8dp inset is the panel's own. */
   className?: string;
-  /**
-   * The 8dp inset its rows sit inside, on by default — one half of the concentric
-   * arithmetic `suggestionRow` does. Off for a panel that is *not* a list of rows and
-   * supplies its own padding (the emoji picker, which wants none at its foot): a
-   * `className` cannot stand it down, because `cn` is a plain join and `p-2` beside
-   * `pt-2` leaves Tailwind's output order to decide the other three sides.
-   */
+  /** The frame owns the 8dp inset. Opt out for custom layouts like the emoji picker. */
   inset?: boolean;
-  /** Search suggestions extend the search bar's material and 28dp silhouette. */
-  variant?: 'menu' | 'search';
+  /** Field and search lists start at the painted edge. Commands keep a gap. */
+  variant?: 'menu' | 'field' | 'search';
   handleRef?: RefObject<PopoverHandle | null>;
   id?: string;
   role?: string;
   'aria-label'?: string;
 }
 
+/** A pick can clear the query and close the list in the same commit. Keep the
+ * actual rows (and their layout) inside the inert portal until it unmounts.
+ * Reopening replaces them immediately, even halfway through an exit. */
+function ListRows({ open, children }: { open: boolean; children: ReactNode }) {
+  const [shown, setShown] = useState(children);
+  if (open && !Object.is(shown, children)) setShown(children);
+  return open ? children : shown;
+}
+
 /**
  * A floating panel anchored to a control.
  *
- * Menu surfaces use a 16dp corner, `surface-container` and level 2. The search
- * variant extends the search bar's 28dp corner and highest container tone,
- * keeping a restrained level 1 shadow only to explain its overlap with the page.
- * Both carry the 8dp inset their rows sit inside. Both recipes live here so
- * width, material, inset and motion cannot drift at call sites — and so does the
- * row's own geometry (`suggestionRow`), which is derived from the panel's.
+ * Match a choice list to the field. A clamped or detached menu floats
+ * independently. Flip toward the larger region when the list will not fit.
  *
  * **What this owns**: the surface, where it goes, how it arrives and leaves, and how
  * it is dismissed. **What it does not own**: the content, or any roving focus inside
@@ -213,27 +209,31 @@ export default function Popover({
   'aria-label': ariaLabel,
 }: PopoverProps) {
   const mounted = useMounted();
+  const anchorName = `--list-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const nativeAnchor = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const shadowRef = useRef<HTMLDivElement>(null);
+  const windowRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   /* Kept in the tree past `open` so the exit has something to play on. The
      shared hook rather than a hand-rolled flag; `Modal` and `Sheet` hold
      themselves open the same way. */
-  const rendering = useExitAnimation(open, variant === 'search' ? SPRING_MS.defaultEffects : EXIT_MS);
+  const rendering = useExitAnimation(open, variant === 'menu' ? SPRING_MS.fastEffects : SPRING_MS.defaultEffects);
   const placedPanel = useRef<HTMLDivElement | null>(null);
-  /* The content box the search view's height runs on, the height it last had on screen (a
-     layout effect can only read the new one), and the run itself with where it is heading. */
-  const heightBox = useRef<HTMLDivElement | null>(null);
+  const revealPose = useRef<{ progress: number; velocity: number } | null>(null);
+  /* Only replacement search results resize the content; the initial reveal
+     and dismissal use the same anchored spring as the other lists. */
   const heightSeen = useRef<number | null>(null);
-  const heightRun = useRef<{ animation: Animation; to: number } | null>(null);
+  const heightRun = useRef<Animation | null>(null);
   const measured = useRef<{ rect: DOMRect; up: boolean; left: number; available: number } | null>(null);
   const [placement, setPlacement] = useState({
-    top: 0,
-    left: 0,
+    inPage: false,
+    attached: false,
     width: 0,
     up: false,
     available: maxHeight,
-    viewportHeight: 0,
   });
 
   /* A live getter rather than a snapshot, so a caller reading `.element` always
@@ -251,15 +251,45 @@ export default function Popover({
     [],
   );
 
+  // The browser can apply the scroll offset directly on the compositor.
+  // Keep the anchor live through the exit, even when the list is inert.
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current,
+      panel = panelRef.current;
+    if (
+      !rendering ||
+      !mounted ||
+      variant === 'menu' ||
+      !anchor ||
+      !panel ||
+      !CSS.supports('position-anchor', anchorName) ||
+      !CSS.supports('top', 'anchor(bottom)')
+    )
+      return;
+    const previous = anchor.style.getPropertyValue('anchor-name');
+    anchor.style.setProperty('anchor-name', anchorName);
+    panel.style.setProperty('position-anchor', anchorName);
+    nativeAnchor.current = true;
+    return () => {
+      nativeAnchor.current = false;
+      anchor.style.setProperty('anchor-name', previous);
+      panel.style.removeProperty('position-anchor');
+    };
+  }, [anchorRef, anchorName, mounted, rendering, variant]);
+
   const measure = useCallback(
-    (rect: DOMRect) => {
-      const estimate = Math.min(estimatedHeight ?? maxHeight, maxHeight);
-      const spaceBelow = window.innerHeight - rect.bottom - MENU_MARGIN - VIEWPORT_PADDING;
-      const spaceAbove = rect.top - MENU_MARGIN - VIEWPORT_PADDING;
-      /* Upwards only when it does not fit below AND there is more room above.
-       Testing the space below alone left a six-row panel clamped to two rows
-       with a scrollbar over an empty upper half. */
-      const up = estimate > spaceBelow && spaceAbove > spaceBelow;
+    (rect: DOMRect, bounds = viewportBounds(variant === 'menu' ? null : anchorRef.current)) => {
+      // Until the width commits, use the row estimate. Afterwards account for
+      // wrapped labels, supporting lines and the larger touch target. Never
+      // measure the animated height of a changing search suggestion list.
+      const panel = panelRef.current;
+      const content = contentRef.current;
+      const scroll = scrollRef.current;
+      const measuredHeight =
+        variant === 'field' && panel && content && scroll && Math.abs(panel.offsetWidth - rect.width) < 1
+          ? content.offsetHeight + panel.offsetHeight - scroll.offsetHeight
+          : undefined;
+      const estimate = Math.min(measuredHeight ?? estimatedHeight ?? maxHeight, maxHeight);
       // Intrinsic menus already exist in the opening commit. For a matched panel the DOM
       // still has the previous width (or just its padding), so clamp against the new one.
       const panelWidth = matchAnchorWidth
@@ -267,27 +297,46 @@ export default function Popover({
         : (panelRef.current?.offsetWidth ?? 0);
       const aligned = matchAnchorWidth ? rect.left : rect.left + (rect.width - panelWidth) / 2;
       const left = clamp(aligned, VIEWPORT_PADDING, window.innerWidth - VIEWPORT_PADDING - panelWidth);
-      const next = {
-        top: up ? rect.top - MENU_MARGIN : rect.bottom + MENU_MARGIN,
-        left,
-        width: rect.width,
-        up,
-        available: clamp(up ? spaceAbove : spaceBelow, 0, maxHeight),
-        viewportHeight: window.innerHeight,
-      };
-      measured.current = { rect, up, left, available: next.available };
+      const attached =
+        variant !== 'menu' && matchAnchorWidth && Math.abs(left - rect.left) < 0.5 && panelWidth === rect.width;
+      const gap = attached ? 0 : MENU_MARGIN;
+      const spaceBelow = bounds.bottom - rect.bottom - gap - VIEWPORT_PADDING;
+      const spaceAbove = rect.top - bounds.top - gap - VIEWPORT_PADDING;
+      // A list that already fits above the field should not jump through it
+      // as soon as scrolling frees the same amount of room below.
+      const previous = measured.current;
+      const keepAbove = attached && previous?.up && placedPanel.current === panel && spaceAbove >= estimate;
+      const up = keepAbove || (estimate > spaceBelow && spaceAbove > spaceBelow);
+      const available = clamp(up ? spaceAbove : spaceBelow, 0, maxHeight);
+      const fitted =
+        content && measuredHeight
+          ? measuredHeight > available
+            ? fitOptions(content, measuredHeight - content.offsetHeight, available)
+            : maxHeight
+          : available;
+      const next = { inPage: bounds.inPage, attached, width: rect.width, up, available: fitted };
+      measured.current = { rect, up, left, available: fitted };
+      // Own coordinates outside React. A scroll need not wait for another
+      // render, and a pending render cannot overwrite a newer position.
+      if (panel) {
+        // Native anchors resolve after animation callbacks, before paint. A
+        // rect read in the scroll event would still see the previous snapshot.
+        const pinned = attached && nativeAnchor.current;
+        panel.style.left = pinned ? 'anchor(left)' : `${left}px`;
+        panel.style.top = up ? 'auto' : pinned ? 'anchor(bottom)' : `${rect.bottom + gap}px`;
+        panel.style.bottom = !up ? 'auto' : pinned ? 'anchor(top)' : `${window.innerHeight - rect.top + gap}px`;
+      }
       setPlacement((prev) =>
-        prev.top === next.top &&
-        prev.left === next.left &&
-        prev.width === next.width &&
-        prev.up === next.up &&
-        prev.available === next.available &&
-        prev.viewportHeight === next.viewportHeight
+        prev.inPage === next.inPage &&
+        prev.attached === attached &&
+        prev.width === rect.width &&
+        prev.up === up &&
+        prev.available === fitted
           ? prev
           : next,
       );
     },
-    [estimatedHeight, maxHeight, matchAnchorWidth],
+    [estimatedHeight, maxHeight, matchAnchorWidth, variant, anchorRef],
   );
 
   /* Measure before the first paint of an opening panel, never after. Writing
@@ -299,21 +348,43 @@ export default function Popover({
     if (mounted && open && anchor) measure(anchor.getBoundingClientRect());
   }, [mounted, open, measure, anchorRef]);
 
-  /* One layout effect owns both directions. Cancelling the
-     entrance in a layout cleanup and starting the exit in a passive effect
-     exposed the full-sized panel for a frame. Commit the current pose before
-     cancellation so an interrupted morph and its content keep their place.
+  /* Refine the first estimate at the committed list width without re-reading
+     the anchor or restarting a command menu’s entrance. */
+  useLayoutEffect(() => {
+    const geometry = measured.current;
+    if (open && variant === 'field' && geometry && geometry.rect.width === placement.width) {
+      measure(geometry.rect);
+    }
+  }, [open, variant, measure, placement.width]);
 
-     The transform is resolved from real trigger and panel geometry. Content
-     becomes visible once the expanding surface is nearly full size and finishes
-     on the same clock; it does not trail after the container. Reduced/search
-     keep one fade, with no independent content animation. */
+  const listSide = placement.attached ? (placement.up ? 'above' : 'below') : undefined;
+  /* Mirror the trigger’s cap on the detached surface. */
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current;
+    const panel = panelRef.current;
+    if (!rendering || !listSide || !anchor || !panel) return;
+    if (anchor.dataset.shape === 'pill') {
+      panel.setAttribute('data-list-cap', anchor.dataset.size === 'sm' ? 'compact' : 'regular');
+    }
+    return () => panel.removeAttribute('data-list-cap');
+  }, [anchorRef, listSide, rendering]);
+
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current;
+    if (!open || !listSide || !anchor) return;
+    anchor.setAttribute('data-list-side', listSide);
+    return () => anchor.removeAttribute('data-list-side');
+  }, [anchorRef, listSide, open]);
+
+  /* Keep the command morph separate from list expansion. A fixed hit box
+     contains a springy backing and a reveal of unscaled rows. Capture
+     the interrupted pose before reversing the tracks. */
   useLayoutEffect(() => {
     if (!mounted || !rendering) {
       placedPanel.current = null;
-      heightRun.current?.animation.cancel();
+      revealPose.current = null;
+      heightRun.current?.cancel();
       heightRun.current = null;
-      heightBox.current = null;
       heightSeen.current = null;
       return;
     }
@@ -329,6 +400,19 @@ export default function Popover({
 
     const tier = motionTier('overlay');
     const morph = variant === 'menu' && tier === 'standard';
+    const surface = surfaceRef.current;
+    const shadow = shadowRef.current;
+    const mask = windowRef.current;
+    const slot = mask?.querySelector<HTMLDivElement>(':scope > .os-slot-popover');
+    const reveal = surface && shadow && mask && slot && listSide && tier === 'standard';
+    // Read the resting corner before animating only the edge facing the list.
+    const controls = anchor.matches('button')
+      ? [anchor]
+      : Array.from(anchor.querySelectorAll<HTMLElement>(':scope > fieldset, :scope > button'));
+    const paired = !!anchor.closest('.m3-field-pair');
+    const radius = anchor.dataset.shape === 'pill' ? geometry.rect.height / 2 : 8;
+    const panelHeight = reveal ? panel.offsetHeight : 0;
+    const rowInset = reveal ? Math.max(0, (panelHeight - slot.clientHeight) / 2) : 0;
     let collapsed = 'none';
     if (morph) {
       const width = panel.offsetWidth;
@@ -348,29 +432,57 @@ export default function Popover({
     placedPanel.current = panel;
     const panelStyle = getComputedStyle(panel);
     const fromTransform = firstPlacement && open ? collapsed : panelStyle.transform;
-    const fromOpacity = firstPlacement && open ? '0' : panelStyle.opacity;
+    const pose = revealPose.current;
+    const fromScale = firstPlacement && open ? 0 : (pose?.progress ?? 1);
+    const toScale = open || !reveal ? 1 : 0;
+    // Fade content separately; keep the moving surface opaque over page text.
+    const fadeTarget = reveal ? slot : panel;
+    const fromOpacity = firstPlacement && open ? '0' : getComputedStyle(fadeTarget).opacity;
     const fromContentOpacity = firstPlacement && open && morph ? '0' : getComputedStyle(content).opacity;
     const transform = open ? 'none' : collapsed;
     const opacity = open ? '1' : '0';
     panel.style.transform = transform;
     panel.style.opacity = opacity;
-    // One stable origin also makes an in-flight above/below flip continuous.
-    panel.style.transformOrigin = '0 0';
+    if (slot) slot.style.opacity = reveal ? opacity : '1';
+    if (surface && shadow) surface.style.transform = shadow.style.transform = 'none';
+    if (mask && slot) mask.style.transform = slot.style.transform = 'none';
     content.style.opacity = morph && !open ? '0' : '1';
 
     if (tier === 'off') return;
 
-    if (fromOpacity === opacity && fromTransform === transform && fromContentOpacity === content.style.opacity) return;
-    /* An anchored menu *unfolds out of its trigger* and folds back into it as Compose's
-       `DropdownMenu` does: its scale on FastSpatial **both ways**, its fade on FastEffects —
-       `Menu.kt` runs one `transitionSpec` per property for open and close alike. The search view
-       is `rememberSearchBarState`'s: it expands on SlowSpatial and collapses on DefaultSpatial
-       (its height, below), its fade on DefaultEffects both ways so the collapse stays visible.
-       Opacity always rides an effects spring of its own: on an under-damped spring it would be
-       clipped above 1. */
+    if (
+      fromOpacity === opacity &&
+      fromTransform === transform &&
+      fromContentOpacity === content.style.opacity &&
+      (!reveal || fromScale === toScale)
+    )
+      return;
     const timing = springTiming('fastSpatial', 'overlay');
-    const fade = springTiming(variant === 'search' ? 'defaultEffects' : 'fastEffects', 'overlay');
-    const running = [panel.animate([{ opacity: fromOpacity }, { opacity }], { ...fade, fill: 'both' })];
+    const fade = springTiming(reveal && !open ? 'defaultEffects' : 'fastEffects', 'overlay');
+    const running = [fadeTarget.animate([{ opacity: fromOpacity }, { opacity }], { ...fade, fill: 'both' })];
+    let readPose: (() => { progress: number; velocity: number }) | undefined;
+    if (reveal && fromScale !== toScale) {
+      const duration = open ? scaledMs(COMPONENT_SPRING_MS.optionList, 'overlay') : fade.duration;
+      const motion = listReveal(fromScale, toScale, pose?.velocity ?? 0, panelHeight, duration);
+      const tracks = listTracks(motion, placement.up, rowInset);
+      const play = (node: HTMLElement, track: typeof tracks.surface) => {
+        const animation = node.animate(track.keyframes, { duration, easing: track.easing, fill: 'both' });
+        running.push(animation);
+        return animation;
+      };
+      const backing = play(surface, tracks.surface);
+      play(shadow, tracks.surface);
+      play(mask, tracks.mask);
+      play(slot, tracks.rows);
+      play(panel, tracks.visibility);
+      const joint = tracks.joint(radius, paired);
+      for (const control of controls) play(control, joint);
+      readPose = () => {
+        if (backing.currentTime == null) return { progress: toScale, velocity: 0 };
+        const ms = clamp(Number(backing.currentTime), 0, duration);
+        return { progress: motion.at(ms / duration), velocity: motion.velocity(ms) };
+      };
+    }
     if (fromTransform !== transform) {
       running.push(panel.animate([{ transform: fromTransform }, { transform }], { ...timing, fill: 'both' }));
     }
@@ -399,9 +511,12 @@ export default function Popover({
     );
 
     return () => {
+      revealPose.current = readPose?.() ?? { progress: toScale, velocity: 0 };
       active = false;
       for (const animation of running) {
-        if (animation.playState !== 'idle') {
+        // List transforms and corners are rebuilt from one live spring pose.
+        // Never commit their transient values to the trigger or a new list.
+        if (animation.playState !== 'idle' && (morph || animation === running[0])) {
           try {
             animation.commitStyles();
           } catch {
@@ -411,94 +526,59 @@ export default function Popover({
         animation.cancel();
       }
     };
-  }, [open, mounted, rendering, placement.up, placement.width, anchorRef, variant, matchAnchorWidth]);
+  }, [open, mounted, rendering, placement.up, placement.width, listSide, anchorRef, variant, matchAnchorWidth]);
 
-  /* The search view's second track: its height.
-   *
-   * M3's docked search bar expands and shrinks its suggestion view vertically along with the
-   * fade — `DockedEnterTransition` is `fadeIn + expandVertically`, `DockedExitTransition` is
-   * `fadeOut + shrinkVertically`, both on one spec — where this panel only faded, so a list
-   * that comes to 462px at eight rows simply appeared over the page. The arrangement is
-   * borrowed; the literal durations are not (M3's are 600ms in and 350ms out, each behind a
-   * 100ms delay, and shared with its full-screen variant). It rides the clock above, both
-   * directions.
-   *
-   * **The box that moves is the content wrapper, never the scroller.** The rows are laid out
-   * at their final size and revealed by the wrapper's bottom edge, so the scroller's own box
-   * always fits exactly what is inside it and no scrollbar flickers through the run — which is
-   * the whole reason the height is not simply animated on the panel.
-   *
-   * One effect owns all three of its changes — arriving, leaving, and following the rows when
-   * a lookup replaces them (`keepPrevious` hands this panel a new list on nearly every
-   * keystroke, and it used to jump from five rows to two). Each starts from the height on
-   * screen, so they interrupt one another instead of fighting. Its dependency is the content
-   * itself: `children` is the same element while the panel merely repositions — this component
-   * re-renders on every scroll frame — so a scroll reads no layout here.
-   */
+  /* Search results can change while open. Let replacement rows follow their
+     content height on the layout spring; never double-animate the entrance. */
   useLayoutEffect(() => {
     const panel = panelRef.current;
     const box = contentRef.current;
     const scroller = scrollRef.current;
-    if (!mounted || !rendering || variant !== 'search' || !panel || !box || !scroller) return;
+    if (!open) {
+      // Freeze the visible height for the fold. A reversal can resize from
+      // here; the portal teardown above clears both the run and the height.
+      heightRun.current?.pause();
+      return;
+    }
+    if (!mounted || variant !== 'search' || !panel || !box || !scroller) return;
     const geometry = measured.current;
     if (!geometry || placement.width !== geometry.rect.width || placement.available !== geometry.available) return;
-    /* Already out, or on its way: a parent that re-renders mid-exit must not restart the
-       shrink, and one that re-renders after it must not let the box spring back to its
-       content behind the fading panel — which would also cost the next opening its
-       expansion, since the height it starts from is the height it is holding. */
-    if (!open && (heightRun.current?.to === 0 || heightSeen.current === 0)) return;
-
-    const first = heightBox.current !== box;
-    heightBox.current = box;
     /* The height on screen. A run in flight *is* that height, and reading it before the run
        is let go is what makes an interruption continuous. With nothing running, the commit has
        already replaced the layout, so the only honest source is the height remembered from the
        last pass — this is the one thing a layout effect cannot read, and the reason
        `FollowHeight` reaches for `getSnapshotBeforeUpdate` instead. */
-    const live = heightRun.current ? box.getBoundingClientRect().height : (heightSeen.current ?? 0);
-    heightRun.current?.animation.cancel();
+    const live = heightRun.current ? box.getBoundingClientRect().height : heightSeen.current;
+    heightRun.current?.cancel();
     heightRun.current = null;
     box.style.height = '';
     box.style.clipPath = '';
 
     const natural = box.getBoundingClientRect().height;
     heightSeen.current = natural;
-    if (motionTier('overlay') === 'off') return;
-    if (Math.abs((open ? natural : 0) - live) < 0.5) return;
-
+    if (live == null || motionTier('overlay') === 'off') return;
     /* Both ends are clamped to what the panel can actually show, because height above that
        belongs to the scroller: a shrink from eight rows to two would otherwise spend its
        first 58% invisible and then fall off a cliff. The frame is the panel's own padding,
        measured rather than assumed, since a caller may set its own. */
     const cap = Math.max(0, placement.available - (panel.offsetHeight - scroller.offsetHeight));
-    const from = first ? 0 : Math.min(live, cap);
-    const to = open ? Math.min(natural, cap) : 0;
+    const from = Math.min(live, cap);
+    const to = Math.min(natural, cap);
     if (Math.abs(to - from) < 0.5) return;
 
     // Only the bottom edge, so a row's ring or its wave stays whole on the other three.
     box.style.clipPath = 'inset(-100vmax -100vmax 0 -100vmax)';
-    /* `rememberSearchBarState`: the first placement of an opening panel expands on SlowSpatial,
-       and a leaving one collapses on DefaultSpatial (a collapse that overshoots past zero is
-       simply clamped at zero height). Anything in between — a list replaced underneath, or a
-       re-aim once the measured space below arrives — is a box following its content, so it
-       takes `FollowHeight`'s layout spring, which never overshoots the rows. */
-    const timing = springTiming(!open ? 'defaultSpatial' : first ? 'slowSpatial' : 'layout', 'overlay');
+    const timing = springTiming('layout', 'overlay');
     const animation = box.animate([{ height: `${from}px` }, { height: `${to}px` }], {
       ...timing,
       fill: 'both',
     });
-    heightRun.current = { animation, to };
+    heightRun.current = animation;
     const release = () => {
-      if (heightRun.current?.animation !== animation) return;
+      if (heightRun.current !== animation) return;
       heightRun.current = null;
       animation.cancel();
       box.style.clipPath = '';
-      if (to === 0) {
-        /* Gone: hold the box closed rather than letting it spring back to its content behind
-           the fading panel, so a re-open inside the exit window starts from nothing. */
-        box.style.height = '0px';
-        heightSeen.current = 0;
-      }
     };
     animation.finished.then(release, release);
   }, [open, mounted, rendering, variant, children, placement.width, placement.available]);
@@ -518,37 +598,82 @@ export default function Popover({
      focus that was inside the panel back to the trigger *without scrolling to it*,
      so the page stays where the user put it and the keyboard is not dropped.
 
-     The shared listener is passive and coalesced to one frame. It ignores scrolls
-     outside the anchor's ancestor chain, including this panel's own options. */
+     Track only the anchor’s scroll ancestors, never the list’s own viewport. */
   useEffect(() => {
     if (!open) return;
     const anchor = anchorRef.current;
     if (!anchor) return;
     const clippers = clippingAncestors(anchor);
-    return observeAnchorReflow(anchor, () => {
+    const follow = () => {
       const rect = anchor.getBoundingClientRect();
-      if (visibleFraction(rect, clippers) < DETACH_BELOW) {
+      const bounds = viewportBounds(variant === 'menu' ? null : anchor);
+      if (visibleFraction(rect, clippers, bounds) < DETACH_BELOW) {
         const panel = panelRef.current;
         if (panel && panel.contains(document.activeElement)) anchor.focus({ preventScroll: true });
         onCloseRef.current(false);
         return;
       }
-      measure(rect);
+      measure(rect, bounds);
+    };
+    const stop = observeAnchorReflow(anchor, follow, variant === 'menu' ? 'frame' : 'immediate');
+    if (variant === 'menu') return stop;
+    const keyboard = subscribeKeyboardViewport(follow);
+    const observer = new ResizeObserver(follow);
+    observer.observe(anchor);
+    if (variant === 'field' && contentRef.current) observer.observe(contentRef.current);
+    return () => {
+      stop();
+      keyboard();
+      observer.disconnect();
+    };
+  }, [open, measure, anchorRef, variant]);
+
+  /* Changing the available space can hide an unchanged active option.
+     Observe the viewport, not scroll events: manual scrolling must win. */
+  useEffect(() => {
+    const list = scrollRef.current;
+    const anchor = anchorRef.current;
+    if (!open || variant === 'menu' || !anchor || !list) return;
+    const observer = new ResizeObserver(() => {
+      const owner = anchor.matches('[role=combobox]') ? anchor : anchor.querySelector('[role=combobox]');
+      const id = owner?.getAttribute('aria-activedescendant');
+      const active = id ? document.getElementById(id) : null;
+      if (active && list.contains(active) && list.clientHeight > 0) {
+        revealRow(list, active, active.hasAttribute('data-option') ? 0 : undefined);
+      }
     });
-  }, [open, measure, anchorRef]);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [open, variant, anchorRef]);
 
   useEffect(() => {
     if (!open) return;
+    let outsideTouch: number | undefined;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (panelRef.current?.contains(target) || anchorRef.current?.contains(target)) return;
-      // `false` — a press elsewhere is the user moving on, so yanking focus
-      // back to the trigger would fight what they just did.
-      onClose(false);
+      // The browser cancels a touch pointer when scrolling takes over. Wait
+      // for a completed tap before dismissing a list; do not block the pan.
+      if (variant !== 'menu' && event.pointerType === 'touch') {
+        outsideTouch = event.pointerId;
+        return;
+      }
+      onCloseRef.current(false);
+    };
+    const finishTouch = (event: PointerEvent) => {
+      if (event.pointerId !== outsideTouch) return;
+      outsideTouch = undefined;
+      if (event.type === 'pointerup') onCloseRef.current(false);
     };
     document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [open, onClose, anchorRef]);
+    document.addEventListener('pointerup', finishTouch, true);
+    document.addEventListener('pointercancel', finishTouch, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('pointerup', finishTouch, true);
+      document.removeEventListener('pointercancel', finishTouch, true);
+    };
+  }, [open, anchorRef, variant]);
 
   const closeAndRefocus = useCallback(() => onClose(true), [onClose]);
   const layer = useOverlayLayer(open && mounted && rendering, panelRef, {
@@ -564,6 +689,9 @@ export default function Popover({
         ref={panelRef}
         id={id}
         role={role}
+        data-list-position={listSide}
+        /* Padding and section headers should not steal the caret or commit a row. */
+        onMouseDown={variant === 'menu' ? undefined : (event) => event.preventDefault()}
         aria-label={ariaLabel}
         /* `inert` while leaving, not `pointer-events: none`. The panel is held in
          * the tree for the exit, and for those milliseconds it was still a focusable
@@ -577,54 +705,40 @@ export default function Popover({
         style={{
           zIndex: layer.depth ? `calc(var(--z-popover) + ${layer.depth})` : undefined,
           position: 'fixed',
-          top: placement.up ? undefined : placement.top,
-          bottom: placement.up ? placement.viewportHeight - placement.top : undefined,
-          left: placement.left,
+          // The command morph computes its translation from the panel’s top left.
+          transformOrigin: variant === 'menu' ? '0 0' : undefined,
           width: matchAnchorWidth ? placement.width : undefined,
           /* A panel wider than the screen has to shrink, not merely be pushed
            inward — the clamp above can only move it. */
           maxWidth: `calc(100vw - ${VIEWPORT_PADDING * 2}px)`,
           maxHeight: `${placement.available}px`,
         }}
-        /* **The panel is the frame; the rows scroll inside its inset.**
-         It used to be the scroller itself, and a padded scroll container gives its
-         padding away the moment it scrolls: at any offset the content's top is above
-         the padding box, so a row sat flush against the panel's top edge and ran
-         under its 28dp corners (screenshotted) — the list read as bleeding out of
-         the surface rather than sitting in it. The frame keeps the inset at both
-         ends, puts the scrollbar 8dp inside the corner instead of across it, and
-         cuts a half-scrolled row at a straight edge. The emoji picker's caption
-         wants this too: it is `sticky bottom-0` against "whichever surface scrolls
-         the picker", and that is now the inner box, still flush with the panel's
-         own bottom edge (measured).
-
-         `overflow: clip` on the frame, not hidden: it is no scroll container, so
-         nothing can scroll it to a stray offset, and it still holds the rows inside
-         its silhouette. The panel was already clipping on both axes, since
-         `overflow-y: auto` beside an `overflow-x: visible` computes to `auto`.
-
-         **The 8dp inset is the panel's, not the caller's.** Rows sit 8dp inside
-         the outer corner — that inset is one half of the concentric arithmetic
-         `suggestionRow` does (row corner = panel corner − inset), so a call site
-         that forgot it got 8dp rows flush against a 16dp panel and a crescent of
-         surface at each corner (/messages' people search did). Five of the seven
-         menu panels passed `p-2`, one forgot it, and one wants its own asymmetric
-         padding — the emoji picker, which says so with `inset={false}`.
-
-         Both variants lay out at final dimensions before animating. Menu content
-         fades in as its surface expands; the search view fades and expands. */
         className={cn(
-          /* `forced-boundary`: forced colors flattens the surface tone and drops the
-           shadow, the panel's only two separations from the page under it. */
-          'text-on-surface z-popover flex flex-col overflow-clip forced-boundary',
+          'text-on-surface flex flex-col',
+          // A page list can still be following a fling during its inert exit.
+          // It must pass behind chrome, unlike a list owned by a dialog.
+          placement.inPage && !layer.depth ? 'z-page-list' : 'z-popover',
           inset && 'p-2',
-          variant === 'search'
-            ? 'rounded-2xl bg-surface-container-highest shadow-e1'
-            : 'rounded-lg bg-surface-container shadow-e2',
+          variant === 'menu' ? 'overflow-clip rounded-lg bg-surface-container shadow-e2 forced-boundary' : 'rounded-md',
           className,
         )}
       >
-        {/* `popover-scrollbar` with `ScrollArea` floats over content with zero gutter,
+        {variant !== 'menu' && (
+          <>
+            <div data-list-feather="" aria-hidden="true" className="pointer-events-none absolute -z-10">
+              <div ref={shadowRef} data-list-shadow="" className="absolute" />
+            </div>
+            <div data-list-paint="" aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
+              <div
+                ref={surfaceRef}
+                data-list-surface=""
+                className="absolute inset-0 bg-surface-container forced-boundary"
+              />
+            </div>
+          </>
+        )}
+        <div ref={windowRef} data-list-window="" className={variant === 'menu' ? 'contents' : 'flex min-h-0 flex-col'}>
+          {/* `popover-scrollbar` with `ScrollArea` floats over content with zero gutter,
           keeping short menus flush to the right edge and avoiding width shifts on growth.
 
           `overflow-y: auto` unconditionally, never a conditional hidden — the
@@ -635,28 +749,29 @@ export default function Popover({
           the box a horizontal scroller too, and `clip` is *used* as hidden next to a
           scrolling axis anyway (measured), so hidden is what applies either way.
 
-          Its corner is the rows' own — the same `outer − inset` arithmetic — so the
-          edge that cuts a half-scrolled row is the shape the rows already have, and
-          `relative` makes it the rows' offset parent, which is what lets `revealRow`
+          The viewport clips at the same corners as the options. Keeping the
+          viewport relative makes it the offset parent, so `revealRow` can
           place the cursor from layout offsets rather than from a transformed rect. */}
-        <ScrollArea
-          axis="y"
-          className={cn(
-            'os-slot-popover flex min-h-0 flex-col',
-            inset && (variant === 'search' ? 'rounded-xl' : 'rounded-sm'),
-          )}
-          slotProps={{ 'data-os-inset': inset ? variant : undefined }}
-          viewportRef={scrollRef}
-          viewportProps={{ 'data-popover-scroller': '' }}
-          viewportClassName={cn(
-            'popover-scrollbar relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain',
-            inset && (variant === 'search' ? 'rounded-xl' : 'rounded-sm'),
-          )}
-        >
-          <div ref={contentRef} role="presentation" className={inset ? 'flex flex-col gap-0.5' : undefined}>
-            {children}
-          </div>
-        </ScrollArea>
+          <ScrollArea
+            axis="y"
+            autoHide={variant === 'menu' ? 'auto' : 'never'}
+            className={cn(
+              'os-slot-popover flex min-h-0 flex-col',
+              inset && (variant === 'menu' ? 'rounded-sm' : 'rounded-xs'),
+            )}
+            slotProps={{ 'data-os-inset': inset ? variant : undefined }}
+            viewportRef={scrollRef}
+            viewportProps={{ 'data-popover-scroller': '' }}
+            viewportClassName={cn(
+              'popover-scrollbar relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain',
+              inset && (variant === 'menu' ? 'rounded-sm' : 'rounded-xs'),
+            )}
+          >
+            <div ref={contentRef} role="presentation" className={inset ? 'flex flex-col gap-0.5' : undefined}>
+              {variant === 'menu' ? children : <ListRows open={open}>{children}</ListRows>}
+            </div>
+          </ScrollArea>
+        </div>
       </div>
     </OverlayLayerContext.Provider>,
     document.body,

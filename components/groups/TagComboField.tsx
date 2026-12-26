@@ -108,6 +108,8 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
 
   const box = useCombobox({
     options,
+    getOptionKey: (tag) => tag.en.toLowerCase(),
+    disabled,
     open: listOpen,
     onOpenChange: setListOpen,
     onSelect: (tag) => {
@@ -137,45 +139,45 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
 
   return (
     <div>
-      <div ref={wrapRef}>
-        <Input
-          ref={inputRef}
-          type="text"
-          label={label}
-          icon={<MdSearch size={ICON.standard} />}
-          value={text}
-          onChange={handleChange}
-          placeholder={placeholder}
-          disabled={disabled}
-          error={hint ?? error}
-          helper={helper}
-          /* A tag is a name, not prose: no capitalising, no correction, no form history laid
+      <Input
+        shellRef={wrapRef}
+        ref={inputRef}
+        type="text"
+        label={label}
+        icon={<MdSearch size={ICON.standard} />}
+        value={text}
+        onChange={handleChange}
+        placeholder={placeholder}
+        disabled={disabled}
+        error={hint ?? error}
+        helper={helper}
+        /* A tag is a name, not prose: no capitalising, no correction, no form history laid
              over the dictionary's own list. */
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          enterKeyHint="done"
-          {...box.inputProps}
-          onBlur={() => setListOpen(false)}
-          trailing={
-            /* Enter's twin, for a keyboard without one in reach and for anyone who does not
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        enterKeyHint="done"
+        {...box.inputProps}
+        onBlur={() => setListOpen(false)}
+        trailing={
+          /* Enter's twin, for a keyboard without one in reach and for anyone who does not
                think to press it. It adds what was typed; a suggestion is added by its row. */
-            <IconButton
-              aria-label="添加标签"
-              icon={<MdAdd />}
-              disabled={disabled || splitTags(text).length === 0}
-              /* The field keeps the caret, and a phone its keyboard. */
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={addTyped}
-            />
-          }
-        />
-      </div>
+          <IconButton
+            aria-label="添加标签"
+            icon={<MdAdd />}
+            disabled={disabled || splitTags(text).length === 0}
+            /* The field keeps the caret, and a phone its keyboard. */
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={addTyped}
+          />
+        }
+      />
       <Popover
-        open={box.isOpen && !disabled}
+        open={box.isOpen}
         onClose={() => setListOpen(false)}
         anchorRef={wrapRef}
+        variant="field"
         maxHeight={288}
         estimatedHeight={estimateMenuHeight(options.length, ROW.height)}
         {...box.listboxProps}

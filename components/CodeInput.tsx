@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { useContext, useEffect, useRef, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { FieldSupportContext } from './Field';
 import { cn } from '@/lib/utils';
 
 interface CodeInputProps {
@@ -25,10 +26,8 @@ const clean = (raw: string) => raw.replace(/\D/g, '');
 /**
  * A one-time-code field.
  *
- * M3 has no component for this, so the thing that matters is that it wears the
- * *text field's* vocabulary rather than inventing a second one: the outlined
- * field's 12dp corner, its `outline` boundary, and its focus indicator (the outline
- * thickening to 2dp `primary`, with no ring beside it).
+ * Six filled segments share one name and message. The same indicator as a
+ * form field identifies the active digit without moving its baseline.
  *
  * The parts easy to forget, all handled here:
  *
@@ -54,6 +53,7 @@ export default function CodeInput({
   'aria-label': ariaLabel = '验证码',
   className = '',
 }: CodeInputProps) {
+  const support = useContext(FieldSupportContext);
   const boxes = useRef<(HTMLInputElement | null)[]>([]);
   const digits = Array.from({ length }, (_, i) => value[i] ?? '');
   /* True while this component moves focus itself. `focus()` fires the box's `onFocus`
@@ -138,74 +138,70 @@ export default function CodeInput({
     <div
       role="group"
       aria-label={ariaLabel}
+      aria-describedby={support.id}
       className={cn('flex items-center justify-center gap-2 sm:gap-3', className)}
     >
       {digits.map((digit, i) => (
-        <input
+        <span
           key={i}
-          ref={(el) => {
-            boxes.current[i] = el;
-          }}
-          type="text"
-          inputMode="numeric"
-          /* No `maxLength`. The platform's one-time-code autofill (iOS from Messages
+          className="m3-field-surface relative h-field w-10 min-w-0 sm:w-11"
+          data-invalid={support.invalid ? '' : undefined}
+          data-disabled={disabled ? '' : undefined}
+        >
+          <input
+            aria-invalid={support.invalid || undefined}
+            ref={(el) => {
+              boxes.current[i] = el;
+            }}
+            type="text"
+            inputMode="numeric"
+            /* No `maxLength`. The platform's one-time-code autofill (iOS from Messages
              and Mail, Android from SMS) writes the *whole* code into the focused box,
              and a one-character limit cut it to its first digit. */
-          autoComplete="one-time-code"
-          value={digit}
-          disabled={disabled}
-          aria-label={`${ariaLabel} 第 ${i + 1} 位，共 ${length} 位`}
-          onFocus={(event) => {
-            /* The value is left-packed, so a box past the first empty one has nothing
+            autoComplete="one-time-code"
+            value={digit}
+            disabled={disabled}
+            aria-label={`${ariaLabel} 第 ${i + 1} 位，共 ${length} 位`}
+            onFocus={(event) => {
+              /* The value is left-packed, so a box past the first empty one has nothing
                to edit: typing there wrote into that first empty box while the caret
                stayed where it was. Land on the first empty box instead — for a focus the
                user gave, never for this component's own advance (`steering`). */
-            if (!steering.current && i > value.length) {
-              focusBox(value.length);
-              return;
-            }
-            event.target.select();
-          }}
-          onChange={(event) => {
-            const typed = clean(event.target.value);
-            if (!typed) {
-              setAt(i, '');
-              return;
-            }
-            const own = digits[i];
-            if (typed.length >= length) {
-              /* A whole code: autofill writes it into the focused box, over that box's
+              if (!steering.current && i > value.length) {
+                focusBox(value.length);
+                return;
+              }
+              event.target.select();
+            }}
+            onChange={(event) => {
+              const typed = clean(event.target.value);
+              if (!typed) {
+                setAt(i, '');
+                return;
+              }
+              const own = digits[i];
+              if (typed.length >= length) {
+                /* A whole code: autofill writes it into the focused box, over that box's
                  digit (selected on focus) or after it. */
-              fill(typed.length > length && own && typed.startsWith(own) ? typed.slice(own.length) : typed, i);
-              return;
-            }
-            /* A key press on a filled box replaces it (`onFocus` selected the
+                fill(typed.length > length && own && typed.startsWith(own) ? typed.slice(own.length) : typed, i);
+                return;
+              }
+              /* A key press on a filled box replaces it (`onFocus` selected the
                contents); an append the caret was not over reads the same. */
-            const appended = own && typed.length > 1 && typed.startsWith(own) ? typed.slice(own.length) : typed;
-            if (appended.length <= 1) {
-              setAt(i, (appended || typed).slice(-1));
-              if (i < length - 1) focusBox(i + 1);
-              return;
-            }
-            // Several digits at once: autofill, a keyboard's suggestion, an IME commit.
-            fill(appended, i);
-          }}
-          onKeyDown={(event) => onKeyDown(event, i)}
-          onPaste={(event) => onPaste(event, i)}
-          /* Outlined field language: 12dp corner (`rounded-md`), 56dp height, an `outline`
-             boundary darkening on hover, and an inset 1px ring + primary-ink border on focus
-             (total 2dp thickness without changing border-width, so the centred digit never shifts). */
-          className={cn(
-            // Native fields have an intrinsic width floor; release it so all
-            // six boxes still fit inside a narrow dialog's content column.
-            'text-title-m-emphasized h-14 w-10 min-w-0 touch-manipulation rounded-md border border-outline text-center tabular-nums sm:w-11',
-            'text-on-surface focus-visible:outline-hidden',
-            'spring-fast-effects transition-[border-color,box-shadow]',
-            'hover:not-focus:not-disabled:border-on-surface',
-            'focus:border-primary-ink focus:inset-ring-1 focus:inset-ring-primary-ink',
-            'disabled:cursor-not-allowed disabled:disabled-content',
-          )}
-        />
+              const appended = own && typed.length > 1 && typed.startsWith(own) ? typed.slice(own.length) : typed;
+              if (appended.length <= 1) {
+                setAt(i, (appended || typed).slice(-1));
+                if (i < length - 1) focusBox(i + 1);
+                return;
+              }
+              // Several digits at once: autofill, a keyboard's suggestion, an IME commit.
+              fill(appended, i);
+            }}
+            onKeyDown={(event) => onKeyDown(event, i)}
+            onPaste={(event) => onPaste(event, i)}
+            className="h-full w-full min-w-0 bg-transparent text-center text-title-m-emphasized text-on-surface tabular-nums touch-manipulation focus-visible:outline-hidden disabled:cursor-not-allowed disabled:disabled-content"
+          />
+        </span>
       ))}
     </div>
   );

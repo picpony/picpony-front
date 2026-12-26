@@ -268,9 +268,10 @@ function BannerAnnouncementsPane({
           <AdminNote>
             横幅公告显示在全站页面顶部，访客可关闭；关闭状态按版本记住，修改后会重新显示。内容为纯文本。
           </AdminNote>
-          <FormGrid>
+          <FormGrid from="sm" className="@xl/form:grid-cols-3">
             <Input
               ref={titleRef}
+              fieldClassName="@xl/form:col-span-2"
               label="标题"
               required
               autoComplete="off"
@@ -292,6 +293,7 @@ function BannerAnnouncementsPane({
             />
             <Input
               label="链接地址"
+              fieldClassName="@xl/form:col-span-2"
               helper="可选，http:// 或 https:// 地址"
               autoComplete="off"
               spellCheck={false}

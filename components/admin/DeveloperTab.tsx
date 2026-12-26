@@ -370,8 +370,6 @@ export default function DeveloperTab({ token, viewerId, role }: AdminPanelProps)
           开发者用户
         </SectionHeading>
         <AdminForm panel onSubmit={enable} aria-label="为用户开启开发者模式">
-          {/* The button is the field's height (56dp) and shares its top edge: a 40dp button at
-              the bottom of a row of labelled fields sat 8px off their line (R9-025). */}
           <div className="flex flex-col gap-3 @lg/form:flex-row @lg/form:items-start">
             <Input
               label="用户 ID"

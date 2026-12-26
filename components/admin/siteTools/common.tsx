@@ -4,7 +4,7 @@ import { useId, useState, type ComponentType, type ReactNode } from 'react';
 import Button from '@/components/Button';
 import EmptyState from '@/components/EmptyState';
 import ErrorRetry from '@/components/ErrorRetry';
-import { Field, Input, Textarea } from '@/components/Input';
+import { Input, Textarea } from '@/components/Input';
 import Select from '@/components/Select';
 import ToggleSwitch from '@/components/ToggleSwitch';
 import { PageLoadingIndicator } from '@/components/LoadingIndicator';
@@ -131,9 +131,16 @@ export function SettingsFields({
                 disabled={locked}
               />
             ) : f.options ? (
-              <Field helper={f.helper} error={errors[f.key]}>
-                <Select label={f.label} value={stringValue} options={f.options} onChange={set} disabled={locked} />
-              </Field>
+              <Select
+                label={f.label}
+                value={stringValue}
+                options={f.options}
+                onChange={set}
+                disabled={locked}
+                fieldWidth={fullSpan[index] ? 'medium' : 'full'}
+                helper={f.helper}
+                error={errors[f.key]}
+              />
             ) : multiline ? (
               <Textarea
                 label={f.label}

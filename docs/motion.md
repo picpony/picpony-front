@@ -46,20 +46,22 @@ For controls, [useGlyphImpulse](../components/icons/useGlyphImpulse.ts) moves on
 | Image search and repeat search | The app-bar lift and glint apply to the smaller lens alone, leaving the photograph still. A repeat click lets a glint in progress finish. | Same as app-bar search | `components/icons/SearchGlyph.tsx` |
 | Grid selection mark | Box `fastSpatial`, colour `fastEffects` | `fastEffects` | Project mapping |
 | Chip selected | Fill `fastEffects`; a filter chip's leading check opens its slot and steps the label padding on `fastSpatial`, the glyph grows on `fastSpatial` and fades on `fastEffects` | Same split | `Chip.tsx` |
-| Field label and notch | Bounds `layout`, ink `fastEffects` | Same split | `.m3-field` |
+| Form text and choice fields | Caption position and scale use `fastSpatial`; ink and ring opacity use `fastEffects`. | Keep labels raised for values and open lists. Skip travel for reduced feedback or immediate entry. | `.m3-field` |
+| Code slots and rich-text editor | Only the active focus ring fades on `fastEffects`. | Keep the ring while an editor panel owns focus. | `.m3-field-surface` |
 | Tab indicator / content colour | Indicator `defaultSpatial`, colour `defaultEffects` | Colour `fastEffects` | `TabRow.kt`, `Tab.kt` |
 
 ## Surfaces and layout
 
 | Component | Arrival / change | Departure | Reference |
 | --- | --- | --- | --- |
-| Anchored menu, listbox, tooltip | Scale `fastSpatial`, opacity `fastEffects` | Same split | `DropdownMenu`, `Tooltip.kt` |
+| Command menu or tooltip | Scale `fastSpatial`, opacity `fastEffects` | Same split | `DropdownMenu`, `Tooltip.kt` |
+| Field choice list | The `optionList` spring (control stiffness, surface damping) translates the fill, shadow and row window from the joint. The rows counter-slide so the text stays still. The chevron follows the same clock. The free edge settles with one small overshoot. | `defaultEffects` brings the edge back. Derive the near corners from the revealed distance, including when reversing. | `Popover`, `optionListMotion` |
 | Toast | Travel `fastSpatial`, opacity `fastEffects`; stack `layout` | Same split | `SnackbarHost` |
 | `SwapContent` | `surfaceArrival('fast')` after `HANDOFF_MS` | `fastEffects` | `AnimatedContent` |
 | Dialog | `surfaceArrival('default')`; an 8 px rise with `ENTER_SCALE.surfaceReduced`, on every tier | `defaultEffects`; the same pose | Project mapping |
 | Sheet, side panel, modal drawer | `defaultSpatial` with edge skirt; scrim `defaultEffects` | Surface `fastEffects`, scrim `defaultEffects`; drag dismiss `fastEffects`, settle-back `defaultSpatial` | `BottomSheet.kt`, `ModalNavigationDrawer` |
 | Docked drawer / content width | `layout` | `layout` | Project mapping |
-| Search suggestions | Height `slowSpatial`, fade `defaultEffects`; replacement height `layout` | Height `defaultSpatial`, fade `defaultEffects` | `rememberSearchBarState` |
+| Search suggestions | Same reveal as field lists; use `layout` to replace results in place. | Keep the last visible rows and pause resizing during exit. Reopening replaces them immediately. The inner ring fades in place. Reduced keeps the fade; off is immediate. | `Popover` |
 | Collapsible panel | Bounds `layout`, content `defaultEffects`, both in `list` | Bounds `layout`, content `fastEffects` | `animateContentSize`, `expandVertically` |
 | Home featured image | Reveal upward from the gallery tabs on `layout`, fade on `defaultEffects` | Remove from flow immediately, clip and fade the inert card on `layout` and `fastEffects` | Fade only on reduced motion. Preserve the [tab position](scrolling.md#tab-offsets) independently of motion. |
 | Banner announcement rows, `OfflineBanner` | `Collapse`: bounds `layout`, content `defaultEffects`, in `list`; a row marked `data-collapse-enter` arrives from the closed pose | `Collapse`: bounds `layout`, content `fastEffects` | [Collapse](design/primitives.md#lists-grids-and-presence) |

@@ -64,11 +64,27 @@ def run(origin, avatar_url):
             expect(listbox).to_be_visible()
             page.keyboard.press('ArrowDown')
             page.keyboard.press('Enter')
-            expect(combo).to_contain_text('女')
-            assert combo.evaluate('b=>b.parentElement.hasAttribute("data-filled")')
+            expect(combo).to_have_text('女', use_inner_text=True)
+            assert combo.evaluate('b=>b.labels.length === 1 && !b.contains(b.labels[0])')
             ok('labelled-select')
 
             # 5. menu returns focus itself
+            # Check the first transformed box, not just its matrix: transform-origin changes the former.
+            offset = page.locator('#menu-anchor').evaluate(
+                """anchor=>{
+                  window.tier='standard';
+                  const a=anchor.getBoundingClientRect();
+                  window.fx.setMenu(true);
+                  const menu=document.querySelector('[role=menu]');
+                  const box=menu.getBoundingClientRect();
+                  const dy=menu.style.top==='auto' ? box.bottom-a.top : box.top-a.bottom;
+                  window.tier='off';
+                  window.fx.setMenu(false);
+                  return [box.left-a.left,dy,box.width-a.width,box.height-a.height];
+                }"""
+            )
+            assert all(abs(d) < 1 for d in offset), offset
+            ok('menu-morph-starts-at-anchor')
             page.locator('#menu-anchor').click()
             first = page.get_by_role('menuitem', name='复制链接')
             expect(first).to_be_focused()
@@ -109,6 +125,9 @@ def run(origin, avatar_url):
             values = [boxes.nth(i).input_value() for i in range(6)]
             assert values == list('123456'), values
             boxes2 = page.locator('#code2 input')
+            code_group = page.get_by_role('group', name='验证码乙')
+            expect(code_group).to_have_accessible_description('验证码不正确')
+            expect(code_group.locator('input[aria-invalid=true]')).to_have_count(6)
             boxes2.nth(4).click()
             expect(boxes2.nth(2)).to_be_focused()
             ok('code-input-autofill-and-focus')
@@ -227,7 +246,56 @@ def run(origin, avatar_url):
             expect(page.get_by_role('listbox', name='建议')).to_be_visible()
             page.keyboard.press('Escape')
             expect(page.get_by_role('listbox', name='建议')).to_have_count(0)
+            page.keyboard.press('ArrowDown')
+            expect(combo_input).to_have_attribute('aria-expanded', 'true')
+            page.evaluate('window.lockCombo(true)')
+            expect(combo_input).to_have_attribute('aria-expanded', 'false')
+            expect(page.get_by_role('listbox', name='建议')).to_have_count(0)
+            assert combo_input.get_attribute('aria-activedescendant') is None
+            previous_log = log()
+            for key in ('ArrowDown', 'Enter', 'Tab'):
+                page.keyboard.press(key)
+            assert log() == previous_log, log()
+            page.evaluate('window.lockCombo(false)')
+            expect(combo_input).to_have_attribute('aria-expanded', 'false')
             ok('combobox-contract')
+
+            # Committing clears the query and options in the same render. The inert list keeps its
+            # current DOM through that commit, but a reversal must expose only the new answers.
+            combo_input.focus()
+            page.evaluate("window.tier='standard';window.editCombo('ap')")
+            result = combo_input.evaluate(
+                """async input=>{
+                  const panel=()=>document.getElementById(input.getAttribute('aria-controls'));
+                  const list=panel();
+                  // Only the panel fade; the scrollbar subtree can have a non-ending scroll timeline.
+                  await Promise.allSettled(list.getAnimations().map(a=>a.finished));
+                  const rows=[...list.querySelectorAll('[role=option]')];
+                  const height=list.offsetHeight;
+                  rows[0].click();
+                  await Promise.resolve();
+                  const held=list.inert && !input.value && !input.hasAttribute('aria-controls') &&
+                    rows.length===2 && rows.every(row=>list.contains(row)) && list.offsetHeight===height;
+                  const fold=list.querySelector('[data-list-surface]').getAnimations()[0];
+                  fold.pause();
+                  fold.currentTime=fold.effect.getTiming().duration*0.2;
+                  window.editCombo('b');
+                  const reversed=panel()===list && !list.inert && list.offsetHeight===height;
+                  const fresh=rows.every(row=>!row.isConnected) && list.textContent==='banana';
+                  const content=list.querySelector('[role=presentation]');
+                  await Promise.allSettled([...list.getAnimations(),...content.getAnimations()].map(a=>a.finished));
+                  return {held,reversed,fresh,focused:document.activeElement===input,
+                    settled:panel()===list && !list.inert && list.offsetHeight<height};
+                }"""
+            )
+            assert all(result.values()), result
+            combo_input.press('ArrowDown')
+            combo_input.press('Enter')
+            assert log()[-1] == 'pick:banana', log()
+            expect(combo_input).to_be_focused()
+            expect(page.locator('[role=listbox][aria-label=建议]')).to_have_count(0)
+            page.evaluate("window.tier='off'")
+            ok('combobox-pick-holds-rows-until-reopen-or-unmount')
 
             # Navigation actions keep native link semantics, accessible labels and their caller's event.
             action = page.get_by_role('link', name='查看目标', exact=True)
@@ -288,7 +356,8 @@ def run(origin, avatar_url):
             )
             before = panel.bounding_box()
             assert before['x'] + before['width'] <= page.viewport_size['width'] - 11
-            panel.evaluate('e=>{e.scrollTop=80;}')
+            scroller = panel.locator('[data-popover-scroller]')
+            assert scroller.evaluate('e=>{e.scrollTop=80;return e.scrollTop}') == 80
             page.locator('#unrelated-scroll').evaluate('e=>{e.scrollTop=80;}')
             page.wait_for_timeout(100)
             assert page.evaluate('window.anchorReads') == 0, page.evaluate('window.anchorReads')

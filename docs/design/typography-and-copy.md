@@ -73,7 +73,7 @@ the document and loads in its own chunk.
 
 Import through `dynamic()` with `EditorPlaceholder` from `RichTextEditorShell`. The public handle is `focus()`; `size` selects the post/reply/compact editing area.
 
-The editor and its placeholder share the outlined field's 12 dp corners, toolbar surface and
+The editor and placeholder share the filled field’s four 8 dp corners, toolbar and
 minimum height. Editing uses `body-l` at both sizes; `.rich-text-content` supplies the same
 paragraph, heading, list, link, quote and table treatment as published content (with a CJK-friendly
 `0.2em` underline offset and `1px` thickness on prose links).

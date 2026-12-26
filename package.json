@@ -40,6 +40,7 @@
     "test:presence": "node tests/browser/presenceFocus.mjs",
     "test:drawer": "node tests/browser/drawerSwipe.mjs",
     "test:ui": "node tests/browser/uiForms.mjs",
+    "test:fields": "node tests/browser/fields.mjs",
     "test:overlays": "node tests/browser/overlays.mjs",
     "test:security": "node tests/browser/security.mjs",
     "test:sanitize": "node tests/browser/sanitizeHtml.mjs",

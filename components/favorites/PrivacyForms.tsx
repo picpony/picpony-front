@@ -445,6 +445,7 @@ export function PrivacySettingsDialog({ open, onClose }: { open: boolean; onClos
         />
         <Select
           label="离开后保持解锁"
+          fieldWidth="short"
           value={String(value)}
           onChange={(next) => changeSyncedSetting('privacyUnlockDurationSeconds', Number(next))}
           options={PRIVACY_UNLOCK_SECONDS.map((option) => ({

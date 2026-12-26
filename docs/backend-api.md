@@ -63,8 +63,10 @@ Adapters map Rust's actual field names to domain types. Validate real inputs and
 - After an image is selected, `GET /me/auto-tags/status` reports `{available}`. Selection alone must not send the image.
 - The explicit `自动打标` action sends one original image as multipart `file` to `POST /me/auto-tags`. It is separate from staging and publication. The proxy allows 80 seconds for the response after the upload finishes.
 - The response is `{tags, cached, image_sha256, first_frame_only?}`. A first-frame result (GIF, animated WebP or APNG) must not set a rating. The server keeps confidence scores in `[0.90, 1]` and shares the first successful result, even `[]`, for 30 minutes by file content. Apply it once per selected image without replacing manual choices.
+- The backend rechecks the session and bound model before sending the image. A disabled or unbound model also blocks cached responses. Requests waiting on an identical image can return 429; leave retries to the user.
 - Stopping the wait discards the result locally. The server may still complete an accepted request. `重新检查` refreshes availability only; neither action automatically sends the image again.
 - `GET /admin/assistant/providers` includes `harness.auto_tag_model_id` and its readiness. `PUT /admin/assistant/auto-tag-config` takes `{revision, auto_tag_model_id}` and returns the harness. `PUT /admin/assistant/chat-routing-config` takes `{revision, primary_model_id, fallback_model_ids}` and returns the full configuration. Model edits omit routing fields. Both PUTs require explicit keys, including `null` to clear a model and `[]` for no fallbacks.
+- Roll out the database migrations and all backend instances before the frontend. Older backends require routing fields on every model edit and do not expose the two binding endpoints.
 
 ## Assistant turns
 

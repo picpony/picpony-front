@@ -13,7 +13,7 @@ import { dateValue, fieldsPayload, relayFields } from '@/lib/adminSiteTools/mode
 import * as api from '@/lib/api/adminSiteTools';
 import SectionHeader from '../SectionHeader';
 import { AdminForm, AdminNote, FormGrid } from '../AdminForm';
-import DateInput from '../DateInput';
+import { Input } from '@/components/Input';
 import { AdminListAnchor, AdminPager } from '../paging';
 import { tableError, useAdminQuery } from '../queries';
 import type { AdminPanelProps } from '../registry';
@@ -114,7 +114,8 @@ function RelayStats({ token }: { token: string }) {
               setArgs({ ...args, sort, order, page: 1 });
             }}
           />
-          <DateInput
+          <Input
+            type="date"
             label="指定日期"
             value={date}
             error={dateError || undefined}

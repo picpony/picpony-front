@@ -7,7 +7,7 @@ import Button from '@/components/Button';
 import Card from '@/components/Card';
 import { useConfirm } from '@/components/ConfirmDialog';
 import EmptyState from '@/components/EmptyState';
-import { Field } from '@/components/Input';
+import { Input } from '@/components/Input';
 import PaletteTileFace from '@/components/PaletteTileFace';
 import Select, { type SelectOption } from '@/components/Select';
 import { showToast } from '@/components/Toast';
@@ -25,7 +25,6 @@ import { THEME_FACES } from '@/lib/generated/themeFaces';
 import { sessionUser } from '@/lib/resources';
 import type { SeasonalThemeAdmin, SeasonalThemeMode } from '@/lib/types/site';
 import { AdminForm, AdminNote, FormGrid } from '../AdminForm';
-import DateInput from '../DateInput';
 import { figureText } from '../figures';
 import { defineAdminQuery, useAdminQuery } from '../queries';
 import type { AdminPanelProps } from '../registry';
@@ -328,15 +327,15 @@ function SeasonalThemeCard({
         </div>
 
         <AdminForm onSubmit={handleSave} aria-labelledby={headingId} className="max-w-full">
-          <Field helper={MODE_HELPER[draft.mode]}>
-            <Select
-              label="启用模式"
-              value={draft.mode}
-              options={MODE_OPTIONS}
-              disabled={busy}
-              onChange={(mode) => updateDraft({ mode: mode as SeasonalThemeMode })}
-            />
-          </Field>
+          <Select
+            label="启用模式"
+            fieldWidth="medium"
+            helper={MODE_HELPER[draft.mode]}
+            value={draft.mode}
+            options={MODE_OPTIONS}
+            disabled={busy}
+            onChange={(mode) => updateDraft({ mode: mode as SeasonalThemeMode })}
+          />
 
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -355,7 +354,8 @@ function SeasonalThemeCard({
               </Button>
             </div>
             <FormGrid>
-              <DateInput
+              <Input
+                type="date"
                 label="开始日期"
                 value={draft.startDate}
                 onChange={(event) => updateDraft({ startDate: event.target.value })}
@@ -363,7 +363,8 @@ function SeasonalThemeCard({
                 error={errors.startDate}
                 helper={draft.startDate ? undefined : `留空使用默认：${theme.default_start_date}`}
               />
-              <DateInput
+              <Input
+                type="date"
                 label="结束日期"
                 value={draft.endDate}
                 onChange={(event) => updateDraft({ endDate: event.target.value })}

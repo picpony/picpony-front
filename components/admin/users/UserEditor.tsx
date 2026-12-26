@@ -1,7 +1,5 @@
 'use client';
 
-import DateInput from '../DateInput';
-
 import { useEffect, useId, useState } from 'react';
 import { MdDeleteOutline, MdEdit, MdPassword } from 'react-icons/md';
 import Button from '@/components/Button';
@@ -9,7 +7,7 @@ import ErrorRetry from '@/components/ErrorRetry';
 import FollowHeight from '@/components/FollowHeight';
 import IconButton from '@/components/IconButton';
 import InlineEditorPanel from '@/components/InlineEditorPanel';
-import { Field, Input, Textarea } from '@/components/Input';
+import { Input, Textarea } from '@/components/Input';
 import RoleBadge from '@/components/RoleBadge';
 import SectionHeading from '@/components/SectionHeading';
 import Select from '@/components/Select';
@@ -46,7 +44,7 @@ export function userEditorId(userId: number) {
 }
 
 /**
- * The user editor, under its row (R9-010): an ordinary form column of labelled outlined fields,
+ * The user editor, under its row (R9-010): an ordinary form column of labelled filled fields,
  * two columns once the form has room — not a two-column table under a 「字段 / 内容」 header whose
  * labels sat 19px above their fields. Warnings are each field's supporting text; a save sends what
  * changed (`userUpdatePayload`).
@@ -224,15 +222,14 @@ export default function UserEditor({
                 error={errors.email}
                 onChange={(event) => set('email', event.target.value)}
               />
-              <Field helper={choice.locked ?? choice.note ?? undefined}>
-                <Select
-                  label="角色"
-                  value={form.role}
-                  options={choice.options}
-                  disabled={saving || choice.locked !== null}
-                  onChange={(value) => set('role', value)}
-                />
-              </Field>
+              <Select
+                helper={choice.locked ?? choice.note ?? undefined}
+                label="角色"
+                value={form.role}
+                options={choice.options}
+                disabled={saving || choice.locked !== null}
+                onChange={(value) => set('role', value)}
+              />
             </FormGrid>
             <section className="space-y-4 border-t border-outline-variant pt-4">
               <h4 className="text-title-s text-on-surface">个人资料</h4>
@@ -244,10 +241,10 @@ export default function UserEditor({
                   disabled={saving}
                   onChange={(value) => set('gender', value)}
                 />
-                <DateInput
+                <Input
+                  type="date"
                   id={id('birthday')}
                   label="生日"
-                  fieldClassName="min-w-0"
                   value={form.birthday}
                   readOnly={saving}
                   onChange={(event) => set('birthday', event.target.value)}
@@ -370,11 +367,11 @@ export default function UserEditor({
             </div>
             <div className="grid grid-cols-1 gap-4 @lg/form:grid-cols-2">
               {[0, 1, 2, 3, 4, 5].map((index) => (
-                <Skeleton key={index} className="h-14 w-full rounded-md" delay={60 + index * 35} />
+                <Skeleton key={index} className="h-field w-full rounded-sm" delay={60 + index * 35} />
               ))}
-              <Skeleton className="h-14 w-full rounded-md @lg/form:col-span-2" delay={270} />
+              <Skeleton className="h-field w-full rounded-sm @lg/form:col-span-2" delay={270} />
             </div>
-            <Skeleton className="h-24 w-full rounded-md" delay={300} />
+            <Skeleton className="h-24 w-full rounded-sm" delay={300} />
             <div className="flex justify-end gap-3">
               <Skeleton className="h-10 w-16 rounded-full" delay={330} />
               <Skeleton className="h-10 w-24 rounded-full" delay={360} />

@@ -59,22 +59,28 @@ The enclosure selects the height; pointer type selects the minimum target.
 
 | Enclosure | Height | Type |
 | --- | --- | --- |
-| Form field | 56 dp | `body-l` |
+| Single-line input or choice | 48 dp below `sm`, 56 dp otherwise | `label-m` over `body-l`, centred 24 dp chevron for choices |
+| Compact toolbar comparison / captioned filter | 40 / 48 dp | Use the single-line step for an external name, the two-line step for a caption and value |
+| Multiline value | By row count | Caption, scrolling viewport and resize area stay separate |
 | Dense chat field and accessories | 48 dp | `body-l` for text |
 | Filter/admin toolbar or row control | 40 dp | `body-m` text, `label-l` choices/actions |
 | App-bar action | 48 dp | Primitive-owned |
 | Dense row action or chip dismiss | 32 dp | `label-l` |
 
-A 40 dp text field is a project refinement and is unlabelled only. It reserves one 32 dp trailing control. Labelled fields retain the 56 dp notch geometry.
+Use `h-field` for single-line fields, code slots, standalone search and the corresponding skeletons. The desktop stack is 8 + 16 + 28 + 4 dp (top, caption, value, bottom); below `sm` it is 4 + 16 + 24 + 4 dp. Both caption positions move by the same 4 dp. Keep 16 px typed text and [48 px touch targets](https://m3.material.io/foundations/layout/understanding-layout/density). Supporting lines start 4 dp below the control with a 12 dp text inset below `sm`, 16 dp otherwise. Keep adjacent actions centred on the control, not its message.
 
-Both ordinary labelled and unlabelled inputs are 56 dp. `size="lg"` selects the 56 dp search pill, not a larger form field. Button uses the default 40 dp step.
+Match width to expected content. `fieldWidth="short"` caps a standalone short setting at 240 dp; `fieldWidth="medium"` caps model bindings at 320 dp. The default `full` follows the available column. Group related fields with `FormGrid` and let it own the width inside a row. Long identifiers and folders can use the full column. Do not resize the trigger when the selection changes.
+
+Form grids use 12 dp gaps below `sm`, 16 dp otherwise. Only unlabelled controls may opt into the 40 dp toolbar step. `size="lg"` selects the search pill insets, not a larger form field.
+
+Advanced search uses a 12 dp gap between 40 dp comparison rows and 16 dp between the comparison, choice and action groups. Preserve 48 dp touch targets. The two comparisons fit side by side from a 35 rem container, leaving room for a sign and nine digits. The three 48 dp choices share a row with 8 dp gaps in narrow containers and 12 dp otherwise.
 
 | Component step | Uses |
 | --- | --- |
 | 32 dp | `Button size="xs"`, `IconButton size="sm"`, Chip |
-| 40 dp | Default Button/IconButton, small Input/Select, Pagination |
-| 48 dp | Tabs, app-bar actions, chat composer, pointer drawer row |
-| 56 dp | Large Button/IconButton, ordinary fields, search, Select, ColorSwatch, CodeInput |
+| 40 dp | Default Button/IconButton, small Input/Select, ColorSwatch action, Pagination |
+| 48 dp | Tabs, app-bar actions, chat composer, pointer drawer row and compact `h-field` |
+| 56 dp | Large Button/IconButton and regular `h-field` |
 | 64 dp | Top app bar, drawer account block, message contact row |
 | 72 dp | Standard two-line list item and touch toggle row |
 
@@ -92,15 +98,15 @@ Do not expand inline prose links into surrounding lines. Keep `touch-manipulatio
 
 | Row | Fine pointer | Coarse pointer |
 | --- | --- | --- |
-| Menu / Select option | 40 dp | 40 dp |
+| Command / compact choice | 40 dp | 40 dp |
+| Form choice / choice with supporting text | 44 dp | 44 dp |
 | Drawer navigation | 48 dp | 56 dp |
 | Message contact | 64 dp | 64 dp |
 | Drawer account | 64 dp | 64 dp |
 
 Message contacts use a 40 dp portrait with 12 dp leading and 20 dp trailing padding when expanded (12 dp symmetric when collapsed) so trailing timestamps stay clear of the pill's arc. The collapsed rail is 80 dp including its insets.
 
-Menu, Select and one-line menu suggestions share a 40 dp row on mouse and touch. This is a
-PicPony refinement; neither narrow triggers nor pointer density change their row height.
+Short comparison, sort and filter choices use 40 dp rows separated by 2 dp. Ordinary choices start at 44 dp and can grow for wrapped labels or supporting text. Keep a 6 dp inset on all sides, including the free end. One-line search suggestions keep their 40 / 48 dp step.
 
 `ChatComposer` is an editable filled-field shell with its own undo history and rendered emoji. A 28 px line plus 10 px padding per side gives its 48 dp field; 8 dp around the field and accessories gives a 64 dp single-line row. Content grows to 160 px, then scrolls.
 

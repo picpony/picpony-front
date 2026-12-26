@@ -38,7 +38,13 @@ function RateLimitsTab({ token, role }: AdminPanelProps) {
     locks = usePagedRows(read.data?.locks ?? [], null, 20);
   const change = (action: string, name: keyof RateRule, value: string) => {
     setDraft(rules.map((r) => (r.action === action ? { ...r, [name]: value } : r)));
-    setErrors({});
+    setErrors((current) => {
+      const key = `${action}:${name}`;
+      if (!current[key]) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
   };
   const closeEditor = () => setEditing((current) => (current ? { ...current, closing: true } : null));
   const submit = () => {
@@ -115,6 +121,7 @@ function RateLimitsTab({ token, role }: AdminPanelProps) {
                               label="最多次数"
                               inputMode="numeric"
                               value={r.max}
+                              error={errors[`${r.action}:max`]}
                               readOnly={save.busy}
                               onChange={(e) => change(r.action, 'max', e.target.value)}
                             />
@@ -122,12 +129,15 @@ function RateLimitsTab({ token, role }: AdminPanelProps) {
                               label="时间窗口（秒）"
                               inputMode="numeric"
                               value={r.window}
+                              error={errors[`${r.action}:window`]}
                               readOnly={save.busy}
                               onChange={(e) => change(r.action, 'window', e.target.value)}
                             />
                             <div className="min-w-0 @lg/form:col-span-2 @2xl/form:col-span-1">
                               <Select
                                 label="计数对象"
+                                fieldWidth="short"
+                                error={errors[`${r.action}:key_type`]}
                                 value={r.key_type}
                                 options={[
                                   { value: 'ip', label: 'IP 地址' },
@@ -207,11 +217,14 @@ function RateLimitsTab({ token, role }: AdminPanelProps) {
                   }}
                 />
               </AdminListAnchor>
-              {Object.values(errors).map((error) => (
-                <p key={error} role="alert" className="text-body-s text-error">
-                  {error}
-                </p>
-              ))}
+              {/* Only collapsed or paged-out errors need a separate summary. */}
+              {Object.entries(errors).map(([key, error]) =>
+                editing && !editing.closing && key.slice(0, key.lastIndexOf(':')) === editing.action ? null : (
+                  <p key={key} role="alert" className="text-body-s text-error">
+                    {error}
+                  </p>
+                ),
+              )}
               {superAdmin && (
                 <FormActions>
                   <Button type="submit" variant="filled" loading={save.busy} disabled={!rules.length}>

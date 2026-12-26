@@ -108,7 +108,7 @@ interface ComposerPose {
  *
  * Expanding and collapsing animate the box height on the critically damped `layout` spring (list
  * category, so the comment thread underneath glides without bouncing) while cross-fading the
- * 56dp trigger and the editor on `fastEffects` / `defaultEffects`. The editor mounts only when
+ * field trigger and the editor on `fastEffects` / `defaultEffects`. The editor mounts only when
  * opened and stays mounted until a collapse finishes, keeping both directions interruptible and
  * free of eager chunk loading or blank collapse gaps.
  *
@@ -386,8 +386,8 @@ export default function CommentComposer({ imageId, replyTo, onCancelReply, onPos
           aria-hidden={editorOpen || undefined}
           className={cn(editorOpen && 'pointer-events-none absolute inset-x-0 top-0')}
         >
-          {/* A real `<button>` shaped as the 12dp editor shell it opens into: it starts the editor, so it
-              has to be reachable by keyboard and announce itself. 56dp, the field's own height — the
+          {/* A real button sharing the surface of the editor it opens: it starts editing, so it
+              has to be reachable by keyboard and announce itself. The field height — the
               354px box it used to reserve put most of a phone screen of nothing above the thread. */}
           <button
             ref={triggerRef}
@@ -396,7 +396,7 @@ export default function CommentComposer({ imageId, replyTo, onCancelReply, onPos
             onPointerEnter={signedIn ? warmEditor : undefined}
             onFocus={signedIn ? warmEditor : undefined}
             data-ripple=""
-            className="flex h-14 w-full cursor-pointer select-none touch-manipulation items-center rounded-md bg-surface-container-high px-4 text-left text-body-l text-on-surface-variant transition-ui state-layer forced-boundary focus-visible:outline-hidden focus-visible:ring-2 focus-ring"
+            className="m3-field-surface state-layer relative flex h-field w-full cursor-pointer select-none touch-manipulation items-center px-4 text-left text-body-l text-on-surface-variant focus-visible:outline-hidden"
           >
             <span className="truncate">
               {signedIn ? (trimmed ? '继续编辑评论…' : '发表评论…') : trimmed ? '登录后继续编辑评论' : '登录后发表评论'}

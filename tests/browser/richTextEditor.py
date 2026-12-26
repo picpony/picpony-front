@@ -31,6 +31,16 @@ def settle(panel):
     )
 
 
+def check_editor_focus(editor):
+    # A portalled tool keeps the whole writing surface active. No geometry change.
+    settle(editor)
+    active, ring, radius = editor.evaluate("""el => {
+        const indicator = getComputedStyle(el, '::after');
+        return [indicator.opacity, indicator.boxShadow, indicator.borderRadius];
+    }""")
+    assert active == '1' and '0px 0px 0px 2px' in ring and radius == '8px', (active, ring, radius)
+
+
 def open_color(page, editor, name='文字颜色'):
     if not editor.get_by_role('button', name=name, exact=True).count():
         editor.get_by_role('button', name='更多格式', exact=True).click()
@@ -117,6 +127,16 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         editor = page.locator('.rich-text-editor:not([aria-hidden])')
         text = editor.locator('[role=textbox]')
         expect(text).to_be_visible()
+        frame = editor.evaluate("""el => {
+            const style = getComputedStyle(el);
+            return {corners:[style.borderTopLeftRadius, style.borderTopRightRadius,
+                             style.borderBottomLeftRadius, style.borderBottomRightRadius],
+                    borders:[style.borderTopWidth, style.borderLeftWidth, style.borderRightWidth, style.borderBottomWidth],
+                    fill:style.backgroundColor, active:getComputedStyle(el, '::after').opacity};
+        }""")
+        assert frame['corners'] == ['8px'] * 4, frame
+        assert frame['borders'] == ['0px'] * 4, frame
+        assert frame['fill'] != 'rgba(0, 0, 0, 0)' and frame['active'] == '0', frame
         text.click()
         more = editor.get_by_role('button', name='更多格式', exact=True)
         if not editor.get_by_role('button', name='重做', exact=True).count():
@@ -149,8 +169,7 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         expect(text).to_have_text('小马的友谊故事')
         expect(text).to_be_focused()
         expect(redo).to_be_disabled()
-        settle(editor)
-        focused_ink = editor.evaluate('el=>getComputedStyle(el).outlineColor')
+        check_editor_focus(editor)
         image = editor.get_by_role('button', name='插入图片', exact=True)
         expect(image).to_be_enabled()
         expect(image).to_have_attribute('aria-haspopup', 'menu')
@@ -175,8 +194,7 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
             image.tap()
         expect(menu).to_be_visible()
         settle(menu)
-        settle(editor)
-        assert editor.evaluate('el=>getComputedStyle(el).outlineColor') == focused_ink
+        check_editor_focus(editor)
         expect(menu.get_by_role('menuitem', name='上传图片', exact=True)).to_be_focused()
         if width >= 500:
             page.mouse.move(8, 80)
@@ -220,8 +238,7 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         image_dialog = page.get_by_role('dialog', name='网络图片', exact=True)
         expect(image_dialog).to_be_visible()
         settle(image_dialog)
-        settle(editor)
-        assert editor.evaluate('el=>getComputedStyle(el).outlineColor') == focused_ink
+        check_editor_focus(editor)
         expect(image_dialog.get_by_label('图片地址', exact=False)).to_be_focused()
         image_dialog.screenshot(path=str(output / (name + '-image-dialog.png')))
         page.keyboard.press('Escape')
@@ -235,8 +252,7 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         link = page.get_by_role('dialog', name='插入链接', exact=True)
         expect(link).to_be_visible()
         settle(link)
-        settle(editor)
-        assert editor.evaluate('el=>getComputedStyle(el).outlineColor') == focused_ink
+        check_editor_focus(editor)
         field = link.get_by_label('链接文本', exact=False)
         expect(field).to_have_value('小马的友谊故事')
         link.get_by_role('button', name='插入', exact=True).click()
@@ -309,8 +325,7 @@ def run_profile(browser, base, fixtures_url, output, name, width, scheme, motion
         table = page.get_by_role('dialog', name='插入表格', exact=True)
         expect(table).to_be_visible()
         settle(table)
-        settle(editor)
-        assert editor.evaluate('el=>getComputedStyle(el).outlineColor') == focused_ink
+        check_editor_focus(editor)
         table.screenshot(path=str(output / (name + '-table-dialog.png')))
         table.get_by_role('group', name='选择表格大小，方向键调整，回车插入').press('Escape')
         expect(table).not_to_be_visible()

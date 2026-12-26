@@ -5,7 +5,7 @@ import { MdPublic, MdSearch } from 'react-icons/md';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import DataTable, { type Column } from '@/components/DataTable';
-import { Input } from '@/components/Input';
+import SearchInput from '@/components/SearchInput';
 import { formatDateTime } from '@/lib/format';
 import { readToken } from '@/lib/hooks';
 import { defineResource, SKIP, useResource } from '@/lib/resource';
@@ -137,18 +137,16 @@ export default function MessagesAuditTab({ token }: AdminPanelProps) {
           search();
         }}
       >
-        <Input
-          size="sm"
-          shape="pill"
+        <SearchInput
           inputMode="numeric"
           autoComplete="off"
           aria-label="审计用户 ID"
           placeholder="输入用户 ID"
           value={draft}
           error={draftError ?? undefined}
-          fieldClassName="min-w-0 @lg:flex-1"
-          onChange={(event) => {
-            setDraft(event.target.value);
+          className="min-w-0 @lg:flex-1"
+          onChange={(value) => {
+            setDraft(value);
             setDraftError(null);
           }}
         />

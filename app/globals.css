@@ -1158,10 +1158,9 @@ body {
         lg     Gallery thumbnail / grid tile, chat row,      (16dp, pinned to
                menu / popover / autocomplete panel,          HERO_TARGET_RADIUS_PX —
                the modal drawer's trailing corners           see above)
-        md     Card, grouped-list block, section surface,    (12dp)
-               outlined text field, code cell, colour swatch
-        sm     Chip, small tag, filled text field, dropdown  (8dp)
-               field, menu and listbox row
+        md     Card, grouped-list block, section surface     (12dp)
+        sm     Chip, small tag, filled fields, code cells,  (8dp)
+               rich-text editor, menu and listbox row
         xs     Badge, snackbar, tooltip, inline code,        (4dp)
                list seam
 
@@ -1248,6 +1247,7 @@ body {
   --motion-base-spring-pager: 424ms; /* ζ1 k400 */
   --motion-base-spring-progress: 1200ms; /* ζ1 k50 */
   --motion-base-spring-bell: 1333ms; /* ζ0.2 k500 */
+  --motion-base-spring-option-list: 284ms; /* ζ0.8 k800 */
   --motion-base-handoff: 69ms; /* half a fast-effects fade: a follower starts as its leader is ~90% there */
   /* @motion-generated:end */
 
@@ -2164,8 +2164,6 @@ html[data-motion='off'] {
      All four named utilities are listed, in use or not, so they behave identically. */
   & .transition-ui,
   & .transition-icon-button,
-  & .m3-field > label,
-  & .m3-field > fieldset > legend,
   & [class*='transition-['],
   & [class*='[transition:'],
   & .transition-transform,
@@ -4956,13 +4954,8 @@ html:is(
   --os-handle-perpendicular-size-active: 6px;
 }
 
-.os-slot-popover[data-os-inset='search'] > .os-scrollbar-vertical.os-theme-picpony {
-  --os-padding-axis: 12px;
-}
-
-/* Multiline fields (`Textarea`, `ChatComposer`): 4px perpendicular inset clears the 2px
-   focus outline; 12px axis inset on outlined fields clears the 20dp corners, and resizable
-   textareas leave room for the bottom-right grip. */
+/* Keep the thumb inside the text viewport, clear of a fixed floating label
+   and the optional resize grip. */
 .m3-field[data-multiline] > .os-scrollbar-vertical.os-theme-picpony {
   z-index: 15;
   --os-size: 14px;
@@ -4974,7 +4967,8 @@ html:is(
 }
 
 .m3-field[data-multiline][data-labelled] > .os-scrollbar-vertical.os-theme-picpony {
-  --os-padding-axis: 12px;
+  top: var(--field-caption);
+  --os-padding-axis: 4px;
 }
 
 .m3-field[data-multiline][data-resizable] > .os-scrollbar-vertical.os-theme-picpony {
@@ -5541,20 +5535,24 @@ a[href] [data-tooltip-anchor] {
   }
 }
 
+/* Full-height controls and their capsule caps derive from the same step. */
+:root {
+  --field-height: 3.5rem;
+}
+
+@media (width < 40rem) {
+  :root {
+    --field-height: 3rem;
+  }
+}
+
+@utility h-field {
+  height: var(--field-height);
+}
+
 /* ---------------------------------------------------------------------------
- * M3 outlined text field, with a notched floating label. CSS rather than call-site
- * classes because the whole thing turns on focus-within / placeholder-shown on a
- * sibling, and the notch has to be cut by a real legend element.
- *
- * **The notch is a fieldset, not a painted-over border.** An outlined field has no fill, so
- * there is no container colour to paint the gap with — a legend removes exactly its own
- * width from a fieldset's border, the only mechanism that cuts a real hole. The fieldset
- * is decorative (aria-hidden); the label is the one the input is associated with.
- *
- * Two elements hold the same text; they stay in step because the legend's font-size is
- * exactly 0.75x the label's and the label scales to 0.75 when it floats (0.75 of the body-l
- * type role is body-s, a real type-scale step). Everything that moves is a transform,
- * never an offset, so floating costs no layout.
+ * Filled text fields and choices share their floating caption and value line.
+ * Standalone search uses the same height; toolbar filters keep the dense step.
  */
 .m3-field {
   position: relative;
@@ -5563,24 +5561,11 @@ a[href] [data-tooltip-anchor] {
   min-width: 0;
   align-items: center;
 
-  /* Leading/trailing insets as properties rather than padding written three times: the
-     control's padding, the resting label's offset and the notch's offset all read them, so
-     an adornment moves all three together. */
   --field-lead: 1rem;
   --field-trail: 1rem;
-  /* Distance from the field's top edge to the resting label's centre (half the control's
-     height; overridden for a textarea, whose label sits on the first line). */
-  --field-rest-y: 1.75rem;
-  --field-label-size: var(--text-body-l);
-  --field-outline-width: 1px;
-  /* Height of the hole in the border; only has to exceed the border width. Expressed against
-     the floated label so the gap grows with the type. */
-  --field-notch-h: calc(var(--field-label-size) * 0.75);
 }
 
-/* An adornment moves the text, the resting label and the notch together — all three read
-   the same property. 12dp leading inset + 24dp standard glyph + 12dp gap = 48dp (`3rem`);
-   dense `sm` overrides back to `2.5rem` below. */
+/* Leading icon: 12dp inset + 24dp glyph + 12dp gap. */
 .m3-field[data-lead] {
   --field-lead: 3rem;
 }
@@ -5598,32 +5583,12 @@ a[href] [data-tooltip-anchor] {
   --field-trail: 0.75rem;
 }
 
-/* A form label shares the control's column, excluding the *actual* width of its
-   trailing actions. An absolutely positioned label in the old flex shell used
-   the entire field width, so a long name could run underneath 导入资料 or a pair
-   of password controls. Grid gives its containing block the right width without
-   measuring buttons or reserving a guessed number of pixels. Select's arrow is
-   inside its trigger, so that field keeps its existing inset instead. */
-.m3-field[data-labelled][data-trail]:not([data-trail='icon']) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.m3-field[data-labelled][data-trail]:not([data-trail='icon']) > :is(input, textarea, label) {
-  grid-area: 1 / 1;
-}
-
-.m3-field[data-labelled][data-trail]:not([data-trail='icon']) > .m3-field-trail {
-  grid-area: 1 / 2;
-}
-
 /* The control: a text input, a textarea, or — for the labelled `Select`, M3's exposed
    dropdown — the combobox button that stands where the input would. */
 .m3-field > input,
 .m3-field > textarea,
 .m3-field > button {
-  /* Above the outline overlay, or the overlay eats the caret. A small integer, not a
-     z-index token: siblings inside one component take no part in the app's stacking order. */
+  /* Keep the caret above the surface. This is local stacking, not an app layer. */
   position: relative;
   z-index: 1;
   width: 100%;
@@ -5633,6 +5598,12 @@ a[href] [data-tooltip-anchor] {
   outline: none;
   padding-inline: var(--field-lead) var(--field-trail);
   color: var(--md-sys-color-on-surface);
+}
+
+/* A clipped digit looks like a different filter. Leave the actual value
+   alone and return to native horizontal scrolling while editing. */
+.m3-field[data-shape='pill'] > input:not(:focus) {
+  text-overflow: ellipsis;
 }
 
 .m3-field > input:disabled,
@@ -5680,11 +5651,9 @@ a[href] [data-tooltip-anchor] {
 }
 
 /* Autofill. The engine paints its own tint *inside* the input's square box with an
-   important declaration no author rule can outrank — a light-blue rectangle inside a 4dp
-   outline, an 8dp fill and a pill alike, and in the dark scheme a pale plate under
-   near-white text. Clipping the background to the glyphs puts that tint where the text is
-   already painted over it, whatever the field sits on (an outlined field has no fill of its
-   own to paint over it with); the fill colour and caret keep the field's own ink, which the
+   important declaration no author rule can outrank. Clipping the background to
+   the glyphs preserves our themed field beneath browser-provided values. The
+   fill colour and caret keep the field’s own ink, which the
    engine's forced text colour would otherwise replace. The transition delay is the
    long-standing second line for an engine that ignores the clip on its own tint. */
 .m3-field > input:is(:autofill, :-webkit-autofill) {
@@ -5697,150 +5666,280 @@ a[href] [data-tooltip-anchor] {
     color 0s 600000s;
 }
 
-/* The visible label. Pointer events are off so clicking where it sits still focuses the
-   control underneath — at rest it covers the whole text row. */
+/* Chromium mixes locale segments on Windows. Restore them on focus so keyboard and picker stay native. */
+@supports selector(input::-webkit-datetime-edit) {
+  .m3-field[data-date-empty] > input:not(:focus)::-webkit-datetime-edit {
+    visibility: hidden;
+  }
+
+  .m3-field[data-date-empty]:not(:focus-within)::before {
+    content: '年 / 月 / 日';
+    z-index: 1;
+    position: absolute;
+    inset-block-start: var(--field-caption, auto);
+    inset-inline-start: var(--field-lead);
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: var(--text-body-l);
+    line-height: var(--text-body-l--line-height);
+    letter-spacing: var(--text-body-l--letter-spacing);
+    pointer-events: none;
+  }
+}
+
+.m3-field > input:is([type='date'], [type='number'], [inputmode='decimal'], [inputmode='numeric']) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Data-entry surfaces share the same caret, active and error inks. */
+.m3-field[data-labelled],
+.m3-field-surface {
+  --field-accent: var(--md-sys-color-primary-ink);
+  caret-color: var(--field-accent);
+}
+
+/* A filled field always leaves the value and caret below its floating label. */
+.m3-field[data-labelled] {
+  --field-caption: 1.5rem;
+  --field-handoff: calc(var(--motion-base-handoff) * var(--motion-scale));
+}
+
+/* A real trailing control sizes the second column. The Select chevron, on
+   the other hand, lives inside its full-size button. */
+.m3-field[data-labelled][data-trail=''] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.m3-field[data-labelled][data-trail=''] > :is(input, textarea, label) {
+  grid-area: 1 / 1 / 2 / 2;
+}
+
+.m3-field[data-labelled] > .m3-field-trail {
+  grid-area: 1 / 2;
+}
+
+.m3-field[data-labelled] > input {
+  padding-block: var(--field-caption) 0.25rem;
+}
+
+/* The arrow stays centred in the whole trigger, not the lower line. */
+.m3-field[data-choice] [data-field-value] {
+  margin-block: var(--field-caption) 0.25rem;
+}
+
+/* The editable viewport starts AFTER the caption. Top padding inside a
+   textarea would scroll away, carrying the text back underneath the label. */
+.m3-field[data-labelled] > textarea {
+  margin-block: var(--field-caption) 0.25rem;
+  padding-block: 0;
+  min-height: calc(var(--text-body-l) * var(--text-body-l--line-height));
+}
+
+/* Keep cropped lines clear of the fixed caption and rounded bottom edge. */
+.m3-field[data-labelled] > textarea:not([rows='1']) {
+  margin-block: calc(var(--field-caption) + 0.25rem) 0.5rem;
+}
+
 .m3-field > label {
   position: absolute;
   z-index: 1;
-  inset-inline-start: var(--field-lead);
-  top: 0;
-  max-width: calc(100% - var(--field-lead) - var(--field-trail));
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  pointer-events: none;
-  font-size: var(--field-label-size);
-  font-weight: var(--text-body-l--font-weight);
-  letter-spacing: var(--text-body-l--letter-spacing);
-  line-height: 1;
+  inset: 0 0 auto;
+  height: var(--field-caption);
+  padding-block-start: 0.5rem;
+  padding-inline: var(--field-lead) var(--field-trail);
   color: var(--md-sys-color-on-surface-variant);
-  transform: translateY(calc(var(--field-rest-y) - 50%));
-  transform-origin: left center;
-  /* The label docks into the outline's notch, and the notch (the legend below) opens on the same
-     clock to meet it: two bounds that must coincide, so the **layout** spring — an overshoot here
-     would carry the label through the outline stroke. Its ink settles like every other control;
-     separate families so recolouring can never overshoot. */
-  transition:
-    transform var(--duration-spring-layout) var(--ease-spring-effects),
-    color var(--duration-spring-fast-effects) var(--ease-spring-effects);
+  pointer-events: none;
+  transition: color var(--duration-spring-fast-effects) var(--ease-spring-effects);
 }
 
-/* The outline. A min-inline-size floor because a fieldset's UA default is min-content, which
-   would stop it ever being narrower than its legend. Converged to `--radius-md` (12px) so the
-   top-left arc completes at x=12px — the exact tangent point where the `<legend>` notch opens
-   (`--field-lead` 16px − 4px = 12px) — and so inner inputs stay concentric with 12dp Cards. */
+.m3-field[data-choice] > label {
+  /* Leave the 24dp arrow and its 8dp gap clear even for a long caption. */
+  padding-inline-end: calc(var(--field-trail) + 2rem);
+}
+
+/* Unlike the single-line controls, the textarea does not cover the caption.
+   Keep a native click target there, including the empty space beside it. */
+.m3-field[data-multiline]:not([data-disabled]) > label {
+  pointer-events: auto;
+  cursor: text;
+}
+
+.m3-field > label > span {
+  max-width: 75%;
+  transform-origin: left center;
+  transform: translateY(0.75rem) scale(calc(4 / 3));
+  transition:
+    transform var(--duration-spring-fast-spatial) var(--ease-spring-fast-spatial),
+    max-width 0s;
+}
+
+/* A comparison is a horizontal segmented list. The 2dp seam belongs to the
+   group; focus, hit testing and the menu belong to each individual field. */
+.m3-field-pair {
+  display: grid;
+  align-items: start;
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  gap: 0.125rem;
+}
+
+.m3-field-pair > button {
+  padding-inline: 0.75rem;
+  gap: 0.25rem;
+  border-start-end-radius: var(--radius-xs);
+  border-end-end-radius: var(--radius-xs);
+}
+
+.m3-field-pair .m3-field > fieldset {
+  border-start-start-radius: var(--radius-xs);
+  border-end-start-radius: var(--radius-xs);
+}
+
+.m3-field-pair .m3-field[data-size='sm'] {
+  --field-lead: 0.75rem;
+  --field-trail: 0.75rem;
+}
+
+/* Keep an 8dp interval between the painted rows. The native input and
+   touch-target button each own half of it without overlapping. */
+@media (pointer: coarse) {
+  .m3-field-pair .m3-field > input {
+    height: 3rem;
+    margin-block: -0.25rem;
+  }
+}
+
+/* Native date segments and selected empty-string options are actual values.
+   An open menu must also float its label on browsers that do not focus buttons. */
+.m3-field:is(:focus-within, [data-filled]) > label > span,
+.m3-field > button[aria-expanded='true'] ~ label > span,
+.m3-field > :is(input, textarea):not(:placeholder-shown) ~ label > span {
+  max-width: 100%;
+  transform: none;
+  /* A long caption can use the remaining width only after it has shrunk. */
+  transition-delay: 0s, var(--field-handoff);
+}
+
+/* Autofill and immediate typing must never draw glyphs through a moving caption. */
+.m3-field > :is(input, textarea):not(:placeholder-shown) ~ label > span {
+  transition: none;
+}
+
+.m3-field[data-labelled] > :is(input, textarea)::placeholder,
+.m3-field[data-choice] [data-field-placeholder] {
+  opacity: 0;
+}
+
+.m3-field[data-labelled] > :is(input, textarea):focus::placeholder,
+.m3-field[data-choice] > button:is(:focus, [aria-expanded='true']) [data-field-placeholder] {
+  opacity: 1;
+  transition: opacity var(--duration-spring-fast-effects) var(--ease-spring-effects) var(--field-handoff);
+}
+
+html:is([data-motion='reduced'], [data-motion='custom'][data-motion-feedback='reduced']) .m3-field[data-labelled] {
+  --field-handoff: 0s;
+
+  & > label > span {
+    transition: none;
+  }
+}
+
+/* One surface for input, textarea, choice and unlabelled chrome. The focus
+   indicator belongs to the shell, not the scrolling editor. */
 .m3-field > fieldset {
   position: absolute;
-  inset: calc(var(--field-notch-h) / -2) 0 0;
-  margin: 0;
-  padding-block: 0;
-  /* Fieldset padding starts inside its border. Subtract that border too, so
-     the notch has the same 4dp clearance on both sides at rest and on focus. */
-  padding-inline: calc(var(--field-lead) - 0.25rem - var(--field-outline-width));
-  min-inline-size: 0;
-  border: var(--field-outline-width) solid var(--md-sys-color-outline);
-  border-radius: var(--radius-md);
-  pointer-events: none;
-  transition-property: border-color;
-  /* FastEffects, the clock every other focus indicator in the app uses — native inputs,
-     `CodeInput`, the rich-text editor's boundary, buttons, chips and rows. It was DefaultEffects
-     (166ms), so a labelled field drew its focus half as slow again as the editor under it. The
-     fade over the resting outline is what keeps it continuous, not the length. */
-  transition-duration: var(--duration-spring-fast-effects);
-  transition-timing-function: var(--ease-spring-effects);
-}
-
-/* Keep both outlines' geometry fixed. A 1px → 2px border-width transition still
-   jumps at device-pixel boundaries; fading the 2px ink over the resting outline
-   makes the focus change continuous, without moving text or closing the notch.
-   The opacity transition reverses from its current value on a quick focus/blur. */
-.m3-field > fieldset[data-field-focus] {
-  --field-outline-width: 2px;
-  border-color: var(--md-sys-color-primary-ink);
-  opacity: 0;
-  transition-property: border-color, opacity;
-}
-
-/* ---------------------------------------------------------------------------
- * The unlabelled field is a different object, and it says so.
- *
- * A **labelled** field is a form slot (the outlined language above). An **unlabelled** one
- * — search box, admin filter, chat composer — is not a form slot: its placeholder is its
- * whole identity, and dressed as an outlined field it read as a form control with a missing
- * label. So it is *filled*: a tone step, no border, no shadow. Its 8dp corner matches
- * the default Select; the outlined field uses 12dp. Their ordinary height stays 56dp.
- *
- * Two mechanical notes. The inset goes back to 0 — the negative top inset above exists
- * only to cancel the UA drawing the top border through the legend's centre, and there is no
- * legend without a label. And focus comes back to the *ring*: a control whose identity is a
- * 1px outline cannot wear a second boundary 2px outside it; a filled field has no outline,
- * so the objection does not apply. Still keyed on focus-within, matching its outlined
- * sibling.
- */
-.m3-field:not([data-labelled]) > fieldset {
   inset: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  pointer-events: none;
+  border: 0;
+}
+
+.m3-field > fieldset,
+.m3-field-surface {
   border-radius: var(--radius-sm);
-  border-color: transparent;
   background-color: var(--md-sys-color-surface-container-highest);
-  /* The hover layer below owns its opacity transition. */
-  transition:
-    background-color var(--duration-spring-fast-effects) var(--ease-spring-effects),
-    box-shadow var(--duration-spring-fast-effects) var(--ease-spring-effects);
 }
 
-/* Filled fields have no resting outline. Their focus ring fades as a whole,
-   instead of growing a box-shadow from zero spread, on FastEffects like the outlined field and
-   every other focus indicator. */
-.m3-field:not([data-labelled]) > fieldset::after {
+.m3-field > fieldset::before,
+.m3-field > fieldset::after,
+.m3-field-surface::after {
+  pointer-events: none;
   content: '';
   position: absolute;
-  inset: -1px;
+  inset: 0;
   border-radius: inherit;
-  box-shadow: 0 0 0 2px var(--md-sys-color-focus);
   opacity: 0;
   transition: opacity var(--duration-spring-fast-effects) var(--ease-spring-effects);
 }
 
-/* Compositing the state layer preserves the same sRGB mix on every supported browser.
-   The wrapper owns hover; the existing after pseudo-element owns the focus ring. */
-.m3-field:not([data-labelled]) > fieldset::before {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
+.m3-field > fieldset::before {
   background-color: var(--md-sys-color-on-surface);
-  opacity: 0;
-  transition: opacity var(--duration-spring-fast-effects) var(--ease-spring-effects);
 }
 
-@media (hover: hover) {
-  .m3-field:not([data-labelled]):hover:not(:focus-within):not([data-disabled]) > fieldset::before {
+/* The fill, not a permanent line, identifies a field. Keep a single visible
+   focus ring on the active control without taking space from its content. */
+.m3-field > fieldset::after,
+.m3-field-surface::after {
+  box-shadow: 0 0 0 2px var(--md-sys-color-focus);
+}
+
+/* Ripple hosts clip outside ink, so the comment trigger paints inward. */
+.m3-field-surface[data-ripple]::after {
+  box-shadow: inset 0 0 0 2px var(--md-sys-color-focus);
+}
+
+.m3-field[data-labelled][data-invalid],
+.m3-field-surface[data-invalid] {
+  --field-accent: var(--md-sys-color-error);
+}
+
+.m3-field-surface[data-invalid] > input {
+  color: var(--field-accent);
+}
+
+.m3-field[data-labelled][data-invalid] > label,
+.m3-field[data-labelled]:not([data-choice]):focus-within > label,
+.m3-field[data-choice] > button:is(:focus-visible, [aria-expanded='true']) ~ label,
+.m3-field[data-choice] > button[aria-expanded='true'] > svg {
+  color: var(--field-accent);
+}
+
+.m3-field:not([data-choice]):focus-within > fieldset::after,
+.m3-field-surface:is(:focus-within, [data-panel-open]):not([data-disabled])::after,
+.m3-field[data-choice] > button:focus-visible ~ fieldset::after {
+  opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  /* The choice button already owns its state layer and ripple. */
+  .m3-field:not([data-choice], [data-disabled]):hover:not(:focus-within) > fieldset::before {
     opacity: var(--md-sys-state-hover-opacity);
   }
 }
 
-/* An anchored menu, and what turns with it (a dropdown's chevron): it unfolds on the fast
-   spatial spring — Compose's `DropdownMenu` — and folds away on fast effects, as every small
-   surface leaves. The overlay tier's own scale. */
+/* The chevron and the adjoining corners settle with the panel. */
 @utility menu-enter {
-  --motion-local-spatial-fast: var(--ease-spring-fast-spatial);
-  transition-duration: calc(var(--motion-base-spring-fast-spatial) * var(--motion-scale-overlay));
-  transition-timing-function: var(--motion-local-spatial-fast);
+  --motion-local-spatial: var(--ease-spring-default-spatial);
+  transition-duration: calc(var(--motion-base-spring-option-list) * var(--motion-scale-overlay));
+  transition-timing-function: var(--motion-local-spatial);
 }
 
 @utility menu-exit {
-  transition-duration: calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-overlay));
+  transition-duration: calc(var(--motion-base-spring-default-effects) * var(--motion-scale-overlay));
   transition-timing-function: var(--ease-spring-effects);
 }
 
-.m3-field:not([data-labelled])[data-invalid] > fieldset {
-  box-shadow: 0 0 0 2px var(--md-sys-color-error);
+/* Opening a list presses the trigger. Only keyboard navigation needs a
+   ring on the trigger; the separate surface carries the menu elevation. */
+button[role='combobox'][aria-expanded='true'].state-layer::before {
+  opacity: var(--md-sys-state-pressed-opacity);
 }
 
-/* Painted over the error ring: focus answers "where is the keyboard". On blur
-   it fades away to reveal the error state that still belongs to the field. */
-.m3-field:not([data-labelled]):focus-within > fieldset::after {
-  opacity: 1;
+button[role='combobox'][aria-expanded='true'] > svg {
+  color: var(--md-sys-color-primary-ink);
 }
 
 /* ---------------------------------------------------------------------------
@@ -5858,9 +5957,7 @@ a[href] [data-tooltip-anchor] {
   --field-lead: 3.5rem;
 }
 
-/* The gap to the trailing controls: 8px, which with a 40dp control in a 56dp box is the
-   same 8px it has above and below. (One inset for every field size: the number is
-   (field height − control height) / 2.) It read 12px here while this comment said 8. */
+/* The gap before the trailing action is independent of its end inset. */
 .m3-field[data-size='lg'][data-trail] {
   --field-trail: 0.5rem;
 }
@@ -5869,26 +5966,18 @@ a[href] [data-tooltip-anchor] {
   inset-inline-start: 1.25rem;
 }
 
-/* ---------------------------------------------------------------------------
- * The pill — the app's search-bar corner, and its own axis rather than a size's.
- *
- * A search field is one object at two heights: /search's 56dp bar (`lg`) and the dense 40dp
- * filter field (`SearchInput`) share the icon, the clear button and this corner. Keyed on
- * `data-shape='pill'` for that reason — hung off `data-size`, the dense one would have had to
- * be a 56dp bar to get its own shape, and the two would drift apart again the moment either
- * height changed. The `lg` block above therefore names no radius: `Input` emits the shape
- * *for* `lg`, so this is the one place a pill corner is written.
- *
- * The corner is also *why the controls inside need no compensation*: concentric corners want
- * inner = outer − gap, and a centred pill inside a pill satisfies that identically at every
- * size. 9999px rather than a shape token because that is the same step the full-rounded
- * utility compiles to.
- *
- * Sits last of the shape rules so it wins at equal specificity over the filled field's 8dp
- * (`.m3-field:not([data-labelled]) > fieldset`, also (0,2,1)) — a pill is a filled field.
- */
-.m3-field[data-shape='pill'] > fieldset {
-  border-radius: 9999px;
+/* The outward half of a capsule always keeps half its actual height.
+   Using 9999px here makes CSS renormalise both arcs when just one changes. */
+.m3-field[data-shape='pill'] > fieldset,
+button[role='combobox'][data-shape='pill'],
+[data-list-cap='regular'] {
+  border-radius: calc(var(--field-height) / 2);
+}
+
+.m3-field[data-shape='pill']:where([data-size='sm']) > fieldset,
+button[role='combobox'][data-shape='pill']:where([data-size='sm']),
+[data-list-cap='compact'] {
+  border-radius: var(--radius-xl);
 }
 
 /* ---------------------------------------------------------------------------
@@ -5924,17 +6013,8 @@ a[href] [data-tooltip-anchor] {
   padding-inline-end: 0.25rem;
 }
 
-/* ---------------------------------------------------------------------------
- * The trailing slot is a flow item, not an overlay.
- *
- * The leading slot is an overlay and stays one: decorative, always a single ~20px glyph,
- * and the resting label and the notch both offset themselves by the field-lead token, so its
- * width has to be a known token. The trailing slot holds *controls* with no width to know —
- * in flow it needs no number at all: the control shrinks by exactly the slot's width,
- * because the slot refuses to shrink and the control's min-width allows it to.
- *
- * A labelled field uses the two grid columns above so its label also yields to the slot.
- */
+/* Leading glyphs overlay a known inset. Trailing actions stay in flow so
+   the control yields exactly the space they need, including a live counter. */
 .m3-field > .m3-field-lead {
   position: absolute;
   z-index: 1;
@@ -5960,6 +6040,306 @@ a[href] [data-tooltip-anchor] {
   padding-inline-end: 0.5rem;
 }
 
+/* WAAPI ties the touching corners to the list’s travel, not an independent
+   CSS timer. Colour and focus feedback retain their effects clock. */
+.m3-field > fieldset,
+.m3-field[data-choice] > button,
+button[role='combobox'][data-shape] {
+  transition:
+    background-color var(--duration-spring-fast-effects) var(--ease-spring-effects),
+    color var(--duration-spring-fast-effects) var(--ease-spring-effects),
+    box-shadow var(--duration-spring-fast-effects) var(--ease-spring-effects),
+    opacity var(--duration-spring-fast-effects) var(--ease-spring-effects);
+}
+
+/* The list moves as two full-size layers. Only the paint is cut at the
+   seam; a separate, stationary feather fades the shadow before it reaches
+   the field. Never compress the shadow blur or the free end’s radius. */
+[data-list-feather],
+[data-list-shadow],
+[data-list-paint],
+[data-list-surface] {
+  border-radius: inherit;
+}
+
+[data-list-feather] {
+  inset: -1.5rem;
+  opacity: 0.75;
+}
+
+[data-list-shadow] {
+  inset: 1.5rem;
+}
+
+/* Reflect the elevation ink, not the travelling layer: the soft edge
+   falls outwards in either direction and never draws a line at the seam. */
+[data-list-shadow]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--md-sys-elevation-2);
+}
+
+[data-list-position='above'] [data-list-shadow]::before {
+  transform: scaleY(-1);
+  border-radius: var(--radius-xs) var(--radius-xs) var(--list-cap-radius, var(--radius-md))
+    var(--list-cap-radius, var(--radius-md));
+}
+
+[data-list-position='below'] > [data-list-feather] {
+  mask-image: linear-gradient(to bottom, transparent 1.5rem, black 2.75rem);
+}
+
+[data-list-position='above'] > [data-list-feather] {
+  mask-image: linear-gradient(to top, transparent 1.5rem, black 2.75rem);
+}
+
+[data-list-position='below'] > [data-list-paint] {
+  clip-path: inset(0 0 -1rem round var(--radius-xs) var(--radius-xs) 0 0);
+}
+
+[data-list-position='above'] > [data-list-paint] {
+  clip-path: inset(-1rem 0 0 round 0 0 var(--radius-xs) var(--radius-xs));
+}
+
+/* Extend the moving fill under the fixed seam through the spring crest. */
+[data-list-position] [data-list-surface]::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: 1rem;
+  background-color: inherit;
+}
+
+[data-list-position='below'] [data-list-surface]::before {
+  top: -0.5rem;
+}
+
+[data-list-position='above'] [data-list-surface]::before {
+  bottom: -0.5rem;
+}
+
+[data-list-cap='compact'] {
+  --list-cap-radius: var(--radius-xl);
+}
+
+[data-list-cap='regular'] {
+  --list-cap-radius: calc(var(--field-height) / 2);
+}
+
+[data-list-cap] {
+  --list-outer-inset: calc(var(--list-cap-radius) - var(--list-padding, 0.5rem));
+}
+
+/* Only the free end of the terminal option follows the panel cap. */
+[data-list-position] [role='option'] {
+  border-radius: var(--radius-xs);
+}
+
+[data-list-position='below'] [data-popover-scroller],
+[data-list-position='below'] [role='option']:last-child {
+  border-end-start-radius: var(--list-outer-inset, var(--radius-sm));
+  border-end-end-radius: var(--list-outer-inset, var(--radius-sm));
+}
+
+[data-list-position='above'] [data-popover-scroller],
+[data-list-position='above'] [role='option']:first-child {
+  border-start-start-radius: var(--list-outer-inset, var(--radius-sm));
+  border-start-end-radius: var(--list-outer-inset, var(--radius-sm));
+}
+
+/* The moving window passes over the trigger. Only its counter-translated
+   contents can take input, so a second press can always reverse the list. */
+[data-list-position] > [data-list-window] {
+  pointer-events: none;
+}
+
+[data-list-position] > [data-list-window] > .os-slot-popover {
+  pointer-events: auto;
+}
+
+/* Slide a fixed clip and counter-translate the rows on the same spring.
+   The near edge has room for the crest; side clearance includes the thumb. */
+[data-list-position='below'] > [data-list-window] {
+  clip-path: inset(-1rem -0.5rem 0);
+}
+
+[data-list-position='above'] > [data-list-window] {
+  clip-path: inset(0 -0.5rem -1rem);
+}
+
+button[role='combobox'][data-list-side='below'],
+.m3-field[data-list-side='below'] > :is(fieldset, button),
+[data-list-position='above'] {
+  border-bottom-left-radius: var(--radius-xs);
+  border-bottom-right-radius: var(--radius-xs);
+}
+
+button[role='combobox'][data-list-side='above'],
+.m3-field[data-list-side='above'] > :is(fieldset, button),
+[data-list-position='below'] {
+  border-top-left-radius: var(--radius-xs);
+  border-top-right-radius: var(--radius-xs);
+}
+
+/* An anchored control keeps the indicator inside throughout focus, opening,
+   dismissal and blur. Switching sides mid-fade looks like a 2dp bounce. */
+.m3-field > [role='combobox'] ~ fieldset::after,
+.m3-field > input[type='search'] ~ fieldset::after,
+.m3-field[data-list-side] > fieldset::after,
+button[role='combobox'][data-shape]:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--md-sys-color-focus);
+}
+
+/* 4dp caption inset + 16dp label + 24dp value + 4dp bottom. The two
+   caption centres move by 4dp together, so their travel is unchanged. */
+@media (width < 40rem) {
+  .m3-field[data-labelled]:not([data-multiline]) {
+    --field-caption: 1.25rem;
+  }
+
+  .m3-field[data-labelled]:not([data-multiline]) > label {
+    padding-block-start: 0.25rem;
+  }
+
+  .m3-field[data-labelled] > input,
+  .m3-field[data-labelled] [data-field-value],
+  .m3-field[data-date-empty]:not(:focus-within)::before {
+    line-height: var(--text-body-m--line-height);
+  }
+
+  .m3-field:not([data-lead], [data-size]) {
+    --field-lead: 0.75rem;
+  }
+
+  .m3-field:not([data-trail], [data-size]) {
+    --field-trail: 0.75rem;
+  }
+
+  [data-field-support] {
+    padding-inline: 0.75rem;
+  }
+
+  .m3-field:not([data-size='sm'], [data-multiline]) > .m3-field-trail {
+    padding-inline-end: 0.25rem;
+  }
+}
+
+/* In a compact choice, keep the caption above the full value/arrow row. */
+.m3-field[data-choice][data-size='sm'] {
+  --field-caption: 1.25rem;
+  --field-lead: 0.5rem;
+  --field-trail: 0.375rem;
+}
+
+.m3-field[data-choice][data-size='sm'] > label {
+  padding-block-start: 0.25rem;
+  padding-inline-end: var(--field-lead);
+}
+
+.m3-field[data-choice][data-size='sm'] > button > svg {
+  align-self: flex-end;
+  margin-block-end: 0.375rem;
+}
+
+/* A clipped label is a scroll cue, not a standalone delete action.
+   Never place the fade over a fully visible neighbouring chip. */
+.m3-filter-chips > [data-cut-start]:not(:focus-within) {
+  /* The last 32dp contain only the hidden remove action. Fade away the
+     container too, rather than leaving an empty rounded rectangle. */
+  mask-image: linear-gradient(to left, transparent 2rem, black 4rem);
+}
+
+.m3-filter-chips > [data-cut-end]:not(:focus-within) {
+  mask-image: linear-gradient(to right, transparent, black 2.5rem, transparent);
+}
+
+.m3-filter-chips > :is([data-cut-start], [data-cut-end]):not(:focus-within) button {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.m3-filter-chips:is([data-overflow-start], [data-overflow-end]) + [data-filter-total] {
+  display: block;
+}
+
+/* Keep the ordinary field fill on both sides of the 2dp seam.
+   Ink, rather than a weaker surface, distinguishes unset conditions. */
+.m3-search-filters .m3-field-pair:not([data-filter-set]) > button,
+.m3-search-filters button[data-filter-empty] [data-field-value] {
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.m3-search-filters .m3-field-pair .m3-field[data-invalid] > input {
+  color: var(--md-sys-color-error);
+}
+
+/* On wider containers the value, arrow and caption can share a roomier inset. */
+@container (min-width: 20rem) {
+  .m3-search-filters .m3-field[data-choice][data-size='sm'] {
+    --field-lead: 0.75rem;
+    --field-trail: 0.625rem;
+  }
+}
+
+/* Keep the free-end gutter equal to both side gutters, independent of row width. */
+.m3-select-options {
+  --list-padding: 0.375rem;
+  padding: var(--list-padding);
+}
+
+.m3-select-options .os-slot-popover > .os-scrollbar-vertical.os-theme-picpony {
+  right: -0.375rem;
+  --os-size: 0.5rem;
+  --os-padding-perpendicular: 0.125rem;
+  --os-handle-perpendicular-size: 0.125rem;
+  --os-handle-perpendicular-size-hover: 0.25rem;
+  --os-handle-perpendicular-size-active: 0.25rem;
+}
+
+/* The menu is a portal, so use its own content width, not the screen. */
+.m3-compact-options {
+  container: options / inline-size;
+}
+
+[data-option-short] {
+  display: none;
+}
+
+@container options (width < 7.5rem) {
+  [data-option-full] {
+    display: none;
+  }
+
+  [data-option-short] {
+    display: inline;
+  }
+
+  [data-option] {
+    column-gap: 0.25rem;
+  }
+
+  [data-option-check] {
+    width: 1rem;
+  }
+}
+
+@container options (width < 5rem) {
+  [data-option] {
+    padding-inline: 0.375rem;
+    column-gap: 0.125rem;
+  }
+}
+
+/* Keep a three-character name and check aligned in a 320dp three-column row. */
+@container options (width < 4.5rem) {
+  [data-option-check],
+  [data-option-check] > svg {
+    width: 0.875rem;
+  }
+}
+
 /* A composer grows downward, so its buttons belong at the bottom of the box,
    matching the 8dp trailing edge inset symmetrically. */
 .m3-field[data-multiline] > .m3-field-trail {
@@ -5967,121 +6347,18 @@ a[href] [data-tooltip-anchor] {
   padding-block-end: 0.5rem;
 }
 
-.m3-field > fieldset > legend {
-  display: block;
-  float: none;
-  width: auto;
-  max-width: 0;
-  overflow: hidden;
-  height: var(--field-notch-h);
-  padding: 0;
-  font-size: calc(var(--field-label-size) * 0.75);
-  /* The invisible notch copy has the same metrics as the transformed label,
-     even when the field is rendered inside emphasized surrounding text. */
-  font-weight: var(--text-body-l--font-weight);
-  letter-spacing: calc(var(--text-body-l--letter-spacing) * 0.75);
-  line-height: 1;
-  white-space: nowrap;
-  /* Hidden but still measured: the legend exists to have a width. */
-  visibility: hidden;
-  transition-property: max-width;
-  /* The label's clock (see `.m3-field > label`). */
-  transition-duration: var(--duration-spring-layout);
-  transition-timing-function: var(--ease-spring-effects);
-}
-
-/* 0.25rem each side, matching the fieldset's own inline padding reduction — together they
-   put the hole's text area exactly at the field-lead offset, where the floated label lands. */
-.m3-field > fieldset > legend > span {
-  display: inline-block;
-  padding-inline: 0.25rem;
-  opacity: 0;
-  visibility: visible;
-}
-
-/* Floated: focused, or holding a value. The placeholder-shown pseudo-class is the test for
-   "empty" and needs a non-empty placeholder to work against (hence the input component's
-   single-space fallback). A labelled `Select` has no placeholder to test, so it states the
-   same fact with the filled attribute.
-   When floated into the top notch, a label spans the whole field width (above any trailing
-   controls) and compensates its max-width for the 0.75 scale so the visible label and the
-   `<legend>` notch always match. */
-.m3-field:focus-within > label,
-.m3-field[data-filled] > label,
-.m3-field > :is(input, textarea):not(:placeholder-shown) ~ label {
-  grid-column: 1 / -1;
-  max-width: calc((100% - var(--field-lead) - 1rem) / 0.75);
-  transform: translateY(-50%) scale(0.75);
-}
-
-.m3-field:focus-within > fieldset > legend,
-.m3-field[data-filled] > fieldset > legend,
-.m3-field > :is(input, textarea):not(:placeholder-shown) ~ fieldset > legend {
-  max-width: 100%;
-}
-
-/* A placeholder alongside a label would sit on top of the resting label, so it waits until
-   the label is out of the way. (The `Select` placeholder is a span in its button.) */
-.m3-field[data-labelled] > input::placeholder,
-.m3-field[data-labelled] > textarea::placeholder,
-.m3-field[data-labelled] > button [data-field-placeholder] {
-  color: transparent;
-}
-
-.m3-field[data-labelled]:focus-within > input::placeholder,
-.m3-field[data-labelled]:focus-within > textarea::placeholder,
-.m3-field[data-labelled]:focus-within > button [data-field-placeholder] {
-  color: var(--md-sys-color-on-surface-variant);
-}
-
-/* M3 darkens the outline on hover and thickens it to 2px on focus; the focused outline *is*
-   this control's focus indicator (see `Input.tsx`). Scoped to the labelled variant — these
-   three rules *are* the outlined language, and an unlabelled field no longer speaks it. */
-@media (hover: hover) {
-  .m3-field[data-labelled]:hover:not(:focus-within):not([data-invalid]):not([data-disabled]) > fieldset {
-    border-color: var(--md-sys-color-on-surface);
-  }
-}
-
-.m3-field[data-labelled]:focus-within > fieldset[data-field-focus] {
-  opacity: 1;
-}
-
-.m3-field[data-labelled]:focus-within > fieldset {
-  border-color: var(--md-sys-color-primary-ink);
-}
-
-.m3-field:focus-within > label {
-  color: var(--md-sys-color-on-surface);
-}
-
-.m3-field[data-labelled][data-invalid] > fieldset {
-  border-color: var(--md-sys-color-error);
-}
-
-.m3-field[data-invalid] > label,
-.m3-field[data-invalid]:focus-within > label {
-  color: var(--md-sys-color-error);
-}
-
-/* Disabled, per part rather than one blanket fade: M3 gives ink 0.38, outline 0.12 and
-   container 0.04, because they start at different strengths. Fading everything at 0.38 left
-   a disabled outlined field three times too heavy on the border. Split out, each part fades
-   from its own resting value, which also keeps both variants correct without a second rule. */
+/* Disable ink and surface separately; trailing actions own their own ink. */
 .m3-field[data-disabled] > label,
 .m3-field[data-disabled] > input,
 .m3-field[data-disabled] > textarea,
 .m3-field[data-disabled] > button,
 .m3-field[data-disabled] > .m3-field-lead,
-.m3-field[data-disabled] > .m3-field-trail {
+.m3-field[data-disabled][data-date-empty]::before {
   opacity: 0.38;
 }
 
-.m3-field[data-labelled][data-disabled] > fieldset {
-  border-color: rgb(var(--md-sys-color-on-surface-rgb) / 12%);
-}
-
-.m3-field:not([data-labelled])[data-disabled] > fieldset {
+.m3-field[data-disabled] > fieldset,
+.m3-field-surface[data-disabled] {
   background-color: rgb(var(--md-sys-color-on-surface-rgb) / 4%);
 }
 
@@ -6093,16 +6370,8 @@ a[href] [data-tooltip-anchor] {
   --selection-focus-opacity: var(--md-sys-state-focus-opacity);
 }
 
-/* A textarea's label belongs on its first line, not in the middle of the box, and the box
-   grows — so centring the adornments would drag them down with it. 1.875rem is where that
-   first line's centre is: 1rem of block padding plus half a body-l line. Only when there
-   *is* a label; unlabelled multiline takes the symmetric padding below. */
 .m3-field[data-multiline] {
   align-items: flex-start;
-}
-
-.m3-field[data-multiline][data-labelled] {
-  --field-rest-y: 1.875rem;
 }
 
 /* The keyboard focus indicator's colour, as one class.
@@ -6161,15 +6430,16 @@ a[href] [data-tooltip-anchor] {
  * every rule that hides an outline, including ones written at call sites and in sections
  * this block cannot see (the lightbox's own buttons hide theirs at a higher specificity).
  * The class-text match is how "this control used the inset ring" is read without restating
- * Tailwind's escaping. A field reports focus on its container (as its ring does), so the
- * control inside a field is left out; the labelled field's own 2px outline takes the system
- * colour rather than gaining a second box that would cut through its floated label. The
+ * Tailwind's escaping. A field reports focus on its container, so the native
+ * control inside it is excluded from the generic outline. The
  * roving cursor (a listbox row the keyboard is on without focusing it) paints a state layer,
  * which this mode also flattens, so it takes the same indicator. The utilities that give a
  * primitive its boundary and selection marks back live at the end of this file.
  * --------------------------------------------------------------------------- */
 @media (forced-colors: active) {
-  :focus-visible:not(.m3-field > *):not(input[role='switch'].peer) {
+  :focus-visible:not(.m3-field > *, .m3-field-surface > input, .m3-field-surface .ProseMirror):not(
+      input[role='switch'].peer
+    ) {
     outline: 2px solid Highlight !important;
     outline-offset: 2px !important;
   }
@@ -6189,13 +6459,16 @@ a[href] [data-tooltip-anchor] {
     outline-offset: -2px;
   }
 
-  .m3-field:not([data-labelled]):focus-within > fieldset {
-    outline: 2px solid Highlight;
-    outline-offset: 2px;
+  .m3-field > fieldset,
+  .m3-field-surface {
+    outline: 1px solid CanvasText;
   }
 
-  .m3-field[data-labelled]:focus-within > fieldset {
-    border-color: Highlight;
+  .m3-field:focus-within > fieldset,
+  .m3-field-surface:is(:focus-within, [data-panel-open]),
+  .m3-field[data-choice] > button[aria-expanded='true'] ~ fieldset {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }
 
@@ -6222,6 +6495,8 @@ a[href] [data-tooltip-anchor] {
      affordance, the home pill, the mascot — which a pony walks behind rather than across. */
   --z-companions: 25;
   --z-page-chrome: 30;
+  /* Portalled lists belonging to the page, below app chrome even during a fling. */
+  --z-page-list: 35;
   /* The routed image-detail surface. */
   --z-detail-overlay: 40;
   --z-hero-retiring: 43;
@@ -6268,6 +6543,9 @@ a[href] [data-tooltip-anchor] {
 }
 @utility z-page-chrome {
   z-index: var(--z-page-chrome);
+}
+@utility z-page-list {
+  z-index: var(--z-page-list);
 }
 @utility z-detail-overlay {
   z-index: var(--z-detail-overlay);

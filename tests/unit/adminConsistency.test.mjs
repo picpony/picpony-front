@@ -305,14 +305,7 @@ function fixture(file, api = {}, initialData = {}, { expose = '', expand = [], m
 const find = findElement;
 const byType = (tree, name) => find(tree, (node) => node.type === `@/components/${name}:default`);
 const input = (tree, key, value) =>
-  find(
-    tree,
-    (node) =>
-      (node.type === '@/components/Input:Input' ||
-        node.type === './DateInput:default' ||
-        node.type === '../DateInput:default') &&
-      node.props[key] === value,
-  );
+  find(tree, (node) => node.type === '@/components/Input:Input' && node.props[key] === value);
 const button = (tree, label) =>
   find(tree, (node) => node.type === '@/components/Button:default' && node.props.children === label);
 const modal = (tree, title) =>
@@ -1044,11 +1037,13 @@ test('message audit waits for an explicit query, isolates accounts and forwards 
     'before a query there is nothing to refresh — the header read the whole site once',
   );
   const searchForm = () => find(fx.render(), (node) => node.type === 'form' && node.props.role === 'search');
-  change(input(tree, 'aria-label', '审计用户 ID'), 'x');
+  const auditSearch = () => byType(fx.render(), 'SearchInput');
+  assert.equal(auditSearch().props['aria-label'], '审计用户 ID');
+  auditSearch().props.onChange('x');
   searchForm().props.onSubmit({ preventDefault() {} });
   assert.equal(fx.reads.at(-1).args, SKIP, 'a malformed id reads nothing');
-  assert.equal(input(fx.render(), 'aria-label', '审计用户 ID').props.error, '请输入有效的用户 ID');
-  change(input(fx.render(), 'aria-label', '审计用户 ID'), '8');
+  assert.equal(auditSearch().props.error, '请输入有效的用户 ID');
+  auditSearch().props.onChange('8');
   searchForm().props.onSubmit({ preventDefault() {} });
   tree = fx.render();
   assert.equal(fx.reads.at(-1).args.userId, 8, 'Enter in the field is the search');

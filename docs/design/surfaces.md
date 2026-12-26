@@ -10,14 +10,15 @@ Use the role's token. The radius scale is 0 / 4 / 8 / 12 / 16 / 20 / 28 / 32 / 4
 | --- | --- | --- |
 | Button, FAB, avatar, circular icon control | `rounded-full` | Capsule/circle |
 | Count badge, search field | `rounded-full` | Capsule |
-| Card, section, palette tile, outlined field, rich-text editor, code box, colour swatch, hovered square icon control | `rounded-md` | 12 dp |
-| Chip, filled field, ordinary menu/listbox row | `rounded-sm` | 8 dp |
+| Card, section, palette tile, hovered square icon control | `rounded-md` | 12 dp |
+| Chip, form field, compact setting, code slot, editor | `rounded-sm` | 8 dp on all four corners |
 | Tab state shape, top corners | `rounded-t-md` | 12 dp |
 | Badge, inline code, grouped seam | `rounded-xs` | 4 dp |
 | Snackbar and plain tooltip | `rounded-xs` | 4 dp |
-| Menu and ordinary popover | `rounded-lg` | 16 dp |
+| Command menu and detached popover | `rounded-lg` | 16 dp |
+| Attached list | `rounded-md` or trigger cap / `rounded-xs` | 12 dp (pill: half the trigger height) outside, 4 dp at the joint |
 | Modal drawer, trailing corners | `rounded-r-lg` | 16 dp |
-| Dialog, sheet, large media, search suggestions | `rounded-2xl` | 28 dp |
+| Dialog, sheet, large media | `rounded-2xl` | 28 dp |
 | Gallery tile and chat row | `rounded-lg` | 16 dp |
 | Profile banner from `sm` | `rounded-3xl` | 32 dp |
 
@@ -31,27 +32,31 @@ A grouped run takes `rounded-lg` on its outer ends and `rounded-xs` on every int
 
 For nearby nested corners, use `inner = outer - gap`; do not give an inset object the outer radius again. This applies to tight insets, not unrelated corners separated by broad content spacing.
 
-A centred pill within a pill is concentric at any size. Search uses `shape="pill"` at both 40 and 56 dp; shape must not depend only on height.
+A centred pill within a pill is concentric at any size. Give the resting pill a real half-height radius (20 / 24 / 28 dp), not an oversized radius. When the contact corners narrow, CSS would otherwise rescale the opposite arc. Keep the free arc exactly as it was and mirror it on the free end of the list.
 
-Menus form one family:
+`Popover` relates a menu to its trigger through placement, movement and the pressed state, not a shared outline.
 
-| Part | Ordinary menu | Search suggestions |
-| --- | --- | --- |
-| Outer radius | 16 dp | 28 dp |
-| Panel inset | 8 dp | 8 dp |
-| Row radius | 8 dp | 20 dp |
-| Row gap | 2 dp | 2 dp |
-| Row height | 40 dp | 56 dp |
+| Part | Commands | Form or toolbar options | Standalone search |
+| --- | --- | --- | --- |
+| Variant | `menu` | `field` | `search` |
+| Gap to trigger | 8 dp | 0 dp | 0 dp |
+| Panel radius | 16 dp | 12 dp outside (pill: 20 dp), 4 dp contact | 24 / 28 dp outside, 4 dp contact |
+| Panel inset | 8 dp | 6 dp all around for `Select` | 8 dp |
+| Row height | 40 dp | 40 dp compact, 44 dp regular | 56 dp |
 
-`Popover` owns inset and gap. Use `inset={false}` only for content that supplies its own geometry. `suggestionRow` supplies both classes and height for `estimateMenuHeight`; its variant matches the panel. Two-line ordinary suggestions use 56 dp.
+Anchor to the visible control, not its description. Match the width and leading edge. Tighten only the adjacent corners to 4 dp. Mirror the arrangement when flipping above. The fill and shadow move at full size. Mirror the shadow towards the free end above the field. Fade it into the joint; keep the blur and far-end radii constant. The focus ring stays inside the combobox even after the menu closes. A menu clamped out of alignment floats independently. Commands may use `matchAnchorWidth={false}`.
 
-Select matches its trigger width: 8 dp row padding plus 8 dp panel inset align with the trigger's 16 dp inset. Reserve the 20 dp trailing slot even when the 16 dp check is absent. Command menus may use `matchAnchorWidth={false}`, centered and viewport-clamped.
+Keep the inset outside the scroller. The distance from the last highlight to the outer edge equals its two side gutters. Use 6–8 dp inside the row, separately from this inset. All option corners are 4 dp except the two facing the free end of the panel: the last row’s bottom corners below the field, the first row’s top corners above it. Those two match the viewport cap (8 dp for a field, or the capsule radius minus its inset for a pill). Apply the same rule to a single option. Hover, ripple, selection and the keyboard cursor share the row’s outline.
+
+Measure wrapped rows at their final width. A list with hidden options keeps an overlay thumb visible, including on touch. Reveal it with the rows. `inset={false}` is only for custom surfaces such as the emoji picker.
 
 Search rows use 12 dp inline padding, a 24 dp leading slot and 12 dp gap to align with the field. Keep recent searches, previous suggestions during refresh and height-following replacement in the same search panel.
 
 ### Specification and project refinements
 
-Outlined fields at 12 dp, filled fields at 8 dp and menus at 16 dp are deliberate PicPony refinements. Do not describe them as the unmodified M3 component mapping.
+[Material Web select](https://github.com/material-components/material-web/blob/main/select/internal/select.ts) aligns the start edge of the menu with the end edge of its anchor. [Compose exposed menus](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/ExposedDropdownMenu.kt) try the bottom edge first, then the top. These are field lists, not floating [command menus](https://m3.material.io/components/menus/guidelines).
+
+A comparison uses the grouping cues of [segmented lists](https://m3.material.io/components/lists/specs). PicPony uses the field radius (8 dp) outside the pair, with 4 dp corners facing the 2 dp gap. Keep separate focus rings and target areas.
 
 For a specification claim, consult the [Compose Material 3 token sources](https://android.googlesource.com/platform/frameworks/support/+/refs/heads/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens/) and name the relevant component token. The repository's recorded refinement governs local implementation.
 
@@ -71,8 +76,8 @@ Use `shadow-e1` through `shadow-e5`. Tone provides the first depth cue; ordinary
 
 | Floating surface | Level |
 | --- | --- |
-| Modal bottom sheet, search suggestions, plain tooltip | `e1` |
-| Menu, ordinary popover, floating navigation, collapsed mascot | `e2` |
+| Modal bottom sheet, plain tooltip | `e1` |
+| Menu, suggestions, ordinary popover, floating navigation, collapsed mascot | `e2` |
 | Dialog, FAB, snackbar | `e3` |
 
 Keyboard rings and crop masks use box-shadow without being elevation; do not remove them as decorative shadows.
@@ -88,6 +93,8 @@ Alpha-shaped surfaces use filter elevation: `--md-sys-elevation-filter-2` for bu
 Application layers use the `--z-*` utilities from `app/globals.css`, such as `z-christmas-ambience`, `z-dialog`, `z-popover` and `z-toast`. Do not add raw application z-index values.
 
 `--z-christmas-ambience` (`0`, `z-christmas-ambience`) mounts first inside the content host directly above its `bg-surface` and strictly beneath `<ScrollArea>` and all page content, scrollbars, `--z-route-crossfade` (`20`), `--z-companions` (`25`), `--z-page-chrome` (`30`) and every interactive overlay so non-interactive seasonal snowfall (`pointer-events: none`, `aria-hidden="true"`) drifts naturally across the full content backdrop while staying cleanly behind cards, artwork and prose.
+
+An attached list anchored in the page uses `z-page-list`, above page controls but below the app bar. Keep that layer while the list exits, even if the trigger scrolls out of sight. A list inside a modal still uses `z-popover` above its owner.
 
 Children inside one component may use small local integers; they are not members of the global layer scale.
 

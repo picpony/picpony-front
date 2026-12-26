@@ -65,7 +65,8 @@ CSS_CHECKS = """() => {
     blur,
     duration: spatial.transitionDuration,
     travel: new DOMMatrixReadOnly(getComputedStyle(node).transform).m41,
-    disabled: css('fieldset').borderColor,
+    disabledFill: css('fieldset').backgroundColor,
+    disabledBorder: css('fieldset').borderWidth,
     ink: css('[data-colour]').color,
     channels: root.getPropertyValue('--md-sys-color-on-surface-rgb').trim(),
     rowBottomLeft: lastRow.borderBottomLeftRadius,
@@ -279,7 +280,8 @@ def assert_styles(styles):
     assert styles['ring'] != 'none' and 'inset' not in styles['ring'], styles
     assert styles['blur'].startswith('blur('), styles
     assert styles['travel'] > 100, 'Spatial overshoot disappeared: ' + str(styles)
-    assert_rgba_alpha(styles['disabled'], 0.12)
+    assert_rgba_alpha(styles['disabledFill'], 0.04)
+    assert styles['disabledBorder'] == '0px', styles
     channels = ', '.join(styles['channels'].split())
     assert styles['ink'] == f'rgb({channels})', styles
     assert float(styles['duration'].removesuffix('s')) > 0, styles

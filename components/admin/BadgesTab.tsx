@@ -1,7 +1,5 @@
 'use client';
 
-import DateInput from './DateInput';
-
 import { useState } from 'react';
 import { MdContentCopy, MdEmojiEvents, MdLink } from 'react-icons/md';
 import Badge from '@/components/Badge';
@@ -206,14 +204,16 @@ function GrantPane({ token }: { token: string }) {
                 />
               ) : (
                 <FormGrid>
-                  <DateInput
+                  <Input
+                    type="date"
                     label="注册起始日期"
                     value={form.startDate}
                     readOnly={busy}
                     error={errors.startDate}
                     onChange={(event) => set('startDate', event.target.value)}
                   />
-                  <DateInput
+                  <Input
+                    type="date"
                     label="注册截止日期"
                     value={form.endDate}
                     readOnly={busy}
@@ -247,12 +247,13 @@ function GrantPane({ token }: { token: string }) {
           </div>
           <Collapse open={!form.permanent}>
             <div className="pt-3">
-              <DateInput
+              <Input
+                type="date"
                 label="到期日期"
                 value={form.expiresAt}
                 readOnly={busy}
                 error={errors.expiresAt}
-                fieldClassName="@sm/form:w-72"
+                fieldWidth="short"
                 onChange={(event) => set('expiresAt', event.target.value)}
               />
             </div>
@@ -499,7 +500,8 @@ function LinksPane({
             error={errors.color}
             onChange={(value) => set('color', value)}
           />
-          <DateInput
+          <Input
+            type="date"
             label="徽章到期日期"
 
             value={form.badgeExpiresAt}
@@ -508,7 +510,8 @@ function LinksPane({
             error={errors.badgeExpiresAt}
             onChange={(event) => set('badgeExpiresAt', event.target.value)}
           />
-          <DateInput
+          <Input
+            type="date"
             label="链接失效日期"
 
             value={form.linkExpiresAt}

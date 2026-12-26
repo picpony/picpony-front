@@ -243,9 +243,8 @@ export default function BlockTagsTab({ token }: AdminPanelProps) {
                       >
                         <Input
                           ref={open ? addInputRef : undefined}
-                          size="sm"
-                          aria-label="标签名"
-                          placeholder="输入英文标签名，例如：grimdark"
+                          label="英文标签名"
+                          placeholder="例如：grimdark"
                           autoComplete="off"
                           autoCapitalize="none"
                           spellCheck={false}
@@ -258,7 +257,7 @@ export default function BlockTagsTab({ token }: AdminPanelProps) {
                             setDraftError(null);
                           }}
                         />
-                        <Button type="submit" variant="filled" loading={open && addMutation.busy}>
+                        <Button type="submit" size="lg" variant="filled" loading={open && addMutation.busy}>
                           添加
                         </Button>
                       </form>

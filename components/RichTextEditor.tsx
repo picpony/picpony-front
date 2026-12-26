@@ -83,7 +83,7 @@ interface RichTextEditorProps {
    * which `MarkdownRenderer` reads. Defaults to `bbcode`.
    */
   format?: RichTextEditorFormat;
-  /** The field is in error: the boundary takes the error role, as an outlined field's does. */
+  /** The field is in error: the boundary takes the error role, like a field’s focus indicator. */
   invalid?: boolean;
   /** The id of the line that describes the field — its error, usually. */
   describedBy?: string;
@@ -1078,6 +1078,8 @@ export default function RichTextEditor({
     else dom.removeAttribute('aria-invalid');
     if (describedBy) dom.setAttribute('aria-describedby', describedBy);
     else dom.removeAttribute('aria-describedby');
+    if (disabled) dom.setAttribute('aria-disabled', 'true');
+    else dom.removeAttribute('aria-disabled');
     dom.classList.toggle('disabled-content', disabled);
   }, [editor, label, placeholder, invalid, describedBy, disabled]);
 
@@ -1260,7 +1262,7 @@ export default function RichTextEditor({
         </div>
       </FollowHeight>
       <div data-editor-host="">
-        <EditorContent editor={editor} className="rich-text-body" />
+        <EditorContent editor={editor} />
       </div>
       <input
         ref={fileInputRef}

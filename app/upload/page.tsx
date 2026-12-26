@@ -799,7 +799,7 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
             disabled={showBusy}
             error={errors.description}
             helper="选填"
-            rows={3}
+            rows={4}
             placeholder="介绍此作品"
             onChange={(event) => edit({ description: event.target.value }, ['description'])}
           />

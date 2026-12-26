@@ -741,13 +741,29 @@ export function normalizeBoundModelStatus(raw: unknown): BoundModelStatus {
   return typeof raw === 'string' && MODEL_STATUS_SET.has(raw as ModelStatus) ? (raw as ModelStatus) : 'not_configured';
 }
 
-export function modelOptionLabel(choice: ModelChoice): string {
-  const label = [choice.provider_name, choice.name, choice.model].filter(Boolean).join(' · ');
+/** Confirmations identify a configuration by provider and name. Use the whole snapshot,
+ * not the ready subset or queue position, so a duplicate keeps its ID across views. */
+export function duplicateModelNames(models: readonly ModelChoice[]): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  for (const choice of models) {
+    const peers = models.filter(
+      (m) => m.id !== choice.id && m.provider_name === choice.provider_name && m.name === choice.name,
+    );
+    if (!peers.length) continue;
+    const suffix = choice.id.slice(-8);
+    const tag = peers.some((m) => m.id.endsWith(suffix)) ? choice.id : suffix;
+    names.set(choice.id, `#${tag} ${choice.name}`);
+  }
+  return names;
+}
+
+export function modelOptionLabel(choice: ModelChoice, name = choice.name): string {
+  const label = [choice.provider_name, name, choice.model].filter(Boolean).join(' · ');
   return choice.ready ? label : `${label}（${modelStatusBadge(choice.status).label}）`;
 }
 
-export function modelOption(choice: ModelChoice) {
-  return { value: choice.id, label: modelOptionLabel(choice), shortLabel: choice.ready ? choice.name : undefined };
+export function modelOption(choice: ModelChoice, name = choice.name) {
+  return { value: choice.id, label: modelOptionLabel(choice, name), shortLabel: choice.ready ? name : undefined };
 }
 
 export function compactionStatusSummary(
@@ -826,9 +842,10 @@ const HARNESS_BASE_FIELDS: readonly FieldSpec[] = [
 ];
 
 export function harnessFieldsFor(models: readonly ModelChoice[], currentCompactionId?: string | null): FieldSpec[] {
+  const names = duplicateModelNames(models);
   const options: NonNullable<FieldSpec['options']> = [
     { value: '', label: '未指定（关闭上下文压缩）' },
-    ...models.map(modelOption),
+    ...models.map((m) => modelOption(m, names.get(m.id))),
   ];
   const currentId = typeof currentCompactionId === 'string' ? currentCompactionId.trim() : '';
   if (currentId && !models.some((m) => m.id === currentId)) {
@@ -1259,14 +1276,16 @@ export interface RateRule {
 export function ratePayload(rules: RateRule[]): Row {
   const result: Row = Object.create(null);
   if (!rules.length) throw new FormProblem({ rules: '没有可保存的频率规则' });
+  const errors: Record<string, string> = {};
   for (const r of rules) {
     const max = integer(r.max, 1, 10000),
       window = integer(r.window, 1, 86400);
-    if (!r.action || !max || !window || !['ip', 'user'].includes(r.key_type))
-      throw new FormProblem({
-        [r.action]: `请检查「${r.label}」的次数（1～10000）、窗口（1～86400 秒）和计数对象`,
-      });
+    if (!r.action) throw new FormProblem({ rules: '规则缺少接口名称，请刷新后重试' });
+    if (!max) errors[`${r.action}:max`] = `「${r.label}」最多次数请输入 1～10000 的整数`;
+    if (!window) errors[`${r.action}:window`] = `「${r.label}」时间窗口请输入 1～86400 秒的整数`;
+    if (!['ip', 'user'].includes(r.key_type)) errors[`${r.action}:key_type`] = `请选择「${r.label}」的计数对象`;
     result[r.action] = { max, window, key_type: r.key_type };
   }
+  if (Object.keys(errors).length) throw new FormProblem(errors);
   return { rules: result };
 }

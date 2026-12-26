@@ -56,6 +56,7 @@ export default function TagSuggestField({
 
   const box = useCombobox({
     options,
+    disabled: readOnly,
     open,
     onOpenChange: setOpen,
     onSelect: (tag) => {
@@ -74,8 +75,9 @@ export default function TagSuggestField({
   };
 
   return (
-    <div ref={anchorRef}>
+    <>
       <Input
+        shellRef={anchorRef}
         id={id}
         label={label}
         required
@@ -94,9 +96,10 @@ export default function TagSuggestField({
         onBlur={() => setOpen(false)}
       />
       <Popover
-        open={box.isOpen && !readOnly}
+        open={box.isOpen}
         onClose={() => setOpen(false)}
         anchorRef={anchorRef}
+        variant="field"
         maxHeight={288}
         estimatedHeight={estimateMenuHeight(options.length, ROW.height)}
         {...box.listboxProps}
@@ -114,6 +117,6 @@ export default function TagSuggestField({
           </div>
         ))}
       </Popover>
-    </div>
+    </>
   );
 }

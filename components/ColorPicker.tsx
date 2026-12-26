@@ -394,33 +394,30 @@ function PickerDialog({
 
           {/* Straight under the preview it drives, where it is on screen without
               scrolling past the whole board first. */}
-          <Group label="十六进制">
-            <Input
-              size="sm"
-              aria-label="十六进制颜色值"
-              placeholder={BRAND_SEED}
-              spellCheck={false}
-              autoComplete="off"
-              autoCapitalize="none"
-              autoCorrect="off"
-              maxLength={7}
-              value={draft}
-              error={error}
-              fieldClassName="max-w-40"
-              className="font-mono tabular-nums"
-              onChange={(event) => {
-                setError(undefined);
-                setDraft(event.target.value);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  commitHex(draft);
-                }
-              }}
-              onBlur={() => commitHex(draft)}
-            />
-          </Group>
+          <Input
+            label="十六进制颜色值"
+            fieldWidth="short"
+            placeholder={BRAND_SEED}
+            spellCheck={false}
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            maxLength={7}
+            value={draft}
+            error={error}
+            className="font-mono tabular-nums"
+            onChange={(event) => {
+              setError(undefined);
+              setDraft(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                commitHex(draft);
+              }
+            }}
+            onBlur={() => commitHex(draft)}
+          />
 
           <Group label="色相" id={hueLabel}>
             {/* 4px of clearance on every side, so a stop's focus ring is not clipped

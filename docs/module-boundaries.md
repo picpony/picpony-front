@@ -26,7 +26,7 @@ Dependency directions, lazy loading and shared state ownership. Start with the [
 | `sharedAxis.ts` | Web Animations playback and style restoration |
 | `tabs.ts` | React state, scroll and pane coordination (GSAP-free) |
 
-GSAP-free helpers stay outside the engine: `appScroller.ts`, `motionTokens.ts`, `pageTransit.ts`, `tabIntent.ts`, `tabScroll.ts`, `springTiming.ts`, `slidingIndicator.ts` and `scrollTo.ts`. `routeCrossFadePlay.ts` also uses Web Animations directly and must not pull GSAP.
+GSAP-free helpers stay outside the engine: `appScroller.ts`, `motionTokens.ts`, `pageTransit.ts`, `tabIntent.ts`, `tabScroll.ts`, `springTiming.ts`, `optionListMotion.ts`, `slidingIndicator.ts` and `scrollTo.ts`. `routeCrossFadePlay.ts` also uses Web Animations directly and must not pull GSAP.
 
 ## Initial document and lazy boundaries
 

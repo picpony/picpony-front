@@ -36,9 +36,9 @@ export const EDITOR_MIN_HEIGHT: Record<RichTextEditorSize | 'default', readonly 
 };
 
 /** Shared geometry for the loaded field and its lazy placeholder. */
-export const EDITOR_FRAME_CLASS_NAME = 'rich-text-editor relative w-full min-w-0 rounded-md border bg-surface';
+export const EDITOR_FRAME_CLASS_NAME = 'rich-text-editor m3-field-surface relative w-full min-w-0';
 export const EDITOR_TOOLBAR_CLASS_NAME =
-  'flex min-h-[calc(max(32px,var(--touch-floor))+9px)] rounded-t-[calc(var(--radius-md)-1px)] border-b border-outline-variant bg-surface-container-low';
+  'flex min-h-[calc(max(32px,var(--touch-floor))+9px)] border-b border-outline-variant';
 
 /**
  * The editor's footprint while its chunk loads: preserves the exact toolbar and editing-area
@@ -47,7 +47,7 @@ export const EDITOR_TOOLBAR_CLASS_NAME =
 export function EditorPlaceholder({ size }: { size?: RichTextEditorSize }) {
   const [phone, wide] = EDITOR_MIN_HEIGHT[size ?? 'default'];
   return (
-    <div aria-hidden="true" className={cn(EDITOR_FRAME_CLASS_NAME, 'overflow-hidden border-outline')}>
+    <div aria-hidden="true" className={cn(EDITOR_FRAME_CLASS_NAME, 'overflow-hidden')}>
       <div className={EDITOR_TOOLBAR_CLASS_NAME} />
       <div
         className="flex items-center justify-center p-4 h-(--editor-phone) sm:h-(--editor-wide)"
