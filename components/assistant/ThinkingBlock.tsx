@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { MdExpandMore, MdPsychology } from 'react-icons/md';
+import { MdExpandMore } from 'react-icons/md';
 import Collapse from '@/components/Collapse';
+import { PonyThinkingGlyph } from '@/components/icons/PonyThinkingGlyph';
 import LoadingIndicator from '@/components/LoadingIndicator';
 import ScrollArea from '@/components/ScrollArea';
 import { ICON } from '@/lib/icons';
@@ -112,7 +113,7 @@ export default function ThinkingBlock({ text, isActive = false, paused = false, 
             className="size-4.5"
           />
         ) : (
-          <MdPsychology size={ICON.dense} aria-hidden="true" className="shrink-0 text-on-surface-variant" />
+          <PonyThinkingGlyph size={ICON.dense} aria-hidden="true" className="shrink-0 text-on-surface-variant" />
         )}
         <span
           className={cn(
