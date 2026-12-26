@@ -44,6 +44,8 @@ const UPSTREAM_PATH = '/api/v1';
  * turn a slow answer into an upstream timeout.
  */
 const UPSTREAM_TIMEOUT_MS = 30_000;
+/** A vision call may run for 60 s after the file arrives, plus decoding and cache coordination. */
+const AUTO_TAG_TIMEOUT_MS = 80_000;
 
 /**
  * A request **body** is not bounded by `UPSTREAM_TIMEOUT_MS` (review P1-F1). The backend answers only
@@ -145,9 +147,9 @@ function downgradeCookie(cookie: string): string {
 /**
  * The incoming body, re-streamed so its pace can be watched: aborts `controller` when no chunk
  * arrives for `BODY_IDLE_MS`, and once the last chunk is through, gives the upstream
- * `UPSTREAM_TIMEOUT_MS` to answer. `done()` clears whichever timer is pending.
+ * `answerMs` to answer. `done()` clears whichever timer is pending.
  */
-function pacedBody(body: ReadableStream<Uint8Array>, controller: AbortController) {
+function pacedBody(body: ReadableStream<Uint8Array>, controller: AbortController, answerMs: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const arm = (ms: number, reason: string) => {
     clearTimeout(timer);
@@ -161,7 +163,7 @@ function pacedBody(body: ReadableStream<Uint8Array>, controller: AbortController
         sink.enqueue(chunk);
       },
       flush() {
-        arm(UPSTREAM_TIMEOUT_MS, 'upstream did not answer');
+        arm(answerMs, 'upstream did not answer');
       },
     }),
   );
@@ -366,7 +368,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
      request gets one budget; a streamed body gets a pace instead (see `BODY_IDLE_MS`). */
   const streamed = hasBody && buffered === null;
   const paceController = streamed ? new AbortController() : null;
-  const paced = streamed && paceController ? pacedBody(overflowBody ?? request.body!, paceController) : null;
+  const answerMs = request.method === 'POST' && suffix === '/me/auto-tags' ? AUTO_TAG_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS;
+  const paced = streamed && paceController ? pacedBody(overflowBody ?? request.body!, paceController, answerMs) : null;
   /* A streamed body with a declared length (every browser upload, XHR or fetch with FormData)
      keeps that length upstream, so it is not sent chunked either. Without one it has to be. */
   const declaredLength = request.headers.get('content-length');

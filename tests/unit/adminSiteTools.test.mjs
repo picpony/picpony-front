@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { plain } from '../helpers/env.mjs';
-import { createTsLoader } from '../helpers/vmLoader.mjs';
+import { createReactHarness, createTsLoader, findElement, findAllElements } from '../helpers/vmLoader.mjs';
 import { opOf } from '../../scripts/lib/rustRoutes.mjs';
 
 function load(file, overrides = {}, globals = {}, cache = new Map()) {
@@ -53,9 +53,6 @@ const modelForm = {
   max_tokens_k: '8',
   thinking: 'off',
   enabled: true,
-  chat_enabled: true,
-  is_primary: true,
-  fallback_rank: '0',
 };
 
 /**
@@ -175,17 +172,17 @@ test('numeric settings, providers and models enforce strict bounds and two-layer
     false,
   );
 
-  // Layer 2: Model binds to a parent provider and enforces thinking/chat_enabled/is_primary invariants.
+  // The model editor only manages this provider’s model parameters, never the chat route.
   assert.equal('system_prompt' in model.modelPayload(modelForm, providerChoices), false);
   assert.equal(model.modelPayload({ ...modelForm, timeout_seconds: '180' }, providerChoices).timeout_ms, 180_000);
   assert.equal(model.modelPayload({ ...modelForm, max_tokens_k: '512' }, providerChoices).max_tokens, 524_288);
   assert.throws(() => model.modelPayload({ ...modelForm, enabled: false, model: '' }, providerChoices));
   assert.equal(model.modelPayload({ ...modelForm, thinking: 'max' }, providerChoices).thinking, 'max');
-  assert.equal(
-    model.modelPayload({ ...modelForm, is_primary: false, chat_enabled: false }, providerChoices).chat_enabled,
-    false,
+  const legacy = { ...modelForm, is_primary: true, chat_enabled: false, fallback_rank: 'bad' };
+  assert.deepEqual(
+    plain(model.modelPayload(legacy, providerChoices)),
+    plain(model.modelPayload(modelForm, providerChoices)),
   );
-  assert.throws(() => model.modelPayload({ ...modelForm, is_primary: true, chat_enabled: false }, providerChoices));
 
   const geminiModelDraft = model.modelPayload(
     {
@@ -252,7 +249,7 @@ test('numeric settings, providers and models enforce strict bounds and two-layer
   );
   assert.equal(roundtrip.timeout_seconds, '180');
   assert.equal(roundtrip.max_tokens_k, '512');
-  assert.equal(roundtrip.chat_enabled, true);
+  for (const key of ['chat_enabled', 'is_primary', 'fallback_rank']) assert.equal(key in roundtrip, false);
   assert.equal(roundtrip.thinking, 'minimal');
 });
 
@@ -443,6 +440,348 @@ test('assistant harness config validates global system_prompt, rounds, turn/toke
     compaction_model_id: null,
   });
   assert.equal(saved.revision, 4);
+});
+
+const chatModels = [
+  { id: 'later', is_primary: false, chat_enabled: true, fallback_rank: 3 },
+  { id: 'first', is_primary: false, chat_enabled: true, fallback_rank: 1 },
+  { id: 'vision', is_primary: false, chat_enabled: false, fallback_rank: 0 },
+  { id: 'main', is_primary: true, chat_enabled: true, fallback_rank: 0 },
+].map((row) => ({
+  ...row,
+  ready: true,
+  status: 'ready',
+  provider_id: providerIdA,
+  name: row.id,
+  model: row.id,
+  provider_name: 'OpenAI 中转',
+}));
+
+test('chat routing restores rank order, excludes non-chat models and never silently drops disabled bindings', () => {
+  const route = model.chatRoutingFor(chatModels);
+  assert.deepEqual(plain(route), { primary_model_id: 'main', fallback_model_ids: ['first', 'later'] });
+  const moved = model.moveFallback(route, 1, -1);
+  assert.deepEqual(plain(moved.fallback_model_ids), ['later', 'first']);
+  assert.deepEqual(plain(model.moveFallback(moved, 0, 1)), plain(route));
+  assert.equal(model.moveFallback(route, 0, -1), route);
+  assert.equal(model.moveFallback(route, 1, 1), route);
+  assert.deepEqual(plain(model.selectChatPrimary(route, 'first', chatModels)), {
+    primary_model_id: 'first',
+    fallback_model_ids: ['main', 'later'],
+  });
+  assert.deepEqual(plain(model.selectChatPrimary(route, null, chatModels)), {
+    primary_model_id: null,
+    fallback_model_ids: [],
+  });
+  const unready = chatModels.map((m) => (m.id === 'later' ? { ...m, ready: false, status: 'provider_disabled' } : m));
+  assert.deepEqual(plain(model.chatRoutingFor(unready)), plain(route));
+  assert.match(model.chatRoutingProblem(route, unready), /未就绪/);
+  assert.equal(model.chatRoutingProblem(route, chatModels), null);
+});
+
+test('promoting a fallback swaps the same slot and switching back restores the original queue', () => {
+  const route = model.chatRoutingFor(chatModels);
+  const promoted = model.selectChatPrimary(route, 'later', chatModels);
+  assert.deepEqual(plain(promoted), { primary_model_id: 'later', fallback_model_ids: ['first', 'main'] });
+  assert.deepEqual(plain(model.selectChatPrimary(promoted, 'main', chatModels)), plain(route));
+  assert.deepEqual(plain(model.selectChatPrimary(route, 'vision', chatModels)), {
+    primary_model_id: 'vision',
+    fallback_model_ids: ['first', 'later'],
+  });
+  assert.deepEqual(plain(route.fallback_model_ids), ['first', 'later']);
+});
+
+test('promoting a fallback can repair a route without reintroducing a disabled or missing primary', () => {
+  const route = model.chatRoutingFor(chatModels);
+  for (const models of [
+    chatModels.map((m) => (m.id === 'main' ? { ...m, ready: false, status: 'key_missing' } : m)),
+    chatModels.filter((m) => m.id !== 'main'),
+  ]) {
+    const repaired = model.selectChatPrimary(route, 'first', models);
+    assert.deepEqual(plain(repaired), { primary_model_id: 'first', fallback_model_ids: ['later'] });
+    assert.equal(model.chatRoutingProblem(repaired, models), null);
+  }
+});
+
+test('model options distinguish duplicate names before long model IDs and retain unready status', () => {
+  const choice = { ...chatModels[0], name: '同名配置', model: 'long-name-'.repeat(15) };
+  assert.equal(model.modelOptionLabel(choice), `OpenAI 中转 · 同名配置 · ${choice.model}`);
+  assert.equal(model.modelOption(choice).shortLabel, '同名配置');
+  const disabled = { ...choice, provider_name: '其他供应商', ready: false, status: 'provider_disabled' };
+  assert.equal(model.modelOptionLabel(disabled), `其他供应商 · 同名配置 · ${choice.model}（供应商已停用）`);
+  assert.equal(model.modelOption(disabled).shortLabel, undefined);
+});
+
+const harnessForTagging = {
+  revision: 5,
+  system_prompt: '',
+  model_rounds_per_run: 8,
+  max_cumulative_rounds: 24,
+  context_max_turns: 16,
+  context_max_tokens: 32000,
+  compaction_model_id: null,
+  compaction_model_name: null,
+  compaction_provider_name: null,
+  compaction_model: null,
+  compaction_ready: false,
+  compaction_status: 'not_configured',
+  auto_tag_model_id: null,
+  auto_tag_model_name: null,
+  auto_tag_model: null,
+  auto_tag_provider_name: null,
+  auto_tag_ready: false,
+  auto_tag_status: 'not_configured',
+  updated_at: null,
+};
+
+test('chat routing saves the full order or a paused route with the shared revision and receives a unified snapshot', async () => {
+  const snapshot = { revision: 5, providers: providerChoices, models: chatModels, harness: harnessForTagging };
+  const f = fixture(() => snapshot);
+  const route = model.moveFallback(model.chatRoutingFor(chatModels), 0, 1);
+  const saved = await f.api.saveAssistantChatRoutingConfig('fixture-token', 4, route, chatModels);
+  assert.equal(saved.revision, 5);
+  assert.equal(saved.providers.length, 2);
+  assert.equal(saved.models.length, 4);
+  assert.equal(saved.harness.autoTagStatus, 'not_configured');
+  assert.equal(f.calls[0].method, 'PUT');
+  assert.equal(f.calls[0].path, '/admin/assistant/chat-routing-config');
+  assert.equal(f.calls[0].options.idempotencyKey, 'fixture-key');
+  assert.deepEqual(plain(f.calls[0].options.json), {
+    revision: 4,
+    primary_model_id: 'main',
+    fallback_model_ids: ['later', 'first'],
+  });
+  await f.api.saveAssistantChatRoutingConfig('fixture-token', 5, model.selectChatPrimary(route, null), []);
+  assert.deepEqual(plain(f.calls[1].options.json), { revision: 5, primary_model_id: null, fallback_model_ids: [] });
+  for (const invalid of [
+    { ...route, primary_model_id: null },
+    { ...route, primary_model_id: 'deleted' },
+    { ...route, fallback_model_ids: ['main'] },
+    { ...route, fallback_model_ids: ['first', 'first'] },
+    { ...route, fallback_model_ids: ['deleted'] },
+  ]) {
+    await assert.rejects(f.api.saveAssistantChatRoutingConfig('fixture-token', 5, invalid, chatModels));
+  }
+  assert.equal(f.calls.length, 2, 'invalid routes must not reach the API');
+});
+
+test('auto-tag reads the bound status, accepts a ready non-chat model and clears with null, independently of the harness editor', async () => {
+  const bound = {
+    ...harnessForTagging,
+    revision: 6,
+    auto_tag_model_id: 'vision',
+    auto_tag_model_name: '图片识别',
+    auto_tag_provider_name: 'OpenAI 中转',
+    auto_tag_model: 'vision-v1',
+    auto_tag_ready: true,
+    auto_tag_status: 'ready',
+  };
+  const f = fixture((call) => {
+    if (call.method === 'GET')
+      return { revision: 5, providers: providerChoices, models: chatModels, harness: harnessForTagging };
+    return call.options.json.auto_tag_model_id ? bound : { ...harnessForTagging, revision: 7 };
+  });
+  const config = await f.api.readAssistantConfig('fixture-token');
+  assert.equal(config.harness.autoTagModelId, null);
+  assert.equal(config.models.find((m) => m.id === 'vision').chat_enabled, false);
+  const saved = await f.api.saveAssistantAutoTagConfig('fixture-token', 5, 'vision', config.models);
+  assert.equal(saved.revision, 6);
+  assert.equal(saved.autoTagModelId, 'vision');
+  assert.equal(saved.autoTagModelName, '图片识别');
+  assert.equal(saved.autoTagProviderName, 'OpenAI 中转');
+  assert.equal(saved.autoTagModel, 'vision-v1');
+  assert.equal(saved.autoTagReady, true);
+  assert.equal(saved.autoTagStatus, 'ready');
+  assert.equal('auto_tag_model_id' in saved.values, false);
+  assert.equal(f.calls[1].method, 'PUT');
+  assert.equal(f.calls[1].path, '/admin/assistant/auto-tag-config');
+  assert.equal(f.calls[1].options.idempotencyKey, 'fixture-key');
+  assert.deepEqual(plain(f.calls[1].options.json), { revision: 5, auto_tag_model_id: 'vision' });
+  const cleared = await f.api.saveAssistantAutoTagConfig('fixture-token', 6, null, []);
+  assert.deepEqual(plain(f.calls[2].options.json), { revision: 6, auto_tag_model_id: null });
+  assert.equal(cleared.revision, 7);
+  assert.equal(cleared.autoTagReady, false);
+  assert.equal(cleared.autoTagStatus, 'not_configured');
+  for (const status of ['model_disabled', 'model_deleted', 'provider_disabled', 'key_missing', 'key_unavailable']) {
+    const bad = { ...bound, auto_tag_status: status, auto_tag_ready: false };
+    const wire = fixture(() => bad);
+    const unavailable = await wire.api.readAssistantHarnessConfig('fixture-token');
+    assert.equal(unavailable.autoTagStatus, status);
+    assert.equal(unavailable.autoTagReady, false);
+    await assert.rejects(
+      f.api.saveAssistantAutoTagConfig('fixture-token', 7, 'vision', [{ id: 'vision', ready: false, status }]),
+      /已就绪/,
+    );
+  }
+  await assert.rejects(f.api.saveAssistantAutoTagConfig('fixture-token', 7, 'deleted', config.models), /已就绪/);
+  assert.equal(f.calls.length, 3);
+});
+
+test('malformed successful binding writes hold the outcome instead of inviting an automatic retry', async () => {
+  const f = fixture(() => ({}));
+  await assert.rejects(
+    f.api.saveAssistantChatRoutingConfig('fixture-token', 5, model.chatRoutingFor(chatModels), chatModels),
+    /未能确认操作结果/,
+  );
+  await assert.rejects(f.api.saveAssistantAutoTagConfig('fixture-token', 5, null, []), /未能确认操作结果/);
+  assert.equal(f.calls.length, 2);
+});
+
+/** Exercise the actual control callbacks without mounting the rest of the admin console. */
+function assistantView(name, api, overrides = {}) {
+  const hooks = createReactHarness();
+  const questions = [];
+  const noop = () => {};
+  const mount = createTsLoader({
+    fallbackProxy: true,
+    overrides: {
+      ...hooks.dependencies,
+      '@/lib/adminSiteTools/model': model,
+      '@/lib/api/adminSiteTools': api,
+      '@/lib/appearance': { MOTION_SPEED_SCALE: { slow: 1 } },
+      '@/lib/assistant/queries': { assistantRuntime: { invalidate: noop }, assistantQuota: { invalidate: noop } },
+      '@/lib/upload/queries': { autoTagStatus: { invalidate: noop } },
+      '@/components/Toast': { showToast: noop },
+      '@/components/ConfirmDialog': {
+        useConfirm: () => ({ confirmThen: (title, message, commit) => questions.push({ title, message, commit }) }),
+      },
+      '../useAdminMutation': { useAdminMutation: () => ({ busy: false, pendingKeys: new Set() }) },
+      '../catalogTools/useCatalogMutation': {
+        useCatalogMutation: () => ({
+          busy: false,
+          report: noop,
+          run: async (request, onSuccess, commit) => {
+            const result = await request();
+            commit(result);
+            onSuccess(result);
+          },
+        }),
+      },
+      './common': { protectedPanel: (component) => component },
+      ...overrides,
+    },
+  });
+  const file = name.endsWith('Section') && name !== 'ProvidersSection' ? 'AssistantBindings' : 'AssistantTab';
+  const component = mount(`components/admin/siteTools/${file}.tsx`, undefined, undefined, name).testComponent;
+  return { questions, render: (props) => hooks.render(() => component({ token: 'fixture-token', ...props })) };
+}
+
+function listContent(tree) {
+  const list = findElement(tree, (node) => node.props?.getKey);
+  return list.props.children(
+    list.props.items.map((item) => ({ item, key: list.props.getKey(item), leaving: false })),
+    () => {},
+  );
+}
+
+test('each supplier owns its rows and its add-model action preselects that supplier, including an empty Gemini supplier', () => {
+  const config = {
+    revision: 5,
+    providers: providerChoices.map((p) => ({ ...p, model_catalog: [] })),
+    models: chatModels,
+    harness: {},
+  };
+  const panel = assistantView('ProvidersSection', { MODEL_LIMIT: 32, PROVIDER_LIMIT: 8 });
+  const cards = listContent(panel.render({ config }));
+  const rows = findAllElements(cards, (node) => node.type?.name === 'ModelRows');
+  assert.deepEqual(
+    rows.map((row) => row.props.models.length),
+    [4, 0],
+  );
+  const addButtons = findAllElements(cards, (node) => node.props?.children === '添加模型');
+  assert.equal(addButtons.length, 2);
+  addButtons[1].props.onClick();
+  const editor = findElement(panel.render({ config }), (node) => node.type?.name === 'ModelEditor');
+  const form = assistantView('ModelEditor', {}).render(editor.props);
+  assert.equal(findElement(form, (node) => node.props?.label === '所属供应商').props.value, providerIdGemini);
+  assert.equal(findElement(form, (node) => node.props?.label === '思考等级').props.value, 'minimal');
+  for (const name of ['备用顺序', '参与对话路由', '设为主模型'])
+    assert.equal(
+      findElement(form, (node) => node.props?.label === name),
+      undefined,
+    );
+});
+
+test('chat controls add only unused ready models, ask before committing order, and require a fresh draft after a revision change', async () => {
+  const config = { revision: 5, models: [...chatModels, { id: 'bad', ready: false, status: 'model_disabled' }] };
+  const f = fixture(() => ({
+    revision: 6,
+    models: chatModels,
+    providers: providerChoices,
+    harness: { ...harnessForTagging, revision: 6 },
+  }));
+  let snapshot;
+  const panel = assistantView('ChatRoutingSection', f.api, {
+    './queries': {
+      assistantQuery: {
+        write: (_token, answer) => {
+          snapshot = answer;
+        },
+      },
+    },
+  });
+  const render = () => panel.render({ config });
+  const add = findElement(render(), (node) => node.props?.label === '添加备选模型');
+  assert.deepEqual(plain(add.props.options.map((item) => item.value)), ['vision']);
+  add.props.onChange('vision');
+  findElement(listContent(render()), (node) => node.props?.['aria-label'] === '上移 vision').props.onClick();
+  const primary = () => findElement(render(), (node) => node.props?.label === '主模型');
+  primary().props.onChange('vision');
+  assert.deepEqual(plain(findElement(render(), (node) => node.props?.getKey).props.items), ['first', 'main', 'later']);
+  primary().props.onChange('main');
+  render().props.onSubmit();
+  assert.equal(f.calls.length, 0);
+  assert.equal(panel.questions[0].title, '确认保存对话路由');
+  assert.match(panel.questions[0].message, /每轮最多尝试 3 个就绪模型（含主模型）/);
+  assert.match(panel.questions[0].message, /按顺序从全部备选中选择可用模型/);
+  assert.doesNotMatch(panel.questions[0].message, /尝试 3 个备选模型/);
+  await panel.questions[0].commit();
+  assert.deepEqual(plain(f.calls[0].options.json), {
+    revision: 5,
+    primary_model_id: 'main',
+    fallback_model_ids: ['first', 'vision', 'later'],
+  });
+  assert.equal(snapshot.revision, 6);
+  findElement(render(), (node) => node.props?.label === '主模型').props.onChange('vision');
+  const stale = panel.render({ config: snapshot });
+  stale.props.onSubmit();
+  assert.equal(panel.questions.length, 1);
+  assert.ok(findElement(stale, (node) => node.props?.children === '载入最新配置'));
+});
+
+test('a missing auto-tag binding remains visible and can be cleared without replacing provider/model data', async () => {
+  const f = fixture(() => ({ ...harnessForTagging, revision: 6 }));
+  const config = {
+    revision: 5,
+    providers: providerChoices,
+    models: chatModels,
+    harness: { autoTagModelId: 'gone', autoTagStatus: 'model_deleted', autoTagReady: false },
+  };
+  let saved;
+  const invalidations = [];
+  const panel = assistantView('AutoTagSection', f.api, {
+    '@/lib/upload/queries': { autoTagStatus: { invalidate: (key) => invalidations.push(key) } },
+    './queries': {
+      assistantQuery: {
+        write: (_key, fn) => {
+          saved = fn(config);
+        },
+      },
+    },
+  });
+  const render = () => panel.render({ config });
+  const select = findElement(render(), (node) => node.props?.label === '自动打标模型');
+  assert.equal(select.props.options.find((o) => o.value === 'gone').disabled, true);
+  select.props.onChange('');
+  render().props.onSubmit();
+  assert.equal(f.calls.length, 0);
+  assert.equal(panel.questions[0].title, '确认关闭自动打标');
+  await panel.questions[0].commit();
+  assert.equal(saved.revision, 6);
+  assert.equal(saved.harness.autoTagModelId, null);
+  assert.equal(saved.providers, config.providers);
+  assert.equal(saved.models, config.models);
+  assert.deepEqual(plain(invalidations), [{ token: 'fixture-token' }]);
 });
 
 test('assistant R2 storage config validates HTTPS URLs, safe prefixes, secret guards, and CRUD/probe wire contracts', async () => {
@@ -995,21 +1334,7 @@ for (const [method, args, verb, route, body] of mutations)
     assert.equal(f.fetches.length, 0, 'nothing bypasses the transport');
   });
 test('assistant provider and model writes name the shared revision and return the unified snapshot', async () => {
-  const harnessWire = {
-    revision: 5,
-    system_prompt: '',
-    model_rounds_per_run: 8,
-    max_cumulative_rounds: 24,
-    context_max_turns: 16,
-    context_max_tokens: 32000,
-    compaction_model_id: null,
-    compaction_model_name: null,
-    compaction_provider_name: null,
-    compaction_model: null,
-    compaction_ready: false,
-    compaction_status: 'not_configured',
-    updated_at: null,
-  };
+  const harnessWire = harnessForTagging;
   const configuration = { revision: 5, providers: [], models: [], harness: harnessWire };
   const f = fixture(() => ({ saved_id: 'p1', configuration }));
   const draft = model.providerPayload(provider);
@@ -1038,8 +1363,12 @@ test('assistant provider and model writes name the shared revision and return th
   assert.equal(mf.calls[0].method, 'POST');
   assert.equal(mf.calls[0].path, '/admin/assistant/models');
   assert.equal(mf.calls[0].options.json.config.provider_id, providerIdA);
-  assert.equal(mf.calls[0].options.json.config.chat_enabled, true);
-  await mf.api.saveAssistantModel('fixture-token', 5, modelDraft, 'm 1');
+  assert.deepEqual(plain(mf.calls[0].options.json.config), plain(modelDraft));
+  const existing = { ...modelDraft, chat_enabled: true, is_primary: true, fallback_rank: 1 };
+  await mf.api.saveAssistantModel('fixture-token', 5, existing, 'm 1');
+  assert.deepEqual(plain(mf.calls[1].options.json.config), plain(modelDraft));
+  for (const field of ['chat_enabled', 'is_primary', 'fallback_rank'])
+    assert.ok(mf.calls.every((call) => !(field in call.options.json.config)));
   assert.equal(mf.calls[1].method, 'PUT');
   assert.equal(mf.calls[1].path, '/admin/assistant/models/m%201');
   const removingModel = fixture(() => configuration);

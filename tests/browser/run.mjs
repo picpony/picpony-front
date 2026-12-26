@@ -26,6 +26,7 @@ export const SUITES = new Map([
   ['--routes', 'tests/browser/routes.py'],
   ['--detail-access', 'tests/browser/detailAccess.py'],
   ['--admin-editors', 'tests/browser/adminEditors.py'],
+  ['--auto-tags', 'tests/browser/autoTags.py'],
   ['--favorites', 'tests/browser/favorites.py'],
   ['--auth-loading', 'tests/browser/authLoading.py'],
   ['--profile-gallery', 'tests/browser/profileGallery.py'],

@@ -2,11 +2,21 @@
 
 import { useSyncExternalStore } from 'react';
 import { showToast } from '@/components/Toast';
-import { apiErrorMessage, isAborted } from '@/lib/api/errors';
+import { apiErrorMessage, isAborted, isApiError, isRetryable } from '@/lib/api/errors';
 import { recordWeeklyUpload } from '@/lib/api/tasks';
-import { DUPLICATE_COMPLAINT, stageUpload, submitDerpiImage, type RatingTag, type UploadField } from '@/lib/api/upload';
+import {
+  canAutoTag,
+  createAutoTags,
+  DUPLICATE_COMPLAINT,
+  isUploadRating,
+  stageUpload,
+  submitDerpiImage,
+  type RatingTag,
+  type UploadField,
+} from '@/lib/api/upload';
 import { readToken } from '@/lib/hooks';
 import { tasks } from '@/lib/resources';
+import { autoTagStatus } from '@/lib/upload/queries';
 
 /**
  * 发布图片's state that outlives the screen: the draft being filled in, and the upload in
@@ -21,8 +31,16 @@ import { tasks } from '@/lib/resources';
  * reads as absent, and the upload's own writes check the session before they report.
  */
 
+export type AutoTagState =
+  | { phase: 'pending' | 'stopped'; manualTags: ReadonlySet<string> }
+  | { phase: 'failed'; message: string; retryable: boolean; manualTags: ReadonlySet<string> }
+  | { phase: 'empty' | 'unchanged' | 'undone'; firstFrameOnly: boolean }
+  /** Only the additions still owned by the model may be undone or dropped on file change. */
+  | { phase: 'applied'; tags: string[]; rating: RatingTag | null; firstFrameOnly: boolean };
+
 export interface UploadDraft {
   file: File | null;
+  autoTags: AutoTagState | null;
   rating: RatingTag | null;
   tags: string[];
   source: string;
@@ -31,6 +49,7 @@ export interface UploadDraft {
 
 export const EMPTY_DRAFT: UploadDraft = Object.freeze({
   file: null,
+  autoTags: null,
   rating: null,
   tags: [],
   source: '',
@@ -59,6 +78,7 @@ interface State {
 let state: State = { owner: null, draft: EMPTY_DRAFT, job: null };
 const listeners = new Set<() => void>();
 let controller: AbortController | null = null;
+let tagRequest: AbortController | null = null;
 /** A completion belongs to the attempt that started it, even across account changes. */
 let attemptId = 0;
 /** A staged file's public URL, kept for a resubmission of the same file — it need not travel twice. */
@@ -137,16 +157,140 @@ export function useUpload(owner: string | null): { draft: UploadDraft; job: Uplo
     : { draft: EMPTY_DRAFT, job: null };
 }
 
+function cancelTagRequest() {
+  tagRequest?.abort();
+  tagRequest = null;
+}
+
+function withoutAutoTags(draft: UploadDraft): UploadDraft {
+  const result = draft.autoTags;
+  if (result?.phase !== 'applied') return { ...draft, autoTags: null };
+  return {
+    ...draft,
+    autoTags: null,
+    rating: result.rating ? null : draft.rating,
+    tags: draft.tags.filter((tag) => !result.tags.includes(tag)),
+  };
+}
+
 /** Change the draft. A different session's leftovers are dropped first. */
-export function updateDraft(owner: string, patch: Partial<UploadDraft>) {
+export function updateDraft(owner: string, patch: Partial<Omit<UploadDraft, 'autoTags'>>) {
   if (readToken() !== owner) return;
   if (!owned(owner)) discardAttempt();
   const base = owned(owner) ? state : { owner, draft: EMPTY_DRAFT, job: null };
-  emit({ ...base, owner, draft: { ...base.draft, ...patch } });
+  const changingFile = patch.file !== undefined && patch.file !== base.draft.file;
+  if (changingFile) cancelTagRequest();
+  const draft = { ...(changingFile ? withoutAutoTags(base.draft) : base.draft), ...patch };
+  const result = draft.autoTags;
+  /* A later answer, including a manual retry, must not resurrect a removed chip. */
+  if (result && 'manualTags' in result && patch.tags) {
+    draft.autoTags = { ...result, manualTags: new Set([...result.manualTags, ...patch.tags]) };
+  }
+  if (result?.phase === 'applied' && (patch.tags || patch.rating !== undefined)) {
+    const tags = result.tags.filter((tag) => draft.tags.includes(tag));
+    const rating = patch.rating === undefined ? result.rating : null;
+    /* A removed tag added back by hand now belongs to the user. */
+    draft.autoTags =
+      tags.length || rating ? { ...result, tags, rating } : { phase: 'undone', firstFrameOnly: result.firstFrameOnly };
+  }
+  emit({ ...base, owner, draft });
+}
+
+/** Only an explicit press for this file may start analysis. The draft, not the page, owns it. */
+export async function startAutoTags(owner: string, file: File) {
+  const previous = state.draft.autoTags;
+  if (
+    !owned(owner) ||
+    readToken() !== owner ||
+    state.draft.file !== file ||
+    !canAutoTag(file) ||
+    inFlight(state.job) ||
+    (previous && previous.phase !== 'stopped' && (previous.phase !== 'failed' || !previous.retryable)) ||
+    !autoTagStatus.peek({ token: owner }).data
+  )
+    return;
+
+  const request = new AbortController();
+  tagRequest = request;
+  const manualTags = previous?.manualTags ?? new Set(state.draft.tags);
+  emit({ ...state, draft: { ...state.draft, autoTags: { phase: 'pending', manualTags } } });
+  const answer = await createAutoTags(owner, file, request.signal).then(
+    ({ tags, first_frame_only: firstFrameOnly = false }) => ({ tags, firstFrameOnly }),
+    (error: unknown) => ({ error }),
+  );
+  /* File replacement, reset and a new owner revoke this request even if abort lost the race. */
+  if (tagRequest !== request || state.draft.autoTags?.phase !== 'pending') return;
+  tagRequest = null;
+  const edited = state.draft.autoTags.manualTags;
+  const draft = state.draft;
+  if (readToken() !== owner) {
+    emit({ ...state, draft: { ...draft, autoTags: null } });
+    return;
+  }
+
+  if ('error' in answer) {
+    const { error } = answer;
+    const unavailable = isApiError(error) && error.code === 'AUTO_TAG_NOT_CONFIGURED';
+    if (unavailable) autoTagStatus.write({ token: owner }, false, { fresh: true });
+    const autoTags: AutoTagState = isAborted(error)
+      ? { phase: 'stopped', manualTags: edited }
+      : {
+          phase: 'failed',
+          message: apiErrorMessage(error, '自动打标失败，请稍后重试'),
+          retryable: isRetryable(error),
+          manualTags: edited,
+        };
+    emit({ ...state, draft: { ...draft, autoTags } });
+    return;
+  }
+
+  /* Merge against the latest edits, never the snapshot from when the button was pressed. */
+  const { firstFrameOnly } = answer;
+  const incoming = [...new Set(answer.tags)];
+  const ratings = incoming.filter(isUploadRating);
+  const rating = !draft.rating && ratings.length === 1 ? ratings[0] : null;
+  const tags = incoming.filter((tag) => !isUploadRating(tag) && !edited.has(tag));
+  if (!tags.length && !rating) {
+    const autoTags: AutoTagState = { phase: incoming.length ? 'unchanged' : 'empty', firstFrameOnly };
+    emit({ ...state, draft: { ...draft, autoTags } });
+    return;
+  }
+  emit({
+    owner,
+    job: null,
+    draft: {
+      ...draft,
+      rating: rating ?? draft.rating,
+      tags: [...draft.tags, ...tags],
+      autoTags: { phase: 'applied', tags, rating, firstFrameOnly },
+    },
+  });
+}
+
+/** Stop waiting locally. Analysis already accepted by the server can still finish. */
+export function cancelAutoTags(owner: string, file: File) {
+  if (!owned(owner) || readToken() !== owner || state.draft.file !== file || state.draft.autoTags?.phase !== 'pending')
+    return;
+  cancelTagRequest();
+  emit({ ...state, draft: { ...state.draft, autoTags: { ...state.draft.autoTags, phase: 'stopped' } } });
+}
+
+export function undoAutoTags(owner: string, file: File) {
+  if (
+    !owned(owner) ||
+    readToken() !== owner ||
+    state.draft.file !== file ||
+    inFlight(state.job) ||
+    state.draft.autoTags?.phase !== 'applied'
+  )
+    return;
+  const autoTags: AutoTagState = { phase: 'undone', firstFrameOnly: state.draft.autoTags.firstFrameOnly };
+  emit({ owner, job: null, draft: { ...withoutAutoTags(state.draft), autoTags } });
 }
 
 /** A new draft owner cannot reuse a URL, cancellation handle or uncertain result from the old one. */
 function discardAttempt() {
+  cancelTagRequest();
   attemptId += 1;
   const previous = controller;
   controller = null;
@@ -206,7 +350,8 @@ export interface UploadRequest {
  * Derpibooru. Never throws; the outcome lands on the job.
  */
 export async function startUpload({ owner, apiKey, username, tagInput, navigate }: UploadRequest): Promise<void> {
-  if (readToken() !== owner || !owned(owner) || inFlight(state.job)) return;
+  if (readToken() !== owner || !owned(owner) || inFlight(state.job) || state.draft.autoTags?.phase === 'pending')
+    return;
   const { file, source, description } = state.draft;
   if (!file) return;
 

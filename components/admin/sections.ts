@@ -91,7 +91,7 @@ export const ADMIN_SECTIONS = {
   'text-translation': { label: '文本翻译', glyph: MdTranslate },
   relay: { label: '中转服务', glyph: MdRouter, outline: MdOutlineRouter },
   'rate-management': { label: '频率与临时封禁', glyph: MdSpeed, outline: MdOutlineSpeed },
-  'ai-assistant': { label: '彩彩 AI', glyph: MdAutoAwesome, outline: MdOutlineAutoAwesome },
+  'ai-assistant': { label: '模型配置', glyph: MdAutoAwesome, outline: MdOutlineAutoAwesome },
 } as const satisfies Record<string, { label: string; glyph: Glyph; outline?: Glyph }>;
 
 export type AdminSectionId = keyof typeof ADMIN_SECTIONS;

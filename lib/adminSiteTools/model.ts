@@ -19,7 +19,7 @@ export interface FieldSpec {
   optional?: boolean;
   disabled?: boolean;
   helper?: string;
-  options?: { value: string; label: string }[];
+  options?: { value: string; label: string; shortLabel?: string }[];
 }
 
 export class FormProblem extends ApiError {
@@ -334,7 +334,8 @@ export type ProviderType = 'openai_compatible' | 'gemini';
 export type OpenAiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type GeminiThinkingLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 export type ThinkingLevel = OpenAiThinkingLevel | GeminiThinkingLevel;
-export type ModelStatus = 'ready' | 'model_disabled' | 'provider_disabled' | 'key_missing' | 'key_unavailable';
+export type ModelStatus =
+  'ready' | 'model_disabled' | 'provider_disabled' | 'key_missing' | 'key_unavailable' | 'model_deleted';
 
 export const PROVIDER_TYPE_OPTIONS: { value: ProviderType; label: string }[] = [
   { value: 'openai_compatible', label: 'OpenAI 兼容' },
@@ -371,6 +372,7 @@ const MODEL_STATUS_SET = new Set<ModelStatus>([
   'provider_disabled',
   'key_missing',
   'key_unavailable',
+  'model_deleted',
 ]);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -399,6 +401,8 @@ export function modelStatusBadge(status: ModelStatus): {
       return { tone: 'warning', label: '供应商未配密钥' };
     case 'key_unavailable':
       return { tone: 'error', label: '密钥不可用' };
+    case 'model_deleted':
+      return { tone: 'warning', label: '模型已删除' };
   }
 }
 
@@ -548,9 +552,6 @@ export interface ModelDraft {
   max_tokens: number;
   thinking: ThinkingLevel;
   enabled: boolean;
-  chat_enabled: boolean;
-  is_primary: boolean;
-  fallback_rank: number;
 }
 
 export function modelProviderOptionLabel(provider: ModelProviderChoice): string {
@@ -574,12 +575,9 @@ function modelValidationFields(providerType: ProviderType, providers?: readonly 
       : { key: 'provider_id', label: '所属供应商' },
     { key: 'model', label: '模型名称', max: 160 },
     { key: 'thinking', label: '思考等级', options: thinkingOptionsFor(providerType) },
-    { key: 'fallback_rank', label: '备用顺序', kind: 'number', min: 0, max: 100 },
     { key: 'max_tokens_k', label: '最大输出长度（K）', kind: 'number', min: 1, max: MAX_OUTPUT_K },
     { key: 'timeout_seconds', label: '请求超时（秒）', kind: 'number', min: 1, max: MAX_TIMEOUT_SECONDS },
     { key: 'enabled', label: '启用此模型', kind: 'boolean' },
-    { key: 'chat_enabled', label: '参与对话路由', kind: 'boolean' },
-    { key: 'is_primary', label: '设为主模型', kind: 'boolean' },
   ];
 }
 
@@ -596,13 +594,9 @@ export function modelValues(
     max_tokens: 8 * TOKENS_PER_K,
     thinking: (providerType === 'gemini' ? 'minimal' : 'off') as ThinkingLevel,
     enabled: false,
-    chat_enabled: true,
-    is_primary: false,
-    fallback_rank: 1,
   };
   const timeoutSeconds = Math.max(1, Math.min(MAX_TIMEOUT_SECONDS, Math.round(m.timeout_ms / 1000)));
   const maxTokensK = Math.max(1, Math.min(MAX_OUTPUT_K, Math.round(m.max_tokens / TOKENS_PER_K)));
-  const isPrimary = m.is_primary === true;
   return {
     provider_id: m.provider_id,
     name: m.name,
@@ -611,9 +605,6 @@ export function modelValues(
     max_tokens_k: String(maxTokensK),
     thinking: normalizeThinking(providerType, m.thinking),
     enabled: m.enabled === true,
-    chat_enabled: isPrimary ? true : m.chat_enabled !== false,
-    is_primary: isPrimary,
-    fallback_rank: String(m.fallback_rank),
   };
 }
 
@@ -629,7 +620,6 @@ export function modelPayload(
   const normalizedValues: Values = {
     ...values,
     provider_id: providerId,
-    chat_enabled: values.chat_enabled === undefined ? true : values.chat_enabled,
     thinking: rawThinking === 'minimum' ? 'minimal' : rawThinking,
   };
   const body = fieldsPayload(modelValidationFields(providerType, providers), normalizedValues);
@@ -640,11 +630,6 @@ export function modelPayload(
   const model = text(body.model);
   const modelProblem = validateModelName(providerType, model);
   if (modelProblem) problems.model = modelProblem;
-  const isPrimary = body.is_primary === true;
-  const chatEnabled = body.chat_enabled === true;
-  if (isPrimary && !chatEnabled) {
-    problems.chat_enabled = '主模型必须参与对话路由';
-  }
   if (Object.keys(problems).length) throw new FormProblem(problems);
   return {
     provider_id: text(body.provider_id),
@@ -654,29 +639,83 @@ export function modelPayload(
     max_tokens: Number(body.max_tokens_k) * TOKENS_PER_K,
     thinking: normalizeThinking(providerType, body.thinking),
     enabled: body.enabled === true,
-    chat_enabled: chatEnabled,
-    is_primary: isPrimary,
-    fallback_rank: Number(body.fallback_rank),
   };
 }
 
-/** Layer 3: global system prompt, tool rounds, token/turn compaction thresholds, and compaction model. */
-export type CompactionStatus =
-  | 'ready'
-  | 'not_configured'
-  | 'model_deleted'
-  | 'model_disabled'
-  | 'provider_disabled'
-  | 'key_missing'
-  | 'key_unavailable';
+/** Both compaction and auto-tagging bind a model independently of chat routing. */
+export type BoundModelStatus = ModelStatus | 'not_configured';
 
-export interface CompactionModelChoice {
+export interface ModelChoice {
   id: string;
   name: string;
   model: string;
   provider_name: string;
   status: ModelStatus;
   ready: boolean;
+}
+
+export interface ChatRouting {
+  primary_model_id: string | null;
+  fallback_model_ids: string[];
+}
+
+interface RoutedModel extends ModelChoice {
+  chat_enabled: boolean;
+  is_primary: boolean;
+  fallback_rank: number;
+}
+
+/** Include unavailable bindings so viewing or editing a route never silently drops them. */
+export function chatRoutingFor(models: readonly RoutedModel[]): ChatRouting {
+  const routed = models.filter((model) => model.chat_enabled);
+  return {
+    primary_model_id: routed.find((model) => model.is_primary)?.id ?? null,
+    fallback_model_ids: routed
+      .filter((model) => !model.is_primary)
+      .sort((a, b) => a.fallback_rank - b.fallback_rank)
+      .map((model) => model.id),
+  };
+}
+
+export function readyModel(model: ModelChoice): boolean {
+  return model.ready && model.status === 'ready';
+}
+
+/** Promotion swaps slots so switching back restores the exact order. Never demote an unusable primary into the queue. */
+export function selectChatPrimary(route: ChatRouting, id: string | null, models: readonly ModelChoice[]): ChatRouting {
+  if (id === null) return { primary_model_id: null, fallback_model_ids: [] };
+  const fallbacks = [...route.fallback_model_ids];
+  const slot = fallbacks.indexOf(id);
+  if (slot >= 0) {
+    const previous = models.find((model) => model.id === route.primary_model_id);
+    if (previous && readyModel(previous)) fallbacks[slot] = previous.id;
+    else fallbacks.splice(slot, 1);
+  }
+  return { primary_model_id: id, fallback_model_ids: fallbacks };
+}
+
+export function moveFallback(route: ChatRouting, index: number, delta: -1 | 1): ChatRouting {
+  const next = index + delta;
+  const ids = [...route.fallback_model_ids];
+  if (!ids[index] || !ids[next]) return route;
+  [ids[index], ids[next]] = [ids[next], ids[index]];
+  return { ...route, fallback_model_ids: ids };
+}
+
+export function chatRoutingProblem(route: ChatRouting, models: readonly ModelChoice[]): string | null {
+  const { primary_model_id: primary, fallback_model_ids: fallbacks } = route;
+  if (primary === null) return fallbacks.length ? '请先选择主模型，再添加备选模型' : null;
+  const ids = [primary, ...fallbacks];
+  if (new Set(ids).size !== ids.length) return '主模型与备选模型不能重复';
+  const available = new Set(models.filter(readyModel).map((model) => model.id));
+  if (!available.has(primary)) return '主模型不可用，请更换主模型或暂停对话路由';
+  return fallbacks.some((id) => !available.has(id)) ? '请移除未就绪的备选模型，或先在供应商与模型中恢复其配置' : null;
+}
+
+export function autoTagProblem(id: string | null, models: readonly ModelChoice[]): string | null {
+  return id === null || models.some((model) => model.id === id && readyModel(model))
+    ? null
+    : '请选择已就绪的模型或关闭自动打标';
 }
 
 export interface HarnessConfigDraft {
@@ -698,32 +737,21 @@ export const CONTEXT_MAX_TURNS_MAX = 200;
 export const CONTEXT_MAX_TOKENS_MIN = 2_000;
 export const CONTEXT_MAX_TOKENS_MAX = 500_000;
 
-const COMPACTION_STATUS_SET = new Set<CompactionStatus>([
-  'ready',
-  'not_configured',
-  'model_deleted',
-  'model_disabled',
-  'provider_disabled',
-  'key_missing',
-  'key_unavailable',
-]);
-
-export function normalizeCompactionStatus(raw: unknown): CompactionStatus {
-  return typeof raw === 'string' && COMPACTION_STATUS_SET.has(raw as CompactionStatus)
-    ? (raw as CompactionStatus)
-    : 'not_configured';
+export function normalizeBoundModelStatus(raw: unknown): BoundModelStatus {
+  return typeof raw === 'string' && MODEL_STATUS_SET.has(raw as ModelStatus) ? (raw as ModelStatus) : 'not_configured';
 }
 
-export function compactionModelOptionLabel(choice: CompactionModelChoice): string {
-  const head = choice.model ? `${choice.name} · ${choice.model}` : choice.name;
-  const meta: string[] = [];
-  if (choice.provider_name) meta.push(choice.provider_name);
-  if (!choice.ready) meta.push(modelStatusBadge(choice.status).label);
-  return meta.length ? `${head}（${meta.join(' · ')}）` : head;
+export function modelOptionLabel(choice: ModelChoice): string {
+  const label = [choice.provider_name, choice.name, choice.model].filter(Boolean).join(' · ');
+  return choice.ready ? label : `${label}（${modelStatusBadge(choice.status).label}）`;
+}
+
+export function modelOption(choice: ModelChoice) {
+  return { value: choice.id, label: modelOptionLabel(choice), shortLabel: choice.ready ? choice.name : undefined };
 }
 
 export function compactionStatusSummary(
-  status: CompactionStatus,
+  status: BoundModelStatus,
   modelName?: string | null,
   modelIdName?: string | null,
   providerName?: string | null,
@@ -797,13 +825,10 @@ const HARNESS_BASE_FIELDS: readonly FieldSpec[] = [
   },
 ];
 
-export function harnessFieldsFor(
-  models: readonly CompactionModelChoice[],
-  currentCompactionId?: string | null,
-): FieldSpec[] {
-  const options: { value: string; label: string }[] = [
+export function harnessFieldsFor(models: readonly ModelChoice[], currentCompactionId?: string | null): FieldSpec[] {
+  const options: NonNullable<FieldSpec['options']> = [
     { value: '', label: '未指定（关闭上下文压缩）' },
-    ...models.map((m) => ({ value: m.id, label: compactionModelOptionLabel(m) })),
+    ...models.map(modelOption),
   ];
   const currentId = typeof currentCompactionId === 'string' ? currentCompactionId.trim() : '';
   if (currentId && !models.some((m) => m.id === currentId)) {
@@ -832,7 +857,7 @@ export function harnessValues(source: HarnessConfigDraft): Values {
   };
 }
 
-export function harnessPayload(values: Values, models?: readonly CompactionModelChoice[]): HarnessConfigDraft {
+export function harnessPayload(values: Values, models?: readonly ModelChoice[]): HarnessConfigDraft {
   const rawCompactionId = typeof values.compaction_model_id === 'string' ? values.compaction_model_id.trim() : '';
   const fields: readonly FieldSpec[] = models
     ? harnessFieldsFor(models, rawCompactionId)

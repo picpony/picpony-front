@@ -36,7 +36,10 @@ import {
   optionalCount,
   epochStamp,
   IMAGE_RETAIN_TURNS_DEFAULT,
-  normalizeCompactionStatus,
+  FormProblem,
+  autoTagProblem,
+  chatRoutingProblem,
+  normalizeBoundModelStatus,
   normalizeModelStatus,
   normalizeProviderType,
   normalizeStorageStatus,
@@ -52,8 +55,9 @@ import {
   type ThinkingLevel,
   type ModelStatus,
   type AssistantConfig,
-  type CompactionModelChoice,
-  type CompactionStatus,
+  type ChatRouting,
+  type ModelChoice,
+  type BoundModelStatus,
   type StorageStatus,
   type ProviderDraft,
   type ModelDraft,
@@ -601,7 +605,13 @@ export interface AssistantHarnessConfig {
   compactionProviderName: string | null;
   compactionModel: string | null;
   compactionReady: boolean;
-  compactionStatus: CompactionStatus;
+  compactionStatus: BoundModelStatus;
+  autoTagModelId: string | null;
+  autoTagModelName: string | null;
+  autoTagProviderName: string | null;
+  autoTagModel: string | null;
+  autoTagReady: boolean;
+  autoTagStatus: BoundModelStatus;
   updatedAt: string | null;
 }
 
@@ -619,6 +629,12 @@ interface WireAssistantHarnessConfig {
   compaction_model: string | null;
   compaction_ready: boolean;
   compaction_status: string;
+  auto_tag_model_id: string | null;
+  auto_tag_model_name: string | null;
+  auto_tag_provider_name: string | null;
+  auto_tag_model: string | null;
+  auto_tag_ready: boolean;
+  auto_tag_status: string;
   updated_at: string | null;
 }
 
@@ -653,7 +669,13 @@ function assistantHarnessConfig(d: WireAssistantHarnessConfig): AssistantHarness
     compactionProviderName: typeof d.compaction_provider_name === 'string' ? d.compaction_provider_name : null,
     compactionModel: typeof d.compaction_model === 'string' ? d.compaction_model : null,
     compactionReady: d.compaction_ready === true,
-    compactionStatus: normalizeCompactionStatus(d.compaction_status),
+    compactionStatus: normalizeBoundModelStatus(d.compaction_status),
+    autoTagModelId: d.auto_tag_model_id ?? null,
+    autoTagModelName: d.auto_tag_model_name ?? null,
+    autoTagProviderName: d.auto_tag_provider_name ?? null,
+    autoTagModel: d.auto_tag_model ?? null,
+    autoTagReady: d.auto_tag_ready === true,
+    autoTagStatus: normalizeBoundModelStatus(d.auto_tag_status),
     updatedAt: typeof d.updated_at === 'string' ? d.updated_at : null,
   };
 }
@@ -669,7 +691,7 @@ export async function saveAssistantHarnessConfig(
   token: string,
   revision: number,
   values: Values,
-  models?: readonly CompactionModelChoice[],
+  models?: readonly ModelChoice[],
 ): Promise<AssistantHarnessConfig> {
   const saved = await write<WireAssistantHarnessConfig>(token, 'PUT', '/admin/assistant/harness-config', {
     expected_revision: revision,
@@ -908,8 +930,8 @@ function assistantModelOf(row: WireAssistantModel): AssistantModel {
     ...row,
     provider_type: providerType,
     thinking: normalizeThinking(providerType, row.thinking),
-    chat_enabled: row.chat_enabled !== false,
-    ready: status === 'ready',
+    chat_enabled: row.chat_enabled === true,
+    ready: row.ready === true && status === 'ready',
     status,
   };
 }
@@ -928,6 +950,45 @@ export async function readAssistantConfig(token: string, signal?: AbortSignal) {
   return assistantConfig(
     await api<WireAssistantConfig>('GET', '/admin/assistant/providers', { token, signal, ...READ }),
   );
+}
+
+/** Routing replaces the complete ordered route, not any model parameters. */
+export async function saveAssistantChatRoutingConfig(
+  token: string,
+  revision: number,
+  route: ChatRouting,
+  models: readonly ModelChoice[],
+) {
+  const problem = chatRoutingProblem(route, models);
+  if (problem) throw new FormProblem({ form: problem });
+  const { primary_model_id, fallback_model_ids } = route;
+  return catalogWrite(async () => {
+    const saved = await adminWrite<WireAssistantConfig>('PUT', '/admin/assistant/chat-routing-config', {
+      token,
+      json: { revision, primary_model_id, fallback_model_ids },
+    });
+    return assistantConfig(saved);
+  });
+}
+
+/** This endpoint returns only the harness projection, on the same revision as providers and routing. */
+export async function saveAssistantAutoTagConfig(
+  token: string,
+  revision: number,
+  modelId: string | null,
+  models: readonly ModelChoice[],
+) {
+  const problem = autoTagProblem(modelId, models);
+  if (problem) throw new FormProblem({ form: problem });
+  return catalogWrite(async () => {
+    const saved = await adminWrite<WireAssistantHarnessConfig>('PUT', '/admin/assistant/auto-tag-config', {
+      token,
+      json: { revision, auto_tag_model_id: modelId },
+    });
+    if (!Number.isSafeInteger(saved.revision) || typeof saved.auto_tag_status !== 'string')
+      throw new ApiError('invalid');
+    return assistantHarnessConfig(saved);
+  });
 }
 
 /**
@@ -991,10 +1052,12 @@ export async function readAssistantModels(token: string, signal?: AbortSignal) {
  * full unified snapshot, which replaces the read.
  */
 export async function saveAssistantModel(token: string, revision: number, draft: ModelDraft, modelId?: string) {
+  // Allowlist these fields even when a caller passes a full read-model DTO.
+  const { provider_id, name, model, timeout_ms, max_tokens, thinking, enabled } = draft;
   const json = {
     request_id: requestUuid(),
     expected_revision: revision,
-    config: draft,
+    config: { provider_id, name, model, timeout_ms, max_tokens, thinking, enabled },
   };
   const d = await catalogWrite(() =>
     api<{
@@ -1008,7 +1071,7 @@ export async function saveAssistantModel(token: string, revision: number, draft:
   return { savedId: d.saved_id, config: assistantConfig(d.configuration) };
 }
 
-/** Soft-deletes one model; unbinds `compaction_model_id` cleanly and promotes the next ready chat model if primary. */
+/** Deletion unbinds compaction / auto-tagging and promotes a remaining chat model if needed. */
 export async function removeAssistantModel(token: string, revision: number, modelId: string) {
   return assistantConfig(
     await catalogWrite(() =>
