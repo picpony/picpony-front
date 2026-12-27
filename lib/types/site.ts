@@ -25,6 +25,7 @@ export interface MaintenanceState {
  * entry, and `third_party_pass_api_key` is `false` unless the line is `third_party`.
  */
 export interface WebsiteRoutingPolicy {
+  scheduler?: import('../routePlan').Schedule;
   policy: {
     /** `auto` | `direct` | `picpony_api` | `third_party` */
     api_policy: string;

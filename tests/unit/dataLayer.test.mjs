@@ -17,7 +17,7 @@ requireTypeStripping('dataLayer.test');
 installNextStubs();
 
 /* No inline policy: the first test is the document that arrived without one. */
-const env = installBrowserEnv();
+const env = installBrowserEnv({ galleryState: true });
 
 /* Just enough of the element hierarchy for `isEditableTarget`'s `instanceof` tests. */
 class FakeElement {

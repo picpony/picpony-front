@@ -55,6 +55,7 @@ const FALLBACK_ROUTE_POLICY: InlineRoutePolicy = {
 };
 
 export interface SiteBootstrap {
+  protection?: { at: number; until: number };
   routePolicy: InlineRoutePolicy;
   maintenance: MaintenanceState;
   blockFilters: BlockFilters;
@@ -63,7 +64,9 @@ export interface SiteBootstrap {
 }
 
 interface RawBootstrap {
+  gallery_pause_until?: number;
   routing_policy?: {
+    scheduler?: import('./routePlan').Schedule;
     policy?: {
       api_policy?: unknown;
       third_party_url?: unknown;
@@ -192,6 +195,7 @@ async function fetchSiteBootstrapRaw(): Promise<SiteBootstrap | null> {
     const forceMediaAcceleration = policy.force_media_acceleration === true;
     const routePolicy: InlineRoutePolicy = {
       api: policy.api_policy,
+      ...(raw.routing_policy?.scheduler ? { scheduler: raw.routing_policy.scheduler } : {}),
       thirdPartyUrl: typeof policy.third_party_url === 'string' ? policy.third_party_url : '',
       thirdPartyPassApiKey: policy.third_party_pass_api_key === true,
       forceMediaAcceleration,
@@ -201,7 +205,10 @@ async function fetchSiteBootstrapRaw(): Promise<SiteBootstrap | null> {
       blacklist,
       seasonalThemes: seasonalThemes.map(seasonalThemeStateToPublic),
     };
-    return { routePolicy, maintenance, blockFilters, blacklist, seasonalThemes };
+    const at = Date.parse(res.headers?.get?.('date') ?? '');
+    const until = raw.gallery_pause_until;
+    const protection = typeof until === 'number' && Number.isFinite(at) ? { at, until } : undefined;
+    return { routePolicy, maintenance, blockFilters, blacklist, seasonalThemes, protection };
   } catch {
     return null;
   }
@@ -219,7 +226,7 @@ export async function readSiteBootstrap(): Promise<{
   setRequestBootstrap(
     rawPromise.then((boot) =>
       boot
-        ? { blockFilters: boot.blockFilters, blacklist: boot.blacklist }
+        ? { blockFilters: boot.blockFilters, blacklist: boot.blacklist, protection: boot.protection }
         : { blockFilters: DEFAULT_BLOCK_FILTERS, blacklist: [] },
     ),
   );

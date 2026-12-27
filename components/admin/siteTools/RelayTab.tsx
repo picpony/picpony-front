@@ -1,5 +1,6 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import Button from '@/components/Button';
 import DataTable from '@/components/DataTable';
@@ -286,8 +287,9 @@ const tabs = [
   { value: 'relay-checks', label: '线路检测' },
 ];
 function RelayTab({ token }: AdminPanelProps) {
-  const [active, setActive] = useState('relay-config');
-  const [visited, setVisited] = useState(new Set(['relay-config']));
+  const initial = useSearchParams().get('view') === 'errors' ? 'relay-errors' : 'relay-config';
+  const [active, setActive] = useState<string>(initial);
+  const [visited, setVisited] = useState(new Set([initial]));
   return (
     <div className="space-y-4">
       <SectionHeader section="relay" />
@@ -303,7 +305,7 @@ function RelayTab({ token }: AdminPanelProps) {
       />
       <TabPanes value={active}>
         <TabPane inertWhenInactive value="relay-config">
-          <RelayConfig token={token} />
+          {visited.has('relay-config') && <RelayConfig token={token} />}
         </TabPane>
         <TabPane inertWhenInactive value="relay-stats">
           {visited.has('relay-stats') && <RelayStats token={token} />}

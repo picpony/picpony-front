@@ -1,5 +1,7 @@
 'use client';
 
+import { galleryBlock, gallerySchedule, subscribeGallery, lastGalleryChoice } from '@/lib/api/galleryScheduler';
+import { modes } from '@/lib/routePlan';
 import { useEffect, useState } from 'react';
 import { MdRefresh } from '@/components/icons/common';
 import { MdSpeed } from '@/components/icons/settings';
@@ -110,6 +112,36 @@ const INITIAL = {
  * snapshot is read during hydration and would report the device's real line against server HTML
  * built from the SSR fallback.
  */
+function GalleryStatus() {
+  const [info, setInfo] = useState('');
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const update = () => {
+      clearTimeout(timer);
+      const h = galleryBlock();
+      const left = Math.ceil((h.until - Date.now()) / 1000);
+      const p = gallerySchedule()?.plan;
+      setInfo(
+        left > 0
+          ? '图库请求已暂停 · ' + h.reason + ' · 剩余 ' + left + ' 秒'
+          : p && p.mode !== 'legacy' && !p.shadow
+            ? '公开图库：' +
+              modes[p.mode] +
+              (lastGalleryChoice() ? ' · ' + lastGalleryChoice() : '') +
+              '（下方为基础线路）'
+            : '',
+      );
+      if (left > 0) timer = setTimeout(update, 1000);
+    };
+    update();
+    const unsubscribe = subscribeGallery(update);
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  }, []);
+  return info ? <p className="text-body-m text-on-surface-variant">{info}</p> : null;
+}
 export default function LinesSection() {
   const [lines, setLines] = useState(INITIAL);
   useEffect(() => {
@@ -159,6 +191,7 @@ export default function LinesSection() {
         </Button>
       }
     >
+      <GalleryStatus />
       {/* Which line is actually in use — not always what the switch says: an administrator can
           pin one, and a policy refresh can update it mid-session. The row reports; the switch asks. */}
       <SettingsRow

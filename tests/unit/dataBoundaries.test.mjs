@@ -11,10 +11,7 @@ import { createTsLoader, loadTsModule } from '../helpers/vmLoader.mjs';
 requireTypeStripping('dataBoundaries.test');
 installNextStubs();
 
-const env = installBrowserEnv({
-  raf: 'queue',
-  routePolicy: { api: 'direct' },
-});
+const env = installBrowserEnv({ galleryState: true, raf: 'queue', routePolicy: { api: 'direct' } });
 
 const query = await import('@/lib/searchQuery.ts');
 const client = await import('@/lib/api/client.ts');

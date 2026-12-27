@@ -99,6 +99,7 @@ function fixture(reply = () => ({}), { fetchPayload = { total: 1 }, fetchStatus 
       './messages': { readAnnouncementHistory() {} },
       '@/lib/hooks': { readToken: () => currentToken, readDerpiApiKey: () => null },
       '@/lib/constants': {
+        LS_KEYS: { galleryHold: 'picpony_gallery_hold_v1', galleryPool: 'picpony_gallery_pool_v1' },
         DERPIBOORU_API_BASE: 'https://fixture.test/api/v1/json',
         IMAGE_PROBE_URL: 'https://images.fixture.test/probe.png',
         SITE_ORIGIN: 'https://site.fixture.test',

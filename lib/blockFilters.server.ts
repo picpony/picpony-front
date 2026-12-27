@@ -24,6 +24,7 @@ let generation = 0;
 let blacklistGeneration = 0;
 
 export interface RequestBlockData {
+  protection?: { at: number; until: number };
   blockFilters: BlockFilters;
   blacklist: PublicBlacklist;
 }
@@ -40,7 +41,30 @@ const requestBootstrap = cache((): RequestBootstrapSlot => ({ promise: null }));
  * layout's bootstrap read is already in flight. Scoped to React's per-request `cache()`.
  */
 export function setRequestBootstrap(promise: Promise<RequestBlockData | null>): void {
-  requestBootstrap().promise = promise;
+  requestBootstrap().promise = promise.then((data) => {
+    const state = data?.protection;
+    if (
+      state &&
+      (!sharedProtection ||
+        state.at > sharedProtection.at ||
+        (state.at === sharedProtection.at && state.until > sharedProtection.until))
+    )
+      sharedProtection = state;
+    return data;
+  });
+}
+
+// Shared across RSC navigations for at most five seconds. This slot may only
+// contain the public shared-egress deadline, never an address-specific value.
+let sharedProtection: RequestBlockData['protection'];
+/** Only a recent server snapshot may replace the uncached protection lookup. */
+export async function requestGalleryPause() {
+  await requestBootstrap().promise;
+  const state = sharedProtection;
+  if (!state || !Number.isFinite(state.until)) return undefined;
+  const age = Date.now() - state.at;
+  if (age < 0 || age >= 5000) return undefined;
+  return state.until > state.at;
 }
 
 /** Public definitions shared by the layout policy and home feed. In-flight coalescing is

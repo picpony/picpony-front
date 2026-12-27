@@ -8,6 +8,15 @@ import { defineAdminQuery } from '../queries';
 import { useShownListKey } from '../paging';
 
 /** 全站线路: the stored API line (`GET /admin/api-route-policy`). */
+export const schedulerQueries = Object.fromEntries(
+  [5, 60, 1440, 10080, 43200].map(
+    (minutes) =>
+      [
+        String(minutes),
+        defineAdminQuery('scheduler-' + minutes, (token, signal) => api.readScheduler(token, signal, minutes)),
+      ] as const,
+  ),
+);
 export const routesQuery = defineAdminQuery('site-routes', api.readSiteRoutes);
 /** 智能搜索: the stored mode and cloud model (`GET /admin/semantic-search`, `/admin/semantic-cloud`). */
 export const semanticConfigQuery = defineAdminQuery('semantic-config', api.readSemanticConfig);

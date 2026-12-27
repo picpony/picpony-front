@@ -12,6 +12,7 @@ import { flush, installBrowserEnv } from '../helpers/env.mjs';
 requireTypeStripping('apiErrors.test');
 
 const env = installBrowserEnv({
+  galleryState: true,
   routePolicy: { api: 'direct' },
   fetch: async () => {
     throw new Error('Unexpected request during initialisation');
@@ -321,6 +322,7 @@ test('the Derpibooru ladder is bounded and keeps the last status when it runs ou
   assert.ok(failure instanceof ApiError && failure.status === 503 && calls === 3, `${failure} after ${calls}`);
   t.mock.timers.reset();
 
+  t.mock.timers.enable({ apis: ['Date'], now: 10000 });
   status = 429;
   calls = 0;
   await assert.rejects(
@@ -328,6 +330,9 @@ test('the Derpibooru ladder is bounded and keeps the last status when it runs ou
     (error) => error instanceof ApiError && error.status === 429 && error.message === '请求过于频繁，请稍后再试',
   );
   assert.equal(calls, 1, 'a rate limit is never retried');
+  await assert.rejects(client.proxyFetch('https://trixiebooru.org/api/v1/json/images/1'), (e) => e.status === 429);
+  assert.equal(calls, 1);
+  t.mock.timers.reset();
 });
 
 test('proxyFetch stops on refusals and unsupported methods; a preference change cannot reroute a retry', async (t) => {
@@ -336,7 +341,8 @@ test('proxyFetch stops on refusals and unsupported methods; a preference change 
     t.mock.timers.reset();
   });
 
-  for (const status of [400, 403, 404, 501]) {
+  t.mock.timers.enable({ apis: ['Date'], now: 2000000 });
+  for (const status of [400, 403, 404, 501, 500]) {
     let calls = 0;
     env.setFetch(async () => {
       calls += 1;
@@ -347,8 +353,18 @@ test('proxyFetch stops on refusals and unsupported methods; a preference change 
       (error) => error instanceof ApiError && error.status === status,
     );
     assert.equal(calls, 1, `${status} must never be retried`);
+    if (status >= 500) {
+      await assert.rejects(
+        client.proxyFetch('https://trixiebooru.org/api/v1/json/images/2'),
+        (e) => e.status === status,
+      );
+      assert.equal(calls, 1);
+      t.mock.timers.tick(status === 500 ? 1205000 : 65000);
+      assert.equal((await import('@/lib/api/galleryScheduler')).galleryBlock().until, 0);
+    }
   }
 
+  t.mock.timers.reset();
   // A 403 carrying an API key is a credential failure and must not be retried.
   let keyedCalls = 0;
   env.setFetch(async () => {

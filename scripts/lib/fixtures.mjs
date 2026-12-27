@@ -231,6 +231,18 @@ const PICPONY = {
   /* The live shape; empty, so no journey's feed query changes. */
   'GET /image-blocklist': () => publicBlacklistPage([]),
   /* `auto` — what an administrator who has pinned nothing leaves. */
+  'GET /routing-state': () => ({ revision: 0, plan: null, now: Date.now(), until: 0, reason: 0 }),
+  'POST /routing-reports': () => ({ accepted: 0 }),
+  'GET /admin/route-scheduler': () => ({
+    revision: 0,
+    plan: null,
+    counts: [],
+    events: [],
+    history: [],
+    clients: 0,
+    challenges: 0,
+    protected: [],
+  }),
   'GET /routing-policy': () => ({
     policy: {
       api_policy: 'auto',
@@ -257,6 +269,7 @@ const PICPONY = {
     ],
   }),
   'GET /bootstrap': () => ({
+    gallery_pause_until: 0,
     routing_policy: {
       policy: {
         api_policy: 'auto',

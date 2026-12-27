@@ -1,3 +1,4 @@
+import { guardGallery, guardRelay, restricted } from './galleryScheduler';
 import { api, deadlineSignal, readObject, seg } from './http';
 import type { MediaControl } from '@/lib/mediaControl';
 import { ApiError, isAborted, toApiError } from './errors';
@@ -240,6 +241,20 @@ export interface SiteRoutes {
   /** The line the origin alert switched away from, restored when the origin recovers. */
   previousPolicy: string | null;
   history: RouteHistory[];
+}
+export function readScheduler(token: string, signal: AbortSignal, minutes: number) {
+  return api<import('../routeDashboard').Dashboard>('GET', '/admin/route-scheduler', {
+    token,
+    signal,
+    query: { minutes },
+    ...READ,
+  });
+}
+export function saveScheduler(token: string, revision: number, plan: import('../routePlan').Plan) {
+  return adminWrite<import('../routePlan').Schedule>('PUT', '/admin/route-scheduler', {
+    token,
+    json: { revision, plan },
+  });
 }
 interface WireApiRoute {
   global_api_route_policy: string;
@@ -1237,9 +1252,14 @@ export async function collectSiteStats(token: string, current: () => boolean, si
     if (key) url.searchParams.set('key', key);
     const deadline = deadlineSignal(signal, 20000);
     try {
-      const res = await fetch(buildApiLineUrl(url.toString(), resolveApiLine()), {
+      await guardGallery();
+      const line = resolveApiLine();
+      if (line === 'picpony_api') guardRelay();
+      const res = await fetch(buildApiLineUrl(url.toString(), line), {
         signal: deadline.signal,
       });
+      if (restricted(res, { owned: line === 'picpony_api' }))
+        throw new ApiError('http', { status: res.status, retryable: false });
       if (!res.ok) throw new ApiError('http', { status: res.status });
       result[type] = count((await readObject<Row>(res)).total);
     } catch (error) {
@@ -1274,10 +1294,11 @@ export async function checkServiceLines(token: string, signal: AbortSignal, repo
   signal.throwIfAborted();
   const url = `${DERPIBOORU_API_BASE}/images?per_page=1`;
   const probes: (
-    { name: string; url: string; image: true } | { name: string; url: string; opaque: boolean; image?: false }
+    | { name: string; url: string; image: true }
+    | { name: string; url: string; opaque: boolean; image?: false; owned?: boolean }
   )[] = [
     { name: '图库 API 直连', url, opaque: true },
-    { name: 'PicPony API 中转', url: buildApiLineUrl(url, 'picpony_api'), opaque: false },
+    { name: 'PicPony API 中转', owned: true, url: buildApiLineUrl(url, 'picpony_api'), opaque: false },
     { name: '图片直连', url: IMAGE_PROBE_URL, image: true },
     { name: 'PicPony 主站', url: `${SITE_ORIGIN}/favicon.ico`, opaque: true },
     ...(apiPolicy() === 'third_party'
@@ -1307,12 +1328,16 @@ export async function checkServiceLines(token: string, signal: AbortSignal, repo
           };
         }
       } else {
+        const gallery = probe.url !== SITE_ORIGIN + '/favicon.ico';
+        if (gallery) await guardGallery();
+        if (probe.owned) guardRelay();
         const response = await fetch(probe.url, {
           mode: probe.opaque ? 'no-cors' : 'cors',
           signal: deadline.signal,
           cache: 'no-store',
           credentials: 'omit',
         });
+        if (gallery) restricted(response, { owned: probe.owned });
         row = {
           name: probe.name,
           latency: Date.now() - started,

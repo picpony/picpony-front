@@ -222,9 +222,10 @@ export const galleryRouteFields: FieldSpec[] = [
   },
   {
     key: 'third_party_pass_api_key',
-    label: '向第三方线路传递用户的 API Key',
+    label: '向第三方线路透传用户的 API Key',
     kind: 'boolean',
-    helper: '关闭后，个人收藏和过滤器导入走 PicPony 中转。',
+    helper:
+      '默认关闭。关闭时，原站个人收藏和过滤器导入走 PicPony 中转；开启后，第三方服务可收到用户密钥。仅使用可信地址。',
   },
 ];
 export const apiRouteFields: FieldSpec[] = [
@@ -1234,6 +1235,7 @@ export function routePayload(values: Values): Row {
       third_party_urls: '请填写有效的 HTTPS 第三方站点地址，不含路径、账号或查询参数',
     });
   body.third_party_urls = [...new Set(urls)].join('\n');
+  if (body.policy !== 'third_party') body.third_party_pass_api_key = false;
   return body;
 }
 
