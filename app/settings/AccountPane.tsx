@@ -286,6 +286,7 @@ function AccountSections({ account }: { account: Account }) {
       <SettingsSection title="个人主页" icon={<MdPerson size={ICON.control} />}>
         <SettingsRow
           label="头像"
+          wrap="sm"
           supporting="JPG、PNG 或 WebP，不超过 5 MB（裁剪后保存为静态图片）"
           leading={
             <div className="relative shrink-0">
@@ -314,7 +315,7 @@ function AccountSections({ account }: { account: Account }) {
           supporting="宽高比 4:1，不超过 10 MB"
           wrap="sm"
           leading={
-            <div className="bg-surface-container-high text-on-surface-variant relative grid aspect-[4/1] w-28 shrink-0 place-items-center overflow-hidden rounded-sm sm:w-32">
+            <div className="bg-surface-container-high text-on-surface-variant relative grid aspect-[4/1] w-28 shrink-0 place-items-center overflow-hidden rounded-sm @sm/row:w-32">
               {!banner && <MdImage size={ICON.control} aria-hidden="true" />}
               {banner && (
                 /* The picture covers the plate only when it is its own layer: a grid child would
@@ -343,6 +344,7 @@ function AccountSections({ account }: { account: Account }) {
               icon={<MdImage />}
               onClick={() => bannerInput.current?.click()}
               loading={uploading === 'banner'}
+              collapse={false}
             >
               更换
             </RowButton>

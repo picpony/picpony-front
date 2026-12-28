@@ -99,7 +99,7 @@ export default function MessagesAuditTab({ token }: AdminPanelProps) {
   });
   const rows = read.data?.rows ?? [];
   if (read.data && !read.isPrevious && !read.error) pages.learn(pages.page, read.data.next);
-  const listKey = useShownListKey(`${pageScope}\n${pages.page}`, read.isPrevious);
+  const shownPage = useShownListKey(String(pages.page), read.isPrevious);
 
   const ask = (userId?: number) => {
     if (readToken() !== token) return;
@@ -170,15 +170,19 @@ export default function MessagesAuditTab({ token }: AdminPanelProps) {
       </form>
       <AdminListAnchor>
         {scope && read.data !== undefined && (
-          <p className="text-body-m tabular-nums text-on-surface-variant">{`${scope}：第 ${pages.page} 页`}</p>
+          <p className="text-body-m tabular-nums text-on-surface-variant">{`${scope}：第 ${shownPage} 页`}</p>
         )}
         <DataTable<AuditMessage>
           columns={COLUMNS}
           rows={rows}
-          listKey={listKey}
+          listKey={`${pageScope}\n${shownPage}`}
           rowKey={(message) => message.id}
+          paging={read.isPrevious && read.isLoading}
           loading={activeQuery !== null && read.data === undefined && !read.error}
-          {...tableError('私信记录加载失败', read.error ? apiErrorMessage(read.error) : undefined)}
+          {...tableError(
+            read.isPrevious ? `私信记录第 ${pages.page} 页加载失败` : '私信记录加载失败',
+            read.error ? apiErrorMessage(read.error) : undefined,
+          )}
           onRetry={read.error && isRetryable(read.error) ? read.refresh : undefined}
           empty={activeQuery ? '没有找到相关的私信记录' : '输入用户 ID 检索，或查看全站私信'}
         />

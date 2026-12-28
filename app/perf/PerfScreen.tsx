@@ -264,10 +264,10 @@ function PerfReady() {
         )}
       </Collapse>
 
-      <Tabs tabs={PERF_TABS} value={tab} onChange={setTab} label="性能测试视图" className="mb-6" />
+      <Tabs tabs={PERF_TABS} value={tab} onChange={setTab} label="性能测试视图" className="mb-section" />
 
       <TabPanes value={tab}>
-        <TabPane value="perf-setup" inertWhenInactive>
+        <TabPane value="perf-setup">
           <SettingsSection
             title="测试项目"
             icon={<MdSpeed size={ICON.control} />}
@@ -337,7 +337,7 @@ function PerfReady() {
           </SettingsSection>
         </TabPane>
 
-        <TabPane value="perf-report" inertWhenInactive>
+        <TabPane value="perf-report">
           {report ? (
             <ReportView
               report={report}

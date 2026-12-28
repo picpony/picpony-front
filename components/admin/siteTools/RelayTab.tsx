@@ -134,6 +134,7 @@ function RelayStats({ token }: { token: string }) {
           rows={read.data?.rows ?? []}
           listKey={read.listKey}
           rowKey={(r, i) => `${r.ip}:${r.username}:${i}`}
+          paging={read.isPrevious && read.isLoading}
           loading={read.loading}
           {...tableError(read.isPrevious ? `中转统计第 ${args.page} 页加载失败` : '中转统计加载失败', read.message)}
           onRetry={read.retry}
@@ -226,6 +227,7 @@ function RelayErrors({ token }: { token: string }) {
           rows={read.data?.rows ?? []}
           listKey={read.listKey}
           rowKey={(r) => r.key}
+          paging={read.isPrevious && read.isLoading}
           loading={read.loading}
           {...tableError(read.isPrevious ? `中转日志第 ${args.page} 页加载失败` : '中转日志加载失败', read.message)}
           onRetry={read.retry}
@@ -302,18 +304,12 @@ function RelayTab({ token }: AdminPanelProps) {
         }}
       />
       <TabPanes value={active}>
-        <TabPane inertWhenInactive value="relay-config">
+        <TabPane value="relay-config">
           <RelayConfig token={token} />
         </TabPane>
-        <TabPane inertWhenInactive value="relay-stats">
-          {visited.has('relay-stats') && <RelayStats token={token} />}
-        </TabPane>
-        <TabPane inertWhenInactive value="relay-errors">
-          {visited.has('relay-errors') && <RelayErrors token={token} />}
-        </TabPane>
-        <TabPane inertWhenInactive value="relay-checks">
-          {visited.has('relay-checks') && <ServiceChecks token={token} />}
-        </TabPane>
+        <TabPane value="relay-stats">{visited.has('relay-stats') && <RelayStats token={token} />}</TabPane>
+        <TabPane value="relay-errors">{visited.has('relay-errors') && <RelayErrors token={token} />}</TabPane>
+        <TabPane value="relay-checks">{visited.has('relay-checks') && <ServiceChecks token={token} />}</TabPane>
       </TabPanes>
     </div>
   );

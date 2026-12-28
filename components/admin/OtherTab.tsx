@@ -159,13 +159,6 @@ export default function OtherTab({ token }: AdminPanelProps) {
       <SectionHeader section="other" />
 
       <section aria-label="站点开关" aria-busy={!current && !status.error ? true : undefined} className="space-y-4">
-        {status.error && !current ? (
-          <ErrorRetry
-            size="inline"
-            {...retryError('站点状态加载失败', status.error)}
-            onRetry={status.retryable ? status.refresh : undefined}
-          />
-        ) : null}
         <Card variant="elevated" className="space-y-4">
           {current ? (
             <ToggleSwitch
@@ -179,6 +172,12 @@ export default function OtherTab({ token }: AdminPanelProps) {
                 </span>
               }
               description={MAINTENANCE_COPY}
+            />
+          ) : status.error ? (
+            <ErrorRetry
+              size="inline"
+              {...retryError('站点状态加载失败', status.error)}
+              onRetry={status.retryable ? status.refresh : undefined}
             />
           ) : (
             <RowSkeleton
@@ -217,7 +216,7 @@ export default function OtherTab({ token }: AdminPanelProps) {
             </div>
           ) : !status.error ? (
             <div className="space-y-3" aria-hidden="true">
-              <Skeleton className="h-24 w-full rounded-md" delay={40} />
+              <Skeleton className="h-24 w-full rounded-sm" delay={40} />
               <div className="flex justify-end">
                 <Skeleton className="h-10 w-32 rounded-full" delay={80} />
               </div>

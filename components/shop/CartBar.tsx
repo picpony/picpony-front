@@ -6,7 +6,7 @@ import Button from '@/components/Button';
 import { CountBadge } from '@/components/Badge';
 import { getAppScroller } from '@/lib/appScroller';
 import { clearBottomChrome, setBottomChrome } from '@/lib/bottomChrome';
-import { motionTier, useMotionTier } from '@/lib/appearance';
+import { motionTier } from '@/lib/appearance';
 import { ICON } from '@/lib/icons';
 import { springTiming } from '@/lib/springTiming';
 import { cn } from '@/lib/utils';
@@ -26,7 +26,7 @@ import { cn } from '@/lib/utils';
  *   list, hanging below it; the 80px under the list's last row (its 56dp plus the 24dp gap it
  *   always had) is a spacer of its own after the slot, held from the bar's last appearance until a
  *   scroll leaves it below the viewport — taken away with the bar it shortened the page under a
- *   reader at its end and the offset clamped (M1-004's drop). It opens on the effects spring: at
+ *   reader at its end and the offset clamped (M1-004's drop). It opens on the layout spring: at
  *   the page end the footer glides down under the arriving bar instead of dropping 80px in the
  *   frame the bar appeared, and since the bar hangs from the slot rather than sitting on the room,
  *   the room growing carries nothing with it.
@@ -55,7 +55,6 @@ export default function CartBar({
   /** Fetch the sheet's chunk on intent. */
   onWarm: () => void;
 }) {
-  const tier = useMotionTier('list');
   const slotRef = useRef<HTMLDivElement>(null);
   const roomRef = useRef<HTMLDivElement>(null);
   const chromeOwner = useRef<object | null>(null);
@@ -162,6 +161,7 @@ export default function CartBar({
         <div className="absolute inset-x-0 top-6 flex justify-center px-2">
           {/* The fade: one opacity, on the effects spring both ways. */}
           <div
+            data-motion-spring="list"
             inert={!active}
             className={cn(
               'w-full max-w-sm transition-opacity',
@@ -171,12 +171,13 @@ export default function CartBar({
           >
             {/* The travel: up into place on the spatial spring, back down on the effects one. */}
             <div
+              data-motion-spring="list"
+              data-selection-travel=""
+              data-hidden={active ? undefined : ''}
               className={cn(
                 'flex h-14 items-center gap-3 rounded-full bg-surface-container-high py-2 pr-2 pl-5 text-on-surface shadow-e2 forced-boundary',
                 'transition-[translate]',
-                active
-                  ? 'translate-y-0 spring-default-spatial'
-                  : cn(tier === 'reduced' ? 'translate-y-2' : 'translate-y-4', 'spring-fast-effects'),
+                active ? 'translate-y-0 spring-default-spatial' : 'translate-y-4 spring-fast-effects',
               )}
             >
               <span className="relative inline-flex shrink-0 text-on-surface-variant" aria-hidden="true">

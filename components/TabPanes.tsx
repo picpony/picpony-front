@@ -134,17 +134,14 @@ export function TabPane({
   value,
   children,
   className = '',
-  inertWhenInactive = false,
 }: {
   value: string;
   children: ReactNode;
   className?: string;
-  /** Keep controls in an outgoing pane out of the focus order while it is still painted. */
-  inertWhenInactive?: boolean;
 }) {
   const active = useContext(ActiveTabContext);
   const isActive = active === value;
-  const inert = inertWhenInactive && !isActive;
+  // Pixels may remain for the exit track; keyboard and pointer ownership never overlap.
   const pane = useRef<HTMLDivElement>(null);
   /* A tab stop only while active **and** only when nothing inside can take focus (APG): every
      tabbed screen here but /policy's prose starts with a control, a row or a card, and a focusable
@@ -171,8 +168,8 @@ export function TabPane({
     <div
       data-tab-pane={value}
       data-tab-pane-active={isActive ? '' : undefined}
-      inert={inert || undefined}
-      aria-hidden={inert || undefined}
+      inert={!isActive || undefined}
+      aria-hidden={!isActive || undefined}
       ref={pane}
       /* The other half of `role="tab"`'s promise. `aria-labelledby` points back at
          the tab, so the panel announces itself by the tab's own label rather than

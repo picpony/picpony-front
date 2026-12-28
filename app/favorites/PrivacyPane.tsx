@@ -147,7 +147,7 @@ export default function PrivacyPane({ token, active }: { token: string; active: 
      instead of leaving on its own exit. A portalled `Modal`, so where it sits changes no layout. */
   return (
     <>
-      <div key={view} className={cn(swapped && 'animate-page-transition')}>
+      <div key={view} className={cn(swapped && 'animate-fade-in')}>
         {face}
       </div>
       <PrivacyResetDialog open={resetOpen} token={token} username={username} onClose={() => setResetOpen(false)} />

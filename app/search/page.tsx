@@ -26,13 +26,13 @@ export async function generateMetadata({ searchParams }: { searchParams: SearchP
 function SearchFallback({ hasQuery, hasImage, hasFrom }: { hasQuery: boolean; hasImage: boolean; hasFrom: boolean }) {
   return (
     <div className="mx-auto max-w-7xl" aria-busy="true" data-page-loading>
-      <div className="mx-auto mb-6 max-w-2xl">
-        <Skeleton className="h-14 w-full rounded-full" />
+      <div className="mx-auto mb-section max-w-2xl">
+        <Skeleton className="h-field w-full rounded-full" />
         {hasQuery && <Skeleton className="mx-auto mt-4 h-10 w-80 max-w-full rounded-full" />}
       </div>
       {hasImage ? (
         <>
-          <div className="mb-6 flex items-center gap-3 sm:gap-4" aria-hidden="true">
+          <div className="mb-section flex items-center gap-4 compact:gap-3" aria-hidden="true">
             <Skeleton className="size-14 shrink-0 rounded-md" />
             <div className="min-w-0 flex-1 space-y-2">
               <Skeleton className="h-5 w-32" />
@@ -51,7 +51,7 @@ function SearchFallback({ hasQuery, hasImage, hasFrom }: { hasQuery: boolean; ha
         </>
       ) : (
         <div className="mx-auto max-w-2xl" aria-hidden="true">
-          <div className="mb-8">
+          <div className="mb-region">
             <Skeleton className="mb-2 h-6 w-20" />
             <QuickTagsSkeleton />
           </div>

@@ -220,6 +220,7 @@ export default function BlockGroupEditor({ isOpen, initial, saving, onSave, onCl
           categories={picked.categories}
           max={MAX_TAGS_PER_LIST}
           onRemove={(tag) => remove('hide', tag)}
+          fallbackFocus={() => tagField.current?.focus()}
           empty="暂无隐藏标签"
           disabled={saving}
         />
@@ -230,6 +231,7 @@ export default function BlockGroupEditor({ isOpen, initial, saving, onSave, onCl
           categories={picked.categories}
           max={MAX_TAGS_PER_LIST}
           onRemove={(tag) => remove('spoiler', tag)}
+          fallbackFocus={() => tagField.current?.focus()}
           empty="暂无遮挡标签"
           disabled={saving}
         />

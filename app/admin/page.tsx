@@ -228,7 +228,7 @@ function AdminConsole({ token, role, viewerId }: { token: string; role: Role; vi
           <TabPanes value={shown}>
             {offered.map(({ id, component: Panel }) =>
               visited.has(id) ? (
-                <TabPane key={id} value={id} inertWhenInactive>
+                <TabPane key={id} value={id}>
                   <Panel active={shown === id} token={token} role={role} viewerId={viewerId} openTab={select} />
                 </TabPane>
               ) : null,

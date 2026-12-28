@@ -54,7 +54,7 @@ Compose the existing components; do not copy their class strings or interaction 
 | Unread count / user role | `CountBadge` / `RoleBadge` |
 | Image collection | `MasonryGrid` and `ImageGridSkeleton` |
 | Image batch selection | `MasonryGrid selection` |
-| Empty / failed state | `EmptyState` / `ErrorRetry`; `statusViewBox` for matching placeholders |
+| Empty / failed state | `EmptyState` / `ErrorRetry` with the same enclosure as `PageLoadingIndicator` |
 | Route fallback | `PageFallback` from `components/ImageDetailSlot.tsx` with `PageLoadingIndicator` |
 | Loading indicator | `LoadingIndicator`, `MediaLoadingPlaceholder`, `PageLoadingIndicator` (`components/LoadingIndicator.tsx`) |
 | Loading shapes | `Skeleton`, `SkeletonCircle`, row/grid-specific skeletons |
@@ -67,7 +67,8 @@ Compose the existing components; do not copy their class strings or interaction 
 | Expand/collapse | `Collapse` |
 | Directional content swap | `SwapContent` |
 | Horizontal row edge fade | `useScrollFade` |
-| Chat message | `ChatBubble` |
+| Chat message / jump to latest | `ChatBubble` / `ChatJump` |
+| Reply context above an editor | `ReplyQuote`, with the same dismiss action for posts and picture comments |
 | Avatar | `Avatar` |
 | Floating batch/cart actions | `SelectionBar` / `CartBar` |
 | Transient status | `showToast`; `action` supplies its interactive part |
@@ -113,9 +114,11 @@ IconButton owns its glyph size and tooltip:
 - `dismiss` supplies dismissal rotation.
 - `shape="square"` responds to an enclosing frame.
 - `toggle` reports both true and false `aria-pressed`; its accessible label stays stable. `selected` alone is visual state.
-- Corner morphs use DefaultEffects, rotation FastSpatial and material FastEffects through `transition-icon-button`.
+- Corner morphs use DefaultEffects, rotation FastSpatial and material FastEffects through `transition-button` (shared with Button and ButtonLink).
 
 Pressed corners take precedence over hover and remain unchanged when a held pointer leaves or re-enters. `quiet` morphs to 12 dp at 32 / 40 dp and 16 dp at 56 dp under hover; pressed IconButton uses 8 dp at its 32 / 40 dp steps and 12 dp at 56 dp. An explicit corner class suppresses both hover and pressed shape changes, including for `quiet`.
+
+`responsiveLabel` collapses only with an icon in a [compact column](layout.md#page-rhythm). Keep its accessible name and show the shared tooltip only while the label is hidden. Do not remount the button at a breakpoint.
 
 A loading Button/IconButton keeps its footprint, material and focus. It uses `aria-disabled`, `aria-busy` and blocked activation; native `disabled` is for unavailable controls. Loading wins when both props are set. Spinners inherit the intended ink without moving the label.
 
@@ -151,9 +154,10 @@ Choose the control by task. A draft value (including a model, tag, or numeric co
 - Password fields use the shared visibility toggle, with the duplicate native eye suppressed.
 - A labelled `Textarea` starts below the fixed caption. For multiple rows, leave 4 dp above the scroll viewport and 8 dp below it. Use margins, not scrollable padding. Clicking the caption focuses the editor.
 - A form `Select` keeps its label outside the button. Use `shortLabel` for a concise selected name and `label` for the full menu text. Duplicate short names fall back to full labels. A narrow filter menu may display the short name and `supporting` text, keeping the complete accessible name. Unlabelled triggers reserve their widest option.
+- `Select` uses the native button click to toggle its list. A press only gives feedback; a drag away or a scroll must not open a preview. Keep keyboard and assistive activation independent of pointer events. Hover never changes the option Enter will commit.
 - `Field` places the hint or error and optional character count 4 dp below the surface, aligned to the field inset. Omit the row when empty.
-- Code slots and the rich-text editor share `.m3-field-surface` with the form family. Keep one name and description for the code group; expose the invalid state on its six inputs. The editor toolbar remains above the body, not underneath a floating label.
-- `useCombobox` owns keyboard handling, IME composition and the disabled gate. Pass `disabled` to the hook when input is locked and render the list from `box.isOpen` alone. Do not preselect a suggestion and turn Enter into a pick.
+- Code slots form one Tab stop. Enter at the first empty digit or the last when full. Arrow keys move within the editable prefix. Tab and Shift+Tab leave the group even while correcting a digit. Code slots and the rich-text editor share `.m3-field-surface` with the form family. Keep one name and description for the code group; expose the invalid state on its six inputs. The editor toolbar remains above the body, not underneath a floating label.
+- `useCombobox` owns keyboard handling, IME composition and the disabled gate. Pass `disabled` to the hook when input is locked and render the list from `box.isOpen` alone. Do not preselect a suggestion and turn Enter into a pick. Enter confirms a highlighted option. Tab in either direction must not navigate, clear history or submit a command. Only a local draft completion (such as adding a draft tag) may opt into forward Tab with `completeOnTab`.
 
 Only the caption moves. The caret, value, arrow and bounds stay fixed. Resting fields have no stroke. See [Colour / Focus](colour.md#focus) for active and invalid states. Run `bun run test:fields` and `node tests/browser/run.mjs --pickers` after building.
 
@@ -188,7 +192,7 @@ Axes retain the `label-s` role at the measured container width. Theme ink, conta
 
 ## Tabs and entrances
 
-Tabs own ARIA relationships, roving focus, keyboard navigation and selected-tab visibility. Use manual activation when choosing a panel starts a read. A scrolling rail scrolls itself, never the page.
+Tabs own ARIA relationships, roving focus, keyboard navigation and selected-tab visibility. Use manual activation when choosing a panel starts a read or a navigation. In that case arrows, Home and End move focus only; Enter and Space commit. Inactive panels stay inert even during visible departure. Underlines use the brand indicator and emphasized neutral label, including task categories; severity is never a navigation state. A scrolling rail scrolls itself, never the page.
 
 A `rail` tab passes the outlined mark as `icon` and the filled one as `activeIcon`; the selected tab swaps to the filled form, the same rest/active pair navigation rows use. Where Material Icons draws the pair identically, omit `activeIcon` and let the selected container, the emphasized label and the ink carry the state.
 
@@ -220,7 +224,7 @@ Use the overlay hooks for focus, scroll locks and dismissal. A normal modal make
 - Reverse from the current animated pose; a drag cancels settling before taking over.
 - Only one scrim is visible across a handoff between dialogs.
 - A question that destroys something tints the scrim red: `Modal danger`, or `tone: 'danger'` on `useConfirm` (`ConfirmDialog` syncs `danger={tone === 'danger'}`). The veil carries a slow diagonal hatch driven by `ambient`/`overlay` that the reduced tier stops and the off tier removes; the tint is opt-in, so a delete confirmation names the tone, and every other dialog keeps the neutral veil. An action the user can undo — logging out, unbinding a key — answers with `filled`, never `danger`.
-- Mount an opening surface in the same commit. Keep exiting surfaces mounted but excluded from interaction.
+- Mount an opening surface in the same commit. Keep exiting surfaces mounted but excluded from interaction. Hold the last rendered content until exit: closing must not replace ready content with a spinner or skeleton. Never carry private content across accounts.
 - Cancelling a drag restores the controlled state. Set `Sheet closeOnSwipe={false}` when a pending action must block dismissal; this also interrupts an active drag.
 - Use Modal's wrapping `footer`; `mr-auto` supplies a leading action. Do not duplicate a footer in the scrolling body.
 - Keep the header/body gap at 8 + 8 dp, including when a form begins with a field label.
@@ -228,6 +232,8 @@ Use the overlay hooks for focus, scroll locks and dismissal. A normal modal make
   or be replaced. The overlay still preserves a newer focus choice outside the departing panel.
 
 Modal, Sheet, confirm/prompt and lightbox use one same-URL history layer. Back closes only the topmost dismissible layer. Closing another way unwinds its entry; navigation unwinds layers before writing the new page. Stale entries are skipped. Non-dismissible surfaces consume Back. When a browser silently drops `history.pushState` (leaving `navigation.currentEntry.key` unchanged), `lib/historyLayers.ts` falls back to a same-document `navigation.navigate` push (`focusReset: 'manual'`, `scroll: 'manual'`) plus native `replaceState`; if no entry lands, layers are marked gone without recording a phantom stack entry.
+
+The narrow inbox conversation is a non-modal content dialog with its own history layer. Keep the covered scroller, including the footer, inert. The app bar and docked drawer stay available. The skip link enters the conversation; release the scroller on close, resize, route or tab handoff.
 
 Hero detail is not an ordinary history layer. Its ladder owns the entries; consumers that traverse history first await `settleHistoryLayers()`.
 
@@ -298,7 +304,9 @@ A panel that mounts already open does not animate unless it carries `data-collap
 
 ### Removal and focus
 
-PresenceList snapshots focus before the removal commit on every tier.
+PresenceList and DataTable snapshot focus before removal on every motion tier. DataTable keeps the action slot even when earlier columns contain links. Use `paging` to dim and inert retained rows during a turn. A write shared by several actions must identify the triggering row (`busyRow` or the mutation key); show progress on that control only.
+
+For input chips, `useChipRemovalFocus` transfers keyboard focus only after the actual deletion: next, previous, then the local input or filter trigger. Pointer removal and a newer focus choice must not move focus.
 
 - Focus from a removed entry moves to the equivalent control in the next entry, then previous, then `fallbackFocus`.
 - Disabled controls still count when matching control positions.
@@ -319,7 +327,7 @@ The first portal appearance uses `@starting-style` (falling back to a pre-paint 
 
 Press feedback is `data-ripple` plus `state-layer`. Touch waits for the tap timeout, quick taps flush it and scrolling or window blur cancels it. Use an inner ripple host where clipping would otherwise remove the hit region.
 
-A toast action runs at most once. Dismissal makes the toast inert and removes it from deduplication immediately; a repeat during exit gets its own lifetime.
+The sole toast host (stack and live regions) follows the foremost lightbox into its fullscreen subtree and returns on close. Keep the normal reading time. Only `viewerSafe` actions such as opening the original in a new tab remain available inside the viewer. Wrap long text and move an action to the next line rather than clipping it. A toast action runs at most once. Dismissal makes the toast inert and removes it from deduplication immediately; a repeat during exit gets its own lifetime.
 
 The about-page developer-guide wordmark is the documented pointer-only hidden entry. Do not turn that exception into a pattern for ordinary controls.
 
@@ -344,6 +352,6 @@ Run `bun run check` and the affected browser suites:
 | Drawer | `bun run test:drawer` |
 | Tab press/cancellation | `bun run test:tab-press` |
 | Dialogs and layers | `bun run test:overlays` |
-| Real screen composition | `bun run test:ui` |
+| Real screen composition | `bun run test:ui`, then `node tests/browser/run.mjs --design` on a production build |
 
 Use [CSS verification](../css-traps.md) after class changes. Image-detail changes also follow [Hero verification](../hero.md#verification).

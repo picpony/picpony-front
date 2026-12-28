@@ -80,10 +80,10 @@ export default function PreferencesPane({
             <>
               <span className="block">{FILTER_DESCRIPTIONS[filter] ?? FILTER_DESCRIPTIONS.safe}</span>
               {blocked && (
-                <span className="mt-0.5 flex flex-wrap items-center gap-x-3">
+                <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-pretty">
                   {SPOILERS_BLOCKED[blocked]}
                   {blocked === 'no-birthday' && (
-                    <Button variant="text" size="xs" onClick={onOpenAccount} className="-ms-3 -my-1.5">
+                    <Button variant="text" size="xs" onClick={onOpenAccount} className="-ms-4">
                       前往账户
                     </Button>
                   )}

@@ -25,7 +25,7 @@ export default function TagInfo({ tag }: { tag: string }) {
   if (entry === undefined) {
     /* The grid's own shape while the answer is on its way. */
     return read.error !== undefined ? null : (
-      <div aria-hidden="true" className="mb-6 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+      <div aria-hidden="true" className="mb-section grid grid-cols-2 gap-x-6 gap-y-3 wrap-anywhere compact:grid-cols-1">
         <SkeletonText lines={2} />
         <SkeletonText lines={2} delay={180} />
       </div>
@@ -34,22 +34,22 @@ export default function TagInfo({ tag }: { tag: string }) {
   if (!entry) return null;
 
   return (
-    <div className="mb-6 grid grid-cols-1 gap-x-6 gap-y-2 text-body-m text-on-surface-variant sm:grid-cols-2">
+    <div className="mb-section grid grid-cols-2 gap-x-6 gap-y-3 wrap-anywhere compact:grid-cols-1 text-body-m text-on-surface-variant">
       {entry.cn && (
         <div>
-          <span className="text-body-s text-outline">中文翻译</span>
+          <span className="text-label-m text-on-surface-variant">中文翻译</span>
           <p className="text-on-surface">{entry.cn}</p>
         </div>
       )}
       {entry.count > 0 && (
         <div>
-          <span className="text-body-s text-outline">使用量</span>
+          <span className="text-label-m text-on-surface-variant">使用量</span>
           <p className="text-on-surface">{formatCount(entry.count)}</p>
         </div>
       )}
       {entry.category && (
         <div>
-          <span className="text-body-s text-outline">分类</span>
+          <span className="text-label-m text-on-surface-variant">分类</span>
           <div className="mt-0.5 flex">
             <Badge colors={tagChipColors(entry.en, entry.category)}>
               {tagCategory(entry.category, entry.en).label}
@@ -59,7 +59,7 @@ export default function TagInfo({ tag }: { tag: string }) {
       )}
       {entry.aliases.length > 0 && (
         <div>
-          <span className="text-body-s text-outline">别名</span>
+          <span className="text-label-m text-on-surface-variant">别名</span>
           <div className="mt-0.5 flex flex-wrap gap-1">
             {entry.aliases.map((alias) => (
               <Badge key={alias}>{alias}</Badge>
@@ -68,8 +68,8 @@ export default function TagInfo({ tag }: { tag: string }) {
         </div>
       )}
       {entry.description && (
-        <div className="sm:col-span-2">
-          <span className="text-body-s text-outline">标签简介</span>
+        <div className="col-span-full">
+          <span className="text-label-m text-on-surface-variant">标签简介</span>
           <div className="text-on-surface">
             <MarkdownRenderer content={entry.description} />
           </div>

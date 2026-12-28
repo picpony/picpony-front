@@ -25,6 +25,7 @@ export default function TagFields({
   errors,
   busy,
   creating,
+  onUploadingChange,
   onChange,
 }: {
   prefix: string;
@@ -32,6 +33,7 @@ export default function TagFields({
   errors: TagFormErrors;
   busy: boolean;
   creating: boolean;
+  onUploadingChange: (uploading: boolean) => void;
   onChange: (next: Partial<TagForm>) => void;
 }) {
   const translation = (
@@ -79,6 +81,7 @@ export default function TagFields({
           label="标签简介"
           value={form.description}
           disabled={busy}
+          onUploadingChange={onUploadingChange}
           placeholder="例如：该角色首次登场于第一季…"
           onChange={(description) => onChange({ description })}
         />

@@ -261,14 +261,14 @@ test('a card’s width follows the container column thresholds beside the docked
   assert.equal(masonry.clampedCardAspect(1000, 100), masonry.MASONRY_MIN_RATIO);
 });
 
-test('a concealed or boxless grid releases its height and drops every leaver without waiting for fades', async () => {
+function gridFixture(useDeferredValue = (value) => value) {
   const harness = createReactHarness();
   const { default: Grid } = loadTsModule('components/MasonryGrid.tsx', {
     fallbackProxy: true,
     globals: { window: env.window, document: env.document },
     overrides: {
       ...harness.dependencies,
-      react: { ...harness.react, useDeferredValue: (value) => value, startTransition: (run) => run() },
+      react: { ...harness.react, useDeferredValue, startTransition: (run) => run() },
       '@/lib/appearance': { motionTier: () => 'standard' },
       '@/lib/appScroller': { getAppScroller: () => null },
       '@/lib/imageSequence': { createPagedSequence: () => null },
@@ -279,6 +279,27 @@ test('a concealed or boxless grid releases its height and drops every leaver wit
       '@/lib/utils': { cn: () => '' },
     },
   });
+  return { harness, Grid };
+}
+
+test('retained search cards are inert only while a different page is rendering', () => {
+  let retained;
+  const { harness, Grid } = gridFixture((next) => (retained ??= next));
+  const render = (page, id) => {
+    const tree = harness.render(() => Grid({ page, images: [{ id }], listKey: 'pony' }));
+    return findElement(tree, (node) => node.props?.['data-masonry-grid']).props;
+  };
+  assert.ok(!render(1, 17).inert);
+  assert.ok(!render(1, 17).inert, 'refreshing the current page must not steal focus');
+  const pending = render(2, 92);
+  assert.equal(pending.children[0].props['data-masonry-id'], 17);
+  assert.equal(pending.inert, true);
+  retained = undefined;
+  assert.ok(!render(2, 92).inert);
+});
+
+test('a concealed or boxless grid releases its height and drops every leaver without waiting for fades', async () => {
+  const { harness, Grid } = gridFixture();
   const flags = new Set(['data-tab-pane', 'data-tab-pane-active', 'data-tab-pane-done']);
   const grid = {
     parentElement: { hasAttribute: (name) => flags.has(name) },

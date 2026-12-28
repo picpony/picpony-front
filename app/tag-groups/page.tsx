@@ -272,7 +272,7 @@ export default function TagGroupsPage() {
               ))}
             </ul>
             <PresenceBlock show={groups.length === 0}>
-              <div className={cn(emptyAfterRows && 'animate-page-transition')}>
+              <div className={cn(emptyAfterRows && 'animate-list-swap')}>
                 <EmptyState
                   entrance={!emptyAfterRows}
                   icon={<MdBookmarks size={ICON.display} />}

@@ -30,13 +30,21 @@ const glide = stripProgress(STRIP_LAUNCH);
 const running = new WeakMap<HTMLElement, () => void>();
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
-function runScroll(scroller: HTMLElement, to: number, jump: boolean) {
+/** Release just this scroller, including its anchor lease, without changing the offset. */
+export function cancelScroll(scroller: HTMLElement) {
   running.get(scroller)?.();
+}
 
+function runScroll(scroller: HTMLElement, destination: number | 'end', jump: boolean) {
+  cancelScroll(scroller);
+
+  const target = () =>
+    destination === 'end' ? Math.max(0, scroller.scrollHeight - scroller.clientHeight) : destination;
   const from = scroller.scrollTop;
-  const distance = Math.abs(from - to);
+  const initial = target();
+  const distance = Math.abs(from - initial);
   if (jump || distance < 4) {
-    if (scroller.scrollTop !== to) scroller.scrollTop = to;
+    if (from !== initial) scroller.scrollTop = initial;
     return;
   }
 
@@ -99,7 +107,10 @@ function runScroll(scroller: HTMLElement, to: number, jump: boolean) {
       return;
     }
     const p = duration <= 0 ? 1 : Math.min(1, (now - start) / duration);
-    scroller.scrollTop = from + (to - from) * glide(p);
+    // A streaming reply or a keyboard resize can move the end during the glide.
+    // A log already pinned by its own observer must not be pulled back up.
+    const next = from + (target() - from) * glide(p);
+    scroller.scrollTop = destination === 'end' ? Math.max(scroller.scrollTop, next) : next;
     if (p < 1) {
       frame = requestAnimationFrame(step);
       return;
@@ -107,6 +118,11 @@ function runScroll(scroller: HTMLElement, to: number, jump: boolean) {
     stop();
   };
   frame = requestAnimationFrame(step);
+}
+
+/** Follow the live end of a conversation until arrival or explicit user input. */
+export function scrollToEnd(scroller: HTMLElement) {
+  runScroll(scroller, 'end', motionTier('scroll') === 'off');
 }
 
 /**

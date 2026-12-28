@@ -177,17 +177,19 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
             const menu = list.getBoundingClientRect();
             const rect = el.getBoundingClientRect();
             const help = document.getElementById(el.getAttribute("aria-describedby")).getBoundingClientRect();
-            const menuStyle = getComputedStyle(list.querySelector("[data-list-surface]"));
-            const shadow = getComputedStyle(list.querySelector("[data-list-shadow]"), "::before");
+            const surface = list.querySelector("[data-list-surface]");
+            const menuStyle = getComputedStyle(surface);
             const dialog = el.closest('[data-modal-overlay]');
             const fill = getComputedStyle(el.closest(".m3-field").querySelector("fieldset"));
             return Math.abs(rect.left - menu.left) < 1 && Math.abs(rect.width - menu.width) < 1 &&
                 Number(getComputedStyle(list).zIndex) > Number(getComputedStyle(dialog).zIndex) &&
-                menuStyle.backgroundColor !== fill.backgroundColor && shadow.boxShadow !== "none" &&
+                menuStyle.backgroundColor !== fill.backgroundColor && getComputedStyle(surface, "::after").boxShadow !== "none" &&
+                getComputedStyle(list, "::after").boxShadow === getComputedStyle(surface, "::after").boxShadow &&
+                getComputedStyle(list).boxShadow === "none" &&
                 help.top >= rect.bottom && Math.abs(help.top - rect.bottom - 4) < 1 &&
-                ((Math.abs(menu.top - rect.bottom) < 1 && menuStyle.borderTopLeftRadius === "4px" &&
+                ((Math.abs(menu.top - rect.bottom) < 1 && menuStyle.borderTopLeftRadius === "0px" &&
                   fill.borderBottomLeftRadius === "4px") ||
-                 (Math.abs(menu.bottom - rect.top) < 1 && menuStyle.borderBottomLeftRadius === "4px" &&
+                 (Math.abs(menu.bottom - rect.top) < 1 && menuStyle.borderBottomLeftRadius === "0px" &&
                   fill.borderTopLeftRadius === "4px"));
         }""")
         page.keyboard.press("Escape")
@@ -198,6 +200,7 @@ def exercise(browser, base, upstream, width, scheme, motion="standard"):
         model.click()
         choices = page.get_by_role("listbox", name="供应商可用模型列表")
         expect(choices).to_be_visible()
+        assert choices.get_by_role("option", name="vision-small", exact=True).evaluate("el => el.offsetHeight === 40")
         capture("model-suggestions")
         assert model.evaluate("""el => {
             const list = document.getElementById(el.getAttribute("aria-controls"));

@@ -4,9 +4,6 @@ import { forwardRef, type ReactNode } from 'react';
 import Button from '@/components/Button';
 import ToggleSwitch from '@/components/ToggleSwitch';
 import SectionHeading from '@/components/SectionHeading';
-import { useTooltip } from '@/components/Tooltip';
-import { useMediaQuery } from '@/lib/hooks';
-import { MEDIA } from '@/lib/constants';
 import { cn } from '@/lib/utils';
 
 /**
@@ -152,7 +149,7 @@ export function SettingsSection({
   children: ReactNode;
 }) {
   return (
-    <section id={id} className="mb-8">
+    <section id={id} className="mb-region last:mb-0">
       <SectionHeading icon={icon} subtitle={subtitle} actions={actions}>
         {title}
       </SectionHeading>
@@ -162,12 +159,7 @@ export function SettingsSection({
   );
 }
 
-/**
- * A row's labelled action. Below `sm` it collapses to its glyph (`responsiveLabel`), and only then
- * does it show its label as a tooltip — on a wider screen the label is on the button, and a
- * tooltip repeating visible text is noise. `label` is also the accessible name, so a short visible
- * word (更换) can carry the whole action (更换头像) for a screen reader.
- */
+/** Prefer the complete action name when the visible label is short. */
 export const RowButton = forwardRef<
   HTMLButtonElement,
   {
@@ -181,28 +173,18 @@ export const RowButton = forwardRef<
     collapse?: boolean;
   }
 >(function RowButton({ label, children, icon, onClick, variant = 'tonal', loading, disabled, collapse = true }, ref) {
-  const wide = useMediaQuery(MEDIA.sm, true);
-  const { anchorRef, anchorProps, tooltip } = useTooltip(collapse && !wide && !disabled ? label : undefined);
   return (
-    <>
-      <Button
-        ref={(node) => {
-          anchorRef.current = node;
-          if (typeof ref === 'function') ref(node);
-          else if (ref) ref.current = node;
-        }}
-        {...anchorProps}
-        variant={variant}
-        icon={icon}
-        onClick={onClick}
-        loading={loading}
-        disabled={disabled}
-        responsiveLabel={collapse}
-        aria-label={label === children ? undefined : label}
-      >
-        {children}
-      </Button>
-      {tooltip}
-    </>
+    <Button
+      ref={ref}
+      variant={variant}
+      icon={icon}
+      onClick={onClick}
+      loading={loading}
+      disabled={disabled}
+      responsiveLabel={collapse}
+      aria-label={label}
+    >
+      {children}
+    </Button>
   );
 });

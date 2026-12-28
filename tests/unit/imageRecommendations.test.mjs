@@ -148,13 +148,10 @@ test('recommendations install verbatim in both hue modes; legacy and manual seed
       ['#24326a', 200],
     ]),
   );
-  for (const raw of ['#fecec3', '#808080', '#382756/30', '#f2ecc0/triadic']) {
-    const spec = parseCustomSpec(raw);
-    const theme = deriveCustomTheme(spec);
-    assert.equal(theme.light.primary, spec.seed);
-    assert.equal(theme.mono.light.primary, spec.seed);
-  }
-  for (const option of options) {
+  const greys = recommendImageColors(image([['#808080', 300]]));
+  assert.deepEqual(greys, [{ seed: '#808080', accent: null }]);
+  const saved = ['#fecec3', '#808080', '#382756/30', '#f2ecc0/triadic'].map(parseCustomSpec);
+  for (const option of [...options, ...greys, ...saved]) {
     const theme = deriveCustomTheme(option);
     assert.equal(theme.light.primary, option.seed);
     assert.equal(theme.mono.light.primary, option.seed);
@@ -162,25 +159,22 @@ test('recommendations install verbatim in both hue modes; legacy and manual seed
     for (const hues of [theme, theme.mono]) {
       for (const mode of ['light', 'dark']) {
         assert.ok(contrast(hues[mode]['on-primary'], hues[mode].primary) >= 4.5);
+        assert.ok(contrast(hues[mode]['on-primary-variant'], hues[mode].primary) >= 4.5);
         assert.ok(contrast(hues[mode]['on-secondary-container'], hues[mode]['secondary-container']) >= 4.5);
       }
     }
   }
 });
 
-test('built-in text ink makes the unchanged brand pair readable without recolouring custom themes', () => {
+test('built-in and custom themes use the same readable ink for the same fills', () => {
   const builtIn = deriveTheme('#e06c9f', '#cb5b8d', undefined, 'built-in');
-  assert.equal(builtIn.light.primary, '#e06c9f');
-  assert.equal(builtIn.dark.primary, '#cb5b8d');
+  const custom = deriveCustomTheme({ seed: '#e06c9f', accent: null });
+  assert.equal(custom.light.primary, '#e06c9f');
+  assert.equal(custom.dark.primary, '#cb5b8d');
+  assert.equal(custom.light['on-primary'], custom.dark['on-primary'], 'share ink when the pair allows it');
   for (const mode of ['light', 'dark']) {
-    const roles = builtIn[mode];
-    assert.ok(contrast(roles['on-primary'], roles.primary) >= 4.5);
-    for (const surface of ['surface', 'surface-container-highest', 'secondary-container']) {
-      assert.ok(contrast(roles['primary-ink'], roles[surface]) >= 4.5);
+    for (const role of ['primary', 'on-primary', 'on-primary-variant', 'primary-ink', 'on-primary-ink']) {
+      assert.equal(custom[mode][role], builtIn[mode][role], `${mode} ${role}`);
     }
   }
-  const custom = deriveTheme('#e06c9f', '#cb5b8d');
-  assert.equal(custom.light['on-primary'], '#ffffff');
-  assert.equal(custom.light['primary-ink'], '#e06c9f');
-  assert.equal(custom.dark['primary-ink'], '#cb5b8d');
 });

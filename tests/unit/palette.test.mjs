@@ -523,12 +523,66 @@ test('the static offline fallback and web manifest use the default palette', () 
   assert.equal(manifestBg, lightSurface, 'manifest splash background matches default light surface');
 });
 
-test('on-primary-ink and secondary-ink meet contrast and hue-family invariants across custom seeds', () => {
+test('custom foregrounds meet text contrast in both schemes and harmonies without shifting the fills', () => {
+  for (const [seed, dark, accent] of [
+    ['#000000', '#636363', null],
+    ['#ffffff', '#e2edef', 'analogous'],
+    ['#e06c9f', '#cb5b8d', 'complement'],
+    ['#fdcad3', '#ffadbe', null],
+    ['#f9de84', '#ecc945', null],
+    ['#30376c', '#4b59c1', null],
+    ['#118833', '#007328', null],
+    ['#ff0000', '#dc0100', 150],
+    ['#777777', '#616768', 'triadic'],
+    ['#808080', '#6b7172', 0],
+    ['#888888', '#727879', null],
+  ]) {
+    const theme = rule.deriveCustomTheme({ seed, accent });
+    for (const harmony of [theme, theme.mono]) {
+      assert.equal(harmony.light.primary, seed);
+      assert.equal(harmony.dark.primary, dark);
+      for (const scheme of ['light', 'dark']) {
+        const roles = harmony[scheme];
+        for (const [ink, fill] of [
+          ['on-primary', 'primary'],
+          ['on-primary-variant', 'primary'],
+          ['primary-ink', 'surface'],
+          ['primary-ink', 'surface-container-highest'],
+          ['primary-ink', 'secondary-container'],
+          ['on-primary-ink', 'primary-ink'],
+        ]) {
+          const ratio = rule.contrast(roles[ink], roles[fill]);
+          assert.ok(ratio >= 4.5, `${seed} ${scheme} ${ink}/${fill}: ${ratio}:1 under 4.5:1`);
+        }
+      }
+    }
+  }
+});
+
+test('a split foreground survives the preview, saved spec and server/client CSS round trip', async () => {
+  const { resolveCustomPalette } = await import('@/lib/paletteLazy.ts');
+  const raw = '#808080/150';
+  const server = rule.deriveCustomThemeCached(spec.parseCustomSpec(raw));
+  const install = await resolveCustomPalette(raw);
+  assert.equal(spec.formatCustomSpec(install), raw);
+  assert.equal(install.css, rule.paletteBlocksCss('custom', server));
+  const tones = spec.unpackCustomTones(spec.packTones(install.tones));
+  assert.deepEqual(tones, rule.paletteTones(server));
+  assert.notEqual(tones.light.onPrimary, '#ffffff');
+  assert.equal(tones.dark.onPrimary, '#ffffff');
+  assert.deepEqual(
+    [...install.css.matchAll(/--md-sys-color-on-primary: (#[0-9a-f]{6});/g)].map(([, ink]) => ink),
+    [tones.light.onPrimary, tones.dark.onPrimary],
+  );
+  for (const { primary, onPrimary } of [tones.light, tones.dark]) {
+    assert.ok(rule.contrast(primary, onPrimary) >= 4.5);
+  }
+});
+
+test('secondary-ink meets contrast and hue-family invariants across custom seeds', () => {
   for (const seed of ['#fdcad3', '#f9de84', '#30376c', '#e06c9f', '#118833', '#808080', '#ffffff', '#000000']) {
     const d = rule.deriveCustomTheme({ seed, accent: null });
     for (const scheme of ['light', 'dark']) {
-      const ratio = rule.contrast(d[scheme]['on-primary-ink'], d[scheme]['primary-ink']);
-      assert.ok(ratio >= 4.5, `${seed} ${scheme}: ${ratio.toFixed(2)}:1 under 4.5:1`);
       for (const bg of ['surface', 'secondary-container']) {
         const secRatio = rule.contrast(d[scheme]['secondary-ink'], d[scheme][bg]);
         assert.ok(secRatio >= 3, `${seed} ${scheme} secondary-ink/${bg}: ${secRatio.toFixed(2)}:1 under 3:1`);

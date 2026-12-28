@@ -1128,6 +1128,30 @@ def split_layout(page, label):
         assert direct['step'] is None and direct['grid'], direct
         for key in ('header', 'media'):
             assert within(first[key], direct[key]), (key, first, direct)
+
+        # At 56rem only a list has arrows. Measure the armed Stage before activation
+        # replaces the previous sequence, then compare the routed byline and date.
+        tab.set_viewport_size({'width': 1208, 'height': 768})
+        tab.goto(BASE + '/', wait_until='networkidle')
+        tab.evaluate(select_split)
+        byline = """rows => [rows.clientWidth,
+          getComputedStyle(rows.querySelector('.image-detail-date-full')).display !== 'none']"""
+        for kind in ('card', 'featured'):
+            source = tab.locator(f'[data-image-hero-source-key^="{kind}:"]').first
+            image_id = source.get_attribute('data-image-hero-id')
+            source.hover()
+            tab.wait_for_timeout(350)  # An auto-scroll to the source must settle before arming.
+            tab.mouse.down()
+            try:
+                armed = tab.locator('[data-image-hero-stage] .image-detail-header-rows').evaluate(byline)
+            finally:
+                tab.mouse.up()
+            wait_detail(tab, image_id)
+            settled = tab.locator('[data-image-hero-surface-id] .image-detail-header-rows').evaluate(byline)
+            assert armed == settled and settled[1] == (kind == 'featured'), (kind, armed, settled)
+            tab.keyboard.press('Escape')
+            state(tab, 'gallery-idle')
+
         return {'infoWidths': widths, 'step': first['step']}
     finally:
         tab.close()
@@ -1341,6 +1365,67 @@ def lightbox_back(page, label):
     return {'layers': 'lightbox, then viewer'}
 
 
+def lightbox_toast(page, label):
+    """A failed Save stays actionable and announced in the viewer, including native fullscreen."""
+    tab = page.context.new_page()
+
+    def fail_download(route):
+        if route.request.resource_type == 'fetch' and '/3000/full.png' in urllib.parse.unquote(route.request.url):
+            route.fulfill(status=503, headers={'access-control-allow-origin': '*'})
+        else:
+            route.fallback()
+
+    try:
+        mobile = tab.viewport_size['width'] < 500
+        if mobile:
+            tab.set_viewport_size({'width': 320, 'height': 800})
+        tab.route('**/*', fail_download)
+        fresh_profile(tab)
+        open_image(tab)
+        tab.evaluate('() => { window.__opened = []; window.open = url => window.__opened.push(url); }')
+        tab.locator(DETAIL).click()
+        viewer = tab.locator('.pic-lightbox')
+        save = viewer.get_by_role('button', name='下载原图', exact=True)
+        expect(viewer.locator('.z-toast')).to_have_count(1)
+        native = not mobile and tab.evaluate('!!document.fullscreenEnabled')
+        if native:
+            viewer.get_by_role('button', name='全屏', exact=True).click()
+            tab.wait_for_function("document.fullscreenElement?.contains(document.querySelector('.z-toast'))")
+        save.click()
+        retry = viewer.get_by_role('button', name='在新标签页打开')
+        expect(retry).to_have_accessible_description('原图下载失败')
+        expect(viewer.get_by_role('alert')).to_contain_text('原图下载失败')
+        retry.focus()
+        expect(retry).to_be_focused()
+        assert retry.evaluate("""b => {
+          const stack = b.closest('.z-toast');
+          const bar = b.closest('.pic-lightbox').querySelector('.yarl__toolbar');
+          // Stress the very same row with an unbroken identifier, restoring the original text before input.
+          const text = Array.from(stack.querySelectorAll('span')).find(n => n.textContent === '原图下载失败' && !n.childElementCount).firstChild;
+          const original = text.data;
+          const fits = () => {
+            const bounds = stack.getBoundingClientRect();
+            return stack.scrollWidth <= stack.clientWidth && bounds.left >= 0 && bounds.right <= innerWidth &&
+              bounds.top > bar.getBoundingClientRect().bottom;
+          };
+          if (b.closest('[inert], [aria-hidden="true"]') || !fits()) return false;
+          try { text.data = original + 'A'.repeat(120); return fits(); }
+          finally { text.data = original; }
+        }"""), 'The action is inert, clipped or overlaps the toolbar'
+        retry.click()
+        assert tab.evaluate('window.__opened.length') == 1
+        expect(viewer.locator('.yarl__container')).to_be_focused()
+        if native:
+            viewer.get_by_role('button', name='退出全屏', exact=True).click()
+            tab.wait_for_function('!document.fullscreenElement')
+        viewer.get_by_role('button', name='关闭', exact=True).click()
+        expect(viewer).to_have_count(0)
+        assert tab.locator('.z-toast').evaluate("n => !n.closest('[inert], [aria-hidden=true]')")
+        return {'fullscreen': native, 'action': 'opened-once'}
+    finally:
+        tab.close()
+
+
 def detail_slideshow(page, label):
     """Start in the middle, change pace, cross a slow page boundary and stop without wrapping."""
     spoiler_key = 'trixie_active_spoilered_tags'
@@ -1423,6 +1508,11 @@ def detail_slideshow(page, label):
         counter = viewer.locator('.yarl__counter').bounding_box()
         toolbar = viewer.locator('.yarl__toolbar').bounding_box()
         assert counter['x'] + counter['width'] < toolbar['x'], (counter, toolbar)
+        plate = viewer.locator('.yarl__toolbar').evaluate('n=>getComputedStyle(n).backgroundColor')
+        assert plate not in ('transparent', 'rgba(0, 0, 0, 0)'), 'Missing shared media plate'
+        arrows = viewer.locator('.yarl__navigation_prev, .yarl__navigation_next')
+        assert arrows.evaluate_all('ns=>ns.map(n=>getComputedStyle(n).backgroundColor)') == [plate, plate], (
+            'Both navigation arrows need the media plate over the picture', plate)
         tab.screenshot(path=str(OUTPUT/(label+'-viewer.png')))
         delay.press('End')
         resume.click()
@@ -1618,9 +1708,9 @@ def lightbox_depth(page, label):
                 assert max(abs(y) for y in moving)<.5, moving[:5]
                 assert all(abs(frame['shellOpacity']-1)<.001 for frame in frames), 'Off tier dimmed the shell'
             assert portal.evaluate('n=>n.contains(document.activeElement)'), 'Viewer lost focus'
-            buttons = portal.locator('.yarl__button')
+            buttons = portal.locator('.yarl__toolbar .yarl__button')
             backgrounds = buttons.evaluate_all('ns=>ns.map(n=>getComputedStyle(n).backgroundColor)')
-            assert backgrounds and all(bg in ('transparent','rgba(0, 0, 0, 0)') for bg in backgrounds), 'Viewer buttons have separate media plates'
+            assert backgrounds and all(bg in ('transparent','rgba(0, 0, 0, 0)') for bg in backgrounds), 'Toolbar buttons have separate media plates'
             toolbar = portal.locator('.yarl__toolbar')
             plate = toolbar.evaluate('n=>getComputedStyle(n).backgroundColor')
             assert plate not in ('transparent','rgba(0, 0, 0, 0)'), 'Toolbar has no shared media plate'
@@ -3134,6 +3224,7 @@ def run(browser, name, width, only=None):
                   ('step-back', lambda label: step_back(page,label)),
                   ('forward-replay', lambda label: forward_replay(page,label)),
                   ('lightbox-back', lambda label: lightbox_back(page,label)),
+                  ('lightbox-toast', lambda label: lightbox_toast(page,label)),
                   ('detail-slideshow', lambda label: detail_slideshow(page,label)),
                   ('slideshow-preload', lambda label: slideshow_preload(page,fixtures,label)),
                   ('history-slideshow', lambda label: history_slideshow(page,label)),

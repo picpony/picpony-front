@@ -2,10 +2,9 @@
 
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { MdClose, MdReply, MdSend } from 'react-icons/md';
+import { MdSend } from 'react-icons/md';
 import Button from '@/components/Button';
-import Collapse from '@/components/Collapse';
-import IconButton from '@/components/IconButton';
+import ReplyQuote from '@/components/ReplyQuote';
 import { EditorPlaceholder, type RichTextEditorHandle } from '@/components/RichTextEditorShell';
 import { useAuthModal } from '@/components/AuthModal';
 import { showToast } from '@/components/Toast';
@@ -15,7 +14,6 @@ import { motionTier, scaledMs } from '@/lib/appearance';
 import { plainTextOf } from '@/lib/derpiMarkup';
 import { readCommentDraft, replyReference, writeCommentDraft } from '@/lib/imageComments';
 import { readToken, useSession } from '@/lib/hooks';
-import { ICON } from '@/lib/icons';
 import { HANDOFF_MS, TRAVEL_PX } from '@/lib/motionTokens';
 import { springTiming } from '@/lib/springTiming';
 import { cn } from '@/lib/utils';
@@ -151,23 +149,13 @@ export default function CommentComposer({ imageId, replyTo, onCancelReply, onPos
   } else if (transition.open !== editorOpen) {
     setTransition({ imageId, open: editorOpen, phase: editorOpen ? 'opening' : 'closing' });
   }
-  /* Hold the last reply target while the quote bar collapses inside an open editor. */
-  const [lastReply, setLastReply] = useState<{ imageId: number; target: ReplyTarget | null }>({
-    imageId,
-    target: replyTo,
-  });
-  if (lastReply.imageId !== imageId) {
-    setLastReply({ imageId, target: replyTo });
-  } else if (replyTo && lastReply.target !== replyTo) {
-    setLastReply({ imageId, target: replyTo });
-  }
-  const shownReply = replyTo ?? (lastReply.imageId === imageId ? lastReply.target : null);
-
   /* Which picture's comment is on its way (review P3-O5). A plain flag kept the next picture's
      发送 disabled until the previous picture's request ended, and the success path then cleared
      the reply target the visitor had just picked on the new picture. */
   const [submittingFor, setSubmittingFor] = useState<number | null>(null);
   const isSubmitting = submittingFor === imageId;
+  const [uploadingFor, setUploadingFor] = useState<number | null>(null);
+  const isUploading = uploadingFor === imageId;
   const shownImage = useRef(imageId);
   const boxRef = useRef<HTMLDivElement>(null);
   const triggerWrapRef = useRef<HTMLDivElement>(null);
@@ -342,7 +330,7 @@ export default function CommentComposer({ imageId, replyTo, onCancelReply, onPos
   };
 
   const handleSubmit = () => {
-    if (!trimmed || isSubmitting) return;
+    if (!trimmed || isSubmitting || isUploading) return;
     const token = readToken();
     if (!token) {
       openAuth('login');
@@ -411,35 +399,20 @@ export default function CommentComposer({ imageId, replyTo, onCancelReply, onPos
           aria-hidden={!editorOpen || undefined}
           className={cn(!editorOpen && 'pointer-events-none absolute inset-x-0 top-0')}
         >
-          <Collapse open={editorOpen ? Boolean(replyTo) : mountedReplyOpen}>
-            {shownReply && (
-              <div className="pb-2">
-                <div className="flex min-w-0 items-center gap-2 rounded-sm bg-surface-container px-3 py-1 text-body-m text-on-surface-variant">
-                  <MdReply size={ICON.dense} className="shrink-0" aria-hidden="true" />
-                  <span className="flex min-w-0 max-w-[60%] shrink items-center">
-                    <span className="shrink-0">回复&nbsp;</span>
-                    <span className="min-w-0 truncate text-body-m-emphasized text-on-surface">
-                      {shownReply.username}
-                    </span>
-                    <span className="shrink-0">：</span>
-                  </span>
-                  {/* Its words, not its markup: a Derpibooru comment opens with a link in Markdown, and
-                      the bar used to print `[@name](/images/…` raw. */}
-                  <span className="min-w-0 flex-1 truncate text-body-s">
-                    {plainTextOf(shownReply.body, { keepQuotes: false, max: 80 })}
-                  </span>
-                  <IconButton
-                    size="sm"
-                    dismiss
-                    onClick={onCancelReply}
-                    aria-label="取消回复"
-                    className="-me-2 shrink-0"
-                    icon={<MdClose />}
-                  />
-                </div>
-              </div>
-            )}
-          </Collapse>
+          <ReplyQuote
+            key={imageId}
+            target={replyTo}
+            open={editorOpen ? Boolean(replyTo) : mountedReplyOpen}
+            excerpt={(target) => plainTextOf(target.body, { keepQuotes: false, max: 80 })}
+            onCancel={(event) => {
+              // Cancelling a quote must not unmount an unfinished attachment with the editor.
+              if (isUploading) setPressedWrite(imageId);
+              onCancelReply();
+              if ((isUploading || pressedWrite === imageId) && event.currentTarget.matches(':focus-visible')) {
+                editorHandleRef.current?.focus();
+              }
+            }}
+          />
           <div className="flex flex-col gap-2">
             <RichTextEditor
               key={`${imageId}:${mountedRevision}`}
@@ -450,16 +423,20 @@ export default function CommentComposer({ imageId, replyTo, onCancelReply, onPos
               size="reply"
               label={replyTo ? `回复 ${replyTo.username}` : '评论'}
               handleRef={attachEditor}
+              onUploadingChange={(busy) => {
+                setUploadingFor((current) => (busy ? imageId : current === imageId ? null : current));
+              }}
             />
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="text" onClick={collapse} disabled={isSubmitting}>
+              <Button type="button" variant="text" onClick={collapse} disabled={isSubmitting || isUploading}>
                 收起
               </Button>
               <Button
                 type="button"
                 onClick={handleSubmit}
                 variant="filled"
-                loading={isSubmitting}
+                loading={isSubmitting || isUploading}
+                aria-description={isUploading ? '正在上传图片…' : undefined}
                 disabled={!trimmed}
                 icon={<MdSend />}
               >

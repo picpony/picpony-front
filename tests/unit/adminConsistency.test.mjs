@@ -278,6 +278,8 @@ function fixture(file, api = {}, initialData = {}, { expose = '', expand = [], m
   dependencies['./model'] = load('components/admin/glossary/model.ts', dependencies);
   dependencies['./resources'] = load('components/admin/glossary/resources.ts', dependencies);
   dependencies['./TagEditor'] = load('components/admin/glossary/TagEditor.tsx', dependencies);
+  if (file?.startsWith('siteTools/'))
+    dependencies['./queries'] = load('components/admin/siteTools/queries.ts', dependencies);
   const loaded = file ? load(`components/admin/${file}.tsx`, dependencies, expose) : {};
   const Component = loaded.default;
   const viewer = { role: 'super_admin', viewerId: 1, active: true };
@@ -785,6 +787,110 @@ test("ban and delete confirm by name, are not offered on the viewer's own row, a
   fx.hooks.dispose();
 });
 
+const uploadedMarkdown = '正文 ![](/api/v1/media/pony)';
+
+// The editor reports busy through preview preparation. Its last onChange precedes the release.
+function checkMarkdownUpload(render, label, verifyBlocked) {
+  const editor = () => byType(render(), 'MarkdownEditor').props;
+  const submit = () => adminForm(render()).props.onSubmit();
+  editor().onUploadingChange(true);
+  assert.equal(button(render(), label).props.loading, true);
+  assert.ok(!editor().disabled, 'the editor must still be able to insert the image');
+  submit();
+  verifyBlocked();
+  editor().onChange(uploadedMarkdown);
+  submit();
+  verifyBlocked();
+  editor().onUploadingChange(false);
+  assert.equal(button(render(), label).props.loading, false);
+  submit();
+}
+
+test('notifications and announcements wait for the whole Markdown draft before asking to send', async () => {
+  for (const notice of [false, true]) {
+    const sent = [];
+    const send = async (_, body) => {
+      sent.push(body.content);
+    };
+    const fx = notice
+      ? fixture(
+          'siteTools/AnnouncementsTab',
+          { saveAnnouncement: send },
+          {},
+          {
+            modules: (deps) => ({
+              './common': { protectedPanel: (component) => component },
+              './BannerAnnouncementsTab': { bannerAnnouncementsQuery: { name: 'banners', invalidate() {} } },
+              '@/lib/adminSiteTools/model': load('lib/adminSiteTools/model.ts', {
+                '@/lib/api/errors': load('lib/api/errors.ts'),
+              }),
+              '@/lib/resources': { ...deps['@/lib/resources'], announcementHistory: { invalidate() {} } },
+            }),
+          },
+        )
+      : fixture('NotificationsTab', { adminSendNotification: send });
+    fx.render();
+    fx.hooks.effects();
+    if (notice) change(input(fx.render(), 'label', '版本'), '1.0');
+    else
+      find(
+        fx.render(),
+        (node) => node.type === '@/components/Radio:default' && node.props.value === 'all',
+      ).props.onChange();
+    change(input(fx.render(), 'label', notice ? '标题' : '通知标题'), '标题');
+    byType(fx.render(), 'MarkdownEditor').props.onChange('正文');
+    checkMarkdownUpload(fx.render, notice ? '发布公告' : '发送通知', () => {
+      assert.equal(fx.asked.length, 0);
+      assert.deepEqual(sent, []);
+    });
+    await settle();
+    assert.equal(fx.asked.length, 1);
+    assert.deepEqual(sent, [uploadedMarkdown]);
+    assert.equal(byType(fx.render(), 'MarkdownEditor').props.value, '');
+    fx.hooks.dispose();
+  }
+});
+
+test('new and edited tags wait for their own Markdown image and reject changes on exit', () => {
+  for (const name of ['TagEditor', 'CreateTagDialog']) {
+    const hooks = harness();
+    const deps = { ...hooks.dependencies, './model': load('components/admin/glossary/model.ts', plainModules) };
+    const { default: Form } = load(`components/admin/glossary/${name}.tsx`, {
+      ...deps,
+      './TagFields': load('components/admin/glossary/TagFields.tsx', deps),
+    });
+    const saved = [];
+    let dirty = false;
+    const props = {
+      open: true,
+      closing: false,
+      saving: false,
+      deleting: false,
+      tag: glossaryTags[0],
+      prefill: { name: 'pony' },
+      onDirtyChange: (value) => {
+        dirty = value;
+      },
+      onSave: ({ description }) => saved.push(description),
+    };
+    const render = () => hooks.render(() => expandTree(Form(props), ['TagFields']));
+    checkMarkdownUpload(render, '保存', () => {
+      hooks.effects();
+      if (name === 'TagEditor') assert.equal(dirty, true, 'discarding an upload also needs confirmation');
+      assert.deepEqual(saved, []);
+    });
+    assert.deepEqual(saved, [uploadedMarkdown]);
+    byType(render(), 'MarkdownEditor').props.onUploadingChange(true);
+    props.closing = true;
+    props.open = false;
+    assert.equal(byType(render(), 'MarkdownEditor').props.disabled, true, 'late previews cannot insert during exit');
+    byType(render(), 'MarkdownEditor').props.onUploadingChange(false);
+    adminForm(render()).props.onSubmit();
+    assert.deepEqual(saved, [uploadedMarkdown]);
+    hooks.dispose();
+  }
+});
+
 test('notification failure retains the broadcast draft and HTTP errors cannot announce success', async () => {
   const requests = [];
   const fx = fixture(
@@ -1062,6 +1168,116 @@ test('message audit waits for an explicit query, isolates accounts and forwards 
   assert.equal(fx.reads.at(-1).args, SKIP);
   await assert.rejects(resource.fetch({ token: 'account-A', userId: 8 }, controller.signal), /登录状态/);
   assert.equal(calls.length, 1);
+});
+
+test('a failed page turn identifies the failed page and keeps the visible audit page number', () => {
+  const snapshot = { data: { rows: [{ id: 4 }], next: 4 }, isPrevious: false, isLoading: false };
+  const fx = fixture(
+    'MessagesAuditTab',
+    {},
+    {},
+    {
+      modules: (deps) => ({ '@/lib/resource': { ...deps['@/lib/resource'], useResource: () => snapshot } }),
+    },
+  );
+  button(fx.render(), '查看全站私信').props.onClick();
+  find(fx.render(), (node) => node.type?.name === 'AdminPager').props.onPageChange(2);
+  snapshot.isPrevious = true;
+  snapshot.isLoading = true;
+  assert.equal(byType(fx.render(), 'DataTable').props.paging, true);
+  snapshot.isLoading = false;
+  snapshot.error = new fx.errors.ApiError('http', { status: 503 });
+  const tree = fx.render();
+  assert.ok(find(tree, (node) => node.props?.children === '全站私信：第 1 页'));
+  assert.equal(byType(tree, 'DataTable').props.error, '私信记录第 2 页加载失败');
+  assert.equal(byType(tree, 'DataTable').props.paging, false);
+  fx.hooks.dispose();
+});
+
+test('a retained purchase cannot be refunded during a page turn or after its failure', () => {
+  const row = { id: 12, status: 'completed' };
+  const snapshot = { data: { rows: [row], next: 12 }, isPrevious: false, isLoading: false };
+  const fx = fixture(
+    'catalogTools/PurchasesPane',
+    {},
+    {},
+    {
+      modules: (deps) => ({
+        '@/lib/resource': { ...deps['@/lib/resource'], useResource: () => snapshot },
+        './useCatalogMutation': { useCatalogMutation: () => ({ busy: false, uncertain: false }) },
+      }),
+    },
+  );
+  const refund = () => button(actionCell(fx.render(), row), '退款').props;
+  assert.equal(refund().disabled, false);
+  find(fx.render(), (node) => node.type?.name === 'AdminPager').props.onPageChange(2);
+  snapshot.isPrevious = true;
+  snapshot.isLoading = true;
+  assert.equal(refund().disabled, true);
+  snapshot.isLoading = false;
+  snapshot.error = new fx.errors.ApiError('http', { status: 503 });
+  assert.equal(refund().disabled, true);
+  assert.equal(byType(fx.render(), 'DataTable').props.error, '消费记录第 2 页加载失败');
+  fx.hooks.dispose();
+});
+
+test('badge description delete shows progress on just that row, without spinning the save action', async () => {
+  const wait = deferred();
+  const rows = [{ badge_name: '一' }, { badge_name: '二' }];
+  const fx = fixture(
+    'catalogTools/BadgeDictionaryPane',
+    {},
+    { 'admin-badge-dictionary': { dicts: rows, names: [] } },
+    {
+      modules: (deps) => {
+        const catalog = { deleteBadgeDescription: () => wait.promise };
+        return {
+          '@/lib/api/adminCatalogTools': catalog,
+          '@/lib/resources': { ...deps['@/lib/resources'], badgeDictionary: { expire() {} } },
+          './useCatalogMutation': load('components/admin/catalogTools/useCatalogMutation.ts', {
+            ...deps,
+            '@/lib/api/adminCatalogTools': catalog,
+            '@/lib/api/errors': load('lib/api/errors.ts'),
+          }),
+        };
+      },
+    },
+  );
+  const remove = (index) => button(actionCell(fx.render(), rows[index]), '删除').props;
+  remove(0).onClick();
+  assert.equal(remove(0).loading, true);
+  assert.equal(remove(1).loading, false);
+  assert.equal(remove(1).disabled, true);
+  assert.equal(button(fx.render(), '保存简介').props.loading, false);
+  wait.resolve({});
+  await settle();
+  assert.equal(remove(0).loading, false);
+  assert.equal(remove(1).disabled, false);
+  fx.hooks.dispose();
+});
+
+test('maintenance load failure replaces the switch skeleton without affecting the translation row', () => {
+  const fx = fixture(
+    'OtherTab',
+    {},
+    {},
+    {
+      expand: ['RowSkeleton'],
+      modules: (deps) => ({
+        '@/lib/resource': {
+          ...deps['@/lib/resource'],
+          useResource: ({ name }) =>
+            name === 'admin-site-status' ? { error: new Error('失败') } : { data: { translate_enabled: true } },
+        },
+      }),
+    },
+  );
+  const settings = find(fx.render(), (node) => node.props?.['aria-label'] === '站点开关');
+  assert.equal(byType(settings, 'ErrorRetry').props.title, '站点状态加载失败');
+  assert.equal(byType(settings, 'ToggleSwitch').props.checked, true);
+  const maintenance = byType(settings, 'Card');
+  assert.ok(!byType(maintenance, 'Skeleton'));
+  fx.hooks.dispose();
 });
 
 test('report locks survive filtering a pending row out and back in, while other rows remain independent', async () => {

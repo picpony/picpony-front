@@ -175,7 +175,7 @@ function LateEarnedBadge({ token, name }: { token: string; name: string }) {
  */
 function CardState({ swap, children }: { swap: boolean; children: React.ReactNode }) {
   const [play] = useState(swap);
-  return <div className={play ? 'animate-page-transition' : undefined}>{children}</div>;
+  return <div className={play ? 'animate-fade-in' : undefined}>{children}</div>;
 }
 
 /**

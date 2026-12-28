@@ -25,15 +25,14 @@ import { cn, getAssetUrl } from '@/lib/utils';
 /**
  * One row's grid: the avatar down the leading column; the title line and the teaser beside it,
  * with the cover in the trailing column beside those two; and the byline — author and date,
- * counts at the trailing edge — spanning the text *and* cover columns under them all. So the
- * counts land on the row's own trailing padding on every row, cover or not; they used to end
- * wherever the cover left the text column, jogging 72px down the list and wrapping onto a line of
- * their own on a phone (R6-021).
+ * counts at the trailing edge — spanning both columns. Reserve enough space for the author
+ * and date before fitting the counts, which can wrap as a group on a narrow row.
  *
  * The teaser holds the cover's height with the title (24 + 2 + 30 = 56), so a row is the same
- * height with a cover or without one, and the skeleton below is exactly this geometry.
+ * height with a cover or without one, including when the cover is still decoding.
  */
-const ROW_GRID = 'grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5 p-3 sm:gap-x-4 sm:p-4';
+const ROW_GRID =
+  'grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-4 gap-y-0.5 p-4 compact:gap-x-3 compact:p-3';
 const TEASER_HEIGHT = 'min-h-[30px]';
 
 interface ForumPostListProps {
@@ -105,7 +104,7 @@ function ForumRow({ post, token, now }: { post: ForumPost; token: string | null;
         /* A grouped list row: one cut block of rows with seams, the state layer for hover and
            press. The ring is inset: the group clips an outset one at its seams (R11-006). No
            entrance of its own — the tab strip already carries the arrival. */
-        'm3-row block bg-surface-container-low state-layer transition-ui',
+        'm3-row bg-surface-container-low state-layer transition-ui',
         'focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset',
         ROW_GRID,
       )}
@@ -113,19 +112,19 @@ function ForumRow({ post, token, now }: { post: ForumPost; token: string | null;
       <span className="row-span-3 self-start">
         <Avatar src={post.avatar} name={post.username} size={40} />
       </span>
-      <span className="col-start-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 sm:flex-nowrap">
+      <span className="col-start-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
         {(post.is_pinned || post.category !== 'discussion') && (
           <span
             className={cn(
               'flex shrink-0 items-center gap-1.5',
-              post.is_pinned && post.category !== 'discussion' && 'max-sm:basis-full',
+              post.is_pinned && post.category !== 'discussion' && 'compact:basis-full',
             )}
           >
             {post.is_pinned && <PinnedBadge />}
             {post.category !== 'discussion' && <CategoryBadge category={post.category} />}
           </span>
         )}
-        <span className="min-w-0 flex-1 truncate text-title-m text-on-surface">{post.title}</span>
+        <span className="min-w-0 flex-1 basis-20 truncate text-title-m text-on-surface">{post.title}</span>
       </span>
       {post.cover_image && (
         /* The slot carries the corner as well as the image: the loading plate underneath is a
@@ -149,8 +148,8 @@ function ForumRow({ post, token, now }: { post: ForumPost; token: string | null;
       <span className={cn('col-start-2 block min-w-0', TEASER_HEIGHT)}>
         <span className="line-clamp-1 text-body-m text-on-surface-variant">{teaser}</span>
       </span>
-      <span className="col-span-2 col-start-2 mt-1 flex min-w-0 items-center gap-3 text-body-s text-on-surface-variant">
-        <span className="flex min-w-0 flex-1 items-center gap-1">
+      <span className="col-span-2 col-start-2 mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-body-s text-on-surface-variant">
+        <span className="flex min-w-0 flex-1 basis-36 items-center gap-1">
           <span className="min-w-0 truncate">{post.username}</span>
           <span aria-hidden="true" className="shrink-0">
             ·
@@ -159,7 +158,7 @@ function ForumRow({ post, token, now }: { post: ForumPost; token: string | null;
             {now === null ? formatDate(post.created_at) : formatCompactDate(post.created_at, now)}
           </time>
         </span>
-        <span className="ms-auto flex shrink-0 items-center gap-3 tabular-nums">
+        <span className="ms-auto flex max-w-full flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
           <span className="flex items-center gap-1">
             <MdVisibility size={ICON.dense} aria-hidden="true" />
             <span className="sr-only">浏览量</span>
@@ -204,7 +203,10 @@ export default function ForumPostList({
     <div data-pagination-anchor className={className} aria-busy={busy || undefined}>
       {/* The rows are siblings, and must stay so: the grouped list's outer corners find the
           first and last row among their siblings, and the tab lean takes each row as a block. */}
-      <div className={cn('mb-8 transition-opacity spring-default-effects', busy ? 'paging-dim' : 'opacity-100')}>
+      <div
+        inert={busy || undefined}
+        className={cn('transition-opacity spring-default-effects', busy ? 'paging-dim' : 'opacity-100')}
+      >
         {posts.map((post) => (
           <MemoRow key={post.id} post={post} token={token} now={now} />
         ))}
@@ -216,7 +218,6 @@ export default function ForumPostList({
           onPageChange={onPageChange}
           onPrefetchPage={onPrefetchPage}
           disabled={busy}
-          className="mt-8"
         />
       )}
     </div>

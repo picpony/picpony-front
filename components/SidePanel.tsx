@@ -42,10 +42,8 @@ interface SidePanelProps {
  *   two flush with the screen edge.
  * - **Motion.** The bottom sheet's Compose pair: it arrives on **DefaultSpatial** (its
  *   overshoot past the right edge lands on `edge-skirt-r`) and leaves on **FastEffects**;
- *   the scrim fades on DefaultEffects. The travel is the whole
- *   statement of which edge it belongs to, so even the reduced tier keeps it, exactly
- *   as the bottom sheet keeps its rise. GSAP owns the transform for the whole lifetime,
- *   as the sheet's does.
+ *   the scrim fades on DefaultEffects. Reduced keeps a fade and 8dp of directional travel,
+ *   just like the bottom sheet. GSAP owns both properties through reversals.
  * - **Container.** `surface-container-low` at elevation 1 — the side sheet sits on the
  *   same row of the spec's scale as the modal bottom sheet, a quieter surface than the
  *   dialog's `high` at 3.
@@ -150,7 +148,7 @@ export default function SidePanel({
           tabIndex={-1}
           style={keyboardInset > 0 ? { height: '100%' } : undefined}
           className={cn(
-            'relative ml-auto flex h-dvh w-full max-w-md flex-col overflow-hidden focus-visible:outline-hidden',
+            'overlay-column @container/page relative ml-auto flex h-dvh w-full max-w-md flex-col overflow-hidden focus-visible:outline-hidden',
             'bg-surface-container-low text-on-surface rounded-l-2xl edge-skirt-r forced-boundary',
             className,
           )}

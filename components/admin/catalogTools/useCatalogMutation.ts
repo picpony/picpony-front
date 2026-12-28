@@ -36,7 +36,8 @@ export function useCatalogMutation(token: string) {
   const lifetime = useRef(0);
   const active = useRef(true);
   const lock = useRef(false);
-  const [busy, setBusy] = useState(false);
+  /* One write lock, with the triggering row recorded solely for its progress indicator. */
+  const [pending, setPending] = useState<{ row?: string | number } | null>(null);
   const [error, setError] = useState('');
   const [uncertain, setUncertain] = useState(false);
   useEffect(() => {
@@ -48,10 +49,15 @@ export function useCatalogMutation(token: string) {
       lock.current = false;
     };
   }, [token]);
-  async function run<T>(request: () => Promise<T>, success: (data: T) => void, committed?: (data: T) => void) {
+  async function run<T>(
+    request: () => Promise<T>,
+    success: (data: T) => void,
+    committed?: (data: T) => void,
+    row?: string | number,
+  ) {
     if (lock.current || uncertain || !token || readToken() !== token) return;
     lock.current = true;
-    setBusy(true);
+    setPending({ row });
     setError('');
     const version = lifetime.current;
     const current = () => active.current && lifetime.current === version && readToken() === token;
@@ -71,11 +77,12 @@ export function useCatalogMutation(token: string) {
     );
     if (current()) {
       lock.current = false;
-      setBusy(false);
+      setPending(null);
     }
   }
   return {
-    busy,
+    busy: pending !== null,
+    busyRow: pending?.row,
     error,
     uncertain,
     origin,

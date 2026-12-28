@@ -824,12 +824,19 @@ def main():
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.goto(base + '/')
             page.wait_for_timeout(2500)
+            drawer = page.locator('#app-sidebar')
+            if motion == 'reduced':
+                pose = drawer.evaluate("""el => {
+                    const style = getComputedStyle(el);
+                    return [parseFloat(style.translate), Number(style.opacity), el.inert];
+                }""")
+                check(tier, 'closed drawer is just 8px away, transparent and inert', pose == [-8, 0, True], pose)
             items = capture(page, lambda: page.locator('header button').first.click(), 900)
             got = durations(items, lambda a: a['id'] == 'app-sidebar' or 'z-drawer-scrim' in a['cls'])
             check(
                 tier,
-                'phone drawer and scrim open on DefaultSpatial + DefaultEffects',
-                got == (sorted({de, ds}) if scale else []),
+                'phone drawer uses short effects travel under reduced, spatial travel under standard',
+                got == (sorted({de, ds}) if motion == 'standard' else [de] if scale else []),
                 got,
             )
             page.wait_for_timeout(500)

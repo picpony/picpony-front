@@ -25,7 +25,7 @@ export default function SiteFooter({ pathname }: { pathname: string }) {
       ref={bindPageEnd}
       data-footer-home={pathname === '/' ? '' : undefined}
       data-sidebar-clip=""
-      className="site-footer forced-boundary bg-surface-container px-5 pt-7 text-on-surface sm:px-9 sm:pt-8"
+      className="site-footer forced-boundary bg-surface-container pt-6 text-on-surface @[40rem]/page:pt-8"
     >
       <div className="mx-auto w-full max-w-7xl">
         {/* Align the mark with the first 32dp link row as soon as both fit. The source
@@ -35,10 +35,10 @@ export default function SiteFooter({ pathname }: { pathname: string }) {
             <PicPonyMark role="img" aria-label="PicPony" className="h-7 w-auto @[40rem]/page:h-8" />
           </div>
 
-          <div className="flex flex-col items-start gap-y-1 pointer-coarse:gap-y-2 @[40rem]/page:flex-row @[40rem]/page:items-center @[40rem]/page:gap-x-3">
+          <div className="flex flex-col items-start gap-y-1 pointer-coarse:gap-y-4 @[40rem]/page:flex-row @[40rem]/page:items-center @[40rem]/page:gap-x-3">
             <nav
               aria-label="站内导航"
-              className="-ml-2.5 flex flex-wrap items-center gap-x-1 gap-y-1 pointer-coarse:gap-y-2 @[20rem]/page:ml-0 @[40rem]/page:gap-x-2"
+              className="-ml-2.5 flex flex-wrap items-center gap-x-1 gap-y-1 pointer-coarse:gap-y-4 @[20rem]/page:ml-0 @[40rem]/page:gap-x-2"
             >
               {FOOTER_LINKS.map(({ href, label }) => {
                 const active = pathname === href;

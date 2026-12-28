@@ -204,6 +204,7 @@ export default function UploadsPane({ profile, id, own, ready, active, token }: 
       )}
       <div
         ref={setRows}
+        inert={read.isLoading || undefined}
         className={`transition-opacity spring-default-effects ${read.isLoading ? 'paging-dim' : 'opacity-100'}`}
       >
         {/* The pane already owns its entrance; the card still owns opening the image. */}
@@ -216,7 +217,6 @@ export default function UploadsPane({ profile, id, own, ready, active, token }: 
           onPageChange={turnPage}
           onPrefetchPage={(next) => userUploads.prefetch({ id, page: next, perPage: UPLOADS_PER_PAGE, token, fp })}
           disabled={read.isLoading}
-          className="mt-8"
         />
       )}
       <FailedTurnHold failed={failedTurn} rows={rows} failure={failureRef} />

@@ -218,7 +218,7 @@ def run(origin, avatar_url):
             expect(page.get_by_role('button', name='隐藏密码', exact=True)).to_have_count(1)
             ok('password-toggle')
 
-            # 17. combobox: nothing active until arrowed into; Enter submits text; Tab picks and moves on
+            # 17. Only draft completion opts into forward Tab; commands need explicit confirmation.
             combo_input = page.locator('#combo')
             combo_input.focus()
             page.keyboard.type('ap')
@@ -240,6 +240,16 @@ def run(origin, avatar_url):
             page.keyboard.press('Tab')
             assert log()[-1] == 'pick:apricot', log()
             expect(page.locator('#after-combo')).to_be_focused()
+            for key, draft in [("Shift+Tab", "ap"), ("Tab", "b")]:
+                combo_input.focus()
+                combo_input.fill("")
+                page.keyboard.type(draft)
+                page.keyboard.press("ArrowUp")
+                previous_log = log()
+                page.keyboard.press(key)
+                expect(combo_input).not_to_be_focused()
+                expect(combo_input).to_have_value(draft)
+                assert log() == previous_log, log()
             combo_input.focus()
             combo_input.fill('')
             page.keyboard.type('b')
@@ -335,6 +345,13 @@ def run(origin, avatar_url):
             assert log().count('undo') == 1, log()
             expect(page.locator(f'#{old}')).to_have_count(0)
             expect(undo).to_have_accessible_description('已删除')
+            # A previously raised page action must not open a dialog behind a viewer.
+            page.evaluate("window.fx.enterViewer()")
+            expect(undo).to_have_count(0)
+            expect(page.get_by_role('status').filter(has_text='已删除')).to_have_count(1)
+            page.evaluate("window.fx.exitViewer()")
+            expect(undo).to_have_accessible_description('已删除')
+            ok('toast-background-action-isolated-in-viewer')
             page.evaluate("window.tier='off'")
             ok('toast-action-and-repeat-during-exit')
 

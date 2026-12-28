@@ -585,7 +585,7 @@ ${duplicatePage.listKey}`
             />
             <IconButton
               size="sm"
-              variant="danger-text"
+              variant="danger-quiet"
               icon={<MdDeleteOutline />}
               aria-label={`删除标签 ${tag.en}`}
               loading={deleteMutation.pendingKeys.has(tag.id)}
@@ -768,6 +768,7 @@ ${duplicatePage.listKey}`
           rows={rows}
           listKey={listKey}
           rowKey={(tag) => tag.id}
+          paging={!duplicates && list.isPrevious && list.isLoading}
           expandedRow={renderEditor}
           loading={Boolean(token) && read.data === undefined && !read.error}
           {...(read.data === undefined ? tableError(duplicates ? '查重结果加载失败' : '词库加载失败', failure) : {})}

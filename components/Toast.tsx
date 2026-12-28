@@ -26,6 +26,22 @@ interface ToastMessage extends ToastNotice {
 /** At most this many on screen; a newer one sends the oldest away. */
 const MAX_VISIBLE = 3;
 
+// A lightbox makes its body siblings inert. Keep one portal host (and therefore one set of
+// live regions, action guards and dismissal clocks) and move it under the foremost viewer.
+// Its controls live inside the fullscreen element even before native fullscreen is requested.
+const viewerSlots = new Set<HTMLDivElement>();
+let placeStack: (() => void) | undefined;
+
+export function lightboxToastSlot(node: HTMLDivElement | null) {
+  if (!node) return;
+  viewerSlots.add(node);
+  placeStack?.();
+  return () => {
+    viewerSlots.delete(node);
+    placeStack?.();
+  };
+}
+
 /* The four severities keep the colours this app has always used — green, red,
    blue, amber — but from the scheme-independent `*-fill` tokens rather than
    Tailwind's palette, so a toast is the same colour in both themes and its white
@@ -71,11 +87,35 @@ const severityStyles: Record<ToastType, { bg: string; icon: React.ReactNode }> =
  */
 export function ToastContainer() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [inViewer, setInViewer] = useState(false);
   const mounted = useSyncExternalStore(
     () => () => {},
     () => true,
     () => false,
   );
+  const [host] = useState(() => {
+    if (typeof document === 'undefined') return null;
+    const node = document.createElement('div');
+    node.className = 'contents';
+    return node;
+  });
+  useLayoutEffect(() => {
+    if (!host) return;
+    // Only the empty home can be marked inert by the viewer, never the portable host.
+    const home = document.createElement('div');
+    document.body.append(home);
+    placeStack = () => {
+      const destination = [...viewerSlots].at(-1) ?? home;
+      if (host.parentNode !== destination) destination.append(host);
+      setInViewer(destination !== home);
+    };
+    placeStack();
+    return () => {
+      placeStack = undefined;
+      host.remove();
+      home.remove();
+    };
+  }, [host]);
 
   useEffect(() => {
     if (!mounted) return;
@@ -124,7 +164,7 @@ export function ToastContainer() {
     );
   }, []);
 
-  if (!mounted) return null;
+  if (!mounted || !host) return null;
 
   const region = (urgent: boolean) =>
     toasts
@@ -145,15 +185,15 @@ export function ToastContainer() {
         {region(true)}
       </div>
       <div
-        className="pointer-events-none fixed inset-x-4 z-toast mx-auto flex w-fit max-w-140 flex-col items-center"
-        style={{ top: 'calc(var(--app-chrome-bottom, 4rem) + 0.5rem)' }}
+        className="pointer-events-none fixed inset-x-4 z-toast mx-auto flex max-w-140 flex-col items-center"
+        style={{ top: 'var(--toast-top, calc(var(--app-chrome-bottom, 4rem) + 0.5rem))' }}
       >
         {toasts.map((toast) => (
-          <ToastItem key={toast.id} toast={toast} onExit={advanceExit} />
+          <ToastItem key={toast.id} toast={toast} inViewer={inViewer} onExit={advanceExit} />
         ))}
       </div>
     </>,
-    document.body,
+    host,
   );
 }
 
@@ -162,11 +202,23 @@ export function ToastContainer() {
  *  between two parts of one gesture, not a duration, so it is not a step on the scale. */
 const COLLAPSE_LAG_MS = HANDOFF_MS;
 
-function ToastItem({ toast, onExit }: { toast: ToastMessage; onExit: (toast: ToastMessage) => void }) {
+function ToastItem({
+  toast,
+  inViewer,
+  onExit,
+}: {
+  toast: ToastMessage;
+  inViewer: boolean;
+  onExit: (toast: ToastMessage) => void;
+}) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const acted = useRef<ToastMessage | null>(null);
   /** The action is hovered or focused: the reading time waits. */
   const [held, setHeld] = useState(false);
+  // Background actions can open a dialog behind fullscreen. Keep the report and its
+  // normal lifetime, but only offer actions that work within the viewer.
+  const action = inViewer && !toast.action?.viewerSafe ? undefined : toast.action;
+  if (!action && held) setHeld(false);
 
   /* A **layout** effect, because `enter` carries a backwards fill: created in a
      passive effect the browser paints the card at its CSS resting position first
@@ -273,35 +325,37 @@ function ToastItem({ toast, onExit }: { toast: ToastMessage; onExit: (toast: Toa
            dark chip or a light one depending on the theme. */
         className={cn(
           style.bg,
-          'text-on-fill mb-3 flex max-w-140 min-h-12 items-center gap-3 rounded-xs py-2 pl-4 shadow-e3 forced-boundary',
-          toast.action ? 'pr-2' : 'pr-4',
+          'text-on-fill mb-3 flex min-h-12 max-w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-xs py-2 pl-4 shadow-e3 forced-boundary',
+          action ? 'pr-2' : 'pr-4',
         )}
       >
-        <span className="shrink-0 [&>svg]:block" aria-hidden="true">
-          {style.icon}
+        <span className="flex min-w-0 flex-auto items-start gap-3" aria-hidden="true">
+          <span className="shrink-0 [&>svg]:block">{style.icon}</span>
+          <span className="text-body-m min-w-0 wrap-anywhere">{toast.message}</span>
         </span>
-        <span className="text-body-m min-w-0 flex-1 wrap-anywhere" aria-hidden="true">
-          {toast.message}
-        </span>
-        {toast.action && (
+        {action && (
           <Button
             size="xs"
             variant="on-fill"
             aria-describedby={`toast-${toast.id}`}
-            className="touch-size pointer-events-auto rounded-xs"
+            className="touch-size pointer-events-auto ms-auto rounded-xs"
             onPointerEnter={() => setHeld(true)}
             onPointerLeave={() => setHeld(false)}
             onFocus={() => setHeld(true)}
             onBlur={() => setHeld(false)}
-            onClick={() => {
+            onClick={(event) => {
               // Guard synchronous re-entry before React commits inert. The action may itself raise a repeat.
-              if (toast.leaving || acted.current === toast) return;
+              if (toast.leaving || acted.current === toast || (viewerSlots.size && !action.viewerSafe)) return;
               acted.current = toast;
+              // In the viewer, hand keyboard input back before the departing action becomes inert.
+              if (event.currentTarget === document.activeElement) {
+                event.currentTarget.closest<HTMLElement>('.yarl__container')?.focus({ preventScroll: true });
+              }
               onExit(toast);
-              toast.action?.onClick();
+              action.onClick();
             }}
           >
-            {toast.action.label}
+            {action.label}
           </Button>
         )}
       </div>

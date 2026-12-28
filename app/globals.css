@@ -13,6 +13,14 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* The page and its route snapshot share the same size container. A docked
+   drawer can leave a phone-sized column on a desktop viewport. */
+@custom-variant compact {
+  @container page (width < 32.5rem) {
+    @slot;
+  }
+}
+
 /* The density axis, at a call site. The touch floor (48dp, WCAG 2.5.5 AAA) answers a finger;
    a pointer's floor is WCAG 2.2 SC 2.5.8's 24px. Keyed on the pointer, never the viewport: a
    1024px tablet is a finger and a 600px desktop window is not. The touch-floor token below
@@ -72,9 +80,7 @@
      register, and clearColorAt's large-area chroma ceiling. Their dark fill is seven tones lower
      under the same register rule; see scripts/gen/palette.mjs for each art source.
 
-     All ten built-in on-primary pairs clear 4.5:1 in both schemes. The default's paired dark
-     ink is #65032a: 9.10:1 light / 7.48:1 dark.
-     Exact manual/saved custom themes retain their established derivation and are not migrated. */
+     All palettes, including exact user fills, resolve readable ink in both schemes. */
 
   --md-sys-color-primary: #fdcad3;
   --md-sys-color-on-primary: #65032a;
@@ -85,16 +91,11 @@
   --md-sys-color-primary-container: #ffd9df;
   --md-sys-color-on-primary-container: #3f0017;
 
-  /* — Primary as ink. Named themes solve this separately from their fill, targeting 4.6:1
-     against tone-90 light and tone-30 dark surfaces, with 4.5:1 asserted against the actual
-     page, highest container and selection container. It serves marks and emphasized text.
-     The ramp still measures its chroma floor at tone 61; pale fills do not get muddy ramps.
-     Custom themes keep their prior role values. Prose uses on-surface/variant; links use link. */
+  /* Primary as ink: target 4.6:1 on tone-90 light and tone-30 dark surfaces,
+     assert 4.5:1 on the page, highest and selected containers. Prose links use link. */
 
   --md-sys-color-primary-ink: #a93d5c;
-  /* Foreground drawn on a `primary-ink` mark (a checked checkbox tick). Unlike `on-primary`,
-     which stays fixed to the non-flipping `primary` fill, this token flips with `primary-ink` so
-     marks clear 4.5:1 in both schemes across every palette. */
+  /* Paired ink for a primary-ink mark, such as a checked checkbox. */
   --md-sys-color-on-primary-ink: #ffffff;
 
   /* — Links. Navigable text at the brand hue's own text tone (P40 light / P80 dark). It was a
@@ -336,10 +337,7 @@
   --md-sys-color-on-primary-variant: #7d1a3c;
   --md-sys-color-primary-container: #841f40;
   --md-sys-color-on-primary-container: #ffd9df;
-  /* Built-in primary-ink rises to remain readable on raised/selected dark surfaces. The
-     default's is #ffadbe, at its #fdaebe fill's own tone (the fill already reads); it clears
-     the selected container at 5.31:1. The exact-custom policy retains its old page-only ink
-     calculation. */
+  /* The dark ink clears raised and selected containers as well as the page. */
 
   --md-sys-color-primary-ink: #ffadbe;
   --md-sys-color-on-primary-ink: #65032a;
@@ -890,6 +888,9 @@ body {
 }
 
 @theme inline {
+  --spacing-section: var(--section-gap, 1.5rem);
+  --spacing-region: var(--region-gap, 2rem);
+
   /* — Colour utilities ——————————————————————————————————————————————— */
   --color-primary: var(--md-sys-color-primary);
   --color-on-primary: var(--md-sys-color-on-primary);
@@ -1247,7 +1248,6 @@ body {
   --motion-base-spring-pager: 424ms; /* ζ1 k400 */
   --motion-base-spring-progress: 1200ms; /* ζ1 k50 */
   --motion-base-spring-bell: 1333ms; /* ζ0.2 k500 */
-  --motion-base-spring-option-list: 284ms; /* ζ0.8 k800 */
   --motion-base-handoff: 69ms; /* half a fast-effects fade: a follower starts as its leader is ~90% there */
   /* @motion-generated:end */
 
@@ -1307,6 +1307,10 @@ body {
      entrance preference; the switch is read at the call sites. */
   --animate-page-transition: pageIn calc(var(--motion-base-spring-slow-effects) * var(--motion-scale-page))
     var(--ease-spring-effects) calc(var(--motion-base-handoff) * var(--motion-scale-page)) both;
+  --animate-overlay-swap: fadeIn calc(var(--motion-base-spring-default-effects) * var(--motion-scale-overlay))
+    var(--ease-spring-effects) both;
+  --animate-list-swap: fadeIn calc(var(--motion-base-spring-default-effects) * var(--motion-scale-list))
+    var(--ease-spring-effects) calc(var(--motion-base-handoff) * var(--motion-scale-list)) both;
   /* ── Micro-interactions, as named animations ────────────────────────────
    *
    * A control or mark *arriving in place* (a tick, a badge, a reaction) takes the fast spatial
@@ -1512,6 +1516,12 @@ html[data-motion='off'] {
 [data-motion-spring='overlay'] {
   --motion-spring-scale: var(--motion-scale-overlay);
 }
+[data-motion-spring='list'] {
+  --motion-spring-scale: var(--motion-scale-list);
+}
+[data-motion-spring='tabs'] {
+  --motion-spring-scale: var(--motion-scale-tabs);
+}
 
 /* --- Entrance animations -------------------------------------------------
  *
@@ -1555,11 +1565,12 @@ html[data-motion='custom'][data-motion-ambient='reduced'] [data-motion-category=
   --ease-spring-slow-spatial: var(--motion-shape-effects);
 }
 
-html[data-motion='custom'] [data-motion-spring='overlay'] {
+html[data-motion='custom'] :is([data-motion-spring='overlay'], [data-motion-spring='list']) {
   --motion-local-spatial: var(--motion-shape-spatial);
   --motion-local-spatial-fast: var(--motion-shape-spatial-fast);
 }
-html[data-motion='custom'][data-motion-overlay='reduced'] [data-motion-spring='overlay'] {
+html[data-motion='custom'][data-motion-overlay='reduced'] [data-motion-spring='overlay'],
+html[data-motion='custom'][data-motion-list='reduced'] [data-motion-spring='list'] {
   --motion-local-spatial: var(--motion-shape-effects);
   --motion-local-spatial-fast: var(--motion-shape-effects);
 }
@@ -2076,11 +2087,12 @@ html:is([data-motion='reduced'], [data-motion='custom'][data-motion-feedback='re
   clip-path: inset(calc(100% - var(--glyph-fill)) 0 0 0);
 }
 
-html:is([data-motion='standard'], [data-motion='custom'][data-motion-feedback='standard'])
+html:is([data-motion='standard'], [data-motion='custom'][data-motion-tabs='standard'])
   nav:not([data-chrome-hidden])
   .home-tab-glyph
   > svg {
-  transition: clip-path var(--duration-spring-default-spatial) var(--ease-spring-default-spatial);
+  transition: clip-path calc(var(--motion-base-spring-default-spatial) * var(--motion-scale-tabs))
+    var(--motion-shape-spatial);
 }
 
 /* The search glyph's lens glint — the same idea as the sweep above, on a click instead of a wait:
@@ -2163,7 +2175,7 @@ html[data-motion='off'] {
      escaped selectors.
      All four named utilities are listed, in use or not, so they behave identically. */
   & .transition-ui,
-  & .transition-icon-button,
+  & .transition-button,
   & [class*='transition-['],
   & [class*='[transition:'],
   & .transition-transform,
@@ -2211,7 +2223,7 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-feedback='off'])
 }
 
 html:is([data-motion='off'], [data-motion='custom'][data-motion-feedback='off'])
-  .state-layer:not(:disabled):not([aria-disabled='true']):active::before {
+  :is(.state-layer, .yarl__button):not(:disabled):not([aria-disabled='true']):active::before {
   opacity: var(--md-sys-state-pressed-opacity);
 }
 
@@ -2668,8 +2680,7 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-feedback='off'])
   --yarl__color_button: var(--md-sys-color-on-media);
   --yarl__color_button_active: var(--md-sys-color-on-media);
   --yarl__color_button_disabled: rgb(var(--md-sys-color-on-media-rgb) / 38%);
-  /* M3 icon controls use 24dp glyphs; the toolbar supplies their shared media plate.
-     Navigation arrows read directly against the media stage. */
+  /* Buttons over imagery always need a media plate, shared or individual. */
   --yarl__icon_size: 24px;
   --yarl__button_padding: 8px;
   --yarl__button_margin: 4px;
@@ -2712,8 +2723,12 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-feedback='off'])
     color var(--duration-spring-fast-effects) var(--ease-spring-effects);
 }
 
-/* Navigation arrows already have an absolute anchor; toolbar controls need a local
-   containing block for the shared state layer. See docs/design/colour.md#focus. */
+/* Wide photographs can extend under both arrows. Do not change their absolute anchors. */
+.pic-lightbox :is(.yarl__navigation_prev, .yarl__navigation_next) {
+  background-color: var(--md-sys-color-media-plate);
+}
+
+/* Toolbar buttons need a local containing block for their state layer. */
 .yarl__button:not(.yarl__navigation_prev, .yarl__navigation_next) {
   position: relative;
 }
@@ -2925,6 +2940,14 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
   padding-block: var(--page-gutter) var(--page-gap);
 }
 
+.page-column > div,
+.overlay-column > div {
+  @variant compact {
+    --section-gap: 1rem;
+    --region-gap: 1.5rem;
+  }
+}
+
 @utility min-h-status-page {
   min-height: calc(var(--page-state-space, 100dvh) * 0.5);
 }
@@ -2944,6 +2967,7 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-image='off']) .p
   --footer-home-air: 0.25rem;
   width: calc(100% + 2 * var(--page-gutter));
   margin-inline: calc(-1 * var(--page-gutter));
+  padding-inline: var(--page-gutter);
   padding-bottom: calc(var(--footer-pb) + env(safe-area-inset-bottom));
 }
 
@@ -3464,14 +3488,14 @@ a.image-hero-card-link:focus-visible::after {
 }
 
 /* Pin the arrows to the trailing edge of the info header, outside the moving step content.
- * The Stage reserves the same two 40dp buttons, their 8dp gap and 16dp of clearance. */
+ * Only a sequence has arrows. Reserve their footprint on the matching Stage too. */
 @container image-detail-chrome (min-width: 56rem) {
   html[data-detail-layout='split'] .image-detail-step {
     right: var(--image-detail-split-gutter);
   }
 
   html[data-detail-layout='split'] .image-detail-step + .image-detail-clip,
-  html[data-detail-layout='split'] [data-image-hero-stage] .image-detail-clip {
+  html[data-detail-layout='split'] [data-image-hero-stage-steps] .image-detail-clip {
     --image-detail-step-space: 6.5rem;
   }
 
@@ -4206,7 +4230,7 @@ a.image-hero-card-link:focus-visible::after {
   will-change: opacity;
 }
 
-/* Suppress component CSS transitions (notably `transition-icon-button`'s opacity rule on
+/* Suppress component CSS transitions (notably `transition-button`'s opacity rule on
    `DetailBack`) while pull-to-dismiss drives transform/opacity directly at pointer frequency,
    preventing per-frame `transitioncancel`/`transitionrun`/`transitionstart` churn and lag. */
 [data-image-hero-pulling] .os-detail-slot,
@@ -4817,6 +4841,33 @@ html:is(
   }
 }
 
+/* A tap requests a surface, not a full-width flight. Direct swipes still
+   own their inline transform and follow the finger. */
+@media (width < 48rem) {
+  /* Resting closed poses differ by tier. Changing a preference must not
+     sweep the invisible drawer across the page or expose it on hydration. */
+  .app-sidebar:not([data-drawer-present]) {
+    visibility: hidden;
+    transition: none;
+  }
+
+  html:is([data-motion='reduced'], [data-motion='custom'][data-motion-overlay='reduced']) .app-sidebar {
+    &[data-drawer-present] {
+      transition-property: translate, opacity;
+      transition-timing-function: var(--ease-spring-effects);
+      transition-duration: calc(var(--motion-base-spring-default-effects) * var(--motion-scale-overlay));
+    }
+
+    &:not([role='dialog']) {
+      translate: calc(-1 * var(--motion-travel-small)) 0;
+      opacity: 0;
+      &[data-drawer-present] {
+        transition-duration: calc(var(--motion-base-spring-fast-effects) * var(--motion-scale-overlay));
+      }
+    }
+  }
+}
+
 /* Desktop navigation: bounds, insets and section corners share the drawer's overlay layout clock.
  * Labels use effects springs, so rapid mode changes reverse from the painted pose.
  * See docs/design/layout.md#navigation-geometry. */
@@ -5053,7 +5104,7 @@ html:is(
      v4 compiles its translate/scale/rotate utilities to those standalone CSS properties, NOT
      to transform — a list naming only the shorthand silently animates none of them (that is
      what broke the sidebar's slide and every hover-lift). */
-  /* **Ink on FastEffects, travel on FastSpatial** — the same pair `transition-icon-button`,
+  /* **Ink on FastEffects, travel on FastSpatial** — the same pair `transition-button`,
      `Button`, `Chip`, `Tabs` and `Menu` run. It was 200ms on `standard`, so a sidebar row, a
      page number or a link changed colour and drew its focus ring at nearly twice the time of the
      tab, chip or button beside it. The hover itself is the state layer's (150ms), as everywhere.
@@ -5080,12 +5131,9 @@ html:is(
     var(--duration-spring-fast-spatial), var(--duration-spring-fast-effects), var(--duration-spring-fast-effects);
 }
 
-/* Icon-button selection changes both material and shape. Effects stop without overshoot; the
-   dismiss rotation uses FastSpatial. **The corner — selected and pressed — is on DefaultEffects**,
-   as `IconButton.kt`'s `shapeForInteraction` does ("DefaultEffects is intentional here to prevent
-   any bounce in this component"): a shape morph never overshoots. Keeping the clocks with their
-   properties prevents a colour fade from inheriting spatial easing. */
-@utility transition-icon-button {
+/* Text and icon buttons share one material and silhouette clock. A corner
+   never overshoots; only a glyph’s rotation is spatial. */
+@utility transition-button {
   transition:
     background-color var(--duration-spring-fast-effects) var(--ease-spring-effects),
     box-shadow var(--duration-spring-fast-effects) var(--ease-spring-effects),
@@ -5408,11 +5456,6 @@ a[href] [data-tooltip-anchor] {
  */
 .m3-row {
   border-radius: var(--radius-xs);
-}
-
-/* First row of a run: nothing of the same kind before it. */
-:not(.m3-row) + .m3-row,
-.m3-row:first-child {
   border-start-start-radius: var(--radius-lg);
   border-start-end-radius: var(--radius-lg);
 }
@@ -5440,19 +5483,8 @@ a[href] [data-tooltip-anchor] {
   }
 }
 
-.m3-row + .m3-row {
-  margin-top: 2px;
-}
-
-/* A row on its way out of a run (`PresenceList` pins it out of the flow and takes it out of the
-   run, marking it `data-presence-row`) is invisible to the run's own shape: the row after it keeps
-   the seam and the cut corners it will have once the leaver is gone. Without this the row after a
-   deleted one rounded its top as if it opened a new run for the length of the fade, then snapped
-   back and dropped 2px when the leaver was removed. Up to three leavers in a row — a burst of
-   deletes faster than one fade. */
-.m3-row + [data-presence-row] + .m3-row,
-.m3-row + [data-presence-row] + [data-presence-row] + .m3-row,
-.m3-row + [data-presence-row] + [data-presence-row] + [data-presence-row] + .m3-row {
+/* Leaving rows no longer have .m3-row and must not break the run. */
+.m3-row ~ .m3-row {
   margin-top: 2px;
   border-start-start-radius: var(--radius-xs);
   border-start-end-radius: var(--radius-xs);
@@ -5473,7 +5505,7 @@ a[href] [data-tooltip-anchor] {
    row is given the run's opening shape (and no seam above it) here. The width is the
    table's own `@2xl` container step. */
 @container table (width < 42rem) {
-  [data-table-header] + .m3-row {
+  [data-table-header] ~ .m3-row:not(.m3-row:not([data-table-header]) ~ .m3-row) {
     margin-top: 0;
     border-start-start-radius: var(--radius-lg);
     border-start-end-radius: var(--radius-lg);
@@ -5481,7 +5513,7 @@ a[href] [data-tooltip-anchor] {
 }
 
 @supports not (grid-template-columns: subgrid) {
-  [data-table-header] + .m3-row {
+  [data-table-header] ~ .m3-row:not(.m3-row:not([data-table-header]) ~ .m3-row) {
     margin-top: 0;
     border-start-start-radius: var(--radius-lg);
     border-start-end-radius: var(--radius-lg);
@@ -5902,8 +5934,7 @@ html:is([data-motion='reduced'], [data-motion='custom'][data-motion-feedback='re
 
 .m3-field[data-labelled][data-invalid] > label,
 .m3-field[data-labelled]:not([data-choice]):focus-within > label,
-.m3-field[data-choice] > button:is(:focus-visible, [aria-expanded='true']) ~ label,
-.m3-field[data-choice] > button[aria-expanded='true'] > svg {
+.m3-field[data-choice] > button:is(:focus-visible, [aria-expanded='true']) ~ label {
   color: var(--field-accent);
 }
 
@@ -5913,33 +5944,23 @@ html:is([data-motion='reduced'], [data-motion='custom'][data-motion-feedback='re
   opacity: 1;
 }
 
+/* A focused or open choice already has an accented caption and chevron.
+   A second layer beneath them (or beneath an error) washes out the small label. */
+.m3-field[data-choice] > button:is(:focus-visible, [aria-expanded='true'])::before,
+.m3-field[data-choice][data-invalid] > button::before {
+  opacity: 0;
+}
+
 @media (hover: hover) and (pointer: fine) {
-  /* The choice button already owns its state layer and ripple. */
-  .m3-field:not([data-choice], [data-disabled]):hover:not(:focus-within) > fieldset::before {
+  .m3-field:not([data-choice], [data-disabled], [data-invalid]):hover:not(:focus-within) > fieldset::before {
     opacity: var(--md-sys-state-hover-opacity);
   }
 }
 
-/* The chevron and the adjoining corners settle with the panel. */
-@utility menu-enter {
-  --motion-local-spatial: var(--ease-spring-default-spatial);
-  transition-duration: calc(var(--motion-base-spring-option-list) * var(--motion-scale-overlay));
-  transition-timing-function: var(--motion-local-spatial);
-}
-
-@utility menu-exit {
-  transition-duration: calc(var(--motion-base-spring-default-effects) * var(--motion-scale-overlay));
-  transition-timing-function: var(--ease-spring-effects);
-}
-
-/* Opening a list presses the trigger. Only keyboard navigation needs a
-   ring on the trigger; the separate surface carries the menu elevation. */
-button[role='combobox'][aria-expanded='true'].state-layer::before {
-  opacity: var(--md-sys-state-pressed-opacity);
-}
-
-button[role='combobox'][aria-expanded='true'] > svg {
-  color: var(--md-sys-color-primary-ink);
+/* Expansion is not a sustained press. The caption and chevron show the
+   active field; hover, focus and the press wave keep their own lifetimes. */
+button[role='combobox']:is(:focus-visible, [aria-expanded='true']) > [data-list-chevron] {
+  color: var(--field-accent, var(--md-sys-color-primary-ink));
 }
 
 /* ---------------------------------------------------------------------------
@@ -6052,58 +6073,79 @@ button[role='combobox'][data-shape] {
     opacity var(--duration-spring-fast-effects) var(--ease-spring-effects);
 }
 
-/* The list moves as two full-size layers. Only the paint is cut at the
-   seam; a separate, stationary feather fades the shadow before it reaches
-   the field. Never compress the shadow blur or the free end’s radius. */
-[data-list-feather],
-[data-list-shadow],
+.m3-option-list {
+  --list-fill: var(--md-sys-color-surface-container);
+  --list-bleed: 1.5rem;
+  --list-outset: calc(-1 * var(--list-bleed));
+}
+
 [data-list-paint],
 [data-list-surface] {
-  border-radius: inherit;
-}
-
-[data-list-feather] {
-  inset: -1.5rem;
-  opacity: 0.75;
-}
-
-[data-list-shadow] {
-  inset: 1.5rem;
-}
-
-/* Reflect the elevation ink, not the travelling layer: the soft edge
-   falls outwards in either direction and never draws a line at the seam. */
-[data-list-shadow]::before {
-  content: '';
-  position: absolute;
   inset: 0;
   border-radius: inherit;
+}
+
+[data-list-surface] {
+  background-color: var(--list-fill);
+}
+
+/* One silhouette, split at the seam. The field end stays put while the
+   list end rides the spring. Extend both casts past the seam, then clip
+   them to opposite sides so the blur never doubles or crosses the field. */
+[data-list-position]::after,
+[data-list-surface]::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset-inline: 0;
   box-shadow: var(--md-sys-elevation-2);
+  opacity: 0.76;
 }
 
-[data-list-position='above'] [data-list-shadow]::before {
-  transform: scaleY(-1);
-  border-radius: var(--radius-xs) var(--radius-xs) var(--list-cap-radius, var(--radius-md))
-    var(--list-cap-radius, var(--radius-md));
+[data-list-position]::after {
+  --list-start-radius: var(--list-cap-radius, var(--radius-sm));
+  --list-end-radius: var(--list-start-radius);
+  height: calc(var(--list-trigger-height) + var(--list-bleed));
 }
 
-[data-list-position='below'] > [data-list-feather] {
-  mask-image: linear-gradient(to bottom, transparent 1.5rem, black 2.75rem);
+[data-list-paired]::after {
+  --list-end-radius: var(--radius-xs);
 }
 
-[data-list-position='above'] > [data-list-feather] {
-  mask-image: linear-gradient(to top, transparent 1.5rem, black 2.75rem);
+[data-list-position='below']::after {
+  top: calc(-1 * var(--list-trigger-height));
+  border-radius: var(--list-start-radius) var(--list-end-radius) 0 0;
+  clip-path: inset(var(--list-outset) var(--list-outset) var(--list-bleed));
+}
+
+[data-list-position='above']::after {
+  bottom: calc(-1 * var(--list-trigger-height));
+  border-radius: 0 0 var(--list-end-radius) var(--list-start-radius);
+  clip-path: inset(var(--list-bleed) var(--list-outset) var(--list-outset));
 }
 
 [data-list-position='below'] > [data-list-paint] {
-  clip-path: inset(0 0 -1rem round var(--radius-xs) var(--radius-xs) 0 0);
+  clip-path: inset(0 var(--list-outset) var(--list-outset));
 }
 
 [data-list-position='above'] > [data-list-paint] {
-  clip-path: inset(-1rem 0 0 round 0 0 var(--radius-xs) var(--radius-xs));
+  clip-path: inset(var(--list-outset) var(--list-outset) 0);
 }
 
-/* Extend the moving fill under the fixed seam through the spring crest. */
+[data-list-surface]::after {
+  inset-block: 0;
+  border-radius: inherit;
+}
+
+[data-list-position='below'] [data-list-surface]::after {
+  top: var(--list-outset);
+}
+
+[data-list-position='above'] [data-list-surface]::after {
+  bottom: var(--list-outset);
+}
+
+/* Cover the 8dp crest without stretching the text or reducing the radius. */
 [data-list-position] [data-list-surface]::before {
   content: '';
   position: absolute;
@@ -6120,6 +6162,27 @@ button[role='combobox'][data-shape] {
   bottom: -0.5rem;
 }
 
+/* Back the trigger’s two corner cut-outs without covering the focus ring. */
+[data-list-position]::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset-inline: 0;
+  bottom: 100%;
+  height: var(--radius-xs);
+  background-color: var(--list-fill);
+  --joint-arc: transparent var(--radius-xs), black var(--radius-xs);
+  mask:
+    radial-gradient(circle at top right, var(--joint-arc)) left / var(--radius-xs) 100% no-repeat,
+    radial-gradient(circle at top left, var(--joint-arc)) right / var(--radius-xs) 100% no-repeat;
+}
+
+[data-list-position='above']::before {
+  top: 100%;
+  bottom: auto;
+  transform: scaleY(-1);
+}
+
 [data-list-cap='compact'] {
   --list-cap-radius: var(--radius-xl);
 }
@@ -6130,6 +6193,21 @@ button[role='combobox'][data-shape] {
 
 [data-list-cap] {
   --list-outer-inset: calc(var(--list-cap-radius) - var(--list-padding, 0.5rem));
+}
+
+/* The track starts inside the frame. Stop at the tangent of the exposed
+   capsule end; the straight edge beside the trigger keeps its usual gap. */
+[data-list-cap][data-list-position='below'] .os-slot-popover > .os-scrollbar-vertical {
+  padding-bottom: var(--list-outer-inset);
+}
+
+[data-list-cap][data-list-position='above'] .os-slot-popover > .os-scrollbar-vertical {
+  padding-top: var(--list-outer-inset);
+}
+
+/* A one-row list still needs travel even when its track is shorter than 28dp. */
+[data-list-cap] .os-scrollbar-vertical .os-scrollbar-handle {
+  min-height: min(var(--os-handle-min-size), 75%);
 }
 
 /* Only the free end of the terminal option follows the panel cap. */
@@ -6149,38 +6227,46 @@ button[role='combobox'][data-shape] {
   border-start-end-radius: var(--list-outer-inset, var(--radius-sm));
 }
 
-/* The moving window passes over the trigger. Only its counter-translated
-   contents can take input, so a second press can always reverse the list. */
-[data-list-position] > [data-list-window] {
+/* The moving clip passes over the anchor. Its fixed parent stops the ink and
+   pointer targets at the seam, with room on the free side for the spring crest. */
+[data-list-position] > [data-list-frame] {
   pointer-events: none;
 }
 
-[data-list-position] > [data-list-window] > .os-slot-popover {
+[data-list-position] > [data-list-frame] > [data-list-window] > .os-slot-popover {
   pointer-events: auto;
 }
 
-/* Slide a fixed clip and counter-translate the rows on the same spring.
-   The near edge has room for the crest; side clearance includes the thumb. */
-[data-list-position='below'] > [data-list-window] {
-  clip-path: inset(-1rem -0.5rem 0);
-}
-
-[data-list-position='above'] > [data-list-window] {
+[data-list-position='below'] > [data-list-frame],
+[data-list-position='above'] > [data-list-frame] > [data-list-window] {
   clip-path: inset(0 -0.5rem -1rem);
 }
 
+[data-list-position='above'] > [data-list-frame],
+[data-list-position='below'] > [data-list-frame] > [data-list-window] {
+  clip-path: inset(-1rem -0.5rem 0);
+}
+
 button[role='combobox'][data-list-side='below'],
-.m3-field[data-list-side='below'] > :is(fieldset, button),
-[data-list-position='above'] {
+.m3-field[data-list-side='below'] > :is(fieldset, button) {
   border-bottom-left-radius: var(--radius-xs);
   border-bottom-right-radius: var(--radius-xs);
 }
 
 button[role='combobox'][data-list-side='above'],
-.m3-field[data-list-side='above'] > :is(fieldset, button),
-[data-list-position='below'] {
+.m3-field[data-list-side='above'] > :is(fieldset, button) {
   border-top-left-radius: var(--radius-xs);
   border-top-right-radius: var(--radius-xs);
+}
+
+[data-list-position='above'] {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+[data-list-position='below'] {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
 }
 
 /* An anchored control keeps the indicator inside throughout focus, opening,
@@ -6246,9 +6332,9 @@ button[role='combobox'][data-shape]:focus-visible {
 /* A clipped label is a scroll cue, not a standalone delete action.
    Never place the fade over a fully visible neighbouring chip. */
 .m3-filter-chips > [data-cut-start]:not(:focus-within) {
-  /* The last 32dp contain only the hidden remove action. Fade away the
-     container too, rather than leaving an empty rounded rectangle. */
-  mask-image: linear-gradient(to left, transparent 2rem, black 4rem);
+  /* The hidden remove button grows to the full touch target on coarse pointers. */
+  --chip-cut: max(2rem, var(--touch-floor));
+  mask-image: linear-gradient(to left, transparent var(--chip-cut), black calc(var(--chip-cut) + 2rem));
 }
 
 .m3-filter-chips > [data-cut-end]:not(:focus-within) {
@@ -6660,6 +6746,16 @@ button[role='combobox'][data-shape]:focus-visible {
   --ripple-color: var(--md-sys-color-on-media);
 }
 
+/* Semantic fills keep white text in both themes. Darken the plate on
+   interaction; a white layer pushes the text below 4.5:1. */
+.state-layer.text-on-fill {
+  --ripple-color: var(--md-sys-color-scrim);
+}
+
+.state-layer.text-on-fill::before {
+  background-color: var(--ripple-color);
+}
+
 /* M3 state layer: a tinted overlay at a fixed alpha, painted from the element's own
    text colour — replacing hand-picked hover tints that had to be written twice (light +
    dark) per call site. */
@@ -6819,9 +6915,9 @@ button[role='combobox'][data-shape]:focus-visible {
 }
 
 /* The bar's travel is 16px, and the reduced tier's is 8px, as every travel there is. */
-html:is([data-motion='reduced'], [data-motion='custom'][data-motion-feedback='reduced'])
+html:is([data-motion='reduced'], [data-motion='custom'][data-motion-list='reduced'])
   [data-selection-travel][data-hidden] {
-  translate: 0 0.5rem;
+  translate: 0 var(--motion-travel-small);
 }
 
 /* The room the back affordance needs above a grid column (80rem, the favourites' folder pages):
@@ -7143,7 +7239,7 @@ html[data-palette='christmas']:not([data-festive='off']) .seasonal-wordmark-link
 }
 
 html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off'])
-  .sidebar-row[aria-current='page']::after {
+  .sidebar-row[aria-current]::after {
   content: '';
   position: absolute;
   left: 5px;
@@ -7189,7 +7285,7 @@ html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive=
 @media (min-width: 48rem) {
   html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off'])
     .app-sidebar[data-sidebar-mode='icons']
-    .sidebar-row[aria-current='page']::after,
+    .sidebar-row[aria-current]::after,
   html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off'])
     .app-sidebar[data-sidebar-mode='icons']
     .sidebar-divider::before,
@@ -7468,7 +7564,7 @@ html:is([data-motion='off'], [data-motion='custom'][data-motion-ambient='off'])
   .christmas-only,
   .christmas-ambience,
   html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off'])
-    .sidebar-row[aria-current='page']::after,
+    .sidebar-row[aria-current]::after,
   html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off']) .sidebar-divider::before,
   html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off']) .sidebar-divider::after,
   html:is([data-palette='christmas'], [data-palette='newyear']):not([data-festive='off']) .app-splash::before,

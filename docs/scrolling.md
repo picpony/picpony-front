@@ -37,7 +37,7 @@ Thumb and hover-rail ink derive from the owned `--md-sys-color-on-surface-rgb` c
 
 | Change | Owner and result |
 | --- | --- |
-| New pathname | Route memory starts at zero |
+| New pathname | Cancel the previous page’s glide when saving its position; route memory starts at zero |
 | Back / Forward | Restore that history entry's offset |
 | Explicit page turn | Pagination scrolls to its anchor using the distance-based law |
 | Sidebar content filter | Reset the visible gallery to the top before replacing its grid |
@@ -45,6 +45,8 @@ Thumb and hover-rail ink derive from the owned `--md-sys-color-on-surface-rgb` c
 | Tab switch | `startTabTransition` / `TabPanesDriver` |
 | Back / Forward between search queries | Search restores after the matching results render |
 | Image detail | Hero owns the detail and its background handoff |
+
+`ChatJump` uses the same scroll controller in both direct messages and assistant threads. Its control follows `feedback`; its movement through content follows `scroll`. Follow the live bottom as content or the viewport changes during the glide. A user scroll cancels the jump.
 
 Query changes alone do not reset the scroller. The route owner recognizes traversal within a sequence of manual page turns. Search handles its own traversal from the rendered entry, after the matching results arrive.
 
@@ -66,6 +68,7 @@ One explicit page turn creates one native history entry, including jumps and tur
 - An overlay's scrolling body also carries `data-app-scroll-container`. Modal and Sheet already supply it.
 - Several pagers can share an enclosing anchor.
 - Without `totalPages`, show only the current page and a possible next page.
+- A waiting pager blocks repeat activation without disabling the focused button. Retained rows must be inert for both keyboard and pointer for the duration of the paging dim.
 - Retain rows during a page read with scoped `keepPrevious`; see [Data requests](data-requests.md#resource-snapshots).
 
 Programmatic scrolling follows the square root of travel over the shared 360–1100 ms range, using the tab-strip response. Do not add a fixed-duration argument to `runScroll`. The off tier still positions immediately.

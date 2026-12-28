@@ -79,10 +79,10 @@ interface BadgeWallProps {
  */
 export default function BadgeWall({ badges, equipped, now, onManage }: BadgeWallProps) {
   const headingId = useId();
-  /* The dialog's badge, kept through the exit animation: closing clears only `open`. */
+  // Keep the badge and its description together until the closing panel is gone.
   const [selected, setSelected] = useState<HeldBadge | null>(null);
   const [open, setOpen] = useState(false);
-  const dictionary = useResource(badgeDictionary, open ? {} : SKIP);
+  const dictionary = useResource(badgeDictionary, selected ? {} : SKIP);
 
   if (badges.length === 0) return null;
 
@@ -125,7 +125,13 @@ export default function BadgeWall({ badges, equipped, now, onManage }: BadgeWall
         ))}
       </ul>
 
-      <Modal isOpen={open} onClose={() => setOpen(false)} title={selected?.name ?? ''} maxWidth="sm">
+      <Modal
+        isOpen={open}
+        onClose={() => setOpen(false)}
+        onExited={() => setSelected(null)}
+        title={selected?.name ?? ''}
+        maxWidth="sm"
+      >
         {selected && (
           <div className="flex flex-col items-start gap-3">
             <UserBadge name={selected.name} color={selected.color} size="md" />

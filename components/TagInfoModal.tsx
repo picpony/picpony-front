@@ -151,7 +151,7 @@ export default function TagInfoModal({ tag, onClose }: { tag: string | null; onC
   };
 
   const chineseNames = entry ? [entry.cn, ...entry.aliases.filter((alias) => alias !== entry.cn)].filter(Boolean) : [];
-  const swap = switched && 'animate-page-transition';
+  const swap = switched && 'animate-overlay-swap';
   /* The headline swaps with the view, on the body's clock — keyed, so the arriving words fade in
      rather than replacing the leaving ones in a frame. Empty, there is no headline at all, and the
      dialog keeps its fallback name. */

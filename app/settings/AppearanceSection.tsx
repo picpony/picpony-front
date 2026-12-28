@@ -464,9 +464,12 @@ export function ModeAndMotionSection() {
         </div>
       </div>
 
-      {/* An unset choice still follows the OS; the row shows the resolved tier or 自定义. */}
       <SettingsRow
         label="动画效果"
+        supporting={
+          motionSetting === 'system' ? (motionMode === 'reduced' ? '当前为减弱动画' : '当前为标准动画') : undefined
+        }
+        wrap={motionMode === 'custom' ? 'sm' : undefined}
         action={
           <>
             {motionMode === 'custom' && (
@@ -476,10 +479,11 @@ export function ModeAndMotionSection() {
             )}
             <Select
               size="sm"
-              value={motionMode}
+              value={motionSetting}
               onChange={(v) => commitMotion(v as MotionSetting, motionSpeed)}
               aria-label="动画效果"
               options={[
+                { value: 'system', label: '跟随系统' },
                 ...MOTION_EFFECTS.map((option) => ({ ...option, label: `${option.label}动画` })),
                 { value: 'custom', label: '自定义' },
               ]}
@@ -489,6 +493,7 @@ export function ModeAndMotionSection() {
       />
       <SettingsRow
         label="动画速度"
+        wrap={motionSpeed === 'custom' ? 'sm' : undefined}
         action={
           <>
             {motionSpeed === 'custom' && (

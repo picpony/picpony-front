@@ -51,7 +51,7 @@ History rows and profile image-comment rows use `data-detail-origin` and `rememb
 
 Use `Tabs`, `TabPanes` and `TabPane`. Keep pane order identical to tab order.
 
-- Panes stay mounted in one grid cell, selected through `data-tab-pane-active`.
+- Panes stay mounted in one grid cell, selected through `data-tab-pane-active`. `TabPane` makes every inactive panel inert and hidden from assistive technology at commit, even while the strip paints its departure.
 - Do not use conditional unmounting, `hidden` or a changing key on the panel.
 - Conceal inactive panes with `content-visibility: hidden`; the stylesheet supplies the unsupported-browser fallback.
 - Inspect concealed state through attributes, including all enclosing panes, not geometry.
@@ -100,7 +100,7 @@ Do not animate panel height. Cap a primed press at the resting group height, inc
 
 In the main scroller `data-tab-sizing` takes the departing pane out of flow at playback. On reversal from a deeper remembered offset, keep both boxes until the original offset and the vertical compensation are restored together. Bounded windows and panels with following controls keep both boxes throughout.
 
-Use `TabPanes following` for shared controls that belong below bounded panes of different heights, as on `/stats`. The controls translate between the panes' natural bottom edges on the shared tab clock; do not stretch the cards or animate height. A press holds the old position until playback starts. Standard motion retargets from the painted position on interruption, reduced motion changes position during a fade, and off cuts. Apply the scroll floor after the controls rather than between the controls and the selected pane. `TabPanes following` does not introduce a `data-tab-window` boundary; panes keep the surrounding window (`columnWindow` on wide screens, or the scroller) while the following controls extend their surface backdrop across that horizontal margin for the run. `/stats` uses `TabPane inertWhenInactive` so pressing Tab during a slide enters the selected chart, not a control that is still sliding out.
+Use `TabPanes following` for shared controls that belong below bounded panes of different heights, as on `/stats`. The controls translate between the panes' natural bottom edges on the shared tab clock; do not stretch the cards or animate height. A press holds the old position until playback starts. Standard motion retargets from the painted position on interruption, reduced motion changes position during a fade, and off cuts. Apply the scroll floor after the controls rather than between the controls and the selected pane. `TabPanes following` does not introduce a `data-tab-window` boundary; panes keep the surrounding window (`columnWindow` on wide screens, or the scroller) while the following controls extend their surface backdrop across that horizontal margin for the run.
 
 Shared-chrome screens retain `holdFloor` while needed to keep the current offset reachable. Release it when scrolling no longer needs it. Other screens clamp against the settled height; see [tab offsets](scrolling.md#tab-offsets).
 
@@ -120,7 +120,7 @@ Clip the run vertically with `overflow-y: clip`, leaving horizontal movement to 
 
 `components/admin/registry.tsx` owns the ordered section groups, access rules and lazy imports. Both the manual-activation rail and the narrow `全部分区` picker use the same allowed entries. The picker releases its dialog history entry before selecting a destination. Unvisited panels do not read; visited panels retain drafts. Use plain client `import()` for panels so React’s Suspense fallback throttle does not delay a ready panel.
 
-Keep `TabPanes` directly inside `[data-tab-window]`. Admin tab switches use the shared horizontal transition without lean or a `FollowHeight` wrapper. Let the content determine height in normal flow, including when a lazy panel resolves. Use `inertWhenInactive` to exclude outgoing controls from keyboard navigation. `[data-tab-window-smooth-top]` returns the page scroller to the top for section switches; nested tabs keep their offset. Do not preserve the outgoing scroll floor. If input interrupts the return, keep the user’s position unless it is past the entire new pane. Retained panels must defer opening portals until active.
+Keep `TabPanes` directly inside `[data-tab-window]`. Admin tab switches use the shared horizontal transition without lean or a `FollowHeight` wrapper. Let the content determine height in normal flow, including when a lazy panel resolves. `[data-tab-window-smooth-top]` returns the page scroller to the top for section switches; nested tabs keep their offset. Do not preserve the outgoing scroll floor. If input interrupts the return, keep the user’s position unless it is past the entire new pane. Retained panels must defer opening portals until active.
 
 `sections.ts` owns section names and icons; `SectionHeader` consumes them. Shared reads use `sharedQueries.ts` and `useAdminSelect`, preserving derived-view identity.
 
@@ -179,9 +179,9 @@ Reloaded orphan ladders collapse to their original list. A cold detail without a
 - The complete viewer rises from below the viewport on SlowSpatial and fades in on SlowEffects. A media-stage edge skirt covers spatial overshoot.
 - The complete `data-app-root`, including the app bar, drawer and current detail, recedes to 92% around the viewport centre. Scale uses SlowSpatial. Corners start at zero and gradually reach the existing 28 dp surface shape, using the monotone effects curve over the full depth clock so they do not round ahead of the retreat. Both return on DefaultEffects.
 - Shell opacity eases from 100% to 80% on SlowEffects during arrival and returns to 100% on DefaultEffects during close. `body[data-lightbox-backdrop]` holds `media-stage` behind the receding shell through exit so light mode never flashes pale margins. Reduced and off tiers retain `opacity: 1` without shell scaling.
-- The top-right toolbar uses one continuous `media-plate` background with `on-media` ink. Individual buttons and navigation arrows have transparent backgrounds and retain the shared hover, focus and press state layer. Navigation arrows keep their existing anchors.
+- The top-right toolbar uses one continuous `media-plate` background with `on-media` ink. Buttons inside it are transparent. Navigation arrows keep their anchors and each has its own `media-plate`, since a wide photograph can reach either edge. All viewer buttons retain the shared hover, focus and press state layer, including a static press with feedback off. The [toast host](design/primitives.md#tooltips-and-action-feedback) moves inside the active viewer.
 - Closing returns the shell while the viewer moves down and fades on DefaultEffects. Transitions continue from their displayed pose when interrupted.
-- Reduced motion keeps an 8 px arrival and fade, without shell scaling. Off applies state immediately. Both use the image motion category, including custom settings.
+- Reduced motion keeps an 8 px arrival and fade, without shell scaling. Keep direct manipulation, but cut programmatic, keyboard and button slide changes and discrete zooms. Off applies state immediately. Both use the image motion category, including custom settings.
 - Shell depth is leased from portal entry until departure starts, with cleanup on external close or unmount. Overlapping viewers retain depth until the last lease leaves.
 - The portal remains mounted through its actual departure even when the library skips its timer for system reduced motion. Back releases its history layer when departure starts; zoom, paging and focus remain owned by the viewer library.
 

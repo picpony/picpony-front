@@ -51,7 +51,7 @@ function ProfileStats({ profile }: { profile: DerpiProfileUser | undefined }) {
     { label: '发帖', icon: MdEdit, value: profile?.posts_count },
   ];
   return (
-    <Card padding="sm" className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-body-m">
+    <Card padding="sm" className="mt-section flex flex-wrap items-center gap-x-5 gap-y-2 text-body-m">
       {stats.map(({ label, icon: Icon, value }) => (
         <div key={label} className="flex items-center gap-1.5 text-on-surface-variant">
           <Icon size={ICON.dense} aria-hidden="true" />
@@ -271,7 +271,7 @@ function DerpiUserContent({
                 /* The page's largest early paint: eager, at high priority (R1-028). */
                 <Avatar src={avatarUrl} name={profile.name} size="hero" priority />
               ) : (
-                <Skeleton className="size-24 rounded-full sm:size-32" />
+                <Skeleton className="size-32 rounded-full compact:size-24" />
               )}
             </div>
             <div className="min-w-0 flex-1">
@@ -280,7 +280,7 @@ function DerpiUserContent({
               <h1
                 className={
                   profile
-                    ? 'text-headline-s sm:text-headline-m flex flex-wrap items-baseline gap-x-3 gap-y-1 text-on-surface'
+                    ? 'text-headline-m compact:text-headline-s flex flex-wrap items-baseline gap-x-3 gap-y-1 text-on-surface'
                     : 'sr-only'
                 }
               >
@@ -293,7 +293,7 @@ function DerpiUserContent({
                   'Derpibooru 用户'
                 )}
               </h1>
-              {!profile && <Skeleton className="h-8 w-1/3 sm:h-9" />}
+              {!profile && <Skeleton className="h-9 w-1/3 compact:h-8" />}
               <p className="mt-1 text-body-m text-on-surface-variant">Derpibooru 用户</p>
             </div>
           </div>
@@ -309,7 +309,7 @@ function DerpiUserContent({
           <ProfileStats profile={profile} />
 
           {profile?.description ? (
-            <section className="mt-6" aria-labelledby={`${descriptionId}-title`}>
+            <section className="mt-section" aria-labelledby={`${descriptionId}-title`}>
               <SectionHeading as="h2" className="mb-2" id={`${descriptionId}-title`}>
                 个人简介
               </SectionHeading>
@@ -319,7 +319,7 @@ function DerpiUserContent({
 
           {/* The sidebar can leave less than half a tablet's width for this page.
               Pair the actions only once their own container can hold both labels. */}
-          <div className="mt-6 flex flex-col gap-3 @lg:flex-row">
+          <div className="mt-section flex flex-col gap-3 @lg:flex-row">
             {profile ? (
               <>
                 <Button
@@ -354,7 +354,7 @@ function DerpiUserContent({
             )}
           </div>
 
-          <section className="mt-10">
+          <section className="mt-region">
             <SectionHeading
               icon={<MdImage size={ICON.control} />}
               aside={
@@ -414,6 +414,7 @@ function DerpiUserContent({
                 )}
                 <div
                   ref={setRows}
+                  inert={uploadsRead.isLoading || undefined}
                   className={`transition-opacity spring-default-effects ${
                     uploadsRead.isLoading ? 'paging-dim' : 'opacity-100'
                   }`}

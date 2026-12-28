@@ -4,19 +4,24 @@
  * placed only for a removal the call site claimed (`claimFocus`); a live focus is never moved —
  * and `PresenceBlock`'s, and `Tabs`' roving tab stop moved after the commit's read, never written
  * by React during a switch. Run: bun run test:presence */
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { runComponentBrowserTest } from './lib/harness.mjs';
+import { REPO_ROOT, runComponentBrowserTest } from './lib/harness.mjs';
 
 const virtual = {
   '@/lib/appearance': `exports.MOTION_SPEED_SCALE={fast:0.7,default:1,slow:1.4};exports.motionTier=()=>window.__tier||'standard';exports.scaledMs=x=>window.__tier==='off'?0:x;`,
   '@/lib/hooks': `exports.useMediaQuery=()=>false;`,
   '@/lib/motionLazy': `exports.TabPanesMotion=()=>null;`,
+  './LoadingIndicator': 'exports.PageLoadingIndicator=()=>null;',
+  './EmptyState': 'module.exports=()=>null;',
+  './ErrorRetry': 'module.exports=()=>null;',
 };
 
 const entry = `
 import React, {useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
+import DataTable from '@/components/DataTable';
 import PresenceList from '@/components/PresenceList';
 import PresenceBlock from '@/components/PresenceBlock';
 import Tabs from '@/components/Tabs';
@@ -84,9 +89,37 @@ function BatchFixture(){
     <p id="batch-follower">After the list</p>
   </section>;
 }
-createRoot(document.getElementById('root')).render(<><Fixture/><BatchFixture/></>);`;
+function TableFixture(){
+  const [rows,setRows]=useState(BATCH);
+  const [paging,setPaging]=useState(false);
+  window.table={
+    rows:(value)=>flushSync(()=>setRows(value)),
+    paging:(value)=>flushSync(()=>setPaging(value)),
+  };
+  return <section data-page-content id="records">
+    <DataTable rows={rows} rowKey={id=>id} paging={paging} columns={[
+      {key:'title',header:'记录',primary:true,render:id=>id==='5'?<a href="#">详情</a>:id},
+      {key:'actions',header:'操作',actions:true,render:id=><>
+        <button disabled={id==='1'} id={'edit-'+id}>编辑</button>
+        <button id={'delete-'+id}>删除</button>
+      </>},
+    ]}/>
+  </section>;
+}
+createRoot(document.getElementById('root')).render(<><Fixture/><BatchFixture/><TableFixture/></>);`;
+
+// Run the actual grouped-row and hidden-header selectors, without a production build.
+const globals = readFileSync(path.join(REPO_ROOT, 'app/globals.css'), 'utf8');
+const rowStyles = globals.match(
+  /^\.m3-row \{[\s\S]*?^@supports not \(grid-template-columns: subgrid\)[\s\S]*?^\}/m,
+)?.[0];
+if (!rowStyles) throw new Error('Missing grouped-row CSS');
 
 const html = `<!doctype html><html lang="zh-CN"><head><style>
+  ${rowStyles}
+  #records { width: 360px; --radius-xs: 4px; --radius-lg: 16px; }
+  #records [data-table-header] { display: none; }
+  #records [data-presence-key] { display: flex; height: 36px; }
   #batch-list { margin: 0; padding: 0; list-style: none; width: 500px; }
   .batch-row { box-sizing: border-box; height: 32px; }
   .batch-row.m3-row { margin-top: 2px; border-radius: 4px; }

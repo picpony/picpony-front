@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { motionTier } from '@/lib/appearance';
 import { gsap, spring } from '@/lib/motion';
+import { TRAVEL_PX } from '@/lib/motionTokens';
 import { useExitAnimation, useMounted } from '@/lib/overlay';
 import { SPRING_MS } from '@/lib/spring';
 
@@ -41,16 +42,20 @@ export function useEdgePanelMotion(axis: 'x' | 'y', isOpen: boolean, onExited?: 
           swipedClosed.current = true;
           onSwipeDismiss();
         });
-      const position = { [axis]: open ? 0 : '100%' };
+      const tier = motionTier('overlay');
       const opacity = open ? 1 : 0;
-      if (motionTier('overlay') === 'off') {
-        gsap.set(panel, position);
+      if (tier === 'off') {
+        gsap.set(panel, { [axis]: 0, opacity });
         gsap.set(scrim, { opacity });
         onComplete?.();
         return;
       }
-      const timing = spring(open ? 'defaultSpatial' : 'fastEffects', 'overlay');
-      const slide = gsap.to(panel, { ...position, ...timing, onComplete });
+      const reduced = tier === 'reduced';
+      // A dragged sheet may already be beyond the short exit. Fade it there instead of
+      // sliding it back up before dismissing. A cancelled drag still returns to its dock.
+      const target = open ? 0 : reduced ? Math.max(TRAVEL_PX.small, gsap.getProperty(panel, axis) as number) : '100%';
+      const timing = spring(open ? (reduced ? 'defaultEffects' : 'defaultSpatial') : 'fastEffects', 'overlay');
+      const slide = gsap.to(panel, { [axis]: target, opacity: reduced ? opacity : 1, ...timing, onComplete });
       const fade = gsap.to(scrim, { opacity, ...spring('defaultEffects', 'overlay') });
       stop.current = () => {
         slide.kill();
@@ -63,8 +68,10 @@ export function useEdgePanelMotion(axis: 'x' | 'y', isOpen: boolean, onExited?: 
   // Seed only a fresh portal. Kill, never revert: a reversal starts at the painted pose.
   useLayoutEffect(() => {
     if (!rendering || !panelRef.current || !scrimRef.current) return;
-    if (motionTier('overlay') !== 'off') {
-      gsap.set(panelRef.current, { [axis]: '100%' });
+    const tier = motionTier('overlay');
+    if (tier !== 'off') {
+      const reduced = tier === 'reduced';
+      gsap.set(panelRef.current, { [axis]: reduced ? TRAVEL_PX.small : '100%', opacity: reduced ? 0 : 1 });
       gsap.set(scrimRef.current, { opacity: 0 });
     }
     return cancel;

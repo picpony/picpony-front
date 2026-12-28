@@ -73,7 +73,9 @@ function findTouchById(touches: TouchList, id: number): Touch | null {
  * - **Motion.** Compose's `ModalBottomSheet` pair: it arrives on **DefaultSpatial**
  *   (its overshoot past the bottom edge lands on `edge-skirt-b`, so no gap opens),
  *   leaves (and dismisses from drag) on **FastEffects**, and settles back open on
- *   **DefaultSpatial** (`anchoredDraggableMotion`); the scrim fades on DefaultEffects. GSAP owns the transform for the whole
+ *   **DefaultSpatial** (`anchoredDraggableMotion`); the scrim fades on DefaultEffects.
+ *   Reduced keeps a fade and 8dp of travel; the finger stays in control on every tier.
+ *   GSAP owns the transform for the whole
  *   lifetime rather than CSS keyframes, because the drag below writes the same
  *   property — two owners meant a released drag snapped back to zero before the
  *   exit keyframe could take it down.
@@ -357,7 +359,7 @@ export default function Sheet({
               : undefined
           }
           className={cn(
-            'relative flex w-full flex-col overflow-hidden focus-visible:outline-hidden',
+            'overlay-column @container/page relative flex w-full flex-col overflow-hidden focus-visible:outline-hidden',
             /* M3 puts the modal bottom sheet at elevation level 1 (`edge-skirt-b` carries
              `--shadow-e1` alongside the bottom skirt). Level 3 is the dialog/FAB/search
              step — a heavier shadow than the thing a sheet is a quieter alternative to. */

@@ -110,7 +110,7 @@ import {
 import { ensureRoutePolicy } from '@/lib/route';
 import { cn, runWhenIdle } from '@/lib/utils';
 import { COOKIE_KEYS, LS_KEYS, MEDIA } from '@/lib/constants';
-import { hasModalLayer, skipCoveredTabStops, useOverlayLayer, useScrollLock } from '@/lib/overlay';
+import { hasModalLayer, skipCoveredTabStops, useExitAnimation, useOverlayLayer, useScrollLock } from '@/lib/overlay';
 import { useIntentPrefetch } from '@/lib/useIntentPrefetch';
 import { prefetchRoute } from '@/lib/prefetchRoute';
 import { setRoutePayloadPrefetch } from '@/lib/routePayload';
@@ -388,6 +388,7 @@ function TabNavBar({
       <Tabs
         className="pointer-events-auto"
         label="首页分区"
+        activation="manual"
         value={activeTab}
         onChange={(tab) => switchTab(tab as HomeTab)}
         variant="pill"
@@ -919,6 +920,7 @@ export default function AppLayout({
   if (drawerRoute !== pathname) setDrawerRoute(pathname);
 
   const modalDrawerOpen = isOverlayDrawer && modalOpen;
+  const drawerPresent = useExitAnimation(modalDrawerOpen, SPRING_MS.fastEffects);
   const dockedVisible = dockedMode !== 'hidden';
   const compactSidebar = !isOverlayDrawer && dockedMode === 'icons';
   const drawerVisible = isOverlayDrawer ? modalOpen : dockedVisible;
@@ -1071,6 +1073,8 @@ export default function AppLayout({
       focusLanding(detail);
       return;
     }
+    const conversation = document.querySelector<HTMLElement>('[data-conversation-screen]:not([inert])');
+    if (conversation && focusLanding(conversation)) return;
     const main = mainRef.current;
     if (!main) return;
     const heading = main.querySelector<HTMLElement>('[data-page-content] h1');
@@ -1276,6 +1280,7 @@ export default function AppLayout({
             ref={sidebarRef}
             data-motion-spring="overlay"
             data-sidebar-mode={dockedMode}
+            data-drawer-present={drawerPresent || undefined}
             id="app-sidebar"
             role={modalDrawerOpen ? 'dialog' : undefined}
             aria-modal={modalDrawerOpen || undefined}

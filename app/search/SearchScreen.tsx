@@ -792,7 +792,7 @@ export default function SearchScreen({ semantic: initialSemantic }: { semantic: 
       <h1 className="sr-only">搜索图片</h1>
       {/* `2xl`, the form column: the page is `7xl` because what fills it is a grid of pictures,
           and the field, what its words became and the toolbar are a form inside that column. */}
-      <div className="mx-auto mb-6 max-w-2xl">
+      <div className="mx-auto mb-section max-w-2xl">
         <SearchField
           value={inputValue}
           onValueChange={setInputValue}

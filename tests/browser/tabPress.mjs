@@ -97,7 +97,13 @@ const playingPanel = (button) => `new Promise((resolve) => {
     const v = scroller.getBoundingClientRect();
     const x = (r.left + r.right) / 2;
     const y = (Math.max(r.top, v.top) + Math.min(r.bottom, v.bottom)) / 2;
-    if (target !== panel) {
+    // A leaving pane is still painted, but inert. For a pan, wait until the pointer
+    // can actually land on the moving, selected pane rather than the strip window.
+    if (target === panel) {
+      const pane = document.elementFromPoint(x, y)?.closest('[data-tab-pane]');
+      if (pane?.parentElement !== panel || pane.inert || !pane.hasAttribute('data-tab-pane-entering')) return retry();
+      if (!panel.querySelector(':scope > [data-tab-pane-leaving][inert]')) return retry();
+    } else {
       const pane = target.closest('[data-tab-pane]');
       const dx = new DOMMatrixReadOnly(getComputedStyle(pane).transform).m41;
       if (Math.abs(dx) > r.width / 4 || !target.contains(document.elementFromPoint(x, y))) return retry();

@@ -6,6 +6,7 @@ import Card from '@/components/Card';
 import IconButton from '@/components/IconButton';
 import Modal from '@/components/Modal';
 import SectionHeading from '@/components/SectionHeading';
+import { cn } from '@/lib/utils';
 import type { AdminTab, AdminTabId } from './registry';
 
 /** Direct access to distant sections without swiping through the entire horizontal rail. */
@@ -59,13 +60,19 @@ export default function SectionPicker({
                       variant={tab.id === value ? 'filled' : 'outlined'}
                       padding="none"
                       aria-current={tab.id === value ? 'page' : undefined}
-                      className="flex min-h-12 min-w-0 items-center justify-center gap-2 p-2 text-label-l @xs:justify-start @xs:px-3"
+                      className={cn(
+                        'flex min-h-12 min-w-0 items-center justify-center gap-2 p-2 text-label-l @xs:justify-start @xs:px-3',
+                        tab.id === value && 'forced-selected',
+                      )}
                       onClick={() => {
                         pending.current = tab.id;
                         setOpen(false);
                       }}
                     >
-                      <span aria-hidden="true" className="hidden shrink-0 text-primary-ink @xs:block">
+                      <span
+                        aria-hidden="true"
+                        className="hidden shrink-0 text-primary-ink forced-colors:text-current @xs:block"
+                      >
                         {tab.id === value ? tab.activeIcon : tab.icon}
                       </span>
                       <span className="min-w-0 wrap-anywhere">{tab.label}</span>

@@ -99,7 +99,7 @@ export default function QuickTags({
   const rows = read.data === undefined ? (read.error ? 'error' : 'loading') : groups.length;
   const section =
     rows === 0 ? null : (
-      <section className="mb-8">
+      <section className="mb-region">
         <SectionHeading className="mb-2">快捷标签</SectionHeading>
         {read.data === undefined ? (
           read.error ? (

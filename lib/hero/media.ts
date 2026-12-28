@@ -249,7 +249,10 @@ export function prepareImageHero(
  * may be absent: it matters only to a later flight home, which captures the live frame first.
  */
 export function prepareImageHeroStep(image: ImagePreview): ImageHeroSnapshot {
-  const card = findImageHeroThumbnail(image.id);
+  // A banner can show the same image before its card in DOM order. A step
+  // still belongs to the gallery sequence, including on history replay.
+  const cardKey = `card:${image.id}`;
+  const card = findImageHeroThumbnail(image.id, cardKey);
   const visual = card ? getVisualMedia(card) : null;
   const warmedEntry = warmedDetailFrames.get(image.id);
   const warmed = warmedEntry && isHeroFrameAlive(warmedEntry.asset) ? warmedEntry : undefined;
@@ -270,7 +273,7 @@ export function prepareImageHeroStep(image: ImagePreview): ImageHeroSnapshot {
     image,
     previewSrc,
     previewFrame,
-    sourceKey: card?.dataset.imageHeroSourceKey ?? null,
+    sourceKey: card?.dataset.imageHeroSourceKey === cardKey ? cardKey : null,
     mediaType: visual instanceof HTMLVideoElement ? 'video' : 'image',
     canAnimate: false,
     createdAt: Date.now(),

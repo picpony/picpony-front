@@ -1,8 +1,10 @@
 'use client';
 import { useState } from 'react';
+import { MdEdit, MdExpandLess } from 'react-icons/md';
 import Button from '@/components/Button';
 import Checkbox from '@/components/Checkbox';
 import DataTable, { type Column } from '@/components/DataTable';
+import IconButton from '@/components/IconButton';
 import InlineEditorPanel, { captureInlineEditorLayout } from '@/components/InlineEditorPanel';
 import { Input, Textarea } from '@/components/Input';
 import SearchInput from '@/components/SearchInput';
@@ -338,9 +340,12 @@ function PonyEditor({
       render: (row) => {
         const open = editing?.name === row.name && !editing.closing;
         return (
-          <Button
-            size="xs"
-            variant="text"
+          <IconButton
+            size="sm"
+            icon={open ? <MdExpandLess /> : <MdEdit />}
+            selected={open}
+            tooltip={open ? '收起编辑' : undefined}
+            aria-label={`编辑台词 ${row.name}`}
             aria-expanded={open}
             aria-controls={speechId(row.name)}
             disabled={busy && !open}
@@ -351,9 +356,7 @@ function PonyEditor({
                 setEditing({ name: row.name, text: row.text, closing: false });
               }
             }}
-          >
-            编辑台词
-          </Button>
+          />
         );
       },
     },

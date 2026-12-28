@@ -34,6 +34,7 @@ export default function CreateTagDialog({
   onSave: (form: TagForm) => void;
 }) {
   const [form, setForm] = useState<TagForm>(() => emptyTagForm(prefill ?? undefined));
+  const [uploading, setUploading] = useState(false);
   const [errors, setErrors] = useState<TagFormErrors>({});
   const en = form.en.trim().toLowerCase();
   const shown: TagFormErrors = {
@@ -41,7 +42,7 @@ export default function CreateTagDialog({
   };
 
   const submit = () => {
-    if (saving) return;
+    if (!open || uploading || saving) return;
     if (!en) {
       setErrors({ en: '请填写英文标签' });
       return;
@@ -61,7 +62,13 @@ export default function CreateTagDialog({
           <Button type="button" variant="text" onClick={onClose} disabled={saving}>
             取消
           </Button>
-          <Button type="submit" form={FORM_ID} variant="filled" loading={saving}>
+          <Button
+            type="submit"
+            form={FORM_ID}
+            variant="filled"
+            loading={saving || uploading}
+            aria-description={uploading ? '正在上传图片…' : undefined}
+          >
             保存
           </Button>
         </>
@@ -83,8 +90,9 @@ export default function CreateTagDialog({
           prefix="glossary-new"
           form={form}
           errors={shown}
-          busy={saving}
+          busy={saving || (!open && uploading)}
           creating
+          onUploadingChange={setUploading}
           onChange={(next) => {
             setForm((previous) => ({ ...previous, ...next }));
             if ('en' in next) setErrors({});

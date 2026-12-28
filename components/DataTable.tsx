@@ -37,6 +37,8 @@ interface DataTableProps<T> {
   rows: T[];
   rowKey: (row: T, index: number) => string | number;
   loading?: boolean;
+  /** The next page is pending: keep the previous rows in place, but not interactive. */
+  paging?: boolean;
   /**
    * The failure's title — `{X}加载失败`, or the failed page's own — shown as a row of the table, above
    * any rows still on screen (a page turn that failed keeps the previous page's rows visible).
@@ -100,10 +102,19 @@ interface State<T> {
   held: readonly number[] | null;
 }
 
+interface FocusPlan {
+  source: HTMLElement;
+  action: boolean;
+  slot: number;
+  candidates: string[];
+}
+
 type Snapshot =
-  | { skip: true }
+  | { skip: true; focus?: FocusPlan }
   | {
       skip: false;
+      focus?: FocusPlan;
+      glide: boolean;
       rects: Map<Element, DOMRect>;
       radii: Map<Element, string>;
       around: HTMLElement[];
@@ -118,8 +129,8 @@ function radiusOf(style: CSSStyleDeclaration) {
 const ERROR_KEY = '\u0000error';
 const EMPTY_KEY = '\u0000empty';
 const NO_ROWS: readonly never[] = [];
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+/* Count disabled controls too: locking a neighbour must not shift the pressed action’s slot. */
+const CONTROL = 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])';
 
 const isLeading = <T,>(col: Column<T>) => Boolean(col.leading);
 
@@ -251,8 +262,6 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
   private moving = new Set<Animation>();
   /** Each leaving element's fade (and hold), cancelled if the row comes back. */
   private fading = new WeakMap<Element, Animation>();
-  /** The row given the run's opening shape while the rows above it leave (`fitFirstRow`). */
-  private patched: HTMLElement | null = null;
   private unmounted = false;
 
   constructor(props: DataTableProps<T>) {
@@ -340,16 +349,26 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
   }
 
   getSnapshotBeforeUpdate(_props: DataTableProps<T>, previous: State<T>): Snapshot {
-    if (!this.state.animate || previous.shape === this.state.shape || !this.body || !this.root) return null;
-    if (motionTier('list') === 'off' || insideConcealedPane(this.root)) return { skip: true };
+    if (previous.shape === this.state.shape || !this.body || !this.root) return null;
+    if (insideConcealedPane(this.root)) return { skip: true };
+    const focus = this.planFocus(previous);
+    const tier = motionTier('list');
+    if (!this.state.animate || tier === 'off') {
+      const interrupted = previous.entries.some((entry) => entry.leaving) && previous.rows !== this.state.rows;
+      return this.state.animate || focus || interrupted ? { skip: true, focus } : null;
+    }
+    /* Reduced keeps the row fades, not a whole page of displacement after a bulk delete. */
+    const glide = tier === 'standard';
     const view = window.innerHeight;
     /* What follows the table moves with its rows; what precedes it moves when the table shrinks at
        the end of the page and the browser clamps the scroll offset — carried down on the same clock
        instead of dropping in one frame. */
-    const around = [
-      ...followersOf(this.root, { top: -view, bottom: view * 2 }),
-      ...precedersOf(this.root, { top: -view, bottom: view }),
-    ];
+    const around = glide
+      ? [
+          ...followersOf(this.root, { top: -view, bottom: view * 2 }),
+          ...precedersOf(this.root, { top: -view, bottom: view }),
+        ]
+      : [];
     const rects = new Map<Element, DOMRect>();
     const radii = new Map<Element, string>();
     /* Each row's corners as they are now: a row that leaves keeps them, even when the same commit
@@ -359,22 +378,13 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
       radii.set(el, radiusOf(getComputedStyle(el)));
     }
     for (const el of around) rects.set(el, el.getBoundingClientRect());
-    return { skip: false, rects, radii, around };
+    return { skip: false, focus, glide, rects, radii, around };
   }
 
   componentDidUpdate(_props: DataTableProps<T>, previous: State<T>, snapshot: Snapshot) {
     const body = this.body;
-    if (!body) return;
-    if (snapshot?.skip) {
-      /* Nobody can see this change (a concealed pane): the leavers go at once. */
-      if (this.state.entries.some((entry) => entry.leaving)) this.dropAll();
-      return;
-    }
-    if (!snapshot) {
-      this.fitFirstRow();
-      return;
-    }
-    markLayoutOwned(this.root);
+    if (!body || !snapshot) return;
+    if (snapshot.focus) this.handOffFocus(snapshot.focus);
     const wasLeaving = new Set(previous.entries.filter((entry) => entry.leaving).map((entry) => entry.key));
     const before = new Set(previous.entries.map((entry) => entry.key));
     const groups = this.groups();
@@ -388,7 +398,13 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
       if (entry.leaving && !wasLeaving.has(entry.key)) leaving.push({ key: entry.key, els });
       else if (!entry.leaving && wasLeaving.has(entry.key)) coming.push(...els);
     }
-    for (const { els } of leaving) this.handOffFocus(els);
+    if (snapshot.skip) {
+      /* An undo while concealed or after switching motion off must still clear inert and the fade fill. */
+      for (const el of coming) this.restoreRow(el);
+      if (this.state.entries.some((entry) => entry.leaving)) this.dropAll();
+      return;
+    }
+    markLayoutOwned(this.root);
     /* A row coming back fades in from where its fade-out has got to. */
     const opacities = new Map(coming.map((el) => [el, getComputedStyle(el).opacity] as const));
     const frozen = leaving
@@ -424,17 +440,7 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
       }
       el.inert = true;
     }
-    for (const el of coming) {
-      this.fading.get(el)?.cancel();
-      this.fading.delete(el);
-      for (const prop of RETIRED) el.style[prop] = '';
-      if (el.dataset.presenceRow !== undefined) {
-        el.classList.add('m3-row');
-        delete el.dataset.presenceRow;
-      }
-      el.inert = false;
-    }
-    this.fitFirstRow();
+    for (const el of coming) this.restoreRow(el);
     const retired = new Set(
       this.state.entries.filter((entry) => entry.leaving).flatMap((entry) => groups.get(entry.key) ?? []),
     );
@@ -445,7 +451,7 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
     for (const el of movers) dropMove(el);
 
     /* Reads: where everything is now. */
-    const now = new Map(movers.map((el) => [el, el.getBoundingClientRect()] as const));
+    const now = snapshot.glide ? new Map(movers.map((el) => [el, el.getBoundingClientRect()] as const)) : null;
     const held = new Map(frozen.map(({ el }) => [el, el.getBoundingClientRect()] as const));
 
     /* Writes: every glide, every arrival, every departure. */
@@ -458,12 +464,12 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
     );
     for (const el of movers) {
       const was = snapshot.rects.get(el);
-      const is = now.get(el);
-      if (!is) continue;
       if (!was) {
         if (arrived.has(el)) el.animate([{ opacity: 0 }, { opacity: 1 }], fadeIn);
         continue;
       }
+      const is = now?.get(el);
+      if (!is) continue;
       const dy = was.top - is.top;
       if (Math.abs(dy) < 0.5 || is.height === 0) continue;
       this.track(startMove(el, [{ transform: `translateY(${dy}px)` }, { transform: 'none' }], glide));
@@ -496,6 +502,17 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
     }
   }
 
+  private restoreRow(el: HTMLElement) {
+    this.fading.get(el)?.cancel();
+    this.fading.delete(el);
+    for (const prop of RETIRED) el.style[prop] = '';
+    if (el.dataset.presenceRow !== undefined) {
+      el.classList.add('m3-row');
+      delete el.dataset.presenceRow;
+    }
+    el.inert = false;
+  }
+
   /** Each entry's elements in document order: its keyed element and the unkeyed ones after it (its editor). */
   private groups(): Map<string, HTMLElement[]> {
     const groups = new Map<string, HTMLElement[]>();
@@ -513,55 +530,42 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
     return groups;
   }
 
-  /**
-   * Narrow, the header row is not displayed but still opens the run as far as the sibling rules
-   * can tell, so globals.css gives the first data row the run's opening shape. While the rows
-   * above it leave, the row that will be first is given that shape here (no seam, the large top
-   * corners), and given it back once they are gone — or it would take it in one frame at the end.
-   */
-  private fitFirstRow() {
-    const body = this.body;
-    const previous = this.patched;
-    let target: HTMLElement | null = null;
-    const header = body?.firstElementChild;
-    if (
-      header instanceof HTMLElement &&
-      header.nextElementSibling?.hasAttribute('data-presence-row') &&
-      getComputedStyle(header).display === 'none'
-    ) {
-      let el: Element | null = header.nextElementSibling;
-      while (el?.hasAttribute('data-presence-row')) el = el.nextElementSibling;
-      if (el instanceof HTMLElement && el.classList.contains('m3-row')) target = el;
-    }
-    if (previous === target) return;
-    if (previous) {
-      previous.style.marginTop = '';
-      previous.style.borderStartStartRadius = '';
-      previous.style.borderStartEndRadius = '';
-    }
-    if (target) {
-      target.style.marginTop = '0px';
-      target.style.borderStartStartRadius = 'var(--radius-lg)';
-      target.style.borderStartEndRadius = 'var(--radius-lg)';
-    }
-    this.patched = target;
+  /** Capture before React can remove the focused control, even when motion is off. */
+  private planFocus(previous: State<T>): FocusPlan | undefined {
+    const source = document.activeElement;
+    if (!(source instanceof HTMLElement) || !this.body?.contains(source)) return;
+    const present = new Set(this.state.entries.filter((entry) => !entry.leaving).map((entry) => entry.key));
+    const groups = this.groups();
+    const order = previous.entries.filter((entry) => !entry.leaving).map((entry) => entry.key);
+    const at = order.findIndex((key) => groups.get(key)?.some((el) => el.contains(source)));
+    if (at < 0 || present.has(order[at])) return;
+    const row = groups.get(order[at])![0];
+    /* Optional links and checkboxes in earlier columns must not turn Delete into Edit. */
+    const trigger = row.contains(source)
+      ? source
+      : (row.querySelector<HTMLElement>('[aria-expanded="true"]') ?? source);
+    const actions = trigger.closest<HTMLElement>('[data-table-actions]');
+    const slot = Math.max(0, [...(actions ?? row).querySelectorAll<HTMLElement>(CONTROL)].indexOf(trigger));
+    const candidates = [...order.slice(at + 1), ...order.slice(0, at).reverse()].filter((key) => present.has(key));
+    return { source, action: Boolean(actions), slot, candidates };
   }
 
-  /** Focus inside a leaving row goes to the next row, else the previous one, else the empty row. */
-  private handOffFocus(els: HTMLElement[]) {
+  /** Same action in the next surviving row, then the previous one, finally the empty state. */
+  private handOffFocus({ source, action, slot, candidates }: FocusPlan) {
     const active = document.activeElement;
-    if (!(active instanceof HTMLElement) || !els.some((el) => el.contains(active))) return;
+    if (active && active !== source && active !== document.body && active.isConnected) return;
     const groups = this.groups();
-    const present = this.state.entries.filter((entry) => !entry.leaving);
-    const own = this.state.entries.findIndex((entry) => groups.get(entry.key)?.[0] === els[0]);
-    const order = this.state.entries.map((entry) => entry.key);
-    const after = present.filter((entry) => order.indexOf(entry.key) > own);
-    const beforeIt = present.filter((entry) => order.indexOf(entry.key) < own).reverse();
-    for (const entry of [...after, ...beforeIt]) {
-      const target = groups.get(entry.key)?.[0]?.querySelector<HTMLElement>(FOCUSABLE);
-      if (target) {
+    for (const key of candidates) {
+      const row = groups.get(key)?.[0];
+      const area = action ? row?.querySelector<HTMLElement>('[data-table-actions]') : row;
+      if (!area) continue;
+      const controls = [...area.querySelectorAll<HTMLElement>(CONTROL)];
+      const nearest = controls.map((_, index) => index).sort((a, b) => Math.abs(a - slot) - Math.abs(b - slot));
+      for (const index of nearest) {
+        const target = controls[index];
+        if (target.matches(':disabled') || target.closest('[inert], [hidden], [aria-hidden="true"]')) continue;
         target.focus({ preventScroll: true });
-        return;
+        if (document.activeElement === target) return;
       }
     }
     groups.get(EMPTY_KEY)?.[0]?.focus({ preventScroll: true });
@@ -622,6 +626,7 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
     const {
       columns,
       loading = false,
+      paging = false,
       error,
       errorDetail,
       onRetry,
@@ -714,6 +719,7 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
 
             {actions.length > 0 && (
               <div
+                data-table-actions=""
                 className={cn(
                   'text-body-m ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 pointer-coarse:gap-4 @2xl/table:ml-0 @2xl/table:justify-self-end',
                   /* On a card with several labelled pairs, actions always occupy the last line. */
@@ -781,14 +787,18 @@ export default class DataTable<T> extends Component<DataTableProps<T>, State<T>>
       <div
         ref={this.setRoot}
         className={cn('m3-table-container w-full', className)}
-        aria-busy={loading || undefined}
+        aria-busy={loading || paging || undefined}
         data-page-loading={loading ? '' : undefined}
       >
         <div
           ref={this.setBody}
+          inert={paging || undefined}
           /* Every direct child spans the grid, so a status row or an expanded editor is
              a full-width member of the block and the rows' sibling chain is unbroken. */
-          className="@2xl/table:grid @2xl/table:gap-x-4 [&>*]:col-span-full"
+          className={cn(
+            '@2xl/table:grid @2xl/table:gap-x-4 [&>*]:col-span-full transition-opacity spring-default-effects',
+            paging && 'paging-dim',
+          )}
           style={{ gridTemplateColumns: tracks }}
         >
           {/* ---- Header: column names, first row of the cut block. Wide layout only:

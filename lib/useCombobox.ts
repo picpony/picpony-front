@@ -68,9 +68,8 @@ export function useSuggestionQuery() {
  *   form's own submission when that is omitted).
  * - **ArrowDown / ArrowUp** move the cursor, wrapping, skipping disabled options; on a
  *   closed list they open it at the first / last option.
- * - **Enter** on an active option picks it. **Tab** picks the active option too, then lets
- *   focus move on — it never traps focus in the field. With no active option it only
- *   closes the list.
+ * - **Enter** confirms. **Tab** and **Shift+Tab** leave without executing a command.
+ *   A draft-only autocomplete can opt in to completion on forward Tab.
  * - **Escape** closes an open list and consumes the key (so a surrounding dialog stays
  *   open); on a closed list it is left alone.
  * - **Home / End** belong to the text caret; they drop the cursor back into the field.
@@ -101,7 +100,8 @@ export interface ComboboxConfig<T> {
   /** Prevent opening and committing, including when the editor becomes read-only mid-pick. */
   disabled?: boolean;
   onOpenChange: (open: boolean) => void;
-  /** An option was picked — Enter or Tab on the cursor, or a press. */
+  /** Only for local draft completion; never enable for commands, navigation or writes. */
+  completeOnTab?: boolean;
   onSelect: (option: T, index: number) => void;
   /** Enter with no active option. Omit to let the key reach the form (a search submits). */
   onEnterWithoutActive?: () => void;
@@ -160,6 +160,7 @@ export function useCombobox<T>({
   disabled = false,
   onOpenChange,
   onSelect,
+  completeOnTab = false,
   onCompositionStart,
   onEnterWithoutActive,
   onCompositionEnd,
@@ -274,7 +275,7 @@ export function useCombobox<T>({
           return;
         case 'Tab':
           // Never `preventDefault`: Tab always moves on.
-          if (isOpen && activeIndex >= 0) pick(activeIndex);
+          if (isOpen && completeOnTab && !event.shiftKey && activeIndex >= 0) pick(activeIndex);
           else if (isOpen) onOpenChange(false);
           return;
         case 'Escape':
@@ -292,7 +293,18 @@ export function useCombobox<T>({
           return;
       }
     },
-    [disabled, options.length, isOpen, activeIndex, setActiveIndex, seek, pick, onOpenChange, onEnterWithoutActive],
+    [
+      disabled,
+      options.length,
+      isOpen,
+      activeIndex,
+      setActiveIndex,
+      seek,
+      pick,
+      completeOnTab,
+      onOpenChange,
+      onEnterWithoutActive,
+    ],
   );
 
   return {

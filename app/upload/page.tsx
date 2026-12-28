@@ -9,7 +9,6 @@ import Collapse from '@/components/Collapse';
 import { useConfirm } from '@/components/ConfirmDialog';
 import DropZone from '@/components/DropZone';
 import EmptyState from '@/components/EmptyState';
-import FollowHeight from '@/components/FollowHeight';
 import IconButton from '@/components/IconButton';
 import { Input, Textarea } from '@/components/Input';
 import PageHeader from '@/components/PageHeader';
@@ -766,17 +765,16 @@ function UploadScreen({ user, token, ready }: ReturnType<typeof useSession>) {
               error={errors.tags}
               helper={`至少 ${MIN_UPLOAD_TAGS} 个标签（含分级）；支持中文名称搜索，多个标签用逗号分隔`}
             />
-            <FollowHeight watch={formDraft.tags.length}>
-              <TagWell
-                level={2}
-                title="已添加的标签"
-                tags={formDraft.tags}
-                categories={picked.categories}
-                onRemove={(tag) => edit({ tags: draft.tags.filter((item) => item !== tag) }, ['tags'])}
-                empty="暂无标签"
-                disabled={showBusy}
-              />
-            </FollowHeight>
+            <TagWell
+              level={2}
+              title="已添加的标签"
+              tags={formDraft.tags}
+              categories={picked.categories}
+              onRemove={(tag) => edit({ tags: draft.tags.filter((item) => item !== tag) }, ['tags'])}
+              fallbackFocus={() => tagField.current?.focus()}
+              empty="暂无标签"
+              disabled={showBusy}
+            />
             <UploadQuickTags chosen={chosen} onToggle={toggleTag} disabled={showBusy} />
           </div>
 

@@ -192,7 +192,7 @@ export default function TeamTab({ token }: AdminPanelProps) {
             />
             <IconButton
               size="sm"
-              variant="danger-text"
+              variant="danger-quiet"
               icon={<MdDeleteOutline />}
               aria-label={`删除成员 ${member.name}`}
               loading={deleteMutation.pendingKeys.has(member.id)}

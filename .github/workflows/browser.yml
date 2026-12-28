@@ -117,6 +117,12 @@ jobs:
       - name: Routes and profiles
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bun run test:browser
+      - name: Cross-route layout and keyboard navigation
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node tests/browser/run.mjs --design
+      - name: Choice lists and search suggestions
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node tests/browser/run.mjs --pickers
       - name: Browser compatibility
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bun run test:compat

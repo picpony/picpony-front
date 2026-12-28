@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { readRepoFile } from '../helpers/env.mjs';
+import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('messages.test');
 
@@ -712,4 +713,206 @@ test("P4-F7: a share card's thumbnail is drawn only from Derpibooru's hosts", ()
 test('P4-O8: shares queue behind the conversation outbox', () => {
   assert.match(readRepoFile('components/ShareToContactDialog.tsx'), /sendInLine\(/);
   assert.match(readRepoFile('app/messages/outbox.ts'), /export function sendInLine/);
+});
+
+test('jump to latest follows a growing log and yields immediately to the reader', () => {
+  const hooks = createReactHarness();
+  const log = Object.assign(new EventTarget(), {
+    style: { overflowAnchor: 'auto' },
+    isConnected: true,
+    scrollTop: 100,
+    clientHeight: 400,
+    scrollHeight: 1600,
+  });
+  let frame;
+  const scroll = loadTsModule('lib/scrollTo.ts', {
+    fallbackProxy: true,
+    globals: {
+      document: new EventTarget(),
+      window: new EventTarget(),
+      performance: { now: () => 0 },
+      requestAnimationFrame: (step) => {
+        frame = step;
+        return 1;
+      },
+      cancelAnimationFrame: () => {
+        frame = undefined;
+      },
+    },
+    overrides: {
+      '@/lib/appearance': { motionTier: () => 'standard', scaledMs: (ms) => ms },
+      '@/lib/utils': { clamp: (n, min, max) => Math.min(max, Math.max(min, n)) },
+      '@/lib/tabStrip': { stripProgress: () => (t) => t },
+    },
+  });
+  const { default: ChatJump } = loadTsModule('components/ChatJump.tsx', {
+    fallbackProxy: true,
+    overrides: { ...hooks.dependencies, '@/lib/scrollTo': scroll, '@/lib/utils': { cn: () => '' } },
+  });
+  const button = hooks.render(() => ChatJump({ label: '查看最新回复', scrollerRef: { current: log } })).props.children;
+  const jump = () => button.props.onClick({ currentTarget: { matches: () => false } });
+  jump();
+  frame(100);
+  assert.ok(log.scrollTop > 100 && log.scrollTop < 1200);
+  log.scrollHeight += 200;
+  log.clientHeight -= 60;
+  frame(1200);
+  assert.equal(log.scrollTop, 1460);
+  assert.equal(log.style.overflowAnchor, 'auto');
+  log.scrollTop = 100;
+  jump();
+  frame(100);
+  log.dispatchEvent(new Event('wheel'));
+  assert.equal(frame, undefined);
+  assert.equal(log.style.overflowAnchor, 'auto');
+  hooks.dispose();
+});
+
+test('narrow conversation releases only its own page lock on close, route change and resize', async () => {
+  const hooks = createReactHarness();
+  const main = { inert: false };
+  const column = { clientWidth: 360 };
+  let path = '/messages';
+  let resize;
+  let covered = false;
+  const { default: ChatPane } = loadTsModule('app/messages/ChatPane.tsx', {
+    fallbackProxy: true,
+    globals: {
+      document: { documentElement: {} },
+      getComputedStyle: () => ({ fontSize: '16px' }),
+      ResizeObserver: class {
+        constructor(measure) {
+          resize = measure;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    },
+    overrides: {
+      ...hooks.dependencies,
+      'next/navigation': { usePathname: () => path },
+      '@/lib/overlay': { useExitAnimation: () => true },
+      '@/lib/appScroller': { getAppScroller: () => main },
+      '@/lib/hooks': { useEscapeBack() {} },
+      '@/lib/resource': { useResource: () => ({}) },
+      '@/lib/screenState': { useScreenState: () => [false, () => {}] },
+    },
+  });
+  const props = {
+    token: 'session',
+    me: { id: 1 },
+    active: true,
+    target: null,
+    onScreenChange: (open) => {
+      covered = open;
+    },
+  };
+  const render = async () => {
+    const tree = hooks.render(() => ChatPane(props));
+    tree.props.ref.current = column;
+    await hooks.effects();
+    return findElement(tree, (node) => node.props?.onClickCapture)?.props;
+  };
+  await render();
+  const list = findElement(
+    hooks.render(() => ChatPane(props)),
+    (node) => node.props?.mode === 'list',
+  );
+  const open = () => list.props.onSelect({ id: 2, username: 'Alice' });
+  open();
+  const screen = await render();
+  assert.ok(covered && main.inert && screen.open);
+  screen.onClose();
+  assert.equal((await render()).open, false, 'retain an inert departing thread');
+  assert.ok(!covered && !main.inert);
+  open();
+  await render();
+  path = '/pic/17';
+  assert.equal(await render(), undefined, 'a route handoff must not leave the chat portal above the next page');
+  assert.ok(!covered && !main.inert);
+  path = '/messages';
+  await render();
+  column.clientWidth = 720;
+  resize();
+  assert.equal(await render(), undefined);
+  assert.ok(!main.inert && !covered);
+  main.inert = true;
+  column.clientWidth = 390;
+  resize();
+  await render();
+  hooks.dispose();
+  assert.equal(covered, false);
+  assert.equal(main.inert, true, 'do not release an existing lock');
+});
+
+test('conversation screen uses an uncontained overlay and reverses from its painted pose', async () => {
+  const hooks = createReactHarness();
+  const tracks = [];
+  const panel = {
+    style: {},
+    animate(frames, timing) {
+      const track = {
+        frames,
+        timing,
+        cancel() {
+          this.cancelled = true;
+        },
+      };
+      tracks.push(track);
+      return track;
+    },
+  };
+  const host = {};
+  const painted = { opacity: '0.62', transform: 'matrix(1, 0, 0, 1, 0, 4)' };
+  let tier = 'reduced';
+  let scope;
+  const { testComponent: Screen } = loadTsModule('app/messages/ChatPane.tsx', {
+    expose: 'ConversationScreen',
+    fallbackProxy: true,
+    globals: { document: { querySelector: () => ({ parentElement: host }) }, getComputedStyle: () => painted },
+    overrides: {
+      ...hooks.dependencies,
+      'react-dom': { createPortal: (node) => node },
+      '@/lib/overlay': {
+        useMounted: () => true,
+        OverlayLayerContext: { Provider: 'provider' },
+        useOverlayLayer(open, _ref, options) {
+          scope = { open, ...options };
+          return {};
+        },
+      },
+      '@/lib/appearance': { motionTier: (category) => (category === 'overlay' ? tier : 'off') },
+      '@/lib/motionTokens': { TRAVEL_PX: { small: 8, standard: 16 } },
+      '@/lib/springTiming': {
+        surfaceArrival: (size, category) => ({ effects: size + category, spatial: size + category }),
+        surfaceDeparture: (size, category) => size + category,
+      },
+    },
+  });
+  const render = async (open) => {
+    const tree = hooks.render(() => Screen({ open, contact: { id: 2, username: 'Alice' } }));
+    const section = tree.props.children.props;
+    section.ref.current = panel;
+    await hooks.effects();
+    assert.equal(scope.open, open);
+    assert.equal(scope.history, true);
+    assert.equal(scope.containFocus, false);
+    assert.equal(section['aria-modal'], undefined);
+    assert.equal(section.inert, !open);
+    assert.equal(section.children.props.active, open);
+  };
+  await render(true);
+  assert.equal(tracks[1].frames[0].transform, 'translateY(8px)');
+  assert.equal(tracks[1].timing, 'slowoverlay');
+  await render(false);
+  assert.ok(tracks[0].cancelled && tracks[1].cancelled);
+  assert.equal(tracks[2].frames[0].opacity, painted.opacity);
+  assert.equal(tracks[3].timing, 'defaultoverlay');
+  await render(true);
+  assert.equal(tracks[5].frames[0].transform, painted.transform);
+  tier = 'off';
+  await render(false);
+  assert.equal(panel.style.opacity, '0');
+  assert.equal(tracks.length, 6, 'off commits the target without a new animation');
+  hooks.dispose();
 });

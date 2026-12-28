@@ -106,13 +106,14 @@ export default function ProfileContent({ id, profileSeed }: { id: string; profil
             /* The anchor encloses the tab row *and* the panes: `Pagination` finds it with
                `closest()`, and a page turn lands on the tab row rather than replaying the banner.
                One anchor for all four tabs (R7-036). */
-            <div data-pagination-anchor className="mt-8">
+            <div data-pagination-anchor className="mt-region">
               <Tabs<ProfileTab>
+                activation="manual"
                 tabs={TABS}
                 value={tab}
                 onChange={setPickedTab}
                 label="用户资料标签页"
-                className="mb-6"
+                className="mb-section"
               />
               {/* The layered departure. Safe here because every pane's first-load placeholder
                   carries `data-page-loading` (the lean stands down while one is on screen, so a
@@ -167,7 +168,7 @@ export default function ProfileContent({ id, profileSeed }: { id: string; profil
           ) : (
             /* Tabs depend on the profile and viewer's permissions; wait with one centred
                indicator under the fixed profile header until the record confirms the layout. */
-            <div className="mt-8">
+            <div className="mt-region">
               <PageLoadingIndicator size="pane" indicatorSize="lg" holdFooter label="正在加载用户内容…" />
             </div>
           )}

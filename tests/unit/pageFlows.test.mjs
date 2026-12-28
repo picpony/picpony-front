@@ -19,6 +19,99 @@ const harness = () =>
 const find = findElement;
 const byType = (tree, name) => find(tree, (node) => node.type === name);
 
+test('reversing a swap keeps the painted poses of both keys without a second handoff', async () => {
+  const ui = harness();
+  const runs = [];
+  const node = {
+    animate(frames, timing) {
+      const run = {
+        frames,
+        timing,
+        progress: 0,
+        finished: new Promise(() => {}),
+        cancel() {
+          this.cancelled = true;
+        },
+      };
+      run.effect = { getComputedTiming: () => ({ progress: run.progress }) };
+      runs.push(run);
+      return run;
+    },
+  };
+  const { default: SwapContent } = load('components/SwapContent.tsx', {
+    ...ui.dependencies,
+    '@/lib/appearance': { useMotionTier: () => 'standard', useMotionScale: () => 1, scaledMs: (ms) => ms },
+    '@/lib/motionTokens': { HANDOFF_MS: 69, TRAVEL_PX: { small: 8 } },
+    '@/lib/springTiming': { surfaceArrival: () => ({}), springTiming: () => ({}) },
+    '@/lib/utils': { cn: () => '' },
+  });
+  const render = async (contentKey) => {
+    const draw = () => SwapContent({ contentKey, children: contentKey });
+    ui.render(draw);
+    const tree = ui.render(draw);
+    for (const child of tree.props.children.filter(Boolean)) child.props.ref.current = node;
+    await ui.effects();
+  };
+  await render('a');
+  await render('b');
+  assert.equal(runs[0].timing.delay, 69);
+  runs[0].progress = 0.25; // incoming opacity
+  runs[1].progress = 0.125; // incoming travel
+  runs[2].progress = 0.75; // outgoing fade and travel
+  await render('a');
+  assert.ok(runs.slice(0, 3).every((run) => run.cancelled));
+  assert.equal(runs[3].timing.delay, 0);
+  assert.equal(runs[3].frames[0].opacity, 0.25);
+  assert.equal(runs[4].frames[0].transform, 'translateY(-6px)');
+  assert.equal(runs[5].frames[0].opacity, 0.25);
+  assert.equal(runs[5].frames[0].transform, 'translateY(7px)');
+  ui.dispose();
+});
+
+test('selection and cart bars isolate their motion and reserve a 48px touch pitch before overflowing', async () => {
+  const ui = harness();
+  let finePointer = false;
+  const imports = {
+    ...ui.dependencies,
+    '@/lib/hooks': { useMediaQuery: () => finePointer },
+    '@/lib/constants': { MEDIA: {} },
+    '@/lib/bottomChrome': { clearBottomChrome() {} },
+    '@/lib/utils': { cn: (...names) => names.filter(Boolean).join(' ') },
+    '@/lib/icons': { ICON: {} },
+  };
+  const { default: SelectionBar } = load('components/favorites/SelectionBar.tsx', imports, {
+    ResizeObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+  });
+  const commands = ['移动到', '复制到', '移出'].map((label) => ({ value: label, label }));
+  const draw = () => SelectionBar({ active: false, count: 0, unit: '张', commands });
+  const bar = ui.render(draw);
+  find(bar, (node) => node.props?.className?.includes('sticky')).props.ref.current = {
+    getBoundingClientRect: () => ({ width: 358 }),
+  };
+  await ui.effects();
+  const controls = (tree) => find(tree, (node) => node.props?.['data-selection-travel'] === '').props;
+  const touch = ui.render(draw);
+  assert.equal(controls(touch)['data-motion-spring'], 'list');
+  assert.match(controls(touch).className, /\bgap-2\b/);
+  assert.equal(byType(touch, '@/components/Menu:default').props.items.length, 2);
+  finePointer = true;
+  const fine = ui.render(draw);
+  assert.match(controls(fine).className, /\bgap-1\b/);
+  assert.equal(byType(fine, '@/components/Menu:default'), undefined);
+  ui.dispose();
+  const { default: CartBar } = load('components/shop/CartBar.tsx', imports);
+  const cart = ui.render(() => CartBar({ active: false }));
+  assert.equal(controls(cart)['data-motion-spring'], 'list');
+  for (const tree of [cart, touch]) {
+    const fade = find(tree, (node) => node.props?.className?.includes('transition-opacity'));
+    assert.equal(fade.props['data-motion-spring'], 'list');
+  }
+  ui.dispose();
+});
+
 test('searchState validates page numbers, sort fields, ranking queries, and search URLs', () => {
   const searchState = load('lib/searchState.ts');
   for (const value of [null, '', '0', '-1', '3tail', '2.5', 'Infinity', '9007199254740992']) {
@@ -660,6 +753,7 @@ test('SearchScreen URL state, denied storage, autocomplete, Collapse, and Search
   const { default: SearchToolbar } = load('app/search/SearchToolbar.tsx', {
     ...toolbarHooks.dependencies,
     '@/lib/searchQuery': searchQuery,
+    '@/lib/useChipRemovalFocus': load('lib/useChipRemovalFocus.ts', toolbarHooks.dependencies),
     '@/lib/useScrollFade': { useScrollFade: () => {} },
   });
   const toolbarTree = toolbarHooks.render(() =>

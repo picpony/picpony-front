@@ -308,7 +308,7 @@ function AuthModal({
             <div
               key={`${view}:${flow}`}
               /* A view switch owns this fade; opening the dialog already fades its panel. */
-              className={cn(switched && 'animate-page-transition')}
+              className={cn(switched && 'animate-overlay-swap')}
             >
               <Suspense
                 fallback={

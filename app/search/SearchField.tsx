@@ -219,7 +219,7 @@ export default function SearchField({
         onBlur={() => setListOpen(false)}
         /* Inside the box: the clear control while there is text (M3's search bar), then the
              two actions. Only the submit carries a container; the other two are glyphs at the
-             field's trailing-icon ink. Below `sm` the submit is its glyph alone. */
+             field's trailing-icon ink. In a compact column the submit is its glyph alone. */
         trailing={
           <>
             <IconButton
@@ -227,7 +227,7 @@ export default function SearchField({
               onClick={onImageSearch}
               aria-label="以图搜图"
               icon={<SearchGlyph image />}
-              className={value ? 'max-sm:hidden' : undefined}
+              className={value ? 'compact:hidden' : undefined}
             />
             {/* The submit takes the app bar's own search glyph, so a press lifts the magnifier
                   and crosses the glint exactly as the header's 搜索 does. */}

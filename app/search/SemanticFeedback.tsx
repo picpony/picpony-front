@@ -66,7 +66,7 @@ export default function SemanticFeedback({
   };
 
   return (
-    <div className="mt-12 flex flex-col items-center gap-1 text-center">
+    <div className="mt-region flex flex-col items-center gap-1 text-center">
       <Button variant="text" icon={<MdOutlineFeedback />} onClick={openCaptcha} loading={sending} disabled={sent}>
         {sent ? '已反馈' : '反馈本次搜索结果'}
       </Button>

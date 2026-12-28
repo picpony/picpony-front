@@ -327,7 +327,7 @@ export function iconButtonClasses({
        `IconButton`. Chrome, not content: no long-press text selection, no double-tap zoom. */
     'touch-target select-none touch-manipulation',
     loading ? 'cursor-wait' : disabled ? 'cursor-not-allowed' : 'cursor-pointer',
-    'transition-icon-button',
+    'transition-button',
     /* One indicator, and the width has to agree with the colour: `media` sets
        `--tw-inset-ring-color`, so pairing it with the outset `ring-2` would leave
        that ring at `currentcolor` and draw two. */
@@ -371,7 +371,7 @@ export function iconButtonClasses({
           (size === 'lg' ? 'enabled:hover:not-data-pressed:rounded-lg' : 'enabled:hover:not-data-pressed:rounded-md'),
         /* The M3 Expressive press morph (`IconButtonDefaults`' pressed shape): under the finger
            the container draws its corners in, on the default effects spring like the selected
-           corner (`transition-icon-button`; `IconButton.kt` — no bounce in a shape morph). `data-pressed` comes from `RippleLayer`. */
+           corner (`transition-button`; `IconButton.kt` — no bounce in a shape morph). `data-pressed` comes from `RippleLayer`. */
         !isDisabled && (size === 'lg' ? 'data-pressed:rounded-md' : 'data-pressed:rounded-sm'),
       ),
     !HAS_HEIGHT.test(className) && HEIGHTS[size],

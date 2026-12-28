@@ -436,7 +436,7 @@ export default function DetailVideo({
         />
       )}
       {showFailure && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-auto bg-surface-container-low p-2">
+        <div className="absolute inset-0 z-20 scrollbar-hide flex flex-col overflow-auto [&>*]:my-auto [&>*]:shrink-0 bg-surface-container-low p-2">
           <ErrorRetry size="inline" title="视频加载失败" onRetry={retryFinal} />
         </div>
       )}

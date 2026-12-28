@@ -109,7 +109,7 @@ export default function SubscribeField({
   };
 
   return (
-    <form onSubmit={handleSubmit} action="" className="mb-6" data-subscribe-field>
+    <form onSubmit={handleSubmit} action="" className="mb-section" data-subscribe-field>
       <SearchInput
         shellRef={wrapRef}
         variant="search"

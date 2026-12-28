@@ -299,3 +299,57 @@ test('tag translation cache persists negative misses with TTL without poisoning 
   assert.equal(calls, 4, 'later visits can retry a failed request');
   assert.equal(tags.tagTranslationKey('species:PONY'), 'pony');
 });
+
+test('chip removal follows committed keyboard deletes, not pointer clicks or a stale focus', async () => {
+  const ui = createReactHarness();
+  const document = { body: {}, activeElement: null };
+  const { useChipRemovalFocus } = loadTsModule('lib/useChipRemovalFocus.ts', {
+    overrides: ui.dependencies,
+    globals: { document },
+  });
+  const button = () => ({
+    isConnected: true,
+    focus() {
+      document.activeElement = this;
+    },
+  });
+  const field = button();
+  const row = { querySelectorAll: () => buttons };
+  const buttons = [button(), button(), button()];
+  const render = () => ui.render(() => useChipRemovalFocus(() => field.focus()));
+  const activate = (target, detail = 0) => {
+    target.focus();
+    const handlers = render();
+    handlers.onClickCapture({ currentTarget: row, target, detail });
+    return handlers;
+  };
+  const remove = async (target) => {
+    target.isConnected = false;
+    if (document.activeElement === target) document.activeElement = document.body;
+    render();
+    await ui.effects();
+  };
+  const [first, middle, last] = buttons;
+  activate(middle);
+  await ui.effects();
+  assert.equal(document.activeElement, middle, 'the request alone must not move focus');
+  await remove(middle);
+  assert.equal(document.activeElement, last);
+  activate(last);
+  await remove(last);
+  assert.equal(document.activeElement, first);
+  activate(first);
+  await remove(first);
+  assert.equal(document.activeElement, field);
+
+  const pointer = button();
+  const delayed = button();
+  buttons.push(pointer, delayed);
+  activate(pointer, 1);
+  await remove(pointer);
+  assert.equal(document.activeElement, document.body);
+  activate(delayed).onBlurCapture();
+  await remove(delayed);
+  assert.equal(document.activeElement, document.body, 'leaving the row cancels a delayed handoff');
+  ui.dispose();
+});

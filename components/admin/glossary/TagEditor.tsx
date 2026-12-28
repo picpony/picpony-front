@@ -44,16 +44,19 @@ export default function TagEditor({
   const [original] = useState(tag);
   const stale = original.revision !== tag.revision;
   const [form, setForm] = useState<TagForm>(() => tagFormOf(original));
+  const [uploading, setUploading] = useState(false);
   const initial = tagFormOf(original);
-  const dirty = (Object.keys(initial) as (keyof TagForm)[]).some((key) =>
-    key === 'flags' ? initial.flags?.restricted !== form.flags?.restricted : initial[key] !== form[key],
-  );
+  const dirty =
+    uploading ||
+    (Object.keys(initial) as (keyof TagForm)[]).some((key) =>
+      key === 'flags' ? initial.flags?.restricted !== form.flags?.restricted : initial[key] !== form[key],
+    );
   useEffect(() => {
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
 
   const submit = () => {
-    if (saving || deleting || stale) return;
+    if (uploading || closing || saving || deleting || stale) return;
     onSave(tagSavePayload(form, original));
   };
 
@@ -96,15 +99,22 @@ export default function TagEditor({
           prefix={`glossary-${tag.id}`}
           form={form}
           errors={{}}
-          busy={saving || deleting}
+          busy={saving || deleting || (closing && uploading)}
           creating={false}
+          onUploadingChange={setUploading}
           onChange={(next) => setForm((previous) => ({ ...previous, ...next }))}
         />
         <FormActions>
           <Button type="button" variant="text" onClick={onCancel} disabled={saving}>
             取消
           </Button>
-          <Button type="submit" variant="filled" disabled={stale || deleting} loading={saving}>
+          <Button
+            type="submit"
+            variant="filled"
+            disabled={stale || deleting}
+            loading={saving || uploading}
+            aria-description={uploading ? '正在上传图片…' : undefined}
+          >
             保存
           </Button>
         </FormActions>

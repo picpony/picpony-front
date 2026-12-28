@@ -585,7 +585,7 @@ export default function PolicyScreen({ initialTab }: { initialTab: PolicyKey }) 
 
         {/* 板块切换，样式与消息/通知页一致 */}
         <div ref={rowRef}>
-          <Tabs tabs={TABS} value={active} onChange={select} label="声明与政策" className="mb-6" />
+          <Tabs tabs={TABS} value={active} onChange={select} label="声明与政策" className="mb-section" />
         </div>
 
         {/* The card is *inside* each pane, not around all of them: the shared axis

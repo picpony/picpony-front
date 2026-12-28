@@ -39,7 +39,6 @@ import {
 import { htmlToBBCode, bbcodeToHtml } from '@/lib/bbcode';
 import { readToken } from '@/lib/hooks';
 import { showToast } from '@/components/Toast';
-import { getAssetUrl } from '@/lib/utils';
 import {
   mediaPreview,
   mediaWithoutPreview,
@@ -675,7 +674,7 @@ function syncEditorContext(current: Editor, panels: RichTextEditorPanelsHandle) 
 
 // Frequent tools keep their icons still; the shared wave and toggle state carry the press.
 const TOOL_FEEDBACK =
-  'state-layer transition-icon-button focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset disabled:disabled-content';
+  'state-layer transition-button focus-visible:outline-hidden focus-visible:inset-ring-2 focus-visible:focus-ring-inset disabled:disabled-content';
 
 function ToolButton({
   toolKey,
@@ -846,7 +845,6 @@ export default function RichTextEditor({
      picture whose preview arrived late stayed on the path `<img>` cannot read. */
   const writtenRef = useRef<string | null>(null);
   const uploadsRef = useRef(new Set<AbortController>());
-  const uploadingRef = useRef(0);
   const pendingFocusRef = useRef(false);
   const [overflow, setOverflow] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -885,46 +883,39 @@ export default function RichTextEditor({
     expandedRef.current = expanded;
   });
 
-  const reportUploading = useCallback((delta: number) => {
-    const before = uploadingRef.current > 0;
-    uploadingRef.current = Math.max(0, uploadingRef.current + delta);
-    if (before !== uploadingRef.current > 0) latest.current.onUploadingChange?.(uploadingRef.current > 0);
-  }, []);
-
   /** Uploads a picture and inserts its token preview, reporting the wait to the writer. */
-  const uploadFile = useCallback(
-    async (editor: Editor, file: File) => {
-      if (!latest.current.enableImageUpload || latest.current.disabled) return;
-      const readCredential = latest.current.getToken ?? readToken;
-      const token = readCredential();
-      if (!token) {
-        showToast('登录后才能上传图片', 'error');
-        return;
-      }
-      const controller = new AbortController();
-      uploadsRef.current.add(controller);
-      reportUploading(1);
+  const uploadFile = useCallback(async (editor: Editor, file: File) => {
+    if (!latest.current.enableImageUpload || latest.current.disabled) return;
+    const readCredential = () => (latest.current.getToken ?? readToken)();
+    const token = readCredential();
+    if (!token) {
+      showToast('登录后才能上传图片', 'error');
+      return;
+    }
+    const controller = new AbortController();
+    const uploads = uploadsRef.current;
+    uploads.add(controller);
+    if (uploads.size === 1) latest.current.onUploadingChange?.(true);
+    const current = () =>
+      !controller.signal.aborted && !editor.isDestroyed && readCredential() === token && !latest.current.disabled;
+    const insert = async () => {
       const outcome = await uploadForumPicture(token, file, { signal: controller.signal });
-      uploadsRef.current.delete(controller);
-      reportUploading(-1);
-      if (controller.signal.aborted || editor.isDestroyed || readCredential() !== token || latest.current.disabled) {
-        return;
-      }
+      if (!current()) return;
       if (!outcome.ok) {
         if (!outcome.aborted) showToast(outcome.message, 'error');
         return;
       }
-      const preview = (await mediaPreview(token, outcome.path)) ?? rememberMediaPreview(outcome.path, file);
-      if (editor.isDestroyed || latest.current.disabled) return;
-      editor
-        .chain()
-        .focus()
-        .setImage({ src: preview ?? getAssetUrl(outcome.path), alt: '' })
-        .run();
+      // The stored path is not in the draft until the preview arrives and Tiptap emits its update.
+      const preview = await mediaPreview(token, outcome.path);
+      if (!current()) return;
+      const src = preview ?? rememberMediaPreview(outcome.path, file);
+      editor.chain().focus().setImage({ src, alt: '' }).run();
       latest.current.onUploaded?.(outcome.path);
-    },
-    [reportUploading],
-  );
+    };
+    await insert().finally(() => {
+      if (uploads.delete(controller) && uploads.size === 0) latest.current.onUploadingChange?.(false);
+    });
+  }, []);
 
   const editor = useEditor({
     immediatelyRender: false,
@@ -1101,12 +1092,10 @@ export default function RichTextEditor({
 
   useEffect(
     () => () => {
+      if (!uploadsRef.current.size) return;
       for (const controller of uploadsRef.current) controller.abort();
       uploadsRef.current.clear();
-      if (uploadingRef.current > 0) {
-        uploadingRef.current = 0;
-        latest.current.onUploadingChange?.(false);
-      }
+      latest.current.onUploadingChange?.(false);
     },
     [],
   );

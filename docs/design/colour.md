@@ -101,14 +101,15 @@ Both limited palettes support light and dark schemes and `mono` harmony. The [`�
 - `lib/clearColor.ts` defines the shared chroma rule: light caps at C36 and 96% of available gamut; deep caps at C48 and 72%.
 - Built-in dark fills follow the same hue/register rule seven tones lower.
 - Measure `rampChroma` at `CHROMA_REFERENCE_TONE`, not the pale fill's own narrow gamut.
-- Stronger foreground derivation applies to built-ins and image recommendations. Manual and saved custom themes retain `exact-custom`.
 
-| Role | Built-in policy | Exact custom policy |
-| --- | --- | --- |
-| `on-primary` | White only if both fills reach 4.5:1; otherwise solve dark ink | Existing white-at-3:1 / P20 rule |
-| `primary-ink` | Target 4.6:1, assert at least 4.5:1 on actual surface/highest/selected containers | Existing page-only 2.9:1 light / 3:1 dark rule |
-| `on-primary-ink` | Solved per scheme against `primary-ink` to clear 4.5:1 (white in light, dark ramp tone in dark) | Same 4.5:1 pairing against `primary-ink` per scheme |
-| `on-primary-variant` | 75% of on-primary contrast, floored at 4.5:1 and capped at on-primary; near-white tint capped at C22 | Same, or unchanged on-primary when already below the floor |
+Built-ins, `sky` phases and custom themes must meet the same 4.5:1 text contrast floor in both harmony modes. Adjust the foreground, not the chosen fill.
+
+| Role | Foreground policy |
+| --- | --- |
+| `on-primary` | Share white if it clears both fills. Otherwise lower P20 as needed. If no single ink clears both fills, solve each scheme separately. |
+| `on-primary-variant` | Target 75% of `on-primary` contrast against each scheme’s `primary`, never below 4.5:1 or above `on-primary`. Cap near-white tint at C22. |
+| `primary-ink` | Target 4.6:1 against N90 in light and N30 in dark. Verify at least 4.5:1 against `surface`, `surface-container-highest` and `secondary-container`. |
+| `on-primary-ink` | Solve against each scheme’s `primary-ink` using the same white or dark ramp rule. |
 
 Keep `BRAND_SEED` / `BRAND_SEED_DARK` distinct from `BRAND_RAMP_SEED`. The first pair is the visible fill; the ramp seed retains the mascot's mane and its chroma basis.
 
@@ -161,6 +162,8 @@ Selectors retain the `html` prefix so imported theme blocks outrank root default
 
 Custom multi-hue harmony uses one companion hue for secondary and tertiary. Automatic and relation presets use the shared guards and taper with seed chroma. An explicitly chosen hue is retained. Monochrome harmony hides that choice while preserving it for later.
 
+If a saved or image-derived companion hue is between the 15° stops, show the exact degree on the custom choice. Tab lands on the nearest stop without marking a different colour as selected or changing the preview.
+
 `ColorPicker` cells are real `Hct.from()` results. Keep the hex, hue and selected cell in one atomic `Pick`; rounded hex values alone cannot identify a cell.
 
 Both pickers:
@@ -202,13 +205,15 @@ Arrow keys choose a palette, Home/End choose endpoints. Guard rapid changes agai
 | Outlined Card | `surface` with `outline-variant` |
 | Dialog | `surface-container-high` |
 | Sheet and drawer | `surface-container-low` |
-| Menus, choice lists and suggestions | `surface-container` |
+| Command menus, choice lists and suggestions | `surface-container` with [menu elevation](surfaces.md#elevation) |
 | Fields, code slots and rich-text surface | `surface-container-highest` |
 | Plain tooltip | `inverse-surface` |
 | Progress/slider track | `secondary-container` |
 | Site footer | `surface-container` across both schemes (no top stroke, `forced-boundary` in forced colours), full-colour `PicPonyMark` brand emblem, `on-surface` active nav link, `on-surface-variant` resting links and colophon, and owned `--md-sys-color-on-surface-rgb` internal hairlines (`.site-footer-divider` / `.site-footer-divider-v`) |
 
-Dialog rows step to `surface-container-highest`, and filled `DropZone` uses `surface="dialog"` to step to `surface-container-highest` inside dialogs. When a dialog row hosts filled `surface-container-highest` controls (such as `SettingsRow surface="dialog"`), the row steps down to `surface-container` instead so its controls keep a distinct edge. Quote surfaces follow their host; see [rich text](typography-and-copy.md#colour-media-and-links). Elevation levels are owned by [Surfaces](surfaces.md#elevation).
+Use one role map for form choices, toolbar choices and suggestions in every scheme. The palette supplies the tones. Values and rows use `on-surface`, supporting text and resting captions use `on-surface-variant`. Reserve `secondary-container` / `on-secondary-container` and the check for the committed value. Hover and the keyboard cursor use the [state layers](surfaces.md#state-layers); opening by pointer does not add a focus tint to the checked row. A highlighted suggestion is a cursor, not a committed value.
+
+Dialog rows step to `surface-container-highest`, and filled `DropZone` uses `surface="dialog"` to step to `surface-container-highest` inside dialogs. When a dialog row hosts filled `surface-container-highest` controls (including `SettingsRow` and `InlineEditorPanel` with `surface="dialog"`), the row steps down to `surface-container` instead so its controls keep a distinct edge. Quote surfaces follow their host; see [rich text](typography-and-copy.md#colour-media-and-links). Elevation levels are owned by [Surfaces](surfaces.md#elevation).
 
 On photographs use `on-media`, `on-media-variant`, `media-outline` and `media-plate`; surface roles do not guarantee contrast there. The featured caption uses `--md-sys-featured-scrim` across the full image width.
 
@@ -226,7 +231,7 @@ Use container tones or add an owned token instead of adding alpha to a colour.
 
 Owned alpha colours use `rgb(var(--md-sys-color-*-rgb) / alpha)` so Chrome 109 keeps the same opacity. Scrim and on-media channels are scheme-independent. `scripts/gen/palette.mjs` and `paletteBlocksCss` generate on-surface channels beside the source colour for both built-in and custom palettes, including SSR. Keep channel use inside existing tokens and primitives; it does not permit call-site alpha.
 
-Filled text fields paint the hover layer in `fieldset::before`; a choice button owns its own state layer and ripple. `::after` carries the focus indicator. This preserves the sRGB mix and opacity transition without runtime `color-mix()`. Static OKLCH accents retain their source values and receive build-time fallbacks.
+Filled text fields paint the hover layer in `fieldset::before`; a choice button owns its own state layer and ripple. Do not dim the fill behind a focused or expanded choice caption, or behind an error label. `::after` carries the focus indicator. This preserves the sRGB mix and opacity transition without runtime `color-mix()`. Static OKLCH accents retain their source values and receive build-time fallbacks.
 
 ## Focus
 
@@ -242,7 +247,7 @@ The ordinary ring is the theme's TonalSpot secondary in both harmony modes. It i
 
 An outset ring is over the surrounding page, so filled buttons retain the ordinary ring. The app-bar exception is for controls on the bar.
 
-Use the field fill alone at rest. Text entry, code slots and rich editors have a 2 px `focus` ring while active. Filled or empty, a choice caption stays `on-surface-variant` until the menu is open or the button has visible keyboard focus. Choice buttons show a pressed layer and accented arrow when expanded. An expanded field paints its keyboard ring inside the trigger; never extend its ring around the menu or an adjacent field. Keep the system outline in forced colours. Errors use `error` for labels and messages.
+Use the field fill alone at rest. Text entry, code slots and rich editors have a 2 px `focus` ring while active. Filled or empty, a choice caption stays `on-surface-variant` until the menu is open or the button has visible keyboard focus. Use `primary-ink` for the focused or open chevron and caption unless invalid. A press ends on release; do not hold its layer while the list is open. An expanded field paints its keyboard ring inside the trigger; never extend its ring around the menu or an adjacent field. Keep the system outline in forced colours. Errors use `error` for labels and messages.
 
 ### Forced colours
 
@@ -256,7 +261,7 @@ Use `focus-visible:outline-hidden`, never `outline-none`. The fallback applies t
 
 ## Known contrast exceptions
 
-Exact custom themes retain their established contrast limits. Built-in themes and `sky` phases assert both `primary` against `primary-container` and multi-hue `secondary-container` against `tertiary-container` at `ΔE00 ≥ 3` (`SAME_SWATCH`), and chromatic custom companions assert the same multi-hue container floor. Pale built-in fill boundaries, monochrome TonalSpot Tone-90 gamut convergence (`primary-container` vs `secondary-container`), and some small accent-container/severity pairs remain documented generator reports or `SAME_SWATCH` floors, not claims that every boundary reaches 3:1.
+The generator reports rather than enforces the distance between an exact custom `primary` and `primary-container`. Built-in themes and `sky` phases assert both `primary` against `primary-container` and multi-hue `secondary-container` against `tertiary-container` at `ΔE00 ≥ 3` (`SAME_SWATCH`), and chromatic custom companions assert the same multi-hue container floor. Pale built-in fill boundaries, monochrome TonalSpot Tone-90 gamut convergence (`primary-container` vs `secondary-container`), and some small accent-container/severity pairs remain documented generator reports or `SAME_SWATCH` floors, not claims that every boundary reaches 3:1.
 
 The primary family is not subject to the accent's semantic-distance guard. Severity ramps are tuned as a set rather than copying M3 error chroma while leaving success/warning unrelated. Do not remove these exceptions or tighten a threshold without revisiting the design decision.
 
@@ -268,4 +273,4 @@ The primary family is not subject to the accent's semantic-distance guard. Sever
 4. Add a new role in both root scheme blocks once; subsequent generation maintains it.
 5. Run `bun run check` and inspect both harmony modes, light/dark, custom values and forced colours.
 
-Palette checks cover derivation, contrast, reference harmony, separation and generated output. `tests/unit/imageRecommendations.test.mjs` covers recommendation and quantizer regressions. Moving HCT imports also requires `bun run perf:weight` to confirm that the engine remains outside initial route documents.
+Palette checks cover derivation, contrast, reference harmony, separation and generated output. Browser route and statistics suites also check rendered text contrast with axe; do not disable the rule for non-text palette exceptions. `tests/unit/palette.test.mjs` checks custom contrast, preview and installation. `tests/unit/imageRecommendations.test.mjs` covers recommendation and quantizer regressions. Moving HCT imports also requires `bun run perf:weight` to confirm that the engine remains outside initial route documents.

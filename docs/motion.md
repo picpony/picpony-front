@@ -15,7 +15,7 @@ For controls, [useGlyphImpulse](../components/icons/useGlyphImpulse.ts) moves on
 | Hover, focus, state layer, ink | `fastEffects` | `fastEffects` | State layers |
 | Ripple | 75 ms linear fade-in; soft-feathered fast-launch decelerating wave (`cubic-bezier(0.2, 0.8, 0.4, 1)`), held while pressed | 220 ms standard-eased dissolve (`cubic-bezier(0.4, 0, 0.2, 1)`) after spread (140 ms cancel) | `lib/ripple.ts` |
 | Button / icon-button pressed or selected corner | `defaultEffects` | `defaultEffects` | `Button.kt`, `IconButton.kt` |
-| Switch handle | `fastSpatial` for travel, press and release; colour `fastEffects` | `fastSpatial` | `Switch.kt`; sprung press is a project refinement |
+| Switch handle | `fastSpatial` for horizontal travel; `defaultEffects` scales the disc to the inner track diameter, `fastEffects` for colour | Scale down on `defaultEffects` without rebound. The check and halo only travel. | `ToggleSwitch` |
 | Radio dot, checkbox pop, badge pop, reaction fill, icon swap | `fastSpatial`; opacity `fastEffects`; radio ring colour `defaultEffects` | Assigned effects fade | `RadioButton.kt` |
 | Checkbox mark / box | Mark `defaultSpatial`, box `defaultEffects` | Box `fastEffects`; mark uses `CHECK_SNAP_DELAY_MS` | `Checkbox.kt` |
 | Slider handle ink | `fastSpatial` press/focus narrowing inside a fixed box | `fastSpatial` restoration | `Slider.kt` (`ThumbContent`) |
@@ -48,26 +48,28 @@ For controls, [useGlyphImpulse](../components/icons/useGlyphImpulse.ts) moves on
 | Chip selected | Fill `fastEffects`; a filter chip's leading check opens its slot and steps the label padding on `fastSpatial`, the glyph grows on `fastSpatial` and fades on `fastEffects` | Same split | `Chip.tsx` |
 | Form text and choice fields | Caption position and scale use `fastSpatial`; ink and ring opacity use `fastEffects`. | Keep labels raised for values and open lists. Skip travel for reduced feedback or immediate entry. | `.m3-field` |
 | Code slots and rich-text editor | Only the active focus ring fades on `fastEffects`. | Keep the ring while an editor panel owns focus. | `.m3-field-surface` |
-| Tab indicator / content colour | Indicator `defaultSpatial`, colour `defaultEffects` | Colour `fastEffects` | `TabRow.kt`, `Tab.kt` |
+| Tab indicator / content colour | `tabs`: indicator `defaultSpatial`, colour `defaultEffects`; home glyph reveal only under standard tabs | Colour `fastEffects`; the press wave stays on `feedback` | `TabRow.kt`, `Tab.kt` |
 
 ## Surfaces and layout
 
 | Component | Arrival / change | Departure | Reference |
 | --- | --- | --- | --- |
 | Command menu or tooltip | Scale `fastSpatial`, opacity `fastEffects` | Same split | `DropdownMenu`, `Tooltip.kt` |
-| Field choice list | The `optionList` spring (control stiffness, surface damping) translates the fill, shadow and row window from the joint. The rows counter-slide so the text stays still. The chevron follows the same clock. The free edge settles with one small overshoot. | `defaultEffects` brings the edge back. Derive the near corners from the revealed distance, including when reversing. | `Popover`, `optionListMotion` |
+| Field choice list | `fastSpatial` like a command menu. On a fresh `Select` opening, paint up to one frame into the spring after activation. The unscaled group travels 16 dp on the spring itself. Soften the turn and the free edge together; cap edge overshoot at 8 dp. The trigger end of the shadow stays fixed. The list end follows the plate. Both fade with the panel. | `defaultEffects` folds the group into the field. Fade the plate over the last 32 dp. Reversals carry the live spring position and velocity. No per-row delays. | `Popover`, `optionListMotion` |
 | Toast | Travel `fastSpatial`, opacity `fastEffects`; stack `layout` | Same split | `SnackbarHost` |
-| `SwapContent` | `surfaceArrival('fast')` after `HANDOFF_MS` | `fastEffects` | `AnimatedContent` |
-| Dialog | `surfaceArrival('default')`; an 8 px rise with `ENTER_SCALE.surfaceReduced`, on every tier | `defaultEffects`; the same pose | Project mapping |
-| Sheet, side panel, modal drawer | `defaultSpatial` with edge skirt; scrim `defaultEffects` | Surface `fastEffects`, scrim `defaultEffects`; drag dismiss `fastEffects`, settle-back `defaultSpatial` | `BottomSheet.kt`, `ModalNavigationDrawer` |
+| `SwapContent` | `surfaceArrival('fast')` after `HANDOFF_MS`; on reversal, resume both keyed poses without the delay | `fastEffects` | `AnimatedContent` |
+| Local replacement | `defaultEffects`: `animate-overlay-swap` for dialog steps, `animate-list-swap` after the list handoff, `animate-fade-in` for a local result | Never replay the page entrance | Project mapping |
+| Narrow conversation | `surfaceArrival('slow', 'overlay')`, 16 px travel (8 px reduced) | `surfaceDeparture('default', 'overlay')`; reverse from the painted pose | `ChatPane` |
+| Dialog | `surfaceArrival('default')`; an 8 px rise with `ENTER_SCALE.surfaceReduced` unless off | `defaultEffects`; the same pose | Project mapping |
+| Sheet, side panel, modal drawer | `overlay`: `defaultSpatial` with edge skirt, `defaultEffects` for scrim; reduced uses `defaultEffects`, 8 px and opacity | Surface `fastEffects`, scrim `defaultEffects`. Track a drag directly; under reduced motion fade from the dragged position if beyond 8 px. Once closed, keep the phone drawer hidden across preference changes | `BottomSheet.kt`, `ModalNavigationDrawer` with reduced travel |
 | Docked drawer / content width | `layout` | `layout` | Project mapping |
 | Search suggestions | Same reveal as field lists; use `layout` to replace results in place. | Keep the last visible rows and pause resizing during exit. Reopening replaces them immediately. The inner ring fades in place. Reduced keeps the fade; off is immediate. | `Popover` |
-| Collapsible panel | Bounds `layout`, content `defaultEffects`, both in `list` | Bounds `layout`, content `fastEffects` | `animateContentSize`, `expandVertically` |
+| Collapsible panel (including `ReplyQuote`) | Bounds `layout`, content `defaultEffects`, both in `list` | Bounds `layout`, content `fastEffects` | `animateContentSize`, `expandVertically` |
 | Home featured image | Reveal upward from the gallery tabs on `layout`, fade on `defaultEffects` | Remove from flow immediately, clip and fade the inert card on `layout` and `fastEffects` | Fade only on reduced motion. Preserve the [tab position](scrolling.md#tab-offsets) independently of motion. |
 | Banner announcement rows, `OfflineBanner` | `Collapse`: bounds `layout`, content `defaultEffects`, in `list`; a row marked `data-collapse-enter` arrives from the closed pose | `Collapse`: bounds `layout`, content `fastEffects` | [Collapse](design/primitives.md#lists-grids-and-presence) |
-| `FollowHeight`, `SizeSwap`, cart spacer | `layout` | `layout` | `animateContentSize`, `SizeTransform` |
-| List/grid/table placement | `layout`; new grid card `defaultSpatial` + `defaultEffects` | `fastEffects` | `Modifier.animateItem` |
-| Selection / cart bar | `surfaceArrival('default')` | `fastEffects` | Project mapping |
+| `FollowHeight` (including `TagWell`), `SizeSwap`, cart spacer | `layout` | `layout` | `animateContentSize`, `SizeTransform` |
+| List/grid/table placement | `layout`; new grid card `defaultSpatial` + `defaultEffects`. Reduced lists, grids and tables fade arrivals and departures without scaling cards or moving neighbours | `fastEffects` | `Modifier.animateItem` |
+| Selection / cart bar | `list`: `defaultSpatial` travel and `defaultEffects` opacity, including the accompanying spacer on `layout` | `fastEffects` | Project mapping |
 | Gallery cascade, `Reveal` | `surfaceArrival('default')`, `STAGGER` | No separate exit | Project mapping |
 
 ## Navigation and media
@@ -75,7 +77,7 @@ For controls, [useGlyphImpulse](../components/icons/useGlyphImpulse.ts) moves on
 | Transition | Roles |
 | --- | --- |
 | Tab strip and following controls | `PAGER_SPRING`, launched at half its rate; reduced controls change position through an effects fade |
-| Lightbox swipe / zoom | `PAGER_SPRING` / `layout` |
+| Lightbox swipe / zoom | Standard: `PAGER_SPRING` duration for paging, `layout` duration with viewer-provided zoom interpolation. [Reduced and off](transitions.md#fullscreen-image-viewer) follow the image category. |
 | Fullscreen lightbox | Bottom arrival `slowSpatial`, opacity `slowEffects`; exit `defaultEffects`. Shell depth follows `slowSpatial` and returns on `defaultEffects`; see [Fullscreen image viewer](transitions.md#fullscreen-image-viewer) |
 | Route fade through | Exit `fastEffects`, rise `defaultEffects`; arrival `slowEffects` after `HANDOFF_MS` |
 | [Site footer](transitions.md#height-and-footer) | `layout` follows a changed visible edge in the route or tab category; no opacity track. Reduced and off use normal flow |
@@ -94,7 +96,7 @@ All loading loops follow the [visibility and motion tier rules](motion-system.md
 
 | Component | Role |
 | --- | --- |
-| Determinate meter, vote ratio | `PROGRESS_SPRING`; tone `fastEffects`; waiters use `COMPONENT_SPRING_MS.progress` |
+| Determinate meter, vote ratio | `feedback`: `PROGRESS_SPRING`, tone `fastEffects`. At batch completion retire Stop immediately. For batch completion and level rollover, wait for the actual fill transform; no transition means no wait. Use `COMPONENT_SPRING_MS.progress` at slow speed only as a watchdog. |
 | Top loading bar | `layout`, so completion does not wait for a slow progress settle |
 | Indeterminate spinner / loading dots | `--ease-loop`; the off tier keeps only the ring's turn, over a fade instead of a dash |
 | M3E morphing `LoadingIndicator` | 7-shape polygon morph (`650 ms` cadence, `ζ = 0.6, k = 200` spring + `50°` linear / `90°` spring dual rotation) on one shared rAF clock with frame-0 `autoPause` handoff sync and pause-preserving resume; delayed arrival splits `fastEffects` opacity + `fastSpatial` scale and settled dismissal retreats on `fastEffects`; reduced uses critically damped `ζ = 1.0`; off (and `custom` with `data-motion-feedback="off"`) freezes on `SoftBurst` with a slow `4 s` CSS turn and disables scale |

@@ -155,7 +155,10 @@ export default function PostsPane({ profile, id, own, ready, active, token, now 
           />
         </div>
       )}
-      <div className={cn('transition-opacity spring-default-effects', read.isLoading ? 'paging-dim' : 'opacity-100')}>
+      <div
+        inert={read.isLoading || undefined}
+        className={cn('transition-opacity spring-default-effects', read.isLoading ? 'paging-dim' : 'opacity-100')}
+      >
         {data.posts.map((post) => (
           <MemoPostRow key={post.id} post={post} token={token} now={now} />
         ))}
@@ -167,7 +170,6 @@ export default function PostsPane({ profile, id, own, ready, active, token, now 
           onPageChange={turnPage}
           onPrefetchPage={(next) => userPosts.prefetch({ id, page: next, token })}
           disabled={read.isLoading}
-          className="mt-8"
         />
       )}
     </div>

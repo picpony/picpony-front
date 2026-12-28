@@ -88,8 +88,8 @@ export default function ReportView({
   };
 
   return (
-    <div className="mb-8">
-      <Card variant="elevated" padding="md" className="mb-6">
+    <div className="mb-region">
+      <Card variant="elevated" padding="md" className="mb-section">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="flex min-w-0 flex-1 basis-56 items-center gap-3">
             <span
@@ -244,12 +244,7 @@ function ScenarioRow({ scenario, refreshHz }: { scenario: PerfScenario; refreshH
             <span className="w-11 text-right text-label-m tabular-nums text-on-surface-variant">
               {pct(s.smoothness)}
             </span>
-            <span className="block h-1 w-16 overflow-hidden rounded-full bg-secondary-container forced-boundary">
-              <span
-                className="block h-full rounded-full bg-secondary forced-mark"
-                style={{ width: `${smoothnessPct}%` }}
-              />
-            </span>
+            <ProgressBar value={smoothnessPct} label={`${scenario.label} 流畅度`} className="w-16" />
           </span>
         )}
 
@@ -268,7 +263,7 @@ function ScenarioRow({ scenario, refreshHz }: { scenario: PerfScenario; refreshH
       </button>
 
       <Collapse open={open} id={panelId} role="region" aria-label={scenario.label}>
-        <div className="@container flex flex-col gap-3.5 border-t border-outline-variant px-4 pt-3.5 pb-4">
+        <div className="@container flex flex-col gap-4 border-t border-outline-variant p-4">
           {incomplete > 0 && (
             <p className="flex items-center gap-2 rounded-sm bg-error-container px-3 py-2 text-body-s tabular-nums text-on-error-container">
               <MdErrorOutline size={ICON.dense} className="shrink-0" aria-hidden="true" />
@@ -285,7 +280,7 @@ function ScenarioRow({ scenario, refreshHz }: { scenario: PerfScenario; refreshH
                 （不计入总体结论）
               </p>
             )}
-            <div className="flex flex-col gap-3 rounded-sm bg-surface-container px-3.5 py-3 forced-boundary @2xl:flex-row @2xl:items-center @2xl:gap-4">
+            <div className="flex flex-col gap-3 rounded-sm bg-surface-container p-3 forced-boundary @2xl:flex-row @2xl:items-center @2xl:gap-4">
               <div className="flex flex-col gap-1.5 @2xl:w-48 @2xl:shrink-0 @2xl:border-r @2xl:border-outline-variant @2xl:pr-4">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-label-m text-on-surface-variant">流畅度</span>
@@ -355,7 +350,7 @@ function StressChecks({ scenario }: { scenario: PerfScenario }) {
       <p className="mb-1.5 text-label-m tabular-nums text-on-surface-variant">
         正确性检查 · 共 {g.actions} 次操作 · 直接切换 {g.cuts} 次（不计入结论）
       </p>
-      <ul className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-sm bg-surface-container px-3.5 py-2.5 forced-boundary @xl:grid-cols-4">
+      <ul className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-sm bg-surface-container p-3 forced-boundary @xl:grid-cols-4">
         {checks.map((check) => (
           <li key={check.label} className="min-w-0">
             <div className="flex items-center gap-1.5">
@@ -371,7 +366,7 @@ function StressChecks({ scenario }: { scenario: PerfScenario }) {
       {g.events.length > 0 && (
         <div className="mt-2.5">
           <p className="mb-1.5 text-label-m text-on-surface-variant">记录到的异常</p>
-          <ul className="flex flex-col gap-1 rounded-sm bg-surface-container px-3.5 py-2.5 font-mono text-body-s tabular-nums wrap-anywhere text-on-surface forced-boundary">
+          <ul className="flex flex-col gap-1 rounded-sm bg-surface-container p-3 font-mono text-body-s tabular-nums wrap-anywhere text-on-surface forced-boundary">
             {g.events.map((event) => (
               <li key={event}>{event}</li>
             ))}
@@ -539,7 +534,7 @@ function WorstFrames({ samples }: { samples: PerfSample[] }) {
       <p className="mb-1.5 text-label-m text-on-surface-variant">每一轮最长的长帧</p>
       <ul className="divide-y divide-outline-variant rounded-sm bg-surface-container forced-boundary">
         {worst.map(({ round, detail }) => (
-          <li key={round} className="px-3.5 py-2.5">
+          <li key={round} className="p-3">
             <WorstFrame round={round} detail={detail} />
           </li>
         ))}

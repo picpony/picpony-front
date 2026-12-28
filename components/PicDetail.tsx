@@ -1070,6 +1070,7 @@ export default function PicDetail({ presentation = 'page', seed = null }: PicDet
         showToast('原图下载失败', 'error', {
           action: {
             label: '在新标签页打开',
+            viewerSafe: true,
             /* Open the canonical original URL directly in a new tab on a fresh gesture. */
             onClick: () => window.open(source.url, '_blank', 'noopener,noreferrer'),
           },

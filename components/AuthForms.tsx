@@ -471,7 +471,7 @@ function RegisterForm(props: ViewProps) {
   };
   const stepProps = { ...props, onPendingChange, focusOnMount: props.focusOnMount || arrived };
   return (
-    <div key={props.pending ? 'verify' : 'details'} className={cn(arrived && 'animate-page-transition')}>
+    <div key={props.pending ? 'verify' : 'details'} className={cn(arrived && 'animate-overlay-swap')}>
       {props.pending ? <VerifyEmail {...stepProps} pending={props.pending} /> : <RegisterDetails {...stepProps} />}
     </div>
   );
@@ -926,7 +926,7 @@ function ResetForm({
   return (
     <div ref={viewRef}>
       <BackToLogin onSwitch={onSwitch} />
-      <div key={step} className={cn(stepChanged && 'animate-page-transition')}>
+      <div key={step} className={cn(stepChanged && 'animate-overlay-swap')}>
         <ViewHeading id={headingId} className={step === 'request' ? 'mb-8' : 'mb-2'}>
           {step === 'request' ? '找回密码' : '重置密码'}
         </ViewHeading>

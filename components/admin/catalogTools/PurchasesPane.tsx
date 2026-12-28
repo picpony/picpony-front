@@ -130,7 +130,8 @@ export default function PurchasesPane({
                 <Button
                   size="xs"
                   variant="danger-text"
-                  disabled={mutation.busy || mutation.uncertain}
+                  loading={mutation.busyRow === row.id}
+                  disabled={read.isPrevious || mutation.busy || mutation.uncertain}
                   onClick={() =>
                     confirmThen(
                       '确认退款',
@@ -140,6 +141,7 @@ export default function PurchasesPane({
                           () => api.refundShopPurchase(token, row.id),
                           () => showToast(`已退还 ${row.total_amount} 金币`, 'success'),
                           committed,
+                          row.id,
                         ),
                       { tone: 'danger' },
                     )
@@ -189,9 +191,10 @@ export default function PurchasesPane({
           rows={read.data?.rows ?? []}
           listKey={listKey}
           rowKey={(row) => row.id}
+          paging={read.isPrevious && read.isLoading}
           loading={read.data === undefined && !read.error}
           {...tableError(
-            legacy ? '旧版流水加载失败' : '消费记录加载失败',
+            `${legacy ? '旧版流水' : '消费记录'}${read.isPrevious ? `第 ${pages.page} 页` : ''}加载失败`,
             read.error ? apiErrorMessage(read.error) : undefined,
           )}
           onRetry={read.error && isRetryable(read.error) ? read.refresh : undefined}

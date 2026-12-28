@@ -44,6 +44,7 @@ const entry = `
 import React, {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Field,Input,Textarea} from '@/components/Input';
+import Button from '@/components/Button';
 import CodeInput from '@/components/CodeInput';
 import ColorField, {isHexColor} from '@/components/admin/ColorField';
 import Select from '@/components/Select';
@@ -52,6 +53,7 @@ import ToggleSwitch from '@/components/ToggleSwitch';
 import Radio from '@/components/Radio';
 import Checkbox from '@/components/Checkbox';
 import {BRAND_SEED} from '@/lib/paletteSpec';
+window.completedCodes = [];
 function Controls() {
   const [code,setCode]=useState('258');
   const [text,setText]=useState('分享日常速写，也记录每张作品背后的故事。');
@@ -81,12 +83,17 @@ function Controls() {
     </section>
     <section><h2>账号验证</h2>
       <Input label="邮箱地址" type="email" helper="用于接收验证码" value={mail} onChange={e=>setMail(e.target.value)} error={mail.endsWith("@")?"请填写完整的邮箱地址":undefined}/>
-      <Input label="当前密码" type="password" defaultValue="demo-only" autoComplete="off"/>
-      <div className="code"><h3>邮箱验证码</h3><Field helper="请输入收到的六位数字"><CodeInput value={code} onChange={setCode}/></Field></div>
+      <div className="code"><h3>邮箱验证码</h3><Field helper="请输入收到的六位数字">
+        <CodeInput value={code} onChange={setCode} onComplete={value=>window.completedCodes.push(value)}/>
+      </Field></div>
+      <Input label="新密码" type="password" defaultValue="demo-only" autoComplete="new-password"/>
     </section>
     <section><h2>搜索与筛选</h2>
       <SearchInput variant="search" aria-label="搜索作品" placeholder="搜索作品或标签" value={search} onChange={setSearch}/>
       <div className="bar"><SearchInput className="flex-1" placeholder="筛选作者" value="" onChange={()=>{}}/><Select aria-label="排序" value={sort} options={[{value:"new",label:"最新发布"},{value:"fav",label:"收藏最多"}]} onChange={setSort} size="sm" shape="pill"/></div>
+      <div data-contrast-check="" className="flex flex-wrap gap-2">
+        <Button variant="danger">删除</Button><Button variant="success">通过</Button><Button variant="warning">警告</Button>
+      </div>
     </section>
   </main>;
 }

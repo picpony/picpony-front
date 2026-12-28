@@ -72,6 +72,8 @@ interface MasonryGridProps {
    * render at once (see below).
    */
   listKey?: string;
+  /** Page owning the supplied images. A retained page cannot activate the new sequence. */
+  page?: number;
   /**
    * PicPony's comment counts, when the list already has them (本站讨论's rows carry them). Without
    * it the grid asks for its page's counts itself, once, and never waits for them.
@@ -336,9 +338,10 @@ function playEdit({
 
   /* Reads. */
   const geometry = concealed ? null : gridGeometry(grid);
-  const motion = geometry && motionTier('list') !== 'off';
+  const tier = geometry ? motionTier('list') : 'off';
+  const glide = tier === 'standard';
   const shifts = new Map<HTMLElement, { x: number; y: number }>();
-  if (motion) {
+  if (glide) {
     for (const el of moves.keys()) {
       if (!el.isConnected || (el.hasAttribute('data-tab-pane') && insideConcealedPane(el))) continue;
       shifts.set(el, currentShift(el));
@@ -356,7 +359,7 @@ function playEdit({
       if (need > natural + 0.5) floor = Math.ceil(Math.min(need, before));
     }
     lift = Math.max(natural, floor) - before;
-    if (motion && Math.abs(lift) >= 0.5) followers = followersOf(grid.parentElement ?? grid);
+    if (glide && Math.abs(lift) >= 0.5) followers = followersOf(grid.parentElement ?? grid);
   }
 
   /* Writes: the render's hold let go, the floor in its place where the offset needs one. */
@@ -369,9 +372,11 @@ function playEdit({
   if (geometry) void grid.offsetHeight;
   if (scroller) scroller.style.overflowAnchor = anchoring;
   setHold(floor && scroller ? watchFloor(grid, scroller, floor, placement) : null);
-  if (!geometry || !motion) {
+  if (!glide) {
     for (const animation of moves.values()) animation.cancel();
     moves.clear();
+  }
+  if (!geometry || tier === 'off') {
     for (const el of grid.children) cancelFade(el);
     onLeft(null);
     return;
@@ -379,6 +384,7 @@ function playEdit({
 
   const index = new Map(images.map((image, at) => [image.id, at]));
   const move = springTiming('layout', 'list');
+  const grow = springTiming('defaultSpatial', 'list');
   const enter = springTiming('defaultEffects', 'list');
   const exit = { ...springTiming('fastEffects', 'list'), fill: 'forwards' as const };
   const track = (el: HTMLElement, animation: Animation) => {
@@ -400,10 +406,12 @@ function playEdit({
       const at = shift ? `translate(${shift.x}px, ${shift.y}px)` : '';
       moves.get(el)?.cancel();
       const fade = el.animate(
-        [
-          { opacity: 1, transform: at || 'none' },
-          { opacity: 0, transform: `${at} scale(${ENTER_SCALE.item})` },
-        ],
+        glide
+          ? [
+              { opacity: 1, transform: at || 'none' },
+              { opacity: 0, transform: `${at} scale(${ENTER_SCALE.item})` },
+            ]
+          : [{ opacity: 1 }, { opacity: 0 }],
         exit,
       );
       fades.set(el, fade);
@@ -422,9 +430,10 @@ function playEdit({
     if (at === undefined) continue;
     if (!was || returning) {
       el.animate([{ opacity: 0 }, { opacity: 1 }], enter);
-      track(el, el.animate([{ transform: `scale(${ENTER_SCALE.item})` }, { transform: 'none' }], move));
+      if (glide) track(el, el.animate([{ transform: `scale(${ENTER_SCALE.item})` }, { transform: 'none' }], grow));
       continue;
     }
+    if (!glide) continue;
     const from = slotBox(was, geometry);
     const to = slotBox(items[at], geometry);
     const shift = shifts.get(el) ?? { x: 0, y: 0 };
@@ -518,12 +527,13 @@ export default memo(function MasonryGrid({
   entrance = true,
   sequence,
   listKey,
+  page,
   siteComments,
   selection,
 }: MasonryGridProps) {
   const listId = useId();
   const key = listKey ?? sequence?.key ?? `grid:${listId}`;
-  const latest = useMemo(() => ({ images: latestImages, key }), [latestImages, key]);
+  const latest = useMemo(() => ({ images: latestImages, key, page }), [latestImages, key, page]);
   const deferred = useDeferredValue(latest);
   const shown = deferred.key === latest.key ? deferred : latest;
   const images = shown.images;
@@ -777,6 +787,7 @@ export default memo(function MasonryGrid({
           ref={gridRef}
           role="list"
           data-masonry-grid={listId}
+          inert={shown.page !== page || undefined}
           className="masonry-grid"
           style={gridStyle as CSSProperties}
         >

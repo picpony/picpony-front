@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { requireTypeStripping } from '../../scripts/lib/tsResolve.mjs';
 import { installBrowserEnv, readRepoFile } from '../helpers/env.mjs';
+import { createReactHarness, findElement, loadTsModule } from '../helpers/vmLoader.mjs';
 
 requireTypeStripping('detail.test');
 
@@ -189,6 +190,47 @@ test("the image translation job reads the queue, the finished picture and the se
     }),
   );
   assert.equal(await translate.readTranslateEnabled(), false);
+});
+
+test('each reveal of the same decoded translation keeps the original through the new fade', async () => {
+  const hooks = createReactHarness();
+  const { default: DetailImage } = loadTsModule('components/DetailImage.tsx', {
+    fallbackProxy: true,
+    overrides: {
+      ...hooks.dependencies,
+      '@/lib/imageLoader': { createInitialAttempt: (url) => ({ url }) },
+      '@/lib/utils': { cn: (...values) => values.join(' ') },
+      './detail/useDetailMediaHeroBridge': { useDetailMediaHeroBridge: () => ({ finalReadyRef: { current: false } }) },
+    },
+  });
+  const render = (showTranslation) => {
+    const tree = hooks.render(() =>
+      DetailImage({
+        imageId: 1,
+        finalSrc: 'original',
+        previewSrc: 'preview',
+        translationSrc: 'translated',
+        showTranslation,
+      }),
+    );
+    const layer = (src) => findElement(tree, (node) => node.props?.src === src).props;
+    return { translated: layer('translated'), original: layer('original'), preview: layer('preview') };
+  };
+  const decoded = { isConnected: true, complete: true, naturalWidth: 100, decode: () => Promise.resolve() };
+  render(true).translated.onLoad({ currentTarget: decoded });
+  await hooks.effects();
+  for (let i = 0; i < 2; ++i) {
+    const fading = render(true);
+    assert.equal(fading.translated.style.opacity, 1);
+    assert.equal(fading.original.style, undefined);
+    assert.equal(fading.preview.style, undefined);
+    fading.translated.onTransitionEnd({ propertyName: 'opacity' });
+    assert.equal(render(true).original.style.opacity, 0);
+    const restored = render(false);
+    assert.equal(restored.translated.style.opacity, 0);
+    assert.equal(restored.original.style, undefined);
+  }
+  hooks.dispose();
 });
 
 test('a download is named by the picture', () => {

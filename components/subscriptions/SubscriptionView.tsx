@@ -196,6 +196,7 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
         )}
         <div
           ref={setRows}
+          inert={read.isLoading || undefined}
           className={`transition-opacity spring-default-effects ${read.isLoading ? 'paging-dim' : 'opacity-100'}`}
         >
           <MasonryGrid images={read.data.images} sequence={sequence} listKey={listKey} />
@@ -218,7 +219,7 @@ export default function SubscriptionView({ tag, contentFilter }: { tag: string; 
     <>
       <PageBack onClick={back} />
       <div className="mx-auto w-full max-w-7xl page-back-room-7xl">
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        <div className="mb-section flex min-h-10 flex-wrap items-start justify-between gap-x-4 gap-y-3">
           {/* The heading always holds text (it names the page), so while the dictionary is asked
               it is the tag itself, and the line under it — where the tag goes once a Chinese name
               takes the heading — is held open, so a name arriving moves nothing below it; the name

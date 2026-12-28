@@ -182,8 +182,8 @@ export function ChatRoutingSection({ token, config }: Props) {
           <PresenceList items={fallbacks} getKey={(id) => id} fallbackFocus={() => fallbackHeading.current}>
             {(entries, ref) => (
               <ol ref={ref} aria-label="备选模型顺序" className="relative">
-                {entries.map(({ item: id, key, leaving }) => {
-                  const index = fallbacks.indexOf(id);
+                {entries.map(({ item: id, key, leaving }, position) => {
+                  const index = leaving ? position : fallbacks.indexOf(id);
                   const model = config.models.find((m) => m.id === id);
                   const label = names.get(id) ?? model?.name ?? '已删除的模型';
                   return (

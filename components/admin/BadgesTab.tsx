@@ -72,15 +72,13 @@ export default function BadgesTab({ token }: AdminPanelProps) {
       />
       <Tabs value={sub} onChange={setSub} activation="manual" label="徽章管理分区" tabs={SUB_TABS} />
       <TabPanes value={sub}>
-        <TabPane inertWhenInactive value="grant">
+        <TabPane value="grant">
           <GrantPane token={token} />
         </TabPane>
-        <TabPane inertWhenInactive value="links">
+        <TabPane value="links">
           <LinksPane token={token} links={links} asked={linksAsked} />
         </TabPane>
-        <TabPane inertWhenInactive value="badge-dictionary">
-          {dictionaryAsked && <BadgeDictionaryPane token={token} />}
-        </TabPane>
+        <TabPane value="badge-dictionary">{dictionaryAsked && <BadgeDictionaryPane token={token} />}</TabPane>
       </TabPanes>
     </div>
   );

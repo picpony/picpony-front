@@ -369,6 +369,7 @@ export function FaveGridView({
           ref={setRows}
           /* The paging dim, for a turn only (M1-001): dimmed on every read, a removal blinked
              the whole grid while it re-read the page underneath the rows it already showed. */
+          inert={turning || undefined}
           className={`transition-opacity spring-default-effects ${turning ? 'paging-dim' : 'opacity-100'}`}
         >
           <MasonryGrid
@@ -387,7 +388,6 @@ export function FaveGridView({
           onPageChange={setPage}
           onPrefetchPage={state.prefetchPage}
           disabled={turning}
-          className="mt-8"
         />
       )}
       <FailedTurnHold failed={failed} rows={rows} failure={failureRef} />

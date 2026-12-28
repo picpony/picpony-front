@@ -172,14 +172,17 @@ export default function DetailImage({
      the original through them. Going back, it is there at once, under the fade out. The timer
      bounds the fade at the slowest speed (the wall-clock rule). */
   const [coveredBy, setCoveredBy] = useState<string | null>(null);
+  // Switching back retains the decoded translation URL. Its next fade must start over
+  // the original too, even when reopening the very same translation.
+  if (!translationVisible && coveredBy !== null) setCoveredBy(null);
   useEffect(() => {
-    if (!translationVisible || !translationSrc) return;
+    if (!translationVisible || !translationSrc || coveredBy === translationSrc) return;
     const timer = window.setTimeout(
       () => setCoveredBy(translationSrc),
       SPRING_MS.defaultEffects * MOTION_SPEED_SCALE.slow,
     );
     return () => window.clearTimeout(timer);
-  }, [translationSrc, translationVisible]);
+  }, [coveredBy, translationSrc, translationVisible]);
   const originalCovered = translationVisible && coveredBy === translationSrc;
 
   /* The preview layer needs no resolution ladder of its own. It paints the bitmap
@@ -417,13 +420,16 @@ export default function DetailImage({
           decoding="async"
           onLoad={markTranslationDecoded}
           onError={onTranslationError}
+          onTransitionEnd={(event) => {
+            if (event.propertyName === 'opacity' && translationVisible) setCoveredBy(translationSrc);
+          }}
           data-image-detail-layer={translationVisible ? 'final' : 'translation'}
           className="pointer-events-none absolute inset-0 z-10 block h-full w-full object-contain transition-opacity spring-default-effects"
           style={{ opacity: translationVisible ? 1 : 0 }}
         />
       )}
       {failedWithNothing && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center overflow-auto p-2">
+        <div className="absolute inset-0 z-20 scrollbar-hide flex flex-col overflow-auto [&>*]:my-auto [&>*]:shrink-0 p-2">
           <ErrorRetry size="inline" title="图片加载失败" onRetry={retryFinal} />
         </div>
       )}

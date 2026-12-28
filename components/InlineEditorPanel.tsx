@@ -24,7 +24,7 @@ interface InlineEditorPanelProps {
   onExitComplete: () => void;
   /** Escape inside the panel (when nothing inside it took the key) — the editor's 取消. */
   onEscape?: () => void;
-  /** `dialog` steps up to `surface-container-highest` inside a `Modal` (`surface-container-high`). */
+  /** Inside a dialog step down a tone so the filled fields remain visibly distinct. */
   surface?: 'panel' | 'dialog';
   children: ReactNode;
 }
@@ -322,7 +322,7 @@ export default function InlineEditorPanel({
     >
       <div
         ref={surfaceRef}
-        className={`pointer-events-auto rounded-[inherit] py-4 forced-boundary ${surface === 'dialog' ? 'bg-surface-container-highest px-4' : 'border-l-4 border-primary bg-surface-container-low pl-3 pr-4'}`}
+        className={`pointer-events-auto rounded-[inherit] py-4 forced-boundary ${surface === 'dialog' ? 'bg-surface-container px-4' : 'border-l-4 border-primary bg-surface-container-low pl-3 pr-4'}`}
       >
         {children}
       </div>

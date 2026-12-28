@@ -273,3 +273,22 @@ test('source call sites use owned colour utilities without stock palettes, alpha
   assert.deepEqual(unknownTokenViolations, [], 'unrecognised colour-token utility names');
   assert.deepEqual(darkColorViolations, [], 'component colour utilities must not pair with `dark:`');
 });
+
+test('interface styles use type roles and scoped motion instead of local overrides', () => {
+  const files = ['app', 'components'].flatMap((d) => walkFiles(join(REPO_ROOT, d), CODE_EXTENSIONS));
+  const overrides = [];
+  const fallback =
+    /(?<![\w-])(?:text-(?:xs|sm|base|lg|xl|[2-9]xl)|font-(?:thin|extralight|light|normal|medium|semibold|bold|extrabold|black)|transition-all)(?![\w-])/;
+  for (const file of files) {
+    const path = relative(REPO_ROOT, file).replaceAll('\\', '/');
+    const rows = stripTsComments(readFileSync(file, 'utf8'), file).split('\n');
+    rows.forEach((line, index) => {
+      const found = line.match(fallback);
+      if (found) overrides.push(`${path}:${index + 1} (${found[0]})`);
+      if (line.includes('animate-page-transition') && path !== 'components/AppLayout.tsx') {
+        overrides.push(`${path}:${index + 1} (use the local list, overlay or feedback clock)`);
+      }
+    });
+  }
+  assert.deepEqual(overrides, []);
+});

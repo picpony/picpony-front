@@ -36,7 +36,7 @@ Shared bottom chrome (`TabNavBar` when not suppressed by the expanded desktop dr
 
 Each transform owns a block box: `.pose`, `.squash`, `.react`. Inline spans do not visibly transform.
 
-The press squashes about the feet on FastSpatial and grounds the hover lift. Use pointer events; touch waits for the tap timeout and quick taps retain `MIN_PRESS_MS`. The hop follows release. Do not add an idle breathing loop.
+The press squashes about the feet on FastSpatial and grounds the hover lift. Use pointer events; touch waits for the tap timeout and quick taps retain `MIN_PRESS_MS`. The hop follows release. Turning ambient motion off cancels an in-flight hop and suppresses the transformed hover and press poses without hiding the hold countdown. Do not add an idle breathing loop.
 
 Speech rules:
 

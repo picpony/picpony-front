@@ -107,6 +107,7 @@ const TagComboField = forwardRef<TagComboFieldHandle, TagComboFieldProps>(functi
   };
 
   const box = useCombobox({
+    completeOnTab: true,
     options,
     getOptionKey: (tag) => tag.en.toLowerCase(),
     disabled,

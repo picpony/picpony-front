@@ -34,7 +34,7 @@ export default function DevBanner({
     >
       <MdConstruction size={ICON.dense} className="shrink-0" aria-hidden="true" />
       <p className="text-body-s-emphasized min-w-0 text-center">
-        开发站，不代表最终品质，用户数据<span className="font-bold">不会保留</span>
+        开发站，不代表最终品质，用户数据<strong>不会保留</strong>
       </p>
     </div>
   );

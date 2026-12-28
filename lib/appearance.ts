@@ -163,11 +163,12 @@ function readStored(key: string): string | null {
   }
 }
 
-function writeStored(key: string, value: string) {
+function writeStored(key: string, value: string): boolean {
   try {
     localStorage.setItem(key, value);
+    return true;
   } catch {
-    /* no-op: the attribute and the cookie still carry this session */
+    return false;
   }
 }
 
@@ -253,12 +254,17 @@ export function readSchemeSetting(): SchemeSetting {
   return readStored(LS_KEYS.darkMode) === 'true' ? 'dark' : 'light';
 }
 
+// A failed write can leave an older value readable. Keep the actual choice, not just
+// the resolved tier on <html>, so only 'system' continues to follow the OS.
+let unsavedMotionSetting: MotionSetting | undefined;
+let unsavedMotionSpeed: MotionSpeed | undefined;
+
 export function readMotionSetting(): MotionSetting {
-  return oneOf(readStored(LS_KEYS.motion), MOTION_SETTINGS, 'system');
+  return unsavedMotionSetting ?? oneOf(readStored(LS_KEYS.motion), MOTION_SETTINGS, 'system');
 }
 
 export function readMotionSpeed(): MotionSpeed {
-  return oneOf(readStored(LS_KEYS.motionSpeed), MOTION_SPEEDS, 'default');
+  return unsavedMotionSpeed ?? oneOf(readStored(LS_KEYS.motionSpeed), MOTION_SPEEDS, 'default');
 }
 
 /* No `readPalette`/`readEntranceMotion` beside these — deliberate: every reader wants the value in
@@ -948,8 +954,8 @@ export function commitMotion(setting: MotionSetting, speed: MotionSpeed) {
     writeStored(LS_KEYS.motionCustom, formatMotionCustom(speeds));
     applyMotionCustom(speeds);
   }
-  writeStored(LS_KEYS.motion, setting);
-  writeStored(LS_KEYS.motionSpeed, speed);
+  unsavedMotionSetting = writeStored(LS_KEYS.motion, setting) ? undefined : setting;
+  unsavedMotionSpeed = writeStored(LS_KEYS.motionSpeed, speed) ? undefined : speed;
   applyMotion(resolveMotionTier(setting), speed);
   flushSync(emit);
 }

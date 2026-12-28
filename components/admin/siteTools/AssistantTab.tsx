@@ -1443,7 +1443,7 @@ function AssistantTab({ token }: AdminPanelProps) {
         ) : null,
       )}
       <TabPanes value={active}>
-        <TabPane value="ai-models" inertWhenInactive>
+        <TabPane value="ai-models">
           {assistant.loading && loading}
           {config && (
             <div className="space-y-6">
@@ -1452,15 +1452,15 @@ function AssistantTab({ token }: AdminPanelProps) {
             </div>
           )}
         </TabPane>
-        <TabPane value="ai-chat-routing" inertWhenInactive>
+        <TabPane value="ai-chat-routing">
           {visited.has('ai-chat-routing') && assistant.loading && loading}
           {visited.has('ai-chat-routing') && config && <ChatRoutingSection token={token} config={config} />}
         </TabPane>
-        <TabPane value="ai-auto-tag" inertWhenInactive>
+        <TabPane value="ai-auto-tag">
           {visited.has('ai-auto-tag') && assistant.loading && loading}
           {visited.has('ai-auto-tag') && config && <AutoTagSection token={token} config={config} />}
         </TabPane>
-        <TabPane value="ai-harness" inertWhenInactive>
+        <TabPane value="ai-harness">
           {visited.has('ai-harness') && assistant.loading && loading}
           {visited.has('ai-harness') && config && harness && (
             <ConfigEditor
@@ -1493,11 +1493,11 @@ function AssistantTab({ token }: AdminPanelProps) {
             </ConfigEditor>
           )}
         </TabPane>
-        <TabPane value="ai-storage" inertWhenInactive>
+        <TabPane value="ai-storage">
           {storage.loading && loading}
           {storage.data && <StorageSection token={token} storage={storage.data} />}
         </TabPane>
-        <TabPane value="ai-quota" inertWhenInactive>
+        <TabPane value="ai-quota">
           {quota.loading && loading}
           {quota.data && (
             <ConfigEditor

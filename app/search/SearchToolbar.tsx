@@ -17,6 +17,7 @@ import {
   type SearchFilters,
   type SinceFilter,
 } from '@/lib/searchQuery';
+import { useChipRemovalFocus } from '@/lib/useChipRemovalFocus';
 import { useScrollFade } from '@/lib/useScrollFade';
 
 /**
@@ -171,6 +172,8 @@ export default function SearchToolbar({
   const edit = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }));
 
   const chips = filterChipLabels(filters);
+  const advancedRef = useRef<HTMLButtonElement>(null);
+  const removalFocus = useChipRemovalFocus(() => advancedRef.current?.focus());
   const chipRowRef = useRef<HTMLDivElement>(null);
   useScrollFade(chipRowRef, chips.length > 0, 'removable');
   const pending = filtersOf(draft);
@@ -192,7 +195,7 @@ export default function SearchToolbar({
             shape="pill"
             aria-label="排序方式"
             options={sortOptions}
-            className="max-sm:px-3"
+            className="compact:px-3"
           />
           {sortBy !== 'random' && (
             <Button
@@ -213,8 +216,9 @@ export default function SearchToolbar({
         <div className="flex max-w-full flex-wrap items-center justify-center gap-2">
           {/* This discloses a panel; it does not select a filter value. */}
           <Button
+            ref={advancedRef}
             variant={showAdvanced ? 'tonal' : 'surface'}
-            className="max-sm:px-2"
+            className="compact:px-2"
             onClick={() => setShowAdvanced((open) => !open)}
             aria-expanded={showAdvanced}
             aria-controls={advancedId}
@@ -239,6 +243,7 @@ export default function SearchToolbar({
         <div className="flex min-w-0 items-center gap-2 pt-1">
           <div
             ref={chipRowRef}
+            {...removalFocus}
             role="list"
             aria-label="已应用的筛选条件"
             className="m3-filter-chips scrollbar-hide flex min-h-12 min-w-0 flex-1 items-center gap-2 overflow-x-auto"

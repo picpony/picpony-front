@@ -24,7 +24,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { getImageHeroRuntime } from '@/lib/hero/runtime';
 import { getAppScroller, heroOwnsScreen } from '@/lib/appScroller';
 import { hasPendingContent, PAGE_LOADING_ATTRIBUTES } from '@/lib/pageLoadingHold';
-import { findHashAnchor, scrollAppToElement } from '@/lib/scrollTo';
+import { cancelScroll, findHashAnchor, scrollAppToElement } from '@/lib/scrollTo';
 import { clearTabScroll } from '@/lib/tabScroll';
 import { noteInAppNavigation } from '@/lib/backNavigation';
 import { observePageTurns, pageEntryKey, samePageRun } from '@/lib/pageHistory';
@@ -89,11 +89,15 @@ function mayOwn(pathname: string) {
  * settling never loses the user's position before `scrollend` fires.
  */
 export function saveCurrentRouteScroll(): void {
-  if (typeof window === 'undefined' || !activeEntryKey || cancelPendingRestore !== null || heroOwnsScreen()) return;
-  const content = document.querySelector('[data-page-content]');
-  if (content?.querySelector('[data-route-fallback]')) return;
+  if (typeof window === 'undefined') return;
   const scroller = getAppScroller();
   if (!scroller) return;
+  // Only the background pathname changed. Stop the old page’s glide before the next page mounts;
+  // the scroller itself survives the commit, and a sidebar press never reaches it.
+  cancelScroll(scroller);
+  if (!activeEntryKey || cancelPendingRestore !== null || heroOwnsScreen()) return;
+  const content = document.querySelector('[data-page-content]');
+  if (content?.querySelector('[data-route-fallback]')) return;
   offsets.set(activeEntryKey, scroller.scrollTop);
 }
 
